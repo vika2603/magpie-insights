@@ -1,0 +1,521 @@
+/* 悬浮共视 AI 窗（Co-Viewing Floating AI）：实色不透明质感 + 可拖纯图标悬浮球 + 桌面自由窗/右停靠 + 手机底部抽屉 */
+
+/* 极简圆形悬浮球（仅显示纯图标，支持全屏任意拖动，始终浮于页面内容之上且不压住设置弹窗） */
+.coai-fab {
+  position: fixed;
+  z-index: 600;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--pop-bg);
+  color: var(--fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.34),
+    0 2px 6px rgba(0, 0, 0, 0.18);
+  transition:
+    border-color 0.15s,
+    box-shadow 0.18s,
+    transform 0.16s var(--ease-out);
+}
+:root:not([data-theme="dark"]) .coai-fab {
+  box-shadow:
+    0 8px 24px rgba(20, 22, 30, 0.14),
+    0 2px 6px rgba(20, 22, 30, 0.06);
+}
+.coai-fab:hover {
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--line));
+  transform: scale(1.05);
+}
+.coai-fab.dragging {
+  cursor: grabbing;
+  transform: scale(1.06);
+  transition: none;
+}
+.coai-fab.is-running {
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--line));
+}
+.coai-fab svg {
+  pointer-events: none;
+  position: relative;
+  z-index: 1;
+}
+/* 后台分析干活时的流光旋转进度弧 */
+.coai-fab-ring {
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  border-top-color: var(--accent);
+  border-right-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  animation: spin 0.95s linear infinite;
+  pointer-events: none;
+}
+/* 后台分析完成且处于收起态时的柔和绿色未读提醒点 */
+.coai-fab-unread {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 2px var(--pop-bg);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* 手机端底部抽屉半透明遮罩 */
+.coai-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 615;
+  background: rgba(0, 0, 0, 0.46);
+  animation: pop-fade 0.14s ease-out;
+}
+
+/* 拖到右边缘时的吸附停靠预览光带 */
+.coai-snap-hint {
+  position: fixed;
+  top: 46px;
+  right: 10px;
+  bottom: 10px;
+  width: 420px;
+  max-width: calc(100vw - 24px);
+  z-index: 610;
+  border-radius: 12px;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 65%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
+  pointer-events: none;
+}
+
+/* 悬浮共视主窗（100% 实色不透明表面；自由浮窗 / 右侧停靠 / 手机底部抽屉） */
+@keyframes coai-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes coai-sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.coai-win {
+  position: fixed;
+  z-index: 620;
+  display: flex;
+  flex-direction: column;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: var(--pop-bg);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  animation: coai-pop 0.16s var(--ease-out);
+  min-width: 340px;
+  min-height: 360px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+}
+/* 拖拽或缩放时绝不移除 animation 声明，避免松手后重播 coai-pop 造成闪一下 */
+.coai-win.dragging,
+.coai-win.resizing {
+  user-select: none;
+}
+.coai-win.docked {
+  top: 46px !important;
+  right: 10px !important;
+  bottom: 10px !important;
+  left: auto !important;
+  height: auto !important;
+  max-height: none;
+  border-radius: 12px;
+}
+.coai-win.mobile-sheet {
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  top: auto !important;
+  width: 100% !important;
+  min-width: 0;
+  max-width: 100%;
+  height: min(72dvh, 540px) !important;
+  max-height: calc(100dvh - 46px);
+  border-radius: 16px 16px 0 0;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  animation: coai-sheet-up 0.18s var(--ease-out);
+}
+.coai-sheet-handle {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 2px;
+  cursor: pointer;
+}
+.coai-sheet-handle::before {
+  content: "";
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+/* 顶部标题栏（全向自由拖拽；停靠态一拽自动脱离成浮窗） */
+.coai-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 10px 8px 13px;
+  border-bottom: 1px solid var(--line-2);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.coai-win.mobile-sheet .coai-head {
+  cursor: default;
+  touch-action: auto;
+  padding: 11px 12px 10px 14px;
+}
+.coai-win.dragging .coai-head {
+  cursor: grabbing;
+}
+.coai-head-grip {
+  width: 12px;
+  height: 12px;
+  color: var(--faint);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.coai-head-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.coai-head-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex: none;
+}
+.coai-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition:
+    color 0.12s,
+    background-color 0.12s;
+}
+.coai-win.mobile-sheet .coai-icon-btn {
+  height: 32px;
+  min-width: 32px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.coai-icon-btn:hover {
+  color: var(--fg);
+  background: var(--pill);
+}
+.coai-icon-btn.on {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* 「正在共视」实时上下文感知条（与浮窗同底，仅用细底线分隔，不套盒） */
+.coai-vision {
+  flex: none;
+  padding: 6px 13px;
+  border-bottom: 1px solid var(--line-2);
+  background: transparent;
+  font-size: 11px;
+}
+.coai-vision-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.coai-vision-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--green);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 22%, transparent);
+}
+.coai-vision.paused .coai-vision-dot {
+  background: var(--faint);
+  box-shadow: none;
+}
+.coai-vision-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-2);
+}
+.coai-vision.paused .coai-vision-label {
+  color: var(--muted);
+}
+.coai-vision-label b {
+  font-weight: 600;
+  color: var(--fg);
+  margin-right: 4px;
+}
+.coai-vision.paused .coai-vision-label b {
+  color: var(--muted);
+  font-weight: 500;
+}
+.coai-vision-toggle {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition:
+    color 0.12s,
+    background-color 0.12s;
+}
+.coai-vision-toggle:hover {
+  color: var(--fg);
+  background: var(--pill);
+}
+.coai-vision-preview {
+  margin-top: 6px;
+  padding: 2px 0 2px 9px;
+  border: 0;
+  border-left: 2px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  max-height: 190px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 浮窗对话内容区 */
+.coai-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(127, 127, 136, 0.35) transparent;
+}
+.coai-body::-webkit-scrollbar {
+  width: 6px;
+}
+.coai-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+.coai-body::-webkit-scrollbar-thumb {
+  background: rgba(127, 127, 136, 0.35);
+  border-radius: 999px;
+}
+.coai-body .ai-msg-user {
+  max-width: 88%;
+  padding: 8px 11px;
+  font-size: 13px;
+}
+.coai-body .ai-msg-bot {
+  padding: 2px 0;
+  font-size: 13px;
+}
+.coai-body .ai-output {
+  font-size: 13px;
+  line-height: 1.62;
+}
+.coai-body .ai-vis {
+  padding: 10px 0;
+}
+.coai-body .ai-action {
+  padding: 9px 11px;
+}
+
+/* 空态情境提问列表（无边框平铺列表，消除卡片套卡片） */
+.coai-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0;
+}
+.coai-empty-tip {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+  padding: 0 2px 8px;
+}
+.coai-suggest {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 8px;
+  margin: 0 -8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.coai-suggest:hover {
+  background: var(--pop-hover, var(--pill));
+}
+.coai-suggest span:last-child {
+  color: var(--faint);
+  font-size: 11px;
+}
+.coai-suggest:hover span:last-child {
+  color: var(--accent);
+}
+
+/* 浮窗底部输入区（整块即输入容器，不再在里面多套一层圆角边框盒） */
+.coai-dock {
+  flex: none;
+  padding: 10px 13px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line-2);
+  background: transparent;
+}
+.coai-dock .ai-box {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  gap: 8px;
+}
+.coai-dock .ai-box:focus-within {
+  border-color: transparent;
+}
+.coai-dock .ai-textarea {
+  font-size: 13px;
+  max-height: 110px;
+}
+.coai-win.mobile-sheet .coai-dock .ai-textarea {
+  font-size: 16px;
+}
+
+/* 四边与四角调尺寸隐形手柄（全部采用 pointer capture，绝不丢事件） */
+.coai-rh {
+  position: absolute;
+  z-index: 6;
+  touch-action: none;
+}
+.coai-rh-w {
+  top: 12px;
+  bottom: 12px;
+  left: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+.coai-rh-e {
+  top: 12px;
+  bottom: 12px;
+  right: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+.coai-rh-n {
+  top: 0;
+  left: 12px;
+  right: 12px;
+  height: 6px;
+  cursor: ns-resize;
+}
+.coai-rh-s {
+  bottom: 0;
+  left: 12px;
+  right: 12px;
+  height: 6px;
+  cursor: ns-resize;
+}
+.coai-rh-nw {
+  top: 0;
+  left: 0;
+  width: 13px;
+  height: 13px;
+  cursor: nwse-resize;
+}
+.coai-rh-ne {
+  top: 0;
+  right: 0;
+  width: 13px;
+  height: 13px;
+  cursor: nesw-resize;
+}
+.coai-rh-sw {
+  bottom: 0;
+  left: 0;
+  width: 13px;
+  height: 13px;
+  cursor: nesw-resize;
+}
+.coai-rh-se {
+  bottom: 0;
+  right: 0;
+  width: 13px;
+  height: 13px;
+  cursor: nwse-resize;
+}
+
+@media (max-width: 680px) {
+  .coai-fab {
+    width: 46px;
+    height: 46px;
+  }
+}

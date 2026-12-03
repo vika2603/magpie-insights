@@ -1,0 +1,104 @@
+{
+  "name": "magpie-stats-plugin",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Shows usage analytics by gateway key, model, provider, account, agent and time, plus quotas, cooldowns and failures; its AI assistant changes configuration only after you confirm. Reads magpie's usage API into a local 92-day copy; runs a 127.0.0.1 service only its page can use.",
+  "keywords": [
+    "magpie",
+    "magpie-plugin",
+    "magpie-page",
+    "usage",
+    "analytics",
+    "dashboard"
+  ],
+  "homepage": "https://github.com/vika2603/magpie-stats-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/vika2603/magpie-stats-plugin/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vika2603/magpie-stats-plugin.git"
+  },
+  "license": "MIT",
+  "author": "vika2603 (https://github.com/vika2603)",
+  "main": "./dist/index.mjs",
+  "engines": {
+    "node": ">=22.18",
+    "magpie": ">=0.1.2836"
+  },
+  "files": [
+    "dist/",
+    "page/",
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --watch",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "biome": "biome check .",
+    "biome:fix": "biome check --write .",
+    "typecheck": "tsc -p tsconfig.ui.json && tsc -p tsconfig.server.json",
+    "test": "node --test tests/*.test.*",
+    "test:e2e": "node --test tests/e2e/*.e2e.ts",
+    "check": "npm run biome && npm run typecheck && npm run build && npm test",
+    "check:all": "npm run check && npm run test:e2e",
+    "prepublishOnly": "npm run check"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "esbuild": "^0.25.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.8.0"
+  },
+  "magpie": {
+    "name": "Insights",
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4IiB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEyOCI+PHJlY3Qgd2lkdGg9IjEyOCIgaGVpZ2h0PSIxMjgiIHJ4PSIyOCIgZmlsbD0iIzBmNzY2ZSIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE2IDE2KSBzY2FsZSg0KSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjEuOSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJNMi4yIDEyQzQuNCA3LjYgOCA1LjQgMTIgNS40czcuNiAyLjIgOS44IDYuNmMtMi4yIDQuNC01LjggNi42LTkuOCA2LjZTNC40IDE2LjQgMi4yIDEyWiIvPjxjaXJjbGUgY3g9IjEyIiBjeT0iMTIiIHI9IjMuMiIvPjxjaXJjbGUgY3g9IjEyIiBjeT0iMTIiIHI9IjEiIGZpbGw9IiNmZmYiIHN0cm9rZT0ibm9uZSIvPjwvZz48L3N2Zz4K",
+    "page": {
+      "title": "Insights",
+      "titles": {
+        "zh": "洞察"
+      },
+      "file": "page/index.html",
+      "icon": "page/icon.svg",
+      "service": {
+        "port": 4311,
+        "option": "port"
+      }
+    },
+    "options": {
+      "key": "",
+      "url": "",
+      "aiModel": "",
+      "port": 4311
+    },
+    "actions": [
+      {
+        "id": "provider-stats",
+        "menu": "provider",
+        "title": "Open Insights",
+        "titles": {
+          "zh": "在洞察中查看"
+        }
+      },
+      {
+        "id": "agent-stats",
+        "menu": "agent",
+        "title": "Open Insights",
+        "titles": {
+          "zh": "在洞察中查看"
+        }
+      }
+    ],
+    "summary": {
+      "en": "Shows usage analytics by gateway key, model, provider, account, agent and time, plus quotas, cooldowns and failures; its AI assistant changes configuration only after you confirm. Reads magpie's usage API into a local 92-day copy; runs a 127.0.0.1 service only its page can use.",
+      "zh": "按网关 Key、模型、供应商、账号、Agent 和时间分析用量，展示额度、冷却与失败；含 AI 助手，配置修改仅在你确认后执行。读取 magpie 用量 API 存入本地 92 天副本；在 127.0.0.1 运行仅自身页面可用的本地服务。"
+    }
+  }
+}
