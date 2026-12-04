@@ -1,8 +1,9 @@
 // The AI assistant's agent loop. A turn runs in the background: the model may call read tools on its
 // own, draw charts, and plan write actions, which only run after the user confirms them (actions.ts).
-// Every step is pushed to the thread's listeners.
+// A write call shows its card and waits, outside any model request, until the user decides; its result
+// then carries the outcome and the turn goes on. Every step is pushed to the thread's listeners.
 import { localeTag, t } from "../../shared/i18n.ts";
-import type { AiActionItem, AiToolItem, AiUsage, FilterState } from "../../shared/types.ts";
+import type { AiActionItem, AiToolItem, AiUsage, AiUserItem, FilterState } from "../../shared/types.ts";
 import type { Ledger } from "../ledger.ts";
 import type { ChatMessage, ChatResult, Magpie, ToolDefinition } from "../magpie.ts";
 import type { ChartRendered, DashboardRendered, ToolArgs } from "../tools/index.ts";
@@ -18,12 +19,20 @@ import {
   WRITE_TOOLS,
 } from "../tools/index.ts";
 import { maskKeys, safeErrorMessage } from "../util.ts";
+import { cancelWaitingCards, declineOpenCards } from "./actions.ts";
 import { buildSystemPrompt, pickDefaultModel } from "./prompt.ts";
-import type { AiStore, AiThread } from "./store.ts";
-import { trimMessages } from "./store.ts";
+import type { ActionOutcome, AiAction, AiStore, AiThread, CardWait, HeldMessage } from "./store.ts";
+import { trimMessages, waitsForUser } from "./store.ts";
 
 /** Model calls per turn before a forced tool-free summary. */
 const MAX_STEPS = 6;
+
+/**
+ * How long a turn waits without a decision on its cards before it ends, so a thread nobody answers does not stay
+ * running: until then it is never evicted, data views pick it, and a page that streams it never finishes loading.
+ * The cards stay open, and a later decision continues the thread as one no turn waited for.
+ */
+export const CONFIRM_WAIT_MS = 10 * 60_000;
 
 const clock = (): string => new Date().toLocaleTimeString(localeTag(), { hour12: false });
 
@@ -73,6 +82,52 @@ function parseArgs(raw: string | undefined): ToolArgs {
   }
 }
 
+/** A write tool's result while its card waits for the user; kept when the turn ends before the user decides. */
+function openResult(action: AiAction): Record<string, unknown> {
+  return {
+    status: "awaiting_confirmation",
+    title: action.title,
+    command: action.commandPreview,
+    note: "The action card is still open: the user has neither confirmed nor canceled it, and nothing has changed. Do not create it again; you will be told the outcome if the user decides later.",
+  };
+}
+
+/** A write tool's result once the user decided on its card. */
+function decidedResult(action: AiAction, outcome: ActionOutcome): Record<string, unknown> {
+  switch (outcome.status) {
+    case "done":
+      return {
+        status: "succeeded",
+        command: action.commandPreview,
+        output: outcome.output,
+        note: "The user confirmed this action and it ran. Verify the change where that is cheap, then go on with the rest of the task.",
+      };
+    case "failed":
+      return {
+        status: "failed",
+        command: action.commandPreview,
+        output: outcome.output,
+        note: "The user confirmed this action, but it failed. Tell the user what went wrong.",
+      };
+    case "declined":
+      return outcome.message === undefined
+        ? {
+            status: "declined",
+            note: "The user declined this action; nothing was changed. Do not propose the same change again unless the user asks for it.",
+          }
+        : {
+            status: "declined",
+            userMessage: outcome.message,
+            note: "The user declined this action by sending a message instead, userMessage, which follows; nothing was changed. Answer that message, and do not propose the same change again unless the user asks for it.",
+          };
+    case "stopped":
+      return {
+        status: "canceled",
+        note: "The user stopped the turn before deciding on this action; nothing was changed.",
+      };
+  }
+}
+
 export interface AgentTurnOptions {
   magpie: Magpie;
   ledger: Ledger;
@@ -89,9 +144,19 @@ export interface AgentTurnOptions {
   viewport?: string;
 }
 
+type TurnContext = Pick<AgentTurnOptions, "magpie" | "ledger" | "store" | "canWrite" | "bin">;
+
+/** Adds a user message to the model's history, after the snapshot of the screen it was sent from. */
+function pushUserMessage(th: AiThread, text: string, viewport: string): void {
+  if (viewport) th.messages.push({ role: "system", content: `[User's current screen snapshot]\n${viewport}` });
+  th.messages.push({ role: "user", content: text });
+}
+
 /**
  * Starts a turn in the background and returns its thread at once. A new turn on a running thread
- * aborts the old one; the old turn then stops touching the thread (see `isCurrent`).
+ * aborts the old one; the old turn then stops touching the thread (see `isCurrent`). A message sent
+ * while the running turn waits for the user's decisions on its cards goes to that turn instead: once
+ * no card executes, it declines the cards still undecided, and the same turn goes on with it.
  */
 export function startAgentTurn({
   magpie,
@@ -112,27 +177,75 @@ export function startAgentTurn({
   let thread = threadId ? store.get(threadId) : null;
   if (!text) return thread || store.create({ model, scope, scopeLabel });
   if (!thread) thread = store.create({ model, scope, scopeLabel });
+  const cleanViewport = viewport ? maskKeys(String(viewport)).trim().slice(0, 8000) : "";
+  const wait = waitsForUser(thread) ? thread.wait : null;
+  if (wait) {
+    const item: AiUserItem = { role: "user", text, at: clock() };
+    thread.items.push(item);
+    // Another page following the turn shows the message where it was sent, before any answer.
+    store.emit(thread, "user", item);
+    thread.updatedAt = Date.now();
+    wait.messages.push({ text, viewport: cleanViewport });
+    wait.wake();
+    store.save();
+    return thread;
+  }
   if (thread.running) thread.ac?.abort();
   const th = thread;
 
   if (model) th.model = model;
   if (th.items.length === 0) th.title = text.slice(0, 24) + (text.length > 24 ? "…" : "");
-
-  th.running = true;
-  th.error = "";
-  th.streamingText = "";
-  th.statusText = t("Starting…");
-  th.updatedAt = Date.now();
   th.items.push({ role: "user", text, at: clock() });
 
   if (th.messages.length === 0) {
     th.messages.push({ role: "system", content: buildSystemPrompt(canWrite, th.scopeLabel) });
   }
   ensurePairedMessages(th.messages);
-  const cleanViewport = viewport ? maskKeys(String(viewport)).trim().slice(0, 8000) : "";
-  if (cleanViewport)
-    th.messages.push({ role: "system", content: `[User's current screen snapshot]\n${cleanViewport}` });
-  th.messages.push({ role: "user", content: text });
+  declineOpenCards(store, th);
+  pushUserMessage(th, text, cleanViewport);
+  runTurn(th, { magpie, ledger, store, canWrite, bin });
+  return th;
+}
+
+/**
+ * Stops the thread's running turn. Everything it has not started is canceled: the cards still undecided, those
+ * "Confirm all" queued, and the messages held while a card executed, which stay in the thread unanswered. A card
+ * already executing finishes first; only messages sent after this stop are answered once it has.
+ */
+export function stopTurn(thread: AiThread): void {
+  if (!thread.running) return;
+  const wait = thread.wait;
+  if (wait) {
+    wait.dropped.push(...wait.messages.splice(0));
+    wait.wake();
+  }
+  thread.ac?.abort();
+}
+
+export type ContinueOptions = TurnContext & { threadId: string };
+
+/**
+ * Lets the model answer the outcome notes of cards no turn waited for, without a new user message, once the user
+ * has decided every card of the thread. Returns the thread when a turn started.
+ */
+export function continueAfterActions({ threadId, ...ctx }: ContinueOptions): AiThread | null {
+  const th = ctx.store.get(threadId);
+  if (!th || th.running) return null;
+  const undecided = new Set(["pending", "queued", "running"]);
+  for (const a of th.actions.values()) if (undecided.has(a.status)) return null;
+  ensurePairedMessages(th.messages);
+  runTurn(th, ctx);
+  return th;
+}
+
+/** Runs the model on the thread's history in the background until it answers without tools. */
+function runTurn(th: AiThread, ctx: TurnContext): void {
+  const { magpie, ledger, store, canWrite = false, bin } = ctx;
+  th.running = true;
+  th.error = "";
+  th.streamingText = "";
+  th.statusText = t("Starting…");
+  th.updatedAt = Date.now();
   th.messages = trimMessages(th.messages);
 
   const ac = new AbortController();
@@ -146,6 +259,10 @@ export function startAgentTurn({
     let usedModel = th.model;
     let lastHadToolCalls = false;
     let lastHadText = false;
+    let lastWaited = false;
+    let expired = false;
+    /** Messages sent after a stop while a confirmed card still ran; the next turn answers them. */
+    let carried: HeldMessage[] = [];
     const isCurrent = (): boolean => th.ac === ac;
     const stopped = (): boolean => !isCurrent() || ac.signal.aborted;
     const idle: Pick<ChatResult, "text" | "toolCalls"> = { text: "", toolCalls: [] };
@@ -206,6 +323,57 @@ export function startAgentTurn({
         return res;
       };
 
+      /**
+       * Waits until the user has decided every card of `wait`, calling `answer` as decisions come in. A stop cancels
+       * the cards still undecided at once; a message does so once no card executes or waits its turn under "Confirm
+       * all". True when CONFIRM_WAIT_MS passed without a decision and no card executes, which leaves the undecided
+       * cards open.
+       */
+      const awaitDecisions = async (wait: CardWait, answer: () => void): Promise<boolean> => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let timedOut = false;
+        let decided = -1;
+        const onAbort = (): void => wait.wake();
+        ac.signal.addEventListener("abort", onAbort);
+        try {
+          for (;;) {
+            const executing = wait.ids.some((id) => {
+              const status = th.actions.get(id)?.status;
+              return status === "running" || status === "queued";
+            });
+            if (stopped()) cancelWaitingCards(store, th, wait, { status: "stopped" });
+            else if (!executing && wait.messages.length) {
+              const message = wait.messages.map((m) => m.text).join("\n\n");
+              cancelWaitingCards(store, th, wait, { status: "declined", message });
+            }
+            answer();
+            if (wait.ids.every((id) => wait.outcomes.has(id))) return false;
+            if (wait.outcomes.size !== decided) {
+              decided = wait.outcomes.size;
+              store.save();
+              timedOut = false;
+              clearTimeout(timer);
+              timer = setTimeout(() => {
+                timedOut = true;
+                wait.wake();
+              }, CONFIRM_WAIT_MS);
+              timer.unref?.();
+            }
+            if (timedOut && !executing) return true;
+            if (!executing && !stopped()) {
+              th.statusText = t("Waiting for your confirmation…");
+              store.emit(th, "status", { text: th.statusText, waiting: true });
+            }
+            await new Promise<void>((resolve) => {
+              wait.wake = resolve;
+            });
+          }
+        } finally {
+          clearTimeout(timer);
+          ac.signal.removeEventListener("abort", onAbort);
+        }
+      };
+
       for (let step = 0; step < MAX_STEPS; step++) {
         if (stopped()) break;
         const label =
@@ -216,8 +384,12 @@ export function startAgentTurn({
         if (stopped()) break;
         lastHadToolCalls = Boolean(res.toolCalls?.length);
         lastHadText = Boolean(res.text);
+        lastWaited = false;
         if (!lastHadToolCalls) break;
 
+        // Each write call's result says its card is open until the user decides, so the history stays paired
+        // whenever it is saved; each decision replaces it as it comes in.
+        const cards = new Map<string, { action: AiAction; reply: ChatMessage }>();
         for (const tc of res.toolCalls) {
           if (!isCurrent()) break;
           if (ac.signal.aborted) {
@@ -272,11 +444,11 @@ export function startAgentTurn({
             }
             th.messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify(toolResp) });
           } else if (WRITE_TOOLS.has(fnName)) {
-            let toolResp: Record<string, unknown>;
             try {
               if (!canWrite) throw new Error("This connection cannot modify the magpie configuration directly");
-              const action = await planWriteAction(fnName, fnArgs, { magpie, cli: !magpie.remote && Boolean(bin) });
+              const planned = await planWriteAction(fnName, fnArgs, { magpie, cli: !magpie.remote && Boolean(bin) });
               if (!isCurrent()) break;
+              const action: AiAction = { ...planned, toolCallId: tc.id };
               th.actions.set(action.actionId, action);
               const cardItem: AiActionItem = {
                 role: "action",
@@ -290,16 +462,22 @@ export function startAgentTurn({
               };
               th.items.push(cardItem);
               store.emit(th, "action", cardItem);
-              toolResp = {
-                status: "pending_user_confirmation",
-                actionId: action.actionId,
-                command: action.commandPreview,
-                note: "The action card has been shown to the user. Briefly tell the user that confirming it will execute it; do not repeat long commands.",
+              const reply: ChatMessage = {
+                role: "tool",
+                tool_call_id: tc.id,
+                content: JSON.stringify(openResult(action)),
               };
+              th.messages.push(reply);
+              cards.set(action.actionId, { action, reply });
+              th.wait ??= { ids: [], outcomes: new Map(), messages: [], dropped: [], wake: () => {} };
+              th.wait.ids.push(action.actionId);
             } catch (e) {
-              toolResp = { error: safeErrorMessage(e) };
+              th.messages.push({
+                role: "tool",
+                tool_call_id: tc.id,
+                content: JSON.stringify({ error: safeErrorMessage(e) }),
+              });
             }
-            th.messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify(toolResp) });
           } else {
             th.messages.push({
               role: "tool",
@@ -308,10 +486,39 @@ export function startAgentTurn({
             });
           }
         }
+        if (!isCurrent()) break;
+
+        const wait = th.wait;
+        if (!wait) continue;
+        expired = await awaitDecisions(wait, () => {
+          for (const [id, { action, reply }] of cards) {
+            const outcome = wait.outcomes.get(id);
+            if (outcome) reply.content = JSON.stringify(decidedResult(action, outcome));
+          }
+        });
+        th.wait = null;
+        store.save();
+        if (!isCurrent()) break;
+        if (ac.signal.aborted) {
+          if (wait.dropped.length) {
+            for (const m of wait.dropped) th.messages.push({ role: "user", content: m.text });
+            const what = wait.dropped.length > 1 ? "messages above were" : "message above was";
+            th.messages.push({
+              role: "user",
+              content: `[System notice] The user stopped the turn before the ${what} answered; answer only if the user asks again.`,
+            });
+          }
+          carried = wait.messages;
+          break;
+        }
+        for (const m of wait.messages) pushUserMessage(th, m.text, m.viewport);
+        if (expired) break;
+        lastWaited = true;
       }
 
-      // The last step only called tools without concluding; ask once more without tools.
-      if (!stopped() && lastHadToolCalls && !lastHadText) {
+      // The last step called tools without concluding, or waited for the user's decisions on its cards; ask once
+      // more without tools, so the outcome and any message sent meanwhile are answered.
+      if (!stopped() && !expired && lastHadToolCalls && (!lastHadText || lastWaited)) {
         await runModelStep(null, t("Preparing final summary…"));
       }
     } catch (e) {
@@ -325,16 +532,23 @@ export function startAgentTurn({
         ensurePairedMessages(th.messages);
         for (const note of th.pendingSystemNotes) th.messages.push({ role: "user", content: note });
         th.pendingSystemNotes = [];
+        th.wait = null;
         th.running = false;
         th.statusText = "";
         th.streamingText = "";
         th.updatedAt = Date.now();
         th.ac = null;
-        store.save(true);
-        store.emit(th, "done", { thread: store.serialize(th), threads: store.list() });
+        if (carried.length) {
+          // The stopped turn has settled; the messages sent since are a new request, answered without a break in
+          // the thread's stream.
+          declineOpenCards(store, th);
+          for (const m of carried) pushUserMessage(th, m.text, m.viewport);
+          runTurn(th, ctx);
+        } else {
+          store.save(true);
+          store.emit(th, "done", { thread: store.serialize(th), threads: store.list() });
+        }
       }
     }
   })();
-
-  return th;
 }

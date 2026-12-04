@@ -9,9 +9,11 @@ import type {
   AiActionItem,
   AiDashboardItem,
   AiEventName,
+  AiItem,
   AiThreadSummary,
   AiThreadView,
   AiToolItem,
+  AiUserItem,
   PageOf,
   PageState,
   VisualPayload,
@@ -30,7 +32,8 @@ declare global {
 /** Payloads of a turn's events as the service sends them (src/server/ai/turn.ts, src/server/follow.ts). */
 interface AiEventData {
   thread: { thread: AiThreadView | null };
-  status: { text: string; model?: string };
+  user: AiUserItem;
+  status: { text: string; model?: string; waiting?: boolean };
   delta: { text: string };
   assistant_done: { text: string };
   tool: AiToolItem;
@@ -99,6 +102,13 @@ function initialThreadOf(state: PageState): AiThread | null {
   return ((state.view === "ai" ? state.data?.activeThread : state.coAiThread) as AiThread | undefined) || null;
 }
 
+/** The thread with its action cards as `cards` has them, each matched by action id. */
+function withCards(thread: AiThread | null, cards: readonly AiItem[]): AiThread | null {
+  if (!thread) return thread;
+  const byId = new Map(cards.flatMap((x) => (x.role === "action" ? [[x.actionId, x] as const] : [])));
+  return { ...thread, items: thread.items.map((x) => (x.role === "action" && byId.get(x.actionId)) || x) };
+}
+
 export function useAiController(initial: PageState, initialQuery: URLSearchParams, host: AiHost) {
   const hostRef = useRef(host);
   hostRef.current = host;
@@ -159,9 +169,19 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         hostRef.current.setUiParam("thread", ev.data.thread.id);
       } else if (ev.name === "status") {
         live.status(ev.data.text || "");
+        const waiting = Boolean(ev.data.waiting);
+        setThread((prev) => (prev && Boolean(prev.waiting) !== waiting ? { ...prev, waiting } : prev));
       } else if (ev.name === "delta" && ev.data.text) {
         live.append(ev.data.text);
-      } else if (ev.name === "tool" || ev.name === "visual" || ev.name === "action") {
+      } else if (ev.name === "action") {
+        // A card comes once when shown, and again each time the user's decision changes it.
+        const card = ev.data;
+        setThread((prev) =>
+          prev?.items.some((x) => x.role === "action" && x.actionId === card.actionId)
+            ? withCards(prev, [card])
+            : { id: "", ...prev, items: [...(prev?.items || []), card] },
+        );
+      } else if (ev.name === "tool" || ev.name === "visual" || ev.name === "user") {
         const item = ev.data;
         setThread((prev) => ({ id: "", ...prev, items: [...(prev?.items || []), item] }));
       } else if (ev.name === "assistant_done") {
@@ -346,7 +366,13 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       const before = fresh ? null : threadRef.current;
       setThread(
         before
-          ? { ...before, running: true, error: "", items: [...(before.items || []), { role: "user", text, at: "" }] }
+          ? {
+              ...before,
+              running: true,
+              waiting: false,
+              error: "",
+              items: [...(before.items || []), { role: "user", text, at: "" }],
+            }
           : {
               id: "",
               title: text.slice(0, 24),
@@ -379,6 +405,8 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
           ),
         );
       } catch (e) {
+        // A stream this page dropped, as for a message sent while the turn waits for a confirmation, failed nothing.
+        if ((e as { name?: string }).name === "AbortError") return;
         setThread(before);
         live.set({ status: "" });
         const message = failureMessage(e);
@@ -400,14 +428,24 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       return;
     }
     live.set({ status: t("Stopping…") });
-    // The turn's own `done` ends the stream; drop it anyway if that does not come soon.
+    // The turn's own `done` ends the stream; drop it anyway if that does not come soon. A card that executes keeps
+    // the turn going until its outcome is in, so the stream is kept while one does, and a message sent after this
+    // stop, here or in another tab, is answered on it once that card has run.
     const ac = streamAcRef.current;
-    window.setTimeout(() => {
-      if (ac && streamAcRef.current === ac) {
-        dropStream();
-        markStopped();
+    const asked = (): number => threadRef.current?.items.filter((x) => x.role === "user").length ?? 0;
+    const askedAtStop = asked();
+    const giveUp = (): void => {
+      if (!ac || streamAcRef.current !== ac || asked() > askedAtStop) return;
+      if (
+        threadRef.current?.items.some((x) => x.role === "action" && (x.status === "running" || x.status === "queued"))
+      ) {
+        window.setTimeout(giveUp, 3000);
+        return;
       }
-    }, 3000);
+      dropStream();
+      markStopped();
+    };
+    window.setTimeout(giveUp, 3000);
     try {
       await call("ai-stop", { thread: id });
     } catch (e) {
@@ -445,8 +483,13 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
   );
 
   const applyResult = useCallback(
-    (out: { thread?: AiThread | null; threads?: AiThreadSummary[] }) => {
-      if (out.thread) setThread(out.thread);
+    (out: { thread?: AiThread | null; threads?: AiThreadSummary[] }, decided?: readonly AiItem[]) => {
+      const next = out.thread;
+      // A turn this page follows goes on as the answer travels; its stream has what came since, so only the
+      // cards the answer decided are taken.
+      if (next && streamAcRef.current && threadRef.current?.id === next.id)
+        setThread((prev) => withCards(prev, decided || next.items));
+      else if (next) setThread(next);
       if (Array.isArray(out.threads)) setThreads(out.threads);
     },
     [setThread],
@@ -462,15 +505,19 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       }
       setBusyActionId(actionId);
       try {
-        const out = await call<{ thread?: AiThread; threads?: AiThreadSummary[]; item?: { status?: string } }>(
+        const out = await call<{ thread?: AiThread; threads?: AiThreadSummary[]; item?: AiActionItem }>(
           "ai-action",
           {},
           { body: { thread: id, actionId, approve: approve ? "1" : "0" } },
         );
-        applyResult(out);
-        const applied = approve && out.item?.status === "done";
-        let note = t("Action canceled");
-        if (approve) note = applied ? t("Action executed and applied") : t("Action execution failed");
+        applyResult(out, out.item ? [out.item] : []);
+        // The card's state as the service has it, which another tab or the page's batch may have set first.
+        const status = out.item?.status;
+        const applied = status === "done";
+        let note = t("Action execution failed");
+        if (applied) note = t("Action executed and applied");
+        else if (status === "running" || status === "queued") note = t("This action is already being executed");
+        else if (status === "canceled") note = t("Action canceled");
         hostRef.current.toast(note);
         if (applied && hostRef.current.view !== "ai") hostRef.current.refreshData();
       } catch (e) {
@@ -498,10 +545,19 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
           threads?: AiThreadSummary[];
           ok: number;
           failed: number;
+          canceled: number;
           count: number;
         }>("ai-batch-action", {}, { body: { thread: id, approve: approve ? "1" : "0" } });
         applyResult(out);
         if (!approve) hostRef.current.toast(t("Actions canceled: {n}", { n: out.count }));
+        else if (out.canceled)
+          hostRef.current.toast(
+            t("Executed: {ok}, failed: {failed}, canceled: {canceled}", {
+              ok: out.ok,
+              failed: out.failed,
+              canceled: out.canceled,
+            }),
+          );
         else if (out.failed)
           hostRef.current.toast(t("Executed: {ok}, failed: {failed}", { ok: out.ok, failed: out.failed }));
         else hostRef.current.toast(t("Executed: {ok}", { ok: out.ok }));
@@ -646,6 +702,10 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       batchAction: (approve) => void resolveBatch(approve),
       verifyAction: (title) =>
         void send(t('Please verify whether "{title}", which was just executed, took effect as expected.', { title })),
+      checkAction: (title) =>
+        void send(
+          t('The service restarted while "{title}" was running. Please check whether it took effect.', { title }),
+        ),
       copyText: (text, btn, what) => hostRef.current.copyText(text, btn, what),
       closePacket: () => hostRef.current.closePacket(),
       clearScope: () => hostRef.current.clearScope(),

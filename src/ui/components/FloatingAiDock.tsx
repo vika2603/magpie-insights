@@ -190,6 +190,11 @@ export function FloatingAiDock({
   const { text: streamText, status: statusText } = useLiveText(snapshot.live);
   const items = snapshot.thread?.items || [];
   const running = snapshot.running;
+  // While the turn waits for a decision on its cards, a message declines them and the turn goes on with it.
+  const waiting = running && Boolean(snapshot.thread?.waiting);
+  // Once a card is confirmed, the status line follows its execution until the turn waits again.
+  const awaitingUser =
+    waiting && !items.some((x) => x.role === "action" && (x.status === "running" || x.status === "queued"));
   const pendingCount = items.filter((x) => x.role === "action" && x.status === "pending").length;
   const batchBusy = Boolean(snapshot.busyActionId);
 
@@ -410,7 +415,7 @@ export function FloatingAiDock({
   };
 
   const handleSubmit = () => {
-    if (running) return;
+    if (running && !waiting) return;
     const text = draft.trim();
     if (!text) return;
     setDraft("");
@@ -570,7 +575,9 @@ export function FloatingAiDock({
             <div className="ai-stream">
               <AiMessages items={items} running={running} busyActionId={snapshot.busyActionId} actions={actions} />
 
-              {pendingCount >= 2 && !running && <AiBatchBar count={pendingCount} busy={batchBusy} actions={actions} />}
+              {pendingCount >= 2 && (!running || waiting) && (
+                <AiBatchBar count={pendingCount} busy={batchBusy} actions={actions} />
+              )}
 
               {running &&
                 (streamText ? (
@@ -581,8 +588,8 @@ export function FloatingAiDock({
                   </div>
                 ) : (
                   <div className="ai-status-bar">
-                    <i className="ai-spinner" />
-                    <span>{statusText || t("Thinking…")}</span>
+                    {!awaitingUser && <i className="ai-spinner" />}
+                    <span>{awaitingUser ? t("Waiting for your confirmation…") : statusText || t("Thinking…")}</span>
                   </div>
                 ))}
 
@@ -620,7 +627,7 @@ export function FloatingAiDock({
                 }
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  if (!running) handleSubmit();
+                  handleSubmit();
                 }
               }}
             />
@@ -635,11 +642,12 @@ export function FloatingAiDock({
                 <ChevronIcon />
               </button>
               <span className="grow" />
-              {running ? (
+              {running && (
                 <button type="button" className="btn-stop" onClick={actions.stop}>
                   {t("Stop")}
                 </button>
-              ) : (
+              )}
+              {(!running || waiting) && (
                 <button type="button" className="btn-primary" disabled={!draft.trim()} onClick={handleSubmit}>
                   {t("Send")}
                 </button>

@@ -230,7 +230,8 @@ export interface AiToolItem {
   detail?: string;
 }
 
-export type AiActionStatus = "pending" | "done" | "failed" | "canceled";
+/** `queued`: approved by "Confirm all" and not started yet. */
+export type AiActionStatus = "pending" | "queued" | "running" | "done" | "failed" | "canceled" | "interrupted";
 
 export interface AiActionItem {
   role: "action";
@@ -277,6 +278,8 @@ export interface AiThreadView {
   scope: FilterState | null;
   scopeLabel: string;
   running: boolean;
+  /** The running turn waits for the user to confirm or cancel an action card. */
+  waiting: boolean;
   statusText: string;
   streamingText: string;
   error: string;
@@ -296,6 +299,7 @@ export interface AiThreadSummary {
 /** Events of a running turn, sent as SSE or as `window.__aiEv` calls in a streamed page. */
 export type AiEventName =
   | "thread"
+  | "user"
   | "status"
   | "delta"
   | "assistant_done"

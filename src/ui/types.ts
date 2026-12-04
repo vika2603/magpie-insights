@@ -8,6 +8,8 @@ export interface AiThread {
   title?: string;
   model?: string;
   running?: boolean;
+  /** The running turn waits for the user to confirm or cancel an action card. */
+  waiting?: boolean;
   statusText?: string;
   streamingText?: string;
   error?: string;
@@ -35,6 +37,8 @@ export interface AiBridgeActions {
   approveAction: (actionId: string, approve: boolean) => void;
   batchAction: (approve: boolean) => void;
   verifyAction: (title: string) => void;
+  /** Asks the AI whether an action a restart interrupted took effect. */
+  checkAction: (title: string) => void;
   copyText: (text: string, btn: HTMLElement | null, what: string) => void;
   closePacket: () => void;
   clearScope: () => void;

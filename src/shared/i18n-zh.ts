@@ -40,8 +40,12 @@ export const ZH: Record<string, string> = {
   "New chat": "新对话",
   "The service restarted and interrupted this reply. You can send a follow-up to continue.":
     "服务曾重启，该轮回复已中断，可继续追问",
+  "The service restarted while this reply waited for your decision. Confirm or cancel the open card to continue.":
+    "服务曾重启，该轮回复在等待你决定时中断。确认或取消待确认的卡片即可继续",
   "Action not found": "未找到对应的操作",
   "Running: {label}…": "正在{label}…",
+  "Executing: {title}…": "正在执行：{title}…",
+  "Waiting for your confirmation…": "等待你确认…",
   "Starting…": "正在启动…",
   "Preparing final summary…": "正在整理最终结论…",
   "Analyzing tool results (step {step})…": "正在根据工具结果继续分析（第 {step} 步）…",
@@ -313,6 +317,7 @@ export const ZH: Record<string, string> = {
   "Copied{what}": "已复制{what}",
   "Executed: {ok}": "已执行 {ok} 项",
   "Executed: {ok}, failed: {failed}": "已执行 {ok} 项，失败 {failed} 项",
+  "Executed: {ok}, failed: {failed}, canceled: {canceled}": "已执行 {ok} 项，失败 {failed} 项，取消 {canceled} 项",
   "No messages in this chat yet": "当前还没有对话内容",
   "Execution failed: {message}": "执行失败：{message}",
   "Batch action failed: {message}": "批量操作失败：{message}",
@@ -320,6 +325,8 @@ export const ZH: Record<string, string> = {
     "插件连接、管理 Key 与默认模型设置（无需手写 JSON）",
   "Action executed and applied": "操作已执行生效",
   "Action execution failed": "操作执行失败",
+  "This action is already being executed": "该操作已在执行",
+  Queued: "排队待执行",
   "Data packet": "数据包",
   "Data from {source}": "数据来自{source}",
   "Last sync failed: {error}": "最近一次同步失败：{error}",
@@ -347,6 +354,11 @@ export const ZH: Record<string, string> = {
   "Please select a model first": "请先选择模型",
   'Please verify whether "{title}", which was just executed, took effect as expected.':
     "请帮我复查刚才执行的「{title}」是否已按预期生效。",
+  'The service restarted while "{title}" was running. Please check whether it took effect.':
+    "执行「{title}」期间服务曾重启，请帮我核实它是否已生效。",
+  "The service restarted while this ran; magpie's state was not checked.":
+    "执行期间服务曾重启，尚未核实 magpie 的实际状态。",
+  "Ask AI to check": "让 AI 核实",
   "Failed to read usage from magpie": "读取 magpie 用量失败",
   "Costs are estimated by magpie based on its pricing table": "费用为 magpie 按价格表的估算",
   "No data to export yet": "还没有可导出的数据",

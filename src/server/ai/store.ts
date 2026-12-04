@@ -7,14 +7,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { localeTag, msg, t } from "../../shared/i18n.ts";
-import type {
-  AiActionStatus,
-  AiEventName,
-  AiItem,
-  AiThreadSummary,
-  AiThreadView,
-  FilterState,
-} from "../../shared/types.ts";
+import type { AiEventName, AiItem, AiThreadSummary, AiThreadView, FilterState } from "../../shared/types.ts";
 import type { ChatMessage } from "../magpie.ts";
 import type { PendingActionPlan } from "../tools/index.ts";
 import type { ActionStep } from "../tools/steps.ts";
@@ -24,10 +17,43 @@ const MAX_MESSAGES = 40;
 /** Items kept per thread when saved to disk. */
 const MAX_SAVED_ITEMS = 80;
 
-/** A planned write action. `running` while its commands execute, so a second confirmation is a no-op. */
-export type AiAction = Omit<PendingActionPlan, "status"> & { status: AiActionStatus | "running" };
+/**
+ * A planned write action. `running` while its steps execute, so a second confirmation is a no-op; `interrupted` when
+ * the service stopped during that, which leaves its outcome unknown. `toolCallId` names the write call that planned
+ * it, whose result in the model's history says what became of the card.
+ */
+export type AiAction = PendingActionPlan & { toolCallId?: string };
 
 export type AiListener = (event: AiEventName, data: unknown) => void;
+
+/** How the user decided on an action card a turn waits for. */
+export type ActionOutcome =
+  | { status: "done" | "failed"; output: string }
+  | { status: "declined"; message?: string }
+  | { status: "stopped" };
+
+/** A message the user sent while the turn waited, with the screen snapshot sent along with it. */
+export interface HeldMessage {
+  text: string;
+  viewport: string;
+}
+
+/** A running turn's wait for the user's decisions on the cards of one model reply; kept in memory only. */
+export interface CardWait {
+  /** The cards' action ids. */
+  ids: string[];
+  /** Outcomes of the cards decided so far. */
+  outcomes: Map<string, ActionOutcome>;
+  /**
+   * Messages sent meanwhile; once no card executes, they decline the cards still undecided. Those sent after the
+   * latest stop are a new request, which the next turn answers.
+   */
+  messages: HeldMessage[];
+  /** Messages a stop canceled before they were answered; the history keeps them, unanswered. */
+  dropped: HeldMessage[];
+  /** Has the turn look at the wait again. */
+  wake: () => void;
+}
 
 export interface AiThread {
   id: string;
@@ -44,11 +70,13 @@ export interface AiThread {
   error: string;
   /** History sent to the model. */
   messages: ChatMessage[];
-  /** Results of actions confirmed during a turn; added to `messages` once the turn ends. */
+  /** Outcomes of actions decided during a turn that does not wait for them; added to `messages` once the turn ends. */
   pendingSystemNotes: string[];
   /** What the page shows. */
   items: AiItem[];
   actions: Map<string, AiAction>;
+  /** The running turn's wait for the user's decisions, from its first card of a reply until they are all decided. */
+  wait: CardWait | null;
   /** Abort controller of the running turn; a turn whose controller was replaced stops writing. */
   ac: AbortController | null;
   listeners: Set<AiListener>;
@@ -85,7 +113,12 @@ interface SavedThread {
 // translated when the thread is sent to the page.
 const NEW_TITLE = msg("New chat");
 const INTERRUPTED = msg("The service restarted and interrupted this reply. You can send a follow-up to continue.");
-const shown = (text: string): string => (text === NEW_TITLE || text === INTERRUPTED ? t(text) : text);
+// A follow-up would decline the open card, so the thread goes on through the card instead.
+const INTERRUPTED_WAIT = msg(
+  "The service restarted while this reply waited for your decision. Confirm or cancel the open card to continue.",
+);
+const shown = (text: string): string =>
+  text === NEW_TITLE || text === INTERRUPTED || text === INTERRUPTED_WAIT ? t(text) : text;
 
 /** Thread ids are 8 hex digits (see `AiStore.create`); anything else from a request is ignored. */
 export function safeThreadId(v: unknown): string {
@@ -112,6 +145,42 @@ export function trimMessages<T extends { role: string }>(messages: T[], max = MA
     while (idx > 0 && body[idx]?.role !== "user") idx--;
   }
   return [...head, ...body.slice(idx)];
+}
+
+/**
+ * Whether the thread's running turn waits for the user's decisions on its cards, including while a confirmed one
+ * executes; a message sent meanwhile goes to that turn.
+ */
+export function waitsForUser(thread: AiThread): boolean {
+  return thread.running && thread.wait !== null;
+}
+
+/**
+ * Settles the actions a restart cut off. One that ran is interrupted: its outcome is unknown, so it is never run again,
+ * and its write call's result says so, or a note where that result is no longer in the history. One that "Confirm
+ * all" queued never started, so it is pending again.
+ */
+function settleCutOff(actions: Map<string, AiAction>, items: AiItem[], messages: ChatMessage[]): void {
+  for (const action of actions.values()) {
+    if (action.status !== "running" && action.status !== "queued") continue;
+    action.status = action.status === "running" ? "interrupted" : "pending";
+    for (const x of items) if (x.role === "action" && x.actionId === action.actionId) x.status = action.status;
+    if (action.status === "pending") continue;
+    const result = messages.find((m) => m.role === "tool" && m.tool_call_id && m.tool_call_id === action.toolCallId);
+    if (result) {
+      result.content = JSON.stringify({
+        status: "interrupted",
+        title: action.title,
+        command: action.commandPreview,
+        note: "The user confirmed this action, but the service restarted while it ran. Its outcome is unknown and magpie's state was not checked: check the current configuration before saying whether it took effect, and do not run it again unless the user asks.",
+      });
+    } else {
+      messages.push({
+        role: "user",
+        content: `[System notice] The service restarted while the action "${action.title}" (${action.commandPreview}) was running. Its outcome is unknown and magpie's state was not checked; do not assume it took effect.`,
+      });
+    }
+  }
 }
 
 let tmpSeq = 0;
@@ -145,6 +214,10 @@ export class AiStore {
         if (!s?.id) continue;
         const actions = new Map<string, AiAction>();
         for (const a of s.actions || []) if (a?.actionId) actions.set(a.actionId, fromSaved(a));
+        const items = Array.isArray(s.items) ? s.items : [];
+        const messages = trimMessages(Array.isArray(s.messages) ? s.messages : []);
+        settleCutOff(actions, items, messages);
+        const open = [...actions.values()].some((a) => a.status === "pending");
         this.threads.set(s.id, {
           id: s.id,
           title: s.title || NEW_TITLE,
@@ -157,11 +230,12 @@ export class AiStore {
           statusText: "",
           streamingText: "",
           // A thread saved while running was cut off by a restart.
-          error: s.running ? s.error || INTERRUPTED : s.error || "",
-          messages: trimMessages(Array.isArray(s.messages) ? s.messages : []),
+          error: s.running ? s.error || (open ? INTERRUPTED_WAIT : INTERRUPTED) : s.error || "",
+          messages,
           pendingSystemNotes: [],
-          items: Array.isArray(s.items) ? s.items : [],
+          items,
           actions,
+          wait: null,
           ac: null,
           listeners: new Set(),
         });
@@ -288,6 +362,7 @@ export class AiStore {
       pendingSystemNotes: [],
       items: [],
       actions: new Map(),
+      wait: null,
       ac: null,
       listeners: new Set(),
     };
@@ -323,6 +398,7 @@ export class AiStore {
       scope: t.scope,
       scopeLabel: t.scopeLabel,
       running: t.running,
+      waiting: waitsForUser(t),
       statusText: t.statusText,
       streamingText: t.streamingText,
       error: shown(t.error),

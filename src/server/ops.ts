@@ -7,6 +7,7 @@ import { fmtRangeName } from "../shared/format.ts";
 import { currentLang, localeTag, t } from "../shared/i18n.ts";
 import { viewDataKey } from "../shared/params.ts";
 import type {
+  AiThreadView,
   ConfigPublicView,
   ConfigValues,
   FilterState,
@@ -22,7 +23,15 @@ import type {
 import { buildViewportContext } from "../shared/viewport.ts";
 import type { DayOption } from "../shared/views.ts";
 import type { AiThread } from "./ai/index.ts";
-import { type AiStore, pickDefaultModel, resolveAction, resolveBatchActions, startAgentTurn } from "./ai/index.ts";
+import {
+  type AiStore,
+  continueAfterActions,
+  pickDefaultModel,
+  resolveAction,
+  resolveBatchActions,
+  startAgentTurn,
+  stopTurn,
+} from "./ai/index.ts";
 import type { ViewState } from "./build.ts";
 import { build, ledgerSpans } from "./build.ts";
 import type { ConfigStore } from "./config.ts";
@@ -368,6 +377,14 @@ export function createOps(options: OpsOptions): Ops {
     }
   };
 
+  /** After outcomes went into a thread's history as notes, the thread as its continuation turn starts, if one does. */
+  const continued = (noted: boolean, threadId: string): { thread?: AiThreadView | null } => {
+    if (!noted) return {};
+    const opts = { magpie, ledger, store: aiStore, threadId, canWrite: canWrite(), bin: magpieBin };
+    const thread = continueAfterActions(opts);
+    return thread ? { thread: aiStore.serialize(thread) } : {};
+  };
+
   const sync = async (): Promise<void> => {
     magpie.clear();
     viewCache.clear();
@@ -423,7 +440,7 @@ export function createOps(options: OpsOptions): Ops {
 
     stop: async (input) => {
       const thread = aiStore.get(arg(input, "thread"));
-      if (thread?.running) thread.ac?.abort();
+      if (thread) stopTurn(thread);
       return ok({ ok: true });
     },
 
@@ -431,15 +448,16 @@ export function createOps(options: OpsOptions): Ops {
 
     action: async (input) => {
       try {
-        const result = await resolveAction({
+        const threadId = arg(input, "thread");
+        const { noted, ...result } = await resolveAction({
           magpie,
           store: aiStore,
-          threadId: arg(input, "thread"),
+          threadId,
           actionId: arg(input, "actionId"),
           approve: arg(input, "approve") === "1",
           bin: magpieBin,
         });
-        return ok({ ...result, threads: aiStore.list() });
+        return ok({ ...result, ...continued(noted, threadId), threads: aiStore.list() });
       } catch (e) {
         return ok({ error: safeErrorMessage(e) }, 400);
       }
@@ -447,14 +465,15 @@ export function createOps(options: OpsOptions): Ops {
 
     batch: async (input) => {
       try {
-        const result = await resolveBatchActions({
+        const threadId = arg(input, "thread");
+        const { noted, ...result } = await resolveBatchActions({
           magpie,
           store: aiStore,
-          threadId: arg(input, "thread"),
+          threadId,
           approve: arg(input, "approve") === "1",
           bin: magpieBin,
         });
-        return ok({ ...result, threads: aiStore.list() });
+        return ok({ ...result, ...continued(noted, threadId), threads: aiStore.list() });
       } catch (e) {
         return ok({ error: safeErrorMessage(e) }, 400);
       }

@@ -4,6 +4,6 @@ export { resolveAction, resolveBatchActions } from "./actions.ts";
 export { pickDefaultModel } from "./prompt.ts";
 export type { AiListener, AiThread } from "./store.ts";
 export { AiStore, trimMessages } from "./store.ts";
-export { startAgentTurn } from "./turn.ts";
+export { continueAfterActions, startAgentTurn, stopTurn } from "./turn.ts";
 export type { AiViewData } from "./view.ts";
 export { aiView } from "./view.ts";

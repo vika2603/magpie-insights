@@ -1188,23 +1188,36 @@ test("AI assistant: read-only tools, allowlisted write action cards, POST SSE, b
     const st = JSON.parse(page.body.match(/<script id="state" type="application\/json">([\s\S]*?)<\/script>/)[1]);
     assert.equal(st.data.canWrite, true);
 
-    // POST SSE with a long question
-    const sse = await fetchRaw(
-      `/?format=ai-chat&token=${st.token}`,
-      { Origin: "null", "Content-Type": "text/plain;charset=UTF-8" },
-      JSON.stringify({ am: "claude-sonnet-5-5", ask: `Set a limit and concurrency ${"x".repeat(2500)}` }),
-    );
-    assert.equal(sse.status, 200);
-    assert.ok(sse.body.includes("event: tool"));
-    assert.ok(sse.body.includes("event: action"));
-    const done = JSON.parse(sse.body.match(/event: done\ndata: ([^\n]+)/)[1]);
-    savedTid = done.thread.id;
-    const toolItem = done.thread.items.find((x) => x.role === "tool");
-    assert.ok(toolItem.detail?.includes("costUsd"));
-    const actItems = done.thread.items.filter((x) => x.role === "action");
-    assert.equal(actItems.length, 2);
+    // POST SSE with a long question; the turn waits on its 2 cards, so the stream stays open until they are decided
+    let sseText = "";
+    const sseEnd = new Promise((resolve) => {
+      const r = http.request(
+        {
+          host: "127.0.0.1",
+          port,
+          path: `/?format=ai-chat&token=${st.token}`,
+          method: "POST",
+          headers: { Origin: "null", "Content-Type": "text/plain;charset=UTF-8" },
+        },
+        (res) => {
+          assert.equal(res.statusCode, 200);
+          res.on("data", (c) => {
+            sseText += c;
+          });
+          res.on("end", resolve);
+        },
+      );
+      r.end(JSON.stringify({ am: "claude-sonnet-5-5", ask: `Set a limit and concurrency ${"x".repeat(2500)}` }));
+    });
+    for (const end = Date.now() + 5000; sseText.split("event: action").length < 3; ) {
+      assert.ok(Date.now() < end, "both cards are shown");
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    savedTid = JSON.parse(sseText.match(/event: thread\ndata: ([^\n]+)/)[1]).thread.id;
+    assert.ok(sseText.includes("event: tool"));
+    assert.ok(!sseText.includes("event: done"));
 
-    // Batch-approve and execute the 2 cards
+    // Batch-approve and execute the 2 cards; the turn then goes on to its reply
     const batchRes = await fetchRaw(
       "/?format=ai-batch-action",
       { Origin: "null" },
@@ -1218,6 +1231,14 @@ test("AI assistant: read-only tools, allowlisted write action cards, POST SSE, b
       ["gateway-keys/limit-key", { key: "k1", limit: { period: "day", cost: 300 }, index: 1 }],
       ["gateway-keys/concurrency-key", { key: "k1", maxConcurrency: 3 }],
     ]);
+    await sseEnd;
+    const done = JSON.parse(sseText.match(/event: done\ndata: ([^\n]+)/)[1]);
+    const toolItem = done.thread.items.find((x) => x.role === "tool");
+    assert.ok(toolItem.detail?.includes("costUsd"));
+    assert.deepEqual(
+      done.thread.items.filter((x) => x.role === "action").map((x) => x.status),
+      ["done", "done"],
+    );
 
     // Plain navigation with a 303 answer (works behind Cloudflare Access)
     const navRun = await fetchRaw(

@@ -53,6 +53,16 @@ function ActionCard({
   let badgeText = t("Pending confirmation");
   let badgeKind = "warn";
   switch (action.status) {
+    case "queued":
+      badgeText = t("Queued");
+      break;
+    case "running":
+      badgeText = t("Executing…");
+      break;
+    case "interrupted":
+      badgeText = t("Interrupted");
+      badgeKind = "danger";
+      break;
     case "done":
       badgeText = t("Executed");
       badgeKind = "ok";
@@ -101,6 +111,20 @@ function ActionCard({
             {t("Ask AI to review results")}
           </button>
         </div>
+      )}
+      {action.status === "interrupted" && (
+        <>
+          <div className="ai-action-out">
+            {t("The service restarted while this ran; magpie's state was not checked.")}
+          </div>
+          {!running && (
+            <div className="ai-action-btns">
+              <button type="button" className="text" onClick={() => actions.checkAction(action.title)}>
+                {t("Ask AI to check")}
+              </button>
+            </div>
+          )}
+        </>
       )}
       {action.output && <div className="ai-action-out">{action.output}</div>}
     </div>

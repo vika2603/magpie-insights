@@ -389,9 +389,21 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
       messages,
       onDelta,
     }: {
-      messages?: { role?: string; content?: string }[];
+      messages?: { role?: string; content?: string; tool_call_id?: string }[];
       onDelta?: (chunk: string) => void;
     }) {
+      const last = messages?.at(-1);
+      if (last?.role === "tool" && last.tool_call_id === "tc-cap") {
+        const ran = JSON.parse(String(last.content)).status === "succeeded";
+        const text = ran ? "Concurrency of team-alpha is now 2." : "Left team-alpha as it was.";
+        onDelta?.(text);
+        return { text, toolCalls: [], usage: { prompt_tokens: 30, completion_tokens: 8 } };
+      }
+      if (String(last?.content || "").includes("cap team-alpha")) {
+        const args = { keyId: "team-alpha", concurrency: "2", reason: "e2e" };
+        const call = { name: "set_key_concurrency", arguments: JSON.stringify(args) };
+        return { text: "", toolCalls: [{ id: "tc-cap", type: "function", function: call }] };
+      }
       if (messages?.at(-1)?.role === "tool") {
         const text = "The dashboard shows the day.";
         onDelta?.(text);
@@ -7708,6 +7720,310 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       assert.deepEqual(consoleErrors, []);
     } finally {
       l.drop(now - 3 * 3600_000, now, routeIn(32000, 32100));
+    }
+  });
+
+  /**
+   * Gives the stub magpie the management API calls a confirmed change makes, noting each in `calls` once it took
+   * `delayMs`; the returned function takes them away again.
+   */
+  const withAdmin = (calls: unknown[], delayMs = 0): (() => void) => {
+    assert.ok(magpieStub);
+    const stub = magpieStub as unknown as Record<string, unknown>;
+    magpieStub.hasAdmin = true;
+    stub.admin = async (call: string, body: unknown) => {
+      if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
+      calls.push([call, body]);
+    };
+    stub.clear = () => {};
+    return () => {
+      if (magpieStub) magpieStub.hasAdmin = false;
+      delete stub.admin;
+      delete stub.clear;
+    };
+  };
+
+  /** Asks the AI page in a new chat for a change, and waits for its card and the turn waiting for the user. */
+  const planChange = async (): Promise<{ status: string; spinner: boolean; stop: boolean; send: boolean }> => {
+    await setViewport(1280, 800, false);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=ai&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
+    const newChat = await evalIn<boolean>(`(() => {
+      const btn = [...document.querySelectorAll(".ai-subbar button")].find((b) => b.textContent.includes("New chat"));
+      btn?.click();
+      return Boolean(btn);
+    })()`);
+    if (newChat) await waitFor(() => evalIn<boolean>(`!document.querySelector(".ai-stream .ai-msg-bot")`));
+    await evalIn(`(() => {
+      const box = document.getElementById("ai-input");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, "cap team-alpha at 2 concurrent requests");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    })()`);
+    return waitFor(() =>
+      evalIn<{ status: string; spinner: boolean; stop: boolean; send: boolean } | null>(`(() => {
+        const status = document.getElementById("ai-live-status")?.textContent || "";
+        if (!document.querySelector(".ai-action.pending") || !status.includes("confirmation")) return null;
+        return {
+          status,
+          spinner: Boolean(document.querySelector(".ai-status-bar .ai-spinner")),
+          stop: Boolean(document.querySelector("[data-ai-stop]")),
+          send: Boolean(document.querySelector("[data-ai-send]")),
+        };
+      })()`),
+    );
+  };
+
+  test("a planned change waits for the user's confirmation, and once confirmed it runs and the reply goes on without another message", async () => {
+    clearErrors();
+    const adminCalls: unknown[] = [];
+    const restore = withAdmin(adminCalls);
+    try {
+      assert.deepEqual(
+        await planChange(),
+        { status: "Waiting for your confirmation…", spinner: false, stop: true, send: true },
+        "the turn waits for the user, who can stop it or answer instead",
+      );
+      assert.deepEqual(adminCalls, [], "nothing runs before the confirmation");
+
+      await evalIn(`document.querySelector(".ai-action.pending .ai-action-btns .btn-primary").click()`);
+      await waitFor(
+        () =>
+          evalIn<boolean>(`(() => {
+            const text = document.querySelector(".ai-stream")?.textContent || "";
+            return text.includes("Concurrency of team-alpha is now 2.") && !document.querySelector("[data-ai-stop]");
+          })()`),
+        8000,
+      );
+      assert.deepEqual(adminCalls, [["gateway-keys/concurrency-key", { key: "k1", maxConcurrency: 2 }]]);
+      assert.equal(await evalIn<number>(`document.querySelectorAll(".ai-action.done").length`), 1);
+      assert.equal(await evalIn<number>(`document.querySelectorAll(".ai-stream .ai-msg-user").length`), 1);
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      restore();
+    }
+  });
+
+  test("Stop while a confirmed change executes keeps the turn running until its outcome is in, then ends it with the change shown as run", async () => {
+    clearErrors();
+    const adminCalls: unknown[] = [];
+    const restore = withAdmin(adminCalls, 4500);
+    try {
+      await planChange();
+      await evalIn(`document.querySelector(".ai-action.pending .ai-action-btns .btn-primary").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-action.running"))`));
+      await evalIn(`document.querySelector("[data-ai-stop]").click()`);
+      // Past the page's 3 s fallback for a stop the service does not answer.
+      await new Promise((r) => setTimeout(r, 3600));
+      assert.deepEqual(
+        await evalIn(`({
+          stop: Boolean(document.querySelector("[data-ai-stop]")),
+          executing: Boolean(document.querySelector(".ai-action.running")),
+        })`),
+        { stop: true, executing: true },
+        "the page keeps the turn while the change executes",
+      );
+      assert.deepEqual(adminCalls, []);
+      await waitFor(
+        () =>
+          evalIn<boolean>(
+            `Boolean(document.querySelector(".ai-action.done") && !document.querySelector("[data-ai-stop]"))`,
+          ),
+        8000,
+      );
+      assert.deepEqual(adminCalls, [["gateway-keys/concurrency-key", { key: "k1", maxConcurrency: 2 }]]);
+      assert.ok(
+        !(await evalIn<string>(`document.querySelector(".ai-stream").textContent`)).includes(
+          "Concurrency of team-alpha",
+        ),
+        "a stopped turn does not ask the model again",
+      );
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      restore();
+    }
+  });
+
+  test("after a restart a thread with an open or interrupted card offers the card instead of Retry, and a Confirm the service already runs shows the card executing, not failed", async () => {
+    clearErrors();
+    const token = "a".repeat(32);
+    const id = "c0ffee01";
+    const actionId = "e2ecap01";
+    const ask = "cap team-alpha at 2 concurrent requests";
+    const call = { name: "set_key_concurrency", arguments: JSON.stringify({ keyId: "team-alpha", concurrency: "2" }) };
+    /** A thread the service saved while its turn ran, with a card in `status` unless that is empty. */
+    const savedThread = (threadId: string, cardId: string, status: string) => {
+      const action = {
+        actionId: cardId,
+        tool: "set_key_concurrency",
+        title: "Cap team-alpha at 2 concurrent requests",
+        reason: "e2e",
+        steps: [{ call: "gateway-keys/concurrency-key", body: { key: "k1", maxConcurrency: 2 } }],
+        commandPreview: 'admin gateway-keys/concurrency-key {"key":"k1","maxConcurrency":2}',
+        status,
+        output: "",
+        toolCallId: "tc-saved",
+      };
+      const { steps: _, ...card } = action;
+      const head = [
+        { role: "system", content: "sys" },
+        { role: "user", content: ask },
+      ];
+      return {
+        id: threadId,
+        title: "Cap team-alpha",
+        model: "claude-sonnet-5-5",
+        running: true,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        messages: status
+          ? [
+              ...head,
+              { role: "assistant", content: "", tool_calls: [{ id: "tc-saved", type: "function", function: call }] },
+              { role: "tool", tool_call_id: "tc-saved", content: JSON.stringify({ status: "awaiting_confirmation" }) },
+            ]
+          : head,
+        items: [{ role: "user", text: ask, at: "" }, ...(status ? [{ role: "action", ...card }] : [])],
+        actions: status ? [action] : [],
+      };
+    };
+    const threads = [
+      // Saved while the turn waited for the card, while the card ran, and while the model answered
+      savedThread(id, actionId, "pending"),
+      savedThread("c0ffee02", "e2ecap02", "running"),
+      savedThread("c0ffee03", "", ""),
+    ];
+    const open = async (threadId: string, ready: string) => {
+      await goto(
+        `http://127.0.0.1:${pluginPort}/?view=ai&thread=${threadId}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+      );
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(${JSON.stringify(ready)}))`));
+      return evalIn<{ banner: string; retry: boolean; check: boolean }>(`(() => {
+        const row = document.querySelector(".ai-err-row");
+        const buttons = [...document.querySelectorAll(".ai-stream button")].map((b) => b.textContent);
+        return {
+          banner: row?.textContent || "",
+          retry: [...(row?.querySelectorAll("button") || [])].some((b) => b.textContent === "Retry"),
+          check: buttons.includes("Ask AI to check"),
+        };
+      })()`);
+    };
+    const adminCalls: unknown[] = [];
+    const restore = withAdmin(adminCalls, 1500);
+    try {
+      // Past the debounce of a save the service may still have pending
+      await new Promise((r) => setTimeout(r, 400));
+      const file = path.join(tmpDir, "ai-threads.json");
+      const saved = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { version: 1, threads: [] };
+      const ids = new Set(threads.map((x) => x.id));
+      saved.threads = [...saved.threads.filter((x: { id?: string }) => !ids.has(x.id || "")), ...threads];
+      fs.writeFileSync(file, JSON.stringify(saved));
+      await startPlugin(token);
+      await setViewport(1280, 800, false);
+
+      const plain = await open("c0ffee03", ".ai-err-row");
+      assert.deepEqual([plain.retry, plain.check], [true, false], "a reply cut off without a card can be asked again");
+      const interrupted = await open("c0ffee02", ".ai-action.interrupted");
+      assert.deepEqual(
+        [interrupted.retry, interrupted.check],
+        [false, true],
+        "a card that may have run is checked, not asked for again",
+      );
+      const waiting = await open(id, ".ai-action.pending .btn-primary");
+      assert.match(waiting.banner, /Confirm or cancel the open card to continue\./);
+      assert.equal(waiting.retry, false, "an open card is decided, not asked for again");
+
+      // Another tab confirms the card first; this page has not heard of it.
+      const service = `http://127.0.0.1:${pluginPort}/`;
+      const other = fetch(`${service}?format=ai-action`, {
+        method: "POST",
+        body: JSON.stringify({ thread: id, actionId, approve: "1", pageToken: token }),
+      });
+      await waitFor(async () => {
+        const res = await fetch(`${service}?format=json&view=ai&thread=${id}&token=${token}`);
+        const state = (await res.json()) as { data?: { activeThread?: { items: { status?: string }[] } } };
+        return state.data?.activeThread?.items.some((x) => x.status === "running");
+      });
+      await evalIn(`document.querySelector(".ai-action.pending .btn-primary").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-action.running"))`));
+      assert.equal(
+        await evalIn<string>(`document.getElementById("toast")?.textContent || ""`),
+        "This action is already being executed",
+      );
+      assert.equal((await other).status, 200);
+      assert.deepEqual(adminCalls, [["gateway-keys/concurrency-key", { key: "k1", maxConcurrency: 2 }]], "it ran once");
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      restore();
+    }
+  });
+
+  test("a message sent while a confirmed change executes and then stopped, or sent between two stops, stays unanswered", async () => {
+    assert.ok(magpieStub);
+    clearErrors();
+    const adminCalls: unknown[] = [];
+    const restore = withAdmin(adminCalls, 3000);
+    const stub = magpieStub as unknown as Record<string, (...args: unknown[]) => unknown>;
+    const chat = stub.chatStream;
+    let modelCalls = 0;
+    stub.chatStream = (...args: unknown[]) => {
+      modelCalls++;
+      return chat.apply(magpieStub, args);
+    };
+    const users = () => evalIn<number>(`document.querySelectorAll(".ai-stream .ai-msg-user").length`);
+    const send = async (text: string) => {
+      await evalIn(`(() => {
+        const box = document.getElementById("ai-input");
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, ${JSON.stringify(text)});
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+        box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      })()`);
+      await waitFor(async () => (await users()) === 2);
+    };
+    const stop = async () => {
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-ai-stop]"))`));
+      await evalIn(`document.querySelector("[data-ai-stop]").click()`);
+      await new Promise((r) => setTimeout(r, 200));
+    };
+    try {
+      for (const order of [
+        ["send", "stop"],
+        ["stop", "send", "stop"],
+      ]) {
+        const at = order.join(", ");
+        adminCalls.length = 0;
+        await planChange();
+        modelCalls = 0;
+        await evalIn(`document.querySelector(".ai-action.pending .ai-action-btns .btn-primary").click()`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-action.running"))`));
+        for (const step of order) await (step === "send" ? send("what is my spend today?") : stop());
+        const ended = `Boolean(document.querySelector(".ai-action.done") && !document.querySelector("[data-ai-stop]"))`;
+        await waitFor(() => evalIn<boolean>(ended), 10_000);
+        await new Promise((r) => setTimeout(r, 800));
+        assert.equal(modelCalls, 0, `${at}: no model call answers the message`);
+        assert.equal(adminCalls.length, 1, `${at}: the confirmed change ran`);
+
+        // As the service has the thread
+        await goto(
+          `http://127.0.0.1:${pluginPort}/?view=ai&thread=${await evalIn<string>(`new URLSearchParams(location.search).get("thread")`)}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+        );
+        await waitFor(() => evalIn<boolean>(ended));
+        assert.deepEqual(
+          await evalIn(
+            `[...document.querySelectorAll(".ai-stream .ai-msg-user, .ai-stream .ai-msg-bot")].map((x) => x.className + ": " + x.textContent.slice(0, 40))`,
+          ),
+          ["ai-msg-user: cap team-alpha at 2 concurrent requests", "ai-msg-user: what is my spend today?"],
+          `${at}: the message stays as sent, with no answer`,
+        );
+      }
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      stub.chatStream = chat;
+      restore();
     }
   });
 });

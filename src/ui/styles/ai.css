@@ -305,6 +305,9 @@ body.is-ai header.bar .page-head {
   opacity: 0.68;
   border-left-color: var(--line);
 }
+.ai-action.interrupted {
+  border-left-color: var(--amber);
+}
 .ai-action-head {
   display: flex;
   flex-wrap: wrap;
@@ -355,6 +358,10 @@ body.is-ai header.bar .page-head {
 .ai-action.canceled .ai-action-out {
   background: var(--pill);
   color: var(--muted);
+}
+.ai-action.interrupted .ai-action-out {
+  background: var(--amber-soft);
+  color: var(--amber-ink);
 }
 .ai-batch-bar {
   display: flex;

@@ -24,9 +24,18 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
   const { text: streamText, status: statusText } = useLiveText(snapshot.live);
   const items = snapshot.thread?.items || [];
   const running = snapshot.running;
+  // While the turn waits for a decision on its cards, a message declines them and the turn goes on with it.
+  const waiting = running && Boolean(snapshot.thread?.waiting);
+  // Once a card is confirmed, the status line follows its execution until the turn waits again.
+  const awaitingUser =
+    waiting && !items.some((x) => x.role === "action" && (x.status === "running" || x.status === "queued"));
   const pendingCount = items.filter((x) => x.role === "action" && x.status === "pending").length;
   const batchBusy = Boolean(snapshot.busyActionId);
-  const lastUser = [...items].reverse().find((x) => x.role === "user");
+  const lastUserAt = items.map((x) => x.role).lastIndexOf("user");
+  const lastUser = items[lastUserAt];
+  // Asking again would plan the same change while its card is open, or one an interrupted card may have made.
+  const canRetry =
+    pendingCount === 0 && !items.slice(lastUserAt + 1).some((x) => x.role === "action" && x.status === "interrupted");
 
   // Grow the input box to fit its content.
   useLayoutEffect(() => {
@@ -149,7 +158,9 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
                 fullMeta
               />
 
-              {pendingCount >= 2 && !running && <AiBatchBar count={pendingCount} busy={batchBusy} actions={actions} />}
+              {pendingCount >= 2 && (!running || waiting) && (
+                <AiBatchBar count={pendingCount} busy={batchBusy} actions={actions} />
+              )}
 
               {streamText && (
                 <div className="ai-msg-bot">
@@ -161,9 +172,11 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
 
               {running && (
                 <div className="ai-status-bar">
-                  <i className="ai-spinner" />
+                  {!awaitingUser && <i className="ai-spinner" />}
                   <span id="ai-live-status">
-                    {statusText || snapshot.thread?.statusText || t("Running ({model})…", { model: snapshot.model })}
+                    {awaitingUser
+                      ? t("Waiting for your confirmation…")
+                      : statusText || snapshot.thread?.statusText || t("Running ({model})…", { model: snapshot.model })}
                   </span>
                 </div>
               )}
@@ -172,7 +185,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
                 <div className="notice bad ai-err-row">
                   <span>{t("Error: {error}", { error: snapshot.thread.error })}</span>
                   <span className="grow" />
-                  {lastUser && lastUser.role === "user" && !running && (
+                  {lastUser && lastUser.role === "user" && !running && canRetry && (
                     <button type="button" className="text action" onClick={() => actions.send(lastUser.text)}>
                       {t("Retry")}
                     </button>
@@ -197,7 +210,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !imeKey(e.nativeEvent)) {
                   e.preventDefault();
-                  if (!running) submitPrompt();
+                  if (!running || waiting) submitPrompt();
                 }
               }}
               placeholder={t("Ask about your data, or request magpie config changes")}
@@ -233,12 +246,13 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
                 </span>
               )}
               <span className="grow" />
-              <span id="ai-send-wrap">
-                {running ? (
-                  <button type="button" className="btn-stop" data-ai-stop onClick={actions.stop}>
-                    {t("Stop")}
-                  </button>
-                ) : (
+              {running && (
+                <button type="button" className="btn-stop" data-ai-stop onClick={actions.stop}>
+                  {t("Stop")}
+                </button>
+              )}
+              {(!running || waiting) && (
+                <span id="ai-send-wrap">
                   <button
                     type="button"
                     className="btn-primary"
@@ -248,8 +262,8 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
                   >
                     {t("Send")}
                   </button>
-                )}
-              </span>
+                </span>
+              )}
             </div>
           </div>
         </div>
