@@ -22,39 +22,48 @@ const NOW = Math.floor(Date.now() / DAY) * DAY - 1;
 /** magpie's date `n` days before the saved copy's last day, by its clock (UTC). */
 const dateBefore = (n) => new Date(NOW - n * DAY).toISOString().slice(0, 10);
 
-// Time budgets are multiples of the median time of a fixed reference workload, which the harness
-// runs in the same Bun process before the load, so that they follow the speed of the machine: a
-// slower one takes longer for the reference and for the service alike. The multiples were set on an
-// Apple M5 Max under magpie's Bun 1.4.5, where the reference took REF_CALIBRATION_MS, at about 1.5
-// times what it measured, and at least one reference for a view, as scheduling alone can take a few ms.
+// Time budgets are multiples of the time of a fixed reference workload that the harness runs in the
+// same Bun process, so that they follow the speed of the machine and how busy it is: the load is
+// measured against the reference's median before it, and each view by the median, over the
+// harness's rounds, of a build's time over that of the reference run just before it. On a Mac busy
+// with other work, a view's median stayed within a third of a quiet run's.
+//
+// Each multiple is about 1.7 times what an Apple M5 Max (arm64) measured under magpie's Bun 1.4.5,
+// and at least one reference, as scheduling alone takes a few ms. A view whose build and
+// serialization took twice as long measured 1.7 to 2 times its ratio there, as the request and the
+// answer's compression are not part of the build, so a much higher multiple would let it through.
+// GitHub's ubuntu-26.04 runner (x64) had ratios of at most about 1.3 times the Mac's, as estimated
+// from five runs that timed the reference only once before the load, so each multiple is at least
+// about 1.3 times its ratio there. A view over its budget has become slower than the machine it ran
+// on accounts for: look for a slowdown in the code it runs, not for a slower or busier machine.
 /** The reference's median time on the Mac where the multiples below were set, in ms. */
 const REF_CALIBRATION_MS = 20;
 /** References for the service to load the saved copy and answer its first view. */
 const LOAD_BUDGET = 105;
 /**
- * Each view measured: the query that builds it, the references the median of three builds may
- * take, and the KiB of its answer to a page that has the option lists.
+ * Each view measured: the query that builds it, the references a build may take (the median over
+ * the rounds), and the KiB of its answer to a page that has the option lists.
  */
 const VIEW_BUDGETS = {
-  "overview, all days": ["view=overview&period=all", 6, 400],
-  "overview, 30 days": ["view=overview&period=30d", 1.25, 90],
+  "overview, all days": ["view=overview&period=all", 3.7, 400],
+  "overview, 30 days": ["view=overview&period=30d", 1, 90],
   "overview, a range cut within days": [
     `view=overview&period=custom&from=${dateBefore(200)}&to=${dateBefore(100)}&fromAt=13:07&toAt=09:41`,
-    2,
+    1.4,
     170,
   ],
-  "analysis, all days by model and day": ["view=analysis&period=all&rows=model&cols=day", 3.5, 195],
-  "analysis, all days by session and week": ["view=analysis&period=all&rows=session&cols=week", 2.5, 150],
+  "analysis, all days by model and day": ["view=analysis&period=all&rows=model&cols=day", 2.2, 195],
+  "analysis, all days by session and week": ["view=analysis&period=all&rows=session&cols=week", 1.7, 150],
   "analysis, 30 days by agent": ["view=analysis&period=30d&rows=agent", 1, 65],
-  "sessions, all days": ["view=requests&period=all&mode=sessions", 1.75, 50],
+  "sessions, all days": ["view=requests&period=all&mode=sessions", 1.7, 50],
   "sessions, 7 days": ["view=requests&period=7d&mode=sessions", 1, 50],
-  "records by cost, all days": ["view=requests&period=all&mode=records&sort=cost", 1.75, 60],
-  "records, all days, page 40": ["view=requests&period=all&mode=records&page=40", 1.5, 60],
+  "records by cost, all days": ["view=requests&period=all&mode=records&sort=cost", 1.8, 60],
+  "records, all days, page 40": ["view=requests&period=all&mode=records&page=40", 1.4, 60],
   "records, 30 days": ["view=requests&period=30d&mode=records", 1, 65],
   // with every account paced against its quota history (stubMagpie)
-  "accounts, all days": ["view=accounts&period=all", 2.5, 410],
-  "anomalies, all days": ["view=anomalies&period=all", 2, 380],
-  "anomalies, all days, records open": ["view=anomalies&period=all&records=1", 2, 390],
+  "accounts, all days": ["view=accounts&period=all", 2, 410],
+  "anomalies, all days": ["view=anomalies&period=all", 1.6, 380],
+  "anomalies, all days, records open": ["view=anomalies&period=all&records=1", 1.6, 390],
 };
 /** KiB of the option lists, sent with the first answer and again only when they change. */
 const LISTS_BUDGET_KB = 70;
@@ -223,14 +232,15 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
   const rss = RSS_BUDGETS_MB[process.platform];
   const mib = (mb, budget) => `${mb.toFixed(1)} MiB${budget === undefined ? "" : ` of ${budget}`}`;
   t.diagnostic(
-    `reference ${got.refMs.toFixed(1)} ms, ${(got.refMs / REF_CALIBRATION_MS).toFixed(2)} times the calibration's; ` +
+    `reference ${got.refMs.toFixed(1)} ms before the load, ${got.roundRefMs.toFixed(1)} ms over the rounds, ` +
+      `${(got.roundRefMs / REF_CALIBRATION_MS).toFixed(2)} times the calibration's; ` +
       `rows ${got.rows}; load ${Math.round(got.loadMs)} ms of ${Math.round(loadBudget)}; ` +
       `ready ${mib(got.readyMB, rss?.ready)}; lists ${Math.round(got.listsKB)} KiB; ` +
       `peak ${mib(got.peakMB, rss?.peak)}; heap ${mib(got.heapMB, HEAP_BUDGET_MB)}; ` +
       Object.entries(got.views)
-        .map(([name, ms]) => {
-          const budget = VIEW_BUDGETS[name][1] * got.refMs;
-          return `${name} ${Math.round(ms)} ms of ${Math.round(budget)} ${Math.round(got.kb[name])} KiB`;
+        .map(([name, { ms, refs }]) => {
+          const multiple = VIEW_BUDGETS[name][1];
+          return `${name} ${refs.toFixed(2)} of ${multiple} references, ${Math.round(ms)} ms, ${Math.round(got.kb[name])} KiB`;
         })
         .join("; ") +
       (rss ? "" : `; no resident memory budgets on ${process.platform}`),
@@ -246,9 +256,8 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
   };
   within(got.loadMs <= loadBudget, `load took ${Math.round(got.loadMs)} ms, budget ${Math.round(loadBudget)}`);
   for (const [name, [, multiple, kb]] of Object.entries(VIEW_BUDGETS)) {
-    const ms = got.views[name];
-    const budget = multiple * got.refMs;
-    within(ms <= budget, `${name} took ${Math.round(ms)} ms, budget ${Math.round(budget)}`);
+    const { ms, refs } = got.views[name];
+    within(refs <= multiple, `${name} took ${refs.toFixed(2)} references (${Math.round(ms)} ms), budget ${multiple}`);
     assert.ok(got.kb[name] <= kb, `${name} sent ${Math.round(got.kb[name])} KiB, budget ${kb}`);
   }
   assert.ok(got.listsKB <= LISTS_BUDGET_KB, `lists of ${Math.round(got.listsKB)} KiB, budget ${LISTS_BUDGET_KB}`);

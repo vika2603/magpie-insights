@@ -1,15 +1,17 @@
 // Run by tests/budget.test.mjs under Bun: times a reference workload, starts the built service in
 // this process (with the environment the test sets), waits for its ledger to load the saved copy,
-// builds each view in argv[3] (a JSON list of [name, query]) three times, then MIXED_BUILDS views
-// in turn, and prints one JSON line with the reference's time, the load time, the option lists'
-// size, each view's median time and payload once the page has the lists, the number of records
-// listed over all days, the resident memory at ready and its peak, and the JS heap after a full
-// collection.
+// builds each view in argv[3] (a JSON list of [name, query]) once, then MIXED_BUILDS views in turn,
+// then every view in each of ROUNDS rounds, each build right after a run of the reference. Prints
+// one JSON line with the reference's time before the load and over the rounds, the load time, the
+// option lists' size, each view's payload once the page has the lists, its median time over the
+// rounds and the median of its times over the reference's, the number of records listed over all
+// days, the resident memory at ready and its peak, and the JS heap after a full collection.
 const server = process.argv[2];
 const views = JSON.parse(process.argv[3]);
 const port = Number(process.env.MAGPIE_INSIGHTS_PORT);
 const tokenFile = `${process.env.MAGPIE_INSIGHTS_CACHE}/magpie-insights/token`;
 const MIXED_BUILDS = 50;
+const ROUNDS = 7;
 const MB = 2 ** 20;
 const REF_ROWS = 770_000;
 const REF_WARMUPS = 3;
@@ -101,15 +103,18 @@ let bust = 0;
 let ls = "";
 /**
  * A view's JSON, built anew (`bust` keeps the service from answering from its cache), without the
- * option lists once their version is known.
+ * option lists once their version is known, and the ms until its text arrived: the service's work,
+ * without this harness's parse of it.
  */
 const get = async (query) => {
   const token = fs.readFileSync(tokenFile, "utf8");
+  const at = performance.now();
   const res = await fetch(`http://127.0.0.1:${port}/?format=json&${query}&bust=${++bust}&ls=${ls}&token=${token}`);
   const text = await res.text();
+  const ms = performance.now() - at;
   const body = JSON.parse(text);
   if (res.status !== 200 || body.error) throw new Error(`${query}: ${res.status} ${body.error || ""}`);
-  return { body, bytes: Buffer.byteLength(text) };
+  return { body, bytes: Buffer.byteLength(text), ms };
 };
 
 for (;;) {
@@ -127,16 +132,7 @@ for (;;) {
     };
     out.listsKB = Buffer.byteLength(JSON.stringify(state.body.lists)) / 1024;
     ls = state.body.lists.version;
-    for (const [name, query] of views) {
-      const times = [];
-      for (let k = 0; k < 3; k++) {
-        const at = performance.now();
-        const { bytes } = await get(query);
-        times.push(performance.now() - at);
-        out.kb[name] = bytes / 1024;
-      }
-      out.views[name] = median(times);
-    }
+    for (const [name, query] of views) out.kb[name] = (await get(query)).bytes / 1024;
     for (let k = 0; k < MIXED_BUILDS; k++) await get(views[k % views.length][1]);
     // Every record of the saved days is read by a view, not an empty copy.
     out.records = (await get("view=requests&period=all&mode=records")).body.data.totalRecords;
@@ -146,6 +142,27 @@ for (;;) {
     out.peakMB = process.resourceUsage().maxRSS / 1024;
     Bun.gc(true);
     out.heapMB = process.memoryUsage().heapUsed / MB;
+
+    // Each build is timed right after a run of the reference, so that both see the machine as busy
+    // as it is then; the rounds spread each view's builds over the whole phase, so that a busy
+    // stretch reaches only some of them. The first run after the views takes fresh memory and is
+    // slower, so it is not paired.
+    checksum += reference();
+    const pairs = Object.fromEntries(views.map(([name]) => [name, []]));
+    for (let round = 0; round < ROUNDS; round++) {
+      for (const [name, query] of views) {
+        Bun.gc(true);
+        const at = performance.now();
+        checksum += reference();
+        const ref = performance.now() - at;
+        pairs[name].push([ref, (await get(query)).ms]);
+      }
+    }
+    out.roundRefMs = median(Object.values(pairs).flatMap((list) => list.map(([ref]) => ref)));
+    for (const [name, list] of Object.entries(pairs)) {
+      out.views[name] = { ms: median(list.map(([, ms]) => ms)), refs: median(list.map(([ref, ms]) => ms / ref)) };
+    }
+    if (!Number.isFinite(checksum)) throw new Error("the reference workload gave no checksum");
     console.log(JSON.stringify(out));
     process.exit(0);
   }
