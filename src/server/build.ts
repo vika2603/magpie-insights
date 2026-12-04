@@ -88,6 +88,7 @@ export async function build(
         sort: q.get("sort") || "",
         whole,
         baseline: baselineWindow(baselineOf(q, ctx.clock), ui, win, ctx.clock),
+        tableSorts: true,
       });
       break;
     case "requests":

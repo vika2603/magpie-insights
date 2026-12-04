@@ -224,12 +224,33 @@ export function kindColor(k: string): string {
   return slot < 0 ? "var(--other)" : `var(--s${(slot ?? 0) + 1})`;
 }
 
-export function flagsOf(s: Pick<Stat, "calls" | "avgCost" | "hitRate" | "errors">): string[] {
-  const out: string[] = [];
-  if (s.calls >= 10 && s.avgCost >= 0.2) out.push(t("High cost per request"));
-  if (s.calls >= 10 && s.hitRate !== null && s.hitRate < 0.78) out.push(t("Low cache hit rate"));
-  if (s.calls >= 10 && s.errors / s.calls >= 0.05) out.push(t("High failure rate"));
-  return out;
+/** Levels past which a figure is worth a look. */
+const WARN_AT: Partial<Record<string, (v: number) => boolean>> = {
+  avgCost: (v) => v >= 0.2,
+  hitRate: (v) => v < 0.78,
+  failureRate: (v) => v >= 0.05,
+};
+
+/**
+ * Whether figure `m` of a row is worth a look: a cost per request of $0.20 or more, a cache hit rate under 78% or
+ * a failure rate of 5% or more, in a row of at least 10 requests and 1% of `totalCost`.
+ */
+export function warns(m: string, s: Stat, totalCost: number): boolean {
+  const past = WARN_AT[m];
+  const v = s[m as keyof Stat];
+  return past !== undefined && s.calls >= 10 && s.cost >= totalCost * 0.01 && typeof v === "number" && past(v);
+}
+
+/** A metric's value in at most three significant digits where the page is narrow: money shortened, the rest as usual. */
+export function fmtShort(m: string, v: number | null | undefined): string {
+  if (!(m === "cost" || m === "avgCost" || m === "costPerMTok") || v === null || v === undefined)
+    return fmtMetric(m, v);
+  const a = Math.abs(v);
+  if (a < 1e-9) return "$0";
+  const sign = v < 0 ? "-" : "";
+  if (a >= 1e6) return `${sign}$${Number((a / 1e6).toPrecision(3))}M`;
+  if (a >= 1e3) return `${sign}$${Number((a / 1e3).toPrecision(3))}k`;
+  return `${sign}$${Number(a.toPrecision(3))}`;
 }
 
 export function filterOf(dim: string, id: string): UrlChanges | null {

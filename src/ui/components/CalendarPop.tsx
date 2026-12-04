@@ -132,7 +132,10 @@ export function CalendarPop({
       aria-label={baseline ? t("Custom range…") : t("Custom")}
       onMouseDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onClose();
+        }
         keepTabInside(e.currentTarget, e);
       }}
     >

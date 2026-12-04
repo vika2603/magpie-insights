@@ -1,8 +1,9 @@
 // The main table of a view as CSV for copying. The service writes it from the view built whole,
 // every row and column for its filters, so a copy is the view's full result, not only the rows the
 // page shows (src/server/export.ts).
-import type { ViewId } from "./constants.ts";
-import { EFFICIENCY, KIND_LABELS } from "./constants.ts";
+import { type Change, changeUnit, flatColumns, rowChange, shareMode, shownCell } from "./analysisTable.ts";
+import type { Metric, ViewId } from "./constants.ts";
+import { KIND_LABELS, METRIC_NAMES } from "./constants.ts";
 import { fmtNames, fmtPct } from "./format.ts";
 import { t } from "./i18n.ts";
 import type { ViewDataMap } from "./views.ts";
@@ -16,26 +17,64 @@ const num = (v: number | null | undefined): string =>
   v === null || v === undefined || !Number.isFinite(Number(v)) ? "" : String(v);
 const when = (stamp: string | null | undefined): string => stamp || "";
 
-/** The view's table. */
-function tableData(state: TableView): { head: string[]; rows: string[][] } {
+/** Decimals of a metric as the page writes it: cents (four places under a cent), rates to a tenth of a percent. */
+function digitsOf(m: Metric, v: number): number {
+  if (m === "cost" || m === "avgCost" || m === "costPerMTok") return Math.abs(v) < 0.01 ? 4 : 2;
+  if (m === "hitRate" || m === "failureRate") return 3;
+  if (m === "readWrite") return 1;
+  return 0;
+}
+
+/** A metric's value rounded as the page shows it. */
+const rounded = (m: Metric, v: number | null | undefined): string =>
+  v === null || v === undefined || !Number.isFinite(Number(v))
+    ? ""
+    : Number(v).toLocaleString("en-US", { maximumFractionDigits: digitsOf(m, Number(v)), useGrouping: false });
+
+/** A change in the unit its column names (changeUnit), rounded as the page writes it. */
+function changeCell(m: Metric, ch: Change): string {
+  if (!ch) return "";
+  if (ch.unit === "new") return t("new");
+  if (ch.unit === "pct") return String(Math.round(ch.value * 100));
+  if (ch.unit === "pp") return String(Number((ch.value * 100).toFixed(1)));
+  return rounded(m, ch.value);
+}
+
+/** The view's table; `share` is how the analysis page shows its cells. */
+function tableData(state: TableView, share: string | null): { head: string[]; rows: string[][] } {
   if (state.view === "analysis") {
+    // The columns the page shows, in its order, with its cells' values or shares, rounded as it writes them.
     const d = state.data;
     const m = d.metric;
-    const prev = d.compare ? [d.compare.label] : [];
-    const prevOf = (r: { id: string }) => (d.compare ? [num(d.compare.rows[r.id])] : []);
+    const cmp = d.compare;
+    const change = (r: (typeof d.rows)[number]): string[] => (cmp ? [changeCell(m, rowChange(d, r))] : []);
+    const changeHead = cmp ? [t("Change ({unit})", { unit: changeUnit(m) })] : [];
     if (!d.colDim) {
+      const [first, ...rest] = flatColumns(d);
       return {
-        head: [d.dims[d.rowDim], ...EFFICIENCY.map(([, label]) => t(label)), ...prev],
-        rows: d.rows.map((r) => [r.name, ...EFFICIENCY.map(([k]) => num(r.stat[k])), ...prevOf(r)]),
+        head: [d.dims[d.rowDim], t(METRIC_NAMES[first]), ...changeHead, ...rest.map((k) => t(METRIC_NAMES[k]))],
+        rows: d.rows.map((r) => [
+          r.name,
+          rounded(first, r.stat[first]),
+          ...change(r),
+          ...rest.map((k) => rounded(k, r.stat[k])),
+        ]),
       };
     }
+    // Cells shown as shares of their row or column are written as fractions, as the other copies write shares.
+    const mode = shareMode(d, share);
+    const cell = (v: number | null) => (mode === "value" || v === null ? rounded(m, v) : String(Number(v.toFixed(3))));
+    const colHead = (name: string) => {
+      if (mode === "row") return t("{name} (share of row)", { name });
+      return mode === "col" ? t("{name} (share of column)", { name }) : name;
+    };
     return {
-      head: [d.dims[d.rowDim], ...d.columns.map((c) => c.name), t("Total"), ...prev],
+      head: [d.dims[d.rowDim], t("Total"), ...changeHead, ...d.columns.map((c) => colHead(c.name))],
       rows: d.rows.map((r) => [
         r.name,
-        ...d.columns.map((c) => (r.cells[c.id] ? num(r.cells[c.id][m]) : "")),
-        num(r.stat[m]),
-        ...prevOf(r),
+        rounded(m, r.stat[m]),
+        ...change(r),
+        ...d.columns.map((c) => cell(shownCell(d, r, c, mode))),
       ]),
     };
   }
@@ -197,9 +236,9 @@ function tableData(state: TableView): { head: string[]; rows: string[][] } {
   };
 }
 
-/** The view's table as CSV, and its number of rows. */
-export function tableCsv(state: TableView): { text: string; rows: number } {
-  const { head, rows } = tableData(state);
+/** The view's table as CSV, and its number of rows; `share` is how the analysis page shows its cells. */
+export function tableCsv(state: TableView, share: string | null = null): { text: string; rows: number } {
+  const { head, rows } = tableData(state, share);
   const cell = (raw: string) => {
     // Names and error texts come from upstream: one that starts like a formula stays text in a spreadsheet.
     const v = /^[=+\-@\t\r]/.test(raw) && !/^-?\d/.test(raw) ? `'${raw}` : raw;

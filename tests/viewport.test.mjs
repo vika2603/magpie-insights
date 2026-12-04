@@ -8,10 +8,10 @@ import { DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 
 const iso = (ms) => new Date(ms).toISOString();
 
-const snapshotOf = (magpie, rows, view, query) =>
+const snapshotOf = (magpie, rows, view, query, page = {}) =>
   withLang("en", async () => {
     const state = await build(magpie, ledgerOf(rows), view, new URLSearchParams(query));
-    return buildViewportContext({ view, ...state }).summary;
+    return buildViewportContext({ view, ...state, ...page }).summary;
   });
 
 test("the AI snapshot of a built accounts view lists key limits with their forecasts, idle keys and each account's cost change", async () => {
@@ -101,12 +101,89 @@ test("the AI snapshot of built request views has each record's tokens and error,
   assert.doesNotMatch(live, /NaN|undefined/);
 });
 
-test("the AI snapshot gives TTFT and duration p95 beside their averages", async () => {
+test("the AI snapshot gives TTFT and duration p95 beside their averages, in an analysis when it ranks by latency", async () => {
   const rows = [req(Date.now() - HOUR, { cost: 3, ttft_ms: 800 })];
   const overview = await snapshotOf(stubMagpie(), rows, "overview", "period=hours&hours=6");
   assert.match(overview, /TTFT: [^()]+ \(p95 [^()]+\) \(avg duration [^()]+ \(p95 [^()]+\),/);
-  const analysis = await snapshotOf(stubMagpie(), rows, "analysis", "period=hours&hours=6&rows=callerKey&cols=none");
-  assert.match(analysis, /TTFT [^()]+ \(p95 [^()]+\) · failed/);
+  const analysis = await snapshotOf(
+    stubMagpie(),
+    rows,
+    "analysis",
+    "period=hours&hours=6&rows=callerKey&cols=none&metric=avgTtft",
+  );
+  assert.match(analysis, /- K1: TTFT 800 ms, change — · TTFT p95 \d+ ms · Avg duration /);
+});
+
+const pad = (n) => String(n).padStart(2, "0");
+/** An hour row's name: its wall-clock hour as "MM-DD HH:00". */
+const hourName = (ms) => {
+  const d = new Date(ms);
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:00`;
+};
+
+test("the AI snapshot of an analysis by time lists up to 31 rows whole in time order, else the top 16 in time order", async () => {
+  const now = Date.now();
+  const day = new Date(now - 2 * DAY).setHours(0, 0, 0, 0);
+  const hours = Array.from({ length: 24 }, (_, h) => req(day + h * HOUR + 60000, { cost: h + 1 }));
+  const byHour = await snapshotOf(
+    stubMagpie(),
+    hours,
+    "analysis",
+    "period=7d&rows=hourOfDay&cols=weekday&metric=calls",
+  );
+  assert.match(byHour, /rows: 24, all listed in time order/);
+  const listed = (text, name) => [...text.matchAll(new RegExp(`^- (${name}) \\[`, "gm"))].map((x) => x[1]);
+  assert.deepEqual(
+    listed(byHour, "\\d\\d:00"),
+    Array.from({ length: 24 }, (_, h) => `${pad(h)}:00`),
+  );
+
+  // 50 hours, dearer each hour: the page lists the top 40 and Other, the snapshot the dearest 16 in time order.
+  const start = now - 60 * HOUR;
+  const many = Array.from({ length: 50 }, (_, i) => req(start + i * HOUR, { cost: i + 1 }));
+  const byDate = await snapshotOf(stubMagpie(), many, "analysis", "period=7d&rows=hour&cols=model");
+  assert.match(byDate, /rows: 41, top 16 by Estimated cost listed in time order/);
+  assert.deepEqual(
+    listed(byDate, "\\d\\d-\\d\\d \\d\\d:00"),
+    Array.from({ length: 16 }, (_, i) => hourName(start + (34 + i) * HOUR)),
+  );
+});
+
+test("the AI snapshot of an analysis gives the columns its table shows, each row's change, and cells as shares when shown so", async () => {
+  const now = Date.now();
+  const rows = [
+    req(now - HOUR, { cost: 3, in: 100, cache_read: 900, cache_write: 50, model: "m1" }),
+    req(now - HOUR + 1, { cost: 1, model: "m2" }),
+    req(now - 8 * DAY, { cost: 2, in: 500, cache_read: 500, cache_write: 50 }),
+  ];
+  const hit = await snapshotOf(stubMagpie(), rows, "analysis", "period=7d&rows=callerKey&cols=none&metric=hitRate");
+  assert.match(
+    hit,
+    /- K1: Cache hit rate [\d.]+%, change \+[\d.]+ pp · Cache read tokens 980 · Cache write tokens 60 · Cache read\/write ratio 16\.3 · Estimated cost \$4\.00/,
+  );
+  const tps = await snapshotOf(stubMagpie(), rows, "analysis", "period=7d&rows=callerKey&cols=none&metric=tps");
+  assert.match(tps, /- K1: Output speed [^·]+, change [^·]+ · TTFT /);
+  const query = "period=7d&rows=callerKey&cols=model";
+  const shares = await snapshotOf(stubMagpie(), rows, "analysis", query, { share: "row" });
+  assert.match(shares, /Cells show their share of the row's Estimated cost/);
+  assert.match(shares, /- K1 \[total \$4\.00, change \+100%\]: m1=75\.0%, m2=25\.0%/);
+  assert.match(await snapshotOf(stubMagpie(), rows, "analysis", query), /m1=\$3\.00 \(requests: 1\), m2=\$1\.00/);
+});
+
+test("the AI snapshot of an analysis whose time axis does not line up with the baseline says why once, and gives its rows no change", async () => {
+  const now = Date.now();
+  const rows = [req(now - 2 * DAY - HOUR, { cost: 3 }), req(now - 8 * DAY, { cost: 2 })];
+  const date = (ms) => new Date(ms).toLocaleDateString("sv");
+  // Three days against a range of seven.
+  const custom = `vs=custom&vsFrom=${date(now - 10 * DAY)}&vsTo=${date(now - 8 * DAY)}`;
+  const why = /does not line up with this range by Date, so there is no change by Date/g;
+  const byDay = await snapshotOf(stubMagpie(), rows, "analysis", `period=7d&rows=day&cols=none&${custom}`);
+  assert.equal(byDay.match(why)?.length, 1, byDay);
+  assert.doesNotMatch(byDay, /, change /);
+  // Rows of another dimension keep their change when only the date columns do not line up.
+  const byModel = await snapshotOf(stubMagpie(), rows, "analysis", `period=7d&rows=model&cols=day&${custom}`);
+  assert.equal(byModel.match(why)?.length, 1, byModel);
+  assert.match(byModel, /- m1 \[total \$3\.00, change \+50%\]/);
 });
 
 test("the AI snapshot of an analysis names what its changes compare with", async () => {

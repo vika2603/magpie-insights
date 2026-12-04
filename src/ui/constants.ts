@@ -1,9 +1,8 @@
 // The page's label tables and layout lists. Ids, their order, and the lists and names the service or the
 // AI snapshot share are in src/shared/constants.ts; tables here are typed by them.
-import type { ApiDim, FilterKey, Metric, RecordSort, SessionSort, ViewId } from "../shared/constants";
-import { METRIC_NAMES, RECORD_SORTS, SESSION_SORTS } from "../shared/constants";
+import type { ApiDim, DimensionId, FilterKey, Metric, RecordSort, SessionSort, ViewId } from "../shared/constants";
+import { RECORD_SORTS, SESSION_SORTS } from "../shared/constants";
 import { msg } from "../shared/i18n";
-import type { Stat } from "../shared/types";
 
 /**
  * Each view's filter buttons (`pick`) and the dimensions under "More". In a narrow window only the first
@@ -87,42 +86,12 @@ export const VIEW_FILTERS: Record<Exclude<ViewId, "ai">, { pick: FilterKey[]; mo
 
 export { DIM_NAMES } from "../shared/constants";
 
-/** The metric picker's order. */
-const METRIC_ORDER: readonly Metric[] = [
-  "cost",
-  "calls",
-  "tokens",
-  "input",
-  "output",
-  "cacheRead",
-  "cacheWrite",
-  "reasoning",
-  "avgCost",
-  "costPerMTok",
-  "hitRate",
-  "errors",
-  "failureRate",
-  "rejected",
-  "avgContext",
-  "avgQueue",
-  "avgTtft",
-  "p50Ttft",
-  "p95Ttft",
-  "avgMs",
-  "p50Ms",
-  "p95Ms",
-  "tps",
-];
-
-export const METRICS: readonly [Metric, string][] = METRIC_ORDER.map((id) => [id, METRIC_NAMES[id]]);
-
-export const PRESETS: readonly [string, string, string][] = [
-  ["callerKey", "model", msg("Key × model")],
-  ["model", "day", msg("Model × date")],
-  ["account", "callerKey", msg("Account × Key")],
-  ["agent", "provider", msg("Agent × provider")],
-  ["model", "hourOfDay", msg("Model × time of day")],
-  ["callerKey", "weekday", msg("Key × day of week")],
+/** Analysis presets, each named by the rows and columns it sets, with the metric it sets. */
+export const PRESETS: readonly { rows: DimensionId; cols: DimensionId; metric: Metric; name: string }[] = [
+  { rows: "callerKey", cols: "model", metric: "cost", name: msg("Key × model") },
+  { rows: "model", cols: "day", metric: "cost", name: msg("Model × date") },
+  { rows: "agent", cols: "model", metric: "cost", name: msg("Agent × model") },
+  { rows: "hourOfDay", cols: "weekday", metric: "calls", name: msg("Hour × weekday") },
 ];
 
 export const TREND_DIMS: readonly [ApiDim, string][] = [
@@ -162,16 +131,24 @@ export const ACCT_STATES: readonly [string, string][] = [
 
 export const MONO_DIMS = ["model", "endpoint", "status"];
 
-/** One-line header names of the efficiency columns; their full names (EFFICIENCY) are the headers' titles. */
-export const EFFICIENCY_SHORT: Partial<Record<keyof Stat, string>> = {
+/** Short names of metrics for table headers and figures; their full names (METRIC_NAMES) are the headers' titles. */
+export const METRIC_SHORT: Partial<Record<Metric, string>> = {
   cost: msg("Cost"),
+  calls: msg("Requests"),
   avgCost: msg("Cost/req"),
   tokens: msg("Tokens"),
+  costPerMTok: msg("$/1M"),
+  hitRate: msg("Cache hit"),
+  cacheRead: msg("Cache read"),
+  cacheWrite: msg("Cache write"),
   readWrite: msg("Read/write"),
   avgOutput: msg("Output/req"),
   tps: msg("Speed"),
-  p95Ttft: msg("p95"),
+  p95Ttft: msg("TTFT p95"),
+  p95Ms: msg("Duration p95"),
+  avgMs: msg("Duration"),
   errors: msg("Failed"),
+  rejected: msg("Rejected"),
 };
 
 export const PROMPT_PART_COLORS: Record<string, string> = {

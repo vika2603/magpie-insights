@@ -443,6 +443,17 @@ export function OverviewView({
           </div>
           <div className="kpi-head">
             <span className="kpi-label">{t("Cache hit rate")}</span>
+            <button
+              type="button"
+              className="text kpi-link"
+              title={t("Each model's cache hit rate, the lowest first")}
+              onClick={() =>
+                onGo({ view: "analysis", rows: "model", cols: "none", metric: "hitRate", sort: "total", cell: null })
+              }
+            >
+              {t("By model")}
+              <ArrowIcon dir="right" />
+            </button>
           </div>
           <div className="kpi-sub">
             <span className="kv">{t("Cache read ÷ total input")}</span> ·{" "}

@@ -949,8 +949,8 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         // image.copy and image.save, keeping each picture's size and its centre pixel in window.__images.
         const bridge = hostPage.searchParams.get("bridge") === "1";
         const origin = bridge ? `&_o=${encodeURIComponent(`http://127.0.0.1:${proxyPort}`)}` : "";
-        // `view` and `period` pass on to the page.
-        const view = ["view", "period"]
+        // `view`, `period`, `rows` and `cols` pass on to the page.
+        const view = ["view", "period", "rows", "cols"]
           .filter((k) => hostPage.searchParams.has(k))
           .map((k) => `&${k}=${encodeURIComponent(hostPage.searchParams.get(k) || "")}`)
           .join("");
@@ -1721,20 +1721,19 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.ok(layout.sortable > 2);
     const totals = () =>
       evalIn<number[]>(
-        `[...document.querySelector(".view-stage table").querySelectorAll("tbody tr")].map((tr) => Number(tr.querySelector("td.heat b")?.textContent.replace(/[$,]/g, "")))`,
+        `[...document.querySelector(".view-stage table").querySelectorAll("tbody tr:not(.aa-fold)")].map((tr) => Number(tr.querySelector("td.aa-total b")?.textContent.replace(/[$,]/g, "")))`,
       );
-    await evalIn(
-      `[...document.querySelectorAll(".view-stage table .th-sort")].find((b) => b.textContent.includes("Row total")).click()`,
+    // The ranking is by the total, highest first, so Total is lit descending and a click turns it ascending.
+    assert.equal(
+      await evalIn<string>(`document.querySelector(".view-stage table th[aria-sort=descending]")?.textContent || ""`),
+      "Total",
     );
-    await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("sort") === "-total"`));
     await evalIn(
-      `[...document.querySelectorAll(".view-stage table .th-sort")].find((b) => b.textContent.includes("Row total")).click()`,
+      `[...document.querySelectorAll(".view-stage table .th-sort")].find((b) => b.textContent === "Total").click()`,
     );
     await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("sort") === "total"`));
     await waitFor(() =>
-      evalIn<boolean>(
-        `document.querySelector(".view-stage table th[aria-sort=ascending]")?.textContent.includes("Row total") === true`,
-      ),
+      evalIn<boolean>(`document.querySelector(".view-stage table th[aria-sort=ascending]")?.textContent === "Total"`),
     );
     const ascending = await totals();
     assert.ok(ascending.length >= 2);
@@ -1886,8 +1885,8 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       magpieStub.hasAdmin = false;
     }
 
-    // Analysis: a breakdown row picks itself, and so does the name cell of a pivot row.
-    await goto(pageUrl("view=analysis"));
+    // Analysis: a row of the table without a split picks itself, and so does the name cell of a pivot row.
+    await goto(pageUrl("view=analysis&cols=none"));
     await shown(".view-stage .aa-table tbody tr[tabindex]");
     await clickRowBlank(".view-stage .aa-table tbody tr[tabindex]");
     await waitFor(async () => /cell=/.test(await search()));
@@ -2140,8 +2139,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   });
 
   test("Back to a step left at the page's end on a phone lands there, though the view takes its full height after it draws", async () => {
+    assert.ok(ledger);
     clearErrors();
     await setViewport(390, 600, true);
+    const now = Date.now();
+    ledger.merge(manyKeys(46000, now));
     const shown: Record<string, string> = {
       analysis: `Boolean(document.querySelector(".view-stage .aa-table tbody tr"))`,
       overview: `Boolean(document.querySelector(".view-stage .kpi-card"))`,
@@ -2180,6 +2182,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       }
       assert.deepEqual(pageErrors, []);
     } finally {
+      ledger.drop(now - 24 * 3600_000, now, routeIn(46000, 46016));
       await setViewport(1280, 800, false);
     }
   });
@@ -2534,7 +2537,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
 
   test("a table box never draws a sideways bar of its own, wide or not, and the bar under a wide table is the page's own scroll bar", async () => {
     clearErrors();
-    await setViewport(600, 900, false);
+    await setViewport(480, 900, false);
     await goto(`http://127.0.0.1:${pluginPort}/?view=analysis&period=7d&cols=model&lang=en&theme=light`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .tbl.wide > .hscroll"))`));
     const bars = await evalIn<{ boxes: string[]; follower: string; page: string }>(`(() => {
@@ -2779,12 +2782,12 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-swap"))`));
     const title = () =>
       evalIn<string>(
-        `document.querySelector(".aa-swap").closest(".subscription-head").querySelector("b")?.textContent || ""`,
+        `["rows", "cols"].map((k) => document.querySelector("[data-pick=" + k + "]")?.textContent || "").join(" × ")`,
       );
     const before = await title();
-    // sort by the first column's cells
+    // sort by the first column's cells, after the name, total and change
     await evalIn(`(() => {
-      const th = document.querySelector(".aa-table > .scroll thead th:nth-child(2) button");
+      const th = document.querySelector(".aa-table > .scroll thead th:nth-child(4) button");
       th?.click();
     })()`);
     await waitFor(async () => /sort=-?col%3A|sort=-?col:/.test(await evalIn<string>(`location.search`)));
@@ -2802,13 +2805,683 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     // A split by project folder says how much of the cost has none, as magpie names folders only in its live trace.
     await goto(`http://127.0.0.1:${pluginPort}/?view=analysis&period=7d&lang=en&theme=light&rows=folder&cols=none`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .aa-table tbody tr"))`));
-    assert.match(
-      await evalIn<string>(
-        `[...document.querySelectorAll(".view-stage .aa-cut-note")].map((n) => n.textContent).join(" | ")`,
-      ),
-      /^[\d.]+% of the cost has no known project folder: /,
+    await evalIn(`document.querySelector("[data-menu=card]").click()`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-menu"))`));
+    assert.ok(
+      (
+        await evalIn<string[]>(`[...document.querySelectorAll(".aa-menu .aa-menu-note")].map((n) => n.textContent)`)
+      ).some((n) => /^[\d.]+% of the cost has no known project folder: /.test(n)),
     );
     assert.deepEqual(pageErrors, []);
+  });
+
+  /**
+   * Rows for the analysis tests: 12 models of 24 requests each from two keys over the last day, the first costing
+   * most, so each model has 1% of the cost or more and each cell 10 requests or more; route ids from `base`.
+   */
+  const analysisRows = (base: number, now = Date.now()): RawRequestRow[] =>
+    Array.from({ length: 288 }, (_, i) => ({
+      ...makeMockRows()[0],
+      t: new Date(now - (5 + i * 4) * 60_000).toISOString(),
+      route_id: base + i,
+      model: `e2e-model-${String(Math.floor(i / 24) + 1).padStart(2, "0")}`,
+      callerKeyId: i % 2 ? "k1" : "k2",
+      callerKeyName: i % 2 ? "team-alpha" : "team-beta",
+      cost: 2 - Math.floor(i / 24) * 0.1,
+    }));
+  /** Sixteen caller keys of a large share of the cost each, so the analysis's default rows, by key, need scrolling. */
+  const manyKeys = (base: number, now = Date.now()): RawRequestRow[] =>
+    Array.from({ length: 16 }, (_, i) => ({
+      ...makeMockRows()[0],
+      t: new Date(now - (5 + i) * 60_000).toISOString(),
+      route_id: base + i,
+      callerKeyId: `e2e-key-${String(i + 1).padStart(2, "0")}`,
+      callerKeyName: `e2e-key-${String(i + 1).padStart(2, "0")}`,
+      cost: 20,
+    }));
+  const analysisUrl = (q: string, theme = "light") =>
+    `http://127.0.0.1:${pluginPort}/?view=analysis&period=7d&${q}&lang=en&theme=${theme}${theme === "dark" ? `&tk=${encodeURIComponent(DARK_TK)}` : ""}`;
+
+  test("analysis shows one card, with or without a split and with a cell open, under the view bar and four presets", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(1316, 1000, false);
+    const now = Date.now();
+    ledger.merge(analysisRows(32000, now));
+    try {
+      const look = () =>
+        evalIn<{ cards: number; presets: string[]; lit: string; rows: number; captions: number }>(`(() => ({
+          cards: document.querySelectorAll(".view-stage .subscription-card").length,
+          presets: [...document.querySelectorAll(".aa-presets button")].map((b) => b.textContent),
+          lit: document.querySelector(".aa-presets button.on")?.textContent || "",
+          rows: document.querySelectorAll(".aa-table > .scroll tbody tr:not(.aa-fold, .sub)").length,
+          captions: document.querySelectorAll(".aa-caption").length,
+        }))()`);
+      await goto(analysisUrl(""));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody td.aa-cell"))`));
+      assert.deepEqual(await look(), {
+        cards: 1,
+        presets: ["Key × model", "Model × date", "Agent × model", "Hour × weekday"],
+        lit: "Key × model",
+        rows: 2,
+        captions: 1,
+      });
+      await goto(analysisUrl("rows=model&cols=callerKey&cell=e2e-model-03%1Fk1"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-detail:not([aria-busy=true])"))`));
+      const open = await look();
+      assert.deepEqual([open.cards, open.lit, open.captions], [1, "", 1]);
+      assert.ok(open.rows <= 15, `${open.rows} rows`);
+      await goto(analysisUrl("rows=model&cols=none"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody tr[tabindex]"))`));
+      assert.equal((await look()).cards, 1);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 24 * 3600_000, now, routeIn(32000, 32288));
+    }
+  });
+
+  test("a cell's details open in a row under it: nothing above moves, the row is as tall from the click until its figures arrive, a click adds no Back step, and Back from its requests brings the cell back where it was", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(1280, 600, false);
+    const now = Date.now();
+    ledger.merge(analysisRows(33000, now));
+    try {
+      await goto(analysisUrl("rows=model&cols=callerKey"));
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".aa-table tbody td.aa-cell").length >= 24`));
+      // Answers come 600 ms late, so the details are seen before their figures arrive.
+      await evalIn(`(() => {
+        const fetch = (window.__fetch = window.fetch);
+        window.fetch = (url, init) =>
+          /format=json/.test(String(url)) ? new Promise((r) => setTimeout(r, 600)).then(() => fetch(url, init)) : fetch(url, init);
+      })()`);
+      const cell = `document.querySelectorAll(".aa-table > .scroll tbody tr")[5].querySelector("td.aa-cell")`;
+      const look = () =>
+        evalIn<{ y: number; top: number; h: number; busy: boolean; back: boolean; cell: string | null }>(`(() => {
+          const row = ${cell}.parentElement;
+          const detail = document.querySelector(".aa-detail");
+          return {
+            y: Math.round(scrollY),
+            top: Math.round(row.getBoundingClientRect().top),
+            h: detail ? Math.round(detail.getBoundingClientRect().height) : 0,
+            busy: detail?.getAttribute("aria-busy") === "true",
+            back: !document.querySelectorAll(".head-steps button")[0].disabled,
+            cell: new URLSearchParams(location.search).get("cell"),
+          };
+        })()`);
+      await evalIn(`window.scrollTo(0, 160)`);
+      await new Promise((r) => setTimeout(r, 200));
+      const before = await look();
+      assert.ok(before.y > 100, `the page did not scroll: ${before.y}`);
+      await evalIn(`${cell}.click()`);
+      await new Promise((r) => setTimeout(r, 150));
+      const pending = await look();
+      assert.equal(pending.busy, true, "the details' figures arrived before they were looked at");
+      await waitFor(async () => {
+        const x = await look();
+        return x.cell !== null && !x.busy;
+      });
+      const loaded = await look();
+      for (const x of [pending, loaded]) {
+        assert.ok(Math.abs(x.y - before.y) <= 1, `scrolled from ${before.y} to ${x.y}`);
+        assert.ok(Math.abs(x.top - before.top) <= 1, `the row moved from ${before.top} to ${x.top}`);
+      }
+      assert.equal(pending.h, 220);
+      assert.equal(loaded.h, pending.h);
+      assert.equal(loaded.back, false, "a cell click added a Back step");
+
+      await evalIn(`document.querySelector(".aa-detail .aa-close").click()`);
+      await waitFor(async () => (await look()).h === 0);
+      const closed = await look();
+      assert.ok(Math.abs(closed.y - before.y) <= 1 && Math.abs(closed.top - before.top) <= 1, JSON.stringify(closed));
+      await waitFor(async () => (await look()).cell === null);
+      assert.equal((await look()).back, false, "closing added a Back step");
+
+      await evalIn(`${cell}.click()`);
+      await waitFor(async () => {
+        const x = await look();
+        return x.cell !== null && !x.busy;
+      });
+      const open = await look();
+      await evalIn(`window.fetch = window.__fetch`);
+      await evalIn(`document.querySelector(".aa-detail .aa-requests").click()`);
+      await waitFor(() => evalIn<boolean>(`/view=requests/.test(location.search)`));
+      await evalIn(`document.querySelectorAll(".head-steps button")[0].click()`);
+      await waitFor(() =>
+        evalIn<boolean>(
+          `/view=analysis/.test(location.search) && Boolean(document.querySelector(".aa-detail:not([aria-busy=true])"))`,
+        ),
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      const back = await look();
+      assert.equal(back.cell, open.cell);
+      assert.ok(Math.abs(back.y - open.y) <= 8, `Back came to ${back.y}, the cell was at ${open.y}`);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 24 * 3600_000, now, routeIn(33000, 33288));
+    }
+  });
+
+  test("a refresh while a row's details are open keeps the rows in their order and the page in place", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(1280, 800, false);
+    const now = Date.now();
+    ledger.merge(analysisRows(34000, now));
+    try {
+      await goto(analysisUrl("rows=model&cols=none&cell=e2e-model-02"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-detail:not([aria-busy=true])"))`));
+      const order = () =>
+        evalIn<string[]>(
+          `[...document.querySelectorAll(".aa-table > .scroll tbody tr[tabindex]")].map((tr) => tr.querySelector(".aa-name").textContent)`,
+        );
+      const total = `document.querySelector(".aa-table > .scroll tfoot td.aa-total").textContent`;
+      const before = await order();
+      const shown = await evalIn<string>(total);
+      await evalIn(
+        `window.__shifts = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__shifts += e.value; }).observe({ type: "layout-shift" })`,
+      );
+      const y = await evalIn<number>(`scrollY`);
+      // The last model now costs the most: a fresh ranking would put it first.
+      ledger.merge(
+        Array.from({ length: 6 }, (_, i) => ({
+          ...makeMockRows()[0],
+          t: new Date(now - (2 + i) * 60_000).toISOString(),
+          route_id: 34300 + i,
+          model: "e2e-model-12",
+          cost: 20,
+        })),
+      );
+      await waitFor(() => evalIn<boolean>(`${total} !== ${JSON.stringify(shown)}`), 20_000);
+      assert.deepEqual(await order(), before);
+      assert.equal(await evalIn<number>(`scrollY`), y);
+      assert.equal(await evalIn<number>(`window.__shifts`), 0);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 24 * 3600_000, now, routeIn(34000, 34306));
+    }
+  });
+
+  test("analysis keeps a sort by share of row lit after a reload, as its URL keeps the share", async () => {
+    clearErrors();
+    await setViewport(1280, 800, false);
+    await goto(analysisUrl("rows=callerKey&cols=model&share=row&sort=-pct:claude-opus-5-5"));
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody td.aa-cell"))`));
+    assert.equal(
+      await evalIn<string>(`document.querySelector(".aa-table > .scroll th[aria-sort]")?.textContent || ""`),
+      "claude-opus-5-5",
+    );
+    assert.match(await evalIn<string>(`document.querySelector(".aa-table tbody td.aa-cell").textContent`), /%$/);
+    assert.deepEqual(pageErrors, []);
+  });
+
+  test("the hour × weekday preset lists all 24 hours in clock order by requests, on one screen at 1316×1000", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(1316, 1000, false);
+    const now = Date.now();
+    const start = new Date(now - 86400_000).setHours(0, 30, 0, 0);
+    // Later hours carry more cost, so a ranking would list them first.
+    ledger.merge(
+      Array.from({ length: 24 }, (_, h) => ({
+        ...makeMockRows()[0],
+        t: new Date(start + h * 3600_000).toISOString(),
+        route_id: 35000 + h,
+        cost: h + 1,
+      })),
+    );
+    try {
+      await goto(analysisUrl(""));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-presets button"))`));
+      await evalIn(
+        `[...document.querySelectorAll(".aa-presets button")].find((b) => b.textContent === "Hour × weekday").click()`,
+      );
+      await waitFor(() =>
+        evalIn<boolean>(
+          `/rows=hourOfDay/.test(location.search) && document.querySelectorAll(".aa-table > .scroll tbody tr").length === 24`,
+        ),
+      );
+      const q = new URLSearchParams(await evalIn<string>(`location.search`));
+      assert.deepEqual([q.get("cols"), q.get("metric")], ["weekday", "calls"]);
+      const rows = await evalIn<{ names: string[]; bottom: number; lit: string }>(`(() => {
+        const trs = [...document.querySelectorAll(".aa-table > .scroll tbody tr")];
+        return {
+          names: trs.map((tr) => tr.querySelector(".aa-name").textContent),
+          bottom: Math.round(trs.at(-1).getBoundingClientRect().bottom),
+          lit: document.querySelector(".aa-presets button.on")?.textContent || "",
+        };
+      })()`);
+      assert.deepEqual(
+        rows.names,
+        Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`),
+      );
+      assert.ok(rows.bottom <= 1000, `the last hour ends at ${rows.bottom}`);
+      assert.equal(rows.lit, "Hour × weekday");
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(start - 1, start + 24 * 3600_000, routeIn(35000, 35024));
+    }
+  });
+
+  test("the metric picker is in the sentence with or without a split, by group, with values or shares only under a split", async () => {
+    clearErrors();
+    await setViewport(1280, 800, false);
+    const picker = async (q: string) => {
+      await goto(analysisUrl(q));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-pick=metric]"))`));
+      await evalIn(`document.querySelector("[data-pick=metric]").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".pop .opts"))`));
+      return evalIn<{ groups: string[]; foot: string }>(`({
+        groups: [...document.querySelectorAll(".pop .opts li.pop-group")].map((li) => li.textContent),
+        foot: document.querySelector(".pop .pop-foot")?.innerText.replace(/\\s+/g, " ") || "",
+      })`);
+    };
+    const flat = await picker("rows=model&cols=none");
+    assert.deepEqual(flat, { groups: ["Cost & usage", "Cache", "Latency", "Reliability"], foot: "" });
+    const split = await picker("rows=model&cols=callerKey");
+    assert.equal(split.foot, "Show cells as Values % of row % of column");
+    await evalIn(
+      `[...document.querySelectorAll(".pop .pop-foot button")].find((b) => b.textContent === "% of row").click()`,
+    );
+    await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("share") === "row"`));
+    assert.deepEqual(pageErrors, []);
+  });
+
+  test("Back from a cell's requests on a slow load comes back to the cell, open, where it was, at the service's address and in magpie's frame", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(1280, 600, false);
+    const now = Date.now();
+    // 40 models of 20 requests each from two keys, the first dearest: 15 rows show and the rest fold.
+    ledger.merge(
+      Array.from({ length: 800 }, (_, i) => ({
+        ...makeMockRows()[0],
+        t: new Date(now - (5 + (i % 400)) * 60_000).toISOString(),
+        route_id: 44000 + i,
+        model: `e2e-back-${String(Math.floor(i / 20) + 1).padStart(2, "0")}`,
+        callerKeyId: i % 2 ? "k1" : "k2",
+        callerKeyName: i % 2 ? "team-alpha" : "team-beta",
+        cost: 5 - Math.floor(i / 20) * 0.1,
+      })),
+    );
+    const rowAt = `document.querySelectorAll(".aa-table > .scroll tbody tr:not(.aa-fold, .sub)")[29]`;
+    /** Opens the fold and the 30th row's first cell, scrolls to 729, opens its requests on answers 1.8 s late and goes
+     * Back; where the page comes to rest and what is open there. */
+    const backFromRequests = async (sid?: string) => {
+      const inPage = <T>(expr: string) => evalIn<T>(expr, sid);
+      await waitFor(() => inPage<boolean>(`Boolean(document.querySelector(".aa-fold-btn"))`));
+      await inPage(`document.querySelector(".aa-fold-btn").click()`);
+      await waitFor(() => inPage<boolean>(`Boolean(${rowAt}?.querySelector("td.aa-cell"))`));
+      await inPage(`${rowAt}.querySelector("td.aa-cell").click()`);
+      await waitFor(() =>
+        inPage<boolean>(`Boolean(document.querySelector(".aa-detail:not([aria-busy=true]) .aa-requests"))`),
+      );
+      const cell = await inPage<string>(`new URLSearchParams(location.search).get("cell")`);
+      assert.equal(await inPage<number>(`scrollTo(0, 729), Math.round(scrollY)`), 729, "the page reaches 729");
+      await new Promise((r) => setTimeout(r, 300));
+      await inPage(`(() => {
+        const fetch = (window.__fetch = window.fetch);
+        window.fetch = (url, init) =>
+          /format=json/.test(String(url)) ? new Promise((r) => setTimeout(r, 1800)).then(() => fetch(url, init)) : fetch(url, init);
+      })()`);
+      await inPage(`document.querySelector(".aa-detail .aa-requests").click()`);
+      await waitFor(() => inPage<boolean>(`/view=requests/.test(location.search)`), 8000);
+      await inPage(`document.querySelectorAll(".head-steps button")[0].click()`);
+      await waitFor(
+        () =>
+          inPage<boolean>(
+            `/view=analysis/.test(location.search) && Boolean(document.querySelector(".aa-detail:not([aria-busy=true])"))`,
+          ),
+        8000,
+      );
+      // At rest: the same position over half a second, or where it is after 4 s.
+      let y = -1;
+      await waitFor(async () => {
+        const a = await inPage<number>("Math.round(scrollY)");
+        await new Promise((r) => setTimeout(r, 500));
+        y = await inPage<number>("Math.round(scrollY)");
+        return a === y && Math.abs(y - 729) <= 2;
+      }, 4000).catch(() => {});
+      const open = await inPage<{ cell: string | null; detail: boolean }>(`({
+        cell: new URLSearchParams(location.search).get("cell"),
+        detail: ${rowAt}?.nextElementSibling?.classList.contains("aa-detail-row") ?? false,
+      })`);
+      await inPage(`window.fetch = window.__fetch`);
+      return { y, shown: { at729: Math.abs(y - 729) <= 2, cell: open.cell === cell, detail: open.detail } };
+    };
+    try {
+      await goto(analysisUrl("rows=model&cols=callerKey"));
+      const own = await backFromRequests();
+      await goto(`http://127.0.0.1:${proxyPort}/host?view=analysis&period=7d&rows=model&cols=callerKey`);
+      const sid = await waitFor(
+        () => frameWhere(`${tabOn("Analysis")} && Boolean(document.querySelector(".aa-fold-btn"))`),
+        8000,
+      );
+      const framed = await backFromRequests(sid);
+      assert.deepEqual(
+        { own: own.shown, framed: framed.shown },
+        {
+          own: { at729: true, cell: true, detail: true },
+          framed: { at729: true, cell: true, detail: true },
+        },
+        `landed at ${own.y} and, framed, at ${framed.y}`,
+      );
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 24 * 3600_000, now, routeIn(44000, 44800));
+    }
+  });
+
+  test("Overview's cache hit tile opens each model's cache figures in Analysis, the lowest hit rate first", async () => {
+    clearErrors();
+    await setViewport(1280, 800, false);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-link"))`));
+    await evalIn(`document.querySelector(".kpi-link").click()`);
+    await waitFor(() =>
+      evalIn<boolean>(`/view=analysis/.test(location.search) && Boolean(document.querySelector(".aa-table tbody tr"))`),
+    );
+    const q = new URLSearchParams(await evalIn<string>(`location.search`));
+    assert.deepEqual(
+      ["rows", "cols", "metric", "sort", "period"].map((k) => q.get(k)),
+      ["model", "none", "hitRate", "total", "7d"],
+    );
+    assert.deepEqual(
+      await evalIn<string[]>(
+        `[...document.querySelectorAll(".aa-table > .scroll thead th")].map((th) => th.textContent)`,
+      ),
+      ["Model", "Cache hit", "Change", "Cache read", "Cache write", "Read/write", "Cost"],
+    );
+    assert.equal(
+      await evalIn<string>(`document.querySelector(".aa-table > .scroll th[aria-sort=ascending]")?.textContent || ""`),
+      "Cache hit",
+    );
+    assert.deepEqual(pageErrors, []);
+  });
+
+  test("a change of metric drops a sort its table has no column for and a change of column dimension a sort by a column, so the lit header names the order, as it does for an address kept from before", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(1316, 1000, false);
+    const now = Date.now();
+    ledger.merge(analysisRows(37000, now));
+    const look = () =>
+      evalIn<{
+        lit: string;
+        dir: string;
+        totals: number[];
+        caption: string;
+        sort: string | null;
+        metric: string | null;
+      }>(`(() => {
+        const th = document.querySelector(".aa-table > .scroll th[aria-sort]");
+        const q = new URLSearchParams(location.search);
+        return {
+          lit: th?.textContent || "",
+          dir: th?.getAttribute("aria-sort") || "",
+          totals: [...document.querySelectorAll(".aa-table > .scroll tbody td.aa-total")].map((td) =>
+            Number(td.textContent.replace(/[^\\d.]/g, "")),
+          ),
+          caption: document.querySelector(".aa-caption")?.textContent || "",
+          sort: q.get("sort"),
+          metric: q.get("metric"),
+        };
+      })()`);
+    try {
+      await goto(analysisUrl("rows=model&cols=none&metric=hitRate"));
+      const cacheRead = `document.querySelector('.aa-table > .scroll th button[aria-label="Cache read tokens"]')`;
+      await waitFor(() => evalIn<boolean>(`Boolean(${cacheRead})`));
+      await evalIn(`${cacheRead}.click()`);
+      await waitFor(async () => (await look()).lit === "Cache read");
+      assert.equal((await look()).sort, "-eff:cacheRead");
+      await evalIn(`document.querySelector("[data-pick=metric]").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".pop .opts li[role=option]"))`));
+      await evalIn(
+        `[...document.querySelectorAll(".pop .opts li[role=option]")].find((li) => li.textContent === "Estimated cost").click()`,
+      );
+      await waitFor(async () => {
+        const x = await look();
+        return x.metric === "cost" && x.lit === "Cost";
+      });
+      const cost = await look();
+      assert.deepEqual([cost.sort, cost.dir], [null, "descending"]);
+      assert.deepEqual(
+        cost.totals,
+        cost.totals.toSorted((a, b) => b - a),
+      );
+      assert.match(cost.caption, /^Top \d+ of \d+ by Estimated cost/);
+
+      // An address kept from before opens in the ranking, its column lit.
+      await goto(analysisUrl("rows=model&cols=none&metric=cost&sort=-eff:cacheRead"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table > .scroll tbody tr[tabindex]"))`));
+      const kept = await look();
+      assert.deepEqual([kept.lit, kept.dir], ["Cost", "descending"]);
+      assert.doesNotMatch(kept.caption, /order chosen/);
+
+      // A sort by a column goes with the columns, and does not come back when they do.
+      const pickCols = async (name: string) => {
+        await evalIn(`document.querySelector("[data-pick=cols]").click()`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".pop .opts li[role=option]"))`));
+        await evalIn(
+          `[...document.querySelectorAll(".pop .opts li[role=option]")].find((li) => li.textContent === ${JSON.stringify(name)}).click()`,
+        );
+      };
+      const cols = () => evalIn<string | null>(`new URLSearchParams(location.search).get("cols")`);
+      await goto(analysisUrl("rows=model&cols=callerKey&sort=-col:k1"));
+      await waitFor(async () => (await look()).lit === "team-alpha");
+      await pickCols("Date");
+      await waitFor(async () => (await cols()) === "day");
+      assert.equal((await look()).sort, null);
+      await pickCols("Gateway key");
+      await waitFor(async () => (await cols()) === "callerKey" && (await look()).lit !== "");
+      const back = await look();
+      assert.deepEqual([back.sort, back.lit, back.dir], [null, "Total", "descending"]);
+      assert.deepEqual(
+        back.totals,
+        back.totals.toSorted((a, b) => b - a),
+      );
+      assert.ok(back.totals.length >= 2 && back.totals.every((n) => n > 0), JSON.stringify(back.totals));
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 24 * 3600_000, now, routeIn(37000, 37288));
+    }
+  });
+
+  test("weeks of 30 days do not line up with the baseline: their change does not sort, and an address that sorts by it opens in time order", async () => {
+    clearErrors();
+    await setViewport(1316, 1000, false);
+    await goto(
+      `http://127.0.0.1:${pluginPort}/?view=analysis&period=30d&rows=week&cols=none&sort=-delta&lang=en&theme=light`,
+    );
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table > .scroll th.aa-delta"))`));
+    const weeks = await evalIn<{ button: boolean; lit: number; caption: string }>(`({
+      button: Boolean(document.querySelector(".aa-table > .scroll th.aa-delta button")),
+      lit: document.querySelectorAll(".aa-table > .scroll th[aria-sort]").length,
+      caption: document.querySelector(".aa-caption")?.textContent || "",
+    })`);
+    assert.deepEqual([weeks.button, weeks.lit], [false, 0]);
+    assert.match(weeks.caption, /in time order/);
+    assert.deepEqual(pageErrors, []);
+  });
+
+  test("Escape closes a picker over an open cell and leaves the cell open; the next Escape closes the cell", async () => {
+    assert.ok(cdp && ledger);
+    clearErrors();
+    await setViewport(1316, 1000, false);
+    const now = Date.now();
+    ledger.merge(analysisRows(38000, now));
+    const pressEscape = async () => {
+      for (const type of ["keyDown", "keyUp"]) {
+        await cdp?.send(
+          "Input.dispatchKeyEvent",
+          { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 },
+          pageSession,
+        );
+      }
+      await new Promise((r) => setTimeout(r, 400));
+    };
+    const shown = () =>
+      evalIn<{ pop: boolean; detail: boolean; cell: string | null }>(`({
+        pop: Boolean(document.querySelector(".pop")),
+        detail: Boolean(document.querySelector(".aa-detail")),
+        cell: new URLSearchParams(location.search).get("cell"),
+      })`);
+    try {
+      await goto(analysisUrl("rows=model&cols=callerKey&cell=e2e-model-03%1Fk1"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-detail:not([aria-busy=true])"))`));
+      for (const pick of ["metric", "parts"]) {
+        await evalIn(`document.querySelector("[data-pick=${pick}]").click()`);
+        await waitFor(async () => (await shown()).pop);
+        await pressEscape();
+        assert.deepEqual(await shown(), { pop: false, detail: true, cell: "e2e-model-03\u001fk1" }, pick);
+      }
+      await pressEscape();
+      await waitFor(async () => !(await shown()).detail);
+      assert.equal((await shown()).cell, null);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 24 * 3600_000, now, routeIn(38000, 38288));
+    }
+  });
+
+  test("the card's sentence never ends a line on a dot, at a phone's width and at 600px, in Chinese and English", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    ledger.merge(analysisRows(39000, now));
+    const dotsEndingLines = () =>
+      evalIn<string[]>(`[...document.querySelectorAll(".aa-sentence .aa-dot")].flatMap((dot) => {
+        const after = dot.nextElementSibling;
+        const pick = after?.classList.contains("aa-pick") ? after : after?.querySelector(".aa-pick");
+        if (!pick) return ["a dot without a pick after it"];
+        const d = dot.getBoundingClientRect();
+        const p = pick.getBoundingClientRect();
+        return Math.abs(d.top + d.height / 2 - (p.top + p.height / 2)) < p.height / 2 ? [] : [pick.textContent];
+      })`);
+    try {
+      for (const [w, lang] of [
+        [390, "zh"],
+        [390, "en"],
+        [600, "en"],
+      ] as const) {
+        await setViewport(w, 844, w < 500);
+        for (const q of ["rows=model&cols=callerKey", "rows=agent&cols=none"]) {
+          await goto(analysisUrl(q).replace("lang=en", `lang=${lang}`));
+          await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-sentence .aa-dot"))`));
+          assert.deepEqual(await dotsEndingLines(), [], `${w} ${lang} ${q}`);
+        }
+      }
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 24 * 3600_000, now, routeIn(39000, 39288));
+    }
+  });
+
+  test("a warned figure in a cell's details keeps its label on its own line under it, as tall as the other figures", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(1316, 1000, false);
+    const now = Date.now();
+    // A model that reads nothing from the cache: its hit rate is under 78%, which its details mark.
+    const cold = analysisRows(41000, now)
+      .slice(0, 24)
+      .map((r, i) => ({ ...r, route_id: 41300 + i, model: "e2e-cold", cache_read: 0 }));
+    ledger.merge([...analysisRows(41000, now), ...cold]);
+    try {
+      await goto(analysisUrl("rows=model&cols=none&cell=e2e-cold"));
+      await waitFor(() =>
+        evalIn<boolean>(`Boolean(document.querySelector(".aa-detail:not([aria-busy=true]) .aa-fig b.aa-warn"))`),
+      );
+      const figs = await evalIn<{ h: number; label: number }[]>(
+        `[...document.querySelectorAll(".aa-detail .aa-figs:not(.aa-figs-more) .aa-fig")].map((f) => {
+          const b = f.querySelector("b").getBoundingClientRect();
+          return { h: Math.round(f.getBoundingClientRect().height), label: Math.round(f.getBoundingClientRect().bottom - b.bottom) };
+        })`,
+      );
+      assert.equal(new Set(figs.map((f) => f.h)).size, 1, JSON.stringify(figs));
+      assert.ok(
+        figs.every((f) => f.label >= 10),
+        `every label sits on its own line under its value: ${JSON.stringify(figs)}`,
+      );
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 24 * 3600_000, now, routeIn(41000, 41324));
+    }
+  });
+
+  test("a phone's details keep their height while their figures load, so nothing above moves, then are as tall as what they show", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(390, 844, true);
+    const now = Date.now();
+    ledger.merge(analysisRows(42000, now));
+    try {
+      await goto(analysisUrl("rows=model&cols=callerKey"));
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".aa-table tbody td.aa-cell").length >= 4`));
+      await evalIn(`(() => {
+        const fetch = (window.__fetch = window.fetch);
+        window.fetch = (url, init) =>
+          /format=json/.test(String(url)) ? new Promise((r) => setTimeout(r, 600)).then(() => fetch(url, init)) : fetch(url, init);
+      })()`);
+      const detail = () =>
+        evalIn<{ busy: boolean; h: number; spare: number }>(`(() => {
+          const el = document.querySelector(".aa-detail");
+          if (!el) return { busy: false, h: 0, spare: 0 };
+          const box = el.getBoundingClientRect();
+          const last = Math.max(...[...el.querySelectorAll(".aa-figs, .aa-acts, .aa-chart, .aa-part")].map((x) => x.getBoundingClientRect().bottom));
+          return { busy: el.getAttribute("aria-busy") === "true", h: Math.round(box.height), spare: Math.round(box.bottom - last) };
+        })()`);
+      await evalIn(`document.querySelectorAll(".aa-table > .scroll tbody tr")[1].querySelector("td.aa-cell").click()`);
+      await new Promise((r) => setTimeout(r, 150));
+      const pending = await detail();
+      assert.deepEqual([pending.busy, pending.h], [true, 520]);
+      await waitFor(async () => {
+        const x = await detail();
+        return x.h > 0 && !x.busy;
+      });
+      const loaded = await detail();
+      assert.ok(
+        loaded.h < 520 && loaded.spare <= 8,
+        `the loaded details leave ${loaded.spare}px blank: ${JSON.stringify(loaded)}`,
+      );
+      await evalIn(`window.fetch = window.__fetch`);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 24 * 3600_000, now, routeIn(42000, 42288));
+    }
+  });
+
+  test("an analysis by hour over a week says its rows are the top 40 of all its hours in time order, the rest in Other", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(1316, 1000, false);
+    const now = Date.now();
+    const start = now - 60 * 3600_000;
+    ledger.merge(
+      Array.from({ length: 60 }, (_, i) => ({
+        ...makeMockRows()[0],
+        t: new Date(start + i * 3600_000).toISOString(),
+        route_id: 40000 + i,
+        cost: 5 + i,
+      })),
+    );
+    try {
+      await goto(analysisUrl("rows=hour&cols=none"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-caption"))`));
+      const shown = await evalIn<{ caption: string; names: string[] }>(`({
+        caption: document.querySelector(".aa-caption").textContent,
+        names: [...document.querySelectorAll(".aa-table > .scroll tbody tr[tabindex] .aa-name")].map((td) => td.textContent),
+      })`);
+      const m = /^Hour: top 40 of (\d+) by Estimated cost, in time order; the rest in Other/.exec(shown.caption);
+      assert.ok(m && Number(m[1]) >= 60, shown.caption);
+      assert.equal(shown.names.length, 41);
+      assert.match(shown.names.at(-1) ?? "", /^Other/);
+      const hours = shown.names.slice(0, -1);
+      assert.deepEqual(hours, hours.toSorted());
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(start - 1, now, routeIn(40000, 40060));
+    }
   });
 
   test("every table keeps its header row in view the same way: a copy sticks under the page's header as rows scroll by, follows the columns sideways, takes the pointer, keeps its corner over the cells scrolling under it, and leaves with the table", async () => {
@@ -2951,9 +3624,10 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     const tableFit = `[...document.querySelectorAll(".view-stage .scroll")]
       .filter((s) => s.offsetWidth && s.scrollWidth > s.clientWidth + 1)
       .map((s) => s.closest(".subscription-card")?.querySelector(".subscription-head b")?.textContent + ": " + s.scrollWidth + " > " + s.clientWidth)`;
-    // magpie's table headers never wrap: a header row of one line is about 30px tall.
+    // magpie's table headers never wrap: a header row of one line is about 30px tall, 33px with Analysis' 32px sort
+    // targets; two lines would be over 40px.
     const tallHeads = `[...document.querySelectorAll(".view-stage thead tr")]
-      .filter((tr) => tr.offsetHeight > 32)
+      .filter((tr) => tr.offsetHeight > 36)
       .map((tr) => tr.closest(".subscription-card")?.querySelector(".subscription-head b")?.textContent + ": " + tr.offsetHeight + "px")`;
     const open = async (q: string) => {
       await goto(
@@ -2993,20 +3667,28 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         [...td.querySelectorAll(":scope > span, :scope > div")].map((x) => x.getClientRects().length).reduce((a, b) => Math.max(a, b), 0))`);
       assert.ok(lines.length && lines.every((n) => n === 1), `session cell lines: ${lines}`);
 
+      // The key's cost per request, cache hit rate and failure rate are each tinted, whole, in their metric's table.
       await setViewport(820, 800, false);
-      await open("view=analysis&period=7d&cols=none");
-      const flags = await evalIn<
-        { text: string; whole: boolean }[]
-      >(`[...document.querySelectorAll(".aa-table tbody .badge")].map((b) => {
-        const card = b.closest(".scroll").getBoundingClientRect();
-        const r = b.getBoundingClientRect();
-        return { text: b.textContent, whole: b.scrollWidth <= b.clientWidth && r.right <= card.right };
-      })`);
-      assert.ok(flags.length >= 3, `flags: ${JSON.stringify(flags)}`);
-      assert.deepEqual(
-        flags.filter((f) => !f.whole),
-        [],
-      );
+      for (const [metric, head] of [
+        ["cost", "Cost/req"],
+        ["hitRate", "Cache hit"],
+        ["failureRate", "Failure rate"],
+      ]) {
+        await open(`view=analysis&period=7d&cols=none&metric=${metric}`);
+        const flags = await evalIn<{ row: string; head: string; whole: boolean }[]>(
+          `[...document.querySelectorAll(".aa-table > .scroll tbody .aa-warn")].map((w) => {
+            const td = w.closest("td");
+            const card = w.closest(".scroll").getBoundingClientRect();
+            const r = w.getBoundingClientRect();
+            return {
+              row: td.parentElement.querySelector(".aa-name").textContent,
+              head: td.closest("table").tHead.rows[0].cells[td.cellIndex].textContent,
+              whole: w.scrollWidth <= w.clientWidth && r.right <= card.right,
+            };
+          })`,
+        );
+        assert.deepEqual(flags, [{ row: "ci-runner-nightly-builds-prod", head, whole: true }], metric);
+      }
 
       // Narrower than its columns, the request log scrolls; its bar stays at the window's bottom and moves the table.
       await setViewport(600, 700, false);
@@ -3415,7 +4097,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
-  test("analysis of a range without requests: both tables show the centred empty state and no totals", async () => {
+  test("analysis of a range without requests: its table shows the centred empty state and no totals", async () => {
     await setViewport(1280, 800, false);
     const day = new Date(Date.now() - 30 * 86400_000).toLocaleDateString("sv");
     await goto(
@@ -3429,11 +4111,6 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       })`,
     );
     assert.deepEqual(empty, [
-      {
-        text: "No requests in this time range\nPick a longer range or clear the filters.",
-        align: "center",
-        foot: false,
-      },
       {
         text: "No requests in this time range\nPick a longer range or clear the filters.",
         align: "center",
@@ -3883,8 +4560,12 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   });
 
   test("heat cells keep their text at 4.5:1 on the tint of any accent the host sends, light and dark", async () => {
+    assert.ok(ledger);
     await setViewport(1280, 800, false);
     clearErrors();
+    // Cells of 10 requests or more are shaded.
+    const now = Date.now();
+    ledger.merge(analysisRows(36000, now));
     const heatText = LOW_CONTRAST_TEXT.replace(
       `document.querySelectorAll("body *")`,
       `document.querySelectorAll("td.heat, td.heat *")`,
@@ -3899,10 +4580,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         await goto(
           `http://127.0.0.1:${pluginPort}/?view=analysis&period=7d&rows=callerKey&cols=model&lang=en&theme=${theme}&tk=${encodeURIComponent(tk)}`,
         );
-        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("td.heat.aa-cell"))`));
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("td.heat.aa-cell.aa-h5"))`));
         assert.deepEqual(await evalIn<string[]>(heatText), [], `${theme} ${accent}`);
       }
     }
+    ledger.drop(now - 24 * 3600_000, now, routeIn(36000, 36288));
     assert.deepEqual(pageErrors, []);
   });
 
@@ -4066,7 +4748,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         `http://127.0.0.1:${pluginPort}/?view=analysis&period=7d&${q}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
       );
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody tr"))`));
-      return evalIn<string>(`document.querySelector(".aa-cut-note")?.textContent || ""`);
+      await evalIn(`document.querySelector("[data-menu=card]").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-menu"))`));
+      return evalIn<string>(
+        `[...document.querySelectorAll(".aa-menu .aa-menu-note")].map((n) => n.textContent).find((n) => /merged into Other/.test(n)) || ""`,
+      );
     };
     try {
       for (const q of ["rows=model&cols=none&all=1", "rows=model&cols=provider&all=1"]) {
@@ -4112,48 +4798,43 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       await evalIn<string>(`document.querySelector(".acct-stats").innerText.replace(/\\s+/g, " ")`),
       /TTFT · p95 \d/,
     );
-    await goto(url("view=analysis&period=7d&rows=model&cols=none"));
+    await goto(url("view=analysis&period=7d&rows=model&cols=none&metric=avgTtft"));
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody tr"))`));
     const heads = await evalIn<string[]>(
-      `[...document.querySelectorAll(".aa-table thead th")].map((th) => th.textContent.trim() + "|" + th.title)`,
+      `[...document.querySelectorAll(".aa-table > .scroll thead th")].map((th) => th.textContent.trim() + "|" + th.title)`,
     );
-    const at = heads.indexOf("p95|TTFT p95");
-    assert.ok(at > 0 && heads[at - 1].startsWith("TTFT|"), JSON.stringify(heads));
+    const at = heads.indexOf("TTFT p95|TTFT p95");
+    assert.ok(at > 0 && heads[at - 2].startsWith("TTFT|"), JSON.stringify(heads));
     // A selected cell's figures, as the request figures
     await goto(url("view=analysis&period=7d&rows=callerKey&cols=model"));
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("td.heat.aa-cell"))`));
     await evalIn(`document.querySelector("td.heat.aa-cell").click()`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-detail .aa-more"))`));
+    await evalIn(`document.querySelector(".aa-detail .aa-more").click()`);
     const cellStats = await waitFor(() =>
-      evalIn<string>(`document.querySelector(".is-focus .acct-stats")?.innerText.replace(/\\s+/g, " ") || ""`),
+      evalIn<string>(`document.querySelector(".aa-detail .aa-figs-more")?.innerText.replace(/\\s+/g, " ") || ""`),
     );
-    assert.match(cellStats, /TTFT · p95 \d/);
+    assert.match(cellStats, /p95 \d.* TTFT/);
     assert.deepEqual(pageErrors, []);
   });
 
-  test("analysis compares with the baseline the reader picks, the same period last week or days from the calendar, and names it in its header", async () => {
+  test("analysis compares with the baseline the reader picks, the same period last week or days from the calendar, and names it in its sentence and change column", async () => {
     await setViewport(1280, 800, false);
     clearErrors();
     await goto(
       `http://127.0.0.1:${pluginPort}/?view=analysis&period=7d&rows=callerKey&cols=model&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
     );
-    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-baseline]"))`));
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-pick=vs]"))`));
     type Shown = { vs: string | null; from: string | null; to: string | null; button: string; column: string };
     const shown = () =>
       evalIn<Shown>(`(() => {
         const q = new URLSearchParams(location.search);
-        // the header's words as shown: a narrow table shows a short one instead
-        const shownText = (el) => {
-          let s = "";
-          const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-          while (w.nextNode()) if (w.currentNode.parentElement.checkVisibility()) s += w.currentNode.textContent;
-          return s.trim();
-        };
-        const column = [...document.querySelectorAll(".aa-table thead th")].map(shownText).find((x) => x.startsWith("vs ")) || "";
-        return { vs: q.get("vs"), from: q.get("vsFrom"), to: q.get("vsTo"), button: document.querySelector("[data-baseline]").textContent.trim(), column };
+        const column = document.querySelector(".aa-table > .scroll thead th.aa-delta")?.title.replace(/^Estimated cost /, "") || "";
+        return { vs: q.get("vs"), from: q.get("vsFrom"), to: q.get("vsTo"), button: document.querySelector("[data-pick=vs]").textContent.trim(), column };
       })()`);
     const pick = async (name: string) => {
       const item = `[...document.querySelectorAll(".pop .opts li")].find((li) => li.textContent.startsWith(${JSON.stringify(name)}))`;
-      await evalIn(`document.querySelector("[data-baseline]").click()`);
+      await evalIn(`document.querySelector("[data-pick=vs]").click()`);
       await waitFor(() => evalIn<boolean>(`Boolean(${item})`));
       await evalIn(`${item}.click()`);
     };
@@ -5089,7 +5770,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     const empties = await evalIn<string[]>(
       `[...document.querySelectorAll(".view-stage .empty-state")].map((e) => { const b = e.firstElementChild; return b ? b.tagName + " " + getComputedStyle(b).display : "none"; })`,
     );
-    assert.ok(empties.length >= 2 && empties.every((x) => x === "B block"), empties.join());
+    assert.ok(empties.length >= 1 && empties.every((x) => x === "B block"), empties.join());
 
     const sizes = new Set<number>();
     const strokes = new Set<number>();
@@ -5352,8 +6033,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     `document.querySelector(".ptabs button.on")?.textContent?.includes(${JSON.stringify(label)})`;
 
   test("inside magpie's sandboxed frames, by fetch and by page loads, Back, Forward and a reload come back to each step's scroll position", async () => {
+    assert.ok(ledger);
     clearErrors();
     await setViewport(1280, 560, false);
+    const now = Date.now();
+    ledger.merge(manyKeys(47000, now));
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const overview = `${tabOn("Overview")} && Boolean(document.querySelector(".view-stage .kpi-card"))`;
     const analysis = `${tabOn("Analysis")} && Boolean(document.querySelector(".view-stage .aa-table tbody tr"))`;
@@ -5410,6 +6094,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       assert.deepEqual(pageErrors, []);
     } finally {
       blockCrossOriginFetch = false;
+      ledger.drop(now - 24 * 3600_000, now, routeIn(47000, 47016));
     }
   });
 

@@ -1,101 +1,371 @@
 import type React from "react";
-import { useState } from "react";
-import type { DimensionId, Metric } from "../../shared/constants";
-import { EFFICIENCY, OTHER, RATIO_METRICS } from "../../shared/constants";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import {
+  changeOf,
+  fmtChangeOf,
+  isTimeDim,
+  prevOf,
+  rowChange,
+  rowsMatched,
+  type Share,
+  shareMode,
+  shownCell,
+  totalChange,
+  unmatchedReason,
+} from "../../shared/analysisTable";
+import type { Metric } from "../../shared/constants";
+import { EFFICIENCY, METRIC_NAMES, OTHER, RATIO_METRICS, tableColumns } from "../../shared/constants";
 import { t } from "../../shared/i18n";
-import type { LoadedPage } from "../../shared/types";
-import type { AnalysisCell, AnalysisRow, PivotCell, PivotHeader } from "../../shared/views";
-import { type BarStackBucket, BarStackChart, TREND_METRIC_NAMES } from "../components/Charts";
-import { SegGroup } from "../components/Controls";
-import { ChevronIcon } from "../components/Icons";
-import { Badge, Card, CardNote, ErrCount, type HideTipFn, pressable, type ShowTipFn } from "../components/Primitives";
+import type { LoadedPage, Stat } from "../../shared/types";
+import type { AnalysisCell, AnalysisData, AnalysisRow, PivotCell, PivotHeader } from "../../shared/views";
+import { type BarStackBucket, BarStackChart } from "../components/Charts";
+import { ArrowIcon, ChevronIcon, ExpandCaret } from "../components/Icons";
+import { keepTabInside, popStyle } from "../components/Popovers";
+import { Card, type HideTipFn, pressable, type ShowTipFn } from "../components/Primitives";
 import { EmptyRow, SortTh, TableScroll } from "../components/Table";
-import { EFFICIENCY_SHORT, METRICS, MONO_DIMS, PRESETS } from "../constants";
-import { filterOf, flagsOf, fmtChange, fmtCompact, fmtCount, fmtMetric, fmtMoney, fmtMs, fmtPct } from "../format";
-import { TREND_METRICS, type TrendMetric, type UrlChanges } from "../urlState";
-import "../styles/accounts-analysis.css";
+import { METRIC_SHORT, MONO_DIMS, PRESETS } from "../constants";
+import { filterOf, fmtCompact, fmtCount, fmtMetric, fmtMoney, fmtMs, fmtPct, fmtShort, warns } from "../format";
+import type { UrlChanges } from "../urlState";
+import "../styles/analysis.css";
 
 export interface AnalysisViewProps {
   state: LoadedPage<"analysis">;
-  cellMetric: TrendMetric;
-  onChangeCellMetric: (metric: TrendMetric) => void;
-  onGo: (changes: UrlChanges) => void;
+  share: Share;
+  onChangeShare: (share: Share) => void;
+  onGo: (changes: UrlChanges, opts?: { replace?: boolean }) => void;
   onOpenPicker: (name: string, btn: HTMLElement) => void;
+  onCopyTable: (btn: HTMLElement) => void;
   onShowTip: ShowTipFn;
   onHideTip: HideTipFn;
 }
 
-/** Cell values as they are, or as a share of their row's or column's total. */
-type ShareMode = "value" | "row" | "col";
+/** Joins a row id and a column id into a cell id, as the URL's `cell` holds it. */
+const SEP = "\u001f";
+/** Rows a table shows before the rest fold. */
+const MAX_ROWS = 15;
+/** Rows below this share of the ranking's total fold too. */
+const FOLD_SHARE = 0.01;
+/** Metrics where a low value is the one to look at, so the darkest shade goes to the lowest. */
+const LOW_IS_NOTABLE: ReadonlySet<string> = new Set(["hitRate", "tps", "readWrite"]);
+/** The series a cell's trend draws for each metric; a ratio or a part of the tokens draws cost or tokens. */
+const CHART_METRIC: Partial<Record<Metric, string>> = {
+  calls: "calls",
+  errors: "errors",
+  rejected: "rejected",
+  tokens: "tokens",
+  input: "tokens",
+  output: "tokens",
+  cacheRead: "tokens",
+  cacheWrite: "tokens",
+  reasoning: "tokens",
+};
+/** The figures a cell's details always show; ▸ More adds the rest of EFFICIENCY and the cost per 1M tokens. */
+const FIGURES: readonly Metric[] = ["cost", "calls", "hitRate", "errors"];
+const MORE_FIGURES: readonly Metric[] = [
+  ...EFFICIENCY.map(([k]) => k as Metric).filter((k) => !FIGURES.includes(k) && k !== "p95Ttft"),
+  "costPerMTok",
+];
 
-/** Efficiency columns a card narrower than 980px leaves out (.opt-col). */
-const FOLDED: ReadonlySet<string> = new Set(["readWrite", "avgOutput", "tps"]);
+/** The page's phone layout (app.css). */
+const PHONE = "(max-width: 720px)";
+const watchPhone = (fn: () => void) => {
+  const q = window.matchMedia(PHONE);
+  q.addEventListener("change", fn);
+  return () => q.removeEventListener("change", fn);
+};
+const isPhone = () => window.matchMedia(PHONE).matches;
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const shortName = (m: Metric) => t(METRIC_SHORT[m] ?? METRIC_NAMES[m]);
+
+function MoreIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <g fill="currentColor">
+        <circle cx="3.5" cy="8" r="1.3" />
+        <circle cx="8" cy="8" r="1.3" />
+        <circle cx="12.5" cy="8" r="1.3" />
+      </g>
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+      <path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function InfoIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <g fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+        <circle cx="8" cy="8" r="6" />
+        <path d="M8 7.2v3.6" />
+      </g>
+      <circle cx="8" cy="5" r="0.9" fill="currentColor" />
+    </svg>
+  );
+}
+
+/**
+ * A popover menu at `anchor`, drawn over the page so no table box clips it. A press outside, Escape or a resize
+ * closes it; Escape goes no further, so it does not also close the details under it.
+ */
+function MenuPop({
+  anchor,
+  label,
+  width = 280,
+  onClose,
+  children,
+}: {
+  anchor: HTMLElement;
+  label: string;
+  width?: number;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const close = (refocus: boolean) => {
+      closeRef.current();
+      if (refocus) anchor.focus({ preventScroll: true });
+    };
+    const down = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) close(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopImmediatePropagation();
+      close(true);
+    };
+    const resize = () => close(false);
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key, true);
+    window.addEventListener("resize", resize);
+    ref.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    return () => {
+      document.removeEventListener("mousedown", down);
+      document.removeEventListener("keydown", key, true);
+      window.removeEventListener("resize", resize);
+    };
+  }, [anchor]);
+  return createPortal(
+    <div
+      ref={ref}
+      className="pop aa-menu"
+      role="menu"
+      aria-label={label}
+      style={popStyle(anchor.getBoundingClientRect(), width)}
+      onKeyDown={(e) => keepTabInside(e.currentTarget, e)}
+    >
+      <div className="aa-menu-body">{children}</div>
+    </div>,
+    document.body,
+  );
+}
+
+function MenuItem({ onClick, title, children }: { onClick: () => void; title?: string; children: React.ReactNode }) {
+  return (
+    <button type="button" role="menuitem" className="aa-menu-item" title={title} onClick={onClick}>
+      {children}
+    </button>
+  );
+}
+
+/** A picker in the card's sentence: its value and a chevron, opening the searchable list `name`. */
+function SentencePick({
+  name,
+  value,
+  onOpenPicker,
+  label,
+}: {
+  name: string;
+  value: string;
+  label: string;
+  onOpenPicker: (name: string, btn: HTMLElement) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="aa-pick"
+      data-pick={name}
+      aria-haspopup="dialog"
+      aria-label={`${label}: ${value}`}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => onOpenPicker(name, e.currentTarget)}
+    >
+      {value}
+      <ChevronIcon />
+    </button>
+  );
+}
+
+/** The URL's `cell` of a selected row or cell. */
+const cellIdOf = (c: AnalysisCell | undefined): string => {
+  if (!c) return "";
+  return c.col ? `${c.row}${SEP}${c.col}` : c.row;
+};
+
+/** Text around a picker, from a sentence such as "rows by {dim}". */
+const around = (text: string, slot: string): [string, string] => {
+  const at = text.indexOf(slot);
+  return at < 0 ? [text, ""] : [text.slice(0, at), text.slice(at + slot.length)];
+};
 
 export function AnalysisView({
   state,
-  cellMetric,
-  onChangeCellMetric,
+  share,
+  onChangeShare,
   onGo,
   onOpenPicker,
+  onCopyTable,
   onShowTip,
   onHideTip,
 }: AnalysisViewProps) {
   const d = state.data;
   const m = d.metric;
-  const metricLabel = METRICS.find(([id]) => id === m)?.[1];
-  const mName = metricLabel ? t(metricLabel) : m;
-  const preset = PRESETS.find(([r, c]) => r === d.rowDim && c === d.colDim);
-  const pickedRow = d.cell && !d.cell.col ? d.cell.row : "";
-  const pickedCell = d.cell?.col ? `${d.cell.row}\u001f${d.cell.col}` : "";
+  const split = Boolean(d.colDim);
   const additive = !RATIO_METRICS.includes(m);
   const cmp = d.compare;
-  const [shareMode, setShareMode] = useState<ShareMode>("value");
-  const mode: ShareMode = additive && d.colDim ? shareMode : "value";
-  // The service orders every row before it picks the top ones (analysis `sort`), so the order is in the URL.
-  const sortParam = d.sort;
-  const sortDesc = sortParam.startsWith("-");
-  const sortBy = sortDesc ? sortParam.slice(1) : sortParam;
-  /** A column sorts by its cells, or by their share of the row while the cells show that share. */
-  const colSort = (id: string, m2: ShareMode = mode) => `${m2 === "row" ? "pct" : "col"}:${id}`;
+  const phone = useSyncExternalStore(watchPhone, isPhone, () => false);
+  const mode = shareMode(d, share);
+  // Rows are ranked, and fold, by the metric, or by cost under a ratio (as the service ranks them).
+  const rankMetric: Metric = additive ? m : "cost";
+  const mName = t(METRIC_NAMES[m]);
+  const timeRows = isTimeDim(d.rowDim);
+  // The ranking lights the column it ranks by: the total of an additive metric, else the cost where the table shows
+  // it. Time rows come in time order, which no column names.
+  let ranking = "";
+  if (!timeRows && additive) ranking = "-total";
+  else if (!timeRows && !split && tableColumns(m, Boolean(cmp)).includes("cost")) ranking = "-eff:cost";
+  const shownSort = d.sort || ranking;
+  const sortDesc = shownSort.startsWith("-");
+  const sortBy = sortDesc ? shownSort.slice(1) : shownSort;
+  const colSort = (id: string, s: Share = mode) => `${s === "row" ? "pct" : "col"}:${id}`;
+  const totalCost = num(d.total.cost) ?? 0;
+  const fmtValue = (k: string, v: number | null | undefined) => (phone ? fmtShort(k, v) : fmtMetric(k, v));
 
-  /** The cell's shown value: the metric, or its share of the row or column total. */
-  const shown = (r: AnalysisRow, c: PivotHeader): number | null => {
-    const v = num(r.cells[c.id]?.[m]);
-    if (v === null || mode === "value") return v;
-    const base = num(mode === "row" ? r.stat[m] : c.stat[m]);
-    return base ? v / base : null;
+  /* ---- The open details: a pick shows at once, before the page with its figures arrives ---- */
+  const loadedId = cellIdOf(d.cell);
+  // null follows the URL; "" is a close and an id a pick, both until the page they asked for arrives.
+  const [pending, setPending] = useState<string | null>(null);
+  // Each page that arrives settles a pick.
+  useEffect(() => setPending(null), [d]);
+  const openId = pending ?? loadedId;
+  const [openRow, openCol = ""] = openId ? openId.split(SEP) : [""];
+  const toggle = (id: string) => {
+    const next = openId === id ? "" : id;
+    setPending(next);
+    onGo({ cell: next || null }, { replace: true });
   };
-  const fmtShown = (v: number | null) => (mode === "value" ? fmtMetric(m, v) : fmtPct(v));
 
-  /** Previous value of a row or cell; additive metrics count a missing value as zero. */
-  const prevOf = (v: number | null | undefined): number | null => {
-    if (!cmp) return null;
-    if (v !== undefined && v !== null) return v;
-    return additive ? 0 : null;
-  };
-  const deltaText = (cur: unknown, prev: number | null): string => {
-    const c = num(cur);
-    if (c === null || prev === null) return "—";
-    if (additive) {
-      if (prev === 0) return c > 0 ? t("new") : "—";
-      return fmtChange((c - prev) / prev);
+  /* ---- Row order: kept while the details are open or the pointer is on the table, so a refresh moves nothing ---- */
+  const hoverRef = useRef(false);
+  const orderRef = useRef<{ key: string; ids: string[] }>({ key: "", ids: [] });
+  const orderKey = JSON.stringify([d.rowDim, d.colDim, m, d.sort, d.all, state.filter]);
+  let rows = d.rows;
+  const kept = orderRef.current;
+  if ((openId || hoverRef.current) && kept.key === orderKey) {
+    const at = new Map(kept.ids.map((id, i) => [id, i]));
+    const pos = (r: AnalysisRow) => (r.id === OTHER ? Number.POSITIVE_INFINITY : (at.get(r.id) ?? kept.ids.length));
+    rows = [...d.rows].sort((a, b) => pos(a) - pos(b));
+  }
+  orderRef.current = { key: orderKey, ids: rows.map((r) => r.id) };
+
+  /* ---- Fold: the first rows with at least 1% of the ranking's total; time rows and "show all" never fold ---- */
+  const [foldOpen, setFoldOpen] = useState(false);
+  const rankTotal = num(d.total[rankMetric]) ?? 0;
+  let shown = rows;
+  let folded: AnalysisRow[] = [];
+  if (!timeRows && !d.all) {
+    const keep = new Set<AnalysisRow>();
+    for (const r of rows) {
+      if (keep.size >= MAX_ROWS) break;
+      if ((num(r.stat[rankMetric]) ?? 0) >= rankTotal * FOLD_SHARE) keep.add(r);
     }
-    const diff = c - prev;
-    return `${diff >= 0 ? "+" : "−"}${fmtMetric(m, Math.abs(diff))}`;
-  };
-  const rowsShown = d.rows;
+    if (!keep.size) for (const r of rows.slice(0, MAX_ROWS)) keep.add(r);
+    shown = rows.filter((r) => keep.has(r));
+    folded = rows.filter((r) => !keep.has(r));
+  }
+  const foldShown = foldOpen || folded.some((r) => r.id === openRow);
+  const foldSum = folded.reduce((a, r) => a + (num(r.stat[rankMetric]) ?? 0), 0);
 
-  let maxHeat = 0;
-  if (d.colDim) {
-    for (const r of d.rows) {
-      for (const c of d.columns) maxHeat = Math.max(maxHeat, shown(r, c) || 0);
+  const shownValue = (r: AnalysisRow, c: PivotHeader) => shownCell(d, r, c, mode);
+  const fmtShown = (v: number | null) => (mode === "value" ? fmtValue(m, v) : fmtPct(v));
+
+  /* ---- Shading: five steps by rank among cells of 10 requests or more, and of 1% of the largest unless low is notable ---- */
+  const lowNotable = mode === "value" && LOW_IS_NOTABLE.has(m);
+  const heat = new Map<string, number>();
+  if (split) {
+    const values: [string, number][] = [];
+    let max = 0;
+    for (const r of rows) {
+      for (const c of d.columns) {
+        if ((r.cells[c.id]?.calls ?? 0) < 10) continue;
+        const v = shownValue(r, c);
+        if (v === null) continue;
+        values.push([`${r.id}${SEP}${c.id}`, v]);
+        max = Math.max(max, v);
+      }
     }
+    const ranked = lowNotable ? values : values.filter(([, v]) => v > 0 && v >= max * 0.01);
+    ranked.sort((a, b) => (lowNotable ? a[1] - b[1] : b[1] - a[1]));
+    for (const [i, [id]] of ranked.entries()) heat.set(id, Math.ceil(((ranked.length - i) * 5) / ranked.length));
   }
 
+  /* ---- Changes against the baseline ---- */
+  const rowsUnmatched = Boolean(cmp) && !rowsMatched(d);
+  const cellsUnmatched = Boolean(cmp?.unmatched);
+  const unmatchedNote = unmatchedReason(d);
+  const deltaText = (cur: unknown, prev: number | null): string => fmtChangeOf(m, changeOf(m, num(cur), prev));
+  const rowDelta = (r: AnalysisRow) => {
+    const prev = prevOf(d, r.id);
+    let title: string | undefined;
+    if (rowsUnmatched) title = unmatchedNote;
+    else if (prev !== null) title = t("Previous: {value}", { value: fmtMetric(m, prev) });
+    return { text: fmtChangeOf(m, rowChange(d, r)), title };
+  };
+  const totalDelta = () => fmtChangeOf(m, totalChange(d));
+
+  /* ---- Pinned columns: name, total and change stay in view while the cells scroll sideways ---- */
+  // Where the second and third columns stick follows the widths of the first two header cells, which a
+  // ResizeObserver reports as they change; it watches them again whenever the header row is drawn anew.
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const pinRef = useRef<{ ro: ResizeObserver | null; cells: Element[] }>({ ro: null, cells: [] });
+  useLayoutEffect(() => {
+    const cells = tableRef.current?.tHead?.rows[0]?.cells;
+    const pin = pinRef.current;
+    if (!cells || cells.length < 2 || typeof ResizeObserver === "undefined") return;
+    if (cells[0] === pin.cells[0] && cells[1] === pin.cells[1]) return;
+    pin.ro?.disconnect();
+    pin.ro = new ResizeObserver(() => {
+      const head = tableRef.current?.tHead?.rows[0]?.cells;
+      const box = tableRef.current?.closest<HTMLElement>(".tbl");
+      if (!head || head.length < 2 || !box) return;
+      const a = head[0].getBoundingClientRect().width;
+      box.style.setProperty("--aa-pin1", `${a}px`);
+      box.style.setProperty("--aa-pin2", `${a + head[1].getBoundingClientRect().width}px`);
+    });
+    pin.cells = [cells[0], cells[1]];
+    for (const el of pin.cells) pin.ro.observe(el);
+  });
+  useEffect(() => () => pinRef.current.ro?.disconnect(), []);
+
+  /* ---- Menus ---- */
+  const [menu, setMenu] = useState<{ name: "card" | "info"; anchor: HTMLElement } | null>(null);
+  const openMenu = (name: "card" | "info") => (e: React.MouseEvent<HTMLElement>) => {
+    const anchor = e.currentTarget;
+    setMenu((prev) => (prev?.name === name ? null : { name, anchor }));
+  };
+
   /** Names sort ascending first, numbers descending; a third click goes back to the ranking. */
-  const sortHead = (by: string, label: React.ReactNode, className = "n", title?: string, full?: string) => {
+  const sortHead = (by: string, label: React.ReactNode, className: string, full?: string, title?: string) => {
     const on = sortBy === by;
     const first = by !== "name";
     const next = () => {
@@ -109,16 +379,16 @@ export function AnalysisView({
         label={label}
         active={on}
         desc={sortDesc}
-        className={className || undefined}
-        title={title}
+        className={className}
         full={full}
+        title={title}
         onSort={() => onGo({ sort: next() })}
       />
     );
   };
 
-  const rowNameNode = (r: AnalysisRow) => (
-    <>
+  const rowName = (r: AnalysisRow) => (
+    <span className="aa-link" title={r.extra ? `${r.name} · ${r.extra}` : r.name}>
       <span className={MONO_DIMS.includes(d.rowDim) && r.id !== OTHER ? "mono" : undefined}>{r.name}</span>
       {r.extra && (
         <>
@@ -126,106 +396,50 @@ export function AnalysisView({
           <span className="faint">{r.extra}</span>
         </>
       )}
-    </>
-  );
-
-  // Picking a row shows its figures; picking it again closes them.
-  const pickRow = (r: AnalysisRow) => () => onGo({ cell: pickedRow === r.id ? null : r.id });
-  const rowName = (r: AnalysisRow) => (
-    <span className="aa-link" title={r.extra ? `${r.name} · ${r.extra}` : r.name}>
-      {rowNameNode(r)}
     </span>
-  );
-
-  // The comparison column holds a short figure; in a narrow table its header is a short name too.
-  const vsHead = (period: string) => (
-    <>
-      <span className="th-full">{t("vs {period}", { period })}</span>
-      <span className="th-short">{t("Change")}</span>
-    </>
-  );
-
-  const deltaCell = (r: AnalysisRow) => {
-    const prev = prevOf(cmp?.rows[r.id]);
-    return (
-      <td
-        className="n aa-delta"
-        title={prev === null ? undefined : t("Previous: {value}", { value: fmtMetric(m, prev) })}
-      >
-        {deltaText(r.stat[m], prev)}
-      </td>
-    );
-  };
-
-  const cutNote = d.rowsCut > 0 && (
-    <div className="aa-cut-note">
-      {t("{n} more rows are merged into Other to keep this page small; Copy CSV has every row.", {
-        n: fmtCount(d.rowsCut),
-      })}
-    </div>
-  );
-
-  // magpie names a session's project folder only in its live trace, so a split by folder has a blank part.
-  const noFolder =
-    (d.rowDim === "folder" && d.rows.find((r) => r.id === "")) ||
-    (d.colDim === "folder" && d.columns.find((c) => c.id === "")) ||
-    null;
-  const totalCost = num(d.total.cost);
-  const folderNote =
-    noFolder && totalCost ? (
-      <div className="aa-cut-note">
-        {t(
-          "{share} of the cost has no known project folder: magpie names a session's folder only in its live trace, so sessions that ran while Insights was not reading it have none.",
-          { share: fmtPct((num(noFolder.stat.cost) || 0) / totalCost) },
-        )}
-      </div>
-    ) : null;
-
-  const truncated = d.rows.some((r) => r.id === OTHER) || d.columns.some((c) => c.id === OTHER);
-  const showAllButton = (truncated || d.all || d.colFrom) && (
-    <button type="button" className="text" onClick={() => onGo({ all: d.all ? null : 1, cell: null })}>
-      {d.all ? t("Show top rows only") : t("Show all rows and columns")}
-    </button>
   );
 
   // The columns shown become the rows: a time dimension the service made coarser is swapped as shown. A sort by one
   // column names a column that is gone, and a share of the row is a share of the column once they swap.
   const swap = () => {
     if (!d.colDim) return;
-    const swapped: Record<ShareMode, ShareMode> = { value: "value", row: "col", col: "row" };
-    setShareMode((v) => swapped[v]);
+    const swapped: Record<Share, Share> = { value: "value", row: "col", col: "row" };
+    onChangeShare(swapped[share]);
     onGo({
       rows: d.colDim,
       cols: d.rowDim,
       cell: null,
-      sort: /^-?(col|pct):/.test(sortParam) ? null : sortParam || null,
+      sort: /^-?(col|pct):/.test(d.sort) ? null : d.sort || null,
     });
   };
 
+  /* ---- The card's head: one sentence of pickers ---- */
+  const [rowsBefore, rowsAfter] = around(t("rows by {dim}"), "{dim}");
+  const [colsBefore, colsAfter] = around(t("columns by {dim}"), "{dim}");
+  const [vsBefore, vsAfter] = around(t("vs {period}"), "{period}");
   const head = (
-    <>
-      <b>
-        {d.dims[d.rowDim]}
-        {d.colDim ? ` × ${d.dims[d.colDim]}` : ""}
-      </b>
-      <span className="grow" />
-      <span className="aa-pickers">
-        <span className="aa-pick">
-          <span className="faint">{t("Row")}</span>
+    <div className="aa-sentence">
+      <SentencePick name="metric" label={t("Metric")} value={mName} onOpenPicker={onOpenPicker} />
+      <span className="aa-clause">
+        <span className="aa-dot" aria-hidden="true" />
+        {rowsBefore}
+        <SentencePick name="rows" label={t("Row")} value={d.dims[d.rowDim]} onOpenPicker={onOpenPicker} />
+        {rowsAfter}
+      </span>
+      <span className="aa-clause">
+        <span className="aa-dot" aria-hidden="true" />
+        {split && colsBefore}
+        <SentencePick
+          name="cols"
+          label={t("Column")}
+          value={d.colDim ? d.dims[d.colDim] : t("No split")}
+          onOpenPicker={onOpenPicker}
+        />
+        {split && colsAfter}
+        {split && (
           <button
             type="button"
-            className="text action"
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => onOpenPicker("rows", e.currentTarget)}
-          >
-            {d.dims[d.rowDim]}
-            <ChevronIcon />
-          </button>
-        </span>
-        {d.colDim && (
-          <button
-            type="button"
-            className="text action aa-swap"
+            className="aa-icon aa-swap"
             title={t("Swap rows and columns")}
             aria-label={t("Swap rows and columns")}
             onClick={swap}
@@ -242,641 +456,693 @@ export function AnalysisView({
             </svg>
           </button>
         )}
-        <span className="aa-pick">
-          <span className="faint">{t("Column")}</span>
-          <button
-            type="button"
-            className="text action"
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => onOpenPicker("cols", e.currentTarget)}
-          >
-            {d.colDim ? d.dims[d.colDim] : t("No split")}
-            <ChevronIcon />
-          </button>
-        </span>
-        {d.colDim && (
-          <span className="aa-pick">
-            <span className="faint">{t("Metric")}</span>
-            <button
-              type="button"
-              className="text action"
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => onOpenPicker("metric", e.currentTarget)}
-            >
-              {mName}
-              <ChevronIcon />
-            </button>
-          </span>
-        )}
-        <span className="aa-pick">
-          <span className="faint">{t("Compare with")}</span>
-          <button
-            type="button"
-            className="text action"
-            data-baseline
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => onOpenPicker("vs", e.currentTarget)}
-          >
-            {cmp ? cmp.label : t("None")}
-            <ChevronIcon />
-          </button>
-        </span>
       </span>
-    </>
+      <span className="aa-clause">
+        <span className="aa-dot" aria-hidden="true" />
+        {vsBefore}
+        <SentencePick
+          name="vs"
+          label={t("Compare with")}
+          value={cmp ? cmp.label : t("None")}
+          onOpenPicker={onOpenPicker}
+        />
+        {vsAfter}
+      </span>
+      <span className="grow" />
+      <button
+        type="button"
+        className="aa-icon"
+        aria-label={t("More actions")}
+        title={t("More actions")}
+        aria-haspopup="menu"
+        aria-expanded={menu?.name === "card"}
+        data-menu="card"
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={openMenu("card")}
+      >
+        <MoreIcon />
+      </button>
+    </div>
   );
 
-  // TTFT p95 is collected for a table without columns, or a pivot by a latency metric.
-  const effCols = d.total.p95Ttft === undefined ? EFFICIENCY.filter(([k]) => k !== "p95Ttft") : EFFICIENCY;
-
-  const effCard = (title: string, withPickers = false) => (
-    <Card
-      head={
-        withPickers ? (
-          head
-        ) : (
-          <>
-            <b>{title}</b>
-            <CardNote
-              text={t(
-                "Flags rows with avg cost per request ≥ $0.2, cache hit rate below 78%, or failure rate ≥ 5%; click a row for details",
-              )}
-            />
-          </>
+  /* ---- The notes behind ⋯ and ⓘ ---- */
+  // magpie names a session's project folder only in its live trace, so a split by folder has a blank part.
+  const noFolder =
+    (d.rowDim === "folder" && d.rows.find((r) => r.id === "")) ||
+    (d.colDim === "folder" && d.columns.find((c) => c.id === "")) ||
+    null;
+  const notes = [
+    t("A retried request counts once; a failed try handed on to another account adds its tokens and cost only."),
+    d.rowsCut > 0
+      ? t("{n} more rows are merged into Other to keep this page small; Copy CSV has every row.", {
+          n: fmtCount(d.rowsCut),
+        })
+      : "",
+    noFolder && totalCost
+      ? t(
+          "{share} of the cost has no known project folder: magpie names a session's folder only in its live trace, so sessions that ran while Insights was not reading it have none.",
+          { share: fmtPct((num(noFolder.stat.cost) || 0) / totalCost) },
         )
-      }
-    >
-      {withPickers && (
-        <div className="quota-reset">
-          <span>
-            {t(
-              "Flags rows with avg cost per request ≥ $0.2, cache hit rate below 78%, or failure rate ≥ 5%; click a row for details",
-            )}
-          </span>
-          {showAllButton}
-        </div>
-      )}
-      <TableScroll className="aa-table">
-        <table>
-          <thead>
-            <tr>
-              {sortHead("name", d.dims[d.rowDim], "")}
-              {effCols.map(([k, label]) => {
-                const short = EFFICIENCY_SHORT[k];
-                const cls = FOLDED.has(k) ? "n opt-col" : "n";
-                return short
-                  ? sortHead(`eff:${k}`, t(short), cls, undefined, t(label))
-                  : sortHead(`eff:${k}`, t(label), cls);
-              })}
-              {cmp &&
-                sortHead(
-                  "delta",
-                  vsHead(cmp.label),
-                  "n",
-                  undefined,
-                  t("{metric} vs {period}", { metric: mName, period: cmp.label }),
-                )}
-            </tr>
-          </thead>
-          <tbody>
-            {rowsShown.length ? (
-              rowsShown.map((r) => (
-                <tr key={r.id} className={pickedRow === r.id ? "picked" : ""} {...pressable(pickRow(r))}>
-                  <td>
-                    {rowName(r)}
-                    {r.id !== OTHER && flagsOf(r.stat).length > 0 && (
-                      <div className="aa-badges">
-                        {flagsOf(r.stat).map((flag) => (
-                          <Badge key={flag}>{flag}</Badge>
-                        ))}
-                      </div>
-                    )}
-                  </td>
-                  {effCols.map(([k]) => (
-                    <td key={k} className={FOLDED.has(k) ? "n opt-col" : "n"}>
-                      {k === "errors" ? <ErrCount n={r.stat.errors} /> : fmtMetric(k, r.stat[k])}
-                    </td>
-                  ))}
-                  {cmp && deltaCell(r)}
-                </tr>
-              ))
-            ) : (
-              <EmptyRow cols={effCols.length + (cmp ? 2 : 1)} hint={t("Pick a longer range or clear the filters.")}>
-                {t("No requests in this time range")}
-              </EmptyRow>
-            )}
-          </tbody>
-          {rowsShown.length > 0 && (
-            <tfoot>
-              <tr>
-                <td>{t("Total")}</td>
-                {effCols.map(([k]) => (
-                  <td key={k} className={FOLDED.has(k) ? "n opt-col" : "n"}>
-                    {fmtMetric(k, d.total[k])}
-                  </td>
-                ))}
-                {cmp && <td className="n aa-delta">{deltaText(d.total[m], prevOf(cmp.total))}</td>}
-              </tr>
-            </tfoot>
-          )}
-        </table>
-      </TableScroll>
-      {withPickers && cutNote}
-      {withPickers && folderNote}
-    </Card>
-  );
+      : "",
+  ].filter(Boolean);
+  const truncated = d.rows.some((r) => r.id === OTHER) || d.columns.some((c) => c.id === OTHER);
+  const darker = lowNotable
+    ? t("Darker: lower {metric}", { metric: mName })
+    : t("Darker: higher {metric}", { metric: mName });
+  const infoLines = [
+    split
+      ? t(
+          "Shades rank the cells in five steps. Cells of fewer than 10 requests stay plain, as do cells under 1% of the largest unless the lowest are the ones to look at.",
+        )
+      : "",
+    t(
+      "Amber marks a cost per request of $0.20 or more, a cache hit rate under 78% or a failure rate of 5% or more, in rows of at least 10 requests and 1% of the cost.",
+    ),
+    timeRows || d.all
+      ? ""
+      : t("Rows under 1% of the total {metric} fold away, and at most 15 show until you open the rest.", {
+          metric: t(METRIC_NAMES[rankMetric]),
+        }),
+  ].filter(Boolean);
 
-  const cellDetail = d.cell && (
-    <CellDetailCard
-      cell={d.cell}
-      rowDim={d.rowDim}
-      colDim={d.colDim}
-      dims={d.dims}
-      cellMetric={cellMetric}
-      onChangeCellMetric={onChangeCellMetric}
-      onGo={onGo}
-      onShowTip={onShowTip}
-      onHideTip={onHideTip}
-    />
-  );
-
-  const otherCols = d.columns.some((c) => c.id === OTHER) ? t('top 8 columns (others grouped as "Other"); ') : "";
-  let topNote: string;
-  if (d.all) {
-    topNote = t("All rows by {metric}; darker cells indicate higher values. Click a cell for details.", {
-      metric: additive ? mName : t("Cost"),
+  let caption: string;
+  const listed = rows.filter((r) => r.id !== OTHER).length;
+  if (timeRows && !d.sort && listed < d.rowCount) {
+    caption = t("{dim}: top {n} of {total} by {metric}, in time order; the rest in Other", {
+      n: fmtCount(listed),
+      total: fmtCount(d.rowCount),
+      dim: d.dims[d.rowDim],
+      metric: t(METRIC_NAMES[rankMetric]),
     });
-  } else if (sortParam) {
-    topNote = t(
-      "First 40 rows in the order chosen, out of all rows; {cols}darker cells indicate higher values. Click a cell for details.",
-      { cols: otherCols },
-    );
-  } else {
-    topNote = t("Top 40 rows by {metric}; {cols}darker cells indicate higher values. Click a cell for details.", {
-      metric: additive ? mName : t("Cost"),
-      cols: otherCols,
+  } else if (timeRows && !d.sort)
+    caption = t("{n} {dim} in time order", { n: fmtCount(listed), dim: d.dims[d.rowDim] });
+  else if (d.sort)
+    caption = t("First {n} of {total} in the order chosen", { n: fmtCount(shown.length), total: fmtCount(d.rowCount) });
+  else {
+    caption = t("Top {n} of {total} by {metric}", {
+      n: fmtCount(shown.length),
+      total: fmtCount(d.rowCount),
+      metric: t(METRIC_NAMES[rankMetric]),
     });
   }
 
-  return (
-    <>
-      <div className="section">
-        <SegGroup
-          items={PRESETS.map(([r, c, name]) => [`${r}|${c}`, t(name)] as [string, string])}
-          current={preset ? `${preset[0]}|${preset[1]}` : ""}
-          onSelect={(id) => {
-            const [rows, cols] = id.split("|");
-            onGo({ rows, cols, cell: null });
-          }}
-        />
-      </div>
+  /* ---- Table ---- */
+  const deltaCol = Boolean(cmp) && !phone;
+  const flatCols = split ? [] : tableColumns(m, Boolean(cmp));
+  const colCount = split ? 2 + (deltaCol ? 1 : 0) + d.columns.length : 1 + flatCols.length + (deltaCol ? 1 : 0);
 
-      {!d.colDim ? (
-        <>
-          {effCard(t("Breakdown & efficiency"), true)}
-          {cellDetail}
-        </>
-      ) : (
-        <>
-          <Card head={head}>
-            <div className="quota-reset aa-pivot-note">
-              <span>
-                {topNote}{" "}
-                {t(
-                  "A retried request counts once; a failed try handed on to another account adds its tokens and cost only.",
-                )}
-                {d.colFrom && (
-                  <>
-                    {" "}
-                    <span className="warn-text">
-                      {t("This range has too many {from} columns, so columns are by {to}.", {
-                        from: d.dims[d.colFrom],
-                        to: d.dims[d.colDim],
-                      })}
-                    </span>
-                  </>
-                )}
-              </span>
-              <span className="grow" />
-              {showAllButton}
-              {additive && (
-                <SegGroup
-                  items={[
-                    ["value", t("Values")],
-                    ["row", t("% of row")],
-                    ["col", t("% of column")],
-                  ]}
-                  current={mode}
-                  onSelect={(id) => {
-                    const next: ShareMode = id === "row" || id === "col" ? id : "value";
-                    setShareMode(next);
-                    const col = /^(col|pct):(.*)$/.exec(sortBy);
-                    const moved = col ? colSort(col[2], next) : sortBy;
-                    if (moved !== sortBy) onGo({ sort: `${sortDesc ? "-" : ""}${moved}` });
-                  }}
-                />
-              )}
-            </div>
-            <TableScroll className="aa-table">
-              <table onMouseLeave={onHideTip}>
-                <thead>
-                  <tr>
-                    {sortHead("name", d.dims[d.rowDim], "")}
-                    {d.columns.map((c) =>
-                      sortHead(
-                        colSort(c.id),
-                        <span>
-                          <span className="th-name">{c.name}</span>
-                          {c.extra && <div className="faint">{c.extra}</div>}
-                        </span>,
-                        `n${MONO_DIMS.includes(d.colDim) && c.id !== OTHER ? " mono" : ""}`,
-                        c.extra ? `${c.name} · ${c.extra}` : c.name,
-                      ),
-                    )}
-                    {sortHead("total", t("Row total"))}
-                    {cmp &&
-                      sortHead(
-                        "delta",
-                        vsHead(cmp.label),
-                        "n",
-                        undefined,
-                        t("{metric} vs {period}", { metric: mName, period: cmp.label }),
-                      )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {rowsShown.length ? (
-                    rowsShown.map((r) => (
-                      <tr key={r.id} className={pickedRow === r.id ? "picked" : ""}>
-                        <td role="button" aria-pressed={pickedRow === r.id} {...pressable(pickRow(r))}>
-                          {rowName(r)}
-                        </td>
-                        {d.columns.map((c) => {
-                          const x = r.cells[c.id];
-                          if (!x || !(x.calls || x.rejected)) {
-                            return (
-                              <td key={c.id} className="n heat faint">
-                                —
-                              </td>
-                            );
-                          }
-                          const v = shown(r, c);
-                          // At most 30% of the accent, so text in --fg keeps 4.5:1 on the tint whatever accent the
-                          // host sends, a pale yellow in dark or black in light included.
-                          const alpha = maxHeat > 0 && v ? 6 + Math.round((v / maxHeat) * 24) : 0;
-                          const id = `${r.id}\u001f${c.id}`;
-                          const pick = () => onGo({ cell: id === pickedCell ? null : id });
-                          // Built for the one cell under the pointer, not for every cell of a large pivot.
-                          const renderTip = () => {
-                            const prev = cmp ? prevOf(cmp.cells[id]) : null;
-                            const cellValue = x[m] ?? 0;
-                            const rowTotal = r.stat[m] ?? 0;
-                            const colTotal = c.stat[m] ?? 0;
-                            return (
-                              <>
-                                <b>
-                                  {r.name} · {c.name}
-                                </b>
-                                <div>
-                                  <span>{t("Cost")}</span> {fmtMoney(x.cost)}
-                                </div>
-                                {x.unpriced ? (
-                                  <div className="warn-text">
-                                    {t("{n} unpriced excluded", { n: fmtCount(x.unpriced) })}
-                                  </div>
-                                ) : null}
-                                <div>
-                                  <span>{t("Requests")}</span> {fmtCount(x.calls)}
-                                </div>
-                                <div>
-                                  <span>{t("Tokens")}</span> {fmtCompact(x.tokens)}
-                                </div>
-                                <div>
-                                  <span>{t("Cache hit")}</span> {fmtPct(x.hitRate)}
-                                </div>
-                                <div>
-                                  <span>{t("TTFT")}</span> {fmtMs(x.avgTtft)}
-                                </div>
-                                <div>
-                                  <span>{t("Failed requests")}</span> {fmtCount(x.errors)}
-                                </div>
-                                {x.rejected > 0 && (
-                                  <div>
-                                    <span>{t("Local rejection")}</span> {fmtCount(x.rejected)}
-                                  </div>
-                                )}
-                                {additive && rowTotal > 0 && (
-                                  <div>
-                                    <span>{t("Share of row {metric}", { metric: mName })}</span>{" "}
-                                    {fmtPct(Math.min(1, cellValue / rowTotal))}
-                                  </div>
-                                )}
-                                {additive && colTotal > 0 && (
-                                  <div>
-                                    <span>{t("Share of column {metric}", { metric: mName })}</span>{" "}
-                                    {fmtPct(Math.min(1, cellValue / colTotal))}
-                                  </div>
-                                )}
-                                {cmp && prev !== null && (
-                                  <div>
-                                    <span>{cmp.label}</span> {fmtMetric(m, prev)} ({deltaText(x[m], prev)})
-                                  </div>
-                                )}
-                                <div>
-                                  <span>{t("Click to view details")}</span>
-                                </div>
-                              </>
-                            );
-                          };
-                          return (
-                            <td
-                              key={c.id}
-                              className={`n heat aa-cell${id === pickedCell ? " picked-cell" : ""}`}
-                              style={{
-                                background: `color-mix(in srgb, var(--seq) ${alpha}%, transparent)`,
-                                cursor: "pointer",
-                              }}
-                              role="button"
-                              aria-pressed={id === pickedCell}
-                              aria-label={`${r.name} · ${c.name}: ${fmtShown(v)}`}
-                              onMouseMove={(e) => onShowTip(renderTip(), e)}
-                              onMouseLeave={onHideTip}
-                              {...pressable(pick)}
-                            >
-                              {fmtShown(v)}
-                              <small>{heatCellSubText(x, m)}</small>
-                            </td>
-                          );
-                        })}
-                        <td className="n heat">
-                          <b>{fmtMetric(m, r.stat[m])}</b>
-                          <small>
-                            {m === "cost" ? t("×{n}", { n: fmtCount(r.stat.calls) }) : fmtMoney(r.stat.cost)}
-                          </small>
-                        </td>
-                        {cmp && deltaCell(r)}
-                      </tr>
-                    ))
-                  ) : (
-                    <EmptyRow
-                      cols={d.columns.length + (cmp ? 3 : 2)}
-                      hint={t("Pick a longer range or clear the filters.")}
-                    >
-                      {t("No requests in this time range")}
-                    </EmptyRow>
-                  )}
-                </tbody>
-                {rowsShown.length > 0 && (
-                  <tfoot>
-                    <tr>
-                      <td>{t("Column total")}</td>
-                      {d.columns.map((c) => (
-                        <td key={c.id} className="n">
-                          {fmtMetric(m, c.stat[m])}
-                        </td>
-                      ))}
-                      <td className="n">{fmtMetric(m, d.total[m])}</td>
-                      {cmp && <td className="n aa-delta">{deltaText(d.total[m], prevOf(cmp.total))}</td>}
-                    </tr>
-                  </tfoot>
-                )}
-              </table>
-            </TableScroll>
-            {cutNote}
-            {folderNote}
-          </Card>
-
-          {cellDetail}
-
-          {effCard(t("Efficiency & cache health"))}
-        </>
-      )}
-    </>
-  );
-}
-
-function heatCellSubText(x: PivotCell, m: Metric): string {
-  if (!x.calls) return t("Rejected {n} times", { n: fmtCount(x.rejected) });
-  return m === "cost" ? t("×{n}", { n: fmtCount(x.calls) }) : fmtMoney(x.cost);
-}
-
-function CellDetailCard({
-  cell: c,
-  rowDim,
-  colDim,
-  dims,
-  cellMetric,
-  onChangeCellMetric,
-  onGo,
-  onShowTip,
-  onHideTip,
-}: {
-  cell: AnalysisCell;
-  rowDim: DimensionId;
-  colDim: DimensionId | "";
-  dims: Record<DimensionId, string>;
-  cellMetric: TrendMetric;
-  onChangeCellMetric: (metric: TrendMetric) => void;
-  onGo: (changes: UrlChanges) => void;
-  onShowTip: ShowTipFn;
-  onHideTip: HideTipFn;
-}) {
-  const fr = filterOf(rowDim, c.row);
-  const fc = colDim && c.col ? filterOf(colDim, c.col) : null;
-  const asked = c.partDims;
-  const parts = asked.filter((k) => k !== rowDim && k !== colDim && c.parts[k]?.length);
-  const choices = (Object.keys(dims) as DimensionId[]).filter((k) => k !== rowDim && k !== colDim);
-  // The cell can be re-pivoted only when its row and column both map to filters.
-  const pivotable = fr && (!colDim || !c.col || fc) && parts.length > 0;
-
-  const togglePart = (k: DimensionId) => {
-    const next = asked.includes(k) ? asked.filter((x) => x !== k) : [...asked, k];
-    if (next.length) onGo({ parts: next.join(",") });
+  const tipFor = (r: AnalysisRow, c: PivotHeader, x: PivotCell, id: string) => {
+    const prev = prevOf(d, id, true);
+    const cellValue = x[m] ?? 0;
+    const rowTotal = r.stat[m] ?? 0;
+    const colTotal = c.stat[m] ?? 0;
+    return (
+      <>
+        <b>
+          {r.name} · {c.name}
+        </b>
+        <div>
+          <span>{t("Cost")}</span> {fmtMoney(x.cost)}
+        </div>
+        {x.unpriced ? <div className="warn-text">{t("{n} unpriced excluded", { n: fmtCount(x.unpriced) })}</div> : null}
+        <div>
+          <span>{t("Requests")}</span> {fmtCount(x.calls)}
+        </div>
+        <div>
+          <span>{t("Tokens")}</span> {fmtCompact(x.tokens)}
+        </div>
+        <div>
+          <span>{t("Cache hit")}</span> {fmtPct(x.hitRate)}
+        </div>
+        <div>
+          <span>{t("TTFT")}</span> {fmtMs(x.avgTtft)}
+        </div>
+        <div>
+          <span>{t("Failed requests")}</span> {fmtCount(x.errors)}
+        </div>
+        {x.rejected > 0 && (
+          <div>
+            <span>{t("Local rejection")}</span> {fmtCount(x.rejected)}
+          </div>
+        )}
+        {additive && rowTotal > 0 && (
+          <div>
+            <span>{t("Share of row {metric}", { metric: mName })}</span> {fmtPct(Math.min(1, cellValue / rowTotal))}
+          </div>
+        )}
+        {additive && colTotal > 0 && (
+          <div>
+            <span>{t("Share of column {metric}", { metric: mName })}</span> {fmtPct(Math.min(1, cellValue / colTotal))}
+          </div>
+        )}
+        {cmp && cellsUnmatched && <div>{unmatchedNote}</div>}
+        {cmp && prev !== null && (
+          <div>
+            <span>{cmp.label}</span> {fmtMetric(m, prev)} ({deltaText(x[m], prev)})
+          </div>
+        )}
+      </>
+    );
   };
 
-  const stacks: BarStackBucket[] = c.series.map((b) => ({
-    time: b.time,
-    total: b[cellMetric] || 0,
-    parts: b[cellMetric] ? [{ id: "v", slot: 0, v: b[cellMetric] }] : [],
-  }));
+  const detailRow = (r: AnalysisRow) => {
+    const col = openCol ? d.columns.find((c) => c.id === openCol) : undefined;
+    const cell = d.cell && loadedId === openId ? d.cell : undefined;
+    return (
+      <tr key={`${r.id}${SEP}detail`} className="sub aa-detail-row">
+        <td colSpan={colCount}>
+          <CellDetail
+            d={d}
+            cell={cell}
+            rowName={r.name}
+            colName={col?.name || (openCol ? openCol : "")}
+            prev={prevOf(d, openCol ? openId : openRow, Boolean(openCol))}
+            deltaText={deltaText}
+            phone={phone}
+            totalCost={totalCost}
+            onGo={onGo}
+            onClose={() => toggle(openId)}
+            onOpenPicker={onOpenPicker}
+            onShowTip={onShowTip}
+            onHideTip={onHideTip}
+          />
+        </td>
+      </tr>
+    );
+  };
+
+  const splitRow = (r: AnalysisRow) => {
+    const open = openRow === r.id;
+    const delta = cmp ? rowDelta(r) : null;
+    return (
+      <tr key={r.id} className={open && !openCol ? "picked" : undefined} aria-expanded={open || undefined}>
+        <td className="aa-name" role="button" aria-pressed={open && !openCol} {...pressable(() => toggle(r.id))}>
+          {rowName(r)}
+        </td>
+        <td className="n aa-total">
+          <b>{fmtValue(m, r.stat[m])}</b>
+          {phone && delta && <small className="aa-under">{delta.text}</small>}
+        </td>
+        {deltaCol && delta && (
+          <td className="n aa-delta" title={delta.title}>
+            {delta.text}
+          </td>
+        )}
+        {d.columns.map((c) => {
+          const x = r.cells[c.id];
+          if (!x || !(x.calls || x.rejected)) {
+            return (
+              <td key={c.id} className="n heat faint">
+                —
+              </td>
+            );
+          }
+          const id = `${r.id}${SEP}${c.id}`;
+          const v = shownValue(r, c);
+          const step = heat.get(id);
+          const label = x.calls ? fmtShown(v) : t("Rejected {n} times", { n: fmtCount(x.rejected) });
+          return (
+            <td
+              key={c.id}
+              className={`n heat aa-cell${step ? ` aa-h${step}` : ""}${id === openId ? " picked-cell" : ""}`}
+              role="button"
+              aria-pressed={id === openId}
+              aria-label={`${r.name} · ${c.name}: ${label}`}
+              onMouseMove={(e) => onShowTip(tipFor(r, c, x, id), e)}
+              onMouseLeave={onHideTip}
+              {...pressable(() => toggle(id))}
+            >
+              {label}
+            </td>
+          );
+        })}
+      </tr>
+    );
+  };
+
+  const flatRow = (r: AnalysisRow) => {
+    const open = openRow === r.id;
+    const delta = cmp ? rowDelta(r) : null;
+    const [first, ...rest] = flatCols;
+    const fig = (k: Metric) => {
+      const text = fmtValue(k, r.stat[k]);
+      return r.id !== OTHER && warns(k, r.stat, totalCost) ? <span className="aa-warn">{text}</span> : text;
+    };
+    return (
+      <tr
+        key={r.id}
+        className={open ? "picked" : undefined}
+        aria-expanded={open || undefined}
+        {...pressable(() => toggle(r.id))}
+      >
+        <td className="aa-name">{rowName(r)}</td>
+        <td className="n aa-total">
+          <b>{fig(first)}</b>
+          {phone && delta && <small className="aa-under">{delta.text}</small>}
+        </td>
+        {deltaCol && delta && (
+          <td className="n aa-delta" title={delta.title}>
+            {delta.text}
+          </td>
+        )}
+        {rest.map((k) => (
+          <td key={k} className="n">
+            {fig(k)}
+          </td>
+        ))}
+      </tr>
+    );
+  };
+
+  const rowsOf = (list: AnalysisRow[]) =>
+    list.flatMap((r) => {
+      const tr = split ? splitRow(r) : flatRow(r);
+      return openRow === r.id ? [tr, detailRow(r)] : [tr];
+    });
+
+  const foldRow = folded.length > 0 && (
+    <tr className="aa-fold" key="fold">
+      <td colSpan={colCount}>
+        <button type="button" className="aa-fold-btn" aria-expanded={foldShown} onClick={() => setFoldOpen(!foldShown)}>
+          <ExpandCaret open={foldShown} />
+          {t("{n} more rows · {value}", { n: fmtCount(folded.length), value: fmtMetric(rankMetric, foldSum) })}
+        </button>
+      </td>
+    </tr>
+  );
+
+  const [firstCol, ...restCols] = flatCols;
+  // Where rows do not line up with the baseline they have no change to sort by (the service drops such a sort).
+  let changeHead: React.ReactNode = null;
+  if (cmp && rowsUnmatched) {
+    changeHead = (
+      <th key="delta" className="n aa-delta" title={unmatchedNote}>
+        <span className="th-sort">{t("Change")}</span>
+      </th>
+    );
+  } else if (cmp) {
+    changeHead = sortHead(
+      "delta",
+      t("Change"),
+      "n aa-delta",
+      t("{metric} vs {period}", { metric: mName, period: cmp.label }),
+    );
+  }
+  const thead = split ? (
+    <tr>
+      {sortHead("name", d.dims[d.rowDim], "aa-name")}
+      {sortHead("total", t("Total"), "n aa-total", t("{metric}, total", { metric: mName }))}
+      {deltaCol && changeHead}
+      {d.columns.map((c) =>
+        sortHead(
+          colSort(c.id),
+          <span>
+            <span className="th-name">{c.name}</span>
+            {c.extra && <span className="faint"> {c.extra}</span>}
+          </span>,
+          `n${MONO_DIMS.includes(d.colDim) && c.id !== OTHER ? " mono" : ""}`,
+          undefined,
+          c.extra ? `${c.name} · ${c.extra}` : c.name,
+        ),
+      )}
+    </tr>
+  ) : (
+    <tr>
+      {sortHead("name", d.dims[d.rowDim], "aa-name")}
+      {sortHead("total", shortName(firstCol), "n aa-total", t(METRIC_NAMES[firstCol]))}
+      {deltaCol && changeHead}
+      {restCols.map((k) => sortHead(`eff:${k}`, shortName(k), "n", t(METRIC_NAMES[k])))}
+    </tr>
+  );
+
+  const tfoot = (
+    <tr>
+      <td>{split ? t("Column total") : t("Total")}</td>
+      <td className="n aa-total">
+        {fmtValue(m, d.total[m])}
+        {phone && cmp && <small className="aa-under">{totalDelta()}</small>}
+      </td>
+      {deltaCol && <td className="n aa-delta">{totalDelta()}</td>}
+      {split
+        ? d.columns.map((c) => (
+            <td key={c.id} className="n">
+              {fmtValue(m, c.stat[m])}
+            </td>
+          ))
+        : restCols.map((k) => (
+            <td key={k} className="n">
+              {fmtValue(k, d.total[k])}
+            </td>
+          ))}
+    </tr>
+  );
+
+  const preset = PRESETS.find((p) => p.rows === d.rowDim && p.cols === d.colDim && p.metric === m);
 
   return (
-    <Card
-      className="is-focus"
-      head={
-        <>
-          <b>
-            {c.rowName}
-            {c.colName ? ` · ${c.colName}` : ""}
-          </b>
-          <span className="grow" />
-          {fr && (
-            <button
-              type="button"
-              className="text"
-              onClick={() =>
-                onGo({
-                  view: "requests",
-                  ...fr,
-                  ...(fc || {}),
-                  cell: null,
-                  mode: "records",
-                  sort: "cost",
-                })
-              }
-            >
-              {t("View individual requests")}
-            </button>
-          )}
-          {pivotable && (
-            <button
-              type="button"
-              className="text action"
-              title={t("Filter to this cell and pivot it by {row} × {col}", {
-                row: dims[parts[0]],
-                col: parts[1] ? dims[parts[1]] : t("No split"),
-              })}
-              onClick={() =>
-                onGo({ ...fr, ...(fc || {}), rows: parts[0], cols: parts[1] || "none", cell: null, all: null })
-              }
-            >
-              {t("Pivot this cell")}
-            </button>
-          )}
-          {fr && (
-            <button type="button" className="text action" onClick={() => onGo({ view: "overview", ...fr, cell: null })}>
-              {t("Filter this row in Overview")}
-            </button>
-          )}
-          {fr && fc && (
-            <button
-              type="button"
-              className="text action"
-              onClick={() => onGo({ view: "overview", ...fr, ...fc, cell: null })}
-            >
-              {t("Filter this cell in Overview")}
-            </button>
-          )}
-          <button type="button" className="text" onClick={() => onGo({ cell: null })}>
-            {t("Close")}
-          </button>
-        </>
-      }
-    >
-      <div className="acct-stats first">
-        <span>
-          <b>{fmtMoney(c.cost)}</b>
-          {t("Estimated cost")}
-          {c.unpriced > 0 && (
-            <span className="warn-text"> · {t("{n} unpriced excluded", { n: fmtCount(c.unpriced) })}</span>
-          )}
-        </span>
-        <span>
-          <b>{fmtCount(c.calls)}</b>
-          {t("Requests")}
-        </span>
-        <span>
-          <b>{fmtMoney(c.avgCost)}</b>
-          {t("Avg cost per request")}
-        </span>
-        <span>
-          <b>{fmtCompact(c.tokens)}</b>
-          {t("Total tokens")}
-        </span>
-        <span>
-          <b>{fmtPct(c.hitRate)}</b>
-          {t("Cache hit")}
-        </span>
-        <span>
-          <b>{fmtMs(c.avgTtft)}</b>
-          {t("TTFT")}
-          {c.p95Ttft != null && ` · ${t("p95 {time}", { time: fmtMs(c.p95Ttft) })}`}
-        </span>
-        <span>
-          <b>{fmtMetric("tps", c.tps)}</b>
-          {t("Output speed")}
-        </span>
-        <span>
-          <b>{fmtCount(c.errors)}</b>
-          {t("Failed requests")}
-        </span>
-      </div>
-
-      <SegGroup
-        items={TREND_METRICS.map((id) => [id, t(TREND_METRIC_NAMES[id])] as const)}
-        current={cellMetric}
-        onSelect={onChangeCellMetric}
-      />
-
-      <BarStackChart
-        id="cell-trend"
-        height={180}
-        stacks={stacks}
-        metric={cellMetric}
-        hourly={c.bucket === "hour"}
-        label={() => ""}
-        onShowTip={onShowTip}
-        onHideTip={onHideTip}
-      />
-
-      <div className="aa-part-pick" role="group" aria-label={t("Break down by")}>
-        <span className="faint">{t("Break down by")}</span>
-        {choices.map((k) => (
+    <>
+      <div className="aa-presets" role="group" aria-label={t("Presets")}>
+        {PRESETS.map((p) => (
           <button
-            key={k}
+            key={p.name}
             type="button"
-            className={`aa-plain aa-chip${asked.includes(k) ? " on" : ""}`}
-            aria-pressed={asked.includes(k)}
-            onClick={() => togglePart(k)}
+            className={`aa-preset${p === preset ? " on" : ""}`}
+            aria-pressed={p === preset}
+            onClick={() => onGo({ rows: p.rows, cols: p.cols, metric: p.metric, sort: null, cell: null, parts: null })}
           >
-            {dims[k]}
+            {t(p.name)}
           </button>
         ))}
       </div>
 
-      {parts.length > 0 && (
-        <div className="parts">
-          {parts.map((k) => (
-            <div key={k} className="ranking">
-              <div className="label">{dims[k]}</div>
-              {(c.parts[k] || []).map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className="aa-plain quota aa-part"
-                  title={t("Filter by this item")}
-                  onClick={() => onGo({ ...(filterOf(k, p.id) || {}), cell: null })}
-                  disabled={!filterOf(k, p.id)}
-                >
-                  <div className="quota-labels">
-                    <span
-                      className={`quota-name${MONO_DIMS.includes(k) ? " mono" : ""}`}
-                      title={p.extra ? `${p.name} ${p.extra}` : p.name}
-                    >
-                      {p.name}
-                      {p.extra && (
-                        <>
-                          {" "}
-                          <span className="faint">{p.extra}</span>
-                        </>
-                      )}
-                    </span>
-                    <span className="quota-n">
-                      {fmtMoney(p.cost)} · {t("×{n}", { n: fmtCount(p.calls) })}
-                    </span>
-                  </div>
-                  <div className="quota-track">
-                    <i
-                      style={{
-                        width: `${c.cost ? Math.min(100, (p.cost / c.cost) * 100) : 0}%`,
-                      }}
-                    />
-                  </div>
-                </button>
-              ))}
-            </div>
-          ))}
+      <Card className="aa-card" head={head}>
+        <TableScroll
+          className={`aa-table${split ? " aa-pinned" : ""}${deltaCol && split ? " aa-pin3" : ""}${timeRows ? " aa-compact" : ""}`}
+        >
+          <table
+            ref={tableRef}
+            onMouseEnter={() => {
+              hoverRef.current = true;
+            }}
+            onMouseLeave={() => {
+              hoverRef.current = false;
+              onHideTip();
+            }}
+          >
+            <thead>{thead}</thead>
+            <tbody>
+              {d.rows.length ? (
+                <>
+                  {rowsOf(shown)}
+                  {foldRow}
+                  {foldShown && rowsOf(folded)}
+                </>
+              ) : (
+                <EmptyRow cols={colCount} hint={t("Pick a longer range or clear the filters.")}>
+                  {t("No requests in this time range")}
+                </EmptyRow>
+              )}
+            </tbody>
+            {d.rows.length > 0 && <tfoot>{tfoot}</tfoot>}
+          </table>
+        </TableScroll>
+        <div className="aa-caption">
+          <span>
+            {caption}
+            {split && ` · ${darker}`}
+            {d.colFrom && (
+              <>
+                {" · "}
+                <span className="warn-text">
+                  {t("This range has too many {from} columns, so columns are by {to}.", {
+                    from: d.dims[d.colFrom],
+                    to: d.dims[d.colDim || d.colFrom],
+                  })}
+                </span>
+              </>
+            )}
+            {cmp?.unmatched && ` · ${unmatchedNote}`}
+          </span>
+          <button
+            type="button"
+            className="aa-icon aa-info"
+            aria-label={t("How to read this table")}
+            title={t("How to read this table")}
+            aria-haspopup="dialog"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={openMenu("info")}
+          >
+            <InfoIcon />
+          </button>
         </div>
+      </Card>
+
+      {menu?.name === "card" && (
+        <MenuPop anchor={menu.anchor} label={t("More actions")} onClose={() => setMenu(null)}>
+          <MenuItem
+            onClick={() => {
+              setMenu(null);
+              onCopyTable(menu.anchor);
+            }}
+          >
+            {t("Copy CSV")}
+          </MenuItem>
+          {(truncated || d.all || d.colFrom) && (
+            <MenuItem
+              onClick={() => {
+                setMenu(null);
+                onGo({ all: d.all ? null : 1, cell: null });
+              }}
+            >
+              {d.all ? t("Show top rows only") : t("Show all rows and columns")}
+            </MenuItem>
+          )}
+          {notes.map((n) => (
+            <p key={n} className="aa-menu-note">
+              {n}
+            </p>
+          ))}
+        </MenuPop>
       )}
-    </Card>
+      {menu?.name === "info" && (
+        <MenuPop anchor={menu.anchor} label={t("How to read this table")} width={320} onClose={() => setMenu(null)}>
+          {infoLines.map((n) => (
+            <p key={n} className="aa-menu-note">
+              {n}
+            </p>
+          ))}
+        </MenuPop>
+      )}
+    </>
+  );
+}
+
+/**
+ * The open row's or cell's details, one row under it as tall from the pick until its figures arrive: four figures
+ * with the rest behind ▸ More, its trend over its own span, and its breakdown by one dimension.
+ */
+function CellDetail({
+  d,
+  cell: c,
+  rowName,
+  colName,
+  prev,
+  deltaText,
+  phone,
+  totalCost,
+  onGo,
+  onClose,
+  onOpenPicker,
+  onShowTip,
+  onHideTip,
+}: {
+  d: AnalysisData;
+  cell: AnalysisCell | undefined;
+  rowName: string;
+  colName: string;
+  prev: number | null;
+  deltaText: (cur: unknown, prev: number | null) => string;
+  phone: boolean;
+  totalCost: number;
+  onGo: (changes: UrlChanges, opts?: { replace?: boolean }) => void;
+  onClose: () => void;
+  onOpenPicker: (name: string, btn: HTMLElement) => void;
+  onShowTip: ShowTipFn;
+  onHideTip: HideTipFn;
+}) {
+  const [more, setMore] = useState(false);
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const m = d.metric;
+  const title = `${rowName}${colName ? ` · ${colName}` : ""}`;
+  const fr = c ? filterOf(d.rowDim, c.row) : null;
+  const fc = c && d.colDim && c.col ? filterOf(d.colDim, c.col) : null;
+  const partDim = c?.partDims[0];
+  const parts = (partDim && c?.parts[partDim]) || [];
+  // The cell can be pivoted on its own only when its row and column both map to filters.
+  const pivotable = Boolean(fr && (!d.colDim || !c?.col || fc) && partDim);
+  const chartMetric = CHART_METRIC[m] ?? "cost";
+  const stacks: BarStackBucket[] = (c?.series || []).map((b) => {
+    const v = Number(b[chartMetric as keyof typeof b]) || 0;
+    return { time: b.time, total: v, parts: v ? [{ id: "v", slot: 0, v }] : [] };
+  });
+
+  const figure = (k: Metric) => {
+    const v = c ? (c as Stat)[k] : null;
+    const text = phone ? fmtShort(k, v as number | null) : fmtMetric(k, v as number | null);
+    return (
+      <span key={k} className="aa-fig">
+        <b className={c && warns(k, c, totalCost) ? "aa-warn" : undefined}>
+          {k === "avgTtft" && c?.p95Ttft != null ? `${text} · ${t("p95 {time}", { time: fmtMs(c.p95Ttft) })}` : text}
+        </b>
+        {shortName(k)}
+        {k === m && prev !== null && c && <span className="aa-fig-delta"> {deltaText(c[k], prev)}</span>}
+      </span>
+    );
+  };
+
+  return (
+    <div className={`aa-detail${more ? " more" : ""}`} role="region" aria-label={title} aria-busy={!c}>
+      <div className="aa-detail-head">
+        <b className="aa-detail-name" title={title}>
+          {title}
+        </b>
+        <span className="grow" />
+        <span className="aa-acts">
+          {c && fr && (
+            <button
+              type="button"
+              className="text action aa-requests"
+              onClick={() =>
+                onGo({ view: "requests", ...fr, ...(fc || {}), cell: null, parts: null, mode: "records", sort: "cost" })
+              }
+            >
+              {t("View {n} requests", { n: fmtCount(c.calls) })}
+              <ArrowIcon dir="right" />
+            </button>
+          )}
+          {c && fr && (
+            <button
+              type="button"
+              className="aa-icon"
+              aria-label={t("More actions")}
+              title={t("More actions")}
+              aria-haspopup="menu"
+              aria-expanded={Boolean(menu)}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                const anchor = e.currentTarget;
+                setMenu((prev) => (prev ? null : anchor));
+              }}
+            >
+              <MoreIcon />
+            </button>
+          )}
+        </span>
+        <button type="button" className="aa-icon aa-close" aria-label={t("Close")} title={t("Close")} onClick={onClose}>
+          <CloseIcon />
+        </button>
+      </div>
+
+      {c ? (
+        <div className="aa-detail-body">
+          <div className="aa-detail-main">
+            <div className="aa-figs">
+              {FIGURES.map(figure)}
+              <button type="button" className="aa-more" aria-expanded={more} onClick={() => setMore(!more)}>
+                <ExpandCaret open={more} />
+                {t("More")}
+              </button>
+            </div>
+            {more && <div className="aa-figs aa-figs-more">{MORE_FIGURES.map(figure)}</div>}
+            {c.unpriced > 0 && (
+              <div className="aa-detail-note warn-text">{t("{n} unpriced excluded", { n: fmtCount(c.unpriced) })}</div>
+            )}
+            <div className="aa-chart">
+              {stacks.length > 1 && (
+                <BarStackChart
+                  id="cell-trend"
+                  height={phone ? 120 : 104}
+                  stacks={stacks}
+                  metric={chartMetric}
+                  hourly={c.bucket === "hour"}
+                  label={() => ""}
+                  onShowTip={onShowTip}
+                  onHideTip={onHideTip}
+                />
+              )}
+            </div>
+          </div>
+          <div className="aa-detail-parts">
+            {partDim && (
+              <div className="aa-parts-head">
+                <span>{t("Break down by")}</span>
+                <button
+                  type="button"
+                  className="aa-pick"
+                  data-pick="parts"
+                  aria-haspopup="dialog"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => onOpenPicker("parts", e.currentTarget)}
+                >
+                  {d.dims[partDim]}
+                  <ChevronIcon />
+                </button>
+              </div>
+            )}
+            <div className="aa-parts-list">
+              {partDim &&
+                parts.map((p) => {
+                  const filter = filterOf(partDim, p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className="aa-part"
+                      title={filter ? t("Filter by this item") : undefined}
+                      disabled={!filter}
+                      onClick={() => filter && onGo({ ...filter, cell: null })}
+                    >
+                      <span className={`aa-part-name${MONO_DIMS.includes(partDim) ? " mono" : ""}`}>
+                        {p.name}
+                        {p.extra && <span className="faint"> {p.extra}</span>}
+                      </span>
+                      <span className="aa-part-n">{fmtMoney(p.cost)}</span>
+                      <i style={{ width: `${c.cost ? Math.min(100, (p.cost / c.cost) * 100) : 0}%` }} />
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="aa-detail-body aa-loading">{t("Loading…")}</div>
+      )}
+
+      {menu && c && fr && (
+        <MenuPop anchor={menu} label={t("More actions")} onClose={() => setMenu(null)}>
+          {pivotable && partDim && (
+            <MenuItem
+              title={t("Filter to this cell and pivot it by {row} × {col}", {
+                row: d.dims[partDim],
+                col: t("No split"),
+              })}
+              onClick={() => {
+                setMenu(null);
+                onGo({
+                  ...fr,
+                  ...(fc || {}),
+                  rows: partDim,
+                  cols: "none",
+                  cell: null,
+                  parts: null,
+                  all: null,
+                  sort: null,
+                });
+              }}
+            >
+              {t("Pivot this cell")}
+            </MenuItem>
+          )}
+          <MenuItem
+            onClick={() => {
+              setMenu(null);
+              onGo({ view: "overview", ...fr, cell: null });
+            }}
+          >
+            {t("Filter this row in Overview")}
+          </MenuItem>
+          {fc && (
+            <MenuItem
+              onClick={() => {
+                setMenu(null);
+                onGo({ view: "overview", ...fr, ...fc, cell: null });
+              }}
+            >
+              {t("Filter this cell in Overview")}
+            </MenuItem>
+          )}
+        </MenuPop>
+      )}
+    </div>
   );
 }

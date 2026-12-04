@@ -374,7 +374,7 @@ function keyDetail(ctx: ViewContext, rows: Rows, gk: GatewayKeysResult): KeyDeta
  * the series order and the alerts, and magpie's month so far.
  */
 export function overviewSpans(ui: FilterState, win: TimeWindow, clock: DayClock, now: number): TimeWindow[] {
-  const prev = previousWindow(ui, win, now);
+  const prev = previousWindow(ui, win, clock, now);
   const month = { start: monthStart(clock, now), end: now + 1 };
   return [win, ...(prev ? [prev] : []), orderWindow(now), alertWindow(now), month];
 }
@@ -391,7 +391,7 @@ export async function overview(
   ]);
   // Rows are read after the awaits: a merge meanwhile may move them.
   const now = Date.now();
-  const prev = previousWindow(ui, win, now);
+  const prev = previousWindow(ui, win, ctx.clock, now);
   const tb = ledger.rowsFor(overviewSpans(ui, win, ctx.clock, now));
   const filters = filtersOf(ui);
   const rows = select(tb, win, filters);

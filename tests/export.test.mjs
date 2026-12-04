@@ -37,7 +37,7 @@ test("a pivot is copied whole: every row past the page's ceiling, and no row mer
   assert.equal(out.rows, 1005);
   const csv = lines(out.text);
   assert.equal(csv.length, 1006);
-  assert.match(csv[0], /^Model,Estimated cost,Requests,/);
+  assert.match(csv[0], /^Model,Estimated cost,Change \(%\),Requests,/);
   assert.ok(csv.some((l) => l.startsWith("m1004,")));
   assert.ok(!csv.some((l) => l.startsWith("Other,")));
 });

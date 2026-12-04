@@ -20,7 +20,7 @@ export interface ShortcutTargets {
   dockOpen: boolean;
   openDock: () => void;
   closeDock: () => void;
-  go: (changes: UrlChanges) => Promise<void>;
+  go: (changes: UrlChanges, opts?: { replace?: boolean }) => Promise<void>;
   stepBy: (delta: -1 | 1) => Promise<void>;
 }
 
@@ -53,6 +53,8 @@ export function useShortcuts(targets: ShortcutTargets): void {
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (k.modal) return;
+      // A popover that closed itself on this Escape marks it handled; what lies under it stays open.
+      if (e.key === "Escape" && e.defaultPrevented) return;
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
         if (e.key === "Escape" && !imeKey(e)) (document.activeElement as HTMLElement).blur();
@@ -73,7 +75,7 @@ export function useShortcuts(targets: ShortcutTargets): void {
           return;
         }
         if (Q.get("cell")) {
-          void k.go({ cell: null });
+          void k.go({ cell: null }, { replace: true });
           return;
         }
         if (Q.get("group")) {

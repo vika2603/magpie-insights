@@ -583,7 +583,7 @@ test("pivot: overflow rows and columns merge into Other with ratios recomputed f
 
 test("previous window: today compares with the same time yesterday, 7d with the previous 7 days, custom with the preceding span of equal length", () => {
   const now = new Date().setHours(13, 20, 0, 0);
-  const prev = (ui) => previousWindow(ui, windowOf(ui, LOCAL_CLOCK, now), now);
+  const prev = (ui) => previousWindow(ui, windowOf(ui, LOCAL_CLOCK, now), LOCAL_CLOCK, now);
   const today = prev({ range: "today" });
   assert.deepEqual([today.end, today.label], [now - 24 * HOUR, t("Same time yesterday")]);
   assert.equal(prev({ range: "7d" }).end, windowOf({ range: "7d" }, LOCAL_CLOCK, now).start);

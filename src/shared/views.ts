@@ -338,7 +338,7 @@ export type AnalysisCell = Stat & {
   colName: string;
   bucket: Bucket;
   series: SeriesBucket[];
-  /** Breakdown dimensions in the order asked for; `parts` has an entry for each. */
+  /** The breakdown's dimension, one at most; `parts` has an entry for it. */
   partDims: DimensionId[];
   parts: Partial<Record<DimensionId, CellPart[]>>;
 };
@@ -353,13 +353,21 @@ export interface AnalysisBaseline {
   to?: string;
 }
 
-/** The baseline's metric values by the rows and cells shown; null where the metric has no value. */
+/**
+ * The baseline's metric values by the rows and cells shown; null where the metric has no value. A date, week or
+ * hour is compared with the one as far before it as the baseline lies.
+ */
 export interface AnalysisCompare extends AnalysisBaseline {
   label: string;
   total: number | null;
   rows: Record<string, number | null>;
-  /** Keyed by row id, U+001F and column id; columns of absolute time never match the previous period. */
+  /** Keyed by row id, U+001F and column id. */
   cells: Record<string, number | null>;
+  /**
+   * An axis of dates, weeks or hours the baseline does not line up with, not as long as the range or not whole
+   * buckets before it: its rows, or its cells, have no previous values. Empty when every axis lines up.
+   */
+  unmatched: DimensionId | "";
 }
 
 /**
@@ -386,6 +394,8 @@ export interface AnalysisData {
   sort: string;
   /** Rows merged into "Other" to keep the data under its size limit, beyond those the row limit merges; usually 0. */
   rowsCut: number;
+  /** Rows of the row dimension before any were merged into "Other". */
+  rowCount: number;
   dims: Record<DimensionId, string>;
   /** Null when the range has no previous period ("all"). */
   compare: AnalysisCompare | null;

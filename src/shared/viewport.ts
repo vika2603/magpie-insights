@@ -2,7 +2,17 @@
 // - the page's floating AI dock shows it live as the "In view" preview and sends it with POST ai-chat;
 // - the server calls it directly on the sandboxed-iframe navigation fallback (coai=1&run=1) or when the
 //   client sent no snapshot, so every access path (desktop, web proxy, Cloudflare Access) gets the full context.
-import { DIM_NAMES, FILTERS, METRIC_NAMES, VIEWS, type ViewId } from "./constants.ts";
+import {
+  flatColumns,
+  fmtChangeOf,
+  listedRows,
+  rowChange,
+  rowsMatched,
+  shareMode,
+  shownCell,
+  unmatchedReason,
+} from "./analysisTable.ts";
+import { DIM_NAMES, FILTERS, METRIC_NAMES, type Metric, RATIO_METRICS, VIEWS, type ViewId } from "./constants.ts";
 import { filterCondition, filterText, filterValueName } from "./filters.ts";
 import {
   fmtClock,
@@ -20,6 +30,7 @@ import type { FilterState } from "./types.ts";
 import type {
   AccountsData,
   AnalysisData,
+  AnalysisRow,
   AnomaliesData,
   FilterOptions,
   KeyLimitForecast,
@@ -40,6 +51,8 @@ export interface ViewportInput {
   filter?: FilterState;
   lists?: FilterOptions;
   data?: ViewData;
+  /** How the analysis page shows its cells: values, or shares of their row or column (its page-only `share` key). */
+  share?: string | null;
 }
 
 export interface ViewportContext {
@@ -327,7 +340,18 @@ function overviewSnapshot(d: OverviewData): ViewSnapshot {
   return { lines, suggestions };
 }
 
-function analysisSnapshot(d: AnalysisData): ViewSnapshot {
+/** What the listed rows of an analysis are, for the heading of their list. */
+function listedNote(d: AnalysisData, list: ReturnType<typeof listedRows>): string {
+  const n = d.rows.length;
+  const k = list.rows.length;
+  const metric = t(METRIC_NAMES[RATIO_METRICS.includes(d.metric) ? "cost" : d.metric]);
+  if (list.kind === "all") return t("rows: {n}, all listed in time order", { n });
+  if (list.kind === "top") return t("rows: {n}, top {k} by {metric} listed in time order", { n, k, metric });
+  if (d.sort) return t("rows: {n}, first {k} in the order chosen listed", { n, k });
+  return t("rows: {n}, top {k} by {metric} listed", { n, k, metric });
+}
+
+function analysisSnapshot(d: AnalysisData, share?: string | null): ViewSnapshot {
   const lines: string[] = [];
   const metric = d.metric || "cost";
   const rowLabel = dimLabel(d, d.rowDim);
@@ -363,6 +387,8 @@ function analysisSnapshot(d: AnalysisData): ViewSnapshot {
         value: fmtMetric(metric, d.compare.total),
       })}`,
     );
+    const note = unmatchedReason(d);
+    if (note) lines.push(`- ${note}`);
   }
   const cols = d.columns;
   const rows = d.rows;
@@ -377,31 +403,44 @@ function analysisSnapshot(d: AnalysisData): ViewSnapshot {
       })}`,
     );
   }
+  // The rows and columns the table shows (analysisTable.ts), each row with its change as the table writes it.
+  // Rows that do not line up with the baseline have no change: the note above says why, once.
+  const changeText = (r: AnalysisRow) =>
+    rowsMatched(d) ? t(", change {change}", { change: fmtChangeOf(metric, rowChange(d, r)) }) : "";
   if (cols.length && rows.length) {
+    const mode = shareMode(d, share);
+    const list = listedRows(d, 16);
     lines.push(
-      `\n${t("[Pivot matrix (columns: {columns}; rows: {n}, top 16 listed)]", {
+      `\n${t("[Pivot matrix (columns: {columns}; {rows})]", {
         columns: cols.map((c) => c.name).join(" | "),
-        n: rows.length,
+        rows: listedNote(d, list),
       })}`,
     );
-    for (const r of rows.slice(0, 16)) {
-      const rs = r.stat;
-      const cellsObj = r.cells;
+    if (mode !== "value") {
+      lines.push(
+        `- ${
+          mode === "row"
+            ? t("Cells show their share of the row's {metric}", { metric: metricName })
+            : t("Cells show their share of the column's {metric}", { metric: metricName })
+        }`,
+      );
+    }
+    for (const r of list.rows) {
       const cellPairs: string[] = [];
       for (const c of cols) {
-        const st = cellsObj[c.id];
+        const st = r.cells[c.id];
         if (!st || (!st.calls && !st.cost && !st.rejected)) continue;
-        const val = fmtMetric(metric, st[metric]);
-        const extra = metric === "cost" && st.calls ? t(" (requests: {n})", { n: fmtCount(st.calls) }) : "";
+        const v = shownCell(d, r, c, mode);
+        const val = mode === "value" ? fmtMetric(metric, v) : fmtPct(v);
+        const extra =
+          metric === "cost" && mode === "value" && st.calls ? t(" (requests: {n})", { n: fmtCount(st.calls) }) : "";
         cellPairs.push(`${c.name}=${val}${extra}`);
       }
       lines.push(
-        `- ${t("{name} [row total {cost}, requests {calls}, hit {hitRate}, failed {errors}]: {cells}", {
+        `- ${t("{name} [total {total}{change}]: {cells}", {
           name: r.name,
-          cost: fmtMoney(rs.cost),
-          calls: fmtCount(rs.calls),
-          hitRate: fmtPct(rs.hitRate),
-          errors: fmtCount(rs.errors),
+          total: fmtMetric(metric, r.stat[metric]),
+          change: changeText(r),
           cells: cellPairs.slice(0, 8).join(", ") || t("no requests"),
         })}`,
       );
@@ -413,22 +452,18 @@ function analysisSnapshot(d: AnalysisData): ViewSnapshot {
       lines.push(`- ${t("Column totals: {items}", { items: colTotals.join(" · ") })}`);
     }
   } else if (rows.length) {
-    lines.push(`\n${t("[Single-dimension efficiency ranking (rows: {n}, top 20 listed)]", { n: rows.length })}`);
-    for (const r of rows.slice(0, 20)) {
-      const s = r.stat;
+    const [first, ...rest] = flatColumns(d);
+    const list = listedRows(d, 20);
+    const fig = (r: AnalysisRow, k: Metric) => `${t(METRIC_NAMES[k])} ${fmtMetric(k, r.stat[k])}`;
+    lines.push(`\n${t("[Rows by {dim} ({rows})]", { dim: rowLabel, rows: listedNote(d, list) })}`);
+    for (const r of list.rows) {
       lines.push(
-        `- ${t(
-          "{name}: cost {cost} · requests {calls} · avg {avgCost} · hit {hitRate} · TTFT {ttft} · failed {errors}",
-          {
-            name: r.name,
-            cost: fmtMoney(s.cost),
-            calls: fmtCount(s.calls),
-            avgCost: fmtMoney(s.avgCost),
-            hitRate: fmtPct(s.hitRate),
-            ttft: msWithP95(s.avgTtft, s.p95Ttft),
-            errors: fmtCount(s.errors),
-          },
-        )}`,
+        `- ${t("{name}: {first}{change} · {rest}", {
+          name: r.name,
+          first: fig(r, first),
+          change: changeText(r),
+          rest: rest.map((k) => fig(r, k)).join(" · "),
+        })}`,
       );
     }
   }
@@ -870,7 +905,7 @@ function defaultSuggestions(): ViewportSuggestion[] {
 }
 
 /** Writers of the snapshot body by view; the AI view has none. */
-const SNAPSHOTS: { [V in Exclude<ViewId, "ai">]: (d: ViewDataMap[V]) => ViewSnapshot } = {
+const SNAPSHOTS: { [V in Exclude<ViewId, "ai">]: (d: ViewDataMap[V], share?: string | null) => ViewSnapshot } = {
   overview: overviewSnapshot,
   analysis: analysisSnapshot,
   requests: requestsSnapshot,
@@ -882,8 +917,8 @@ const SNAPSHOTS: { [V in Exclude<ViewId, "ai">]: (d: ViewDataMap[V]) => ViewSnap
 function snapshotOf(state: ViewportInput): ViewSnapshot | null {
   if (!state.data || !Object.hasOwn(SNAPSHOTS, state.view)) return null;
   // The data a page state or a built view carries is always that of the view it names.
-  const write = SNAPSHOTS[state.view as keyof typeof SNAPSHOTS] as (d: ViewData) => ViewSnapshot;
-  return write(state.data);
+  const write = SNAPSHOTS[state.view as keyof typeof SNAPSHOTS] as (d: ViewData, share?: string | null) => ViewSnapshot;
+  return write(state.data, state.share);
 }
 
 export function buildViewportContext(state: ViewportInput): ViewportContext {

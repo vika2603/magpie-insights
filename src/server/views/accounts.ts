@@ -268,7 +268,7 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
   ]);
   const now = Date.now();
   const healthEnd = Math.min(now, win.end);
-  const prevWin = previousWindow(ui, win, now);
+  const prevWin = previousWindow(ui, win, clock, now);
 
   // Trace cooldowns are keyed `provider@user`.
   const lifted = new Map<string, string>();

@@ -181,6 +181,8 @@ export const METRICS = [
   "p50Ms",
   "p95Ms",
   "tps",
+  "readWrite",
+  "avgOutput",
 ] as const;
 export type Metric = (typeof METRICS)[number];
 
@@ -209,7 +211,59 @@ export const METRIC_NAMES: Record<Metric, string> = {
   p50Ms: msg("Duration p50"),
   p95Ms: msg("Duration p95"),
   tps: msg("Output speed"),
+  readWrite: msg("Cache read/write ratio"),
+  avgOutput: msg("Avg output per request"),
 };
+
+/**
+ * The metric picker's groups, in its order. `columns` are what an analysis table without a column split shows
+ * beside a metric of the group (see tableColumns).
+ */
+export const METRIC_GROUPS: readonly { name: string; metrics: readonly Metric[]; columns: readonly Metric[] }[] = [
+  {
+    name: msg("Cost & usage"),
+    metrics: [
+      "cost",
+      "calls",
+      "avgCost",
+      "tokens",
+      "costPerMTok",
+      "avgOutput",
+      "input",
+      "output",
+      "reasoning",
+      "avgContext",
+    ],
+    columns: ["cost", "calls", "avgCost", "tokens", "costPerMTok", "avgOutput"],
+  },
+  {
+    name: msg("Cache"),
+    metrics: ["hitRate", "cacheRead", "cacheWrite", "readWrite"],
+    columns: ["hitRate", "cacheRead", "cacheWrite", "readWrite", "cost"],
+  },
+  {
+    name: msg("Latency"),
+    metrics: ["avgTtft", "p50Ttft", "p95Ttft", "avgMs", "p50Ms", "p95Ms", "tps", "avgQueue"],
+    columns: ["avgTtft", "p95Ttft", "avgMs", "p95Ms", "tps"],
+  },
+  {
+    name: msg("Reliability"),
+    metrics: ["errors", "failureRate", "rejected"],
+    columns: ["errors", "failureRate", "rejected", "calls", "cost"],
+  },
+];
+
+/** The group of a metric. */
+export const groupOf = (m: Metric) => METRIC_GROUPS.find((g) => g.metrics.includes(m)) ?? METRIC_GROUPS[0];
+
+/**
+ * Columns of an analysis table without a column split, by metric `m`: the metric, then the others of its group, at
+ * most six columns with the change column when there is one.
+ */
+export function tableColumns(m: Metric, withChange: boolean): Metric[] {
+  const rest = groupOf(m).columns.filter((x) => x !== m);
+  return [m, ...rest].slice(0, withChange ? 5 : 6);
+}
 
 /** Characters of an error message a list line shows. */
 export const MESSAGE_CHARS = 300;
@@ -231,9 +285,11 @@ export const RATIO_METRICS: readonly Metric[] = [
   "costPerMTok",
   "avgContext",
   "avgQueue",
+  "readWrite",
+  "avgOutput",
 ];
 
-/** Columns of the analysis table without a column dimension. */
+/** A row's efficiency figures: what the selected row or cell of an analysis lists. */
 export const EFFICIENCY: readonly [keyof Stat, string][] = [
   ["cost", msg("Estimated cost")],
   ["calls", msg("Requests")],

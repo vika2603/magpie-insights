@@ -94,6 +94,28 @@
   color: var(--red-ink);
   background: var(--red-soft);
 }
+/* A heading over a group of options, such as the metric picker's */
+.pop ul.opts li.pop-group {
+  height: 26px;
+  padding: 6px 8px 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-2);
+  cursor: default;
+}
+/* A setting under the list that applies to whatever is picked */
+.pop-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line-2);
+  font-size: 11.5px;
+  color: var(--fg-2);
+}
 .pop ul.opts li.empty {
   justify-content: center;
   color: var(--muted);

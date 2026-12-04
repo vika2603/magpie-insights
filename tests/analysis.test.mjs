@@ -7,6 +7,7 @@ import { build } from "../src/server/build.ts";
 import { createOps } from "../src/server/ops.ts";
 import { OTHER } from "../src/server/stats.ts";
 import { executeReadTool, summarizeToolResult } from "../src/server/tools/index.ts";
+import { rowChange } from "../src/shared/analysisTable.ts";
 import { setLangSource } from "../src/shared/i18n.ts";
 import { tableCsv } from "../src/shared/tableExport.ts";
 import { DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
@@ -154,14 +155,315 @@ test("analysis: the previous period's values come by the same rows and cells", a
   assert.equal(all.compare, null);
 });
 
-test("analysis: a cell's breakdown uses the dimensions asked for", async () => {
+test("analysis: a cell breaks down by the one dimension asked for, else the first of provider, account, agent and model off its axes", async () => {
   const now = Date.now() - HOUR;
   const rows = [req(now, { effort: "high" }), req(now + 1, { effort: "low", callerKeyId: "k2" })];
-  const d = await pivotOf(rows, "period=7d&rows=model&cols=none&cell=m1&parts=effort,callerKey,bogus");
-  assert.deepEqual(d.cell.partDims, ["effort", "callerKey"]);
+  const d = await pivotOf(rows, "period=7d&rows=model&cols=none&cell=m1&parts=effort");
+  assert.deepEqual(d.cell.partDims, ["effort"]);
   assert.deepEqual(d.cell.parts.effort.map((x) => x.id).sort(), ["high", "low"]);
   const dflt = await pivotOf(rows, "period=7d&rows=model&cols=none&cell=m1");
-  assert.deepEqual(dflt.cell.partDims, ["provider", "account", "agent", "model"]);
+  assert.deepEqual(dflt.cell.partDims, ["provider"]);
+  const offAxes = await pivotOf(rows, "period=7d&rows=provider&cols=account&cell=claude%1Fx%40a&parts=model");
+  assert.deepEqual(offAxes.cell.partDims, ["model"]);
+  const axis = await pivotOf(rows, "period=7d&rows=provider&cols=account&cell=claude%1Fx%40a&parts=account");
+  assert.deepEqual(axis.cell.partDims, ["agent"], "an axis is no breakdown");
+});
+
+test("analysis: a date compares with the date as far before it as the baseline lies", async () => {
+  const now = Date.now();
+  const at = now - 2 * DAY - HOUR;
+  const rows = [req(at, { cost: 3 }), req(at - 7 * DAY, { cost: 2 }), req(at - 8 * DAY, { cost: 5 })];
+  const d = await pivotOf(rows, "period=7d&rows=model&cols=day");
+  assert.equal(d.compare.unmatched, "");
+  assert.equal(d.compare.cells[`m1\u001f${dateOf(at)}`], 2);
+  assert.equal(d.compare.rows.m1, 7);
+  const byDay = await pivotOf(rows, "period=7d&rows=day&cols=model");
+  assert.equal(byDay.compare.rows[dateOf(at)], 2);
+  assert.equal(byDay.compare.cells[`${dateOf(at)}\u001fm1`], 2);
+  const week = await pivotOf(rows, "period=7d&rows=model&cols=day&vs=week");
+  assert.equal(week.compare.cells[`m1\u001f${dateOf(at)}`], 2);
+});
+
+test("analysis: a sort by change orders dates by the change shown; weeks that do not line up keep their time order", async () => {
+  const now = Date.now();
+  // The dates' costs are 10, 5 and 8 against 9, 1 and 8 a week before: changes of +1, +4 and 0.
+  const [a, b, c] = [2, 3, 4].map((n) => now - n * DAY - HOUR);
+  const rows = [
+    ...[a, b, c].map((at, i) => req(at, { cost: [10, 5, 8][i] })),
+    ...[a, b, c].map((at, i) => req(at - 7 * DAY, { cost: [9, 1, 8][i] })),
+  ];
+  const d = await pivotOf(rows, "period=7d&rows=day&cols=model&sort=-delta");
+  assert.equal(d.sort, "-delta");
+  assert.deepEqual(
+    d.rows.map((r) => r.id),
+    [b, a, c].map(dateOf),
+  );
+  // 30 days are not whole weeks, so weeks have no change to sort by: the sort is dropped, and the lit header with it.
+  const weeks = await pivotOf(rows, "period=30d&rows=week&cols=model&sort=-delta");
+  assert.equal(weeks.compare.unmatched, "week");
+  assert.equal(weeks.sort, "");
+  const ids = weeks.rows.map((r) => r.id);
+  assert.deepEqual(ids, ids.toSorted());
+});
+
+test("analysis: a page's sort by a column its table does not show gives way to the ranking, which the pivot tool keeps for any metric", async () => {
+  const now = Date.now() - HOUR;
+  // By cost m1, m2, m3; by cache read m3, m2, m1.
+  const rows = [1, 2, 3].map((i) => req(now + i, { model: `m${i}`, cost: 4 - i, cache_read: 100 * i }));
+  const ids = (d) => d.rows.map((r) => r.id);
+  const byCost = await pivotOf(rows, "period=7d&rows=model&cols=none&metric=cost&sort=-eff:cacheRead");
+  assert.equal(byCost.sort, "");
+  assert.deepEqual(ids(byCost), ["m1", "m2", "m3"]);
+  const byCache = await pivotOf(rows, "period=7d&rows=model&cols=none&metric=hitRate&sort=-eff:cacheRead");
+  assert.equal(byCache.sort, "-eff:cacheRead");
+  assert.deepEqual(ids(byCache), ["m3", "m2", "m1"]);
+  // A column no longer shown, and a share of the row of a ratio, sort nothing either.
+  assert.equal((await pivotOf(rows, "period=7d&rows=callerKey&cols=model&sort=-col:gone")).sort, "");
+  assert.equal((await pivotOf(rows, "period=7d&rows=callerKey&cols=model&metric=hitRate&sort=-pct:m1")).sort, "");
+  const ctx = { magpie: stubMagpie(), ledger: ledgerOf(rows), bin: "" };
+  const tool = await executeReadTool("pivot_usage", { period: "7d", row: "model", sort: "-eff:cacheRead" }, ctx);
+  assert.equal(tool.sort, "-eff:cacheRead");
+  assert.equal(tool.rows[0].id, "m3");
+});
+
+test("analysis: hours of 7 and 30 days compare with the hour a period before at any time of day, Other with the hours it holds, and a baseline a day longer does not", async (t) => {
+  // The views' clock is UTC+8; each case pins now at a time of its day.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-04T12:00:00+08:00") });
+  const wall = (stamp) => Date.parse(`${stamp}+08:00`);
+  const hourId = (ms) => `${new Date(ms + 8 * HOUR).toISOString().slice(0, 13)}:00`;
+  const pivotAt = async (rows, query) => {
+    const ledger = ledgerOf(rows);
+    ledger.adoptClock({ offset: 480, shift: 0 });
+    return (await build(stubMagpie(), ledger, "analysis", new URLSearchParams(query))).data;
+  };
+  for (const time of ["00:17", "08:17", "23:17"]) {
+    const now = wall(`2026-12-04T${time}:00`);
+    t.mock.timers.setTime(now);
+    for (const [days, query] of [
+      [7, "period=7d&rows=hour&cols=model"],
+      [30, "period=30d&rows=hour&cols=none&all=1"],
+    ]) {
+      // The window's first hour, an hour in its middle and the hour now, each with a request a period before.
+      const shown = [wall("2026-12-04T00:30:00") - (days - 1) * DAY, now - 2 * DAY - 3 * HOUR, now - 10 * 60000];
+      const rows = shown.flatMap((at, i) => [req(at, { cost: 10 + i }), req(at - days * DAY, { cost: 1 + i })]);
+      const d = await pivotAt(rows, query);
+      const label = `${query} at ${time}`;
+      assert.equal(d.compare.unmatched, "", label);
+      assert.deepEqual(
+        shown.map((at) => d.compare.rows[hourId(at)]),
+        [1, 2, 3],
+        label,
+      );
+      if (days === 7) {
+        assert.deepEqual(
+          shown.map((at) => d.compare.cells[`${hourId(at)}\u001fm1`]),
+          [1, 2, 3],
+          label,
+        );
+      }
+    }
+
+    // A request in every hour of the range and of the 7 whole days before it, the later hours dearer: the latest 40
+    // hours are listed and Other holds the rest. Other's previous value is the hours a week before those, not the
+    // baseline's hours past this time of day, whose hours of today have not come yet.
+    const start = wall("2026-12-04T00:00:00") - 6 * DAY;
+    const hours = Math.floor((now - start) / HOUR) + 1;
+    const all = [
+      ...Array.from({ length: hours }, (_, k) => req(start + k * HOUR + 5 * 60000, { cost: 100 + k })),
+      ...Array.from({ length: 7 * 24 }, (_, k) => req(start - 7 * DAY + k * HOUR + 5 * 60000, { cost: 1 + k })),
+    ];
+    const d = await pivotAt(all, "period=7d&rows=hour&cols=model");
+    const folded = Array.from({ length: hours - 40 }, (_, k) => k);
+    const before = folded.reduce((a, k) => a + 1 + k, 0);
+    const other = d.rows.find((r) => r.id === OTHER);
+    assert.equal(
+      other.stat.cost,
+      folded.reduce((a, k) => a + 100 + k, 0),
+      time,
+    );
+    assert.equal(d.compare.rows[OTHER], before, time);
+    assert.equal(d.compare.cells[`${OTHER}\u001fm1`], before, time);
+    assert.deepEqual(rowChange(d, other), { unit: "pct", value: (other.stat.cost - before) / before }, time);
+  }
+  // In the last hour of the day a custom baseline of the range's 7 days lines up, and one of 8 days does not.
+  const rows = [req(wall("2026-12-03T09:30:00"), { cost: 2 }), req(wall("2026-11-26T09:30:00"), { cost: 1 })];
+  const custom = (from) => `period=7d&rows=hour&cols=model&vs=custom&vsFrom=${from}&vsTo=2026-11-27`;
+  assert.equal((await pivotAt(rows, custom("2026-11-21"))).compare.unmatched, "");
+  assert.equal((await pivotAt(rows, custom("2026-11-20"))).compare.unmatched, "hour");
+});
+
+test("analysis: across a change of daylight saving time, hours of 7 and 30 days compare with the same clock hour as many days before, and the baseline is whole days", async (t) => {
+  // The views read days and hours in this process's zone; America/Los_Angeles moved its clocks on 2026-03-08
+  // (no 02:00) and 2026-11-01 (01:00 twice).
+  const zone = process.env.TZ;
+  process.env.TZ = "America/Los_Angeles";
+  t.after(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-08T10:17:00") });
+  const pad = (n) => String(n).padStart(2, "0");
+  const hourId = (ms) => {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`;
+  };
+  const daysBack = (id, n) => {
+    const d = new Date(`${id.slice(0, 10)}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - n);
+    return `${d.toISOString().slice(0, 10)}${id.slice(10)}`;
+  };
+  const sums = (rows) => {
+    const out = new Map();
+    for (const r of rows) out.set(hourId(Date.parse(r.t)), (out.get(hourId(Date.parse(r.t))) ?? 0) + r.cost);
+    return out;
+  };
+  for (const day of [
+    "2026-11-01",
+    "2026-11-04",
+    "2026-11-08",
+    "2026-12-05",
+    "2026-03-08",
+    "2026-03-15",
+    "2026-04-10",
+  ]) {
+    const now = Date.parse(`${day}T10:17:00`);
+    t.mock.timers.setTime(now);
+    for (const days of [7, 30]) {
+      const first = new Date(`${day}T00:00:00`);
+      first.setDate(first.getDate() - (days - 1));
+      const from = new Date(first);
+      from.setDate(from.getDate() - days);
+      // A request 5 minutes into every hour that passed, from the baseline's first midnight until now.
+      const rows = [];
+      for (let at = from.getTime() + 5 * 60000; at < now; at += HOUR) rows.push(req(at, { cost: rows.length + 1 }));
+      const baseline = rows.filter((r) => Date.parse(r.t) < first.getTime());
+      const shown = sums(rows.filter((r) => Date.parse(r.t) >= first.getTime()));
+      const before = sums(baseline);
+      // Built whole, as a copy is, so that no hour is merged into Other to keep the page small.
+      const q = new URLSearchParams(`period=${days}d&rows=hour&cols=none&all=1`);
+      const d = (await build(stubMagpie(), ledgerOf(rows), "analysis", q, null, { whole: true })).data;
+      const label = `${days}d at ${day} 10:17`;
+      assert.equal(d.compare.unmatched, "", label);
+      assert.equal(
+        d.compare.total,
+        baseline.reduce((a, r) => a + r.cost, 0),
+        `${label}: the baseline is its whole days`,
+      );
+      const wrong = [...shown.keys()].filter((id) => d.compare.rows[id] !== before.get(daysBack(id, days)));
+      assert.deepEqual(
+        wrong.map((id) => [id, d.compare.rows[id], before.get(daysBack(id, days))]),
+        [],
+        label,
+      );
+    }
+  }
+
+  // In the week after the clocks went forward, 02:00 of 2026-03-01 is a week before an hour that never was, so it is
+  // in no row: Other's previous value, by row and by cell, is the hours a week before its own hours only.
+  const got = {};
+  const want = {};
+  for (const stamp of ["2026-03-08T03:17", "2026-03-08T10:17", "2026-03-09T10:17"]) {
+    const now = Date.parse(`${stamp}:00`);
+    t.mock.timers.setTime(now);
+    const first = new Date(`${stamp.slice(0, 10)}T00:00:00`);
+    first.setDate(first.getDate() - 6);
+    const from = new Date(first);
+    from.setDate(from.getDate() - 7);
+    const rows = [];
+    for (let at = from.getTime() + 5 * 60000; at < now; at += HOUR) rows.push(req(at, { cost: rows.length + 1 }));
+    const before = sums(rows.filter((r) => Date.parse(r.t) < first.getTime()));
+    const d = await pivotOf(rows, "period=7d&rows=hour&cols=model");
+    const listed = new Set(d.rows.map((r) => r.id));
+    const folded = [...sums(rows.filter((r) => Date.parse(r.t) >= first.getTime())).keys()].filter(
+      (id) => !listed.has(id),
+    );
+    const other = folded.reduce((a, id) => a + (before.get(daysBack(id, 7)) ?? 0), 0);
+    assert.ok(listed.has(OTHER) && folded.length > 0, `${stamp}: Other holds hours`);
+    got[stamp] = { row: d.compare.rows[OTHER], cell: d.compare.cells[`${OTHER}\u001fm1`] };
+    want[stamp] = { row: other, cell: other };
+  }
+  assert.deepEqual(got, want, "Other's previous value");
+});
+
+test("analysis: a baseline of another length leaves dates, weeks and hours without a previous value, and says so", async () => {
+  const now = Date.now();
+  const at = now - 2 * DAY - HOUR;
+  const rows = [req(at, { cost: 3 }), req(at - 7 * DAY, { cost: 2 })];
+  const from = dateOf(at - 9 * DAY);
+  const to = dateOf(at - 7 * DAY);
+  const d = await pivotOf(rows, `period=7d&rows=model&cols=day&vs=custom&vsFrom=${from}&vsTo=${to}`);
+  assert.equal(d.compare.unmatched, "day");
+  assert.deepEqual(d.compare.cells, {});
+  assert.equal(d.compare.rows.m1, 2, "rows of another dimension still compare");
+  const byDay = await pivotOf(rows, `period=7d&rows=day&cols=model&vs=custom&vsFrom=${from}&vsTo=${to}`);
+  assert.equal(byDay.compare.unmatched, "day");
+  assert.deepEqual(byDay.compare.rows, {});
+  assert.equal(byDay.compare.total, 2);
+  // 30 days are not whole weeks.
+  assert.equal((await pivotOf(rows, "period=30d&rows=model&cols=week")).compare.unmatched, "week");
+});
+
+test("analysis: rows of a time dimension come in time order unless a sort is asked for", async () => {
+  const day = Date.now() - 3 * DAY;
+  const start = new Date(day).setHours(0, 0, 0, 0);
+  // By requests the ranking would be 09, 05, 01, 03.
+  const rows = [9, 9, 9, 5, 5, 1, 3].map((h, i) => req(start + h * HOUR + 60000 + i));
+  const d = await pivotOf(rows, "period=7d&rows=hourOfDay&cols=weekday&metric=calls");
+  assert.deepEqual(
+    d.rows.map((r) => r.id),
+    ["01", "03", "05", "09"],
+  );
+  const ranked = await pivotOf(rows, "period=7d&rows=hourOfDay&cols=weekday&metric=calls&sort=-total");
+  assert.deepEqual(
+    ranked.rows.map((r) => r.id),
+    ["09", "05", "01", "03"],
+  );
+});
+
+test("analysis: the cache read/write ratio and output per request are metrics, ranked by cost as ratios are", async () => {
+  const now = Date.now() - HOUR;
+  const rows = [
+    req(now, { model: "big", cost: 10, cache_read: 100, cache_write: 100, out: 10 }),
+    req(now + 1, { model: "small", cost: 1, cache_read: 900, cache_write: 1, out: 900 }),
+  ];
+  for (const metric of ["readWrite", "avgOutput"]) {
+    const d = await pivotOf(rows, `period=7d&rows=model&cols=none&metric=${metric}`);
+    assert.equal(d.metric, metric);
+    assert.deepEqual(
+      d.rows.map((r) => r.id),
+      ["big", "small"],
+    );
+  }
+  const d = await pivotOf(rows, "period=7d&rows=model&cols=callerKey&metric=readWrite");
+  assert.equal(d.rows[1].cells.k1.readWrite, 900);
+});
+
+test("analysis: a table without columns collects latency percentiles only for a latency metric", async () => {
+  const now = Date.now() - HOUR;
+  const rows = [100, 200, 4000].map((ttft, i) => req(now + i, { ttft_ms: ttft }));
+  const cost = await pivotOf(rows, "period=7d&rows=callerKey&cols=none");
+  assert.equal(cost.total.p95Ttft, undefined);
+  assert.equal(cost.rows[0].stat.p95Ttft, undefined);
+  const ttft = await pivotOf(rows, "period=7d&rows=callerKey&cols=none&metric=avgTtft");
+  assert.ok(ttft.rows[0].stat.p95Ttft > 0);
+});
+
+test("analysis: a one-day cell's trend is by hour over that day, and a cell of no time over the range", async () => {
+  const at = Date.now() - 2 * DAY - HOUR;
+  const rows = [req(at), req(at - HOUR)];
+  const day = dateOf(at);
+  const d = await pivotOf(rows, `period=7d&rows=model&cols=day&cell=m1%1F${day}`);
+  assert.equal(d.cell.bucket, "hour");
+  assert.equal(d.cell.series.length, 24);
+  assert.ok(d.cell.series.every((b) => b.time.startsWith(day)));
+  assert.equal(
+    d.cell.series.reduce((n, b) => n + b.calls, 0),
+    2,
+  );
+  const byRow = await pivotOf(rows, `period=7d&rows=day&cols=model&cell=${day}%1Fm1`);
+  assert.equal(byRow.cell.series.length, 24);
+  const whole = await pivotOf(rows, "period=7d&rows=model&cols=callerKey&cell=m1%1Fk1");
+  assert.equal(whole.cell.bucket, "day");
 });
 
 /** Loads a page module: bundled first, since page sources import without file extensions. */
@@ -185,8 +487,8 @@ test("a drill-down filter selects the one value it names, even one with a comma 
   assert.equal(filterOf("model", OTHER), null);
 });
 
-test("the CSV copy of a pivot writes plain numbers and the previous period", () => {
-  const stat = { cost: 1234.5, calls: 3 };
+test("the CSV copy of a pivot writes the columns shown in their order, as plain numbers rounded as shown", async () => {
+  const stat = { cost: 7518.8943791500005, calls: 3 };
   const state = {
     view: "analysis",
     data: {
@@ -195,13 +497,70 @@ test("the CSV copy of a pivot writes plain numbers and the previous period", () 
       colDim: "model",
       dims: { callerKey: "Gateway key", model: "Model" },
       columns: [{ id: "m1", name: "m1", stat }],
-      rows: [{ id: "k1", name: "K1", stat, cells: { m1: stat } }],
-      compare: { label: "Previous 7d", total: 1000, rows: { k1: 1000 }, cells: {} },
+      rows: [{ id: "k1", name: "K1", stat, cells: { m1: { cost: 0.00123456 } } }],
+      compare: { label: "Previous 7d", total: 1000, rows: { k1: 5000 }, cells: {}, unmatched: "" },
     },
   };
-  const [head, first] = tableCsv(state).text.split("\n");
-  assert.equal(first, "K1,1234.5,1234.5,1000");
-  assert.ok(head.endsWith(",Previous 7d"), head);
+  const [head, first] = (await inEnglish(() => tableCsv(state))).text.split("\n");
+  assert.equal(head, "Gateway key,Total,Change (%),m1");
+  assert.equal(first, "K1,7518.89,50,0.0012");
+  const flat = {
+    view: "analysis",
+    data: {
+      ...state.data,
+      metric: "hitRate",
+      colDim: "",
+      columns: [],
+      rows: [
+        {
+          id: "k1",
+          name: "K1",
+          stat: { hitRate: 0.93149, cacheRead: 1e6 + 0.4, cacheWrite: 10, readWrite: 1e5 + 0.04, cost: 2.005 },
+          cells: {},
+        },
+      ],
+      compare: { ...state.data.compare, rows: { k1: 0.9 } },
+    },
+  };
+  const csv = (await inEnglish(() => tableCsv(flat))).text.split("\n");
+  assert.equal(
+    csv[0],
+    "Gateway key,Cache hit rate,Change (pp),Cache read tokens,Cache write tokens,Cache read/write ratio,Estimated cost",
+  );
+  assert.equal(csv[1], "K1,0.931,3.1,1000000,10,100000,2.01");
+});
+
+test("the CSV copy of a pivot writes each change in the unit the page shows it in, a new row's as new, and shares as shown", async () => {
+  const stat = { cost: 3, calls: 3, avgTtft: 1250 };
+  const data = {
+    metric: "cost",
+    rowDim: "callerKey",
+    colDim: "model",
+    dims: { callerKey: "Gateway key", model: "Model" },
+    columns: [
+      { id: "m1", name: "m1", stat: { cost: 4 } },
+      { id: "m2", name: "m2", stat: { cost: 1 } },
+    ],
+    rows: [
+      { id: "k1", name: "K1", stat, cells: { m1: { cost: 2 }, m2: { cost: 1 } } },
+      { id: "k2", name: "K2", stat: { cost: 2, avgTtft: 900 }, cells: { m1: { cost: 2 } } },
+    ],
+    compare: { label: "Previous 7d", total: 1, rows: { k1: 2, k2: 1000 }, cells: {}, unmatched: "" },
+  };
+  const csvOf = (d, share = null) => inEnglish(() => tableCsv({ view: "analysis", data: d }, share));
+  const shares = (await csvOf(data, "row")).text.split("\n");
+  assert.deepEqual(shares, [
+    "Gateway key,Total,Change (%),m1 (share of row),m2 (share of row)",
+    "K1,3,50,0.667,0.333",
+    "K2,2,-100,1,",
+  ]);
+  const ttft = (await csvOf({ ...data, metric: "avgTtft", colDim: "", columns: [] })).text.split("\n");
+  assert.match(ttft[0], /^Gateway key,TTFT,Change \(ms\),/);
+  // K1 was 2 ms and K2 1000 ms: TTFT changes by 1248 and -100 ms.
+  assert.match(ttft[1], /^K1,1250,1248,/);
+  assert.match(ttft[2], /^K2,900,-100,/);
+  const fresh = { ...data, compare: { ...data.compare, rows: {} } };
+  assert.match((await csvOf(fresh)).text.split("\n")[1], /^K1,3,new,/);
 });
 
 test("pivot_usage tool: rows by columns with plain ids for merged groups, the previous period and any filter", async () => {
@@ -256,18 +615,18 @@ async function inEnglish(fn) {
   }
 }
 
-test("analysis without columns gives each row its TTFT p95 beside the average, on the page and in its copy", async () => {
+test("analysis without columns by TTFT gives each row its TTFT p95 beside the average, on the page and in its copy", async () => {
   const now = Date.now() - HOUR;
   const rows = [100, 200, 300, 400, 4000].map((ttft, i) => req(now + i, { ttft_ms: ttft }));
-  const d = await pivotOf(rows, "period=7d&rows=callerKey&cols=none");
+  const d = await pivotOf(rows, "period=7d&rows=callerKey&cols=none&metric=avgTtft");
   const k1 = d.rows.find((r) => r.id === "k1");
   assert.equal(k1.stat.avgTtft, 1000);
   assert.ok(Math.abs(k1.stat.p95Ttft - 4000) <= 4000 * 0.045, String(k1.stat.p95Ttft));
   const csv = await inEnglish(() => tableCsv({ view: "analysis", data: d }));
   const [head, first] = csv.text.split("\n").map((line) => line.split(","));
   const col = head.indexOf("TTFT p95");
-  assert.equal(head[col - 1], "TTFT");
-  assert.equal(Number(first[col]), k1.stat.p95Ttft);
+  assert.equal(head[col - 2], "TTFT", "after TTFT and its change");
+  assert.equal(Number(first[col]), Math.round(k1.stat.p95Ttft));
   // A pivot by another metric does not collect them for its many cells.
   assert.equal((await pivotOf(rows, "period=7d&rows=callerKey&cols=model")).total.p95Ttft, undefined);
 });
@@ -316,4 +675,15 @@ test("a cached analysis is built again once rows change in the days it compares 
   assert.equal(await baselineCost(), 2);
   ledger.merge([req(at + 1, { cost: 4 })]);
   assert.equal(await baselineCost(), 6);
+});
+
+test("the analysis share of row or column survives a trip through the page's URL and fetches nothing", async () => {
+  const { readLocalUi, localUiChanges } = await loadUi("../src/ui/urlState.ts");
+  const { viewDataKey } = await import("../src/shared/params.ts");
+  const q = new URLSearchParams("view=analysis&rows=model");
+  for (const [k, v] of Object.entries(localUiChanges({ share: "row" }))) q.set(k, String(v));
+  assert.equal(readLocalUi(new URLSearchParams(q.toString())).share, "row");
+  assert.equal(viewDataKey(q), viewDataKey(new URLSearchParams("view=analysis&rows=model")));
+  assert.deepEqual(localUiChanges({ share: "value" }), { share: null }, "the default leaves the URL");
+  assert.equal(readLocalUi(new URLSearchParams("share=nope")).share, "value");
 });

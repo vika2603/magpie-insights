@@ -55,6 +55,13 @@ const VIEW_BUDGETS = {
   "analysis, all days by model and day": ["view=analysis&period=all&rows=model&cols=day", 2.2, 195],
   "analysis, all days by session and week": ["view=analysis&period=all&rows=session&cols=week", 1.7, 150],
   "analysis, 30 days by agent": ["view=analysis&period=30d&rows=agent", 1, 65],
+  // A cell of the last day's first model (tests/synthetic.mjs rotates models, so it may hold no requests): opening
+  // it adds a pass over the range's rows, its hours and its breakdown.
+  "analysis, 30 days by model and day with a cell open": [
+    `view=analysis&period=30d&rows=model&cols=day&cell=model-99%1F${dateBefore(1)}`,
+    1,
+    195,
+  ],
   "sessions, all days": ["view=requests&period=all&mode=sessions", 1.7, 50],
   "sessions, 7 days": ["view=requests&period=7d&mode=sessions", 1, 50],
   "records by cost, all days": ["view=requests&period=all&mode=records&sort=cost", 1.8, 60],

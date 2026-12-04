@@ -1,5 +1,6 @@
 // The page's state lives in its URL: a reload, a navigation-mode page load and the service all
 // read the same parameters. Kept current with history.replaceState where the frame allows it.
+import { SHARES, type Share } from "../shared/analysisTable";
 import { API_DIMS, type ApiDim, FILTERS, PERIOD_NAMES } from "../shared/constants";
 import { formatFilterValue, parseFilterValue } from "../shared/filters";
 import { APPEARANCE_PARAMS, UI_PARAMS } from "../shared/params";
@@ -25,7 +26,7 @@ export type ProblemSort = "count" | "last";
 export interface LocalUi {
   trendMetric: TrendMetric;
   trendDim: ApiDim | "";
-  cellMetric: TrendMetric;
+  share: Share;
   keySort: { by: KeySort; desc: boolean };
   problemSort: ProblemSort;
   showAllProblems: boolean;
@@ -41,7 +42,7 @@ export interface LocalUi {
 export const DEFAULT_LOCAL_UI: LocalUi = {
   trendMetric: "cost",
   trendDim: "",
-  cellMetric: "cost",
+  share: "value",
   keySort: { by: "cost", desc: true },
   problemSort: "count",
   showAllProblems: false,
@@ -56,7 +57,7 @@ export const DEFAULT_LOCAL_UI: LocalUi = {
 const LOCAL_UI_PARAMS: { [K in keyof LocalUi]: [name: string, text: (value: LocalUi[K]) => string] } = {
   trendMetric: ["tm", (v) => v],
   trendDim: ["td", (v) => v],
-  cellMetric: ["cm", (v) => v],
+  share: ["share", (v) => v],
   keySort: ["ks", (v) => `${v.by}:${v.desc ? "d" : "a"}`],
   problemSort: ["ps", (v) => v],
   showAllProblems: ["pa", (v) => (v ? "1" : "")],
@@ -74,7 +75,7 @@ export function readLocalUi(q: URLSearchParams): LocalUi {
   const get = (key: keyof LocalUi): string => q.get(LOCAL_UI_PARAMS[key][0]) || "";
   const tm = get("trendMetric");
   const td = get("trendDim");
-  const cm = get("cellMetric");
+  const share = get("share");
   const [by, dir] = get("keySort").split(":");
   const as = get("acctState");
   const open = get("open");
@@ -83,7 +84,7 @@ export function readLocalUi(q: URLSearchParams): LocalUi {
   return {
     trendMetric: oneOf(TREND_METRICS, tm) ? tm : d.trendMetric,
     trendDim: oneOf(API_DIMS, td) ? td : d.trendDim,
-    cellMetric: oneOf(TREND_METRICS, cm) ? cm : d.cellMetric,
+    share: oneOf(SHARES, share) ? share : d.share,
     keySort: oneOf(KEY_SORTS, by) ? { by, desc: dir !== "a" } : d.keySort,
     problemSort: get("problemSort") === "last" ? "last" : d.problemSort,
     showAllProblems: get("showAllProblems") === "1",

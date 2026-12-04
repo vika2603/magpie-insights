@@ -1,0 +1,595 @@
+/* Analysis: presets, one card with a sentence of pickers, the pivot with its pinned columns and fold, and a row's
+   or cell's details in a row under it. Controls are at least 32px (36px on a phone). */
+
+/* ---- Presets: magpie's segmented control, each option a 32px target ---- */
+.aa-presets {
+  display: flex;
+  width: max-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin-top: 12px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--pill);
+  overflow-x: auto;
+}
+.aa-presets::-webkit-scrollbar {
+  display: none;
+}
+.aa-preset {
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--ctl-fg);
+  cursor: pointer;
+}
+.aa-preset:hover:not(.on) {
+  color: var(--fg);
+}
+/* the lit preset sits on magpie's thumb, which does not slide here: a preset reloads the card under it */
+.aa-preset.on {
+  color: var(--mark);
+  background: var(--mark-fill, var(--seg-thumb));
+  box-shadow: var(--seg-edge);
+}
+
+/* ---- The card's head: metric, rows, columns and baseline as one sentence ---- */
+.aa-sentence {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ctl-fg);
+}
+.aa-clause {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+/* a drawn dot before each part of the sentence after the first, inside that part, so a line never ends on one */
+.aa-dot {
+  flex: none;
+  width: 3px;
+  height: 3px;
+  margin: 0 5px 0 3px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.aa-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 32px;
+  padding: 0 6px 0 7px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+  cursor: pointer;
+}
+/* the metric's text lines up with the table's left edge; its hover fill reaches past it */
+.aa-sentence > .aa-pick:first-child {
+  margin-left: -7px;
+}
+.aa-pick:hover,
+.aa-pick[aria-expanded="true"] {
+  background: var(--pill);
+}
+.aa-pick svg {
+  color: var(--muted);
+}
+.aa-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ctl-fg);
+  cursor: pointer;
+}
+.aa-icon:hover,
+.aa-icon[aria-expanded="true"] {
+  color: var(--fg);
+  background: var(--pill);
+}
+.aa-card .subscription-head {
+  margin-bottom: 4px;
+}
+
+/* ---- The table ---- */
+.tbl.aa-table th,
+.tbl.aa-table tr:not(.sub, .aa-fold, .empty-row) > td {
+  padding: 6px 5px;
+}
+.tbl.aa-table th:first-child,
+.tbl.aa-table tr:not(.empty-row, .sub, .aa-fold) > td:first-child {
+  padding-left: 0;
+  padding-right: 8px;
+}
+.tbl.aa-table th:last-child,
+.tbl.aa-table tr:not(.sub, .aa-fold, .empty-row) > td:last-child {
+  padding-right: 0;
+}
+/* the whole header cell sorts: a target as wide as its column and 32px tall */
+.tbl.aa-table th {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.tbl.aa-table th .th-sort {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 32px;
+}
+.tbl.aa-table th.n .th-sort {
+  justify-content: flex-end;
+}
+/* Ids such as model names read wrong in capitals; a long one ends in an ellipsis, its header's title whole. */
+.tbl.aa-table thead th.mono .th-sort {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.tbl.aa-table thead .th-name {
+  display: inline-block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+.tbl.aa-table td.aa-name .aa-link {
+  display: block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tbl.aa-table tbody td[tabindex]:first-child:hover {
+  background: var(--pill);
+}
+td.aa-total b {
+  font-weight: 600;
+}
+td.aa-delta {
+  color: var(--fg-2);
+}
+/* on a phone the change sits under the total, which takes the change column's place */
+.aa-under {
+  display: block;
+  font-size: 10.5px;
+  color: var(--fg-2);
+}
+td.aa-cell {
+  cursor: pointer;
+}
+/* Hours by weekday and the like are 24 rows or fewer: shorter rows keep them on one screen. */
+.tbl.aa-table.aa-compact tbody td {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+/* Shading: five steps by rank, at most 30% of the accent, so text in --fg keeps 4.5:1 on the tint whatever accent the
+   host sends. An image over the cell's own colour, so a row's hover, pick or open shade shows under it. */
+.tbl.aa-table td.heat.aa-h1 {
+  --aa-tint: color-mix(in srgb, var(--seq) 6%, transparent);
+}
+.tbl.aa-table td.heat.aa-h2 {
+  --aa-tint: color-mix(in srgb, var(--seq) 11%, transparent);
+}
+.tbl.aa-table td.heat.aa-h3 {
+  --aa-tint: color-mix(in srgb, var(--seq) 16%, transparent);
+}
+.tbl.aa-table td.heat.aa-h4 {
+  --aa-tint: color-mix(in srgb, var(--seq) 22%, transparent);
+}
+.tbl.aa-table td.heat.aa-h5 {
+  --aa-tint: color-mix(in srgb, var(--seq) 30%, transparent);
+}
+.tbl.aa-table td.heat:is(.aa-h1, .aa-h2, .aa-h3, .aa-h4, .aa-h5) {
+  background-image: linear-gradient(var(--aa-tint), var(--aa-tint));
+}
+/* a figure worth a look: magpie's amber tint behind the value, the text in --fg */
+.aa-warn {
+  margin: 0 -4px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--amber-soft);
+}
+
+/* Name, total and change stay in view as the cells scroll sideways: they stick only while columns lie to their
+   left, as TableScroll's first column does, at offsets AnalysisView measures from the header cells. The rule on the
+   pinned block's edge moves from the first column to the last pinned one. */
+:where(
+    .tbl.aa-pinned.more-left > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold),
+    .tbl.aa-pinned.more-left > .tbl-head > .tbl-head-view > table > thead > tr
+  )
+  > :nth-child(2),
+:where(
+    .tbl.aa-pin3.more-left > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold),
+    .tbl.aa-pin3.more-left > .tbl-head > .tbl-head-view > table > thead > tr
+  )
+  > :nth-child(3) {
+  position: sticky;
+  z-index: 1;
+  left: var(--aa-pin1, 0px);
+  background-color: var(--cell-bg, var(--card));
+}
+:where(
+    .tbl.aa-pin3.more-left > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold),
+    .tbl.aa-pin3.more-left > .tbl-head > .tbl-head-view > table > thead > tr
+  )
+  > :nth-child(3) {
+  left: var(--aa-pin2, 0px);
+}
+.tbl.aa-pinned.more-left > .scroll > table > * > tr > :first-child,
+.tbl.aa-pinned.more-left > .tbl-head > .tbl-head-view > table > thead > tr > :first-child {
+  box-shadow: none;
+}
+:where(
+    .tbl.aa-pinned:not(.aa-pin3).more-left > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold),
+    .tbl.aa-pinned:not(.aa-pin3).more-left > .tbl-head > .tbl-head-view > table > thead > tr
+  )
+  > :nth-child(2),
+:where(
+    .tbl.aa-pin3.more-left > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold),
+    .tbl.aa-pin3.more-left > .tbl-head > .tbl-head-view > table > thead > tr
+  )
+  > :nth-child(3) {
+  box-shadow: inset -1px 0 0 var(--line);
+}
+
+/* ---- The fold: the rows past the first ones, opened in place ---- */
+.tbl.aa-table tr.aa-fold > td {
+  padding: 0;
+}
+.aa-fold-btn {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  color: var(--ctl-fg);
+  cursor: pointer;
+}
+.aa-fold-btn:hover {
+  color: var(--fg);
+}
+.aa-fold-btn:hover .caret {
+  color: var(--fg-2);
+}
+
+/* ---- The caption under the table ---- */
+.aa-caption {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--ctl-fg);
+}
+.aa-caption > span {
+  min-width: 0;
+}
+.aa-caption .aa-info {
+  width: 28px;
+  height: 28px;
+}
+
+/* ---- Menus behind ⋯ and ⓘ ---- */
+.aa-menu {
+  max-height: 360px;
+}
+.aa-menu-body {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  overflow-y: auto;
+}
+.aa-menu-item {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--fg);
+  cursor: pointer;
+}
+.aa-menu-item:hover,
+.aa-menu-item:focus-visible {
+  background: var(--pop-hover);
+}
+.aa-menu-note {
+  margin: 6px 9px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--fg-2);
+}
+.aa-menu-item + .aa-menu-note {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-2);
+}
+
+/* ---- A row's or cell's details: one row under it, as tall from the pick until its figures arrive ---- */
+.aa-detail {
+  display: grid;
+  grid-template-rows: 36px minmax(0, 1fr);
+  box-sizing: border-box;
+  height: 220px;
+  padding: 0 0 2px;
+  white-space: normal;
+}
+.aa-detail.more {
+  height: auto;
+  min-height: 220px;
+}
+.aa-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.aa-detail-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.aa-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.aa-requests.text.action {
+  height: 30px;
+  margin-right: 2px;
+}
+.aa-detail-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 300px);
+  gap: 0 24px;
+  min-height: 0;
+}
+.aa-detail-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.aa-figs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 4px 20px;
+  font-size: 10.5px;
+  color: var(--fg-2);
+}
+.aa-figs-more {
+  margin-top: 8px;
+}
+.aa-fig b {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+/* the tint as wide as the value, the label still on its own line under it, the figure as tall as the others */
+.aa-fig b.aa-warn {
+  width: fit-content;
+  margin-block: -1px;
+}
+.aa-fig-delta {
+  color: var(--fg);
+}
+.aa-more {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 11px;
+  color: var(--ctl-fg);
+  cursor: pointer;
+}
+.aa-more:hover {
+  color: var(--fg);
+  background: var(--pill);
+}
+.aa-detail-note {
+  margin-top: 4px;
+  font-size: 11px;
+}
+.aa-chart {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: 6px;
+}
+.aa-detail-parts {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.aa-parts-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--fg-2);
+}
+.aa-parts-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+.aa-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  flex: none;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  color: var(--fg);
+  cursor: pointer;
+}
+.aa-part:hover:not(:disabled) {
+  background: var(--pill);
+}
+.aa-part:disabled {
+  cursor: default;
+}
+.aa-part-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aa-part-n {
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+}
+/* the item's share of the cell's cost, as a thin bar under its line */
+.aa-part i {
+  grid-column: 1 / -1;
+  height: 2px;
+  margin-top: -3px;
+  border-radius: 1px;
+  background: var(--seq);
+  opacity: 0.55;
+}
+.aa-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  color: var(--ctl-fg);
+}
+
+/* ---- Phone: 36px targets, presets scroll sideways, and the details stack ---- */
+@media (max-width: 720px) {
+  .aa-preset,
+  .aa-pick,
+  .aa-icon,
+  .aa-fold-btn,
+  .aa-menu-item {
+    height: 36px;
+  }
+  .aa-icon {
+    width: 36px;
+  }
+  .tbl.aa-table th .th-sort {
+    min-height: 36px;
+  }
+  .aa-detail {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 36px auto auto 36px 120px minmax(0, 1fr);
+    grid-template-areas:
+      "name close"
+      "figs figs"
+      "more more"
+      "acts acts"
+      "chart chart"
+      "parts parts";
+    row-gap: 6px;
+  }
+  .aa-detail,
+  .aa-detail.more {
+    height: 520px;
+    min-height: 0;
+  }
+  /* Reserved while the figures load, so nothing above moves; once they arrive the details are as tall as they are. */
+  .aa-detail:not([aria-busy="true"]) {
+    grid-template-rows: 36px auto auto 36px auto auto;
+    height: auto;
+  }
+  .aa-detail-head,
+  .aa-detail-body,
+  .aa-detail-main {
+    display: contents;
+  }
+  .aa-detail-head > .grow {
+    display: none;
+  }
+  .aa-detail-name {
+    grid-area: name;
+    align-self: center;
+  }
+  .aa-close {
+    grid-area: close;
+  }
+  .aa-acts {
+    grid-area: acts;
+  }
+  .aa-figs {
+    grid-area: figs;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+  }
+  .aa-figs-more {
+    grid-area: more;
+    margin-top: 0;
+  }
+  .aa-figs > .aa-more {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  .aa-detail-note {
+    display: none;
+  }
+  .aa-chart {
+    grid-area: chart;
+    margin-top: 0;
+  }
+  .aa-detail-parts {
+    grid-area: parts;
+  }
+  .aa-detail-body.aa-loading {
+    display: flex;
+    grid-row: 2 / -1;
+    grid-column: 1 / -1;
+  }
+  .aa-part {
+    height: 32px;
+  }
+}

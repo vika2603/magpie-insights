@@ -843,6 +843,8 @@ export interface Pivot {
   rows: PivotRow[];
   columns: PivotHeader[];
   total: Stat;
+  /** Rows before any were merged into "Other". */
+  rowCount: number;
 }
 
 /** A row as an order sees it; `cells` are the row's cells by the shown columns, "Other" included. */
@@ -1016,5 +1018,5 @@ export function pivot(
   // Every selected row is in one row's totals, so theirs add up to the table's.
   const sum = emptyAcc(latency);
   for (const x of rowAcc.values()) mergeAcc(sum, x.acc);
-  return { rows: outRows, columns, total: finish(sum) };
+  return { rows: outRows, columns, total: finish(sum), rowCount: allRows.length };
 }

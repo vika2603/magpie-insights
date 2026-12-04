@@ -256,9 +256,11 @@ const METRIC_UNITS: Partial<Record<Metric, string>> = {
   p50Ms: "ms",
   p95Ms: "ms",
   tps: "output tokens per second",
+  readWrite: "cache read tokens per cache write token",
+  avgOutput: "output tokens per request",
 };
 
-const METRIC_DIGITS: Partial<Record<Metric, number>> = { cost: 4, avgCost: 4, costPerMTok: 4, tps: 1 };
+const METRIC_DIGITS: Partial<Record<Metric, number>> = { cost: 4, avgCost: 4, costPerMTok: 4, tps: 1, readWrite: 1 };
 
 /** A metric value for the model: rates as percentages, money to 4 decimals, the rest rounded. */
 function metricOut(m: Metric, v: unknown): number | null {

@@ -157,6 +157,15 @@ export function wallTime(date: string, minutes: number, c: DayClock): number {
   return offsetAt(c, earlier) === offset ? earlier : t;
 }
 
+/**
+ * The time `n` calendar days before `t` at the same wall-clock time, which a change of the clock's offset between
+ * them puts more or fewer than n × 24 hours back.
+ */
+export function daysBefore(t: number, n: number, c: DayClock): number {
+  const [date, hour, minute] = wall(t, c);
+  return wallTime(addDays(date, -n), hour * 60 + minute, c) + (t % 60000);
+}
+
 /** When a date of localDate() begins, ms. */
 export function dayStart(day: string, c: DayClock): number {
   return wallTime(day, c.shift * 60, c);

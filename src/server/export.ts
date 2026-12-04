@@ -16,5 +16,5 @@ export async function exportTable(
 ): Promise<TableExport> {
   const built = await build(magpie, ledger, view, q, null, { omitLists: true, whole: true });
   // build() gives the data of the view it was asked for.
-  return tableCsv({ view, data: built.data } as TableView);
+  return tableCsv({ view, data: built.data } as TableView, q.get("share"));
 }

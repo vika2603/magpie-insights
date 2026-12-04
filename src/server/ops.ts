@@ -367,7 +367,7 @@ export function createOps(options: OpsOptions): Ops {
   /** The snapshot of a view the page did not send (navigation transport), as the AI sees it. */
   const serverViewport = async (view: ViewId, q: URLSearchParams): Promise<string> => {
     try {
-      return buildViewportContext({ view, ...(await loadView(view, q, false)) }).summary;
+      return buildViewportContext({ view, ...(await loadView(view, q, false)), share: q.get("share") }).summary;
     } catch {
       return "";
     }

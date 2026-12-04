@@ -1,5 +1,6 @@
 import type React from "react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { Share } from "../shared/analysisTable";
 import { FILTERS } from "../shared/constants";
 import { filterCondition, filterValueOf, optionsOf } from "../shared/filters";
 import { currentLang, resolveLang, t } from "../shared/i18n";
@@ -17,7 +18,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { ViewBar } from "./components/ViewBar";
 import { ViewSkeleton } from "./components/ViewSkeleton";
 import { ACCT_STATES, DIM_NAMES, RANGE_PARAMS } from "./constants";
-import { fmtRangeName, hourFilter } from "./format";
+import { fmtCount, fmtRangeName, hourFilter } from "./format";
 import { setHostShown } from "./poll";
 import { applyTheme } from "./theme";
 import { hideTip, showTip, TooltipHost } from "./tooltip";
@@ -162,7 +163,7 @@ export function App() {
     toast: showToast,
     refreshData: () => void goRef.current({ sync: 1 }),
     scopeParams: () => scopeParams(queryRef.current),
-    viewport: () => buildViewportContext(stateRef.current).summary,
+    viewport: () => buildViewportContext({ ...stateRef.current, share: queryRef.current.get("share") }).summary,
     listsVersion,
     copyText,
     closePacket: () => void goRef.current({ showPacket: null }),
@@ -216,9 +217,13 @@ export function App() {
         return;
       }
       try {
-        const out = await call<TableExport>("export-table", jsonParams(queryRef.current.toString()));
+        // The copy writes the cells as the page shows them, which `share` says and the view's data does not.
+        const q = jsonParams(queryRef.current.toString());
+        const share = queryRef.current.get("share");
+        if (share) q.set("share", share);
+        const out = await call<TableExport>("export-table", q);
         if ("error" in out) showToast(t("Failed to copy the table: {message}", { message: out.error }));
-        else copyText(out.text, btn, " CSV");
+        else copyText(out.text, btn, t(" {n} rows", { n: fmtCount(out.rows) }));
       } catch (e) {
         const message = failureMessage(e);
         if (message) showToast(t("Failed to copy the table: {message}", { message }));
@@ -336,7 +341,7 @@ export function App() {
 
   /* ------------------------------ Stable view callbacks ------------------------------ */
 
-  const onGo = useCallback((c: UrlChanges) => void go(c), [go]);
+  const onGo = useCallback((c: UrlChanges, opts?: { replace?: boolean }) => void go(c, opts), [go]);
 
   /** Parts of an issue group the Failures view did not send; in navigation mode the group opens through the URL. */
   const loadGroupParts = useCallback(
@@ -412,7 +417,7 @@ export function App() {
     },
     [setUiParam],
   );
-  const onChangeCellMetric = useCallback((m: TrendMetric) => updateLocalUi({ cellMetric: m }), [updateLocalUi]);
+  const onChangeShare = useCallback((share: Share) => updateLocalUi({ share }), [updateLocalUi]);
   const onChangeProblemSort = useCallback(
     (s: string) => updateLocalUi({ problemSort: s === "last" ? "last" : "count" }),
     [updateLocalUi],
@@ -489,8 +494,8 @@ export function App() {
 
   // The full snapshot is built only while the dock shows it; it is built again when a question is sent.
   const viewportCtx = useMemo(
-    () => (ai.dockOpen ? buildViewportContext(state) : viewportLabel(state)),
-    [ai.dockOpen, state],
+    () => (ai.dockOpen ? buildViewportContext({ ...state, share: localUi.share }) : viewportLabel(state)),
+    [ai.dockOpen, state, localUi.share],
   );
 
   /* ------------------------------ Page body rendering ------------------------------ */
@@ -636,10 +641,11 @@ export function App() {
           {dataNotices}
           <AnalysisPane
             state={state}
-            cellMetric={localUi.cellMetric}
-            onChangeCellMetric={onChangeCellMetric}
+            share={localUi.share}
+            onChangeShare={onChangeShare}
             onGo={onGo}
             onOpenPicker={openPickerAt}
+            onCopyTable={onCopyTable}
             onShowTip={showTip}
             onHideTip={hideTip}
           />
@@ -810,6 +816,8 @@ export function App() {
           activeThreadId={ai.thread?.id || ""}
           onClose={closePop}
           onGo={onGo}
+          share={localUi.share}
+          onShare={onChangeShare}
           onPickAiModel={ai.pickModel}
           onPickAiThread={!isAi ? (tid) => void ai.pickThread(tid) : undefined}
           onDeleteThread={(tid) => void ai.remove(tid)}

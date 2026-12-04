@@ -12,8 +12,8 @@ export const APPEARANCE_PARAMS = ["theme", "tk", "bc", "lang", "ext", "_o"] as c
 /**
  * Page-only state: per-view memory (`m`), scroll (`y`), the tab-switch marker, the place among the
  * page's steps (`hist`, src/ui/navHistory.ts), and controls that sort or show data the page already
- * has (trend metric and split, cell metric, key sort, account state, problem sort, all problems, and the
- * accounts view's open row, sort, key tab and disabled accounts).
+ * has (trend metric and split, analysis cells as values or shares, key sort, account state, problem sort,
+ * all problems, and the accounts view's open row, sort, key tab and disabled accounts).
  */
 export const UI_PARAMS = [
   "m",
@@ -22,7 +22,7 @@ export const UI_PARAMS = [
   "hist",
   "tm",
   "td",
-  "cm",
+  "share",
   "ks",
   "as",
   "ps",

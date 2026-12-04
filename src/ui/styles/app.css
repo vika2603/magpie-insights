@@ -652,6 +652,13 @@ td .brand-inline {
   text-transform: uppercase;
   color: var(--muted);
 }
+/* a tile's link to its figure broken down, no taller than the label beside it */
+.kpi-head .kpi-link {
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 4px;
+  margin-right: -4px;
+}
 .kpi-value {
   font-size: 20px;
   font-weight: calc(600 + var(--ui-shift, 0));

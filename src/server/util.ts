@@ -9,6 +9,7 @@ export type { ClockEra, DayClock } from "../shared/days.ts";
 export {
   addDays,
   dayStart,
+  daysBefore,
   dayTime,
   hourKey,
   hourStart,

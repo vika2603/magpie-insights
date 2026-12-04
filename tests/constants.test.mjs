@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
-import { FILTERS, METRICS, RECORD_SORTS, SESSION_SORTS } from "../src/shared/constants.ts";
+import { FILTERS, METRIC_GROUPS, METRICS, RECORD_SORTS, SESSION_SORTS } from "../src/shared/constants.ts";
 
 /** The page's constants, bundled as the page has them. */
 async function pageConstants() {
@@ -23,11 +23,14 @@ async function pageConstants() {
   return import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`);
 }
 
-test("the page offers each metric of the service once, and sorts in the service's order", async () => {
+test("the metric picker's groups offer each metric of the service once, and the page sorts in the service's order", async () => {
   const page = await pageConstants();
-  const offered = page.METRICS.map(([id]) => id);
+  const offered = METRIC_GROUPS.flatMap((g) => g.metrics);
   assert.equal(new Set(offered).size, offered.length, "a metric is offered twice");
   assert.deepEqual([...offered].sort(), [...METRICS].sort());
+  for (const g of METRIC_GROUPS) {
+    for (const m of g.columns) assert.ok(METRICS.includes(m), `${g.name}: ${m} is not a metric`);
+  }
   assert.deepEqual(
     page.RECORD_SORT_ITEMS.map(([id]) => id),
     [...RECORD_SORTS],

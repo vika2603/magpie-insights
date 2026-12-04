@@ -400,7 +400,7 @@ export function usePageNav(hooks: PageNavHooks) {
   );
 
   const go = useCallback(
-    async (changes: UrlChanges, opts: { keepRangeBack?: boolean } = {}) => {
+    async (changes: UrlChanges, opts: { keepRangeBack?: boolean; replace?: boolean } = {}) => {
       if (prefetchTimerRef.current) {
         window.clearTimeout(prefetchTimerRef.current);
         prefetchTimerRef.current = null;
@@ -412,8 +412,9 @@ export function usePageNav(hooks: PageNavHooks) {
       const withScroll = same ? { ...changes, y: leavingY || null } : changes;
       const nextSearch = hrefFor(withScroll);
       const target = String(changes.view || stateRef.current.view);
-      // A refresh shows the same step again; anything else is a step Back returns from.
-      const newStep = !changes.sync;
+      // A refresh shows the same step again and a replacing change takes its place; anything else is a step Back
+      // returns from.
+      const newStep = !changes.sync && !opts.replace;
       if ((await mode()) === "navigate") {
         navigate(changes.sync ? hrefFor({ ...withScroll, token: pageToken() }) : nextSearch, target, newStep);
         return;
