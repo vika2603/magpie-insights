@@ -7523,27 +7523,77 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       );
       const opened = (status: number, more = "") => `${base}&group=${encodeURIComponent(ids[status])}${more}`;
 
-      // Opened by its address at row 16 and at row 21, which the page brings into view, then closed by a click.
-      for (const status of [715, 720]) {
-        await goto(opened(status));
-        await waitFor(() =>
-          evalIn<boolean>(`${shown(status)}.open && Boolean(document.querySelector("tr.sub .fl-panel"))`),
-        );
-        await new Promise((r) => setTimeout(r, 300));
-        const before = await evalIn<Shown>(shown(status));
-        assert.ok(before.y > 0, `${status}: the page was not scrolled to the group`);
-        await evalIn(`${groupRow(status)}.click()`);
+      // The page brings a group= address's row into view with a smooth scroll of about 600 ms, which a slower machine
+      // starts later; a reading taken while it runs measures that scroll, not the close. So each close below is read
+      // in the same task as its click, at rest once the page has stopped scrolling, and also while that scroll still
+      // has its last 10px to go, at the CPU's speed and slowed three times.
+      /** Resolves to true once the page has not scrolled for 12 frames in a row, false if it still scrolls after 5 s. */
+      const scrollStill = `new Promise((resolve) => {
+        let y = scrollY, still = 0;
+        const end = performance.now() + 5000;
+        const tick = () => {
+          if (scrollY === y) still++;
+          else (still = 0), (y = scrollY);
+          if (still >= 12) resolve(true);
+          else if (performance.now() > end) resolve(false);
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      })`;
+      /** Clicks the group's row; the row and the page as the click found them. */
+      const closeAt = (status: number) =>
+        evalIn<Shown>(`(() => { const at = ${shown(status)}; ${groupRow(status)}.click(); return at; })()`);
+      /**
+       * From the top, brings the group's row into view as the page does for its address, and clicks it while that
+       * scroll still has its last 10px to go; the row and the page as the click found them, or null if it never did.
+       */
+      const closeWhileScrolling = (status: number) =>
+        evalIn<Shown | null>(`new Promise((resolve) => {
+          scrollTo(0, 0);
+          const max = document.documentElement.scrollHeight - innerHeight;
+          ${groupRow(status)}.scrollIntoView({ block: "start", behavior: "smooth" });
+          const end = performance.now() + 5000;
+          const tick = () => {
+            if (scrollY >= max - 10 && scrollY < max - 1) {
+              const at = ${shown(status)};
+              ${groupRow(status)}.click();
+              resolve(at);
+            } else if (performance.now() > end) resolve(null);
+            else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        })`);
+      const stays = async (status: number, at: Shown | null, how: string) => {
+        assert.ok(at && at.y > 0 && at.open, `${how} ${status}: ${JSON.stringify(at)}`);
         await waitFor(() => evalIn<boolean>(`!${shown(status)}.open`));
-        await new Promise((r) => setTimeout(r, 200));
+        await new Promise((r) => setTimeout(r, 300));
         const after = await evalIn<Shown>(shown(status));
         assert.ok(
-          after.rows === before.rows &&
+          after.rows === at.rows &&
             after.at === status - 700 &&
-            Math.abs((after.top ?? 0) - (before.top ?? 0)) <= 2 &&
-            Math.abs(after.y - before.y) <= 2,
-          `${status}: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`,
+            Math.abs((after.top ?? 0) - (at.top ?? 0)) <= 2 &&
+            Math.abs(after.y - at.y) <= 2,
+          `${how} ${status}: ${JSON.stringify(at)} -> ${JSON.stringify(after)}`,
         );
+      };
+      // Opened by its address at row 16 and at row 21, which the page brings into view, then closed by a click.
+      for (const rate of [1, 3]) {
+        await client.send("Emulation.setCPUThrottlingRate", { rate }, pageSession);
+        for (const status of [715, 720]) {
+          const load = async () => {
+            await goto(opened(status));
+            await waitFor(() =>
+              evalIn<boolean>(`${shown(status)}.open && Boolean(document.querySelector("tr.sub .fl-panel"))`),
+            );
+            assert.equal(await evalIn<boolean>(scrollStill), true, `${status}: the page kept scrolling`);
+          };
+          await load();
+          await stays(status, await closeAt(status), `at rest, CPU x${rate}:`);
+          await load();
+          await stays(status, await closeWhileScrolling(status), `while scrolling, CPU x${rate}:`);
+        }
       }
+      await client.send("Emulation.setCPUThrottlingRate", { rate: 1 }, pageSession);
       // The list keeps its length until Collapse to top 15.
       await evalIn(collapse);
       await waitFor(() => evalIn<boolean>(`${shown(720)}.rows === 15`));
@@ -7626,6 +7676,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       assert.deepEqual(pageErrors, []);
       assert.deepEqual(consoleErrors, []);
     } finally {
+      await client.send("Emulation.setCPUThrottlingRate", { rate: 1 }, pageSession).catch(() => {});
       l.drop(now - 6 * 3600_000, now, routeIn(30000, 31100));
     }
   });
