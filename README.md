@@ -127,7 +127,7 @@ magpie loads `dist/index.mjs`, which starts `dist/server.mjs`; run `pnpm run bui
 
 For interface text, the English text is the key passed to `t()` from `src/shared/i18n.ts`, and Chinese translations live in `src/shared/i18n-zh.ts`. `tests/i18n.test.mjs` fails when a string lacks a Chinese translation, when the dictionary has unused entries, or when Chinese appears in `src/` outside the dictionary.
 
-On every push to `main` and every pull request, CI runs `pnpm run check` with Bun 1.4.5 on Linux, and `pnpm run test:e2e` on macOS, where magpie's desktop window draws the page.
+On every push to `main` and every pull request, CI runs `pnpm run check` with Bun 1.4.5 and `pnpm run test:e2e` on Linux. A separate workflow runs `pnpm run test:e2e` on macOS, where magpie's desktop window draws the page, once a day and when started by hand; nothing waits on it, because GitHub's macOS runners can be unavailable for long stretches.
 
 To create a release, push a tag `vX.Y.Z` equal to the version in `package.json`. CI runs the checks, attaches the packed tarball to a GitHub Release, and publishes to npm when the `NPM_TOKEN` secret is set.
 

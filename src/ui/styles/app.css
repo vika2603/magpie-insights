@@ -1076,6 +1076,33 @@ tfoot td {
 div.clip {
   display: block;
 }
+/* A name cut to a cap (.clip, .sess-id, .folder-tag, a cell's .brand-inline) still sets its column's minimum width
+   at that cap, so headers and figures in a wider font than the Mac's push the table past its box. Wrapped in .cut,
+   it adds nothing to that minimum: it takes up to its cap while the table has room and gives way before the table
+   outgrows the box. Names that share a line share one .cut, which lays them out in one row within the cell's width,
+   a space apart and bottom-aligned as on a line of text. On a phone the tables scroll sideways instead, and the
+   names keep their caps. */
+@media (min-width: 721px) {
+  .cut {
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, max-content);
+    column-gap: 0.25em;
+    align-items: end;
+    vertical-align: bottom;
+  }
+}
+/* In the request log the gateway key, which readers scan the log for, keeps its cap while the table fits its card.
+   The provider and account, shown on a wide card, take at most 160px: the provider wraps and the account is cut.
+   An error message adds nothing to its column's width (contain: inline-size), so it wraps within the width the
+   model's names give that column instead of widening it. */
+.provider-account {
+  max-width: 160px;
+  overflow-wrap: anywhere;
+}
+tr.req-row .msg {
+  contain: inline-size;
+}
 .narrow-only,
 .th-short {
   display: none;

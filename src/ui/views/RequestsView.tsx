@@ -595,35 +595,41 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                         )}
                       >
                         <td className="sess-cell">
-                          <span className="sess-id" title={s.id}>
-                            {s.id}
+                          <span className="cut">
+                            <span className="sess-id" title={s.id}>
+                              {s.id}
+                            </span>
+                            {s.folder && (
+                              <>
+                                {" "}
+                                <span className="folder-tag" title={s.folder}>
+                                  {s.folder}
+                                </span>
+                              </>
+                            )}
                           </span>
-                          {s.folder && (
-                            <>
-                              {" "}
-                              <span className="folder-tag" title={s.folder}>
-                                {s.folder}
-                              </span>
-                            </>
-                          )}
                           <div className="faint">
                             {fmtDuration(s.durationMs)} · {fmtClock(s.last)}
                           </div>
                         </td>
                         <td className="cell-name">
-                          <span className="clip" title={s.keyName}>
-                            {s.keyName}
+                          <span className="cut">
+                            <span className="clip" title={s.keyName}>
+                              {s.keyName}
+                            </span>
                           </span>
                           {s.agent && <div className="faint">{s.agent}</div>}
                         </td>
                         <td>
-                          <span
-                            className="brand-inline"
-                            title={s.modelsCount > 1 ? `${s.topModel} +${s.modelsCount - 1}` : s.topModel}
-                          >
-                            <BrandDot name={s.topModel} />
-                            <span className="mono">{s.topModel}</span>
-                            {s.modelsCount > 1 && <span className="faint">+{s.modelsCount - 1}</span>}
+                          <span className="cut">
+                            <span
+                              className="brand-inline"
+                              title={s.modelsCount > 1 ? `${s.topModel} +${s.modelsCount - 1}` : s.topModel}
+                            >
+                              <BrandDot name={s.topModel} />
+                              <span className="mono">{s.topModel}</span>
+                              {s.modelsCount > 1 && <span className="faint">+{s.modelsCount - 1}</span>}
+                            </span>
                           </span>
                         </td>
                         <td className="n">
@@ -769,13 +775,17 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                           {r.status || "—"}
                         </td>
                         <td className="cell-name">
-                          <span className="clip" title={r.keyName}>
-                            {r.keyName}
+                          <span className="cut">
+                            <span className="clip" title={r.keyName}>
+                              {r.keyName}
+                            </span>
                           </span>
                         </td>
                         <td className="mono">
-                          <span className="clip" title={r.model}>
-                            {r.model}
+                          <span className="cut">
+                            <span className="clip" title={r.model}>
+                              {r.model}
+                            </span>
                           </span>
                           {r.requested && (
                             <div className="faint clip" title={t("Requested {model}", { model: r.requested })}>
@@ -792,12 +802,14 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                           {r.message && <div className="msg bad">{r.message.slice(0, MESSAGE_CHARS)}</div>}
                         </td>
                         <td className="opt-col">
-                          {r.provider || <span className="faint">—</span>}
-                          {r.account && (
-                            <div className="faint clip" title={r.account}>
-                              {r.account}
-                            </div>
-                          )}
+                          <div className="provider-account">
+                            {r.provider || <span className="faint">—</span>}
+                            {r.account && (
+                              <div className="faint clip" title={r.account}>
+                                {r.account}
+                              </div>
+                            )}
+                          </div>
                         </td>
                         <td className="n tok-cell">
                           <div>
@@ -826,17 +838,19 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                           {r.stop ? <span className="stop-tag">{r.stop}</span> : <span className="faint">—</span>}
                           {r.session && (
                             <div>
-                              <button
-                                type="button"
-                                className="sess-id inline-link"
-                                title={r.session}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onGo({ session: r.session, mode: "records", page: null });
-                                }}
-                              >
-                                {r.session}
-                              </button>
+                              <span className="cut">
+                                <button
+                                  type="button"
+                                  className="sess-id inline-link"
+                                  title={r.session}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onGo({ session: r.session, mode: "records", page: null });
+                                  }}
+                                >
+                                  {r.session}
+                                </button>
+                              </span>
                             </div>
                           )}
                         </td>

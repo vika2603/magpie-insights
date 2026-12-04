@@ -2963,7 +2963,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
-  test("every view with very long key, account and session names fits the page and its cards at 820, 1000 and 1280px, any text cut short ends in an ellipsis and keeps itself whole in a title, live traffic rows keep each text on one line, the KPI tiles' comparisons are never cut, and from 1000px the session table fits its card", async () => {
+  test("every view with very long key, account and session names fits the page and its cards at 820, 1000 and 1280px, any text cut short ends in an ellipsis and keeps itself whole in a title, live traffic rows keep each text on one line, the KPI tiles' comparisons are never cut, from 1000px the session table fits its card, and at 1280px the request log shows each gateway key up to its cap", async () => {
     assert.ok(ledger && magpieStub);
     clearErrors();
     const now = Date.now();
@@ -3078,6 +3078,24 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       const box = document.querySelector(".view-stage .scroll");
       return box ? box.scrollWidth - box.clientWidth : -1;
     })()`;
+    // A cut name that reaches past its cell's content edge, over the next column, and by how much
+    const spilled = `[...document.querySelectorAll("td :is(.clip, .sess-id, .folder-tag, .brand-inline)")]
+      .filter((el) => el.offsetWidth)
+      .map((el) => {
+        const td = el.closest("td");
+        const edge = td.getBoundingClientRect().right - parseFloat(getComputedStyle(td).paddingRight);
+        return { el, by: Math.round(el.getBoundingClientRect().right - edge) };
+      })
+      .filter((x) => x.by > 1)
+      .map((x) => x.el.className + " '" + x.el.textContent.trim().slice(0, 20) + "' +" + x.by)`;
+    // Gateway keys in the request log cut narrower than their cap
+    const keysBelowCap = `(() => {
+      const cut = [...document.querySelectorAll("tr.req-row td.cell-name .clip")].filter((el) => el.scrollWidth > el.clientWidth);
+      if (!cut.length) return ["no key is cut"];
+      return cut
+        .filter((el) => el.getBoundingClientRect().width < parseFloat(getComputedStyle(el).maxWidth) - 1)
+        .map((el) => "'" + el.textContent.trim().slice(0, 20) + "' " + Math.round(el.getBoundingClientRect().width));
+    })()`;
     try {
       for (const width of [820, 1000, 1280]) {
         await setViewport(width, 800, false);
@@ -3103,6 +3121,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
             ),
           );
           assert.deepEqual(await evalIn<string[]>(overflowing), [], `${width} ${q}`);
+          assert.deepEqual(await evalIn<string[]>(spilled), [], `${width} ${q}`);
           assert.deepEqual(await evalIn<string[]>(untitled), [], `${width} ${q}`);
           if (q.endsWith("mode=live")) assert.deepEqual(await evalIn<string[]>(wrapped), [], `${width} ${q}`);
           if (q.startsWith("view=overview")) {
@@ -3111,6 +3130,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
           }
           if (q.endsWith("mode=sessions") && width >= 1000) {
             assert.ok((await evalIn<number>(sessionsScroll)) <= 1, `${width}: the session table scrolls`);
+          }
+          if (q.endsWith("mode=records") && width === 1280) {
+            assert.deepEqual(await evalIn<string[]>(keysBelowCap), [], `${width}: gateway keys below their cap`);
           }
         }
         await goto(
