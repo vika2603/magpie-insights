@@ -12,6 +12,8 @@ export interface ConfigValues {
   url: string;
   key: string;
   aiModel: string;
+  /** "off" shows sessions' requests without their conversation; anything else shows it. */
+  conversation: string;
 }
 
 /** Body of a settings save. An empty `key` keeps the stored key; `clearKey` removes it. */
@@ -20,6 +22,7 @@ export interface ConfigPatch {
   key?: string;
   aiModel?: string;
   clearKey?: boolean;
+  showConversation?: boolean;
 }
 
 /** Settings as shown to the page; the key itself is never included. */
@@ -28,6 +31,8 @@ export interface ConfigPublicView {
   aiModel: string;
   hasKey: boolean;
   keyMasked: string;
+  /** The setting "Show conversation content". */
+  showConversation: boolean;
   source: Record<keyof ConfigValues, ConfigSource>;
   configPath: string;
 }

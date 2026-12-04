@@ -19,6 +19,8 @@ export interface StepAvailability {
 }
 
 interface Step {
+  /** What tells the step from every other of the page, for what is kept of it (stepMemory.ts). */
+  id: number;
   search: string;
   y: number;
   /** The `data-focus-key` of the control that left the step, focused again on coming back. */
@@ -29,13 +31,18 @@ interface Step {
 export class StepStack {
   private steps: Step[];
   private at = 0;
+  private lastId = 0;
 
   constructor(search: string) {
-    this.steps = [{ search, y: 0 }];
+    this.steps = [{ id: 0, search, y: 0 }];
   }
 
   current(): string {
     return this.steps[this.at].search;
+  }
+
+  currentId(): number {
+    return this.steps[this.at].id;
   }
 
   /** A new step after the current one; the steps ahead of it are dropped, as a browser does. */
@@ -43,7 +50,7 @@ export class StepStack {
     this.steps[this.at].y = leavingY;
     this.steps[this.at].focus = leavingFocus;
     this.steps.splice(this.at + 1);
-    this.steps.push({ search, y: 0 });
+    this.steps.push({ id: ++this.lastId, search, y: 0 });
     if (this.steps.length > MAX_STEPS) this.steps.shift();
     this.at = this.steps.length - 1;
   }

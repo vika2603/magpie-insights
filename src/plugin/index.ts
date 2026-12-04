@@ -17,6 +17,8 @@ interface PluginOptions {
   url?: unknown;
   key?: unknown;
   aiModel?: unknown;
+  /** The setting "Show conversation content": false (or "off") hides sessions' conversations. */
+  showConversation?: unknown;
   port?: unknown;
   savedAt?: unknown;
   keySavedAt?: unknown;
@@ -100,6 +102,8 @@ export function serviceProcess(
       MAGPIE_INSIGHTS_URL: option(options?.url),
       MAGPIE_INSIGHTS_KEY: option(options?.key),
       MAGPIE_INSIGHTS_AI_MODEL: option(options?.aiModel),
+      MAGPIE_INSIGHTS_CONVERSATION:
+        options?.showConversation === false || options?.showConversation === "off" ? "off" : "",
       MAGPIE_INSIGHTS_SAVED_AT: option(options?.savedAt),
       MAGPIE_INSIGHTS_KEY_SAVED_AT: option(options?.keySavedAt),
     };

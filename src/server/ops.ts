@@ -41,6 +41,7 @@ import { exportTable } from "./export.ts";
 import type { Ledger } from "./ledger.ts";
 import type { MagpieSource } from "./magpie.ts";
 import { ApiError, Magpie, TextError } from "./magpie.ts";
+import { createSessionReader, defaultSessionSources, type SessionSources } from "./sessions.ts";
 import { errorCode, localDate, safeErrorMessage } from "./util.ts";
 import {
   anomalyGroup,
@@ -70,6 +71,8 @@ export interface OpsOptions {
   configStore: ConfigStore | null;
   /** Called after a settings save changed the magpie address. */
   onUrlChanged: ((eff: ConfigValues) => UrlChangeResult | undefined) | null;
+  /** Where sessions' conversations are read from, when not magpie's own places. */
+  sessions?: Partial<SessionSources>;
 }
 
 /** Query parameters plus, for POST, the JSON body; a body field wins over the parameter of the same name. */
@@ -93,6 +96,7 @@ export type OpName =
   | "packet"
   | "group"
   | "export"
+  | "session"
   | "settings"
   | "test-settings"
   | "save-settings"
@@ -255,7 +259,8 @@ export function createOps(options: OpsOptions): Ops {
           aiModel,
           hasKey: magpie.hasAdmin,
           keyMasked: magpie.hasAdmin ? "••••" : "",
-          source: { url: "none", key: "none", aiModel: "none" },
+          showConversation: true,
+          source: { url: "none", key: "none", aiModel: "none", conversation: "none" },
           configPath: "",
         };
 
@@ -263,6 +268,13 @@ export function createOps(options: OpsOptions): Ops {
   const magpieVersion = (): number => (typeof magpie.version === "number" ? magpie.version : 0);
   const changedVersion = (paths: readonly MagpieSource[], refresh = false): number =>
     typeof magpie.changedVersion === "function" ? magpie.changedVersion(paths, refresh) : 0;
+
+  const readSession = createSessionReader({
+    magpie,
+    ledger: () => ledger,
+    showText: () => configStore?.effective().conversation !== "off",
+    sources: { ...defaultSessionSources(magpieBin), ...options.sessions },
+  });
 
   const viewCache = new Map<string, CachedView>();
   const cacheKey = (view: ViewId, q: URLSearchParams): string =>
@@ -526,6 +538,9 @@ export function createOps(options: OpsOptions): Ops {
 
     export: async ({ q }) => exportOf(q),
 
+    // One session's conversation, or its requests where no source has the text (sessions.ts).
+    session: async ({ q }) => readSession(q),
+
     settings: async () =>
       ok({
         config: settingsView(),
@@ -588,6 +603,7 @@ export function createOps(options: OpsOptions): Ops {
           key: typeof body.key === "string" ? body.key : undefined,
           clearKey: body.clearKey === true,
           aiModel: body.aiModel === undefined ? undefined : str(body.aiModel),
+          showConversation: typeof body.showConversation === "boolean" ? body.showConversation : undefined,
         });
         if (typeof magpie.configure === "function") magpie.configure({ url: eff.url, key: eff.key });
         else magpie.clear?.();

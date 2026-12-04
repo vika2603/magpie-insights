@@ -1,11 +1,12 @@
 // Run by tests/budget.test.mjs under Bun: times a reference workload, starts the built service in
 // this process (with the environment the test sets), waits for its ledger to load the saved copy,
-// builds each view in argv[3] (a JSON list of [name, query]) once, then MIXED_BUILDS views in turn,
-// then every view in each of ROUNDS rounds, each build right after a run of the reference. Prints
-// one JSON line with the reference's time before the load and over the rounds, the load time, the
-// option lists' size, each view's payload once the page has the lists, its median time over the
-// rounds and the median of its times over the reference's, the number of records listed over all
-// days, the resident memory at ready and its peak, and the JS heap after a full collection.
+// builds each view in argv[3] (a JSON list of [name, query]) once, reads a session's conversation from
+// magpie's recordings (readSession), then builds MIXED_BUILDS views in turn, then every view in each of
+// ROUNDS rounds, each build right after a run of the reference. Prints one JSON line with the reference's
+// time before the load and over the rounds, the load time, the option lists' size, each view's payload
+// once the page has the lists, its median time over the rounds and the median of its times over the
+// reference's, the session read's times and payload, the number of records listed over all days, the
+// resident memory at ready and its peak, and the JS heap after a full collection.
 const server = process.argv[2];
 const views = JSON.parse(process.argv[3]);
 const port = Number(process.env.MAGPIE_INSIGHTS_PORT);
@@ -98,6 +99,7 @@ const refMs = median(refTimes);
 const started = performance.now();
 await import(server);
 const fs = await import("node:fs");
+const path = await import("node:path");
 
 let bust = 0;
 let ls = "";
@@ -117,6 +119,103 @@ const get = async (query) => {
   return { body, bytes: Buffer.byteLength(text), ms };
 };
 
+/** A format=session answer, which the service does not cache. */
+const getSession = async (query) => {
+  const token = fs.readFileSync(tokenFile, "utf8");
+  const res = await fetch(`http://127.0.0.1:${port}/?format=session&${query}&token=${token}`);
+  const text = await res.text();
+  const body = JSON.parse(text);
+  if (res.status !== 200 || body.error) throw new Error(`${query}: ${res.status} ${body.error || ""}`);
+  return { body, bytes: Buffer.byteLength(text) };
+};
+
+const RECORD_DIR = `${process.env.HOME}/.config/magpie`;
+/** Other sessions' files in the session's day folder, and the bytes of each. */
+const OTHER_FILES = 24;
+const OTHER_FILE_BYTES = 2 * MB;
+
+/**
+ * The costliest session of all days, its requests recorded as magpie records the gateway's conversations: one line
+ * each in its day's folder, with a 20,000-character system prompt sent every time, among OTHER_FILES files of other
+ * sessions. Reads its first page cold, which indexes the day's files, then three times again. Returns the cold
+ * read's time and answer size, the median of the others, and what was recorded.
+ */
+async function readSession() {
+  const id = (await get("view=requests&period=all&mode=sessions")).body.data.sessions[0].id;
+  const turns = [];
+  for (let from = 0; from !== null; ) {
+    const { body } = await getSession(`id=${encodeURIComponent(id)}&src=timeline&from=${from}`);
+    turns.push(...body.turns);
+    from = body.next;
+  }
+  const system = { role: "system", kind: "context", name: "System", text: "s".repeat(20000) };
+  // Written a line at a time, and collected every few MiB, so that the harness's own garbage stays out of the peak
+  // the service is budgeted for.
+  const files = new Map();
+  let bytes = 0;
+  let collected = 0;
+  const add = (file, line) => {
+    let fd = files.get(file);
+    if (fd === undefined) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      files.set(file, (fd = fs.openSync(file, "w")));
+    }
+    bytes += fs.writeSync(fd, `${line}\n`);
+    if (bytes - collected > 8 * MB) {
+      Bun.gc(true);
+      collected = bytes;
+    }
+  };
+  const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+  for (const [k, x] of turns.entries()) {
+    const time = Date.parse(x.t);
+    const rec = {
+      agent: "claude",
+      session: id,
+      time: new Date(time - 2).toISOString(),
+      model: x.requested || x.model,
+      status: 200,
+      input: [system, { role: "user", kind: "text", text: `Question ${k} ${"q".repeat(1500)}` }],
+      output: [
+        { role: "assistant", kind: "text", text: `Answer ${k} ${"a".repeat(1500)}` },
+        { role: "assistant", kind: "tool_use", name: "Bash", text: JSON.stringify({ command: `ls ${k}` }) },
+      ],
+      cut: false,
+    };
+    add(path.join(RECORD_DIR, "gateway-conversations", dayOf(time), "session", "turns.jsonl"), JSON.stringify(rec));
+  }
+  const filler = JSON.stringify({
+    agent: "claude",
+    session: "another-session",
+    time: new Date(Date.parse(turns[0].t)).toISOString(),
+    model: "model-1",
+    status: 200,
+    input: [{ role: "user", kind: "text", text: "o".repeat(16000) }],
+    output: [],
+    cut: false,
+  });
+  for (const day of new Set(turns.map((x) => dayOf(Date.parse(x.t)))))
+    for (let f = 0; f < OTHER_FILES; f++)
+      for (let b = 0; b < OTHER_FILE_BYTES; b += filler.length + 1)
+        add(path.join(RECORD_DIR, "gateway-conversations", day, `other-${f}`, "turns.jsonl"), filler);
+  for (const fd of files.values()) fs.closeSync(fd);
+  Bun.gc(true);
+  fs.writeFileSync(path.join(RECORD_DIR, "settings.json"), JSON.stringify({ gatewayConversations: true }));
+
+  const query = `id=${encodeURIComponent(id)}&src=recording`;
+  const at = performance.now();
+  const cold = await getSession(query);
+  const coldMs = performance.now() - at;
+  if (cold.body.source !== "recording" || !cold.body.parts.length) throw new Error("the recordings were not read");
+  const times = [];
+  for (let k = 0; k < 3; k++) {
+    const again = performance.now();
+    await getSession(query);
+    times.push(performance.now() - again);
+  }
+  return { coldMs, warmMs: median(times), kb: cold.bytes / 1024, requests: turns.length, recordedMB: bytes / MB };
+}
+
 for (;;) {
   const state = await get("view=overview&period=today").catch(() => null);
   if (state?.body.ledger?.rows) {
@@ -133,6 +232,7 @@ for (;;) {
     out.listsKB = Buffer.byteLength(JSON.stringify(state.body.lists)) / 1024;
     ls = state.body.lists.version;
     for (const [name, query] of views) out.kb[name] = (await get(query)).bytes / 1024;
+    out.session = await readSession();
     for (let k = 0; k < MIXED_BUILDS; k++) await get(views[k % views.length][1]);
     // Every record of the saved days is read by a view, not an empty copy.
     out.records = (await get("view=requests&period=all&mode=records")).body.data.totalRecords;

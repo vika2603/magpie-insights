@@ -26,6 +26,7 @@ import type { OpName, Ops, UrlChangeResult } from "./ops.ts";
 import { createOps } from "./ops.ts";
 import type { Encoding } from "./page.ts";
 import { pageScript, pageScriptBytes, policyFor, renderPageFor } from "./page.ts";
+import type { SessionSources } from "./sessions.ts";
 import { findMagpieBin } from "./tools/index.ts";
 import { safeErrorMessage } from "./util.ts";
 
@@ -104,6 +105,7 @@ const FETCH_OPS: Record<string, OpName> = {
   "ai-packet": "packet",
   "anomaly-group": "group",
   "export-table": "export",
+  session: "session",
   settings: "settings",
   ping: "ping",
   version: "version",
@@ -215,6 +217,8 @@ export interface ServerOptions {
   onUrlChanged?: ((eff: ConfigValues) => UrlChangeResult | undefined) | null;
   /** Token the page sends with API calls; random per server when absent. */
   apiToken?: string;
+  /** Where sessions' conversations are read from, when not magpie's own places. */
+  sessions?: Partial<SessionSources>;
 }
 
 export function createServer({
@@ -229,6 +233,7 @@ export function createServer({
   configStore = null,
   onUrlChanged = null,
   apiToken = crypto.randomBytes(16).toString("hex"),
+  sessions,
 }: ServerOptions): http.Server {
   const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
   // The page runs in magpie's sandboxed frame (origin "null") or on this service's own address.
@@ -249,6 +254,7 @@ export function createServer({
     aiStore: aiStore || new AiStore(20, aiFile),
     configStore,
     onUrlChanged,
+    sessions,
   });
 
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {

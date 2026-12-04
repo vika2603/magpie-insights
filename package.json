@@ -85,6 +85,7 @@
       "key": "",
       "url": "",
       "aiModel": "",
+      "showConversation": true,
       "port": 4311
     },
     "actions": [

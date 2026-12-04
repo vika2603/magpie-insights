@@ -72,6 +72,13 @@ const VIEW_BUDGETS = {
   "anomalies, all days": ["view=anomalies&period=all", 1.6, 380],
   "anomalies, all days, records open": ["view=anomalies&period=all&records=1", 1.6, 390],
 };
+/**
+ * A session's first page read from magpie's recordings (budget-harness.mjs readSession), the day's 81 MiB of files
+ * indexed by the read: the references it may take, and the KiB of its answer. The read is mostly of the files, which
+ * a faster processor speeds up less than the reference: it took 0.9 to 1.5 references on the Mac above, and once in
+ * 22 runs 3.5.
+ */
+const SESSION_BUDGET = { name: "session from recordings, first read", multiple: 4, kb: 95 };
 /** KiB of the option lists, sent with the first answer and again only when they change. */
 const LISTS_BUDGET_KB = 70;
 /**
@@ -221,6 +228,8 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
       MAGPIE_INSIGHTS_CONFIG: path.join(tmp, "config.json"),
       MAGPIE_INSIGHTS_URL: "",
       MAGPIE_INSIGHTS_KEY: "",
+      // magpie's settings and recordings of the gateway's conversations are under ~/.config/magpie.
+      HOME: path.join(tmp, "home"),
     },
   });
   t.after(() => child.kill("SIGKILL"));
@@ -250,6 +259,9 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
           return `${name} ${refs.toFixed(2)} of ${multiple} references, ${Math.round(ms)} ms, ${Math.round(got.kb[name])} KiB`;
         })
         .join("; ") +
+      `; ${SESSION_BUDGET.name} ${Math.round(got.session.coldMs)} ms of ${Math.round(SESSION_BUDGET.multiple * got.refMs)} ` +
+      `${Math.round(got.session.kb)} KiB (${got.session.requests} requests, ${Math.round(got.session.recordedMB)} MiB ` +
+      `recorded), again ${Math.round(got.session.warmMs)} ms` +
       (rss ? "" : `; no resident memory budgets on ${process.platform}`),
   );
   assert.equal(got.rows, ROWS);
@@ -267,6 +279,12 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
     within(refs <= multiple, `${name} took ${refs.toFixed(2)} references (${Math.round(ms)} ms), budget ${multiple}`);
     assert.ok(got.kb[name] <= kb, `${name} sent ${Math.round(got.kb[name])} KiB, budget ${kb}`);
   }
+  const sessionBudget = SESSION_BUDGET.multiple * got.refMs;
+  within(
+    got.session.coldMs <= sessionBudget,
+    `${SESSION_BUDGET.name} took ${Math.round(got.session.coldMs)} ms, budget ${Math.round(sessionBudget)}`,
+  );
+  assert.ok(got.session.kb <= SESSION_BUDGET.kb, `${SESSION_BUDGET.name} sent ${Math.round(got.session.kb)} KiB`);
   assert.ok(got.listsKB <= LISTS_BUDGET_KB, `lists of ${Math.round(got.listsKB)} KiB, budget ${LISTS_BUDGET_KB}`);
   if (rss) {
     within(got.readyMB <= rss.ready, `${got.readyMB.toFixed(1)} MiB at ready, budget ${rss.ready}`);

@@ -10,12 +10,12 @@ import { msg, t } from "../../shared/i18n.ts";
 import type { FilterState } from "../../shared/types.ts";
 import { loadLookup, resolveKey } from "../lookup.ts";
 import { DIMENSIONS, isDimension, windowOf } from "../stats.ts";
-import { activeCooldowns, localDate, maskKeys, modelStamp, pctNum, round, safeErrorMessage } from "../util.ts";
+import { activeCooldowns, localDate, maskDeep, modelStamp, pctNum, round, safeErrorMessage } from "../util.ts";
 import { fetchTrace, traceNames } from "../views/common.ts";
 import type { ViewContext } from "../views/index.ts";
 import { accounts, analysis, anomalies, overview, viewContext as queryContext, requestsView } from "../views/index.ts";
 import { runMagpieCli, SAFE_SETTINGS } from "./cli.ts";
-import type { ReadToolSpec, ToolArgs, ToolContext, ToolError } from "./types.ts";
+import type { CliResult, ReadToolSpec, ToolArgs, ToolContext, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
 
 /** Infers the result type of a spec from `execute` so `summarize` is checked against it. */
@@ -111,12 +111,9 @@ function scopeOf({ ui, win, clock }: ViewContext): Record<string, unknown> {
 }
 
 /** Parses JSON output of the magpie CLI; falls back to truncated text. */
-function cliJson(out: string): { data: unknown } | { text: string } {
-  try {
-    return { data: JSON.parse(out) };
-  } catch {
-    return { text: out.slice(0, 12000) };
-  }
+/** The CLI's JSON answer, or its text when it gave none. */
+function cliJson(r: CliResult): { data: unknown } | { text: string } {
+  return r.data !== undefined ? { data: r.data } : { text: r.stdout.slice(0, 12000) };
 }
 
 const filterProp = (what: string) => ({
@@ -660,22 +657,18 @@ const listMagpieConfig = defineReadTool({
       out.providers = await magpie
         .adminRead<{ providers?: AdminProvider[] }>("providers")
         .then(({ providers = [] }) =>
-          JSON.parse(
-            maskKeys(
-              JSON.stringify(
-                providers.map((p) => ({
-                  id: p.id,
-                  name: p.name,
-                  preset: p.preset || undefined,
-                  off: p.off || undefined,
-                  ready: p.ready,
-                  routing: p.routing || undefined,
-                  fallback: p.fallback?.length ? p.fallback : undefined,
-                  maxConcurrency: p.maxConcurrency || undefined,
-                  models: (p.models || []).slice(0, 40).map((m) => (typeof m === "string" ? m : m.id)),
-                })),
-              ),
-            ),
+          maskDeep(
+            providers.map((p) => ({
+              id: p.id,
+              name: p.name,
+              preset: p.preset || undefined,
+              off: p.off || undefined,
+              ready: p.ready,
+              routing: p.routing || undefined,
+              fallback: p.fallback?.length ? p.fallback : undefined,
+              maxConcurrency: p.maxConcurrency || undefined,
+              models: (p.models || []).slice(0, 40).map((m) => (typeof m === "string" ? m : m.id)),
+            })),
           ),
         )
         .catch((e: unknown) => ({ error: safeErrorMessage(e) }));
@@ -791,18 +784,18 @@ const inspectAgentSessions = defineReadTool({
         return { error: t("sessionRef must be in the format <agent>:<id>") };
       const cli = ["sessions", "show", ref, "--max-chars", "1500", "--json"];
       if (args.find) cli.push("--find", String(args.find).trim());
-      const r = await runMagpieCli(cli, { bin, timeoutMs: 25000 });
+      const r = await runMagpieCli(cli, { bin, timeoutMs: 25000, json: true });
       if (!r.ok) return { error: r.stderr || t("Failed to read the session") };
-      return { sessionRef: ref, ...cliJson(r.stdout) };
+      return { sessionRef: ref, ...cliJson(r) };
     }
     const days = String(args.days || "today").trim();
     if (!/^(today|all|\d+)$/.test(days)) return { error: t("Invalid days parameter: {days}", { days }) };
     const cli = ["sessions", "--days", days, "--json"];
     if (args.folder) cli.push("--folder", String(args.folder).trim());
     if (args.model) cli.push("--model", String(args.model).trim());
-    const r = await runMagpieCli(cli, { bin, timeoutMs: 25000 });
+    const r = await runMagpieCli(cli, { bin, timeoutMs: 25000, json: true });
     if (!r.ok) return { error: r.stderr || t("Failed to read the session list") };
-    return { days, ...cliJson(r.stdout) };
+    return { days, ...cliJson(r) };
   },
   summarize: (res) =>
     "sessionRef" in res

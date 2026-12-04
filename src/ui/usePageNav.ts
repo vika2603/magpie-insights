@@ -17,6 +17,7 @@ import {
 } from "./navHistory";
 import { usePoll } from "./poll";
 import { restoreScroll, stopRestore } from "./scrollRestore";
+import { forgetSteps, showStep } from "./stepMemory";
 import { call, failureMessage, initTransport, knownMode, mode, pageToken } from "./transport";
 import { type HeldVersions, jsonParams, nextHref, type UrlChanges, writeUrl } from "./urlState";
 import { ViewCache, viewKey } from "./viewCache";
@@ -248,7 +249,8 @@ export function usePageNav(hooks: PageNavHooks) {
   /**
    * Shows a fetched page state. `newStep` makes it a step Back returns from, left at `leavingY`, the position when the
    * navigation began; `y` is the scroll position to restore, else the current one within a view and the saved one
-   * across views.
+   * across views; `restore` says Back or Forward brought the step back, so that its views give back what they kept of
+   * it.
    */
   const applyNavState = useCallback(
     (
@@ -263,6 +265,7 @@ export function usePageNav(hooks: PageNavHooks) {
         focus?: string;
         leavingY?: number;
         leavingFocus?: string;
+        restore?: boolean;
       } = {},
     ) => {
       clearBusy();
@@ -284,6 +287,7 @@ export function usePageNav(hooks: PageNavHooks) {
       if (opts.newStep && shown !== stepsRef.current.current())
         stepsRef.current.record(shown, opts.leavingY ?? Math.round(prevScroll), opts.leavingFocus);
       else stepsRef.current.replace(shown);
+      showStep(stepsRef.current.currentId(), Boolean(opts.restore));
       setSteps(stepsRef.current.availability());
 
       if (opts.preserveScroll) {
@@ -348,10 +352,20 @@ export function usePageNav(hooks: PageNavHooks) {
       target: string,
       changes: UrlChanges,
       same: boolean,
-      step: { newStep: boolean; y?: number; focus?: string; leavingY?: number; leavingFocus?: string },
+      step: {
+        newStep: boolean;
+        y?: number;
+        focus?: string;
+        leavingY?: number;
+        leavingFocus?: string;
+        restore?: boolean;
+      },
     ) => {
       const cache = cacheRef.current;
-      if (changes.sync) cache.clear();
+      if (changes.sync) {
+        cache.clear();
+        forgetSteps();
+      }
       const key = viewKey(nextSearch);
       const cached = changes.sync ? undefined : cache.get(key);
       inflightRef.current?.abort();
@@ -441,6 +455,7 @@ export function usePageNav(hooks: PageNavHooks) {
         newStep: false,
         y: step.y,
         focus: step.focus,
+        restore: true,
       });
     },
     [load],

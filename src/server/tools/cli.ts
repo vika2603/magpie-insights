@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { promisify } from "node:util";
 import { t } from "../../shared/i18n.ts";
-import { maskKeys } from "../util.ts";
+import { maskDeep, maskKeys } from "../util.ts";
 import type { CliResult } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
@@ -69,11 +69,17 @@ const cleanOutput = (v: unknown): string => maskKeys(v).trim();
 
 /**
  * Runs one magpie command through execFile (no shell) with the executable the service was given; its
- * output is trimmed and masked. Never throws.
+ * output is trimmed and masked. With `json`, output that is JSON comes as `data`, parsed and then masked string by
+ * string, and `stdout` is empty. Never throws.
  */
 export async function runMagpieCli(
   args: readonly string[],
-  { bin, timeoutMs = 20000 }: { bin: string; timeoutMs?: number },
+  {
+    bin,
+    timeoutMs = 20000,
+    maxBuffer = 1024 * 1024,
+    json = false,
+  }: { bin: string; timeoutMs?: number; maxBuffer?: number; json?: boolean },
 ): Promise<CliResult> {
   if (!bin)
     return { ok: false, stdout: "", stderr: t("Local magpie executable not found ({path})", { path: APP_BIN }) };
@@ -81,8 +87,15 @@ export async function runMagpieCli(
     const { stdout, stderr } = await execFileAsync(bin, args, {
       timeout: timeoutMs,
       env: cleanEnv(),
-      maxBuffer: 1024 * 1024,
+      maxBuffer,
     });
+    if (json) {
+      try {
+        return { ok: true, stdout: "", stderr: cleanOutput(stderr), data: maskDeep(JSON.parse(stdout)) };
+      } catch {
+        // Not JSON: masked as text.
+      }
+    }
     return { ok: true, stdout: cleanOutput(stdout), stderr: cleanOutput(stderr) };
   } catch (e) {
     return {

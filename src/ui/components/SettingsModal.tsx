@@ -205,6 +205,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
   const [clearKey, setClearKey] = useState(false);
   const [urlInput, setUrlInput] = useState("");
   const [aiModelInput, setAiModelInput] = useState("");
+  const [showConversation, setShowConversation] = useState(true);
 
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [pickerRect, setPickerRect] = useState<DOMRect | null>(null);
@@ -236,6 +237,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
       setConfig(initCfg);
       setUrlInput(initCfg.url || "");
       setAiModelInput(initCfg.aiModel || "");
+      setShowConversation(initCfg.showConversation !== false);
     }
     setLoading(true);
     try {
@@ -258,6 +260,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
       setCanWrite(Boolean(data.canWrite));
       setUrlInput(data.config.url || "");
       setAiModelInput(data.config.aiModel || "");
+      setShowConversation(data.config.showConversation !== false);
     } catch (e) {
       if (tokenExpired(e)) return;
       setLoadError(
@@ -345,6 +348,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
         ...current,
         url,
         aiModel: aiModelInput.trim(),
+        showConversation,
         key: keySet ? keyInput.trim() : (current.key ?? ""),
         savedAt: now,
         ...(keySet ? { keySavedAt: now } : {}),
@@ -382,6 +386,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             key: keyInput.trim(),
             clearKey,
             aiModel: aiModelInput.trim(),
+            showConversation,
           },
         },
       );
@@ -577,6 +582,27 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
               <ChevronIcon />
             </span>
           </button>
+        </div>
+
+        <div className="cfg-field">
+          <div className="cfg-label-row">
+            <label className="cfg-label cfg-check" htmlFor="cfg-conversation">
+              <input
+                id="cfg-conversation"
+                type="checkbox"
+                checked={showConversation}
+                onChange={(e) => setShowConversation(e.target.checked)}
+                disabled={loading || saving}
+              />
+              {t("Show conversation content")}
+            </label>
+            {config && <span className="cfg-source">{sourceLabel(config.source.conversation)}</span>}
+          </div>
+          <p className="cfg-help">
+            {t(
+              "A session opened in Requests & sessions shows what was asked and answered, as magpie on this machine keeps it. When off, it shows only the session's requests.",
+            )}
+          </p>
         </div>
 
         {testResult && <div className={`cfg-banner ${testBannerKind(testResult)}`}>{renderTestBody(testResult)}</div>}

@@ -121,6 +121,18 @@
   font-size: 11px;
   color: var(--muted);
 }
+.cfg-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.cfg-check input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
 
 .cfg-input-row {
   display: flex;

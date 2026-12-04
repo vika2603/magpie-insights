@@ -1,0 +1,930 @@
+// A session's conversation for the session panel (format=session): read through magpie's CLI, from magpie's
+// recordings of the gateway's conversations, or shown as the ledger's request timeline, in that order; every text
+// cut and masked, every answer within its size.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { AiStore } from "../src/server/ai/index.ts";
+import { ConfigStore } from "../src/server/config.ts";
+import { createOps } from "../src/server/ops.ts";
+import { createServer } from "../src/server/server.ts";
+import {
+  capPage,
+  createSessionReader,
+  FULL_CHARS,
+  MAX_ANSWER_BYTES,
+  PART_CHARS,
+  RecordingIndex,
+} from "../src/server/sessions.ts";
+import { HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
+import { conversation, recordLine, writeFakeMagpie, writeMagpieSettings } from "./session-fixture.ts";
+
+const KEY = "sk-live0123456789abcdef";
+
+function tempDir(t, name) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `insights-${name}-`));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** Ledger rows of one session, a minute apart, ending an hour ago. */
+function sessionRows(session, n, o = {}) {
+  const start = Date.now() - HOUR - n * 60000;
+  return Array.from({ length: n }, (_, k) =>
+    req(start + k * 60000, { agent: "claude", session, model: "m1", req: "claude/m1", cost: 0.25, ...o }),
+  );
+}
+
+function reader({ ledger, bin = "", recordings = "", settingsFile = "", remote = false, showText = () => true }) {
+  const read = createSessionReader({
+    magpie: { remote },
+    ledger: () => ledger,
+    showText,
+    sources: { bin, recordings, settingsFile },
+  });
+  return async (query) => {
+    const r = await read(new URLSearchParams(query));
+    return { status: r.status, ...r.body };
+  };
+}
+
+const ats = (page) => [...new Set(page.parts.map((p) => p.at))];
+
+test("sessions: the CLI's transcript is read page by page, forward, backward and from a found place", async (t) => {
+  const dir = tempDir(t, "cli");
+  const parts = conversation(60, { answerChars: 1200 });
+  parts[7] = { role: "tool", kind: "tool_result", text: `${"x".repeat(9000)} ${KEY} tail` };
+  parts[1] = { role: "assistant", kind: "thinking", text: "Thinking about the walrus and the lynx." };
+  parts[2] = { role: "assistant", kind: "text", text: "The walrus is in the answer." };
+  parts[12] = { role: "user", kind: "text", text: `Please deploy the zebra build with ${KEY}` };
+  parts[20] = { role: "user", kind: "text", text: "An ocelot here" };
+  parts[40] = { role: "user", kind: "text", text: "and an OCELOT there" };
+  parts[30] = { role: "assistant", kind: "text", text: `${"A long answer. ".repeat(600)}The heron sleeps.` };
+  parts[50] = { role: "user", kind: "text", text: "Use token=Zq81LmX0pQ7rVb2 for the build" };
+  const { bin, calls } = writeFakeMagpie(dir, { "claude:s1": { title: `Fix ${KEY}`, cwd: "/work/app", parts } });
+  const read = reader({ ledger: ledgerOf(sessionRows("s1", 5)), bin });
+
+  const first = await read("id=s1");
+  assert.equal(first.status, 200);
+  assert.equal(first.source, "cli");
+  assert.equal(first.canFind, true);
+  assert.equal(first.start, 0);
+  assert.equal(first.parts[0].at, 0);
+  assert.equal(first.next, first.parts.length, "the next page starts after the last part");
+  assert.ok(first.next < parts.length, "a page holds part of the conversation");
+  assert.deepEqual(first.head.models, ["m1"]);
+  assert.equal(first.head.calls, 5);
+  assert.equal(first.head.folder, "/work/app");
+  assert.equal(first.head.title, "Fix sk-***");
+  assert.deepEqual(calls()[0].slice(0, 6), ["sessions", "show", "claude:s1", "--json", "--max-chars", "50000"]);
+
+  // A part the CLI cut loads whole, and every text is masked.
+  const long = first.parts.find((p) => p.at === 7);
+  assert.equal(long.text.length, PART_CHARS);
+  assert.ok(long.cut > 0 && long.ref === "7");
+  const whole = await read("id=s1&src=cli&part=7");
+  assert.equal(whole.parts.length, 1);
+  assert.ok(whole.parts[0].text.endsWith("sk-*** tail"));
+  assert.ok(!JSON.stringify(first).includes(KEY));
+  assert.ok(!JSON.stringify(whole).includes(KEY));
+
+  const more = await read(`id=s1&src=cli&from=${first.next}`);
+  assert.equal(more.start, first.next);
+  assert.deepEqual(
+    ats(more),
+    Array.from({ length: more.parts.length }, (_, k) => first.next + k),
+  );
+
+  const back = await read("id=s1&src=cli&before=60");
+  assert.equal(back.next, 60);
+  assert.equal(back.parts[back.parts.length - 1].at, 59, "a page before a place ends right before it");
+  assert.equal(back.start, back.parts[0].at);
+
+  // magpie's CLI starts a found page a few parts before a place the words are, which may not be the first, and
+  // answers words it does not find with the first page.
+  const found = await read("id=s1&src=cli&find=zebra");
+  assert.deepEqual([found.found, found.start, found.hit], [true, 10, 12]);
+  assert.ok(!JSON.stringify(found).includes(KEY));
+  const near = await read("id=s1&src=cli&find=WALRUS");
+  assert.deepEqual([near.found, near.start, near.hit], [true, 0, 2], "found on the first page, past its first part");
+  // Thinking, tool calls and their results are not searched, and words are found only as a phrase.
+  assert.equal((await read("id=s1&src=cli&find=lynx")).found, false);
+  assert.equal((await read("id=s1&src=cli&find=walrus%20answer")).found, false);
+  const later = await read("id=s1&src=cli&find=ocelot");
+  assert.deepEqual([later.found, later.start, later.hit], [true, 38, 40], "the first place on the page that was found");
+  // Words past where a message is cut: that message is marked, its rest holding them.
+  const cut = await read("id=s1&src=cli&find=heron%20sleeps");
+  assert.deepEqual([cut.found, cut.start, cut.hit, cut.hitCut], [true, 28, 30, true]);
+  const marked = cut.parts.find((p) => p.at === 30);
+  assert.ok(marked.cut > 0 && marked.ref === "30" && !marked.text.includes("heron"));
+  assert.equal(found.hitCut, undefined);
+  // Words that masking changed: the page's first part.
+  const masked = await read("id=s1&src=cli&find=Zq81LmX0pQ7rVb2");
+  assert.deepEqual([masked.found, masked.start, masked.hit, masked.hitCut], [true, 48, 48, undefined]);
+  const missing = await read("id=s1&src=cli&find=nowhere-to-be-found");
+  assert.deepEqual([missing.found, missing.start, missing.hit], [false, 0, undefined]);
+
+  assert.equal((await read("id=s1&find=-rf")).status, 400, "find words are never read as an option");
+});
+
+test("sessions: recordings are read from the session's day folders, filtered by session, joined to its requests and masked", async (t) => {
+  const dir = tempDir(t, "rec");
+  const recordings = path.join(dir, "gateway-conversations");
+  const settingsFile = path.join(dir, "settings.json");
+  writeMagpieSettings(settingsFile, true);
+  const rows = sessionRows("r1", 4, { cost: 0.5 });
+  const ledger = ledgerOf(rows);
+  const day = new Date(rows[0].t).toISOString().slice(0, 10);
+  const system = { role: "system", kind: "context", name: "Tools", text: "tool definitions" };
+  const lines = rows.map((r, k) =>
+    recordLine({
+      session: "r1",
+      time: Date.parse(r.t) - 2,
+      input: [system, { role: "user", kind: "text", text: `Question ${k} ${KEY}` }],
+      output: [{ role: "assistant", kind: "text", text: `Answer ${k}` }],
+    }),
+  );
+  const other = (k) => recordLine({ session: "other", time: Date.parse(rows[0].t) + k, output: [] });
+  fs.mkdirSync(path.join(recordings, day, "a"), { recursive: true });
+  fs.mkdirSync(path.join(recordings, day, "b"), { recursive: true });
+  fs.writeFileSync(
+    path.join(recordings, day, "a", "turns.jsonl"),
+    [lines[0], other(1), "{ not json\n", lines[1], other(2)].join(""),
+  );
+  fs.writeFileSync(path.join(recordings, day, "b", "turns.jsonl"), [lines[2], lines[3]].join(""));
+  // A day the session has no request on is not read.
+  fs.mkdirSync(path.join(recordings, "2001-01-01", "c"), { recursive: true });
+  fs.writeFileSync(path.join(recordings, "2001-01-01", "c", "turns.jsonl"), lines[0]);
+
+  const read = reader({ ledger, recordings, settingsFile });
+  const page = await read("id=r1");
+  assert.equal(page.source, "recording");
+  assert.equal(page.total, 4);
+  assert.deepEqual(ats(page), [0, 1, 2, 3]);
+  assert.deepEqual(
+    page.parts.filter((p) => p.kind === "text").map((p) => p.text),
+    [
+      "Question 0 sk-***",
+      "Answer 0",
+      "Question 1 sk-***",
+      "Answer 1",
+      "Question 2 sk-***",
+      "Answer 2",
+      "Question 3 sk-***",
+      "Answer 3",
+    ],
+  );
+  assert.equal(
+    page.parts.filter((p) => p.kind === "context").length,
+    1,
+    "a context sent again unchanged is shown once",
+  );
+  assert.deepEqual(
+    page.turns.map((x) => [x.at, x.cost]),
+    [
+      [0, 0.5],
+      [1, 0.5],
+      [2, 0.5],
+      [3, 0.5],
+    ],
+  );
+  assert.deepEqual(
+    page.parts.map((p) => p.turn),
+    page.parts.map((p) => p.at),
+    "each recorded request is joined to its ledger row",
+  );
+  assert.equal(page.parts.find((p) => p.role === "assistant").model, "claude/m1");
+  assert.ok(!JSON.stringify(page).includes(KEY));
+
+  const before = await read("id=r1&src=recording&before=3");
+  assert.deepEqual(ats(before), [0, 1, 2]);
+  assert.equal(before.next, 3);
+  assert.equal((await read("id=r1&src=recording&from=3")).parts.filter((p) => p.kind === "context").length, 0);
+});
+
+test("sessions: the recordings index reads each file a chunk at a time, once, and reads on as a file grows", async (t) => {
+  const dir = tempDir(t, "index");
+  const day = "2026-12-01";
+  const time = Date.parse(`${day}T10:00:00Z`);
+  const file = path.join(dir, day, "f", "turns.jsonl");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  // Over 3 MiB of another session's lines, with the session's own among them.
+  const filler = recordLine({
+    session: "other",
+    time,
+    output: [{ role: "assistant", kind: "text", text: "y".repeat(20000) }],
+  });
+  const mine = (k) =>
+    recordLine({ session: "s", time: time + k, output: [{ role: "assistant", kind: "text", text: `a${k}` }] });
+  const body = [];
+  for (let k = 0; k < 170; k++) body.push(k % 50 === 0 ? mine(k) : filler);
+  fs.writeFileSync(file, body.join(""));
+  const size = fs.statSync(file).size;
+  assert.ok(size > 3 * 2 ** 20);
+
+  const reads = [];
+  const open = fs.promises.open;
+  fs.promises.open = async (...args) => {
+    const fh = await open(...args);
+    const read = fh.read.bind(fh);
+    fh.read = (buf, off, len, pos) => {
+      reads.push(len);
+      return read(buf, off, len, pos);
+    };
+    return fh;
+  };
+  const readFile = fs.promises.readFile;
+  fs.promises.readFile = () => assert.fail("no file is read whole");
+  t.after(() => {
+    fs.promises.open = open;
+    fs.promises.readFile = readFile;
+  });
+
+  const index = new RecordingIndex(dir);
+  const found = await index.linesOf("s", [time]);
+  assert.deepEqual(
+    found.map((x) => x.time - time),
+    [0, 50, 100, 150],
+  );
+  assert.equal(index.bytesRead, size, "each byte is read once");
+  assert.ok(Math.max(...reads) <= 2 ** 20, `reads of at most 1 MiB, not ${Math.max(...reads)}`);
+  assert.equal(index.size, 170);
+
+  await index.linesOf("s", [time]);
+  assert.equal(index.bytesRead, size, "an unchanged file is not read again");
+
+  // A line being written is left until it ends; the file read on from the last whole line.
+  const extra = mine(999);
+  fs.appendFileSync(file, extra.slice(0, 30));
+  assert.equal((await index.linesOf("s", [time])).length, 4);
+  fs.appendFileSync(file, extra.slice(30));
+  assert.equal((await index.linesOf("s", [time])).length, 5);
+  assert.ok(index.bytesRead < size + 3 * extra.length, "a grown file is read on, not again");
+
+  // A file written anew is read again.
+  fs.writeFileSync(file, mine(1) + filler);
+  assert.deepEqual(
+    (await index.linesOf("s", [time])).map((x) => x.time - time),
+    [1],
+  );
+  assert.equal(index.size, 2);
+
+  // The index holds a bounded number of lines: the files used longest ago are dropped first.
+  const small = new RecordingIndex(dir, 3);
+  const second = path.join(dir, day, "g", "turns.jsonl");
+  fs.mkdirSync(path.dirname(second), { recursive: true });
+  fs.writeFileSync(second, mine(2) + mine(3) + mine(4));
+  await small.linesOf("s", [time]);
+  assert.ok(small.size <= 3, `${small.size} lines held`);
+});
+
+test("sessions: a line whose session is not at its start is read whole, and a broken line is skipped", async (t) => {
+  const dir = tempDir(t, "order");
+  const day = "2026-12-02";
+  const time = Date.parse(`${day}T09:00:00Z`);
+  const file = path.join(dir, day, "f", "turns.jsonl");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const late = `${JSON.stringify({ input: [{ role: "user", kind: "text", text: "z".repeat(6000) }], session: "s", time: new Date(time).toISOString() })}\n`;
+  fs.writeFileSync(file, `${late}{"session":"s","time":"${new Date(time + 5).toISOString()}","inp\n[1,2]\n`);
+  const lines = await new RecordingIndex(dir).linesOf("s", [time]);
+  assert.equal(lines.length, 2, "the cut line still names its session at its start");
+
+  const settingsFile = path.join(dir, "settings.json");
+  writeMagpieSettings(settingsFile, true);
+  const ledger = ledgerOf([req(time, { agent: "claude", session: "s" })]);
+  const page = await reader({ ledger, recordings: dir, settingsFile })("id=s");
+  assert.equal(page.source, "recording");
+  assert.equal(page.total, 2);
+  assert.deepEqual(ats(page), [0], "the broken line has no parts");
+});
+
+test("sessions: sources are tried in order, and the timeline says why it has no text", async (t) => {
+  const dir = tempDir(t, "order");
+  const { bin } = writeFakeMagpie(path.join(dir, "cli"), { "claude:in-cli": { parts: conversation(2) } });
+  const recordings = path.join(dir, "rec");
+  const settingsFile = path.join(dir, "settings.json");
+  const rows = [
+    ...sessionRows("in-cli", 2),
+    ...sessionRows("in-rec", 2),
+    ...sessionRows("nowhere", 3),
+    ...sessionRows("sub", 2, { subagent: "agent-a1" }),
+    ...sessionRows("pi-session", 2, { agent: "pi" }),
+  ];
+  const ledger = ledgerOf(rows);
+  const recTime = Date.parse(rows.find((r) => r.session === "in-rec").t);
+  const recFile = path.join(recordings, new Date(recTime).toISOString().slice(0, 10), "x", "turns.jsonl");
+  fs.mkdirSync(path.dirname(recFile), { recursive: true });
+  fs.writeFileSync(
+    recFile,
+    recordLine({ session: "in-rec", time: recTime, output: [{ role: "assistant", kind: "text", text: "hi" }] }),
+  );
+  const read = reader({ ledger, bin, recordings, settingsFile });
+
+  writeMagpieSettings(settingsFile, false);
+  assert.equal((await read("id=in-cli")).source, "cli");
+  const off = await read("id=in-rec");
+  assert.deepEqual([off.source, off.why], ["timeline", "none"], "recordings are read only while magpie records");
+  writeMagpieSettings(settingsFile, true);
+  assert.equal((await read("id=in-rec")).source, "recording");
+
+  const none = await read("id=nowhere");
+  assert.deepEqual([none.source, none.why, none.total, none.canFind], ["timeline", "none", 3, false]);
+  assert.equal((await read("id=sub")).why, "subagent");
+  assert.equal((await read("id=pi-session")).why, "denied");
+
+  const remote = reader({ ledger, bin, recordings, settingsFile, remote: true });
+  const far = await remote("id=in-cli");
+  assert.deepEqual([far.source, far.why], ["timeline", "remote"]);
+
+  const unknown = await read("id=never-seen");
+  assert.equal(unknown.status, 404);
+  assert.equal(unknown.code, "no_session");
+  for (const bad of ["-1", "1e21", "1.5", "0x10", " 3", "9007199254740993"])
+    assert.equal((await read(`id=in-cli&from=${encodeURIComponent(bad)}`)).status, 400, `from=${bad}`);
+  assert.equal((await read("id=in-cli&before=1e3")).status, 400);
+  assert.equal((await read("id=in-cli&from=1")).status, 200);
+});
+
+test("sessions: the timeline lists every request with what the ledger has, page by page, and masks its errors", async () => {
+  const rows = sessionRows("tl", 130, {
+    req: "group/m1",
+    model: "m1-served",
+    up_bytes: 4000,
+    up_parts: { system: 900, tools: 1200 },
+  });
+  rows[3] = { ...rows[3], status: 500, err: `upstream rejected ${KEY}`, stop: "error" };
+  const read = reader({ ledger: ledgerOf(rows) });
+  const page = await read("id=tl");
+  assert.deepEqual([page.source, page.why, page.start, page.next, page.total], ["timeline", "unread", 0, 100, 130]);
+  const x = page.turns[3];
+  assert.equal(x.kind, "error");
+  assert.equal(x.error, "upstream rejected sk-***");
+  assert.deepEqual([x.requested, x.model, x.upBytes, x.upSys, x.upTools], ["group/m1", "m1-served", 4000, 900, 1200]);
+  assert.ok(x.ttft > 0 && x.ms > 0 && x.account);
+  const rest = await read("id=tl&src=timeline&from=100");
+  assert.deepEqual([rest.start, rest.next, rest.turns.length, rest.turns[0].at], [100, null, 30, 100]);
+  const earlier = await read("id=tl&src=timeline&before=100");
+  assert.deepEqual([earlier.start, earlier.next, earlier.turns.length], [0, 100, 100]);
+});
+
+test("sessions: an answer stays within its size, leaving out whole places from its far end, and parts of a single one", () => {
+  const big = (at, k = 0) => ({ at, ref: `${at}.${k}`, role: "user", kind: "text", text: "汉".repeat(PART_CHARS) });
+  const page = {
+    id: "s",
+    source: "cli",
+    head: {
+      agent: "",
+      folder: "",
+      title: "",
+      models: [],
+      cost: 0,
+      calls: 1,
+      errors: 0,
+      first: "",
+      last: "",
+      durationMs: 0,
+    },
+    parts: Array.from({ length: 12 }, (_, k) => big(k)),
+    turns: [],
+    start: 0,
+    next: 12,
+    canFind: true,
+  };
+  const ahead = capPage(page, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(ahead)) <= MAX_ANSWER_BYTES);
+  assert.equal(ahead.next, ahead.parts.length);
+  assert.equal(ahead.start, 0);
+  const behind = capPage(page, false);
+  assert.ok(Buffer.byteLength(JSON.stringify(behind)) <= MAX_ANSWER_BYTES);
+  assert.equal(behind.next, 12);
+  assert.equal(behind.start, behind.parts[0].at);
+  assert.equal(behind.parts[behind.parts.length - 1].at, 11);
+
+  // One recorded request of many parts keeps the first ones whole and the rest behind one part that loads them.
+  for (const n of [12, 300, 800]) {
+    const parts = Array.from({ length: n }, (_, k) => ({ ...big(0, k), turn: 0 }));
+    const one = capPage({ ...page, source: "recording", parts, next: 1 }, true);
+    assert.ok(Buffer.byteLength(JSON.stringify(one)) <= MAX_ANSWER_BYTES, `${n} parts`);
+    const kept = one.parts.length - 1;
+    assert.ok(kept >= 6, `${kept} parts kept whole of ${n}`);
+    assert.ok(one.parts.slice(0, kept).every((p) => !p.cut));
+    assert.deepEqual(one.parts[kept], {
+      at: 0,
+      role: "user",
+      kind: "more",
+      text: "",
+      hidden: n - kept,
+      ref: `0.${kept}-`,
+      turn: 0,
+    });
+    assert.equal(one.next, 1);
+  }
+  // A part too large alone is cut.
+  const huge = { at: 0, ref: "0", role: "user", kind: "text", text: "\u0001".repeat(60_000) };
+  const cut = capPage({ ...page, parts: [huge], next: 1 }, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(cut)) <= MAX_ANSWER_BYTES);
+  assert.ok(cut.parts.length === 1 && cut.parts[0].cut > 0);
+});
+
+test("sessions: a page of the CLI in wide characters and a part loaded whole stay within the answer size", async (t) => {
+  const dir = tempDir(t, "size");
+  const parts = Array.from({ length: 30 }, (_, k) => ({
+    role: "user",
+    kind: "text",
+    text: `${k}${"汉".repeat(7990)}`,
+  }));
+  parts.push({ role: "tool", kind: "tool_result", text: "汉".repeat(200_000) });
+  const { bin } = writeFakeMagpie(dir, { "claude:w": { parts } });
+  const read = reader({ ledger: ledgerOf(sessionRows("w", 1)), bin });
+  const first = await read("id=w");
+  assert.ok(Buffer.byteLength(JSON.stringify(first)) <= MAX_ANSWER_BYTES);
+  assert.equal(first.next, first.parts[first.parts.length - 1].at + 1, "the next page starts after the last part sent");
+  const whole = await read("id=w&src=cli&part=30");
+  assert.ok(Buffer.byteLength(JSON.stringify(whole)) <= MAX_ANSWER_BYTES);
+  assert.ok(whole.parts[0].text.length <= FULL_CHARS && whole.parts[0].cut > 0);
+});
+
+test("sessions: with conversation content turned off in the settings, a session shows only its timeline", async (t) => {
+  const dir = tempDir(t, "off");
+  const { bin, calls } = writeFakeMagpie(dir, { "claude:s1": { parts: conversation(2) } });
+  const configStore = new ConfigStore({ file: path.join(dir, "config.json"), defaults: {} });
+  const ops = createOps({
+    magpie: stubMagpie({ remote: false }),
+    ledger: ledgerOf(sessionRows("s1", 2)),
+    source: "",
+    aiModel: "",
+    magpieBin: "",
+    aiStore: new AiStore(20),
+    configStore,
+    onUrlChanged: null,
+    sessions: { bin, recordings: path.join(dir, "none"), settingsFile: path.join(dir, "none.json") },
+  });
+  const session = (q) => ops.table.session({ q: new URLSearchParams(q) });
+  assert.equal(configStore.publicView().showConversation, true, "on by default");
+  assert.equal((await session("id=s1")).body.source, "cli");
+
+  configStore.save({ showConversation: false });
+  assert.equal(configStore.publicView().showConversation, false);
+  assert.equal(new ConfigStore({ file: path.join(dir, "config.json"), defaults: {} }).effective().conversation, "off");
+  const before = calls().length;
+  const off = (await session("id=s1")).body;
+  assert.deepEqual([off.source, off.why, off.parts.length, off.turns.length], ["timeline", "off", 0, 2]);
+  assert.equal((await session("id=s1&src=cli&part=0")).status, 400);
+  assert.equal(calls().length, before, "the CLI is not asked");
+
+  // magpie's plugin option turns it off too.
+  assert.equal(new ConfigStore({ file: "", defaults: { conversation: "off" } }).publicView().showConversation, false);
+});
+
+test("sessions: the service answers format=session only with the page's token", async (t) => {
+  const dir = tempDir(t, "http");
+  const { bin } = writeFakeMagpie(dir, { "claude:s1": { parts: conversation(1) } });
+  const server = createServer({
+    magpie: stubMagpie({ remote: false }),
+    ledger: ledgerOf(sessionRows("s1", 1)),
+    port: 0,
+    source: "",
+    magpieBin: "",
+    apiToken: "t".repeat(32),
+    sessions: { bin, recordings: "", settingsFile: "" },
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => new Promise((r) => server.close(r)));
+  const { port } = server.address();
+  // A service on port 0 takes requests addressed to that port only.
+  const get = (q) =>
+    new Promise((resolve, reject) => {
+      const headers = { host: "127.0.0.1:0" };
+      http
+        .get({ host: "127.0.0.1", port, path: `/?${q}`, headers }, (res) => {
+          let body = "";
+          res.on("data", (c) => {
+            body += c;
+          });
+          res.on("end", () => resolve({ status: res.statusCode, body }));
+        })
+        .on("error", reject);
+    });
+  const ok = await get(`format=session&id=s1&token=${"t".repeat(32)}`);
+  assert.equal(ok.status, 200);
+  assert.equal(JSON.parse(ok.body).source, "cli");
+  assert.equal((await get("format=session&id=s1&token=wrong")).status, 403);
+});
+
+/** Writes recorded lines, each into the folder of its UTC day, as magpie does. */
+function writeRecordings(recordings, lines) {
+  for (const { time, line } of lines) {
+    const file = path.join(recordings, new Date(time).toISOString().slice(0, 10), "x", "turns.jsonl");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, line);
+  }
+}
+
+function recordingSetup(t, name) {
+  const dir = tempDir(t, name);
+  const recordings = path.join(dir, "rec");
+  const settingsFile = path.join(dir, "settings.json");
+  writeMagpieSettings(settingsFile, true);
+  return { recordings, settingsFile };
+}
+
+test("sessions: the recordings index reads a file once, however many read it at the same time", async (t) => {
+  const dir = tempDir(t, "race");
+  const day = "2026-12-03";
+  const time = Date.parse(`${day}T08:00:00Z`);
+  const file = path.join(dir, day, "f", "turns.jsonl");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const line = (k) =>
+    recordLine({ session: "s", time: time + k, output: [{ role: "assistant", kind: "text", text: `a${k}` }] });
+  fs.writeFileSync(file, Array.from({ length: 120 }, (_, k) => line(k)).join(""));
+  const index = new RecordingIndex(dir);
+  const together = () => Promise.all(Array.from({ length: 4 }, () => index.linesOf("s", [time])));
+
+  for (const found of await together()) assert.equal(found.length, 120);
+  assert.equal(index.size, 120);
+  assert.equal(index.bytesRead, fs.statSync(file).size, "read once");
+
+  const known = new Set((await index.linesOf("s", [time])).map((x) => x.start));
+  fs.appendFileSync(file, line(120));
+  for (const found of await together()) {
+    const starts = found.map((x) => x.start);
+    assert.equal(new Set(starts).size, 121);
+    assert.equal(starts.filter((x) => !known.has(x)).length, 1, "one new line");
+  }
+  assert.equal(index.size, 121);
+});
+
+test("sessions: each recorded request keeps its own ledger row wherever a page breaks", async (t) => {
+  const { recordings, settingsFile } = recordingSetup(t, "join");
+  // Nine records of 8,000 characters, a minute apart but for records 6 and 7, 100 ms apart, so that the window of
+  // record 6 holds the rows of both; each request's ledger row is written 2 ms after its record.
+  const base = Date.now() - HOUR - 20 * 60000;
+  const times = [0, 1, 2, 3, 4, 5, 6].map((k) => base + k * 60000);
+  times.push(times[6] + 100, times[6] + 120000);
+  const rows = times.map((x, k) => req(x + 2, { agent: "claude", session: "j", req: "claude/m1", cost: k + 1 }));
+  writeRecordings(
+    recordings,
+    times.map((time, k) => ({
+      time,
+      line: recordLine({
+        session: "j",
+        time,
+        output: [{ role: "assistant", kind: "text", text: `${k}${"r".repeat(7999)}` }],
+      }),
+    })),
+  );
+  const read = reader({ ledger: ledgerOf(rows), recordings, settingsFile });
+  const joins = (page) =>
+    Object.fromEntries(page.parts.map((p) => [p.at, page.turns.find((x) => x.at === p.turn)?.cost]));
+
+  const first = await read("id=j");
+  assert.equal(first.next, 7, "page 1 ends after record 6");
+  const second = await read("id=j&src=recording&from=7");
+  const back = await read("id=j&src=recording&before=9");
+  assert.equal(back.start, 2, "a page read backward breaks elsewhere");
+  const want = Object.fromEntries(times.map((_, k) => [k, k + 1]));
+  assert.deepEqual({ ...joins(first), ...joins(second) }, want);
+  assert.deepEqual({ ...joins(first), ...joins(back) }, want);
+});
+
+test("sessions: a recorded session shows its main agent's conversation, each subagent behind one mark where it began", async (t) => {
+  const { recordings, settingsFile } = recordingSetup(t, "agents");
+  const base = Date.now() - HOUR - 10 * 60000;
+  const sub = "agent-a1b2c3";
+  // The main agent asks a subagent, goes on while it works, and reads its answer; their requests interleave.
+  const plan = [
+    [
+      "main",
+      0,
+      [{ role: "user", kind: "text", text: "main question" }],
+      [{ role: "assistant", kind: "text", text: "main 0" }],
+    ],
+    ["main", 10, [], [{ role: "assistant", kind: "tool_use", name: "Task", text: '{"prompt":"look"}' }]],
+    [
+      "sub",
+      11,
+      [{ role: "user", kind: "text", text: "sub task" }],
+      [{ role: "assistant", kind: "tool_use", name: "Read", text: '{"file_path":"a"}' }],
+    ],
+    ["main", 12, [], [{ role: "assistant", kind: "text", text: "main 2" }]],
+    [
+      "sub",
+      13,
+      [{ role: "tool", kind: "tool_result", text: "sub read result" }],
+      [{ role: "assistant", kind: "text", text: "sub answer" }],
+    ],
+    [
+      "main",
+      20,
+      [{ role: "tool", kind: "tool_result", text: "main task result" }],
+      [{ role: "assistant", kind: "text", text: "main 3" }],
+    ],
+  ];
+  const rows = plan.map(([who, s], k) =>
+    req(base + s * 1000 + 2, {
+      agent: "claude",
+      session: "ag",
+      req: who === "main" ? "claude/m1" : "claude/m-small",
+      model: who === "main" ? "m1" : "m-small",
+      cost: k + 1,
+      ...(who === "sub" ? { subagent: sub } : {}),
+    }),
+  );
+  writeRecordings(
+    recordings,
+    plan.map(([who, s, input, output]) => ({
+      time: base + s * 1000,
+      line: recordLine({
+        session: "ag",
+        time: base + s * 1000,
+        model: who === "main" ? "claude/m1" : "claude/m-small",
+        input,
+        output,
+      }),
+    })),
+  );
+  const read = reader({ ledger: ledgerOf(rows), recordings, settingsFile });
+
+  const main = await read("id=ag");
+  assert.equal(main.source, "recording");
+  assert.equal(main.agent, undefined);
+  assert.equal(main.total, 4, "the main agent's requests");
+  const texts = main.parts.map((p) => (p.kind === "subagent" ? `[${p.sub.id}]` : p.text));
+  assert.deepEqual(texts, [
+    "main question",
+    "main 0",
+    '{"prompt":"look"}',
+    `[${sub}]`,
+    "main 2",
+    "main task result",
+    "main 3",
+  ]);
+  const mark = main.parts.find((p) => p.kind === "subagent");
+  assert.deepEqual([mark.at, mark.sub.requests, mark.sub.cost, mark.sub.models], [1, 2, 3 + 5, ["m-small"]]);
+  assert.deepEqual(
+    main.turns.map((x) => x.cost),
+    [1, 2, 4, 6],
+  );
+
+  const own = await read(`id=ag&src=recording&agent=${sub}`);
+  assert.equal(own.agent, sub);
+  assert.equal(own.total, 2);
+  assert.deepEqual(
+    own.parts.map((p) => p.text),
+    ["sub task", '{"file_path":"a"}', "sub read result", "sub answer"],
+  );
+  assert.ok(own.parts.every((p) => p.kind !== "subagent"));
+  assert.deepEqual(
+    own.turns.map((x) => [x.cost, x.subagent]),
+    [
+      [3, sub],
+      [5, sub],
+    ],
+  );
+  const part = await read(`id=ag&src=recording&agent=${sub}&part=1.1`);
+  assert.deepEqual(
+    part.parts.map((p) => p.text),
+    ["sub answer"],
+  );
+  assert.equal((await read("id=ag&src=recording&agent=nobody")).status, 404);
+});
+
+test("sessions: a recorded request of many wide parts pages through its parts within the answer size", async (t) => {
+  const { recordings, settingsFile } = recordingSetup(t, "wide");
+  const time = Date.now() - HOUR;
+  const n = 300;
+  const output = Array.from({ length: n }, (_, k) => ({
+    role: "assistant",
+    kind: "text",
+    text: `${k} ${"汉".repeat(7990)}`,
+  }));
+  writeRecordings(recordings, [{ time, line: recordLine({ session: "big", time, output }) }]);
+  const read = reader({ ledger: ledgerOf([req(time, { agent: "claude", session: "big" })]), recordings, settingsFile });
+  const size = (v) => Buffer.byteLength(JSON.stringify(v));
+
+  const page = await read("id=big");
+  assert.ok(size(page) <= MAX_ANSWER_BYTES, `${size(page)} bytes`);
+  let more = page.parts.at(-1);
+  const seen = page.parts.filter((p) => p.kind !== "more");
+  let loads = 0;
+  while (more?.kind === "more") {
+    assert.equal(more.hidden, n - seen.length);
+    const next = await read(`id=big&src=recording&part=${encodeURIComponent(more.ref)}`);
+    assert.ok(size(next) <= MAX_ANSWER_BYTES, `${size(next)} bytes`);
+    seen.push(...next.parts.filter((p) => p.kind !== "more"));
+    more = next.parts.at(-1);
+    loads++;
+  }
+  assert.ok(loads > 1);
+  assert.deepEqual(
+    seen.map((p) => Number(p.text.split(" ")[0])),
+    Array.from({ length: n }, (_, k) => k),
+    "every part once, in order",
+  );
+});
+
+test("sessions: the CLI's answer is masked part by part, so quotes left open in a part take nothing from the next", async (t) => {
+  const dir = tempDir(t, "quotes");
+  const parts = [
+    { role: "user", kind: "text", text: "Why does the deploy fail?" },
+    { role: "assistant", kind: "tool_use", name: "Bash", text: '{"command":"grep -n TOKEN .env.example"}' },
+    { role: "tool", kind: "tool_result", text: "3:API_TOKEN='\n4:  # set by the deploy script" },
+    { role: "assistant", kind: "text", text: `The example leaves its quote open; the key in use is ${KEY}.` },
+    { role: "assistant", kind: "text", text: "I'll close the quote in .env.example." },
+  ];
+  const { bin } = writeFakeMagpie(dir, { "claude:q": { parts } });
+  const page = await reader({ ledger: ledgerOf(sessionRows("q", 1)), bin })("id=q");
+  assert.deepEqual(
+    page.parts.map((p) => [p.at, p.kind, p.text]),
+    parts.map((p, k) => [k, p.kind, p.text.replace(KEY, "sk-***")]),
+  );
+});
+
+/** The cost of the ledger row joined to each recorded request of a page, by the request's position. */
+const joinedCosts = (page) =>
+  Object.fromEntries(
+    [...new Set(page.parts.map((p) => p.at))].map((at) => {
+      const turn = page.parts.find((p) => p.at === at && p.turn !== undefined)?.turn;
+      return [at, page.turns.find((x) => x.at === turn)?.cost ?? null];
+    }),
+  );
+
+test("sessions: a recorded request without its ledger row, or a row without its request, moves no other join", async (t) => {
+  const base = Date.now() - HOUR - 30 * 60000;
+  const times = Array.from({ length: 10 }, (_, k) => base + k * 1500);
+  const answer = (k) => [{ role: "assistant", kind: "text", text: `answer ${k + 1}` }];
+  // Each row is written 2 ms after its request; its cost names the request it belongs to.
+  const rowOf = (k) => req(times[k] + 2, { agent: "claude", session: "gap", req: "claude/m1", cost: k + 1 });
+
+  const noRow = recordingSetup(t, "norow");
+  writeRecordings(
+    noRow.recordings,
+    times.map((time, k) => ({ time, line: recordLine({ session: "gap", time, output: answer(k) }) })),
+  );
+  const rows = times.map((_, k) => rowOf(k)).filter((_, k) => k !== 2);
+  const page = await reader({ ledger: ledgerOf(rows), ...noRow })("id=gap");
+  assert.deepEqual(joinedCosts(page), { 0: 1, 1: 2, 2: null, 3: 4, 4: 5, 5: 6, 6: 7, 7: 8, 8: 9, 9: 10 });
+
+  const noRecord = recordingSetup(t, "norecord");
+  writeRecordings(
+    noRecord.recordings,
+    times
+      .map((time, k) => ({ time, line: recordLine({ session: "gap", time, output: answer(k) }) }))
+      .filter((_, k) => k !== 2),
+  );
+  const all = await reader({ ledger: ledgerOf(times.map((_, k) => rowOf(k))), ...noRecord })("id=gap");
+  assert.deepEqual(joinedCosts(all), { 0: 1, 1: 2, 2: 4, 3: 5, 4: 6, 5: 7, 6: 8, 7: 9, 8: 10 });
+});
+
+test("sessions: two agents of one model sending in the same millisecond each get their own rows", async (t) => {
+  const sub = "agent-same-ms";
+  const base = Date.now() - HOUR - 30 * 60000;
+  const context = (who) => ({
+    role: "system",
+    kind: "context",
+    name: "System prompt",
+    text: `${who === "main" ? "You are the main agent." : "You are a subagent that reads files."} ${"r".repeat(400)}`,
+  });
+  /** A pair's requests in the same millisecond and their rows, in either order, so that neither order tells them apart. */
+  const pairs = (n, { from = 0, sizes }) => {
+    const lines = [];
+    const rows = [];
+    for (let k = from; k < from + n; k++) {
+      const time = base + k * 3000;
+      const both = ["main", "sub"].map((who) => {
+        const chars = sizes(who, k);
+        const output = [{ role: "assistant", kind: "text", text: `${who} ${k} ${"o".repeat(chars)}` }];
+        const line = recordLine({ session: "two", time, model: "claude/m1", input: [context(who)], output });
+        const row = req(time + 2, {
+          agent: "claude",
+          session: "two",
+          req: "claude/m1",
+          out: Math.round((chars + 8) / 1.7),
+          ...(who === "sub" ? { subagent: sub } : {}),
+        });
+        return { line: { time, line }, row };
+      });
+      if (k % 2) both.reverse();
+      lines.push(...both.map((x) => x.line));
+      rows.push(...(k % 3 ? both : [...both].reverse()).map((x) => x.row));
+    }
+    return { lines, rows };
+  };
+  const wrong = async (lines, rows, name) => {
+    const setup = recordingSetup(t, name);
+    writeRecordings(setup.recordings, lines);
+    const read = reader({ ledger: ledgerOf(rows), ...setup });
+    const main = await read("id=two");
+    const own = await read(`id=two&src=recording&agent=${sub}`);
+    const texts = (page) => page.parts.filter((p) => p.kind === "text").map((p) => p.text.split(" ")[0]);
+    return {
+      requests: [main.total, own.total],
+      wrong: texts(main).filter((x) => x !== "main").length + texts(own).filter((x) => x !== "sub").length,
+      uncertain: [...main.turns, ...own.turns].filter((x) => x.uncertain).length,
+    };
+  };
+
+  // Outputs of different lengths, each as long as its row's output tokens say.
+  const bySize = pairs(40, { sizes: (who, k) => (who === "main" ? 300 + 37 * k : 900 + 53 * k) });
+  assert.deepEqual(await wrong(bySize.lines, bySize.rows, "size"), { requests: [40, 40], wrong: 0, uncertain: 0 });
+
+  // Outputs of one length: the system context each agent sent alone before tells them apart.
+  const mainAlone = pairs(1, { from: -2, sizes: () => 500 });
+  const subAlone = pairs(1, { from: -1, sizes: () => 500 });
+  const sameSize = pairs(40, { sizes: () => 500 });
+  const solo = [
+    mainAlone.lines.find((x) => x.line.includes('"main ')),
+    subAlone.lines.find((x) => x.line.includes('"sub ')),
+  ];
+  const soloRows = [mainAlone.rows.find((r) => !r.subagent), subAlone.rows.find((r) => r.subagent)];
+  assert.deepEqual(await wrong([...solo, ...sameSize.lines], [...soloRows, ...sameSize.rows], "context"), {
+    requests: [41, 41],
+    wrong: 0,
+    uncertain: 0,
+  });
+
+  // Outputs of one length and no context seen before: nothing tells a pair's two requests apart, and the figures of
+  // each say that their pairing is uncertain, right or wrong.
+  const unknown = await wrong(sameSize.lines, sameSize.rows, "unknown");
+  assert.deepEqual({ ...unknown, wrong: unknown.wrong > 0 }, { requests: [40, 40], wrong: true, uncertain: 80 });
+});
+
+test("sessions: a recorded request of 19 MB is read a chunk at a time and its parts page through like any other's", async (t) => {
+  const { recordings, settingsFile } = recordingSetup(t, "huge");
+  const time = Date.now() - HOUR;
+  const n = 800;
+  const output = Array.from({ length: n }, (_, k) => ({
+    role: "assistant",
+    kind: "text",
+    text: `${k} ${"汉".repeat(7990)}`,
+  }));
+  const line = recordLine({ session: "huge", time, output });
+  assert.ok(Buffer.byteLength(line) > 19e6, `${Buffer.byteLength(line)} bytes`);
+  // A request after it keeps its place.
+  const after = recordLine({
+    session: "huge",
+    time: time + 60000,
+    output: [{ role: "assistant", kind: "text", text: "after" }],
+  });
+  writeRecordings(recordings, [
+    { time, line },
+    { time: time + 60000, line: after },
+  ]);
+  const ledger = ledgerOf([
+    req(time + 2, { agent: "claude", session: "huge" }),
+    req(time + 60002, { agent: "claude", session: "huge" }),
+  ]);
+  const read = reader({ ledger, recordings, settingsFile });
+  const size = (v) => Buffer.byteLength(JSON.stringify(v));
+
+  const reads = [];
+  const open = fs.promises.open;
+  fs.promises.open = async (...args) => {
+    const fh = await open(...args);
+    const r = fh.read.bind(fh);
+    fh.read = (buf, off, len, pos) => {
+      reads.push(len);
+      return r(buf, off, len, pos);
+    };
+    return fh;
+  };
+  t.after(() => {
+    fs.promises.open = open;
+  });
+
+  const page = await read("id=huge");
+  assert.ok(size(page) <= MAX_ANSWER_BYTES, `${size(page)} bytes`);
+  assert.equal(page.total, 2);
+  const first = page.parts.filter((p) => p.at === 0);
+  const more = first.at(-1);
+  assert.equal(more.kind, "more");
+  assert.equal(more.hidden, n - (first.length - 1));
+  const seen = first.filter((p) => p.kind !== "more").map((p) => Number(p.text.split(" ")[0]));
+  assert.ok(seen.length >= 6, `${seen.length} parts shown`);
+  assert.ok(Math.max(...reads) <= 2 ** 20, `reads of at most 1 MiB, not ${Math.max(...reads)}`);
+
+  // The next parts follow on from the last shown, and the last ones close the request.
+  const next = await read(`id=huge&src=recording&part=${encodeURIComponent(more.ref)}`);
+  assert.ok(size(next) <= MAX_ANSWER_BYTES);
+  const shown = next.parts.filter((p) => p.kind !== "more").map((p) => Number(p.text.split(" ")[0]));
+  assert.deepEqual(
+    shown,
+    Array.from({ length: shown.length }, (_, k) => seen.length + k),
+  );
+  assert.equal(next.parts.at(-1).hidden, n - seen.length - shown.length);
+  const last = await read(`id=huge&src=recording&part=0.${n - 5}-`);
+  assert.deepEqual(
+    last.parts.map((p) => Number(p.text.split(" ")[0])),
+    [795, 796, 797, 798, 799],
+  );
+  const whole = await read(`id=huge&src=recording&part=0.${n - 1}`);
+  assert.deepEqual([whole.parts.length, whole.parts[0].text.length, whole.parts[0].cut], [1, 7994, undefined]);
+  const rest = await read("id=huge&src=recording&from=1");
+  assert.deepEqual(
+    rest.parts.map((p) => [p.at, p.text]),
+    [[1, "after"]],
+  );
+});

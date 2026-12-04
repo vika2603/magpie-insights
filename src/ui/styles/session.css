@@ -1,0 +1,353 @@
+/* A session's conversation in its row's details (SessionPanel): flat on the details' shade, one column of text as
+   wide as reads well, tool calls and thinking as one-line rows that open in place. */
+/* A session row's caret takes its room from the folder, so that from 1000px the table still fits its card */
+td.sess-cell .folder-tag {
+  max-width: min(164px, calc(14cqw - 16px));
+}
+/* The caret, 16px with its margin, comes before the session's names on their line, so the names give way within
+   the rest of the cell */
+td.sess-cell .cut {
+  max-width: calc(100% - 16px);
+}
+.sp {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 2px;
+  font-size: 12.5px;
+  white-space: normal;
+}
+.sp:focus {
+  outline: none;
+}
+.sp .grow {
+  flex: 1;
+}
+.sp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+/* The facts wrap within their own block, and the actions keep the right of its first line */
+.sp-headline {
+  display: flex;
+  flex: 1 1 320px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+  padding-top: 3px;
+}
+.sp-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  margin-left: auto;
+}
+.sp-src {
+  color: var(--fg-2);
+  font-weight: 600;
+}
+.sp-title {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+.sp-folder {
+  min-width: 0;
+  max-width: min(360px, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.sp-note {
+  margin: 0;
+  max-width: 860px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.sp-note.bad {
+  color: var(--red-ink);
+}
+.sp-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sp-find .search-box {
+  flex: 1 1 200px;
+  max-width: 320px;
+  min-width: 0;
+}
+.sp-find .search-box input {
+  width: 100%;
+  min-width: 0;
+}
+.sp-miss {
+  font-size: 12px;
+  color: var(--muted);
+}
+.sp-page {
+  align-self: flex-start;
+}
+
+.sp-convo,
+.sp-timeline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sp-convo {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 860px;
+}
+.sp-item {
+  min-width: 0;
+}
+.sp-user {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--card);
+  border: 1px solid var(--line-2);
+}
+.sp-who,
+.sp-label {
+  margin-bottom: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.sp-plain {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  color: var(--fg);
+}
+.sp-answer {
+  overflow-wrap: anywhere;
+}
+.sp-answer.ai-output > :first-child {
+  margin-top: 0;
+}
+.sp-answer.ai-output > :last-child {
+  margin-bottom: 0;
+}
+.sp-model,
+.sp-meta {
+  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.sp-model {
+  margin-bottom: 2px;
+}
+.sp-meta {
+  margin-top: 3px;
+}
+/* Figures whose ledger row another fits nearly as well */
+.sp-doubt {
+  margin-left: 8px;
+  font-style: italic;
+}
+.sp-fold-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 6px 2px 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+}
+.sp-fold-line:hover {
+  color: var(--fg-2);
+}
+.sp-fold-line b {
+  flex: none;
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.sp-fold.tool .sp-fold-line b {
+  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
+  font-size: 11.5px;
+}
+.sp-fold-sum {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sp-fold.tool .sp-fold-sum {
+  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
+  font-size: 11px;
+}
+.sp-fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 4px 5px;
+  padding-left: 11px;
+  border-left: 2px solid var(--line);
+}
+.sp-fold-body > .sp-plain {
+  max-height: 360px;
+  overflow: auto;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+.sp-pre {
+  max-height: 320px;
+  margin: 0;
+  padding: 6px 8px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--card);
+  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg-2);
+}
+.sp-tail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.sp-tail .text,
+.sp-toggle {
+  padding-left: 0;
+  font-size: 11.5px;
+}
+/* The part a find landed on */
+.sp-item.hit {
+  margin: -4px -8px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--sel);
+}
+/* A subagent's conversation opens inside its parent's, one step in */
+.sp.nested {
+  padding: 4px 0 0;
+}
+.sp-fold.subagent > .sp-fold-body {
+  gap: 0;
+}
+.sp-chip {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--pill);
+  font-size: 11px;
+  color: var(--fg-2);
+}
+.sp-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 2px 0 4px;
+}
+.sp-range {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* The timeline: one request a line, its account, stop reason and prompt sizes under its model */
+.sp-timeline {
+  display: flex;
+  flex-direction: column;
+  max-width: 1080px;
+  font-size: 12px;
+}
+.sp-turn {
+  display: grid;
+  grid-template-columns: 62px 86px minmax(0, 1.6fr) minmax(0, 1fr) 72px 112px;
+  align-items: baseline;
+  column-gap: 12px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line-2);
+}
+.sp-turn:first-child {
+  border-top: 0;
+}
+.sp-t {
+  color: var(--muted);
+}
+.sp-s {
+  white-space: nowrap;
+}
+.sp-m {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sp-n {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sp-x,
+.sp-err {
+  grid-column: 3 / -1;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.sp-x {
+  color: var(--muted);
+}
+.sp-x:empty {
+  display: none;
+}
+.sp-err {
+  color: var(--red-ink);
+}
+
+@media (max-width: 720px) {
+  .sp {
+    padding: 8px 2px 2px;
+  }
+  .sp-head .text,
+  .sp-foot .text {
+    min-height: 32px;
+  }
+  .sp-turn {
+    grid-template-columns: 58px minmax(0, 1fr) auto;
+    row-gap: 1px;
+  }
+  .sp-m,
+  .sp-x,
+  .sp-err {
+    grid-column: 2 / -1;
+  }
+  .sp-n {
+    grid-column: 2;
+    text-align: left;
+  }
+  .sp-n:nth-of-type(5) {
+    grid-column: 3;
+    grid-row: 1;
+    text-align: right;
+  }
+}

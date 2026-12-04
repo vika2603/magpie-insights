@@ -74,7 +74,7 @@ function matchSearch(tb: RowTable, i: number, q: string): boolean {
   );
 }
 
-function recordKind(tb: RowTable, i: number): RecordRow["kind"] {
+export function recordKind(tb: RowTable, i: number): RecordRow["kind"] {
   if (isRejected(tb, i)) return "rejected";
   // A failed try that magpie retried; its request is the later row of the same route.
   if (tb.handedOn[i]) return "retried";

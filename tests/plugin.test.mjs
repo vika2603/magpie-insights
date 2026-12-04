@@ -2081,13 +2081,23 @@ test("a saved setting and magpie's plugin option: the later one wins, value by v
     // Saved after the options: the file wins over the same options at the next start.
     new ConfigStore({ file, defaults: options }).save({ aiModel: "model-saved", key: "mstats-hostC5678" });
     const same = new ConfigStore({ file, defaults: options });
-    assert.deepEqual(same.effective(), { url: "http://a.example", key: "mstats-hostC5678", aiModel: "model-saved" });
+    assert.deepEqual(same.effective(), {
+      url: "http://a.example",
+      key: "mstats-hostC5678",
+      aiModel: "model-saved",
+      conversation: "",
+    });
     assert.ok(!fs.readFileSync(file, "utf8").includes("mstats-hostA1234"), "the options' key is not written down");
 
     // The model option changed after the save: it wins, and the saved key still stands.
     const newModel = { ...options, aiModel: "model-b" };
     const later = new ConfigStore({ file, defaults: newModel });
-    assert.deepEqual(later.effective(), { url: "http://a.example", key: "mstats-hostC5678", aiModel: "model-b" });
+    assert.deepEqual(later.effective(), {
+      url: "http://a.example",
+      key: "mstats-hostC5678",
+      aiModel: "model-b",
+      conversation: "",
+    });
     assert.equal(later.sourceOf("aiModel"), "plugin-options");
     // and stays the winner when the option goes back: the file no longer holds the old save
     assert.equal(new ConfigStore({ file, defaults: options }).effective().aiModel, "model-a");
@@ -2115,17 +2125,23 @@ test("a save through magpie's window wins over the file for the address and the 
     // The form changed the model only: it writes the address in effect and leaves the key alone.
     const modelOnly = { url: "http://a.example", key: "", aiModel: "model-c" };
     const one = new ConfigStore({ file, defaults: modelOnly, formSaves: { all: "t1" } });
-    assert.deepEqual(one.effective(), { url: "http://a.example", key: "mstats-hostC5678", aiModel: "model-c" });
+    assert.deepEqual(one.effective(), {
+      url: "http://a.example",
+      key: "mstats-hostC5678",
+      aiModel: "model-c",
+      conversation: "",
+    });
 
     // The form cleared the key, though the key option was already empty.
     const cleared = new ConfigStore({ file, defaults: modelOnly, formSaves: { all: "t2", key: "t2" } });
-    assert.deepEqual(cleared.effective(), { url: "http://a.example", key: "", aiModel: "model-c" });
+    assert.deepEqual(cleared.effective(), { url: "http://a.example", key: "", aiModel: "model-c", conversation: "" });
 
     // A start with the same options keeps what the last save made.
     assert.deepEqual(new ConfigStore({ file, defaults: modelOnly, formSaves: { all: "t2", key: "t2" } }).effective(), {
       url: "http://a.example",
       key: "",
       aiModel: "model-c",
+      conversation: "",
     });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

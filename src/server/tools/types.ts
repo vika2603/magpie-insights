@@ -149,6 +149,8 @@ export interface CliResult {
   ok: boolean;
   stdout: string;
   stderr: string;
+  /** With `json`: stdout parsed, every string in it masked; absent when it is not JSON. */
+  data?: unknown;
 }
 
 /** OpenAI function-tool schema. */

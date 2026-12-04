@@ -47,6 +47,7 @@ function main(): void {
       url: (process.env.MAGPIE_INSIGHTS_URL || "").trim(),
       key: (process.env.MAGPIE_INSIGHTS_KEY || "").trim(),
       aiModel: (process.env.MAGPIE_INSIGHTS_AI_MODEL || "").trim(),
+      conversation: (process.env.MAGPIE_INSIGHTS_CONVERSATION || "").trim(),
     },
     formSaves: {
       all: (process.env.MAGPIE_INSIGHTS_SAVED_AT || "").trim(),

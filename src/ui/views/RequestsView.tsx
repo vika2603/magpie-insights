@@ -7,6 +7,7 @@ import type { LiveRoute } from "../../shared/views";
 import { SegGroup } from "../components/Controls";
 import { CopyIcon, ExpandCaret, SearchIcon, SparkleIcon } from "../components/Icons";
 import { Badge, BrandDot, Card, CardNote, ErrCount, HitRate, imeKey, pressable } from "../components/Primitives";
+import { SessionPanel, useSessionRows } from "../components/SessionPanel";
 import { EmptyRow, Pager, TableScroll, Th } from "../components/Table";
 import { PROMPT_PART_COLORS, RECORD_SORT_ITEMS, SESSION_SORT_ITEMS } from "../constants";
 import { fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtMs, fmtPct, fmtUntil } from "../format";
@@ -247,6 +248,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
   const [searchInput, setSearchInput] = useState(d.search);
   const [openReqKey, setOpenReqKey] = useState("");
   const [openLiveId, setOpenLiveId] = useState("");
+  const sess = useSessionRows();
 
   useEffect(() => {
     setSearchInput(d.search);
@@ -550,7 +552,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
           head={
             <>
               <b>{t("High-cost session ranking")}</b>
-              <CardNote text={t("Grouped by session; click a row to view all requests in that session")} />
+              <CardNote text={t("Grouped by session; click a row to read its conversation")} />
             </>
           }
         >
@@ -587,102 +589,117 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                       },
                     );
                     const costRatio = Math.min(100, Math.max(2, ((s.cost || 0) / maxSessCost) * 100));
+                    const open = sess.open === s.id;
                     return (
-                      <tr
-                        key={s.id}
-                        {...pressable(() =>
-                          onGo({ session: filterValueOf(s.id), mode: "records", sort: "recent", page: null }),
-                        )}
-                      >
-                        <td className="sess-cell">
-                          <span className="cut">
-                            <span className="sess-id" title={s.id}>
-                              {s.id}
+                      <React.Fragment key={s.id}>
+                        <tr className={`req-row${open ? " picked" : ""}`} {...sess.rowProps(s.id)}>
+                          <td className="sess-cell">
+                            <ExpandCaret open={open} />
+                            <span className="cut">
+                              <span className="sess-id" title={s.id}>
+                                {s.id}
+                              </span>
+                              {s.folder && (
+                                <>
+                                  {" "}
+                                  <span className="folder-tag" title={s.folder}>
+                                    {s.folder}
+                                  </span>
+                                </>
+                              )}
                             </span>
-                            {s.folder && (
+                            <div className="faint">
+                              {fmtDuration(s.durationMs)} · {fmtClock(s.last)}
+                            </div>
+                          </td>
+                          <td className="cell-name">
+                            <span className="cut">
+                              <span className="clip" title={s.keyName}>
+                                {s.keyName}
+                              </span>
+                            </span>
+                            {s.agent && <div className="faint">{s.agent}</div>}
+                          </td>
+                          <td>
+                            <span className="cut">
+                              <span
+                                className="brand-inline"
+                                title={s.modelsCount > 1 ? `${s.topModel} +${s.modelsCount - 1}` : s.topModel}
+                              >
+                                <BrandDot name={s.topModel} />
+                                <span className="mono">{s.topModel}</span>
+                                {s.modelsCount > 1 && <span className="faint">+{s.modelsCount - 1}</span>}
+                              </span>
+                            </span>
+                          </td>
+                          <td className="n">
+                            {fmtCount(s.calls)}
+                            {s.errors > 0 && (
+                              <div className="tok-sub narrow-only bad">
+                                {t("{n} failed", { n: fmtCount(s.errors) })}
+                              </div>
+                            )}
+                          </td>
+                          <td className="n cost-strong">
+                            <div className="cost-bar-wrap">
+                              <span>{fmtMoney(s.cost)}</span>
+                              <div className="cost-mini-bar">
+                                <i style={{ width: `${costRatio.toFixed(1)}%` }} />
+                              </div>
+                            </div>
+                          </td>
+                          <td className="n">{fmtMoney(s.avgCost)}</td>
+                          <td className="n">
+                            {fmtCompact(s.maxContext)}
+                            {s.maxContext >= 500000 && (
                               <>
                                 {" "}
-                                <span className="folder-tag" title={s.folder}>
-                                  {s.folder}
-                                </span>
+                                <Badge kind="warn">{t("Extra long")}</Badge>
                               </>
                             )}
-                          </span>
-                          <div className="faint">
-                            {fmtDuration(s.durationMs)} · {fmtClock(s.last)}
-                          </div>
-                        </td>
-                        <td className="cell-name">
-                          <span className="cut">
-                            <span className="clip" title={s.keyName}>
-                              {s.keyName}
-                            </span>
-                          </span>
-                          {s.agent && <div className="faint">{s.agent}</div>}
-                        </td>
-                        <td>
-                          <span className="cut">
-                            <span
-                              className="brand-inline"
-                              title={s.modelsCount > 1 ? `${s.topModel} +${s.modelsCount - 1}` : s.topModel}
+                          </td>
+                          <td className="n opt-col">
+                            <HitRate value={s.hitRate} />
+                            {s.calls >= 10 && s.hitRate !== null && s.hitRate < 0.75 && (
+                              <>
+                                {" "}
+                                <Badge kind="warn">{t("Low cache hit")}</Badge>
+                              </>
+                            )}
+                          </td>
+                          <td className="n opt-col">
+                            <ErrCount n={s.errors} />
+                          </td>
+                          <td className="n">
+                            <button
+                              type="button"
+                              className="text icon-btn"
+                              title={t("Break down with AI")}
+                              aria-label={t("Break down with AI")}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onAskAi(ask);
+                              }}
                             >
-                              <BrandDot name={s.topModel} />
-                              <span className="mono">{s.topModel}</span>
-                              {s.modelsCount > 1 && <span className="faint">+{s.modelsCount - 1}</span>}
-                            </span>
-                          </span>
-                        </td>
-                        <td className="n">
-                          {fmtCount(s.calls)}
-                          {s.errors > 0 && (
-                            <div className="tok-sub narrow-only bad">{t("{n} failed", { n: fmtCount(s.errors) })}</div>
-                          )}
-                        </td>
-                        <td className="n cost-strong">
-                          <div className="cost-bar-wrap">
-                            <span>{fmtMoney(s.cost)}</span>
-                            <div className="cost-mini-bar">
-                              <i style={{ width: `${costRatio.toFixed(1)}%` }} />
-                            </div>
-                          </div>
-                        </td>
-                        <td className="n">{fmtMoney(s.avgCost)}</td>
-                        <td className="n">
-                          {fmtCompact(s.maxContext)}
-                          {s.maxContext >= 500000 && (
-                            <>
-                              {" "}
-                              <Badge kind="warn">{t("Extra long")}</Badge>
-                            </>
-                          )}
-                        </td>
-                        <td className="n opt-col">
-                          <HitRate value={s.hitRate} />
-                          {s.calls >= 10 && s.hitRate !== null && s.hitRate < 0.75 && (
-                            <>
-                              {" "}
-                              <Badge kind="warn">{t("Low cache hit")}</Badge>
-                            </>
-                          )}
-                        </td>
-                        <td className="n opt-col">
-                          <ErrCount n={s.errors} />
-                        </td>
-                        <td className="n">
-                          <button
-                            type="button"
-                            className="text icon-btn"
-                            title={t("Break down with AI")}
-                            aria-label={t("Break down with AI")}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onAskAi(ask);
-                            }}
-                          >
-                            <SparkleIcon />
-                          </button>
-                        </td>
-                      </tr>
+                              <SparkleIcon />
+                            </button>
+                          </td>
+                        </tr>
+                        {open && (
+                          <tr className="sub">
+                            <td colSpan={10}>
+                              <SessionPanel
+                                id={s.id}
+                                rowKey={s.id}
+                                onClose={sess.close}
+                                onRecords={() =>
+                                  onGo({ session: filterValueOf(s.id), mode: "records", sort: "recent", page: null })
+                                }
+                              />
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
                     );
                   })
                 ) : (
