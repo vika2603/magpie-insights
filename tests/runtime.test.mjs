@@ -64,20 +64,28 @@ const rows = Array.from({ length: 12 }, (_, i) => ({
   ms: 900,
 }));
 
-/** magpie's usage, quota and model endpoints, and a chat stream that holds its second half until released. */
+/**
+ * magpie's usage, quota and model endpoints, and a chat stream that holds its second half until released. The
+ * usage records wait until `releaseUsage`, so the startup read stays at its start until then.
+ */
 async function stubMagpie() {
   let release;
   const released = new Promise((r) => {
     release = r;
   });
+  let releaseUsage;
+  const usageReleased = new Promise((r) => {
+    releaseUsage = r;
+  });
   const chats = [];
-  const srv = http.createServer((req, res) => {
+  const srv = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://stub");
     const json = (body) => {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(body));
     };
     if (url.pathname === "/v1/magpie/usage/requests") {
+      await usageReleased;
       const page = url.searchParams.get("limit") === "500" && url.searchParams.get("offset") === "0" ? rows : [];
       return json({ rows: page, calls: rows.length, total: rows.length });
     }
@@ -105,7 +113,7 @@ async function stubMagpie() {
     res.end('{"error":{"message":"not found"}}');
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
-  return { addr: `127.0.0.1:${srv.address().port}`, chats, release, close: () => srv.close() };
+  return { addr: `127.0.0.1:${srv.address().port}`, chats, release, releaseUsage, close: () => srv.close() };
 }
 
 function request(port, method, p, { body = null, onData = null } = {}) {
@@ -205,13 +213,24 @@ test("the built service runs under magpie's Bun: ping, a JSON view and a streame
     assert.equal(stale.status, 403);
     assert.equal(JSON.parse(stale.body).code, "token_expired");
 
+    // A view asked for while the startup read goes on is answered with the records read so far, and says that the
+    // read goes on, so the page shows that and asks again.
+    const requestsView = () => request(port, "GET", `/?format=json&view=requests&lang=en&token=${token}`);
+    const early = await requestsView();
+    assert.equal(early.status, 200, early.body);
+    const loading = JSON.parse(early.body);
+    assert.equal(loading.view, "requests");
+    assert.ok(loading.data, "the view is answered while the startup read goes on");
+    assert.deepEqual([loading.ledger?.ready, loading.ledger?.rows], [false, 0]);
+    magpie.releaseUsage();
+
     const view = await until("the synced requests view", async () => {
-      const r = await request(port, "GET", `/?format=json&view=requests&lang=en&token=${token}`);
+      const r = await requestsView();
       const state = JSON.parse(r.body);
-      return r.status === 200 && state.data && state;
+      const l = state.ledger;
+      return r.status === 200 && state.data && l?.ready && l.progress.done >= l.progress.total && state;
     });
-    assert.equal(view.view, "requests");
-    assert.equal(view.ledger?.rows, rows.length, stderr);
+    assert.equal(view.ledger.rows, rows.length, stderr);
 
     const page = await getBytes(port, "/?view=overview&lang=en", { "Accept-Encoding": "gzip, br" });
     assert.equal(page.headers["content-encoding"], "br");
