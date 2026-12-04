@@ -516,6 +516,9 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         const applied = status === "done";
         let note = t("Action execution failed");
         if (applied) note = t("Action executed and applied");
+        else if (status === "pending" && out.item?.change?.blocked) note = out.item.change.blocked;
+        else if (status === "pending" && out.item?.stale)
+          note = t("magpie changed since this was planned, so nothing ran: check the new values and confirm again");
         else if (status === "running" || status === "queued") note = t("This action is already being executed");
         else if (status === "canceled") note = t("Action canceled");
         hostRef.current.toast(note);
@@ -546,21 +549,26 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
           ok: number;
           failed: number;
           canceled: number;
+          stale?: number;
+          skipped?: number;
           count: number;
         }>("ai-batch-action", {}, { body: { thread: id, approve: approve ? "1" : "0" } });
         applyResult(out);
-        if (!approve) hostRef.current.toast(t("Actions canceled: {n}", { n: out.count }));
+        let note = t("Executed: {ok}", { ok: out.ok });
+        if (!approve) note = t("Actions canceled: {n}", { n: out.count });
         else if (out.canceled)
-          hostRef.current.toast(
-            t("Executed: {ok}, failed: {failed}, canceled: {canceled}", {
-              ok: out.ok,
-              failed: out.failed,
-              canceled: out.canceled,
-            }),
-          );
-        else if (out.failed)
-          hostRef.current.toast(t("Executed: {ok}, failed: {failed}", { ok: out.ok, failed: out.failed }));
-        else hostRef.current.toast(t("Executed: {ok}", { ok: out.ok }));
+          note = t("Executed: {ok}, failed: {failed}, canceled: {canceled}", {
+            ok: out.ok,
+            failed: out.failed,
+            canceled: out.canceled,
+          });
+        else if (out.failed) note = t("Executed: {ok}, failed: {failed}", { ok: out.ok, failed: out.failed });
+        const notes = [note];
+        if (approve && out.stale)
+          notes.push(t("{n} changed in magpie since planning: confirm them again", { n: out.stale }));
+        if (approve && out.skipped)
+          notes.push(t("{n} high-risk left for you to decide one by one", { n: out.skipped }));
+        hostRef.current.toast(notes.join(" · "));
         if (approve && out.ok > 0 && hostRef.current.view !== "ai") hostRef.current.refreshData();
       } catch (e) {
         const message = failureMessage(e);
@@ -570,6 +578,33 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       }
     },
     [applyResult, navTarget],
+  );
+
+  const undo = useCallback(
+    async (actionId: string) => {
+      const id = threadRef.current?.id || "";
+      if (!id || !actionId) return;
+      if ((await mode()) === "navigate") {
+        hostRef.current.navigate(navOp({ undoAction: actionId, thread: id }));
+        return;
+      }
+      setBusyActionId(actionId);
+      try {
+        const out = await call<{ thread?: AiThread; threads?: AiThreadSummary[]; item?: AiActionItem }>(
+          "ai-undo",
+          {},
+          { body: { thread: id, actionId } },
+        );
+        applyResult(out);
+        hostRef.current.toast(t("An undo card was added: confirm it to undo the change"));
+      } catch (e) {
+        const message = failureMessage(e);
+        if (message) hostRef.current.toast(t("Undo failed: {message}", { message }));
+      } finally {
+        setBusyActionId("");
+      }
+    },
+    [applyResult, navOp],
   );
 
   // Follows the shown thread while its turn runs, unless this page already receives it.
@@ -710,6 +745,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       stop: () => void stop(),
       approveAction: (id, approve) => void resolveAction(id, approve),
       batchAction: (approve) => void resolveBatch(approve),
+      undoAction: (id) => void undo(id),
       verifyAction: (title) =>
         void send(t('Please verify whether "{title}", which was just executed, took effect as expected.', { title })),
       checkAction: (title) =>
@@ -721,7 +757,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       clearScope: () => hostRef.current.clearScope(),
       openModelPicker: (btn) => hostRef.current.openModelPicker(btn),
     }),
-    [send, stop, resolveAction, resolveBatch],
+    [send, stop, resolveAction, resolveBatch, undo],
   );
 
   return {

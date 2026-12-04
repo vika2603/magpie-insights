@@ -1,6 +1,6 @@
 // The AI assistant: prompts and model choice (prompt.ts), the thread store (store.ts), the agent loop
 // (turn.ts), confirming its write actions (actions.ts) and the AI view's data (view.ts).
-export { resolveAction, resolveBatchActions } from "./actions.ts";
+export { resolveAction, resolveBatchActions, undoAction } from "./actions.ts";
 export { pickDefaultModel } from "./prompt.ts";
 export type { AiListener, AiThread } from "./store.ts";
 export { AiStore, trimMessages } from "./store.ts";

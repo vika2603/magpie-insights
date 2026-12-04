@@ -1,9 +1,16 @@
 // Types of the AI assistant's tool registry. Every tool is one declarative spec; the registry in
 // index.ts derives the OpenAI schemas, labels and dispatch from the specs.
 
-import type { AiActionStatus, AiDashboardItem, VisualPayload } from "../../shared/types.ts";
-import type { Ledger } from "../ledger.ts";
+import type {
+  ActionChange,
+  ActionImpactLine,
+  AiActionStatus,
+  AiDashboardItem,
+  VisualPayload,
+} from "../../shared/types.ts";
+import type { Ledger, LedgerReader } from "../ledger.ts";
 import type { Magpie, ToolDefinition } from "../magpie.ts";
+import type { ImpactQuery } from "./impact.ts";
 import type { ActionStep } from "./steps.ts";
 
 /** Arguments of a tool call, parsed from the model's JSON. Every field is untrusted. */
@@ -28,10 +35,21 @@ export interface WritePlanContext {
    * change when the plugin has no admin key.
    */
   cli: boolean;
+  /** The magpie CLI executable, for reading the current values of changes only the CLI makes. */
+  bin?: string;
+  /** The usage records, for the change's impact on recent traffic. */
+  ledger?: Pick<LedgerReader, "rowsFor">;
+  /** Clock of the impact's windows, ms; Date.now by default. */
+  now?: number;
+  /**
+   * Planned for a card's Undo, which may use the actions only undo cards plan (set_key_limit's drop, put and restore);
+   * a tool call from the model may not.
+   */
+  undo?: boolean;
 }
 
 /** How a planned change reaches magpie: its management API with the admin key, or the local magpie CLI. */
-export type WriteRoute = "api" | "cli";
+export type WriteRoute = ActionChange["route"];
 
 interface ToolSpecBase {
   name: string;
@@ -77,10 +95,24 @@ export interface DrawToolSpec<I, R> extends ToolSpecBase {
 export type ChartToolSpec = DrawToolSpec<VisualPayload, ChartRendered>;
 export type DashboardToolSpec = DrawToolSpec<AiDashboardItem, DashboardRendered>;
 
+/**
+ * A change as a write tool describes it. The planner adds the route and the impact on recent traffic, which may
+ * raise the risk.
+ */
+export interface ChangeDraft extends Omit<ActionChange, "route" | "impact"> {
+  /** Lines known when planning, before those from the usage records. */
+  impact?: ActionImpactLine[];
+  /** What to measure in the usage records. */
+  query?: ImpactQuery;
+  /** magpie's values the change was planned from; a later plan with other values means magpie changed meanwhile. */
+  basis?: unknown;
+}
+
 /** The steps a write tool plans, run in order after the user confirms. */
 export interface PlannedSteps {
   title: string;
   steps: ActionStep[];
+  change: ChangeDraft;
 }
 
 export interface WriteToolSpec extends ToolSpecBase {
@@ -105,6 +137,11 @@ export interface PendingActionPlan {
   status: AiActionStatus;
   output: string;
   error?: string;
+  change?: ActionChange;
+  /** The tool's arguments, to plan the action again with magpie's values at that time. */
+  args?: ToolArgs;
+  /** JSON of the change's basis (ChangeDraft.basis). */
+  basis?: string;
 }
 
 /** Result of one magpie CLI run; output is trimmed and its keys are masked. */

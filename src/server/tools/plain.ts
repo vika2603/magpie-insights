@@ -1,0 +1,93 @@
+// What a read tool call looked at, in plain words for the thread: "Read estimated cost by gateway key · Today". The
+// call itself stays folded under it for debugging.
+import {
+  DIM_NAMES,
+  type DimensionId,
+  METRIC_NAMES,
+  type Metric,
+  PERIOD_NAMES,
+  type Period,
+} from "../../shared/constants.ts";
+import { currentLang, msg, t } from "../../shared/i18n.ts";
+import type { ToolArgs } from "./types.ts";
+
+/** A dimension or metric name inside an English sentence starts in lower case; Chinese has no case. */
+const lower = (s: string): string => (currentLang() === "en" ? s.charAt(0).toLowerCase() + s.slice(1) : s);
+
+const str = (v: unknown): string => (v === undefined || v === null ? "" : String(v).trim());
+
+/** A tool's `period` in words: a rolling range as "Last 7 days" rather than the page's short "7d". */
+function rangeName(period: string): string {
+  if (!period) return t(PERIOD_NAMES.today);
+  const hours = /^last:(\d+)h$|^(\d+)h$/.exec(period);
+  if (hours) return t("Last {n}h", { n: hours[1] || hours[2] });
+  const days = /^(\d+)d$/.exec(period);
+  if (days) return t("Last {n} days", { n: days[1] });
+  if (period in PERIOD_NAMES) return t(PERIOD_NAMES[period as Period]);
+  const [from, to] = period.split("..");
+  return to ? t("{from} to {to}", { from, to }) : period;
+}
+
+const FILTER_KEYS = ["callerKey", "model", "provider", "account", "agent", "status"] as const;
+
+/** The range and filters of a usage call: "Today · Gateway key team-a". */
+function scope(args: ToolArgs): string {
+  const parts = [rangeName(str(args.period))];
+  for (const k of FILTER_KEYS) if (str(args[k])) parts.push(`${t(DIM_NAMES[k])} ${str(args[k])}`);
+  return parts.join(" · ");
+}
+
+const dim = (v: unknown, fallback: DimensionId): string =>
+  lower(t(DIM_NAMES[(str(v) in DIM_NAMES ? str(v) : fallback) as DimensionId]));
+
+const metric = (v: unknown): string => lower(t(METRIC_NAMES[(str(v) in METRIC_NAMES ? str(v) : "cost") as Metric]));
+
+const SECTIONS: Record<string, string> = {
+  keys: msg("Read the gateway keys' settings"),
+  accounts: msg("Read the upstream accounts and their quotas"),
+  providers: msg("Read the providers and their fallbacks"),
+  groups: msg("Read the routing groups"),
+  agents: msg("Read the local agents' settings"),
+  settings: msg("Read magpie's settings"),
+};
+
+/** What a read tool call looked at; the tool's name when it is not one of these. */
+export function describeToolCall(name: string, args: ToolArgs, label: string): string {
+  switch (name) {
+    case "query_usage":
+      return t("Read the usage summary · {scope}", { scope: scope(args) });
+    case "pivot_usage":
+      return str(args.col)
+        ? t("Read {metric} by {row} and {col} · {scope}", {
+            metric: metric(args.metric),
+            row: dim(args.row, "callerKey"),
+            col: dim(args.col, "day"),
+            scope: scope(args),
+          })
+        : t("Read {metric} by {row} · {scope}", {
+            metric: metric(args.metric),
+            row: dim(args.row, "callerKey"),
+            scope: scope(args),
+          });
+    case "inspect_sessions":
+      return str(args.session)
+        ? t("Read session {id}", { id: str(args.session).slice(0, 8) })
+        : t("Read the top sessions · {scope}", { scope: scope(args) });
+    case "get_live_trace":
+      return t("Read live traffic and recent routing decisions");
+    case "list_magpie_config": {
+      const section = SECTIONS[str(args.section)];
+      return section ? t(section) : t("Read magpie's configuration");
+    }
+    case "read_magpie_log":
+      return str(args.filter)
+        ? t("Read magpie's log lines that mention {text}", { text: str(args.filter) })
+        : t("Read the latest lines of magpie's log");
+    case "inspect_agent_sessions":
+      return str(args.mode) === "show"
+        ? t("Read agent session {id}", { id: str(args.sessionRef) })
+        : t("List the agents' recent sessions");
+    default:
+      return label;
+  }
+}

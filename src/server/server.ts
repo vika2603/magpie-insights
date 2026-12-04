@@ -100,6 +100,7 @@ const FETCH_OPS: Record<string, OpName> = {
   "ai-delete": "delete",
   "ai-action": "action",
   "ai-batch-action": "batch",
+  "ai-undo": "undo",
   "ai-packet": "packet",
   "anomaly-group": "group",
   "export-table": "export",
@@ -164,6 +165,15 @@ const NAV_OPS: NavOp[] = [
     when: (q) => Boolean(q.get("batchAction")),
     run: async (ops, q) => {
       await ops.table.batch({ q, body: { approve: q.get("batchAction") === "approve" ? "1" : "0" } });
+    },
+  },
+  {
+    ai: true,
+    params: ["undoAction"],
+    when: (q) => Boolean(q.get("undoAction")),
+    // A refusal shows as the card's state on the page the redirect loads.
+    run: async (ops, q) => {
+      await ops.table.undo({ q, body: { actionId: q.get("undoAction") } });
     },
   },
   {

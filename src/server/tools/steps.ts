@@ -102,8 +102,11 @@ async function runStep(s: ActionStep, ctx: StepContext): Promise<string> {
   }
   if ("groupMembers" in s) {
     const { id, add, remove } = s.groupMembers;
-    const g = await ctx.magpie.adminRead<{ members?: string[] }>(`routing-groups/${encodeURIComponent(id)}`);
-    const members = (g.members || []).filter((m) => !remove.includes(m));
+    const g = await ctx.magpie.adminRead<{ members?: string[]; matched?: string[] }>(
+      `routing-groups/${encodeURIComponent(id)}`,
+    );
+    // `members` also lists what the group's patterns matched; sending those would fix them as members of its own.
+    const members = (g.members || []).filter((m) => !remove.includes(m) && !g.matched?.includes(m));
     for (const m of add) if (!members.includes(m)) members.push(m);
     await ctx.magpie.admin("routing-groups/update", { id, members });
     return "";

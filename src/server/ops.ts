@@ -31,6 +31,7 @@ import {
   resolveBatchActions,
   startAgentTurn,
   stopTurn,
+  undoAction,
 } from "./ai/index.ts";
 import type { ViewState } from "./build.ts";
 import { build, ledgerSpans } from "./build.ts";
@@ -88,6 +89,7 @@ export type OpName =
   | "delete"
   | "action"
   | "batch"
+  | "undo"
   | "packet"
   | "group"
   | "export"
@@ -457,6 +459,7 @@ export function createOps(options: OpsOptions): Ops {
         const threadId = arg(input, "thread");
         const { noted, ...result } = await resolveAction({
           magpie,
+          ledger,
           store: aiStore,
           threadId,
           actionId: arg(input, "actionId"),
@@ -474,12 +477,30 @@ export function createOps(options: OpsOptions): Ops {
         const threadId = arg(input, "thread");
         const { noted, ...result } = await resolveBatchActions({
           magpie,
+          ledger,
           store: aiStore,
           threadId,
           approve: arg(input, "approve") === "1",
           bin: magpieBin,
         });
         return ok({ ...result, ...continued(noted, threadId), threads: aiStore.list() });
+      } catch (e) {
+        return ok({ error: safeErrorMessage(e) }, 400);
+      }
+    },
+
+    // Plans the inverse of a done action as a new card for the user to confirm.
+    undo: async (input) => {
+      try {
+        const result = await undoAction({
+          magpie,
+          ledger,
+          store: aiStore,
+          threadId: arg(input, "thread"),
+          actionId: arg(input, "actionId"),
+          bin: magpieBin,
+        });
+        return ok({ ...result, threads: aiStore.list() });
       } catch (e) {
         return ok({ error: safeErrorMessage(e) }, 400);
       }

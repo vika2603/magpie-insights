@@ -23,7 +23,19 @@ const MAX_SAVED_ITEMS = 80;
  * the service stopped during that, which leaves its outcome unknown. `toolCallId` names the write call that planned
  * it, whose result in the model's history says what became of the card.
  */
-export type AiAction = PendingActionPlan & { toolCallId?: string };
+export type AiAction = PendingActionPlan & {
+  toolCallId?: string;
+  /**
+   * The done action this card undoes. The user asked for it from that card, not the model: it holds no turn back,
+   * and the model hears only of its outcome.
+   */
+  undoOf?: string;
+  /**
+   * Set while a confirmed card reads magpie's values again before it runs. Its status is `running` meanwhile, but it is
+   * saved as pending: nothing has run yet, so a restart must not make it interrupted. Kept in memory only.
+   */
+  rechecking?: boolean;
+};
 
 export type AiListener = (event: AiEventName, data: unknown) => void;
 
@@ -186,6 +198,18 @@ function settleCutOff(actions: Map<string, AiAction>, items: AiItem[], messages:
 
 let tmpSeq = 0;
 
+/** A thread's cards as they are saved: one that is reading magpie's values again before it runs is still pending. */
+function savedCards(t: AiThread): Pick<SavedThread, "items" | "actions"> {
+  const checking = new Set([...t.actions.values()].filter((a) => a.rechecking).map((a) => a.actionId));
+  const actions = [...t.actions.values()].map(({ rechecking: _, ...a }) =>
+    checking.has(a.actionId) ? { ...a, status: "pending" as const } : a,
+  );
+  const items = t.items
+    .slice(-MAX_SAVED_ITEMS)
+    .map((x) => (x.role === "action" && checking.has(x.actionId) ? { ...x, status: "pending" as const } : x));
+  return { items, actions };
+}
+
 /** Threads in memory, at most `max`, least recently updated evicted first; optionally saved to a 0600 file. */
 export class AiStore {
   max: number;
@@ -228,7 +252,7 @@ export class AiStore {
         const items = Array.isArray(s.items) ? s.items : [];
         const messages = trimMessages(Array.isArray(s.messages) ? s.messages : []);
         settleCutOff(actions, items, messages);
-        const open = [...actions.values()].some((a) => a.status === "pending");
+        const open = [...actions.values()].some((a) => a.status === "pending" && !a.undoOf);
         this.threads.set(s.id, {
           id: s.id,
           title: s.title || NEW_TITLE,
@@ -363,8 +387,7 @@ export class AiStore {
           running: t.running,
           error: t.error,
           messages: trimMessages(t.messages),
-          items: t.items.slice(-MAX_SAVED_ITEMS),
-          actions: [...t.actions.values()],
+          ...savedCards(t),
         }),
       );
     return JSON.stringify({ version: 1, threads: list });

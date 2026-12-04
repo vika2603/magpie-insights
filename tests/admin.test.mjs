@@ -190,9 +190,16 @@ function fakeCli(t, script = "") {
 const BOTH_ROUTES = [
   [
     "set_key_limit",
-    { keyId: "k1", action: "add", period: "day", cost: 5 },
-    [{ addLimit: { key: "k1", limit: { period: "day", cost: 5 } } }],
-    [["gateway-key", "limit", "k1", "add", "day", "--cost", "5"]],
+    { keyId: "k1", action: "add", period: "month", cost: 5 },
+    [{ addLimit: { key: "k1", limit: { period: "month", cost: 5 } } }],
+    [["gateway-key", "limit", "k1", "add", "month", "--cost", "5"]],
+  ],
+  [
+    "set_key_limit",
+    { keyId: "k1", action: "add", period: "day", cost: 20 },
+    // magpie keeps one limit of a kind: the key's daily limit is changed in place
+    [{ call: "gateway-keys/limit-key", body: { key: "k1", limit: { period: "day", cost: 20 }, index: 0 } }],
+    [["gateway-key", "limit", "k1", "add", "day", "--cost", "20"]],
   ],
   [
     "set_key_limit",

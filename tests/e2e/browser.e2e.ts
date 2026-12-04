@@ -11,12 +11,14 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { ConfigStore } from "../../src/server/config.ts";
+import { withLang } from "../../src/server/lang.ts";
 import { Ledger } from "../../src/server/ledger.ts";
 import type { Magpie, RawRequestRow } from "../../src/server/magpie.ts";
 import { createServer } from "../../src/server/server.ts";
+import { planWriteAction } from "../../src/server/tools/index.ts";
 import { dayStart, LOCAL_CLOCK } from "../../src/server/util.ts";
 import { dayOptions } from "../../src/server/views/filter.ts";
-import { fmtCount, fmtMoney } from "../../src/shared/format.ts";
+import { fmtClock, fmtCount, fmtMoney } from "../../src/shared/format.ts";
 import { ZH } from "../../src/shared/i18n-zh.ts";
 import { type AccountsFixture, makeAccountsFixture, ROUTE_BASE, ROUTE_END } from "./accounts-fixture.ts";
 
@@ -423,6 +425,26 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
         const text = ran ? "Concurrency of team-alpha is now 2." : "Left team-alpha as it was.";
         onDelta?.(text);
         return { text, toolCalls: [], usage: { prompt_tokens: 30, completion_tokens: 8 } };
+      }
+      if (last?.role === "tool" && String(last.tool_call_id).startsWith("tc-both")) {
+        const text = "The caps are set.";
+        onDelta?.(text);
+        return { text, toolCalls: [], usage: { prompt_tokens: 30, completion_tokens: 5 } };
+      }
+      if (String(last?.content || "").includes("cap both teams")) {
+        const call = (id: string, name: string, args: Record<string, unknown>) => ({
+          id,
+          type: "function",
+          function: { name, arguments: JSON.stringify({ ...args, reason: "e2e" }) },
+        });
+        return {
+          text: "",
+          toolCalls: [
+            call("tc-both-1", "set_key_concurrency", { keyId: "team-alpha", concurrency: "2" }),
+            call("tc-both-2", "set_key_concurrency", { keyId: "team-beta", concurrency: "3" }),
+            call("tc-both-3", "manage_gateway_key", { action: "access", keyId: "team-beta", value: "read-only" }),
+          ],
+        };
       }
       if (String(last?.content || "").includes("cap team-alpha")) {
         const args = { keyId: "team-alpha", concurrency: "2", reason: "e2e" };
@@ -8343,28 +8365,70 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
+  /** The stub's gateway keys as magpie's management API lists them, empty fields left out. */
+  const adminKeys = (): Record<string, unknown>[] => [
+    {
+      id: "k1",
+      name: "team-alpha",
+      models: ["claude-opus-5-5", "claude-sonnet-5-5"],
+      accounts: ["anthropic/acct-alpha@example.com"],
+      maxConcurrency: 4,
+    },
+    { id: "k2", name: "team-beta" },
+  ];
+
   /**
-   * Gives the stub magpie the management API calls a confirmed change makes, noting each in `calls` once it took
-   * `delayMs`; the returned function takes them away again.
+   * Gives the stub magpie the management API a confirmed change uses: reads of `keys`, which a test may change as
+   * someone else would, and the calls, each noted in `calls` once it took `delayMs` and `gate` opened, which change
+   * `keys` as magpie does. The returned function takes them away again.
    */
-  const withAdmin = (calls: unknown[], delayMs = 0): (() => void) => {
+  const withAdmin = (
+    calls: unknown[],
+    delayMs = 0,
+    {
+      keys = adminKeys(),
+      gate,
+      reads = { delayMs: 0 },
+    }: { keys?: Record<string, unknown>[]; gate?: Promise<void>; reads?: { delayMs: number } } = {},
+  ): (() => void) => {
     assert.ok(magpieStub);
     const stub = magpieStub as unknown as Record<string, unknown>;
     magpieStub.hasAdmin = true;
-    stub.admin = async (call: string, body: unknown) => {
+    stub.adminRead = async (p: string) => {
+      if (reads.delayMs) await new Promise((r) => setTimeout(r, reads.delayMs));
+      if (p === "gateway-keys") return { keys: structuredClone(keys) };
+      throw new Error(`The stub has no admin/${p}`);
+    };
+    stub.admin = async (call: string, body: Record<string, unknown>) => {
       if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
+      await gate;
       calls.push([call, body]);
+      const k = keys.find((x) => x.id === body.key);
+      if (k && call === "gateway-keys/concurrency-key") k.maxConcurrency = body.maxConcurrency;
+      if (k && call === "gateway-keys/access-key") k.readOnly = body.readOnly;
     };
     stub.clear = () => {};
     return () => {
       if (magpieStub) magpieStub.hasAdmin = false;
+      delete stub.adminRead;
       delete stub.admin;
       delete stub.clear;
     };
   };
 
-  /** Asks the AI page in a new chat for a change, and waits for its card and the turn waiting for the user. */
-  const planChange = async (): Promise<{ status: string; spinner: boolean; stop: boolean; send: boolean }> => {
+  /** Saves what the page shows as `name`.png in the folder E2E_SHOTS names, when it names one, to look over by eye. */
+  const shot = async (name: string): Promise<void> => {
+    const dir = process.env.E2E_SHOTS;
+    if (!dir || !cdp) return;
+    const r = await cdp.send("Page.captureScreenshot", { format: "png" }, pageSession);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${name}.png`), Buffer.from(String(r.data), "base64"));
+  };
+
+  /** Asks the AI page in a new chat for a change, and waits for its cards and the turn waiting for the user. */
+  const planChange = async (
+    ask = "cap team-alpha at 2 concurrent requests",
+  ): Promise<{ status: string; spinner: boolean; stop: boolean; send: boolean }> => {
     await setViewport(1280, 800, false);
     await goto(`http://127.0.0.1:${pluginPort}/?view=ai&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
@@ -8376,7 +8440,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     if (newChat) await waitFor(() => evalIn<boolean>(`!document.querySelector(".ai-stream .ai-msg-bot")`));
     await evalIn(`(() => {
       const box = document.getElementById("ai-input");
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, "cap team-alpha at 2 concurrent requests");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, ${JSON.stringify(ask)});
       box.dispatchEvent(new Event("input", { bubbles: true }));
       box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     })()`);
@@ -8643,6 +8707,529 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       assert.deepEqual(consoleErrors, []);
     } finally {
       stub.chatStream = chat;
+      restore();
+    }
+  });
+
+  /** Where a test looks at an action card: the AI page at a desktop's and a phone's width, and the dock. */
+  const CARD_PLACES = [
+    { name: "page-1316", width: 1316, height: 1900, mobile: false, dock: false },
+    { name: "page-390", width: 390, height: 2600, mobile: true, dock: false },
+    { name: "dock-1316", width: 1316, height: 900, mobile: false, dock: true },
+  ] as const;
+
+  /** The address that shows `thread` in `place`, in `lang` and `theme`. */
+  const cardsAt = (thread: string, place: (typeof CARD_PLACES)[number], lang: string, theme: string): string => {
+    const look = `lang=${lang}&theme=${theme}${theme === "dark" ? `&tk=${encodeURIComponent(DARK_TK)}` : ""}`;
+    const view = place.dock ? "view=overview&period=7d&coai=1" : "view=ai";
+    return `http://127.0.0.1:${pluginPort}/?${view}&thread=${thread}&${look}`;
+  };
+
+  /**
+   * Opens `url` and waits for `count` of `selector` in the new document. The page of a running turn streams until the
+   * turn ends, so it never finishes loading, as `goto` waits for.
+   */
+  const openStreaming = async (url: string, selector: string, count: number): Promise<void> => {
+    assert.ok(cdp);
+    await evalIn(`window.__left = true`);
+    await cdp.send("Page.navigate", { url }, pageSession);
+    await waitFor(() =>
+      evalIn<boolean>(`!window.__left && document.querySelectorAll(${JSON.stringify(selector)}).length === ${count}`),
+    );
+    await new Promise((r) => setTimeout(r, 250));
+  };
+
+  type CardShown = {
+    status: string;
+    risk: string;
+    folded: boolean;
+    badges: string[];
+    buttons: string[];
+    undo: string;
+    fits: boolean;
+  };
+
+  /** Each action card in `scope` as the user sees it, and whether it keeps within its place. */
+  const cardsShown = (scope: string) =>
+    evalIn<CardShown[]>(`[...document.querySelectorAll(${JSON.stringify(`${scope} .ac`)})].map((c) => {
+      const box = c.getBoundingClientRect();
+      const room = c.parentElement.getBoundingClientRect();
+      return {
+        status: ["pending", "queued", "running", "done", "failed", "canceled", "interrupted"].find((s) => c.classList.contains(s)),
+        risk: ["low", "medium", "high"].find((s) => c.classList.contains(s)) || "",
+        folded: c.classList.contains("folded"),
+        badges: [...c.querySelectorAll(".badge")].map((b) => b.textContent),
+        buttons: [...c.querySelectorAll("button:not(.ac-toggle)")].map((b) => b.textContent.trim()),
+        undo: c.querySelector(".ac-undo")?.className || "",
+        fits: box.left >= room.left - 0.5 && box.right <= room.right + 0.5 && c.scrollWidth <= c.clientWidth + 1,
+      };
+    })`);
+
+  test("an action card in every status says what it changes, its risk and whether it can be undone, and a decided one folds to a line that opens on click: on the AI page at 1316 and 390px and in the dock, light and dark, in English and Chinese", async () => {
+    type Plan = Awaited<ReturnType<typeof planWriteAction>>;
+    const group = { id: "g1", name: "core", accounts: ["anthropic/acct-alpha@example.com"] };
+    /** A thread of cards planned in `lang` as a turn plans them, then given the statuses they are shown in. */
+    const threadIn = (id: string, lang: "en" | "zh") =>
+      withLang(lang, async () => {
+        let keys = adminKeys();
+        const reader = {
+          hasAdmin: true,
+          remote: false,
+          adminRead: async (p: string) => {
+            if (p === "gateway-keys") return { keys: structuredClone(keys) };
+            if (p === "account-groups") return { groups: [group] };
+            throw new Error(`The stub has no admin/${p}`);
+          },
+        } as unknown as Magpie;
+        // `undo`: planned as a card's Undo plans it, which may use the actions only undo cards have
+        const plan = (tool: string, args: Record<string, unknown>, undo = false) =>
+          planWriteAction(
+            tool,
+            { reason: "", ...args },
+            { magpie: reader, cli: false, bin: "", ledger: ledger as Ledger, undo },
+          );
+        const allModels = await plan("set_key_models", { keyId: "team-alpha", models: ["all"] });
+        const quotas = await plan("manage_gateway_key", { action: "quotas", keyId: "team-alpha", value: "on" });
+        const limit = await plan("set_key_limit", { keyId: "team-beta", action: "add", period: "day", cost: 20 });
+        const readOnly = await plan("manage_gateway_key", { action: "access", keyId: "team-beta", value: "read-only" });
+        const beta = await plan("set_key_concurrency", { keyId: "team-beta", concurrency: "3" });
+        const alpha = await plan("set_key_concurrency", { keyId: "team-alpha", concurrency: "2" });
+        const sonnet = { keyId: "team-beta", models: ["claude-sonnet-5-5"] };
+        const shown = await plan("set_key_models", sonnet);
+        const remove = await plan("manage_account_group", { action: "remove", name: "core" });
+        // allModels ran, and someone held team-beta to one model after `shown` was planned
+        keys = adminKeys();
+        delete keys[0].models;
+        keys[1].models = ["claude-opus-5-5"];
+        const stale = await plan("set_key_models", sonnet);
+        const inverse = allModels.change?.undo;
+        assert.ok(inverse);
+        const undo = await plan(inverse.tool, inverse.args, true);
+        // Undo cards of limit changes: one adding a removed limit back, with what it does to the counter and the order,
+        // and one whose limit is gone, which cannot run
+        keys[1].limit = { period: "week", cost: 50 };
+        const since = "2026-12-05T01:20:41.585789+08:00";
+        const back = { keyId: "team-beta", action: "restore", limit: { period: "day", cost: 20, since }, at: 0 };
+        const restore = await plan("set_key_limit", back, true);
+        const gone = await plan(
+          "set_key_limit",
+          {
+            keyId: "team-beta",
+            action: "drop",
+            limit: { period: "month", cost: 100 },
+          },
+          true,
+        );
+        const card = (p: Plan, status: string, more: Record<string, unknown> = {}) => {
+          const { steps: _steps, args: _args, basis: _basis, ...item } = p;
+          const undoOf = (more.undoOf as { actionId?: string } | undefined)?.actionId;
+          return {
+            action: { ...p, status, output: "", ...more, ...(undoOf ? { undoOf } : {}) },
+            item: { role: "action", ...item, status, output: "", ...more },
+          };
+        };
+        const undoes = (title: string) => ({ undoOf: { actionId: "e2edone0", title } });
+        const cards = [
+          card(allModels, "done", { output: "OK", undoneBy: undo.actionId }),
+          card(quotas, "done", { output: "OK" }),
+          card(limit, "failed", { output: "magpie answered 503: the limits are being saved, try again" }),
+          card(readOnly, "canceled"),
+          card(beta, "interrupted"),
+          card(alpha, "pending"),
+          card(stale, "pending", {
+            stale: [
+              {
+                label: shown.change?.rows[0].label,
+                shown: shown.change?.rows[0].before,
+                now: stale.change?.rows[0].before,
+              },
+            ],
+          }),
+          card(remove, "pending"),
+          card(undo, "pending", { undoOf: { actionId: allModels.actionId, title: allModels.title } }),
+          card(restore, "pending", undoes("Remove key team-beta's limit of $20 per day")),
+          card(gone, "pending", undoes("Limit key team-beta to $100 per month")),
+        ];
+        return {
+          id,
+          title: "Tidy the keys",
+          model: "claude-sonnet-5-5",
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          running: false,
+          error: "",
+          messages: [
+            { role: "system", content: "sys" },
+            { role: "user", content: "tidy the keys" },
+          ],
+          items: [
+            { role: "user", text: "tidy the keys", at: "" },
+            { role: "assistant", text: "Eleven changes are planned.", model: "claude-sonnet-5-5", ms: 1200 },
+            ...cards.map((c) => c.item),
+          ],
+          actions: cards.map((c) => c.action),
+        };
+      });
+    const threads = { en: "acacac01", zh: "acacac02" } as const;
+    // Past the debounce of a save the service may still have pending
+    await new Promise((r) => setTimeout(r, 400));
+    const file = path.join(tmpDir, "ai-threads.json");
+    const saved = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { version: 1, threads: [] };
+    const ids = new Set<string>(Object.values(threads));
+    saved.threads = [
+      ...saved.threads.filter((x: { id?: string }) => !ids.has(x.id || "")),
+      await threadIn(threads.en, "en"),
+      await threadIn(threads.zh, "zh"),
+    ];
+    fs.writeFileSync(file, JSON.stringify(saved));
+    await startPlugin("a".repeat(32));
+
+    for (const lang of ["en", "zh"] as const) {
+      const tr = (s: string) => (lang === "zh" ? ZH[s] : s);
+      const expected: Omit<CardShown, "fits">[] = [
+        { status: "done", risk: "medium", folded: true, badges: [tr("Executed")], buttons: [], undo: "" },
+        { status: "done", risk: "low", folded: true, badges: [tr("Executed")], buttons: [tr("Undo")], undo: "" },
+        { status: "failed", risk: "medium", folded: true, badges: [tr("Execution failed")], buttons: [], undo: "" },
+        { status: "canceled", risk: "high", folded: true, badges: [tr("Cancelled")], buttons: [], undo: "" },
+        {
+          status: "interrupted",
+          risk: "medium",
+          folded: false,
+          badges: [tr("Interrupted"), tr("Medium risk")],
+          buttons: [tr("Ask AI to check")],
+          undo: "",
+        },
+        {
+          status: "pending",
+          risk: "medium",
+          folded: false,
+          badges: [tr("Medium risk")],
+          buttons: [tr("Confirm"), tr("Cancel")],
+          undo: "ac-undo",
+        },
+        {
+          status: "pending",
+          risk: "high",
+          folded: false,
+          badges: [tr("magpie changed"), tr("High risk")],
+          buttons: [tr("Confirm with current values"), tr("Cancel")],
+          undo: "ac-undo",
+        },
+        {
+          status: "pending",
+          risk: "high",
+          folded: false,
+          badges: [tr("High risk")],
+          buttons: [tr("Confirm"), tr("Cancel")],
+          undo: "ac-undo no",
+        },
+        // undo cards say nothing of undoing them in turn
+        {
+          status: "pending",
+          risk: "medium",
+          folded: false,
+          badges: [tr("Medium risk")],
+          buttons: [tr("Confirm"), tr("Cancel")],
+          undo: "",
+        },
+        {
+          status: "pending",
+          risk: "medium",
+          folded: false,
+          badges: [tr("Medium risk")],
+          buttons: [tr("Confirm"), tr("Cancel")],
+          undo: "",
+        },
+        { status: "pending", risk: "", folded: false, badges: [tr("Can't run")], buttons: [tr("Cancel")], undo: "" },
+      ];
+      for (const theme of ["dark", "light"]) {
+        for (const place of CARD_PLACES) {
+          const at = `${place.name} ${theme} ${lang}`;
+          const scope = place.dock ? ".coai-body" : ".ai-stream";
+          clearErrors();
+          await setViewport(place.width, place.height, place.mobile);
+          await goto(cardsAt(threads[lang], place, lang, theme));
+          await waitFor(() =>
+            evalIn<boolean>(`document.querySelectorAll(${JSON.stringify(`${scope} .ac`)}).length === 11`),
+          );
+          const cards = await cardsShown(scope);
+          assert.deepEqual(
+            cards.map(({ fits: _, ...c }) => c),
+            expected,
+            at,
+          );
+          assert.deepEqual(
+            cards.map((c) => c.fits),
+            cards.map(() => true),
+            `${at}: every card keeps within its place`,
+          );
+          assert.ok(
+            await evalIn<boolean>(`document.documentElement.scrollWidth <= window.innerWidth`),
+            `${at}: no sideways scroll`,
+          );
+          assert.deepEqual(
+            await evalIn(
+              `[...document.querySelectorAll(${JSON.stringify(`${scope} .ai-batch-bar span:not(.grow)`)})].map((s) => s.textContent)`,
+            ),
+            [
+              tr("Pending actions: {n}").replace("{n}", "5"),
+              tr("{n} high-risk: confirm them one by one").replace("{n}", "2"),
+            ],
+            `${at}: the bar counts the cards that can be confirmed and the high-risk ones it leaves out`,
+          );
+          if (place.dock)
+            await evalIn(`(() => { const b = document.querySelector(".coai-body"); b.scrollTop = b.scrollHeight; })()`);
+          await shot(`cards-${place.name}-${theme}-${lang}`);
+          assert.deepEqual(pageErrors, [], at);
+          assert.deepEqual(consoleErrors, [], at);
+        }
+      }
+    }
+
+    // A folded card opens on click to show what it changed, and that an undo card is open below
+    await setViewport(1316, 1900, false);
+    await goto(cardsAt(threads.en, CARD_PLACES[0], "en", "dark"));
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ai-stream .ac").length === 11`));
+    assert.deepEqual(
+      await evalIn(`[...document.querySelectorAll(".ai-stream .ac-undo")].map((x) => x.textContent)`),
+      [
+        "Can be undone from this card once it has run.",
+        "Can be undone from this card once it has run.",
+        "Can't be undone: A deleted group can't be restored from the card.",
+      ],
+      "an irreversible change says so before it is confirmed",
+    );
+    assert.deepEqual(
+      await evalIn(`[...document.querySelectorAll(".ai-stream .ac.pending")].slice(-2).map((c) => ({
+        notes: [...c.querySelectorAll(".ac-notes li")].map((x) => x.textContent),
+        notice: c.querySelector(".ac-notice")?.textContent || "",
+      }))`),
+      [
+        {
+          notes: [
+            // magpie's time with its own offset, shown in the reader's zone, which Chrome takes from this process
+            `Its usage counts from the start of its period again, not from its reset at ${fmtClock("2026-12-05T01:20:41.585789+08:00")}.`,
+            "magpie adds it after the key's other limits, as limit #2; it was #1.",
+          ],
+          notice: "",
+        },
+        { notes: [], notice: "Key team-beta no longer has its limit of $100 per month, so there is nothing to undo." },
+      ],
+      "an undo card says what it does beyond its rows, or why it cannot run",
+    );
+    await evalIn(`document.querySelector(".ai-stream .ac.folded .ac-toggle").click()`);
+    assert.deepEqual(
+      await evalIn(`(() => {
+        const c = document.querySelector(".ai-stream .ac.folded");
+        return {
+          expanded: c.querySelector(".ac-toggle").getAttribute("aria-expanded"),
+          rows: [...c.querySelectorAll(".ac-row")].map((r) => r.textContent),
+          undone: c.querySelector(".ac-undone")?.textContent,
+          output: c.querySelector(".ac-out")?.textContent,
+        };
+      })()`),
+      {
+        expanded: "true",
+        rows: ["Allowed modelsBefore: claude-opus-5-5, claude-sonnet-5-5→After: All models"],
+        undone: "An undo card is open below.",
+        output: "OK",
+      },
+    );
+    await shot("cards-opened-done-1316-dark-en");
+    await evalIn(`document.querySelector(".ai-stream .ac.folded .ac-toggle").click()`);
+    assert.equal(
+      await evalIn(`document.querySelector(".ai-stream .ac.folded .ac-rows")`),
+      null,
+      "a second click folds it",
+    );
+  });
+
+  test('"Confirm all" runs the open cards one after another, showing the one executing and the ones queued, and leaves a high-risk card for the user to decide on its own', async () => {
+    const calls: unknown[] = [];
+    let open = () => {};
+    const gate = new Promise<void>((r) => {
+      open = r;
+    });
+    const restore = withAdmin(calls, 0, { gate });
+    try {
+      clearErrors();
+      await planChange("cap both teams");
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ai-stream .ai-action.pending").length === 3`));
+      const thread = await evalIn<string>(`new URLSearchParams(location.search).get("thread")`);
+      assert.deepEqual(
+        await evalIn(`[...document.querySelectorAll(".ai-stream .ac-title")].map((x) => x.textContent)`),
+        [
+          "Lower key team-alpha's cap on requests at once from 4 to 2",
+          "Cap key team-beta's requests at once at 3",
+          "Make key team-beta read-only",
+        ],
+      );
+      await evalIn(`document.querySelector(".ai-batch-bar .btn-primary").click()`);
+      const statuses = `[...document.querySelectorAll(".ai-stream .ac")].map((c) => [...c.classList].find((s) => ["pending", "queued", "running", "done", "canceled"].includes(s)))`;
+      await waitFor(async () => (await evalIn<string[]>(statuses)).join() === "running,queued,pending");
+      for (const lang of ["en", "zh"] as const) {
+        const tr = (s: string) => (lang === "zh" ? ZH[s] : s);
+        for (const theme of ["dark", "light"]) {
+          for (const place of CARD_PLACES) {
+            const at = `${place.name} ${theme} ${lang}`;
+            const scope = place.dock ? ".coai-body" : ".ai-stream";
+            await setViewport(place.width, place.dock ? place.height : 1100, place.mobile);
+            // The page of a running turn streams until the turn ends, so it never finishes loading.
+            await openStreaming(cardsAt(thread, place, lang, theme), `${scope} .ac`, 3);
+            const cards = await cardsShown(scope);
+            assert.deepEqual(
+              cards.map((c) => [c.status, c.badges, c.buttons, c.fits]),
+              [
+                ["running", [tr("Executing…"), tr("Medium risk")], [], true],
+                ["queued", [tr("Queued"), tr("Medium risk")], [], true],
+                ["pending", [tr("High risk")], [tr("Confirm"), tr("Cancel")], true],
+              ],
+              at,
+            );
+            if (place.dock)
+              await evalIn(
+                `(() => { const b = document.querySelector(".coai-body"); b.scrollTop = b.scrollHeight; })()`,
+              );
+            await shot(`cards-running-${place.name}-${theme}-${lang}`);
+          }
+        }
+      }
+      assert.deepEqual(calls, [], "nothing ran while magpie took its time");
+      await setViewport(1280, 900, false);
+      await openStreaming(cardsAt(thread, CARD_PLACES[0], "en", "dark"), ".ai-stream .ac", 3);
+      open();
+      await waitFor(async () => (await evalIn<string[]>(statuses)).join() === "done,done,pending", 8000);
+      assert.deepEqual(calls, [
+        ["gateway-keys/concurrency-key", { key: "k1", maxConcurrency: 2 }],
+        ["gateway-keys/concurrency-key", { key: "k2", maxConcurrency: 3 }],
+      ]);
+      await evalIn(`document.querySelector(".ai-stream .ac.pending .ac-btns .text.action").click()`);
+      await waitFor(
+        () =>
+          evalIn<boolean>(
+            `document.querySelector(".ai-stream").textContent.includes("The caps are set.") && !document.querySelector("[data-ai-stop]")`,
+          ),
+        8000,
+      );
+      assert.deepEqual(await evalIn<string[]>(statuses), ["done", "done", "canceled"]);
+      assert.equal(calls.length, 2, "the high-risk card did not run");
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      open();
+      restore();
+    }
+  });
+
+  test("a card whose values magpie changed after it was planned runs nothing on Confirm, shows magpie's values now and runs once confirmed again; its Undo plans the inverse change as a card of its own, which puts the value back once confirmed", async () => {
+    const calls: unknown[] = [];
+    const keys = adminKeys();
+    const reads = { delayMs: 0 };
+    const restore = withAdmin(calls, 0, { keys, reads });
+    const title = () =>
+      evalIn<string[]>(
+        `[...document.querySelectorAll(".ai-stream .ac-title, .ai-stream .ac-line-title")].map((x) => x.textContent)`,
+      );
+    try {
+      clearErrors();
+      await planChange();
+      assert.deepEqual(await title(), ["Lower key team-alpha's cap on requests at once from 4 to 2"]);
+      // Someone changes the cap before the user confirms
+      keys[0].maxConcurrency = 3;
+      await evalIn(`document.querySelector(".ai-action.pending .ai-action-btns .btn-primary").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-stream .ac.pending .ac-notice"))`));
+      assert.deepEqual(
+        await evalIn(`(() => {
+          const c = document.querySelector(".ai-stream .ac");
+          return {
+            badges: [...c.querySelectorAll(".badge")].map((b) => b.textContent),
+            fields: [...c.querySelectorAll(".ac-stale li")].map((x) => x.textContent),
+            rows: [...c.querySelectorAll(".ac-row")].map((r) => r.textContent),
+            confirm: c.querySelector(".ac-btns .btn-primary").textContent,
+            toast: document.getElementById("toast")?.textContent || "",
+          };
+        })()`),
+        {
+          badges: ["magpie changed", "Medium risk"],
+          fields: ["Max concurrent requests: the card showed 4, magpie has 3"],
+          rows: ["Max concurrent requestsBefore: 3→After: 2"],
+          confirm: "Confirm with current values",
+          toast: "magpie changed since this was planned, so nothing ran: check the new values and confirm again",
+        },
+      );
+      assert.deepEqual(await title(), ["Lower key team-alpha's cap on requests at once from 3 to 2"]);
+      assert.deepEqual(calls, [], "nothing ran");
+      await shot("stale-page-1280-dark-en");
+
+      await evalIn(`document.querySelector(".ai-action.pending .ai-action-btns .btn-primary").click()`);
+      await waitFor(
+        () =>
+          evalIn<boolean>(
+            `document.querySelector(".ai-stream").textContent.includes("Concurrency of team-alpha is now 2.") && !document.querySelector("[data-ai-stop]")`,
+          ),
+        8000,
+      );
+      assert.deepEqual(calls, [["gateway-keys/concurrency-key", { key: "k1", maxConcurrency: 2 }]]);
+      assert.equal(keys[0].maxConcurrency, 2);
+
+      // Undo, from the done card's line; while magpie is read for it, Undo cannot be asked for again
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-stream .ac.done .ac-line-undo"))`));
+      reads.delayMs = 800;
+      await evalIn(`document.querySelector(".ai-stream .ac.done .ac-line-undo").click()`);
+      await waitFor(() =>
+        evalIn<boolean>(`document.querySelector(".ai-stream .ac.done .ac-line-undo")?.disabled === true`),
+      );
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-stream .ac.pending .ac-undoes"))`));
+      reads.delayMs = 0;
+      assert.deepEqual(await title(), [
+        "Lower key team-alpha's cap on requests at once from 3 to 2",
+        "Raise key team-alpha's cap on requests at once from 2 to 3",
+      ]);
+      assert.deepEqual(
+        await evalIn(`(() => {
+          const c = document.querySelector(".ai-stream .ac.pending");
+          return {
+            undoes: c.querySelector(".ac-undoes").textContent,
+            undoLine: c.querySelector(".ac-undo")?.textContent || "",
+            rows: [...c.querySelectorAll(".ac-row")].map((r) => r.textContent),
+            again: Boolean(document.querySelector(".ai-stream .ac.done .ac-line-undo")),
+            toast: document.getElementById("toast")?.textContent || "",
+          };
+        })()`),
+        {
+          undoes: "Undoes: Lower key team-alpha's cap on requests at once from 3 to 2",
+          undoLine: "",
+          rows: ["Max concurrent requestsBefore: 2→After: 3"],
+          again: false,
+          toast: "An undo card was added: confirm it to undo the change",
+        },
+      );
+      assert.equal(calls.length, 1, "the undo waits for its confirmation");
+      await shot("undo-page-1280-dark-en");
+
+      await evalIn(`document.querySelector(".ai-stream .ac.pending .ac-btns .btn-primary").click()`);
+      await waitFor(
+        () =>
+          evalIn<boolean>(
+            `document.querySelectorAll(".ai-stream .ac.done").length === 2 && !document.querySelector("[data-ai-stop]")`,
+          ),
+        8000,
+      );
+      assert.deepEqual(calls[1], ["gateway-keys/concurrency-key", { key: "k1", maxConcurrency: 3 }]);
+      assert.equal(keys[0].maxConcurrency, 3, "the cap is back to what it was");
+      await evalIn(`document.querySelector(".ai-stream .ac.done .ac-toggle").click()`);
+      assert.equal(
+        await evalIn(`document.querySelector(".ai-stream .ac.done .ac-undone")?.textContent`),
+        "Undone by the card below.",
+      );
+      assert.equal(
+        await evalIn(`document.querySelectorAll(".ai-stream .ac-line-undo").length`),
+        0,
+        "the change is undone, and an undo is not undone in turn",
+      );
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
       restore();
     }
   });

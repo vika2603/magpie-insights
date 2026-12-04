@@ -4,7 +4,7 @@ import { t } from "../../shared/i18n";
 import type { ViewportContext } from "../../shared/viewport";
 import { useLiveText } from "../aiLive";
 import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
-import { AiBatchBar, AiMessages } from "./AiThread";
+import { AiBatchBar, AiMessages, pendingCards } from "./AiThread";
 import { ArrowIcon, ChevronIcon, SparkleIcon } from "./Icons";
 import { MarkdownView } from "./MarkdownView";
 import { imeKey } from "./Primitives";
@@ -198,7 +198,7 @@ export function FloatingAiDock({
   // Once a card is confirmed, the status line follows its execution until the turn waits again.
   const awaitingUser =
     waiting && !items.some((x) => x.role === "action" && (x.status === "running" || x.status === "queued"));
-  const pendingCount = items.filter((x) => x.role === "action" && x.status === "pending").length;
+  const { count: pendingCount, high: highCount } = pendingCards(items);
   const batchBusy = Boolean(snapshot.busyActionId);
 
   // On open, focus the input, but only with a fine pointer, so a phone does not raise its keyboard
@@ -587,7 +587,7 @@ export function FloatingAiDock({
               <AiMessages items={items} running={running} busyActionId={snapshot.busyActionId} actions={actions} />
 
               {pendingCount >= 2 && (!running || waiting) && (
-                <AiBatchBar count={pendingCount} busy={batchBusy} actions={actions} />
+                <AiBatchBar count={pendingCount} high={highCount} busy={batchBusy} actions={actions} />
               )}
 
               {running &&

@@ -1,0 +1,355 @@
+/* The confirmation card of a write action (components/ActionCard.tsx), in the AI page's thread and in the dock, about
+   320px wide. Under 360px of card width its before → after rows put each label above its values. Colours come from
+   the theme's variables, so both themes and custom ones follow. */
+
+.ac {
+  container-type: inline-size;
+  padding: 10px 13px 11px;
+  border-radius: 6px;
+  background: var(--card-2);
+  border-left: 3px solid var(--line);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg-2);
+}
+/* The edge tells the risk while the card is open, and the outcome once it is decided. */
+.ac.low {
+  border-left-color: var(--green);
+}
+.ac.medium {
+  border-left-color: var(--amber);
+}
+.ac.high,
+.ac.failed,
+.ac.interrupted {
+  border-left-color: var(--red);
+}
+.ac.done {
+  border-left-color: var(--green);
+}
+.ac.canceled {
+  border-left-color: var(--line);
+  opacity: 0.72;
+}
+.ac.blocked {
+  border-left-color: var(--line);
+}
+.ac.legacy:not(.done, .failed, .canceled, .interrupted) {
+  border-left-color: var(--accent);
+}
+
+.ac .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.ac-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.ac-subject {
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.ac-name {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.ac-title {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.ac.legacy .ac-head .badge + .ac-title {
+  display: inline;
+}
+
+/* A decided card: one line, which opens on click. */
+.ac.folded {
+  padding: 6px 10px 6px 8px;
+}
+.ac.folded.open {
+  padding-bottom: 11px;
+}
+.ac-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ac-toggle {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+.ac-toggle .caret {
+  margin-right: 0;
+}
+.ac-toggle:hover .caret {
+  color: var(--fg-2);
+}
+.ac-line-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.ac-line-undo,
+.ac-btns .text.action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.ac-folded-body {
+  margin-top: 6px;
+  padding-left: 18px;
+}
+
+.ac-notice {
+  margin: 8px 0 0;
+  padding: 6px 9px;
+  border-radius: 5px;
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+}
+.ac-notice p {
+  margin: 0;
+}
+.ac-stale {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
+/* Before → after: one row per field, the old value struck through and muted, the new one emphasised. */
+.ac-rows {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 5px 14px;
+  margin: 9px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--card);
+  box-shadow: var(--card-edge);
+}
+.ac-row {
+  display: contents;
+}
+.ac-row dt {
+  max-width: 16em;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.ac-row dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+/* Each value wraps as a unit while it fits on a line, so a list is not split between the old value and the new. */
+.ac-before,
+.ac-unread,
+.ac-after {
+  display: inline-block;
+  max-width: 100%;
+}
+.ac-before {
+  color: var(--muted);
+  text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent);
+}
+.ac-unread {
+  color: var(--amber-ink);
+  font-style: italic;
+}
+.ac-arrow {
+  margin: 0 6px;
+  color: var(--faint);
+}
+.ac-after {
+  font-weight: 600;
+  color: var(--fg);
+}
+@container (max-width: 360px) {
+  .ac-rows {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .ac-row dt {
+    max-width: none;
+    font-size: 11px;
+  }
+  .ac-row + .ac-row dt {
+    margin-top: 6px;
+  }
+}
+
+.ac-effect {
+  margin: 8px 0 0;
+  color: var(--fg-2);
+}
+
+.ac-impact {
+  display: grid;
+  gap: 3px;
+  margin: 7px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ac-impact li,
+.ac-undo,
+.ac-undoes {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--fg-2);
+}
+.ac-tone,
+.ac-undo svg,
+.ac-undoes svg {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-top: 1.5px;
+}
+.ac-impact .ok .ac-tone {
+  color: var(--green-ink);
+}
+.ac-impact .warn .ac-tone {
+  color: var(--amber-ink);
+}
+.ac-impact .danger .ac-tone {
+  color: var(--red-ink);
+}
+.ac-impact .danger {
+  color: var(--fg);
+}
+
+.ac-undo {
+  margin: 7px 0 0;
+}
+.ac-undo svg {
+  color: var(--green-ink);
+}
+.ac-undo.no svg {
+  color: var(--amber-ink);
+}
+.ac-undoes {
+  margin: 6px 0 0;
+  color: var(--muted);
+}
+.ac-undone {
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+
+.ac-reason {
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+.ac-label {
+  margin-right: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--fg-2);
+}
+
+.ac-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-top: 9px;
+}
+.ac-route {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--pill);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ac-cmd {
+  flex: 1 1 12em;
+  min-width: 0;
+}
+.ac-cmd summary {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+.ac-cmd summary::-webkit-details-marker {
+  display: none;
+}
+.ac-cmd summary:hover {
+  color: var(--fg-2);
+}
+.ac-cmd[open] .caret {
+  transform: rotate(90deg);
+  color: var(--fg);
+}
+.ac-code {
+  display: block;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  background: var(--bg);
+  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
+  font-size: 11.5px;
+  color: var(--fg);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.ac-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.ac-out {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  background: var(--green-soft);
+  color: var(--green-ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ac.failed .ac-out,
+.ac.interrupted .ac-out {
+  background: var(--red-soft);
+  color: var(--red-ink);
+}
+
+.ai-batch-high {
+  color: var(--red-ink);
+}

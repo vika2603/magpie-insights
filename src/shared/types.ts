@@ -224,6 +224,8 @@ export interface AiToolItem {
   role: "tool";
   name?: string;
   label: string;
+  /** What the call read, in plain words; absent on calls made before tools described them. */
+  plain?: string;
   summary: string;
   ms: number;
   args?: Record<string, unknown>;
@@ -232,6 +234,58 @@ export interface AiToolItem {
 
 /** `queued`: approved by "Confirm all" and not started yet. */
 export type AiActionStatus = "pending" | "queued" | "running" | "done" | "failed" | "canceled" | "interrupted";
+
+/** How much a planned change can disturb traffic; the rules are in src/server/tools/change.ts. */
+export type ActionRisk = "low" | "medium" | "high";
+
+export type ActionTone = "ok" | "warn" | "danger";
+
+/** What a change acts on. */
+export type ActionSubjectKind = "key" | "accountGroup" | "routingGroup" | "account" | "provider" | "agent" | "setting";
+
+/** One field a change sets, in plain words. */
+export interface ActionChangeRow {
+  label: string;
+  /** "" when the object does not exist yet; null when magpie's value could not be read. */
+  before: string | null;
+  after: string;
+}
+
+/** What the plugin's own records say the change would have met. */
+export interface ActionImpactLine {
+  tone: ActionTone;
+  text: string;
+}
+
+/**
+ * What a write action changes, for its confirmation card. Its text is in the language the action was planned in,
+ * as its title is.
+ */
+export interface ActionChange {
+  subject: { kind: ActionSubjectKind; name: string };
+  /** One row per field that changes; fields that stay the same are left out. */
+  rows: ActionChangeRow[];
+  /** What the change does to traffic, as magpie documents it; written by the planner, never by the model. */
+  effect: string;
+  impact: ActionImpactLine[];
+  risk: ActionRisk;
+  /** Arguments of the same write tool that plan the inverse change; only when the state before was read in full. */
+  undo?: { tool: string; args: Record<string, unknown> };
+  /** Why the card cannot undo the change, shown before it is confirmed; set when `undo` is not. */
+  noUndo?: string;
+  /** What the change does beyond its rows that the user may not expect, such as a limit's usage counted again. */
+  notes?: ActionNote[];
+  /** Why the change cannot run as planned: the card offers no Confirm, only Cancel. */
+  blocked?: string;
+  /** Through magpie's management API, or the local magpie CLI. */
+  route: "api" | "cli";
+}
+
+/** A note on a card. `{time}` in its text is `time` (ISO 8601), shown by the page in the reader's zone. */
+export interface ActionNote {
+  text: string;
+  time?: string;
+}
 
 export interface AiActionItem {
   role: "action";
@@ -244,6 +298,25 @@ export interface AiActionItem {
   status: AiActionStatus;
   output?: string;
   error?: string;
+  /** Absent on actions planned before cards described their change. */
+  change?: ActionChange;
+  /**
+   * The fields whose value in magpie differed, when the user confirmed, from the one the card showed: the card was
+   * planned again and waits to be confirmed with the values read then.
+   */
+  stale?: ActionStaleField[];
+  /** The done action this card undoes. */
+  undoOf?: { actionId: string; title: string };
+  /** The card planned to undo this one; there is one at most. */
+  undoneBy?: string;
+}
+
+/** A field of a stale card: the value before the change as the card showed it, and as magpie has it now. */
+export interface ActionStaleField {
+  label: string;
+  /** null: not read. */
+  shown: string | null;
+  now: string | null;
 }
 
 export interface AiUsage {

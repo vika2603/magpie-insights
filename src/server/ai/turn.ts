@@ -8,6 +8,7 @@ import type { Ledger } from "../ledger.ts";
 import type { ChatMessage, ChatResult, Magpie, ToolDefinition } from "../magpie.ts";
 import type { ChartRendered, DashboardRendered, ToolArgs } from "../tools/index.ts";
 import {
+  describeToolCall,
   drawChart,
   executeReadTool,
   getToolSchemas,
@@ -88,7 +89,7 @@ function openResult(action: AiAction): Record<string, unknown> {
     status: "awaiting_confirmation",
     title: action.title,
     command: action.commandPreview,
-    note: "The action card is still open: the user has neither confirmed nor canceled it, and nothing has changed. Do not create it again; you will be told the outcome if the user decides later.",
+    note: "The action card is still open: the user has neither confirmed nor canceled it, and nothing has changed. The card shows the user the values before and after, the effect, the risk and whether it can be undone; do not repeat them. Do not create it again; you will be told the outcome if the user decides later.",
   };
 }
 
@@ -226,13 +227,14 @@ export type ContinueOptions = TurnContext & { threadId: string };
 
 /**
  * Lets the model answer the outcome notes of cards no turn waited for, without a new user message, once the user
- * has decided every card of the thread. Returns the thread when a turn started.
+ * has decided every card the model planned; an undo card, which the user asked for, does not hold it back. Returns
+ * the thread when a turn started.
  */
 export function continueAfterActions({ threadId, ...ctx }: ContinueOptions): AiThread | null {
   const th = ctx.store.get(threadId);
   if (!th || th.running) return null;
   const undecided = new Set(["pending", "queued", "running"]);
-  for (const a of th.actions.values()) if (undecided.has(a.status)) return null;
+  for (const a of th.actions.values()) if (undecided.has(a.status) && !a.undoOf) return null;
   ensurePairedMessages(th.messages);
   runTurn(th, ctx);
   return th;
@@ -420,6 +422,7 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
               role: "tool",
               name: fnName,
               label: tLabel,
+              plain: describeToolCall(fnName, fnArgs, tLabel),
               args: fnArgs,
               ms: Date.now() - st0,
               summary: summarizeToolResult(fnName, result),
@@ -446,7 +449,12 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
           } else if (WRITE_TOOLS.has(fnName)) {
             try {
               if (!canWrite) throw new Error("This connection cannot modify the magpie configuration directly");
-              const planned = await planWriteAction(fnName, fnArgs, { magpie, cli: !magpie.remote && Boolean(bin) });
+              const planned = await planWriteAction(fnName, fnArgs, {
+                magpie,
+                cli: !magpie.remote && Boolean(bin),
+                bin,
+                ledger,
+              });
               if (!isCurrent()) break;
               const action: AiAction = { ...planned, toolCallId: tc.id };
               th.actions.set(action.actionId, action);
@@ -459,6 +467,7 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
                 commandPreview: action.commandPreview,
                 status: "pending",
                 output: "",
+                change: action.change,
               };
               th.items.push(cardItem);
               store.emit(th, "action", cardItem);

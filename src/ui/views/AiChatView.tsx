@@ -2,7 +2,7 @@ import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { useLiveText } from "../aiLive";
-import { AiBatchBar, AiMessages } from "../components/AiThread";
+import { AiBatchBar, AiMessages, pendingCards } from "../components/AiThread";
 import { ArrowIcon, ChevronIcon } from "../components/Icons";
 import { MarkdownView } from "../components/MarkdownView";
 import { imeKey } from "../components/Primitives";
@@ -29,7 +29,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
   // Once a card is confirmed, the status line follows its execution until the turn waits again.
   const awaitingUser =
     waiting && !items.some((x) => x.role === "action" && (x.status === "running" || x.status === "queued"));
-  const pendingCount = items.filter((x) => x.role === "action" && x.status === "pending").length;
+  const { count: pendingCount, high: highCount } = pendingCards(items);
   const batchBusy = Boolean(snapshot.busyActionId);
   const lastUserAt = items.map((x) => x.role).lastIndexOf("user");
   const lastUser = items[lastUserAt];
@@ -159,7 +159,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
               />
 
               {pendingCount >= 2 && (!running || waiting) && (
-                <AiBatchBar count={pendingCount} busy={batchBusy} actions={actions} />
+                <AiBatchBar count={pendingCount} high={highCount} busy={batchBusy} actions={actions} />
               )}
 
               {streamText && (

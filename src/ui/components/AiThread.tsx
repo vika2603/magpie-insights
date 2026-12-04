@@ -2,132 +2,42 @@
 // cancels every pending action at once.
 import React, { memo } from "react";
 import { t } from "../../shared/i18n";
-import type { AiActionItem, AiItem, AiToolItem } from "../../shared/types";
+import type { AiActionStatus, AiItem, AiToolItem } from "../../shared/types";
 import { fmtCompact, fmtMs } from "../format";
 import type { AiBridgeActions } from "../types";
+import { ActionCard } from "./ActionCard";
 import { ChartView } from "./ChartView";
 import { DashboardView } from "./DashboardView";
 import { MarkdownView } from "./MarkdownView";
 
+/** The busy id a "Confirm all" or "Cancel all" sets while it runs (useAiController). */
+const BATCH = "__batch__";
+
+/**
+ * A read tool call: what it looked at in plain words, and its result's summary. The raw call, with its arguments and
+ * result, stays folded under it for debugging; a call made before tools described themselves shows its tool's label.
+ */
 function ToolRow({ item }: { item: AiToolItem }) {
-  const argsText =
-    item.args && Object.keys(item.args).length
-      ? `${t("Arguments: {args}", { args: JSON.stringify(item.args) })}\n\n`
-      : "";
-  const body = `${argsText}${item.detail || ""}`.trim();
-  if (!body) {
-    return (
-      <div className="ai-tool">
-        <summary>
-          <b>{item.label}</b>
-          <span>{item.summary}</span>
-          <span className="faint">{item.ms}ms</span>
-        </summary>
-      </div>
-    );
-  }
+  const raw = [
+    item.name ? t("Tool: {name}", { name: item.name }) : "",
+    item.args && Object.keys(item.args).length ? t("Arguments: {args}", { args: JSON.stringify(item.args) }) : "",
+    item.detail || "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  const summary = (
+    <summary>
+      <b>{item.plain || item.label}</b>
+      <span>{item.summary}</span>
+      <span className="faint">{item.ms}ms</span>
+    </summary>
+  );
+  if (!raw) return <div className="ai-tool">{summary}</div>;
   return (
     <details className="ai-tool">
-      <summary>
-        <b>{item.label}</b>
-        <span>{item.summary}</span>
-        <span className="faint">{item.ms}ms</span>
-      </summary>
-      <pre className="ai-tool-body">{body}</pre>
+      {summary}
+      <pre className="ai-tool-body">{raw}</pre>
     </details>
-  );
-}
-
-function ActionCard({
-  action,
-  running,
-  busyActionId,
-  actions,
-}: {
-  action: AiActionItem;
-  running: boolean;
-  busyActionId: string;
-  actions: AiBridgeActions;
-}) {
-  const busyNow = busyActionId === action.actionId || busyActionId === "__batch__";
-  let badgeText = t("Pending confirmation");
-  let badgeKind = "warn";
-  switch (action.status) {
-    case "queued":
-      badgeText = t("Queued");
-      break;
-    case "running":
-      badgeText = t("Executing…");
-      break;
-    case "interrupted":
-      badgeText = t("Interrupted");
-      badgeKind = "danger";
-      break;
-    case "done":
-      badgeText = t("Executed");
-      badgeKind = "ok";
-      break;
-    case "failed":
-      badgeText = t("Execution failed");
-      badgeKind = "danger";
-      break;
-    case "canceled":
-      badgeText = t("Cancelled");
-      badgeKind = "off";
-      break;
-  }
-
-  return (
-    <div className={`ai-action ${action.status}`}>
-      <div className="ai-action-head">
-        <span className={`badge ${badgeKind}`}>{badgeText}</span>
-        <b>{action.title}</b>
-      </div>
-      {action.reason && <div className="ai-action-reason">{action.reason}</div>}
-      <div className="ai-action-cmd">{action.commandPreview}</div>
-      {action.status === "pending" && (
-        <div className="ai-action-btns">
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={busyNow}
-            onClick={() => actions.approveAction(action.actionId, true)}
-          >
-            {busyNow ? t("Executing…") : t("Confirm")}
-          </button>
-          <button
-            type="button"
-            className="text action"
-            disabled={busyNow}
-            onClick={() => actions.approveAction(action.actionId, false)}
-          >
-            {t("Cancel")}
-          </button>
-        </div>
-      )}
-      {action.status === "done" && !running && (
-        <div className="ai-action-btns">
-          <button type="button" className="text" onClick={() => actions.verifyAction(action.title)}>
-            {t("Ask AI to review results")}
-          </button>
-        </div>
-      )}
-      {action.status === "interrupted" && (
-        <>
-          <div className="ai-action-out">
-            {t("The service restarted while this ran; magpie's state was not checked.")}
-          </div>
-          {!running && (
-            <div className="ai-action-btns">
-              <button type="button" className="text" onClick={() => actions.checkAction(action.title)}>
-                {t("Ask AI to check")}
-              </button>
-            </div>
-          )}
-        </>
-      )}
-      {action.output && <div className="ai-action-out">{action.output}</div>}
-    </div>
   );
 }
 
@@ -149,6 +59,8 @@ export const AiMessages = memo(function AiMessages({
   actions: AiBridgeActions;
   fullMeta?: boolean;
 }) {
+  const statusOf = new Map<string, AiActionStatus>();
+  for (const x of items) if (x.role === "action") statusOf.set(x.actionId, x.status);
   return items.map((item, idx) => {
     if (item.role === "user") {
       return (
@@ -167,13 +79,20 @@ export const AiMessages = memo(function AiMessages({
       return <DashboardView key={idx} dashboard={item} />;
     }
     if (item.role === "action") {
+      const id = item.actionId;
       return (
         <ActionCard
-          key={item.actionId || idx}
-          action={item}
+          key={id || idx}
+          item={item}
           running={running}
-          busyActionId={busyActionId}
-          actions={actions}
+          busy={busyActionId === id || (busyActionId === BATCH && item.status === "pending")}
+          disabled={Boolean(busyActionId) && busyActionId !== id}
+          undoStatus={item.undoneBy ? statusOf.get(item.undoneBy) : undefined}
+          onConfirm={() => actions.approveAction(id, true)}
+          onCancel={() => actions.approveAction(id, false)}
+          onUndo={() => actions.undoAction(id)}
+          onReview={() => actions.verifyAction(item.title)}
+          onCheck={() => actions.checkAction(item.title)}
         />
       );
     }
@@ -220,13 +139,29 @@ export const AiMessages = memo(function AiMessages({
   });
 });
 
-/** Confirms or cancels the thread's `count` pending actions at once. */
-export function AiBatchBar({ count, busy, actions }: { count: number; busy: boolean; actions: AiBridgeActions }) {
+/** Confirms or cancels the thread's `count` pending actions at once; Confirm all leaves the `high`-risk ones out. */
+export function AiBatchBar({
+  count,
+  high,
+  busy,
+  actions,
+}: {
+  count: number;
+  high: number;
+  busy: boolean;
+  actions: AiBridgeActions;
+}) {
   return (
     <div className="ai-batch-bar">
       <span>{t("Pending actions: {n}", { n: count })}</span>
+      {high > 0 && <span className="ai-batch-high">{t("{n} high-risk: confirm them one by one", { n: high })}</span>}
       <span className="grow" />
-      <button type="button" className="btn-primary" disabled={busy} onClick={() => actions.batchAction(true)}>
+      <button
+        type="button"
+        className="btn-primary"
+        disabled={busy || high >= count}
+        onClick={() => actions.batchAction(true)}
+      >
         {busy ? t("Executing…") : t("Confirm all")}
       </button>
       <button type="button" className="text action" disabled={busy} onClick={() => actions.batchAction(false)}>
@@ -234,4 +169,19 @@ export function AiBatchBar({ count, busy, actions }: { count: number; busy: bool
       </button>
     </div>
   );
+}
+
+/**
+ * The thread's pending action cards that can be confirmed, and of those the high-risk ones "Confirm all" leaves out. A
+ * card that cannot run is only canceled, on its own or with Cancel all.
+ */
+export function pendingCards(items: readonly AiItem[]): { count: number; high: number } {
+  let count = 0;
+  let high = 0;
+  for (const x of items)
+    if (x.role === "action" && x.status === "pending" && !x.change?.blocked) {
+      count++;
+      if (x.change?.risk === "high") high++;
+    }
+  return { count, high };
 }

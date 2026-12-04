@@ -12,6 +12,7 @@ import { WRITE_TOOL_SPECS } from "./write.ts";
 
 export { buildChartView, buildDashboardView } from "./chart.ts";
 export { findMagpieBin } from "./cli.ts";
+export { describeToolCall } from "./plain.ts";
 export type * from "./types.ts";
 export { executePendingAction, planWriteAction } from "./write.ts";
 

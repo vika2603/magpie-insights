@@ -36,6 +36,8 @@ export interface AiBridgeActions {
   stop: () => void;
   approveAction: (actionId: string, approve: boolean) => void;
   batchAction: (approve: boolean) => void;
+  /** Plans the inverse of a done action as a new card to confirm. */
+  undoAction: (actionId: string) => void;
   verifyAction: (title: string) => void;
   /** Asks the AI whether an action a restart interrupted took effect. */
   checkAction: (title: string) => void;

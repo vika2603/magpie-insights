@@ -42,7 +42,7 @@ export const THEME_TOKENS = [
  * request has no header of its own, so the browser sends no preflight: an authenticating proxy such as
  * Cloudflare Access refuses a preflight, which never carries its cookie. A `settings` GET only reads.
  */
-export const WRITE_FORMATS: readonly string[] = ["ai-action", "ai-batch-action", "settings"];
+export const WRITE_FORMATS: readonly string[] = ["ai-action", "ai-batch-action", "ai-undo", "settings"];
 export const TOKEN_FIELD = "pageToken";
 
 /** Filterable dimensions; parameter names match magpie's request API where the API supports them. */
