@@ -783,6 +783,15 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     );
   };
 
+  const setMotion = async (value: "no-preference" | "reduce"): Promise<void> => {
+    assert.ok(cdp);
+    await cdp.send(
+      "Emulation.setEmulatedMedia",
+      { features: [{ name: "prefers-reduced-motion", value }] },
+      pageSession,
+    );
+  };
+
   const goto = async (url: string): Promise<void> => {
     assert.ok(cdp);
     await cdp.send("Page.navigate", { url }, pageSession);
@@ -953,6 +962,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     // Pages opened without `lang` follow Accept-Language; pin it so the suite does not depend on this machine's locale.
     userAgent = String((await cdp.send("Browser.getVersion")).userAgent);
     await cdp.send("Emulation.setUserAgentOverride", { userAgent, acceptLanguage: "en-US" }, pageSession);
+    // macOS's Reduce Motion reaches headless Chrome as prefers-reduced-motion: reduce, and GitHub's macOS runner image
+    // turns it on. Pin a Mac without it; a test of the reduced form sets that itself.
+    await setMotion("no-preference");
     await cdp.send(
       "Target.setAutoAttach",
       { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
@@ -4345,7 +4357,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     );
   });
 
-  test("a range that takes a while to load shows magpie's sweeping bar on the header's lower edge as the view dims, and the bar moves nothing", async () => {
+  test("a range that takes a while to load shows magpie's sweeping bar on the header's lower edge as the view dims, and the bar moves nothing; with Reduce Motion the bar pulses instead", async () => {
     assert.ok(cdp);
     const client = cdp;
     await setViewport(1280, 900, false);
@@ -4392,7 +4404,33 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         8000,
       );
       assert.equal((await evalIn<{ bar: boolean }>(bar)).bar, false, "the bar stays after the view arrived");
+
+      await setMotion("reduce");
+      await evalIn(
+        `[...document.querySelectorAll(".view-bar .segs .opt")].find((b) => b.textContent === "24h").click()`,
+      );
+      await sleep(300);
+      assert.deepEqual(
+        await evalIn(`(() => {
+          const s = getComputedStyle(document.querySelector(".page-head"), "::after");
+          return {
+            dim: Boolean(document.querySelector(".view-stage.loading")),
+            pulse: s.content !== "none" && s.animationName === "busy-pulse",
+            at: [s.position, s.bottom, s.height].join(" "),
+          };
+        })()`),
+        { dim: true, pulse: true, at: "absolute -1px 2px" },
+        "with Reduce Motion the bar shows, pulsing in place of the sweep",
+      );
+      await waitFor(
+        () =>
+          evalIn<boolean>(
+            `new URLSearchParams(location.search).get("period") === "24h" && !document.querySelector(".view-stage.loading")`,
+          ),
+        8000,
+      );
     } finally {
+      await setMotion("no-preference");
       onFetchPaused = (requestId, sid) => {
         void client.send("Fetch.continueRequest", { requestId }, sid).catch(() => {});
       };
