@@ -86,12 +86,18 @@ export function nextChangeAt(list: readonly AccountRow[], now: number): number |
 const topUsed = (a: AccountRow, now: number): number => Math.max(0, ...liveStops(a, now).map((w) => w.used));
 
 /**
- * Whether an enabled account needs attention: it is cooling down or failing, or a window that stops it runs out
- * before its reset or has 80% or more used.
+ * Whether an enabled account needs attention: Failures lists it as needing the reader (`attention`), it is cooling
+ * down or failing, or a window that stops it runs out before its reset or has 80% or more used.
  */
 export function needsAttention(a: AccountRow, now: number): boolean {
   if (isInactive(a)) return false;
-  return isCooling(a, now) || isFailing(a) || runOutAt(a, now) !== null || topUsed(a, now) >= NEAR_LIMIT_PCT;
+  return (
+    Boolean(a.attention) ||
+    isCooling(a, now) ||
+    isFailing(a) ||
+    runOutAt(a, now) !== null ||
+    topUsed(a, now) >= NEAR_LIMIT_PCT
+  );
 }
 
 export type Risk = "danger" | "warn" | "ok" | "off";
@@ -100,17 +106,19 @@ export type Risk = "danger" | "warn" | "ok" | "off";
 export function riskOf(a: AccountRow, now: number): Risk {
   if (isInactive(a)) return "off";
   const live = liveStops(a, now);
-  if (isFailing(a) || runOutAt(a, now) !== null || live.some((w) => w.status === "danger")) return "danger";
+  if (a.attention || isFailing(a) || runOutAt(a, now) !== null || live.some((w) => w.status === "danger"))
+    return "danger";
   if (isCooling(a, now) || live.some((w) => w.status === "warn" || w.used >= NEAR_LIMIT_PCT)) return "warn";
   return "ok";
 }
 
-export type AccountBadge = "disabled" | "removed" | "cooling" | "failing" | "hits" | "stale" | null;
+export type AccountBadge = "disabled" | "removed" | "attention" | "cooling" | "failing" | "hits" | "stale" | null;
 
 /** The one thing wrong with an account that its row names, the most serious first. */
 export function badgeOf(a: AccountRow, now: number): AccountBadge {
   if (a.state === "disabled") return "disabled";
   if (a.state === "removed") return "removed";
+  if (a.attention) return "attention";
   if (isCooling(a, now)) return "cooling";
   if (isFailing(a)) return "failing";
   if (a.limitHits.count > 0) return "hits";
@@ -122,9 +130,9 @@ export function badgeOf(a: AccountRow, now: number): AccountBadge {
 export type Layout = [group: string, ids: string[]][];
 
 /**
- * The accounts' layout for a sort. By urgency: those needing attention (cooling down or failing first, then the
- * soonest run-out, then the highest use), then the others by their next reset. By reset or name: every enabled
- * account in one group. Disabled and removed accounts come last, by name.
+ * The accounts' layout for a sort. By urgency: those needing attention (named by Failures, cooling down or failing
+ * first, then the soonest run-out, then the highest use), then the others by their next reset. By reset or name:
+ * every enabled account in one group. Disabled and removed accounts come last, by name.
  */
 export function orderAccounts(list: readonly AccountRow[], sort: AccountSort, now: number): Layout {
   const ids = (rows: AccountRow[]) => rows.map((a) => a.id);
@@ -137,7 +145,7 @@ export function orderAccounts(list: readonly AccountRow[], sort: AccountSort, no
       ["all", ids(on.sort(sort === "reset" ? resetOrder : name))],
       ["off", ids(off)],
     ];
-  const pressing = (a: AccountRow) => (isCooling(a, now) || isFailing(a) ? 0 : 1);
+  const pressing = (a: AccountRow) => (a.attention || isCooling(a, now) || isFailing(a) ? 0 : 1);
   const urgent = on
     .filter((a) => needsAttention(a, now))
     .sort(

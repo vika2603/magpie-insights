@@ -1,7 +1,7 @@
 // Data each view sends to the page (`PageState.data`) and the filter option lists. The service's view
 // builders return these shapes and the page reads them, so neither side imports the other's modules.
+import type { Advice, CauseId } from "./causes.ts";
 import type {
-  AnomalyKind,
   ApiDim,
   DimensionId,
   FilterKey,
@@ -167,6 +167,9 @@ export interface EventRow {
   message: string;
   /** The request's session, "" without one; the failures view's records carry it to open the session's records. */
   session?: string;
+  /** The failures log's rows: what the failure means, and whether it is a try magpie handed on to another account. */
+  cause?: CauseId;
+  rescued?: true;
 }
 
 /* ------------------------------ Overview ------------------------------ */
@@ -177,7 +180,6 @@ export interface AlertTarget {
   view: ViewId;
   period?: string;
   hours?: number;
-  kind?: AnomalyKind;
 }
 
 export interface OverviewAlert {
@@ -626,6 +628,15 @@ export interface LimitHits {
   last: string | null;
 }
 
+/** An open needs-you item (FailuresData.now) of an account or a gateway key, as its row on Accounts names it. */
+export interface RowAttention {
+  cause: CauseId;
+  /** The cause in a word or two, in the page's language. */
+  short: string;
+  since: string;
+  ongoing: boolean;
+}
+
 export type AccountRow = AccountQuota &
   Stat & {
     id: string;
@@ -650,6 +661,8 @@ export type AccountRow = AccountQuota &
     limitHits: LimitHits;
     cycle: CycleValue | null;
     pastCycles: PastCycleValue[];
+    /** The worst open needs-you item of the account; null without one. */
+    attention: RowAttention | null;
   };
 
 export type KeyLimitForecast = GatewayKeyLimitView & {
@@ -673,6 +686,8 @@ export type AccountKeyRow = Omit<GatewayKeyView, "limits"> & {
   periodCalls: number;
   /** Cost per hour over the last 24 hours. */
   burnPerHour: number;
+  /** The worst open needs-you item of the key; null without one. */
+  attention: RowAttention | null;
 };
 
 export interface IdleKey {
@@ -693,19 +708,7 @@ export interface AccountsData {
   idle: IdleKey[];
 }
 
-/* ------------------------------ Anomalies ------------------------------ */
-
-export interface AnomalyCounts {
-  problems: number;
-  error: number;
-  rejected: number;
-  canceled: number;
-  /** Requests that needed more than one try, and those of them that were answered. */
-  retried: number;
-  retriedOk: number;
-  /** Failed tries taken over by a later try of the same request. */
-  handedOn: number;
-}
+/* ------------------------------ Failures ------------------------------ */
 
 export interface Tally {
   id: string;
@@ -719,60 +722,104 @@ export interface TopTally {
   n: number;
 }
 
-export interface AnomalyGroupBrief {
+/**
+ * Something the reader has to act on: an account that a provider refuses or that keeps failing, or a gateway key that
+ * keeps blocking a model. Worked out from the last days of the ledger whatever the page's range and filters.
+ */
+export interface Attention {
+  /** `${cause}|${scope.kind}|${scope.id}|${model}`, the same across polls. */
   id: string;
-  kind: RecordKind;
-  status: number;
-  provider: string;
-  message: string;
-  count: number;
+  cause: CauseId;
+  scope: { kind: "account" | "key"; id: string; name: string; provider: string };
+  /** The requested model of a key's item; "" for an account's. */
+  model: string;
   first: string;
   last: string;
-  active: boolean;
+  /** Requests that ended failed or blocked, and failed tries magpie handed on to another account. */
+  failed: number;
+  rescued: number;
+  /** Seen within the last hour and not closed. */
+  ongoing: boolean;
+  /** For `failing`: the length of the failed run. */
+  streak: number;
+  /** The newest message. */
+  message: string;
+  /** An address in the message where the account's owner can appeal; "" without one. */
+  appeal: string;
+  closed: "" | "recovered" | "off" | "removed" | "quiet";
+  closedAt: string | null;
+}
+
+export interface NowData {
+  /** When the items were worked out. */
+  at: string;
+  open: Attention[];
+  resolved: Attention[];
+}
+
+/** One error message of a cause, as its panel lists it. */
+export interface CauseMessage {
+  /** The log's `msg` filter: cause, status, provider and the message's wording without its numbers. */
+  id: string;
+  message: string;
+  provider: string;
+  status: number;
+  count: number;
+  rescued: number;
+  last: string;
+}
+
+/** The failures of one cause in the range under the filters. */
+export interface CauseGroup {
+  cause: CauseId;
+  advice: Advice;
+  /** Open needs-you items of this cause, and the open failing accounts (`failing`) whose failed tries it holds. */
+  openItems: number;
+  /** Ids of the open "Account keeps failing" items whose failed tries since the item began are of this cause. */
+  failing: string[];
+  /** Requests that ended failed, were blocked by magpie or were cancelled by their caller. */
+  failed: number;
+  blocked: number;
+  canceled: number;
+  /** Failed tries magpie handed on to another account. */
+  rescued: number;
+  last: string;
+  /** Per health.trend bucket: requests and tries. */
   series: number[];
+  /** The most frequent messages, at most 5. */
+  messages: CauseMessage[];
+  messageTotal: number;
   accounts: TopTally;
   keys: TopTally;
   models: TopTally;
 }
 
-/** What an expanded group shows beyond its row: who and what it hit, and its latest records. */
-export interface AnomalyGroupParts {
-  parts: Record<"account" | "callerKey" | "model" | "agent", Tally[]>;
-  samples: EventRow[];
-}
-
-export type AnomalyGroupDetail = AnomalyGroupBrief & AnomalyGroupParts;
-
-export interface AnomalyTrendPoint {
-  time: string;
-  error: number;
-  rejected: number;
-  canceled: number;
-  /** Requests that needed more than one try. */
-  retried: number;
-  calls: number;
-}
-
-export interface AnomaliesData {
-  kind: AnomalyKind;
-  counts: AnomalyCounts;
+export interface FailuresHealth {
   requests: number;
-  /** Requests plus failed tries handed on. */
-  tries: number;
-  /** Failed requests / requests. */
+  /** Requests that ended failed; `failureRate` is them over `requests`, as on Overview and Accounts. */
+  failed: number;
   failureRate: number | null;
+  blocked: number;
+  /** Requests that took more than one try and were answered. */
+  retriedOk: number;
+  canceled: number;
+  /** The previous period, when it had requests. */
+  prev: { label: string; failureRate: number | null } | null;
   bucket: Bucket;
-  trend: AnomalyTrendPoint[];
-  groups: AnomalyGroupBrief[];
-  groupTotal: number;
-  /** The group expanded in the URL; it also narrows `events` to its records. */
-  group: AnomalyGroupDetail | null;
-  /**
-   * Parts of the groups the page lists first, the top INITIAL_GROUPS by count and by last seen; the
-   * page asks for any other group's parts when it is expanded (`anomaly-group`).
-   */
-  groupParts: Record<string, AnomalyGroupParts>;
-  /** Whether the records are unfolded (`records=1`); while they are folded `events` holds only the newest few. */
+  trend: { time: string; failed: number; blocked: number }[];
+}
+
+export interface FailuresData {
+  /** What needs the reader now, whatever the range and filters. */
+  now: NowData;
+  health: FailuresHealth;
+  /** Every cause in the range, in the page's order. */
+  causes: CauseGroup[];
+  /** The log's cause filter (URL `cause`), or "". */
+  cause: CauseId | "";
+  /** The log narrowed to one message (URL `msg`, a CauseMessage id), or "". */
+  msg: string;
+  /** Whether the log is unfolded (`records=1`); while it is folded `events` holds only the newest few. */
   records: boolean;
   events: EventRow[];
   shownTotal: number;
@@ -801,7 +848,7 @@ export interface ViewDataMap {
   analysis: AnalysisData;
   requests: RequestsData;
   accounts: AccountsData;
-  anomalies: AnomaliesData;
+  anomalies: FailuresData;
   ai: AiViewData;
 }
 

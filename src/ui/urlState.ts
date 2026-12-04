@@ -1,6 +1,7 @@
 // The page's state lives in its URL: a reload, a navigation-mode page load and the service all
 // read the same parameters. Kept current with history.replaceState where the frame allows it.
 import { SHARES, type Share } from "../shared/analysisTable";
+import { isCause } from "../shared/causes";
 import { API_DIMS, type ApiDim, FILTERS, PERIOD_NAMES } from "../shared/constants";
 import { formatFilterValue, parseFilterValue } from "../shared/filters";
 import { APPEARANCE_PARAMS, UI_PARAMS } from "../shared/params";
@@ -20,16 +21,16 @@ export type KeySort = (typeof KEY_SORTS)[number];
 
 const oneOf = <T extends string>(list: readonly T[], v: string): v is T => (list as readonly string[]).includes(v);
 
-export type ProblemSort = "count" | "last";
-
 /** Controls that only sort or show data the page already has. */
 export interface LocalUi {
   trendMetric: TrendMetric;
   trendDim: ApiDim | "";
   share: Share;
   keySort: { by: KeySort; desc: boolean };
-  problemSort: ProblemSort;
-  showAllProblems: boolean;
+  /** The failures view's open cause panel, a cause id or "". */
+  failOpen: string;
+  /** The failures view shows its recently resolved items. */
+  failResolved: boolean;
   acctState: string;
   /** The accounts view's open row, `a:<account id>` or `k:<key id>`; `row` in the URL, as the overview's `open` is data. */
   open: string;
@@ -44,8 +45,8 @@ export const DEFAULT_LOCAL_UI: LocalUi = {
   trendDim: "",
   share: "value",
   keySort: { by: "cost", desc: true },
-  problemSort: "count",
-  showAllProblems: false,
+  failOpen: "",
+  failResolved: false,
   acctState: "all",
   open: "",
   acctSort: "urgent",
@@ -59,8 +60,8 @@ const LOCAL_UI_PARAMS: { [K in keyof LocalUi]: [name: string, text: (value: Loca
   trendDim: ["td", (v) => v],
   share: ["share", (v) => v],
   keySort: ["ks", (v) => `${v.by}:${v.desc ? "d" : "a"}`],
-  problemSort: ["ps", (v) => v],
-  showAllProblems: ["pa", (v) => (v ? "1" : "")],
+  failOpen: ["fo", (v) => v],
+  failResolved: ["fr", (v) => (v ? "1" : "")],
   acctState: ["as", (v) => v],
   open: ["row", (v) => v],
   acctSort: ["asort", (v) => v],
@@ -81,13 +82,14 @@ export function readLocalUi(q: URLSearchParams): LocalUi {
   const open = get("open");
   const asort = get("acctSort");
   const ktab = get("keyTab");
+  const fo = get("failOpen");
   return {
     trendMetric: oneOf(TREND_METRICS, tm) ? tm : d.trendMetric,
     trendDim: oneOf(API_DIMS, td) ? td : d.trendDim,
     share: oneOf(SHARES, share) ? share : d.share,
     keySort: oneOf(KEY_SORTS, by) ? { by, desc: dir !== "a" } : d.keySort,
-    problemSort: get("problemSort") === "last" ? "last" : d.problemSort,
-    showAllProblems: get("showAllProblems") === "1",
+    failOpen: isCause(fo) ? fo : d.failOpen,
+    failResolved: get("failResolved") === "1",
     acctState: ACCT_STATES.some(([id]) => id === as) ? as : d.acctState,
     open: /^[ak]:./.test(open) ? open : d.open,
     acctSort: oneOf(ACCOUNT_SORTS, asort) ? asort : d.acctSort,

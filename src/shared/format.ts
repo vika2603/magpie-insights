@@ -118,9 +118,3 @@ export function fmtRangeName(filter?: Partial<FilterState> | null): string {
   const label = PERIODS.find(([id]) => id === f.range)?.[1];
   return label ? t(label) : t("Today");
 }
-
-/** Names of the top entries of a ranked list, noting the full count when there are more. */
-export function fmtNames(x: { top: { name: string }[]; n: number }): string {
-  const names = x.top.map((item) => item.name).join(t(", "));
-  return x.n > x.top.length ? t("{names}, etc. ({n} total)", { names, n: x.n }) : names;
-}

@@ -11,29 +11,15 @@ import {
   fmtMetric,
   fmtMoney,
   fmtMs,
-  fmtNames,
   fmtPct,
   fmtRangeName,
   fmtUntil,
 } from "../shared/format";
 import { t } from "../shared/i18n";
 import type { FilterState, LoadedPage, Stat } from "../shared/types";
-import { KIND_SLOT } from "./constants";
 import type { UrlChanges } from "./urlState";
 
-export {
-  fmtChange,
-  fmtClock,
-  fmtCompact,
-  fmtCount,
-  fmtMetric,
-  fmtMoney,
-  fmtMs,
-  fmtNames,
-  fmtPct,
-  fmtRangeName,
-  fmtUntil,
-};
+export { fmtChange, fmtClock, fmtCompact, fmtCount, fmtMetric, fmtMoney, fmtMs, fmtPct, fmtRangeName, fmtUntil };
 
 export const VIS_COLORS = [
   "var(--s1)",
@@ -217,11 +203,6 @@ export function quotaWindowShort(name: string): string {
     "Extra usage": t("Extra@@short quota window name"),
   };
   return knownName(name, names) ?? quotaWindowName(name);
-}
-
-export function kindColor(k: string): string {
-  const slot = KIND_SLOT[k];
-  return slot < 0 ? "var(--other)" : `var(--s${(slot ?? 0) + 1})`;
 }
 
 /** Levels past which a figure is worth a look. */

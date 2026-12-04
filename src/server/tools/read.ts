@@ -11,6 +11,7 @@ import type { FilterState } from "../../shared/types.ts";
 import { loadLookup, resolveKey } from "../lookup.ts";
 import { DIMENSIONS, isDimension, windowOf } from "../stats.ts";
 import { activeCooldowns, localDate, maskDeep, modelStamp, pctNum, round, safeErrorMessage } from "../util.ts";
+import { attentionForAi, causeForAi } from "../views/attention.ts";
 import { fetchTrace, traceNames } from "../views/common.ts";
 import type { ViewContext } from "../views/index.ts";
 import { accounts, analysis, anomalies, overview, viewContext as queryContext, requestsView } from "../views/index.ts";
@@ -148,16 +149,12 @@ const queryUsage = defineReadTool({
   label: msg("Query usage and failure stats"),
   schema: toolSchema(
     "query_usage",
-    "Query magpie's usage summary for any time range and filters: change versus the previous period, top gateway keys, top models, providers and failure groups.",
+    "Query magpie's usage summary for any time range and filters: change versus the previous period, top gateway keys, top models, providers, failures by cause, and the accounts and keys that need the user now whatever the range.",
     { type: "object", properties: USAGE_FILTER_PROPERTIES },
   ),
   async execute(args, toolCtx) {
     const ctx = await viewContext(args, toolCtx);
-    const [ov, an, lookup] = await Promise.all([
-      overview(ctx),
-      anomalies(ctx, { kind: "problems" }),
-      loadLookup(toolCtx.magpie),
-    ]);
+    const [ov, an, lookup] = await Promise.all([overview(ctx), anomalies(ctx), loadLookup(toolCtx.magpie)]);
     const k = ov.kpi;
     return {
       scope: scopeOf(ctx),
@@ -217,15 +214,11 @@ const queryUsage = defineReadTool({
           hitRatePct: pctNum(x.hitRate),
           failedRequests: x.errors,
         })),
-      topProblems: an.groups.slice(0, 8).map((g) => ({
-        kind: g.kind,
-        status: g.status,
-        provider: g.provider,
-        message: g.message.slice(0, 140),
-        count: g.count,
-        active1h: g.active,
-        accounts: g.accounts.top.map((a) => `${lookup.labelFor(g.provider, a.name)}(${a.count})`),
-        keys: g.keys.top.map((k2) => `${k2.name}(${k2.count})`),
+      // What needs the user now, whatever the range and filters, then the range's failures by cause.
+      needsYou: an.now.open.map(attentionForAi),
+      failureCauses: an.causes.slice(0, 12).map((g) => ({
+        ...causeForAi(g, an.now.open),
+        accounts: g.accounts.top.map((a) => `${lookup.labelFor(a.extra, a.name)}(${a.count})`),
       })),
     };
   },

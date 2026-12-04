@@ -632,7 +632,7 @@ test("analysis: selecting the Other row shows only values not listed separately"
   assert.deepEqual([s.data.cell.calls, s.data.cell.cost], [5, 56 + 57 + 58 + 59 + 60]);
 });
 
-test("failures and retries: the same cause groups across keys regardless of numbers; client cancellations are excluded by default", async (ctx) => {
+test("failures and retries: one message of a cause across keys regardless of numbers, and client cancellations under their own cause", async (ctx) => {
   atNoon(ctx);
   const at = recentToday();
   const l = ledgerOf([
@@ -649,37 +649,36 @@ test("failures and retries: the same cause groups across keys regardless of numb
   ]);
   const magpie = stubMagpie();
   const d = (await build(magpie, l, "anomalies", new URLSearchParams("period=7d"))).data;
-  assert.deepEqual(d.counts, {
-    problems: 3,
-    error: 2,
-    rejected: 1,
-    canceled: 1,
-    retried: 0,
-    retriedOk: 0,
-    handedOn: 0,
-  });
+  const h = d.health;
+  assert.deepEqual([h.failed, h.blocked, h.canceled, h.failureRate], [2, 1, 1, 2 / 4]);
+  // The unknown model, blocked within the last hour, needs the reader, so its cause comes first.
   assert.deepEqual(
-    d.groups.map((g) => [g.kind, g.count]),
+    d.causes.map((g) => [g.cause, g.failed + g.blocked + g.canceled, g.openItems]),
     [
-      ["error", 2],
-      ["rejected", 1],
+      ["clientSetup", 1, 1],
+      ["limitHit", 2, 0],
+      ["canceled", 1, 0],
     ],
   );
-  const g = d.groups[0];
+  const g = d.causes[1];
   assert.deepEqual(
-    [g.message, g.keys.n, g.accounts.top[0].id, g.active],
-    ["limit, resets in 2h (sk-***)", 2, "claude/x@a", true],
+    [g.messages.length, g.messages[0].message, g.messages[0].count, g.keys.n, g.accounts.top[0].id],
+    [1, "limit, resets in 2h (sk-***)", 2, 2, "claude/x@a"],
   );
   assert.equal(
     g.series.reduce((a, b) => a + b, 0),
     2,
   );
-  assert.equal(d.failureRate, 2 / 4);
-  const one = (await build(magpie, l, "anomalies", new URLSearchParams(`period=7d&group=${encodeURIComponent(g.id)}`)))
-    .data;
-  assert.deepEqual([one.groups.length, one.shownTotal, one.group.parts.callerKey.length], [2, 2, 2]);
-  const canceled = (await build(magpie, l, "anomalies", new URLSearchParams("period=7d&kind=canceled"))).data;
-  assert.equal(canceled.groups[0].keys.top[0].id, "none");
+  const one = (
+    await build(
+      magpie,
+      l,
+      "anomalies",
+      new URLSearchParams(`period=7d&msg=${encodeURIComponent(g.messages[0].id)}&records=1`),
+    )
+  ).data;
+  assert.equal(one.shownTotal, 2);
+  assert.equal(d.causes.find((x) => x.cause === "canceled").keys.top[0].id, "none");
 });
 
 test("accounts view filtered by key lists only the accounts that key used, with its own share of the cost on each", async () => {
@@ -827,9 +826,15 @@ test("overview outputs top alerts and key cost compared with the previous period
     quotas: async () => ({ data: [{ provider: "claude", user: "a@x", windows: [{ name: "7 days", used: 90 }] }] }),
   });
   const d = (await build(magpie, l, "overview", new URLSearchParams("period=24h"))).data;
-  assert.equal(d.alerts.length, 2);
-  assert.equal(d.alerts[0].level, "danger");
-  assert.equal(d.alerts[1].level, "warn");
+  // Failures that no needs-you item names are a warning; the low quota is one too.
+  assert.deepEqual(
+    d.alerts.map((a) => [a.level, a.to.view]),
+    [
+      ["warn", "anomalies"],
+      ["warn", "accounts"],
+    ],
+  );
+  assert.equal(d.alerts[0].text, t("Requests failed in the last hour: {n}", { n: 3 }));
   assert.equal(d.keys[0].prevCost, 4);
 });
 

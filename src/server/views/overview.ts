@@ -1,5 +1,7 @@
 // Overview: totals, the time series, rankings by key, model, provider, agent and account, and
 // risk alerts.
+
+import { attentionWho, CAUSES } from "../../shared/causes.ts";
 import type { DimensionId, FilterKey } from "../../shared/constants.ts";
 import { DAY, FILTERS, HOUR, NONE_KEY, SPLITS } from "../../shared/constants.ts";
 import { onlyFilterValue } from "../../shared/filters.ts";
@@ -26,8 +28,9 @@ import {
 } from "../stats.ts";
 import type { DayClock } from "../util.ts";
 import { addDays, dayStart, localDate, localStamp } from "../util.ts";
+import { attentionSpan, needsYou } from "./attention.ts";
 import { previousWindow } from "./baseline.ts";
-import { eventOf, gatewayKeys, headWindow, isAnomaly, mergeQuotas, oneOf, pace, sig } from "./common.ts";
+import { eventOf, fetchAccounts, gatewayKeys, headWindow, isAnomaly, mergeQuotas, oneOf, pace, sig } from "./common.ts";
 import { filtersOf } from "./filter.ts";
 import type {
   BigWrite,
@@ -38,6 +41,7 @@ import type {
   KeyDetail,
   MonthProjection,
   NamedStat,
+  NowData,
   OverviewAlert,
   OverviewData,
   SeriesOrder,
@@ -167,35 +171,39 @@ function daysOf(win: TimeWindow, ui: FilterState, tb: RowTable): number | null {
 /** The window of the failures overviewAlerts() counts. */
 const alertWindow = (now: number): TimeWindow => ({ start: now - HOUR, end: now + 1 });
 
-/** Alerts above the overview: failures in the last hour, accounts low on quota, keys near their budget. */
+/**
+ * Alerts above the overview: what needs the reader now (attention.ts), whatever the filters; failures in the last
+ * hour that no needs-you item names; accounts low on quota; keys near their budget.
+ */
 function overviewAlerts(
   tb: RowTable,
   filters: FilterValues,
   quotas: QuotasResponse,
   gk: GatewayKeysResult,
+  needs: NowData,
   now = Date.now(),
 ): OverviewAlert[] {
   const alerts: OverviewAlert[] = [];
-  const lastHour = select(tb, alertWindow(now), filters);
-  const recentErrs = filterRows(lastHour, (tb, i) => isRequest(tb, i) && isFailed(tb, i)).idx;
-  if (recentErrs.length >= 3) {
-    const byCause = new Map<string, number>();
-    for (let k = 0; k < recentErrs.length; k++) {
-      const i = recentErrs[k];
-      const c = `${tb.providerName.at(i) || tb.provider.at(i)} ${tb.status[i] || ""}`.trim();
-      byCause.set(c, (byCause.get(c) || 0) + 1);
-    }
-    const top = [...byCause.entries()].sort((a, b) => b[1] - a[1])[0];
+  const worst = needs.open[0];
+  if (worst) {
+    const item = `${attentionWho(worst)} ${t(CAUSES[worst.cause].short)}`;
+    const n = needs.open.length;
     alerts.push({
       level: "danger",
-      text: top
-        ? t("Upstream failures in the last 1h: {n} ({cause}: {count})", {
-            n: recentErrs.length,
-            cause: top[0],
-            count: top[1],
-          })
-        : t("Upstream failures in the last 1h: {n}", { n: recentErrs.length }),
-      to: { view: "anomalies", period: "hours", hours: 1, kind: "error" },
+      text: n === 1 ? t("1 thing needs you: {item}", { item }) : t("{n} things need you: {item}", { n, item }),
+      to: { view: "anomalies" },
+    });
+  }
+  const lastHour = select(tb, alertWindow(now), filters);
+  const recentErrs = filterRows(lastHour, (tb, i) => isRequest(tb, i) && isFailed(tb, i)).idx;
+  const named = new Set(needs.open.filter((a) => a.scope.kind === "account").map((a) => a.scope.id));
+  let unnamed = 0;
+  for (let k = 0; k < recentErrs.length; k++) if (!named.has(DIMENSIONS.account.id(tb, recentErrs[k]))) unnamed++;
+  if (unnamed >= 3) {
+    alerts.push({
+      level: "warn",
+      text: t("Requests failed in the last hour: {n}", { n: unnamed }),
+      to: { view: "anomalies", period: "hours", hours: 1 },
     });
   }
   // Accounts whose headline on the accounts view is low.
@@ -347,7 +355,9 @@ function keyDetail(ctx: ViewContext, rows: Rows, gk: GatewayKeysResult): KeyDeta
   const others = filtersOf(ui);
   delete others.callerKey;
   const accountTotals = new Map(group(select(tb, win, others), "account").map((x) => [x.id, x.stat.cost]));
-  const failed = Array.from(filterRows(rows, isAnomaly).idx);
+  // How the key's requests ended: a try handed on ends none, and an account failing behind failover reaches Overview
+  // through the needs-you alert.
+  const failed = Array.from(filterRows(rows, (tb, i) => !tb.handedOn[i] && isAnomaly(tb, i)).idx);
   return {
     accounts: group(rows, "account")
       .filter((x) => x.id)
@@ -376,7 +386,7 @@ function keyDetail(ctx: ViewContext, rows: Rows, gk: GatewayKeysResult): KeyDeta
 export function overviewSpans(ui: FilterState, win: TimeWindow, clock: DayClock, now: number): TimeWindow[] {
   const prev = previousWindow(ui, win, clock, now);
   const month = { start: monthStart(clock, now), end: now + 1 };
-  return [win, ...(prev ? [prev] : []), orderWindow(now), alertWindow(now), month];
+  return [win, ...(prev ? [prev] : []), orderWindow(now), alertWindow(now), attentionSpan(now), month];
 }
 
 /** `open` expands one row of the key ranking; `trend` is a filter dimension to split the trend by besides SPLITS. */
@@ -385,9 +395,10 @@ export async function overview(
   { open = "", trend = "" }: { open?: string; trend?: string } = {},
 ): Promise<OverviewData> {
   const { magpie, ledger, ui, win } = ctx;
-  const [gk, quotas] = await Promise.all([
+  const [gk, quotas, accList] = await Promise.all([
     gatewayKeys(magpie),
     magpie.quotas().catch((): QuotasResponse => ({ data: [] })),
+    fetchAccounts(magpie),
   ]);
   // Rows are read after the awaits: a merge meanwhile may move them.
   const now = Date.now();
@@ -519,7 +530,7 @@ export async function overview(
     order: seriesOrder(ledger, tb, now),
     split,
     bigWrite,
-    alerts: overviewAlerts(tb, filters, quotas, gk),
+    alerts: overviewAlerts(tb, filters, quotas, gk, needsYou(ledger, tb, accList, quotas.data ?? null, now), now),
     compare,
     keys: finishedKeys,
     models: finishBuckets(modelsMap)

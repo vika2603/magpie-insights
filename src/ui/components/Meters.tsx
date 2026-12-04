@@ -126,30 +126,3 @@ export function LimitWindow({ limit, unit = "cost" }: { limit: GatewayKeyLimitVi
     />
   );
 }
-
-export function MiniSpark({ values, color }: { values: number[]; color: string }) {
-  const W = 120;
-  const H = 22;
-  const n = values.length || 1;
-  const max = Math.max(1, ...values);
-  const bw = W / n;
-  return (
-    <svg className="spark" viewBox={`0 0 ${W} ${H}`} width={W} height={H} aria-hidden="true">
-      {values.map((v, i) => {
-        if (!v) return null;
-        const h = Math.max(2, (v / max) * (H - 1));
-        return (
-          <rect
-            key={i}
-            x={Number((i * bw).toFixed(2))}
-            y={Number((H - 1 - h).toFixed(2))}
-            width={Number(Math.max(1, bw - (bw > 3 ? 1 : 0)).toFixed(2))}
-            height={Number(h.toFixed(2))}
-            fill={color}
-          />
-        );
-      })}
-      <line x1="0" x2={W} y1={H - 0.5} y2={H - 0.5} />
-    </svg>
-  );
-}

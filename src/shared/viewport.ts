@@ -12,6 +12,16 @@ import {
   shownCell,
   unmatchedReason,
 } from "./analysisTable.ts";
+import {
+  adviceText,
+  attentionWho,
+  CAUSES,
+  closedText,
+  countsText,
+  failingText,
+  impactText,
+  requestsText,
+} from "./causes.ts";
 import { DIM_NAMES, FILTERS, METRIC_NAMES, type Metric, RATIO_METRICS, VIEWS, type ViewId } from "./constants.ts";
 import { filterCondition, filterText, filterValueName } from "./filters.ts";
 import {
@@ -31,7 +41,7 @@ import type {
   AccountsData,
   AnalysisData,
   AnalysisRow,
-  AnomaliesData,
+  FailuresData,
   FilterOptions,
   KeyLimitForecast,
   OverviewData,
@@ -351,7 +361,7 @@ function listedNote(d: AnalysisData, list: ReturnType<typeof listedRows>): strin
   return t("rows: {n}, top {k} by {metric} listed", { n, k, metric });
 }
 
-function analysisSnapshot(d: AnalysisData, share?: string | null): ViewSnapshot {
+function analysisSnapshot(d: AnalysisData, { share }: ViewportInput): ViewSnapshot {
   const lines: string[] = [];
   const metric = d.metric || "cost";
   const rowLabel = dimLabel(d, d.rowDim);
@@ -797,57 +807,42 @@ function accountsSnapshot(d: AccountsData): ViewSnapshot {
   return { lines, suggestions };
 }
 
-function anomaliesSnapshot(d: AnomaliesData): ViewSnapshot {
+function anomaliesSnapshot(d: FailuresData, { filter }: ViewportInput): ViewSnapshot {
   const lines: string[] = [];
-  const cnt = d.counts;
-  lines.push(
-    `\n${t("[Failures and retries summary (current category: {kind})]", { kind: d.kind || "problems" })}`,
-    `- ${t(
-      "Needs attention {problems} (upstream failures {error}, rejected locally {rejected}), client cancellations {canceled}, retried {retried} (recovered {retriedOk})",
-      {
-        problems: fmtCount(cnt.problems),
-        error: fmtCount(cnt.error),
-        rejected: fmtCount(cnt.rejected),
-        canceled: fmtCount(cnt.canceled),
-        retried: fmtCount(cnt.retried),
-        retriedOk: fmtCount(cnt.retriedOk),
-      },
-    )}`,
-    `- ${t("Requests {requests} · tries sent upstream {tries} · failure rate {rate}", {
-      requests: fmtCount(d.requests),
-      tries: fmtCount(d.tries),
-      rate: fmtPct(d.failureRate),
-    })}`,
-  );
-  const groups = d.groups.slice(0, 15);
-  if (groups.length) {
+  const { open, resolved } = d.now;
+  const n = open.length;
+  let head = t("Nothing needs you right now");
+  if (n) head = n === 1 ? t("1 thing needs you") : t("{n} things need you", { n });
+  lines.push(`\n[${t("Now")}] ${head}`);
+  for (const a of open) {
     lines.push(
-      `\n${t("[Issue groups ({total} total, top {n} listed)]", { total: d.groupTotal || groups.length, n: groups.length })}`,
+      `- ${attentionWho(a)} · ${t(CAUSES[a.cause].label)} · ${t("Since {time}", { time: fmtClock(a.first) })} · ${impactText(a)} · ${
+        a.ongoing ? t("Still happening") : t("Last {ago}", { ago: fmtClock(a.last) })
+      } · ${t(CAUSES[a.cause].action)}`,
     );
-    for (const g of groups) {
-      const accs = g.accounts.top.map((a) => `${a.name}(${a.count})`).join(",");
-      const keys = g.keys.top.map((k) => `${k.name}(${k.count})`).join(",");
-      lines.push(
-        `- [${g.kind}/${g.status || "-"}${g.active ? t("/active in the last 1h") : ""}] ${g.provider || "-"} · ${t("count {n}", { n: fmtCount(g.count) })} · ${String(g.message || "").slice(0, 100)}${accs ? t(" · accounts: {items}", { items: accs }) : ""}${keys ? ` · Key:${keys}` : ""}`,
-      );
-    }
   }
-  if (d.group) {
-    const sel = d.group;
-    lines.push(
-      `\n${t("[Expanded failure group details]")}`,
-      `- [${sel.kind}/${sel.status || "-"}] ${sel.provider || "-"} · ${t("count {n}", { n: fmtCount(sel.count) })} · ${String(sel.message || "").slice(0, 160)}`,
-    );
-    if (sel.samples.length) {
+  if (resolved.length) {
+    lines.push(`- ${t("Resolved recently: {n}", { n: resolved.length })}`);
+    for (const a of resolved)
+      lines.push(`  · ${attentionWho(a)} ${t(CAUSES[a.cause].label)} · ${closedText(a, fmtClock(a.last))}`);
+  }
+  const h = d.health;
+  const figures = [requestsText(h.requests)];
+  if (h.failed) figures.push(t("Failed {n} ({rate})", { n: fmtCount(h.failed), rate: fmtPct(h.failureRate, 2) }));
+  if (h.blocked) figures.push(t("Blocked by magpie {n}", { n: fmtCount(h.blocked) }));
+  if (!h.failed && !h.blocked) figures.push(t("No failures"));
+  if (h.retriedOk) figures.push(t("Succeeded on retry {n}", { n: fmtCount(h.retriedOk) }));
+  if (h.canceled) figures.push(t("Cancelled by the caller {n}", { n: fmtCount(h.canceled) }));
+  lines.push(`\n[${t("Overall · {range}", { range: fmtRangeName(filter) })}]`, `- ${figures.join(" · ")}`);
+  if (d.causes.length) {
+    lines.push(`\n[${t("By cause")}]`);
+    for (const g of d.causes) {
+      const top = g.messages[0]?.message || "";
+      const failing = failingText(open.filter((a) => g.failing.includes(a.id)));
       lines.push(
-        `- ${t("Latest samples:")}\n` +
-          sel.samples
-            .slice(0, 3)
-            .map(
-              (s) =>
-                `  · ${fmtClock(s.t)} Key=${s.keyName} ${s.model} ${s.provider}/${s.account} (${s.status}) ${String(s.message || "").slice(0, 100)}`,
-            )
-            .join("\n"),
+        `- ${t(CAUSES[g.cause].label)} [${adviceText(g.advice, g.openItems)}]${failing ? ` · ${failing}` : ""} · ${countsText(g)} · ${fmtClock(g.last)}${
+          top ? ` · ${top.slice(0, 100)}` : ""
+        }`,
       );
     }
   }
@@ -860,8 +855,9 @@ function anomaliesSnapshot(d: AnomaliesData): ViewSnapshot {
       }`,
     );
     for (const ev of d.events.slice(0, 8)) {
+      const cause = ev.cause ? t(CAUSES[ev.cause].label) : "";
       lines.push(
-        `- ${fmtClock(ev.t)} [${ev.kind}/${ev.status || "-"}] Key=${ev.keyName} · ${ev.model} · ${ev.provider}${ev.account ? `/${ev.account}` : ""} · ${String(ev.message || "").slice(0, 90)}`,
+        `- ${fmtClock(ev.t)} [${cause}/${ev.status || "-"}] Key=${ev.keyName} · ${ev.model} · ${ev.provider}${ev.account ? `/${ev.account}` : ""} · ${String(ev.message || "").slice(0, 90)}`,
       );
     }
   }
@@ -869,14 +865,12 @@ function anomaliesSnapshot(d: AnomaliesData): ViewSnapshot {
     {
       title: t("Diagnose top errors on screen"),
       prompt: t(
-        "Help me pinpoint the root causes of the active failures on screen first, distinguishing ignorable retries from real failures.",
+        "Help me pinpoint the root causes of the failures on screen, starting with what needs me now, and tell me which of them need no action.",
       ),
     },
     {
       title: t("Propose immediate fix"),
-      prompt: t(
-        "For the highest-impact errors or local rejections right now, provide ready-to-apply configuration fix cards.",
-      ),
+      prompt: t("For the accounts and keys that need me now, provide ready-to-apply configuration fix cards."),
     },
     {
       title: t("Check accounts/keys with most failures"),
@@ -905,7 +899,7 @@ function defaultSuggestions(): ViewportSuggestion[] {
 }
 
 /** Writers of the snapshot body by view; the AI view has none. */
-const SNAPSHOTS: { [V in Exclude<ViewId, "ai">]: (d: ViewDataMap[V], share?: string | null) => ViewSnapshot } = {
+const SNAPSHOTS: { [V in Exclude<ViewId, "ai">]: (d: ViewDataMap[V], input: ViewportInput) => ViewSnapshot } = {
   overview: overviewSnapshot,
   analysis: analysisSnapshot,
   requests: requestsSnapshot,
@@ -917,8 +911,8 @@ const SNAPSHOTS: { [V in Exclude<ViewId, "ai">]: (d: ViewDataMap[V], share?: str
 function snapshotOf(state: ViewportInput): ViewSnapshot | null {
   if (!state.data || !Object.hasOwn(SNAPSHOTS, state.view)) return null;
   // The data a page state or a built view carries is always that of the view it names.
-  const write = SNAPSHOTS[state.view as keyof typeof SNAPSHOTS] as (d: ViewData, share?: string | null) => ViewSnapshot;
-  return write(state.data, state.share);
+  const write = SNAPSHOTS[state.view as keyof typeof SNAPSHOTS] as (d: ViewData, input: ViewportInput) => ViewSnapshot;
+  return write(state.data, state);
 }
 
 export function buildViewportContext(state: ViewportInput): ViewportContext {

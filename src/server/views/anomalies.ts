@@ -1,47 +1,46 @@
-// Failures and retries: failed, rejected, canceled and retried requests grouped by cause, with a
-// trend and the affected accounts, keys and models. Tries handed on to a later try are counted, not
-// listed: their request is listed by how it ended. A try handed on after its account was refused is
-// listed as well, under its account, since that account needs action whatever became of the request.
+// Failures: what needs the reader now, whatever the range and filters (attention.ts); the range's health; its
+// failures by cause, each with its messages and the accounts, keys and models they hit; and the log of every failed,
+// blocked or cancelled request and every failed try magpie handed on to another account, newest first.
 
-import type { AnomalyKind, DimensionId, RecordKind } from "../../shared/constants.ts";
-import { HOUR, INITIAL_GROUPS, KINDS } from "../../shared/constants.ts";
-import { t } from "../../shared/i18n.ts";
+import type { CauseId } from "../../shared/causes.ts";
+import { CAUSES, isCause } from "../../shared/causes.ts";
+import type { DimensionId } from "../../shared/constants.ts";
 import type { RowTable } from "../ledger.ts";
-import type { Rows } from "../stats.ts";
-import { DIMENSIONS, isFailed, isRequest, select, series, total } from "../stats.ts";
+import { DIMENSIONS, isRejected, select, series, total } from "../stats.ts";
 import { localStamp } from "../util.ts";
-import { cleanMessage, eventOf, isAnomaly, kindOf, oneOf, PAGE_SIZE } from "./common.ts";
+import { attentionSpan, classify, needsYou } from "./attention.ts";
+import { previousWindow } from "./baseline.ts";
+import { cleanMessage, eventOf, fetchAccounts, isAnomaly, PAGE_SIZE } from "./common.ts";
 import { filtersOf } from "./filter.ts";
 import type {
-  AnomaliesData,
-  AnomalyCounts,
-  AnomalyGroupBrief,
-  AnomalyGroupDetail,
-  AnomalyGroupParts,
-  AnomalyTrendPoint,
+  CauseGroup,
+  CauseMessage,
   EventRow,
+  FailuresData,
+  FailuresHealth,
   Tally,
   TopTally,
   ViewContext,
 } from "./types.ts";
 
-const MAX_GROUPS = 100;
 /** Records sent while the page has them folded: the AI's snapshot of the page lists the newest 8 (viewport.ts). */
 const FOLDED_EVENTS = 8;
+/** Messages a cause's panel lists; the log has the rest. */
+const MAX_MESSAGES = 5;
 
-export interface AnomaliesOptions {
-  /** One of KINDS; `problems` (upstream failures and local rejections) otherwise. */
-  kind?: string;
+export interface FailuresOptions {
   page?: number;
-  /** Id of an expanded group. */
-  group?: string;
-  /** Whether the page has its records unfolded; `events` holds only the newest FOLDED_EVENTS while they are folded. */
+  /** Whether the page has its log unfolded; `events` holds only the newest FOLDED_EVENTS while it is folded. */
   records?: boolean;
+  /** The log's cause filter. */
+  cause?: string;
+  /** The log narrowed to one message, a CauseMessage id. */
+  msg?: string;
 }
 
 /**
- * An error message's wording: messages with the same cause often differ in numbers (countdowns,
- * versions, request ids), which are replaced.
+ * An error message's wording: messages with the same cause often differ in numbers (countdowns, versions, request
+ * ids), which are replaced.
  */
 const causeText = (err: string): string =>
   cleanMessage(err)
@@ -50,22 +49,6 @@ const causeText = (err: string): string =>
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 200);
-
-/** Whether a record listed under `kind` was answered: a retried request that succeeded in the end. */
-const answered = (kind: RecordKind, tb: RowTable, i: number): boolean =>
-  kind === "retried" && !tb.canceled[i] && !isFailed(tb, i);
-
-/** The cause of a record for grouping: its error's wording (causeText), worked out once per message. */
-function causeOf(kind: RecordKind, tb: RowTable, i: number): string {
-  if (answered(kind, tb, i)) return t("Succeeded after retry");
-  const status = tb.status[i];
-  const text = tb.err.derived(causeText, i);
-  return text || (status ? `HTTP ${status}` : t("No error message"));
-}
-
-/** A problem is identified by kind, status, provider and cause; keys, models and accounts are its scope, not part of its identity. */
-const groupId = (kind: RecordKind, tb: RowTable, i: number): string =>
-  JSON.stringify([kind, tb.status[i], tb.provider.at(i), causeOf(kind, tb, i)]);
 
 /** Counts per value of one dimension of rows `list`, most frequent first. */
 function tally(tb: RowTable, list: readonly number[], dim: DimensionId): Tally[] {
@@ -84,192 +67,237 @@ function tally(tb: RowTable, list: readonly number[], dim: DimensionId): Tally[]
   return [...m.values()].sort((a, b) => b.count - a.count);
 }
 
-const kindParam = (requested: string): AnomalyKind => (oneOf(KINDS, requested) ? requested : "problems");
+const top = (tb: RowTable, list: readonly number[], dim: DimensionId): TopTally => {
+  const all = tally(tb, list, dim);
+  return { top: all.slice(0, 3), n: all.length };
+};
 
-/** Failed and retried requests of the window, and those listed under `kind` with the kind each is grouped as; all newest first. */
-function listed({ tb, idx }: Rows, kind: AnomalyKind) {
-  const failed: number[] = [];
-  // Requests that needed more than one try, whatever their outcome.
-  const retried: number[] = [];
-  for (let k = idx.length - 1; k >= 0; k--) {
-    const i = idx[k];
-    if (isAnomaly(tb, i)) failed.push(i);
-    if (tb.tries[i] > 1 && isRequest(tb, i)) retried.push(i);
-  }
-  const kindOfRow = (i: number): RecordKind => (kind === "retried" ? "retried" : kindOf(tb, i));
-  let rows: number[];
-  if (kind === "retried") rows = retried;
-  else if (kind === "problems") rows = failed.filter((i) => kindOf(tb, i) !== "canceled");
-  else rows = failed.filter((i) => kindOf(tb, i) === kind);
-  return { failed, retried, rows, kindOfRow };
-}
-
-/** Breakdowns and latest records of a group, from its records newest first. */
-function partsOf(tb: RowTable, rows: readonly number[], kindOfRow: (i: number) => RecordKind): AnomalyGroupParts {
-  return {
-    parts: {
-      account: tally(tb, rows, "account").slice(0, 8),
-      callerKey: tally(tb, rows, "callerKey").slice(0, 8),
-      model: tally(tb, rows, "model").slice(0, 8),
-      agent: tally(tb, rows, "agent").slice(0, 8),
-    },
-    samples: rows.slice(0, 3).map((i) => eventOf(tb, i, kindOfRow(i))),
-  };
-}
-
-/** The parts of one issue group under the range, filters and `kind`; null when there is no such group. */
-export function anomalyGroup(ctx: ViewContext, { kind = "problems", group }: { kind?: string; group: string }) {
-  const { ledger, ui, win } = ctx;
-  const tb = ledger.rowsFor([win]);
-  const { rows, kindOfRow } = listed(select(tb, win, filtersOf(ui)), kindParam(kind));
-  const own = rows.filter((i) => groupId(kindOfRow(i), tb, i) === group);
-  return own.length ? partsOf(tb, own, kindOfRow) : null;
-}
-
-interface GroupAcc {
-  id: string;
-  kind: RecordKind;
-  status: number;
-  provider: string;
-  message: string;
-  count: number;
-  first: number;
-  last: number;
+/** Rows of one raw message of a cause: one status, provider and message text. */
+interface RawMessage {
+  cause: CauseId;
+  /** A row of it, for its status, provider and wording. */
+  row: number;
   rows: number[];
+  rescued: number;
+}
+
+interface CauseAcc {
+  cause: CauseId;
+  failed: number;
+  blocked: number;
+  canceled: number;
+  rescued: number;
+  last: number;
   series: number[];
+  /** Newest first. */
+  rows: number[];
+  raw: Map<string, RawMessage>;
+}
+
+/**
+ * The page's order of causes: those with an open item as the items are ordered, then by advice and recency.
+ * `openAt` holds the place in the needs-you list of each cause's first open item.
+ */
+function causeOrder(openAt: ReadonlyMap<CauseId, number>) {
+  const tier = (c: CauseId): number => {
+    if (openAt.has(c)) return 0;
+    const advice = CAUSES[c].advice;
+    if (advice === "watch") return 1;
+    return advice === "fix" ? 2 : 3;
+  };
+  const size = (g: CauseAcc): number => g.failed + g.blocked + g.canceled + g.rescued;
+  return (a: CauseAcc, b: CauseAcc): number => {
+    const ta = tier(a.cause);
+    const tb = tier(b.cause);
+    if (ta !== tb) return ta - tb;
+    if (ta === 0) return (openAt.get(a.cause) as number) - (openAt.get(b.cause) as number) || b.last - a.last;
+    if (ta === 3) return size(b) - size(a);
+    return b.last - a.last;
+  };
 }
 
 export async function anomalies(
   ctx: ViewContext,
-  { kind: requested = "problems", page = 1, group: picked = "", records = false }: AnomaliesOptions = {},
-): Promise<AnomaliesData> {
-  const { ledger, ui, win } = ctx;
-  const kind = kindParam(requested);
-  const tb = ledger.rowsFor([win]);
-  const inWindow = select(tb, win, filtersOf(ui));
-  const st = total(inWindow);
-  const s = series(inWindow, win);
-  const { failed, retried, rows, kindOfRow } = listed(inWindow, kind);
-  const counts: AnomalyCounts = {
-    problems: 0,
-    error: 0,
-    rejected: 0,
-    canceled: 0,
-    retried: 0,
-    retriedOk: 0,
-    handedOn: st.handedOn,
-  };
+  { page = 1, records = false, cause: wanted = "", msg = "" }: FailuresOptions = {},
+): Promise<FailuresData> {
+  const { magpie, ledger, ui, win } = ctx;
+  const [accList, quotas] = await Promise.all([
+    fetchAccounts(magpie),
+    magpie
+      .quotas()
+      .then((q) => q.data ?? null)
+      .catch(() => null),
+  ]);
+  // Rows are read after the awaits: a merge meanwhile may move them.
+  const now = Date.now();
+  const prevWin = previousWindow(ui, win, ctx.clock, now);
+  const tb = ledger.rowsFor([win, ...(prevWin ? [prevWin] : []), attentionSpan(now)]);
+  const nowData = needsYou(ledger, tb, accList, quotas, now);
+  const filters = filtersOf(ui);
+  const rows = select(tb, win, filters);
+  const st = total(rows);
+  const prevStat = prevWin ? total(select(tb, prevWin, filters)) : null;
+  const s = series(rows, win);
   const bucketKey = s.bucket === "hour" ? DIMENSIONS.hour.id : DIMENSIONS.day.id;
-  const slot = new Map(s.buckets.map((b, i) => [b.time, i]));
-  // Each kind's points count the rows its tab counts, so the chart of a tab adds up to the tab's count.
-  const trend: AnomalyTrendPoint[] = s.buckets.map((b) => ({
-    time: b.time,
-    error: 0,
-    rejected: 0,
-    canceled: 0,
-    retried: 0,
-    calls: b.calls,
-  }));
-  for (const i of failed) {
-    const k = kindOf(tb, i);
-    counts[k]++;
-    if (k !== "canceled") counts.problems++;
-    const b = slot.get(bucketKey(tb, i));
-    if (b !== undefined) trend[b][k]++;
-  }
-  for (const i of retried) {
-    const b = slot.get(bucketKey(tb, i));
-    if (b !== undefined) trend[b].retried++;
-  }
-  counts.retried = retried.length;
-  counts.retriedOk = retried.filter((i) => !tb.canceled[i] && !isFailed(tb, i)).length;
-  const groups = new Map<string, GroupAcc>();
-  for (const i of rows) {
-    const k = kindOfRow(i);
-    const id = groupId(k, tb, i);
-    const t = tb.t[i];
-    const err = tb.err.at(i);
-    let g = groups.get(id);
+  const slot = new Map(s.buckets.map((b, k) => [b.time, k]));
+  const trend: FailuresHealth["trend"] = s.buckets.map((b) => ({ time: b.time, failed: 0, blocked: 0 }));
+
+  const accs = new Map<CauseId, CauseAcc>();
+  /** Every listed row, newest first. */
+  const listed: number[] = [];
+  const { idx } = rows;
+  for (let k = idx.length - 1; k >= 0; k--) {
+    const i = idx[k];
+    if (!isAnomaly(tb, i)) continue;
+    const cause = classify(tb, i);
+    listed.push(i);
+    let g = accs.get(cause);
     if (!g) {
       g = {
-        id,
-        kind: k,
-        status: tb.status[i],
-        provider: tb.providerName.at(i) || tb.provider.at(i),
-        message: "",
-        count: 0,
-        first: t,
-        last: t,
-        rows: [],
+        cause,
+        failed: 0,
+        blocked: 0,
+        canceled: 0,
+        rescued: 0,
+        last: tb.t[i],
         series: new Array<number>(s.buckets.length).fill(0),
+        rows: [],
+        raw: new Map(),
       };
-      groups.set(id, g);
+      accs.set(cause, g);
     }
-    g.count++;
-    g.rows.push(i);
-    // The group shows the newest message.
-    if (t >= g.last) {
-      g.last = t;
-      if (err) g.message = cleanMessage(err);
-    }
-    if (t < g.first) g.first = t;
-    if (!g.message && err) g.message = cleanMessage(err);
     const b = slot.get(bucketKey(tb, i));
+    // Counted as Overview counts them (stats.ts add): a local rejection as blocked, a try handed on as rescued.
+    const handedOn = tb.handedOn[i] === 1;
+    if (isRejected(tb, i)) {
+      g.blocked++;
+      if (b !== undefined) trend[b].blocked++;
+    } else if (handedOn) g.rescued++;
+    else if (tb.canceled[i]) g.canceled++;
+    else {
+      g.failed++;
+      if (b !== undefined) trend[b].failed++;
+    }
     if (b !== undefined) g.series[b]++;
+    g.rows.push(i);
+    const rawKey = `${tb.status[i]}\u0001${tb.provider.ids[i]}\u0001${tb.err.ids[i]}`;
+    let m = g.raw.get(rawKey);
+    if (!m) {
+      m = { cause, row: i, rows: [], rescued: 0 };
+      g.raw.set(rawKey, m);
+    }
+    m.rows.push(i);
+    if (handedOn && !isRejected(tb, i)) m.rescued++;
   }
-  const now = Date.now();
-  // Groups are marked active only while the window reaches the present.
-  const live = win.end >= now - 60000;
-  const brief = (g: GroupAcc): AnomalyGroupBrief => {
-    const top = (dim: DimensionId): TopTally => {
-      const all = tally(tb, g.rows, dim);
-      return { top: all.slice(0, 3), n: all.length };
-    };
+
+  // "Account keeps failing" is no cause of a message: its item belongs to the causes of the account's failed tries
+  // since the item began, so the reader finds it below the box like any other.
+  const failingIds = new Map<CauseId, string[]>();
+  const failing = nowData.open.filter((a) => a.cause === "failing");
+  if (failing.length) {
+    const since = new Map(failing.map((a) => [a.scope.id, { id: a.id, t: Date.parse(a.first) }]));
+    for (const g of accs.values()) {
+      if (CAUSES[g.cause].advice !== "watch") continue;
+      const held = new Set<string>();
+      for (const i of g.rows) {
+        const f = since.get(DIMENSIONS.account.id(tb, i));
+        if (f && tb.t[i] >= f.t) held.add(f.id);
+      }
+      if (held.size)
+        failingIds.set(
+          g.cause,
+          failing.filter((a) => held.has(a.id)).map((a) => a.id),
+        );
+    }
+  }
+  const openAt = new Map<CauseId, number>();
+  nowData.open.forEach((a, k) => {
+    for (const [c, ids] of failingIds) if (ids.includes(a.id) && !openAt.has(c)) openAt.set(c, k);
+    if (!openAt.has(a.cause)) openAt.set(a.cause, k);
+  });
+
+  // Raw messages that differ only in numbers are one message.
+  const messageRows = new Map<string, number[]>();
+  const causes: CauseGroup[] = [...accs.values()].sort(causeOrder(openAt)).map((g) => {
+    const held = failingIds.get(g.cause) || [];
+    const merged = new Map<string, CauseMessage & { lastT: number }>();
+    for (const m of g.raw.values()) {
+      const i = m.row;
+      const provider = tb.providerName.at(i) || tb.provider.at(i);
+      const id = JSON.stringify([g.cause, tb.status[i], tb.provider.at(i), tb.err.derived(causeText, i)]);
+      let x = merged.get(id);
+      if (!x) {
+        x = { id, message: "", provider, status: tb.status[i], count: 0, rescued: 0, last: "", lastT: -1 };
+        merged.set(id, x);
+      }
+      x.count += m.rows.length;
+      x.rescued += m.rescued;
+      // m.rows is newest first: the message shows its newest wording.
+      const newest = m.rows[0];
+      if (tb.t[newest] > x.lastT) {
+        x.lastT = tb.t[newest];
+        x.last = localStamp(x.lastT, tb.clock);
+        x.message = cleanMessage(tb.err.at(newest));
+      }
+      const list = messageRows.get(id);
+      if (list) list.push(...m.rows);
+      else messageRows.set(id, [...m.rows]);
+    }
+    const messages = [...merged.values()]
+      .sort((a, b) => b.count - a.count || b.lastT - a.lastT)
+      .map(({ lastT: _, ...x }): CauseMessage => x);
     return {
-      id: g.id,
-      kind: g.kind,
-      status: g.status,
-      provider: g.provider,
-      message: g.message || causeOf(g.kind, tb, g.rows[0]),
-      count: g.count,
-      first: localStamp(g.first, tb.clock),
-      last: localStamp(g.last, tb.clock),
-      // Answered requests are no failure in progress; a group's rows share their cause, so its first tells.
-      active: live && g.last >= now - HOUR && !answered(g.kind, tb, g.rows[0]),
+      cause: g.cause,
+      advice: CAUSES[g.cause].advice,
+      openItems: nowData.open.filter((a) => a.cause === g.cause).length + held.length,
+      failing: held,
+      failed: g.failed,
+      blocked: g.blocked,
+      canceled: g.canceled,
+      rescued: g.rescued,
+      last: localStamp(tb.t[g.rows[0]], tb.clock),
       series: g.series,
-      accounts: top("account"),
-      keys: top("callerKey"),
-      models: top("model"),
+      messages: messages.slice(0, MAX_MESSAGES),
+      messageTotal: messages.length,
+      accounts: top(tb, g.rows, "account"),
+      keys: top(tb, g.rows, "callerKey"),
+      models: top(tb, g.rows, "model"),
     };
-  };
-  const sel = picked ? (groups.get(picked) ?? null) : null;
-  const shown = sel ? sel.rows : rows;
+  });
+
+  const cause = isCause(wanted) ? wanted : "";
+  let shown: number[] = listed;
+  if (msg) {
+    // A message's rows come from several raw messages, each newest first: rows are in time order by index.
+    shown = (messageRows.get(msg) || []).sort((a, b) => b - a);
+    if (cause) shown = shown.filter((i) => classify(tb, i) === cause);
+  } else if (cause) shown = accs.get(cause)?.rows || [];
   const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
   const p = Math.min(Math.max(1, page), pages);
-  const topGroups = [...groups.values()].sort((a, b) => b.count - a.count || b.last - a.last).slice(0, MAX_GROUPS);
-  // The page lists the first groups by count, or by last seen; it asks for another's parts when expanded.
-  const listedFirst = new Set([
-    ...topGroups.slice(0, INITIAL_GROUPS),
-    ...[...topGroups].sort((a, b) => b.last - a.last).slice(0, INITIAL_GROUPS),
-  ]);
-  const groupParts: Record<string, AnomalyGroupParts> = {};
-  for (const g of listedFirst) if (g !== sel) groupParts[g.id] = partsOf(tb, g.rows, kindOfRow);
-  const group: AnomalyGroupDetail | null = sel && { ...brief(sel), ...partsOf(tb, sel.rows, kindOfRow) };
-  return {
-    kind,
-    counts,
+  const health: FailuresHealth = {
     requests: st.calls,
-    tries: st.tries,
+    failed: st.errors,
     failureRate: st.failureRate,
+    blocked: st.rejected,
+    retriedOk: st.retriedOk,
+    canceled: st.canceled,
+    prev: prevWin && prevStat?.calls ? { label: prevWin.label, failureRate: prevStat.failureRate } : null,
     bucket: s.bucket,
     trend,
-    groups: topGroups.map(brief),
-    groupTotal: groups.size,
-    group,
-    groupParts,
+  };
+  return {
+    now: nowData,
+    health,
+    causes,
+    cause,
+    msg,
     records,
     events: (records ? shown.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE) : shown.slice(0, FOLDED_EVENTS)).map(
-      (i): EventRow => ({ ...eventOf(tb, i, kindOfRow(i)), session: tb.session.at(i) }),
+      (i): EventRow => {
+        const e: EventRow = { ...eventOf(tb, i), session: tb.session.at(i), cause: classify(tb, i) };
+        if (tb.handedOn[i] && !isRejected(tb, i)) e.rescued = true;
+        return e;
+      },
     ),
     shownTotal: shown.length,
     page: p,

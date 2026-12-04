@@ -153,3 +153,60 @@ test("the overview carries the month's projection, and the AI snapshot states it
   assert.ok(line, summary);
   assert.ok(line.includes(withLang("en", () => fmtMoney(d.month.projected))), line);
 });
+
+test("overview alerts: what needs the reader comes first whatever the filters, and failures in the last hour only when no item names them", async () => {
+  const now = Date.now();
+  const onHold =
+    "Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai/restricted";
+  const held = [1, 2, 3].map((k) => req(now - k * 60_000, { providerAccount: "x@a", status: 403, err: onHold }));
+  const other = [4, 5, 6].map((k) => req(now - k * 60_000, { providerAccount: "z@a", status: 502, err: "boom" }));
+  const alertsOf = async (rows, query = "period=today") =>
+    withLang(
+      "en",
+      async () => (await build(stubMagpie(), ledgerOf(rows), "overview", new URLSearchParams(query))).data.alerts,
+    );
+
+  const named = await alertsOf(held);
+  assert.deepEqual(named, [
+    { level: "danger", text: "1 thing needs you: Claude · x@a Suspended", to: { view: "anomalies" } },
+  ]);
+  assert.deepEqual(await alertsOf(held, "period=yesterday&callerKey=k9"), named);
+
+  const both = await alertsOf([...held, ...other]);
+  assert.deepEqual(
+    both.map((a) => [a.level, a.text, a.to]),
+    [
+      ["danger", "1 thing needs you: Claude · x@a Suspended", { view: "anomalies" }],
+      // The three on x@a are the item's: the alert counts the other three.
+      ["warn", "Requests failed in the last hour: 3", { view: "anomalies", period: "hours", hours: 1 }],
+    ],
+  );
+  const two = await alertsOf([...held, req(now - 60_000, { providerAccount: "w@a", status: 401, err: "" })]);
+  assert.equal(two[0].text, "2 things need you: Claude · x@a Suspended");
+});
+
+test("a gateway key's recent failures are how its requests ended: a 529 handed on to an account that answered is none", async () => {
+  const now = Date.now() - 2 * HOUR;
+  const rows = [];
+  for (let k = 0; k < 5; k++) {
+    const route = 9_400_000 + k;
+    rows.push(req(now + k * 60_000, { route_id: route, providerAccount: "y@a", tries: 2 }));
+    rows.push(
+      req(now + k * 60_000 + 10, {
+        route_id: route,
+        providerAccount: "x@a",
+        status: 529,
+        err: "Overloaded",
+        handed_on: true,
+      }),
+    );
+  }
+  rows.push(req(now + 10 * 60_000, { status: 502, err: "boom" }));
+  const d = await overviewOf(ledgerOf(rows), "period=24h&callerKey=k1");
+  assert.equal(d.kpi.errors, 1);
+  assert.equal(d.key.failedTotal, d.kpi.errors);
+  assert.deepEqual(
+    d.key.failed.map((e) => e.message),
+    ["boom"],
+  );
+});

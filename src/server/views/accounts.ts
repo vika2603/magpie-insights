@@ -25,9 +25,11 @@ import {
 } from "../stats.ts";
 import type { DayClock } from "../util.ts";
 import { activeCooldowns, localStamp } from "../util.ts";
+import { attentionByScope, attentionSpan, needsYou } from "./attention.ts";
 import { previousWindow } from "./baseline.ts";
 import {
   accountKey,
+  accountState,
   cleanMessage,
   cyclePoints,
   fetchAccounts,
@@ -35,6 +37,7 @@ import {
   fetchTrace,
   gatewayKeys,
   headWindow,
+  indexAccounts,
   mergeQuotas,
   pace,
   quotaBurn,
@@ -277,15 +280,10 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
     if (idx > 0) lifted.set(accountKey(k.slice(0, idx), k.slice(idx + 1)), until);
   }
   const quotas = mergeQuotas(q.data);
-  const hasAccList = accList !== null;
-  const accMeta = new Map<string, AccountRecord>();
   // magpie lists its upstream API keys as accounts too; a key's `id` is the fingerprint rows carry.
-  const keyMeta = new Map<string, AccountRecord>();
-  for (const a of accList || []) {
-    if (a.user) accMeta.set(accountKey(a.provider, a.user), a);
-    if (a.label) accMeta.set(accountKey(a.provider, a.label), a);
-    if (a.id) keyMeta.set(accountKey(a.provider, a.id), a);
-  }
+  const listed = indexAccounts(accList);
+  const accMeta = listed.byUser;
+  const keyMeta = listed.byKey;
   const history = new Map<string, Map<string, QuotaHistoryPoint[]>>();
   for (const x of histList) {
     const k = accountKey(x.provider, x.user);
@@ -330,10 +328,13 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
     win,
     ...(prevWin ? [prevWin] : []),
     { start: healthEnd - HOUR, end: healthEnd },
-    { start: now - 7 * DAY, end: now + 1 },
+    attentionSpan(now),
     { start: now - 24 * HOUR, end: now + 1 },
     ...cycleSpans,
   ]);
+  const needs = needsYou(ledger, tb, accList, q.data ?? null, now);
+  const accountAttention = attentionByScope(needs, "account");
+  const keyAttention = attentionByScope(needs, "key");
   const others = filtersOf(ui);
   delete others.callerKey;
   const rows = select(tb, win, others);
@@ -353,10 +354,12 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
   const usage = new Map<string, Usage>();
   for (const [k, last] of lastBy(ledger, "accounts.lastUse", usageKey, isUsage))
     usage.set(k, { last, calls: 0, errors: 0, err: "", hits: [] });
+  // Errors count failed tries, those magpie handed on to another account too: an account refused behind failover
+  // fails every try sent to it, though its requests end on others.
   for (let i = tb.lowerBound(healthEnd - HOUR), end = tb.lowerBound(healthEnd); i < end; i++) {
-    const u = isRequest(tb, i) ? usage.get(usageKey(i)) : undefined;
+    const u = isUsage(tb, i) ? usage.get(usageKey(i)) : undefined;
     if (!u) continue;
-    u.calls += tb.weight(i);
+    if (isRequest(tb, i)) u.calls += tb.weight(i);
     if (isFailed(tb, i)) {
       u.errors++;
       const err = tb.err.at(i);
@@ -399,14 +402,8 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
     for (const x of paced) if (!heads.includes(x)) stops.delete(x.p.name);
     const windows = paced.map((x) => x.p);
     const remote = qt?.from || "";
-    let state: AccountQuota["state"] = "";
-    // The account list holds this computer's signed-in accounts and upstream keys: not a remote
-    // magpie's accounts, and not the seats of plans bought with a key.
     const signedIn = !qt?.kind || qt.kind === "subscription";
-    if (hasAccList && !remote) {
-      if (meta) state = meta.on === false ? "disabled" : "active";
-      else if (mayBeRemoved && signedIn) state = "removed";
-    }
+    const state: AccountQuota["state"] = accountState(listed, meta, remote, mayBeRemoved && signedIn);
     const alias = qt?.alias || (meta?.label && meta.label !== meta.user ? meta.label : "");
     const pin = meta?.pin || (meta?.provider && meta?.id ? `${meta.provider}/${meta.id}` : "");
     const resetCount = qt?.resets ? (qt.resets.count ?? qt.resets.each?.length ?? 0) : 0;
@@ -548,6 +545,7 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
       moreKeys: Math.max(0, byKey.length - MAX_KEYS_PER_ACCOUNT),
       byAgent: shares(accRows, "agent", accStat.cost).slice(0, MAX_PARTS),
       byModel: shares(accRows, "model", accStat.cost).slice(0, MAX_PARTS),
+      attention: accountAttention.get(id) || null,
     });
   }
   // Accounts with a quota but no use in the period.
@@ -578,6 +576,7 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
         moreKeys: 0,
         byAgent: [],
         byModel: [],
+        attention: accountAttention.get(id) || null,
       });
     }
   }
@@ -611,6 +610,7 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
             periodCost: perKey.get(k.id)?.cost || 0,
             periodCalls: perKey.get(k.id)?.calls || 0,
             burnPerHour,
+            attention: keyAttention.get(k.id) || null,
           };
         })
         .sort((a, b) => b.periodCost - a.periodCost || a.name.localeCompare(b.name))

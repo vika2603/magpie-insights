@@ -401,7 +401,7 @@ export function OverviewView({
             <button
               type="button"
               className={`inline-link${k.rejected ? " warn-text" : ""}`}
-              onClick={() => onGo({ view: "anomalies", kind: "rejected" })}
+              onClick={() => onGo({ view: "anomalies" })}
             >
               {t("Rejected: {n}", { n: fmtCount(k.rejected) })}
             </button>

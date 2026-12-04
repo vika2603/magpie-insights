@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { VIEWS } from "../shared/constants";
 import { IS_MAC } from "./components/PageChrome";
 import { imeKey } from "./components/Primitives";
-import type { UrlChanges } from "./urlState";
+import type { LocalUi, UrlChanges } from "./urlState";
 
 const isTextField = (el: Element | null): boolean =>
   el instanceof HTMLElement &&
@@ -22,6 +22,8 @@ export interface ShortcutTargets {
   closeDock: () => void;
   go: (changes: UrlChanges, opts?: { replace?: boolean }) => Promise<void>;
   stepBy: (delta: -1 | 1) => Promise<void>;
+  /** Changes controls that only show data the page has, such as the failures view's open cause panel. */
+  setUi: (patch: Partial<LocalUi>) => void;
 }
 
 /**
@@ -78,8 +80,13 @@ export function useShortcuts(targets: ShortcutTargets): void {
           void k.go({ cell: null }, { replace: true });
           return;
         }
-        if (Q.get("group")) {
-          void k.go({ group: null, page: null });
+        // The failures log narrowed to one message from a cause panel, then that panel.
+        if (Q.get("msg")) {
+          void k.go({ msg: null, page: null });
+          return;
+        }
+        if (Q.get("fo")) {
+          k.setUi({ failOpen: "" });
           return;
         }
         return;

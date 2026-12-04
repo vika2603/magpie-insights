@@ -1,56 +1,41 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AnomalyKind } from "../../shared/constants";
-import { INITIAL_GROUPS } from "../../shared/constants";
+// Failures & retries: what needs the reader now, then the range's health, its failures by what they mean and whether
+// to act, and the full log, folded. The first box ignores the range and the filters; the rest follow them.
+import React, { useState, useSyncExternalStore } from "react";
+import type { CauseId } from "../../shared/causes";
+import {
+  adviceText,
+  attentionWho,
+  CAUSES,
+  closedText,
+  countsText,
+  failingText,
+  impactText,
+  requestsText,
+  searchPhrase,
+} from "../../shared/causes";
+import { FILTERS } from "../../shared/constants";
 import { filterValueOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
-import type { LoadedPage } from "../../shared/types";
-import type {
-  AnomaliesData,
-  AnomalyGroupBrief,
-  AnomalyGroupDetail,
-  AnomalyGroupParts,
-  AnomalyTrendPoint,
-  TopTally,
-} from "../../shared/views";
+import type { FilterState, LoadedPage } from "../../shared/types";
+import type { Attention, CauseGroup, FailuresData, FailuresHealth, Tally, TopTally } from "../../shared/views";
 import { type BarStackBucket, BarStackChart } from "../components/Charts";
-import { SegGroup } from "../components/Controls";
-import { ArrowIcon, ExpandCaret, SparkleIcon } from "../components/Icons";
-import { MiniSpark } from "../components/Meters";
-import {
-  Badge,
-  Card,
-  CardNote,
-  type HideTipFn,
-  KindBadge,
-  kindLabel,
-  pressable,
-  type ShowTipFn,
-} from "../components/Primitives";
-import { EmptyRow, Pager, TableScroll, Th } from "../components/Table";
-import { KIND_NOTE, KIND_SLOT } from "../constants";
-import { fmtAgo, fmtClock, fmtCount, fmtMs, fmtNames, fmtPct, fmtRangeName, kindColor } from "../format";
-import type { UrlChanges } from "../urlState";
+import { AlertIcon, CheckIcon, ExpandCaret, EyeIcon, FigureIcon, SparkleIcon } from "../components/Icons";
+import { Badge, Card, CardNote, type HideTipFn, pressable, type ShowTipFn } from "../components/Primitives";
+import { EmptyRow, Pager, TableScroll } from "../components/Table";
+import { fmtAgo, fmtClock, fmtCount, fmtPct, fmtRangeName } from "../format";
+import type { LocalUi, UrlChanges } from "../urlState";
 
-type TrendKind = keyof Omit<AnomalyTrendPoint, "time" | "calls">;
-
-/** The kinds each tab's chart stacks: those its count adds up. */
-const TREND_KINDS: Record<AnomalyKind, readonly TrendKind[]> = {
-  problems: ["error", "rejected"],
-  error: ["error"],
-  rejected: ["rejected"],
-  canceled: ["canceled"],
-  retried: ["retried"],
-};
+/** Open items the box lists before "more". */
+const FIRST_ITEMS = 5;
 
 export interface AnomaliesViewProps {
   state: LoadedPage<"anomalies">;
-  problemSort: string;
-  showAllProblems: boolean;
-  onChangeProblemSort: (sort: string) => void;
-  onToggleAllProblems: () => void;
+  /** The open cause panel (URL `fo`), a cause id or "". */
+  openCause: string;
+  /** Whether the recently resolved items are shown (URL `fr`). */
+  showResolved: boolean;
+  onUi: (patch: Partial<LocalUi>) => void;
   onGo: (changes: UrlChanges) => void;
-  /** Parts of a group the view data does not have; null when they did not arrive or the group opens by navigation. */
-  onLoadGroupParts: (id: string) => Promise<AnomalyGroupParts | null>;
   onAskAi: (prompt: string) => void;
   onShowTip: ShowTipFn;
   onHideTip: HideTipFn;
@@ -58,458 +43,647 @@ export interface AnomaliesViewProps {
 
 export function AnomaliesView({
   state,
-  problemSort,
-  showAllProblems,
-  onChangeProblemSort,
-  onToggleAllProblems,
+  openCause,
+  showResolved,
+  onUi,
   onGo,
-  onLoadGroupParts,
   onAskAi,
   onShowTip,
   onHideTip,
 }: AnomaliesViewProps) {
   const d = state.data;
-  const c = d.counts;
-  const trendKinds = TREND_KINDS[d.kind];
-
-  const stacks: BarStackBucket[] = useMemo(
-    () =>
-      d.trend.map((b) => {
-        const parts = trendKinds.filter((k) => b[k]).map((k) => ({ id: k, slot: KIND_SLOT[k], v: b[k] }));
-        return { time: b.time, total: parts.reduce((a, x) => a + x.v, 0), parts };
-      }),
-    [d.trend, trendKinds],
-  );
-
-  const sortedGroups = useMemo(() => {
-    const list = [...d.groups];
-    if (problemSort === "last") {
-      list.sort((a, b) => (a.last < b.last ? 1 : -1));
-    }
-    return list;
-  }, [d.groups, problemSort]);
-
-  // A group the address names opens; new data leaves the open group open while it is listed.
-  const [openGroupId, setOpenGroupId] = useState<string>(() => d.group?.id || "");
-  const urlGroup = d.group?.id || "";
-  useEffect(() => {
-    if (urlGroup) setOpenGroupId(urlGroup);
-  }, [urlGroup]);
-
-  // The open group's parts as last shown. New data sends parts only for the groups listed first, so a group that a
-  // poll moves out of them keeps these until its parts are fetched again. A closed group's count only for the data
-  // they came with.
-  const [held, setHeld] = useState<{ id: string; of: AnomaliesData; parts: AnomalyGroupParts } | null>(null);
-  const [pendingId, setPendingId] = useState("");
-  const dataRef = useRef(d);
-  dataRef.current = d;
-  const partsOf = (id: string): AnomalyGroupParts | undefined =>
-    sentParts(d, id) || (held?.id === id && (held.of === d || id === openGroupId) ? held.parts : undefined);
-
-  useEffect(() => {
-    if (!openGroupId) return;
-    if (!d.groups.some((g) => g.id === openGroupId)) {
-      setOpenGroupId("");
-      return;
-    }
-    const sent = sentParts(d, openGroupId);
-    if (sent) {
-      setHeld((h) => (h?.id === openGroupId && h.parts === sent ? h : { id: openGroupId, of: d, parts: sent }));
-      return;
-    }
-    if (held?.id === openGroupId && held.of === d) return;
-    const id = openGroupId;
-    let current = true;
-    void onLoadGroupParts(id).then((parts) => {
-      if (current && parts) setHeld({ id, of: d, parts });
-    });
-    return () => {
-      current = false;
-    };
-  }, [d, held, openGroupId, onLoadGroupParts]);
-
-  // The page's address as far as the data goes: a poll keeps it, a navigation changes it.
-  const place = JSON.stringify([state.filter, d.kind, d.page, d.records, urlGroup]);
-  // Rows the list keeps at this address: a group opened past the first ones keeps its row there once closed, until
-  // Collapse to top 15 or another address.
-  const [reach, setReach] = useState({ place, rows: 0 });
-  const kept = reach.place === place ? reach.rows : 0;
-  // Room under the view, so that closing a group near the page's end does not pull the page up under the reader.
-  // It is always just what keeps the reader's place reachable: how far the window's bottom lies past the page's end
-  // without it, or none. So it gives way as the page grows or the reader scrolls up, and goes with another address.
-  const spaceRef = useRef<HTMLDivElement | null>(null);
-  const [space, setSpace] = useState({ place, px: 0 });
-  const spacePx = space.place === place ? space.px : 0;
-  /** Sets the room to what the reader's place needs once `leaving` px more of the page are gone. */
-  const fitSpace = (leaving = 0) => {
-    const page = document.documentElement.scrollHeight - (spaceRef.current?.offsetHeight ?? 0) - leaving;
-    const px = Math.max(0, Math.ceil(window.scrollY + window.innerHeight - page));
-    setSpace((s) => (s.place === place && s.px === px ? s : { place, px }));
-  };
-  const fitSpaceRef = useRef(fitSpace);
-  fitSpaceRef.current = fitSpace;
-  // With no room, the browser already keeps the page as long as the reader's place needs.
-  useLayoutEffect(() => {
-    if (spacePx) fitSpaceRef.current();
-  });
-  useEffect(() => {
-    if (!spacePx) return;
-    const fit = () => fitSpaceRef.current();
-    window.addEventListener("scroll", fit, { passive: true });
-    window.addEventListener("resize", fit);
-    return () => {
-      window.removeEventListener("scroll", fit);
-      window.removeEventListener("resize", fit);
-    };
-  }, [spacePx]);
-
-  const closeGroup = () => {
-    // Measured before the panel leaves: once the page is shorter, the browser has already moved the reader.
-    fitSpace(document.querySelector<HTMLElement>("table.problems tr.sub")?.offsetHeight ?? 0);
-    setOpenGroupId("");
-  };
-
-  const toggleGroup = async (g: AnomalyGroupBrief, open: boolean) => {
-    if (open) {
-      closeGroup();
-      return;
-    }
-    if (partsOf(g.id)) {
-      setOpenGroupId(g.id);
-      return;
-    }
-    if (pendingId === g.id) return;
-    setPendingId(g.id);
-    const parts = await onLoadGroupParts(g.id);
-    setPendingId((p) => (p === g.id ? "" : p));
-    if (!parts || dataRef.current !== d) return;
-    setHeld({ id: g.id, of: d, parts });
-    setOpenGroupId(g.id);
-  };
-
-  // The list reaches as far as an open group listed after the first ones, and as far as it reached at this address.
-  const openIdx = openGroupId && partsOf(openGroupId) ? sortedGroups.findIndex((g) => g.id === openGroupId) : -1;
-  const limit = showAllProblems ? sortedGroups.length : Math.max(INITIAL_GROUPS, kept, openIdx + 1);
-  const visibleGroups = sortedGroups.slice(0, limit);
-  useEffect(() => {
-    if (!showAllProblems && openIdx + 1 > kept) setReach({ place, rows: openIdx + 1 });
-  }, [kept, openIdx, place, showAllProblems]);
-
-  const collapseGroups = () => {
-    if (openIdx >= INITIAL_GROUPS) setOpenGroupId("");
-    setReach({ place, rows: 0 });
-    if (showAllProblems) onToggleAllProblems();
-  };
-
-  const scopeNames = (x: TopTally, label: string) => (x.n ? `${label} ${fmtNames(x)}` : "");
-
-  // An address that opens the records for a group or a later page shows the records, not the open group's row.
-  const recordsFocus = d.records && (Boolean(d.group) || d.page > 1);
-
-  const jumpRecords = (gid: string) => {
-    if (d.records && d.group?.id === gid) {
-      document.getElementById("records-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
-      return;
-    }
-    onGo({ group: gid, records: 1, page: null });
-  };
-
   return (
     <>
-      <div className="section">
-        <KindTabs>
-          <SegGroup
-            items={[
-              ["problems", t("Action needed: {n}", { n: fmtCount(c.problems) })],
-              ["error", t("Upstream failures: {n}", { n: fmtCount(c.error) })],
-              ["rejected", t("Local rejections: {n}", { n: fmtCount(c.rejected) })],
-              ["canceled", t("Client cancellations: {n}", { n: fmtCount(c.canceled) })],
-              ["retried", t("Retries: {n}", { n: fmtCount(c.retried) })],
-            ]}
-            current={d.kind}
-            onSelect={(id) => onGo({ kind: id, group: null, page: null })}
-          />
-        </KindTabs>
-      </div>
-
-      <Card
-        head={
-          <>
-            <b>{d.kind === "retried" ? t("Retry trend") : t("Failure trend")}</b>
-            {trendKinds.length > 1 && (
-              <div className="legend inline">
-                {trendKinds.map((k) => (
-                  <span key={k}>
-                    <i className="dot" style={{ background: kindColor(k) }} />
-                    {kindLabel(k)}
-                  </span>
-                ))}
-              </div>
-            )}
-            <span className="grow" />
-            <span className="fl-rates">
-              <span title={t("Failed requests ({n} / {total})", { n: fmtCount(c.error), total: fmtCount(d.requests) })}>
-                {t("Failure rate")}{" "}
-                <b className={(d.failureRate ?? 0) >= 0.02 ? "bad" : undefined}>{fmtPct(d.failureRate, 2)}</b>
-              </span>
-              <span>
-                {t("Tries handed on to the next account")} <b>{fmtCount(c.handedOn)}</b>
-              </span>
-            </span>
-          </>
-        }
-      >
-        <BarStackChart
-          id="fail-trend"
-          height={120}
-          stacks={stacks}
-          metric="calls"
-          hourly={d.bucket === "hour"}
-          label={kindLabel}
-          empty={trendEmpty(d)}
-          imageTitle={`${d.kind === "retried" ? t("Retry trend") : t("Failure trend")} · ${fmtRangeName(state.filter)}`}
-          onShowTip={onShowTip}
-          onHideTip={onHideTip}
-        />
-      </Card>
-
-      <Card
-        head={
-          <>
-            <b>{d.kind === "retried" ? t("Retry outcomes") : t("Issue")}</b>
-            <CardNote
-              text={t("{note}; grouped by reason, click a group to view impact and samples", {
-                note: KIND_NOTE[d.kind] ? t(KIND_NOTE[d.kind]) : "",
-              })}
-            />
-            <span className="grow" />
-            <SegGroup
-              items={[
-                ["count", t("By count")],
-                ["last", t("By last seen")],
-              ]}
-              current={problemSort}
-              onSelect={onChangeProblemSort}
-            />
-          </>
-        }
-      >
-        <TableScroll>
-          <table className="problems">
-            <thead>
-              <tr>
-                <th>
-                  <span className="fl-wide">{t("Type")}</span>
-                </th>
-                <th>{t("Reason & impact")}</th>
-                <th className="n fl-wide-col">{t("Trend")}</th>
-                <th className="n">{t("Count")}</th>
-                <th className="n">{t("Last seen")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleGroups.length > 0 ? (
-                visibleGroups.map((g) => {
-                  const parts = partsOf(g.id);
-                  const detail: AnomalyGroupDetail | null = parts ? { ...g, ...parts } : null;
-                  const open = openGroupId === g.id && Boolean(detail);
-                  const scope = [
-                    g.provider,
-                    scopeNames(g.accounts, t("Account")),
-                    scopeNames(g.keys, t("Key")),
-                    scopeNames(g.models, t("Model")),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ");
-                  // the scope line also holds the status, and on Action needed the kind, where a narrow table leaves
-                  // out the Type column
-                  const scopeTitle = [
-                    `${d.kind === "problems" ? `${kindLabel(g.kind)} ` : ""}${g.status || "—"}`,
-                    scope,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ");
-                  return (
-                    <React.Fragment key={g.id}>
-                      <tr
-                        className={`problem${open ? ` picked${recordsFocus ? "" : " is-focus"}` : ""}`}
-                        aria-expanded={open}
-                        aria-busy={pendingId === g.id || undefined}
-                        {...pressable(() => void toggleGroup(g, open))}
-                      >
-                        <td className="kind">
-                          <ExpandCaret open={open} />
-                          <span className="fl-wide">
-                            <KindBadge kind={g.kind} />
-                            <span className="faint"> {g.status || "—"}</span>
-                          </span>
-                        </td>
-                        <td className="cause">
-                          <div className="line" title={g.message}>
-                            {g.message}
-                          </div>
-                          <div className="scope" title={scopeTitle}>
-                            <span className="fl-narrow">
-                              {d.kind === "problems" && (
-                                <>
-                                  <KindBadge kind={g.kind} />{" "}
-                                </>
-                              )}
-                              {g.status || "—"}
-                              {scope ? " · " : ""}
-                            </span>
-                            {scope || " "}
-                          </div>
-                        </td>
-                        <td className="n fl-wide-col">
-                          <MiniSpark values={g.series} color={kindColor(g.kind)} />
-                        </td>
-                        <td className="n">
-                          <b>{fmtCount(g.count)}</b>
-                        </td>
-                        <td className="n when">
-                          {g.active && <Badge kind="danger">{t("In progress")}</Badge>}
-                          <div>{fmtAgo(g.last)}</div>
-                          <div className="faint">{fmtClock(g.last)}</div>
-                        </td>
-                      </tr>
-                      {open && detail && (
-                        <tr className="sub">
-                          <td colSpan={5}>
-                            <GroupDetailPanel
-                              group={detail}
-                              onGo={onGo}
-                              onAskAi={onAskAi}
-                              onJumpRecords={() => jumpRecords(g.id)}
-                            />
-                          </td>
-                        </tr>
-                      )}
-                    </React.Fragment>
-                  );
-                })
-              ) : (
-                <EmptyRow cols={5} hint={t("Pick a longer range or clear the filters.")}>
-                  {t("No matching requests in this time range")}
-                </EmptyRow>
-              )}
-              {sortedGroups.length > INITIAL_GROUPS && (
-                <tr>
-                  <td colSpan={5}>
-                    {limit < sortedGroups.length && (
-                      <button type="button" className="text" onClick={onToggleAllProblems}>
-                        {t("Show all issue groups ({n})", { n: sortedGroups.length })}
-                      </button>
-                    )}
-                    {limit > INITIAL_GROUPS && (
-                      <button type="button" className="text" onClick={collapseGroups}>
-                        {t("Collapse to top 15")}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </TableScroll>
-        {d.groupTotal > d.groups.length && (
-          <div className="quota-reset">
-            <span>
-              {t("Showing top {n} of {total} by count", { n: d.groups.length, total: fmtCount(d.groupTotal) })}
-            </span>
-          </div>
-        )}
-      </Card>
-
-      <Card
-        id="records-card"
-        className={`fl-records${recordsFocus ? " is-focus" : ""}`}
-        head={
-          <>
-            <button
-              type="button"
-              className="text fl-fold"
-              aria-expanded={d.records}
-              onClick={() => onGo({ records: d.records ? null : 1, page: null })}
-            >
-              <ExpandCaret open={d.records} />
-              <b>{t("Individual records")}</b>
-            </button>
-            {d.group && (
-              <span className="chip">
-                {t("Show selected group only")}
-                <button
-                  type="button"
-                  className="x"
-                  title={t("Show all")}
-                  onClick={() => onGo({ group: null, page: null })}
-                >
-                  ×
-                </button>
-              </span>
-            )}
-            {d.records && <CardNote text={t("Newest first; click a record to open its session")} />}
-          </>
-        }
-      >
-        {d.records && <RecordsTable data={d} onGo={onGo} />}
-      </Card>
-      {spacePx > 0 && <div ref={spaceRef} className="fl-space" aria-hidden="true" style={{ height: spacePx }} />}
+      <NowBox data={d} showResolved={showResolved} onUi={onUi} onGo={onGo} />
+      <HealthCard health={d.health} filter={state.filter} onShowTip={onShowTip} onHideTip={onHideTip} />
+      <CauseList causes={d.causes} open={d.now.open} openCause={openCause} onUi={onUi} onGo={onGo} onAskAi={onAskAi} />
+      <FailureLog data={d} onGo={onGo} />
     </>
   );
 }
 
-/** The table width up to which a group's row gives its reason two lines (`@container (max-width: 640px)`, app.css). */
-const NARROW_TABLE_PX = 640;
+/* ------------------------------ Shared bits ------------------------------ */
 
-/** The parts of group `id` that came with the view data, if it sent them. */
-const sentParts = (d: AnomaliesData, id: string): AnomalyGroupParts | undefined =>
-  d.groupParts[id] || (d.group?.id === id ? d.group : undefined);
+const NARROW = "(max-width: 720px)";
+const watchNarrow = (onChange: () => void) => {
+  const query = window.matchMedia(NARROW);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+};
+const isNarrow = () => window.matchMedia(NARROW).matches;
 
-function trendEmpty(d: AnomaliesData): string {
-  if (!d.requests) return t("No requests in this time range");
-  return d.kind === "retried" ? t("No retries in this time range") : t("No failures in this time range");
+/** "00:18" for a time today, else "12-04 20:53". */
+function shortStamp(iso: string): string {
+  const full = fmtClock(iso);
+  const today = fmtClock(new Date().toISOString()).slice(0, 5);
+  return full.startsWith(today) ? full.slice(6) : full;
 }
 
-/**
- * Marks the sides of the kind tabs' box that have tabs out of view. A tab scrolled into view leaves the box's 2px
- * padding beyond it, which is no tab.
- */
-function markEdges(wrap: HTMLElement | null): void {
-  const box = wrap?.firstElementChild;
-  if (!wrap || !box) return;
-  wrap.classList.toggle("more-left", box.scrollLeft > 3);
-  wrap.classList.toggle("more-right", box.scrollLeft + box.clientWidth < box.scrollWidth - 3);
-}
-
-/**
- * The kind tabs. On a phone they scroll sideways, and a band over each side that has tabs out of view fades them into
- * the page, as TableScroll fades a table's columns.
- */
-function KindTabs({ children }: { children: React.ReactNode }) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  // New counts change the tabs' widths, so every render marks the edges again.
-  useLayoutEffect(() => markEdges(ref.current));
-  useEffect(() => {
-    const wrap = ref.current;
-    const box = wrap?.firstElementChild;
-    if (!wrap || !box) return;
-    const mark = () => markEdges(wrap);
-    box.addEventListener("scroll", mark, { passive: true });
-    window.addEventListener("resize", mark);
-    return () => {
-      box.removeEventListener("scroll", mark);
-      window.removeEventListener("resize", mark);
-    };
-  }, []);
+function AdviceIcon({ advice, open }: { advice: CauseGroup["advice"]; open: boolean }) {
+  if (advice === "watch")
+    return (
+      <span className="advice watch">
+        <EyeIcon />
+      </span>
+    );
+  if (advice === "none")
+    return (
+      <span className="advice none">
+        <CheckIcon />
+      </span>
+    );
+  // A cause to fix is red only while something of it is open.
   return (
-    <div ref={ref} className="fl-kinds">
-      {children}
+    <span className={`advice fix${open ? " open" : ""}`}>
+      <AlertIcon />
+    </span>
+  );
+}
+
+/** Every filter cleared but the one given: a link's target shows its scope whatever the page filtered. */
+const onlyFilter = (dim: string, id: string): UrlChanges => ({
+  ...Object.fromEntries(FILTERS.map((k) => [k, null])),
+  [dim]: filterValueOf(id),
+});
+
+/** Requests: the newest of the item's scope over the last 7 days, found by its newest message's words. */
+function requestsOf(a: Attention): UrlChanges {
+  const phrase = searchPhrase(a.message);
+  return {
+    view: "requests",
+    mode: "records",
+    sort: "recent",
+    period: "7d",
+    from: null,
+    to: null,
+    fromAt: null,
+    toAt: null,
+    hours: null,
+    day: null,
+    ...onlyFilter(a.scope.kind === "key" ? "callerKey" : "account", a.scope.id),
+    q: phrase || null,
+  };
+}
+
+/* ------------------------------ Now ------------------------------ */
+
+function NowBox({
+  data: d,
+  showResolved,
+  onUi,
+  onGo,
+}: {
+  data: FailuresData;
+  showResolved: boolean;
+  onUi: (patch: Partial<LocalUi>) => void;
+  onGo: (changes: UrlChanges) => void;
+}) {
+  const { open, resolved, at } = d.now;
+  const [showAll, setShowAll] = useState(false);
+  const n = open.length;
+  const shown = showAll ? open : open.slice(0, FIRST_ITEMS);
+  const checked = <span className="faint fail-checked">{t("Checked {time}", { time: shortStamp(at) })}</span>;
+  return (
+    <section className={`subscription-card fail-now${n ? " has-open" : " quiet"}`} aria-label={t("Now")}>
+      {n > 0 ? (
+        <>
+          <div className="subscription-head">
+            <b>{n === 1 ? t("1 thing needs you") : t("{n} things need you", { n })}</b>
+            <span className="grow" />
+            {checked}
+          </div>
+          <ul className="fail-items">
+            {shown.map((a) => (
+              <NowItem key={a.id} a={a} onGo={onGo} />
+            ))}
+          </ul>
+          {n > shown.length && (
+            <button type="button" className="text action fail-more" onClick={() => setShowAll(true)}>
+              {t("{n} more ›", { n: n - shown.length })}
+            </button>
+          )}
+        </>
+      ) : (
+        <div className="fail-calm">
+          <div className="fail-calm-head">
+            <span className="advice none">
+              <CheckIcon />
+            </span>
+            <b>{t("Nothing needs you right now")}</b>
+            <span className="grow" />
+            {checked}
+          </div>
+          <div className="fail-calm-sub">
+            {t("Accounts and gateway keys are fine; the failures below need nothing from you.")}
+          </div>
+        </div>
+      )}
+      {resolved.length > 0 && (
+        <div className="fail-resolved">
+          <button
+            type="button"
+            className="text fail-fold"
+            aria-expanded={showResolved}
+            onClick={() => onUi({ failResolved: !showResolved })}
+          >
+            <ExpandCaret open={showResolved} />
+            {t("Resolved recently: {n}", { n: resolved.length })}
+          </button>
+          {showResolved && (
+            <ul className="fail-resolved-list">
+              {resolved.map((a) => (
+                <li key={a.id}>
+                  <span className="who">{attentionWho(a)}</span> {t(CAUSES[a.cause].label)}
+                  <span className="faint">
+                    {" · "}
+                    {shortStamp(a.first)}
+                    {" · "}
+                    {closedText(a, shortStamp(a.last))}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function NowItem({ a, onGo }: { a: Attention; onGo: (changes: UrlChanges) => void }) {
+  const narrow = useSyncExternalStore(watchNarrow, isNarrow, () => false);
+  const [open, setOpen] = useState(false);
+  const cause = CAUSES[a.cause];
+  const who = attentionWho(a);
+  const action = t(cause.action);
+  const explain = a.cause === "failing" ? t(cause.explain, { n: a.streak }) : t(cause.explain);
+  const accountLink = (label: string) => (
+    <button
+      type="button"
+      className="text action fail-btn"
+      onClick={() => onGo({ view: "accounts", row: `a:${a.scope.id}` })}
+    >
+      {label}
+    </button>
+  );
+  const buttons: React.ReactNode[] = [];
+  if (a.cause === "blocked")
+    buttons.push(<React.Fragment key="acct">{accountLink(t("Switch off in Accounts ›"))}</React.Fragment>);
+  else if (a.cause === "signedOut" || a.cause === "noCredit" || a.cause === "failing")
+    buttons.push(<React.Fragment key="acct">{accountLink(t("Open in Accounts ›"))}</React.Fragment>);
+  else if (a.cause === "keySetup")
+    buttons.push(
+      <button
+        key="key"
+        type="button"
+        className="text action fail-btn"
+        onClick={() => onGo({ view: "accounts", row: `k:${a.scope.id}` })}
+      >
+        {t("Open this key ›")}
+      </button>,
+    );
+  buttons.push(
+    <button key="req" type="button" className="text action fail-btn" onClick={() => onGo(requestsOf(a))}>
+      {t("View requests ›")}
+    </button>,
+  );
+  // On a phone the action sentence waits behind a tap on the item's head.
+  const head = narrow ? { ...pressable(() => setOpen((o) => !o)), "aria-expanded": open } : {};
+  return (
+    <li className={`fail-item${open ? " open" : ""}`} title={explain}>
+      <div className="fi-head" {...head}>
+        <span className="advice fix open">
+          <AlertIcon />
+        </span>
+        <b className="fi-label">{t(cause.label)}</b>
+        <span className="fi-who">{who}</span>
+        <span className="grow" />
+        {a.ongoing ? (
+          <span className="fi-live">
+            <i className="dot" />
+            {t("Still happening")}
+          </span>
+        ) : (
+          <span className="faint fi-last">{t("Last {ago}", { ago: fmtAgo(a.last) })}</span>
+        )}
+      </div>
+      <div className="fi-who-narrow">{who}</div>
+      {(!narrow || open) && <div className="fi-action">{action}</div>}
+      <div className="fi-foot">
+        <span className="fi-impact">
+          {t("Since {time}", { time: shortStamp(a.first) })} · {impactText(a)}
+          {a.appeal && (
+            <>
+              {" · "}
+              <span className="fi-appeal">{t("Appeal: {url}", { url: a.appeal.replace(/^https:\/\//, "") })}</span>
+            </>
+          )}
+        </span>
+        <span className="fi-buttons">{buttons}</span>
+      </div>
+    </li>
+  );
+}
+
+/* ------------------------------ Health ------------------------------ */
+
+/** "lower than the previous 7d" and the like: the rate against the previous period's, within a band of sameness. */
+function trendText(h: FailuresHealth): string {
+  if (!h.prev || h.failureRate === null) return "";
+  // The period's own name starts a sentence in English; inside one it does not.
+  const prev = h.prev.label.charAt(0).toLowerCase() + h.prev.label.slice(1);
+  const before = h.prev.failureRate ?? 0;
+  if (h.failureRate < before * 0.8) return t("lower than {prev}", { prev });
+  if (h.failureRate > before * 1.25 && h.failureRate > 0) return t("higher than {prev}", { prev });
+  return t("about the same as {prev}", { prev });
+}
+
+const SERIES_SLOT = { failed: 7, blocked: 8 } as const;
+
+function HealthCard({
+  health: h,
+  filter,
+  onShowTip,
+  onHideTip,
+}: {
+  health: FailuresHealth;
+  filter: FilterState | undefined;
+  onShowTip: ShowTipFn;
+  onHideTip: HideTipFn;
+}) {
+  const label = (id: string) => (id === "blocked" ? t("Blocked by magpie") : t("Failed"));
+  const stacks: BarStackBucket[] = h.trend.map((b) => {
+    const parts = (["failed", "blocked"] as const)
+      .filter((k) => b[k])
+      .map((k) => ({ id: k, slot: SERIES_SLOT[k], v: b[k] }));
+    return { time: b.time, total: parts.reduce((a, x) => a + x.v, 0), parts };
+  });
+  const charted = h.failed > 0 || h.blocked > 0;
+  const trend = trendText(h);
+  const rate = fmtPct(h.failureRate, 2);
+  const range = fmtRangeName(filter);
+  return (
+    <Card
+      className="fail-health"
+      head={
+        <>
+          <b>{t("Overall · {range}", { range })}</b>
+          {charted && (
+            <>
+              <span className="grow" />
+              <div className="legend inline">
+                {(["failed", "blocked"] as const).map((k) => (
+                  <span key={k}>
+                    <i className="dot" style={{ background: `var(--s${SERIES_SLOT[k] + 1})` }} />
+                    {label(k)}
+                  </span>
+                ))}
+              </div>
+            </>
+          )}
+        </>
+      }
+    >
+      <div className="fail-figures">
+        <span className="fig">{requestsText(h.requests)}</span>
+        {charted ? (
+          h.failed > 0 && (
+            <span className="fig">
+              <FigureIcon kind="failed" />
+              {trend
+                ? t("Failed {n} ({rate}, {trend})", { n: fmtCount(h.failed), rate, trend })
+                : t("Failed {n} ({rate})", { n: fmtCount(h.failed), rate })}
+            </span>
+          )
+        ) : (
+          <span className="fig ok">
+            <CheckIcon />
+            {t("No failures")}
+          </span>
+        )}
+        {h.blocked > 0 && (
+          <span className="fig">
+            <FigureIcon kind="blocked" />
+            {t("Blocked by magpie {n}", { n: fmtCount(h.blocked) })}
+          </span>
+        )}
+        {h.retriedOk > 0 && (
+          <span className="fig">
+            <FigureIcon kind="retried" />
+            {t("Succeeded on retry {n}", { n: fmtCount(h.retriedOk) })}
+          </span>
+        )}
+        {h.canceled > 0 && (
+          <span className="fig">
+            <FigureIcon kind="canceled" />
+            {t("Cancelled by the caller {n}", { n: fmtCount(h.canceled) })}
+          </span>
+        )}
+      </div>
+      {charted && (
+        <BarStackChart
+          id="fail-trend"
+          height={100}
+          stacks={stacks}
+          metric="calls"
+          hourly={h.bucket === "hour"}
+          label={label}
+          imageTitle={`${t("Failure trend")} · ${range}`}
+          onShowTip={onShowTip}
+          onHideTip={onHideTip}
+        />
+      )}
+    </Card>
+  );
+}
+
+/* ------------------------------ By cause ------------------------------ */
+
+function CauseList({
+  causes,
+  open,
+  openCause,
+  onUi,
+  onGo,
+  onAskAi,
+}: {
+  causes: CauseGroup[];
+  /** The open needs-you items, which name the failing accounts a cause holds. */
+  open: Attention[];
+  openCause: string;
+  onUi: (patch: Partial<LocalUi>) => void;
+  onGo: (changes: UrlChanges) => void;
+  onAskAi: (prompt: string) => void;
+}) {
+  const acting = causes.filter((g) => g.advice !== "none" || g.openItems > 0);
+  const calm = causes.filter((g) => g.advice === "none" && g.openItems === 0);
+  // The causes that need nothing stay folded into one line unless one of them is open.
+  const [showCalm, setShowCalm] = useState(false);
+  const calmShown = showCalm || calm.some((g) => g.cause === openCause);
+  const row = (g: CauseGroup) => (
+    <CauseRow
+      key={g.cause}
+      g={g}
+      failing={open.filter((a) => g.failing.includes(a.id))}
+      open={openCause === g.cause}
+      onToggle={() => onUi({ failOpen: openCause === g.cause ? "" : g.cause })}
+      onGo={onGo}
+      onAskAi={onAskAi}
+    />
+  );
+  return (
+    <Card
+      className="fail-causes"
+      head={
+        <>
+          <b>{t("By cause")}</b>
+          {causes.length > 0 && (
+            <CardNote text={t("Click a row to read the original errors and see which accounts and keys it hit")} />
+          )}
+        </>
+      }
+    >
+      {causes.length ? (
+        <div className="fc-list">
+          {acting.map(row)}
+          {calm.length > 0 && (
+            <div className="fc-row fc-calm" aria-expanded={calmShown} {...pressable(() => setShowCalm(!calmShown))}>
+              <AdviceIcon advice="none" open={false} />
+              <span className="fc-calm-text">
+                {t("No action: {items}", {
+                  items: calm
+                    .map(
+                      (g) => `${t(CAUSES[g.cause].label)} ${fmtCount(g.failed + g.blocked + g.canceled + g.rescued)}`,
+                    )
+                    .join(" · "),
+                })}
+              </span>
+              <ExpandCaret open={calmShown} />
+            </div>
+          )}
+          {calmShown && calm.map(row)}
+        </div>
+      ) : (
+        <div className="fc-empty faint">{t("No failures in this time range")}</div>
+      )}
+    </Card>
+  );
+}
+
+function CauseRow({
+  g,
+  failing,
+  open,
+  onToggle,
+  onGo,
+  onAskAi,
+}: {
+  g: CauseGroup;
+  /** Open "Account keeps failing" items whose failed tries are of this cause. */
+  failing: Attention[];
+  open: boolean;
+  onToggle: () => void;
+  onGo: (changes: UrlChanges) => void;
+  onAskAi: (prompt: string) => void;
+}) {
+  const cause = CAUSES[g.cause];
+  // The accounts that keep failing with this cause, named where the row explains the cause otherwise.
+  const who = failingText(failing);
+  let chip = "off";
+  if (g.openItems > 0) chip = "danger";
+  else if (g.advice === "watch") chip = "warn";
+  return (
+    <div className={`fail-cause${open ? " open" : ""}`} data-cause={g.cause}>
+      <div className={`fc-row${who ? " has-who" : ""}`} aria-expanded={open} {...pressable(onToggle)}>
+        <ExpandCaret open={open} />
+        {/* A watch cause holding a failing account's tries is one to fix while that item is open. */}
+        <AdviceIcon advice={g.openItems > 0 ? "fix" : g.advice} open={g.openItems > 0} />
+        <b className="fc-label">{t(cause.label)}</b>
+        {who ? (
+          <span className="fc-explain fc-who" title={who}>
+            {who}
+          </span>
+        ) : (
+          <span className="fc-explain" title={t(cause.explain)}>
+            {t(cause.explain)}
+          </span>
+        )}
+        <span className="fc-chip">
+          <Badge kind={chip}>{adviceText(g.advice, g.openItems)}</Badge>
+        </span>
+        <span className="fc-counts">{countsText(g)}</span>
+        <span className="fc-ago">{fmtAgo(g.last)}</span>
+      </div>
+      {open && <CausePanel g={g} onGo={onGo} onAskAi={onAskAi} />}
     </div>
   );
 }
 
-function RecordsTable({ data: d, onGo }: { data: AnomaliesData; onGo: (changes: UrlChanges) => void }) {
+function Involved({
+  label,
+  dim,
+  x,
+  onGo,
+}: {
+  label: string;
+  dim: "account" | "callerKey" | "model";
+  x: TopTally;
+  onGo: (changes: UrlChanges) => void;
+}) {
+  if (!x.n) return null;
+  const item = (v: Tally) => (
+    <button
+      key={v.id}
+      type="button"
+      className="text fc-tally"
+      title={t("Filter by this item")}
+      onClick={() => onGo({ [dim]: filterValueOf(v.id), page: null })}
+    >
+      <span className={dim === "model" ? "mono" : ""}>{v.name}</span> <span className="faint">{fmtCount(v.count)}</span>
+    </button>
+  );
+  return (
+    <span className="fc-involved">
+      <span className="label">{label}</span>
+      {x.top.map(item)}
+      {x.n > x.top.length && <span className="faint">{t("{n} total", { n: x.n })}</span>}
+    </span>
+  );
+}
+
+function CausePanel({
+  g,
+  onGo,
+  onAskAi,
+}: {
+  g: CauseGroup;
+  onGo: (changes: UrlChanges) => void;
+  onAskAi: (prompt: string) => void;
+}) {
+  const cause = CAUSES[g.cause];
+  const ask = t(
+    "Help me troubleshoot the failures of cause {cause}: {counts}, top error {message}. Check whether retries recovered these requests or if callers were affected, and provide the root cause and fix (if magpie config changes are needed, create pending action cards).",
+    { cause: t(cause.label), counts: countsText(g), message: g.messages[0]?.message || t("None") },
+  );
+  return (
+    <div className="fc-panel">
+      <p className="fc-explain-full">{t(cause.explain)}</p>
+      <div className="fc-involves">
+        <span className="label">{t("Involves")}</span>
+        <Involved label={t("Account")} dim="account" x={g.accounts} onGo={onGo} />
+        <Involved label={t("Key")} dim="callerKey" x={g.keys} onGo={onGo} />
+        <Involved label={t("Model")} dim="model" x={g.models} onGo={onGo} />
+      </div>
+      <div className="fc-messages">
+        <div className="label">{t("Original errors")}</div>
+        {g.messages.map((m) => (
+          <div key={m.id} className="fc-msg">
+            <span className="fc-text" title={m.message || undefined}>
+              {m.message || (m.status ? `HTTP ${m.status}` : t("No error message"))}
+            </span>
+            <span className="fc-n">
+              {[
+                m.count > m.rescued ? fmtCount(m.count - m.rescued) : "",
+                m.rescued > 0 ? t("{n} OK on retry", { n: fmtCount(m.rescued) }) : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+            <span className="faint fc-when">{fmtClock(m.last)}</span>
+            <button
+              type="button"
+              className="text action fc-go"
+              onClick={() => onGo({ msg: m.id, cause: null, records: 1, page: null })}
+            >
+              {t("View these requests ›")}
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="fc-foot">
+        {g.messageTotal > g.messages.length && (
+          <button
+            type="button"
+            className="text action"
+            onClick={() => onGo({ cause: g.cause, msg: null, records: 1, page: null })}
+          >
+            {t("{n} more errors ›", { n: g.messageTotal - g.messages.length })}
+          </button>
+        )}
+        <span className="grow" />
+        <button
+          type="button"
+          className="text icon-btn"
+          title={t("Ask AI to troubleshoot")}
+          aria-label={t("Ask AI to troubleshoot")}
+          onClick={() => onAskAi(ask)}
+        >
+          <SparkleIcon />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------ Log ------------------------------ */
+
+function FailureLog({ data: d, onGo }: { data: FailuresData; onGo: (changes: UrlChanges) => void }) {
+  // An address that names a message, a cause or a later page brings the log into view.
+  const focus = d.records && (Boolean(d.msg) || Boolean(d.cause) || d.page > 1);
+  return (
+    <Card
+      id="records-card"
+      className={`fail-log${focus ? " is-focus" : ""}`}
+      head={
+        <>
+          <button
+            type="button"
+            className="text fail-fold"
+            aria-expanded={d.records}
+            onClick={() => onGo({ records: d.records ? null : 1, page: null })}
+          >
+            <ExpandCaret open={d.records} />
+            <b>{t("All failed requests")}</b> <span className="faint">{fmtCount(d.shownTotal)}</span>
+          </button>
+          {d.records && (
+            <select
+              className="fail-select"
+              aria-label={t("Cause")}
+              value={d.cause}
+              onChange={(e) => onGo({ cause: e.target.value || null, msg: null, page: null })}
+            >
+              <option value="">{t("All causes")}</option>
+              {d.causes.map((g) => (
+                <option key={g.cause} value={g.cause}>
+                  {t(CAUSES[g.cause].label)} {fmtCount(g.failed + g.blocked + g.canceled + g.rescued)}
+                </option>
+              ))}
+            </select>
+          )}
+          {d.msg && (
+            <span className="chip">
+              {t("This error only")}
+              <button type="button" className="x" title={t("Show all")} onClick={() => onGo({ msg: null, page: null })}>
+                ×
+              </button>
+            </span>
+          )}
+          {d.records && (
+            <CardNote
+              text={t(
+                "Newest first, including tries that finished on another account; click a row to open its session",
+              )}
+            />
+          )}
+        </>
+      }
+    >
+      {d.records && <LogTable data={d} onGo={onGo} />}
+    </Card>
+  );
+}
+
+function LogTable({ data: d, onGo }: { data: FailuresData; onGo: (changes: UrlChanges) => void }) {
   const openSession = (session: string) =>
     onGo({ view: "requests", mode: "records", session: filterValueOf(session), sort: "recent", page: null });
   return (
@@ -519,34 +693,36 @@ function RecordsTable({ data: d, onGo }: { data: AnomaliesData; onGo: (changes: 
           <thead>
             <tr>
               <th className="n">{t("Time")}</th>
-              <th>{t("Type & status code")}</th>
+              <th>{t("Cause")}</th>
               <th>{t("Gateway key")}</th>
               <th>{t("Model")}</th>
-              <Th className="opt-col" label={t("Provider")} full={t("Provider & upstream account")} />
-              <th className="opt-col">{t("Agent")}</th>
-              <th className="n opt-col">{t("Duration")}</th>
-              <Th label={t("Error")} full={t("Error message")} />
+              <th className="opt-col">{t("Account")}</th>
+              <th>{t("Error")}</th>
             </tr>
           </thead>
           <tbody>
             {d.events.length ? (
               d.events.map((e, idx) => {
                 const session = e.session;
+                const cause = e.cause ? CAUSES[e.cause as CauseId] : null;
                 return (
                   <tr
                     key={idx}
+                    className="fail-row"
                     title={session ? t("Open the requests of session {session}", { session }) : undefined}
                     {...(session ? pressable(() => openSession(session)) : {})}
                   >
                     <td className="n faint">{fmtClock(e.t)}</td>
-                    <td>
-                      <KindBadge kind={e.kind} /> <span className="faint">{e.status || ""}</span>
+                    <td className="lg-cause">
+                      {cause && <AdviceIcon advice={cause.advice} open={false} />}
+                      <span className="lg-label">{cause ? t(cause.label) : ""}</span>
+                      {e.status > 0 && e.status !== 200 && <span className="faint"> {e.status}</span>}
+                      {e.rescued && <Badge kind="off">{t("Finished on another account")}</Badge>}
                     </td>
                     <td className="cell-name">
                       <span className="clip" title={e.keyName}>
                         {e.keyName}
                       </span>
-                      {e.agent && <div className="faint narrow-only">{e.agent}</div>}
                     </td>
                     <td className="mono">
                       <span className="clip" title={e.model}>
@@ -566,15 +742,11 @@ function RecordsTable({ data: d, onGo }: { data: AnomaliesData; onGo: (changes: 
                       )}
                     </td>
                     <td className="opt-col">
-                      {e.provider || <span className="faint">—</span>}
-                      {e.account && (
-                        <div className="faint clip" title={e.account}>
-                          {e.account}
-                        </div>
-                      )}
+                      <span className="clip" title={e.account || e.provider}>
+                        {e.account || e.provider || "—"}
+                      </span>
+                      {e.account && e.provider && <div className="faint clip">{e.provider}</div>}
                     </td>
-                    <td className="opt-col">{e.agent}</td>
-                    <td className="n opt-col">{e.ms ? fmtMs(e.ms) : "—"}</td>
                     <td>
                       <div className="msg" title={e.message || undefined}>
                         {e.message || <span className="faint">—</span>}
@@ -584,7 +756,7 @@ function RecordsTable({ data: d, onGo }: { data: AnomaliesData; onGo: (changes: 
                 );
               })
             ) : (
-              <EmptyRow cols={8} hint={t("Pick a longer range or clear the filters.")}>
+              <EmptyRow cols={6} hint={t("Pick a longer range or clear the filters.")}>
                 {t("No matching requests in this time range")}
               </EmptyRow>
             )}
@@ -600,152 +772,5 @@ function RecordsTable({ data: d, onGo }: { data: AnomaliesData; onGo: (changes: 
         />
       )}
     </>
-  );
-}
-
-function GroupDetailPanel({
-  group: g,
-  onGo,
-  onAskAi,
-  onJumpRecords,
-}: {
-  group: AnomalyGroupDetail;
-  onGo: (changes: UrlChanges) => void;
-  onAskAi: (prompt: string) => void;
-  onJumpRecords: () => void;
-}) {
-  const dims: [keyof AnomalyGroupDetail["parts"], string][] = [
-    ["account", t("Upstream account")],
-    ["callerKey", t("Gateway key")],
-    ["model", t("Model")],
-    ["agent", t("Agent")],
-  ];
-  const askErr = t(
-    "Help me troubleshoot this failure group: type={kind}, status={status}, provider={provider}, count={count}, error={message}. Check whether retries recovered these requests or if callers were affected, and provide the root cause and fix (if magpie config changes are needed, create pending action cards).",
-    {
-      kind: kindLabel(g.kind),
-      status: g.status || t("None"),
-      provider: g.provider || t("None"),
-      count: g.count,
-      message: g.message,
-    },
-  );
-
-  // The reason in full where the group's row cuts it: on a narrow table, which gives the row two lines, always.
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [fullReason, setFullReason] = useState(false);
-  useLayoutEffect(() => {
-    const line = ref.current?.closest("tr")?.previousElementSibling?.querySelector<HTMLElement>(".cause .line");
-    const box = line?.closest<HTMLElement>(".tbl");
-    if (!line || !box) return;
-    const measure = () =>
-      setFullReason(
-        box.clientWidth <= NARROW_TABLE_PX ||
-          line.scrollWidth > line.clientWidth + 1 ||
-          line.scrollHeight > line.clientHeight + 1,
-      );
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(line);
-    return () => ro.disconnect();
-  }, [g.message]);
-
-  return (
-    <div ref={ref} className="sub-panel fl-panel">
-      {fullReason && <div className="msg full">{g.message}</div>}
-      <div className="parts">
-        {dims.map(([dim, label]) => {
-          const list = g.parts[dim];
-          if (!list.length) return null;
-          return (
-            <div key={dim} className="ranking">
-              <div className="label">{label}</div>
-              {list.map((x) => (
-                <div
-                  key={x.id}
-                  className="quota"
-                  title={t("Filter by this item")}
-                  {...pressable(() => onGo({ [dim]: filterValueOf(x.id), group: null, page: null }))}
-                >
-                  <div className="quota-labels">
-                    <span
-                      className={`quota-name${dim === "model" ? " mono" : ""}`}
-                      title={x.extra ? `${x.name} ${x.extra}` : x.name}
-                    >
-                      {x.name}
-                      {x.extra && (
-                        <>
-                          {" "}
-                          <span className="faint">{x.extra}</span>
-                        </>
-                      )}
-                    </span>
-                    <span className="quota-n">{t("×{n}", { n: fmtCount(x.count) })}</span>
-                  </div>
-                  <div className="quota-track">
-                    <i style={{ width: `${Math.min(100, (x.count / g.count) * 100)}%` }} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          );
-        })}
-      </div>
-      <div className="sample-head">
-        <span className="label">{t("Recent samples")}</span>
-        <span className="grow" />
-        <button
-          type="button"
-          className="text icon-btn"
-          title={t("Ask AI to troubleshoot")}
-          aria-label={t("Ask AI to troubleshoot")}
-          onClick={() => onAskAi(askErr)}
-        >
-          <SparkleIcon />
-        </button>
-        <button type="button" className="text action" onClick={onJumpRecords}>
-          {t("View all records")}
-          <ArrowIcon dir="down" />
-        </button>
-      </div>
-      {g.samples.length > 0 && (
-        <TableScroll>
-          <table className="sample-table">
-            <tbody>
-              {g.samples.map((e, idx) => (
-                <tr key={idx}>
-                  <td className="n faint">{fmtClock(e.t)}</td>
-                  <td className="cell-name">
-                    <span className="clip" title={e.keyName}>
-                      {e.keyName}
-                    </span>
-                  </td>
-                  <td className="mono">
-                    <span className="clip" title={e.model}>
-                      {e.model}
-                    </span>
-                  </td>
-                  <td>
-                    <span className="clip" title={e.account || e.provider}>
-                      {e.account || e.provider || "—"}
-                    </span>
-                  </td>
-                  <td className="n">{e.ms ? fmtMs(e.ms) : "—"}</td>
-                  {/* a sample's message where it differs from the group's, which the row above shows */}
-                  <td>
-                    {e.message !== g.message && (
-                      <div className="msg" title={e.message || undefined}>
-                        {e.message}
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </TableScroll>
-      )}
-    </div>
   );
 }

@@ -232,11 +232,37 @@ test("the AI snapshot of the failures view lists its newest failures, as not on 
     "[Newest failure events (first 8), not on screen while the page's records are folded]",
   );
   assert.equal(folded.length, 2);
-  assert.match(folded[0], /\[rejected\/429\].*rate limited/);
-  assert.match(folded[1], /\[error\/500\].*upstream boom/);
+  assert.match(folded[0], /\[Stopped by your limits\/429\].*rate limited/);
+  assert.match(folded[1], /\[Provider error or overload\/500\].*upstream boom/);
   const open = events(
     await snapshotOf(stubMagpie(), rows, "anomalies", "period=7d&records=1"),
     "[Recent failure events on this page (first 8)]",
   );
   assert.deepEqual(open, folded);
+});
+
+test("the AI snapshot of the failures view says what needs the user now, the range's figures and each cause with its advice", async () => {
+  const now = Date.now();
+  const onHold =
+    "Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai/restricted";
+  const rows = [
+    req(now - 10 * 60_000, { providerAccount: "y@a", tries: 2, route_id: 77 }),
+    req(now - 10 * 60_000 + 5, { providerAccount: "x@a", status: 403, err: onHold, handed_on: true, route_id: 77 }),
+    req(now - HOUR, { status: 499, err: "the agent canceled the request", canceled: true }),
+  ];
+  const summary = await snapshotOf(stubMagpie(), rows, "anomalies", "period=7d");
+  assert.match(summary, /^\[Now\] 1 thing needs you$/m);
+  assert.match(
+    summary,
+    /^- Claude · x@a · Account suspended · Since .+ · 1 request finished on another account · Still happening · Switch this account off/m,
+  );
+  assert.match(
+    summary,
+    /^\[Overall · 7d\]\n- 2 requests · No failures · Succeeded on retry 1 · Cancelled by the caller 1$/m,
+  );
+  assert.match(summary, /^- Account suspended \[Fix\] · 1 OK on retry · /m);
+  assert.match(summary, /^- Cancelled by the caller \[No action\] · 1 cancelled · /m);
+
+  const quiet = await snapshotOf(stubMagpie(), rows.slice(2), "anomalies", "period=7d");
+  assert.match(quiet, /^\[Now\] Nothing needs you right now$/m);
 });

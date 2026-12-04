@@ -3793,7 +3793,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
           "view=analysis&period=7d&cols=none",
           "view=requests&period=7d&mode=sessions",
           "view=requests&period=7d&mode=records",
-          "view=anomalies&period=7d",
+          "view=anomalies&period=7d&records=1",
         ]) {
           await open(q);
           assert.deepEqual(await evalIn<string[]>(tableFit), [], `${width} ${q}`);
@@ -4178,7 +4178,6 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       ["view=requests&period=7d&mode=live", "tr.req-row", "open-rows-key"],
       ["view=requests&period=7d&mode=records", "tr.req-row", "open-rows-key"],
       ["view=overview&period=7d", "#key-tbody tr[aria-expanded]", "open-rows-key"],
-      ["view=anomalies&period=7d", "tr.problem", "upstream_overloaded"],
     ];
     // The table holding the row: its header cells' widths, its width, and how far its box and the page scroll sideways
     const shape = (row: string) => `(() => {
@@ -4261,24 +4260,6 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         }
       }
 
-      // Details that do reach past the box leave whether the table is wide to its columns: the details are laid out
-      // by it, so letting them decide it would lay the page out again and again.
-      await setViewport(820, 800, false);
-      await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&lang=en&theme=light`);
-      const group = `[...document.querySelectorAll("tr.problem")].find((r) => r.textContent.includes("upstream_overloaded"))`;
-      await waitFor(() => evalIn<boolean>(`Boolean(${group})`));
-      await evalIn(
-        `document.head.insertAdjacentHTML("beforeend", "<style>tr.sub .parts { margin-right: -16px }</style>"), ${group}.click()`,
-      );
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("tr.sub .parts"))`));
-      await new Promise((r) => setTimeout(r, 300));
-      assert.deepEqual(
-        await evalIn(`(() => {
-          const box = document.querySelector("tr.sub").closest(".scroll");
-          return { open: document.querySelectorAll("tr.sub").length, past: box.scrollWidth > box.clientWidth, wide: box.parentElement.classList.contains("wide") };
-        })()`),
-        { open: 1, past: true, wide: false },
-      );
       assert.deepEqual(pageErrors, []);
       assert.deepEqual(consoleErrors, []);
     } finally {
@@ -7242,90 +7223,6 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(pageErrors, []);
   });
 
-  test("failures beyond the first 15 groups: expanding one fetches its parts in place, or opens it through the URL in navigation mode", async () => {
-    assert.ok(ledger);
-    await setViewport(1280, 800, false);
-    blockCrossOriginFetch = false;
-    clearErrors();
-    // 20 more single-failure groups older than the mock 429, so statuses 500–505 are the last listed.
-    const now = Date.now();
-    const extra: RawRequestRow[] = Array.from({ length: 20 }, (_, i) => ({
-      ...makeMockRows()[2],
-      t: new Date(now - 3 * 3600_000 - (20 - i) * 60_000).toISOString(),
-      route_id: 9000 + i,
-      status: 500 + i,
-      err: "upstream overloaded",
-      model: "sonnet,eu",
-    }));
-    ledger.merge(extra);
-    const rowOf = (status: number) =>
-      `[...document.querySelectorAll("tr.problem")].find((tr) => tr.querySelector(".kind .faint")?.textContent.trim() === "${status}")`;
-    const showAll = `[...document.querySelectorAll("button.text")].find((b) => b.textContent.includes("Show all issue groups")).click()`;
-    const panelOf = (status: number) =>
-      `${rowOf(status)}?.getAttribute("aria-expanded") === "true" && ${rowOf(status)}.nextElementSibling?.querySelector(".sub-panel")?.textContent.includes("team-alpha")`;
-    try {
-      await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("tr.problem"))`));
-      await evalIn(`(() => {
-        window.__ALIVE = 1;
-        window.__groupCalls = 0;
-        const f = window.fetch;
-        window.fetch = (u, o) => {
-          if (String(u).includes("format=anomaly-group")) window.__groupCalls++;
-          return f(u, o);
-        };
-      })()`);
-      assert.equal(await evalIn<boolean>(`Boolean(${rowOf(500)})`), false);
-      await evalIn(showAll);
-      await evalIn(`${rowOf(500)}.click()`);
-      await waitFor(() => evalIn<boolean>(panelOf(500)));
-      // Closing and opening again uses the parts already fetched; a group sent with the view needs none.
-      await evalIn(`${rowOf(500)}.click()`);
-      await waitFor(() => evalIn<boolean>(`${rowOf(500)}.getAttribute("aria-expanded") === "false"`));
-      await evalIn(`${rowOf(500)}.click()`);
-      await waitFor(() => evalIn<boolean>(panelOf(500)));
-      await evalIn(`${rowOf(519)}.click()`);
-      await waitFor(() => evalIn<boolean>(panelOf(519)));
-      assert.deepEqual(
-        await evalIn(
-          `({ calls: window.__groupCalls, alive: window.__ALIVE, search: location.search.includes("group=") })`,
-        ),
-        { calls: 1, alive: 1, search: false },
-      );
-      // A part with a comma in its name filters to that value alone.
-      await evalIn(
-        `[...${rowOf(519)}.nextElementSibling.querySelectorAll(".parts .quota")].find((x) => x.textContent.includes("sonnet,eu")).click()`,
-      );
-      await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("model") === "sonnet\\\\,eu"`));
-      assert.deepEqual(pageErrors, []);
-      assert.deepEqual(consoleErrors, []);
-
-      blockCrossOriginFetch = true;
-      await goto(`http://127.0.0.1:${proxyPort}/host`);
-      const overview = await waitFor(() => frameWhere(tabOn("Overview")), 8000);
-      await evalIn(`window.__BEFORE_GROUP = 1`, overview);
-      await clickTab("Failures & retries", overview);
-      const failures = await waitFor(
-        () => frameWhere(`window.__BEFORE_GROUP === undefined && document.querySelector("tr.problem")`),
-        8000,
-      );
-      await evalIn(`window.__BEFORE_GROUP = 1`, failures);
-      await evalIn(showAll, failures);
-      await evalIn(`${rowOf(500)}.click()`, failures);
-      const opened = await waitFor(
-        () =>
-          frameWhere(`window.__BEFORE_GROUP === undefined && location.search.includes("group=") && ${panelOf(500)}`),
-        8000,
-      );
-      assert.match(await evalIn<string>(`location.search`, opened), /view=anomalies/);
-      assert.deepEqual(pageErrors, []);
-    } finally {
-      blockCrossOriginFetch = false;
-      const tb = ledger.rows;
-      ledger.drop(now - 4 * 3600_000, now, (i) => tb.status[i] >= 500 && tb.status[i] < 520);
-    }
-  });
-
   test("Copy CSV copies the view's full table, every record and pivot row for the filters, by fetch or by a page load in navigation mode", async () => {
     assert.ok(ledger);
     await setViewport(1280, 800, false);
@@ -7645,7 +7542,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("the AI page and the dock show an executed action and the pending actions' bar in the same words, and a failure record's duration reads as the page's other durations", async () => {
+  test("the AI page and the dock show an executed action and the pending actions' bar in the same words", async () => {
     // A thread with an executed action and two pending ones, saved before the service starts again. A save the
     // running service has pending (300 ms after a change) lands first, so it does not replace this one.
     await new Promise((r) => setTimeout(r, 500));
@@ -7718,15 +7615,6 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.match(page.meta, /^claude-sonnet-5-5 · 1\.2s · 1\.2K→80 tok/);
     assert.match(dock.meta, /^claude-sonnet-5-5 · 1\.2s · 1\.2K→80Copy$/);
 
-    await goto(
-      `http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&records=1&lang=zh&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
-    );
-    const durations = () =>
-      evalIn<string[]>(
-        `[...document.querySelectorAll("#records-card tbody tr")].map((tr) => tr.children[6]?.textContent || "")`,
-      );
-    await waitFor(async () => (await durations()).length > 0);
-    assert.ok((await durations()).includes(ZH["{n} ms"].replace("{n}", "350")), (await durations()).join(" | "));
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
   });
@@ -9280,31 +9168,292 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
+  /* ------------------------------ Failures ------------------------------ */
+
+  const ON_HOLD =
+    "Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai/restricted";
+  const HELD = "acct-held@example.com";
+  /** Route ids of the failures view's rows, which each of its tests drops when it ends. */
+  const FAIL_ROUTES: [number, number] = [61000, 62000];
+  /** A Claude Code row of the failures view's tests, without a session unless `o` names one. */
+  const ccRow = (t: number, o: Partial<RawRequestRow>): RawRequestRow => ({
+    ...makeMockRows()[0],
+    provider: "claude-code",
+    providerName: "Claude Code",
+    session: "",
+    t: new Date(t).toISOString(),
+    ...o,
+  });
   /**
-   * Failures in 14 issue groups for the failures view's tests: group i (status 500 + i) has 16 - i failures within the
-   * last five hours, the newest of them in session sess-fail-i and the rest in none; route ids from 7000.
+   * A request account Y answered after account X's try was refused 403 "on hold", as magpie logs it, 7 minutes ago;
+   * then failures of other causes: dropped connections on account Y, which answers after them, one of them in a
+   * session; an unknown model; a cancellation.
    */
-  const failureGroups = (now: number): RawRequestRow[] => {
-    const rows: RawRequestRow[] = [];
-    for (let i = 0; i < 14; i++) {
-      for (let k = 0; k < 16 - i; k++) {
-        rows.push({
-          ...makeMockRows()[2],
-          t: new Date(now - (i * 20 + k + 1) * 60_000).toISOString(),
-          route_id: 7000 + rows.length,
-          status: 500 + i,
-          err: `upstream_failure_${i}: the provider answered with an error`,
-          session: k === 0 ? `sess-fail-${i}` : "",
-        });
-      }
+  const failureRows = (now: number): RawRequestRow[] => {
+    const at = now - 7 * 60_000;
+    const rows: RawRequestRow[] = [
+      ccRow(at, { route_id: 61000, providerAccount: "acct-y@example.com", tries: 2, session: "sess-ban-01" }),
+      ccRow(at + 29, {
+        route_id: 61000,
+        providerAccount: HELD,
+        status: 403,
+        err: ON_HOLD,
+        handed_on: true,
+        in: 0,
+        out: 0,
+        cache_read: 0,
+        cache_write: 0,
+        cost: 0,
+        session: "sess-ban-01",
+      }),
+    ];
+    for (let k = 0; k < 6; k++) {
+      rows.push(
+        ccRow(now - (90 + k) * 60_000, {
+          route_id: 61100 + k,
+          providerAccount: "acct-y@example.com",
+          status: 502,
+          err: "API Error: Connection dropped (ECONNRESET). Check the proxy set in your settings.",
+          session: k === 0 ? "sess-conn-01" : "",
+        }),
+      );
     }
+    rows.push(
+      ccRow(now - 100 * 60_000, {
+        route_id: 61200,
+        provider: "",
+        providerName: "",
+        providerAccount: "",
+        rejected: true,
+        status: 404,
+        err: "unknown model",
+        model: "",
+        req: "no-such-model",
+      }),
+      ccRow(now - 110 * 60_000, {
+        route_id: 61201,
+        status: 499,
+        err: "the agent canceled the request",
+        canceled: true,
+      }),
+    );
     return rows;
   };
-  /** Page expression: the issue group row whose status is `status`. */
-  const groupRow = (status: number) =>
-    `[...document.querySelectorAll("tr.problem")].find((r) => r.querySelector(".kind .faint")?.textContent.trim() === "${status}")`;
+  const dropFailures = (now: number) => ledger?.drop(now - 12 * 3600_000, now + 60_000, routeIn(...FAIL_ROUTES));
+  /** `text` in the page's language. */
+  const say = (lang: string, text: string) => (lang === "zh" ? ZH[text] : text);
+  const themes = [
+    ["light", `theme=light&tk=${encodeURIComponent(LIGHT_TK)}`],
+    ["dark", `theme=dark&tk=${encodeURIComponent(DARK_TK)}`],
+  ] as const;
+  /** Page expression: the open cause panel's cause, or null. */
+  const openCause = `(document.querySelector(".fail-cause.open")?.dataset.cause ?? null)`;
 
-  test("an open failure group stays open, in its place and at its height, through three polls that bring new failures", async () => {
+  test("failures: an account on hold behind failover is the first thing on the page, wide and on a phone, light and dark, in Chinese and English, and Overview's alert names it and leads there", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    try {
+      ledger.merge(failureRows(now));
+      for (const [width, height, mobile] of [
+        [1316, 900, false],
+        [390, 844, true],
+      ] as const) {
+        await setViewport(width, height, mobile);
+        for (const [theme, tk] of themes) {
+          for (const lang of ["zh", "en"]) {
+            const at = `${width} ${theme} ${lang}`;
+            await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&lang=${lang}&${tk}`);
+            await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".fail-item"))`));
+            const first = await evalIn<{
+              text: string;
+              top: number;
+              bottom: number;
+              bar: number;
+              buttons: string[];
+              wide: boolean;
+            }>(`(() => {
+              const item = document.querySelector(".fail-item");
+              const r = item.getBoundingClientRect();
+              return {
+                text: item.innerText,
+                top: r.top,
+                bottom: r.bottom,
+                bar: document.querySelector("header.bar").getBoundingClientRect().bottom,
+                buttons: [...item.querySelectorAll("button")]
+                  .filter((b) => { const q = b.getBoundingClientRect(); return q.top >= 0 && q.bottom <= innerHeight; })
+                  .map((b) => b.textContent),
+                wide: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+              };
+            })()`);
+            for (const want of [say(lang, "Account suspended"), HELD, say(lang, "Still happening")]) {
+              assert.ok(first.text.includes(want), `${at}: ${want} in ${first.text}`);
+            }
+            assert.ok(first.top >= first.bar - 1 && first.bottom <= height, `${at}: ${JSON.stringify(first)}`);
+            assert.deepEqual(first.buttons, [say(lang, "Switch off in Accounts ›"), say(lang, "View requests ›")], at);
+            assert.equal(first.wide, false, at);
+          }
+        }
+      }
+
+      await setViewport(1316, 900, false);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&lang=zh&theme=light`);
+      const alert = await waitFor(() =>
+        evalIn<string | null>(`document.querySelector(".alerts .alert-item.danger")?.textContent ?? null`),
+      );
+      assert.equal(alert, ZH["1 thing needs you: {item}"].replace("{item}", `Claude Code · ${HELD} ${ZH.Suspended}`));
+      await evalIn(`document.querySelector(".alerts .alert-item.danger").click()`);
+      await waitFor(() =>
+        evalIn<boolean>(`location.search.includes("view=anomalies") && Boolean(document.querySelector(".fail-item"))`),
+      );
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      dropFailures(now);
+    }
+  });
+
+  test("failures: View requests opens the held account's records found by the message's first sentence, the held try first, and Switch off opens its row on Accounts", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(1316, 900, false);
+    const now = Date.now();
+    const button = (label: string) =>
+      `[...document.querySelector(".fail-item").querySelectorAll("button")].find((b) => b.textContent === ${JSON.stringify(label)})`;
+    try {
+      ledger.merge(failureRows(now));
+      await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=today&model=other&lang=en&theme=light`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".fail-item"))`));
+      await evalIn(`${button("View requests ›")}.click()`);
+      await waitFor(
+        () =>
+          evalIn<boolean>(
+            `location.search.includes("view=requests") && document.querySelectorAll("tr.req-row").length > 0`,
+          ),
+        8000,
+      );
+      const q = new URLSearchParams(await evalIn<string>("location.search"));
+      assert.deepEqual(
+        ["mode", "sort", "period", "account", "q", "model"].map((k) => q.get(k)),
+        ["records", "recent", "7d", `claude-code/${HELD}`, "Your account is on hold and can't use Claude Code.", null],
+      );
+      assert.match(await evalIn<string>(`document.querySelector("tr.req-row").textContent`), /Your account is on hold/);
+
+      await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&lang=en&theme=light`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".fail-item"))`));
+      await evalIn(`${button("Switch off in Accounts ›")}.click()`);
+      const row = `document.querySelector('[data-row="a:claude-code/${HELD}"]')`;
+      await waitFor(() => evalIn<boolean>(`location.search.includes("view=accounts") && Boolean(${row})`), 8000);
+      assert.equal(new URLSearchParams(await evalIn<string>("location.search")).get("row"), `a:claude-code/${HELD}`);
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      dropFailures(now);
+    }
+  });
+
+  test("failures: on a quiet day the box says nothing needs the reader and nothing on the first screen is red, and a range without failures shows its figures on one line and no chart", async () => {
+    clearErrors();
+    for (const [width, height, mobile] of [
+      [1316, 900, false],
+      [390, 844, true],
+    ] as const) {
+      await setViewport(width, height, mobile);
+      for (const [theme, tk] of themes) {
+        for (const lang of ["zh", "en"]) {
+          const at = `${width} ${theme} ${lang}`;
+          await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=hours&hours=1&lang=${lang}&${tk}`);
+          await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".fail-now.quiet"))`));
+          const quiet = await evalIn<{
+            text: string;
+            red: string[];
+            chart: boolean;
+            health: string;
+            lines: number;
+          }>(`(() => {
+            const probe = document.createElement("i");
+            document.body.append(probe);
+            const reds = new Set(["var(--red)", "var(--red-ink)", "var(--red-soft)"].map((c) => {
+              probe.style.color = c;
+              return getComputedStyle(probe).color;
+            }));
+            probe.remove();
+            const red = [];
+            for (const el of document.querySelectorAll(".view-stage *")) {
+              const r = el.getBoundingClientRect();
+              if (!r.width || !r.height || r.top >= innerHeight || r.bottom <= 0) continue;
+              const s = getComputedStyle(el);
+              if (s.visibility === "hidden" || s.display === "none") continue;
+              for (const v of [s.color, s.backgroundColor, s.borderTopColor, s.fill, s.stroke]) {
+                if (reds.has(v) && (v !== s.borderTopColor || parseFloat(s.borderTopWidth) > 0)) red.push(el.className + " " + v);
+              }
+            }
+            const fig = document.querySelector(".fail-figures");
+            const tops = new Set([...fig.children].map((c) => Math.round(c.getBoundingClientRect().top)));
+            return {
+              text: document.querySelector(".fail-now").innerText,
+              red,
+              chart: Boolean(document.querySelector("#fail-trend")),
+              health: fig.innerText,
+              lines: tops.size,
+            };
+          })()`);
+          assert.ok(quiet.text.includes(say(lang, "Nothing needs you right now")), `${at}: ${quiet.text}`);
+          assert.ok(
+            quiet.text.includes(
+              say(lang, "Accounts and gateway keys are fine; the failures below need nothing from you."),
+            ),
+            at,
+          );
+          assert.deepEqual(quiet.red, [], at);
+          assert.equal(quiet.chart, false, at);
+          assert.ok(quiet.health.includes(say(lang, "No failures")), `${at}: ${quiet.health}`);
+          assert.equal(quiet.lines, 1, `${at}: ${quiet.health}`);
+        }
+      }
+    }
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("failures: the page uses none of the old internal words, in Chinese or English, with a cause panel, the calm causes, the resolved items and the log open", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(1316, 900, false);
+    const now = Date.now();
+    const banned = {
+      zh: ["转交", "本地拦截", "类型", "上游失败"],
+      en: [/\bkind\b/i, /handed on/i, /local rejection/i, /upstream failure/i],
+    };
+    try {
+      ledger.merge(failureRows(now));
+      for (const lang of ["zh", "en"] as const) {
+        for (const fo of ["blocked", "connection", "clientSetup", "canceled"]) {
+          await goto(
+            `http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&records=1&fo=${fo}&fr=1&lang=${lang}&theme=light`,
+          );
+          await waitFor(() => evalIn<boolean>(`${openCause} === ${JSON.stringify(fo)}`));
+          const text = await evalIn<string>(`(() => {
+            const parts = [...document.querySelectorAll(".fail-now, .fail-health, .fail-causes, .fail-log")];
+            const titles = parts.flatMap((p) => [...p.querySelectorAll("[title], [aria-label]")])
+              .map((el) => (el.getAttribute("title") || "") + " " + (el.getAttribute("aria-label") || ""));
+            return [...parts.map((p) => p.innerText), ...titles].join("\\n");
+          })()`);
+          assert.ok(text.includes(say(lang, "All failed requests")), `${lang} ${fo}`);
+          for (const word of banned[lang]) {
+            const hit = typeof word === "string" ? text.includes(word) : word.test(text);
+            assert.equal(hit, false, `${lang} ${fo}: ${word}`);
+          }
+        }
+      }
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      dropFailures(now);
+    }
+  });
+
+  test("failures: an open cause panel and the open log stay through three polls that bring new failures, a log row opens its session, and Back comes back to the panel", async () => {
     assert.ok(cdp && ledger);
     const l = ledger;
     await setViewport(1280, 800, false);
@@ -9321,120 +9470,39 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       },
       pageSession,
     )) as { identifier: string };
-    const place = `(() => {
-      const row = document.querySelector("tr.problem[aria-expanded=true]");
-      const sub = row?.nextElementSibling;
-      if (!row || !sub?.classList.contains("sub")) return null;
-      return {
-        status: row.querySelector(".kind .faint").textContent.trim(),
-        top: Math.round(row.getBoundingClientRect().top + scrollY),
-        height: Math.round(sub.getBoundingClientRect().height),
-      };
-    })()`;
-    const tab = `([...document.querySelectorAll("button.opt")].find((b) => b.textContent.startsWith("Action needed"))?.textContent || "")`;
+    const total = `(document.querySelector("#records-card .fail-fold")?.textContent || "")`;
+    const records = `document.querySelectorAll("#records-card tbody tr.fail-row")`;
     try {
-      l.merge(failureGroups(now));
+      l.merge(failureRows(now));
       await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&lang=en&theme=light`);
-      await waitFor(() => evalIn<boolean>(`Boolean(${groupRow(502)})`));
-      await evalIn(`(() => {
-        window.__alive = 1;
-        window.__answers = 0;
-        const fetch = window.fetch;
-        window.fetch = (url, init) => {
-          if (new URL(String(url), location.href).searchParams.get("format") === "json") window.__answers++;
-          return fetch(url, init);
-        };
-      })()`);
-      await evalIn(`${groupRow(502)}.click()`);
-      const before = await waitFor(() => evalIn<{ status: string; top: number; height: number } | null>(place));
-      assert.equal(before.status, "502");
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector('.fail-cause[data-cause="connection"]'))`));
+      await evalIn(`window.__alive = 1`);
+      await evalIn(`document.querySelector('.fail-cause[data-cause="connection"] .fc-row').click()`);
+      await waitFor(() =>
+        evalIn<boolean>(`${openCause} === "connection" && location.search.includes("fo=connection")`),
+      );
+      await evalIn(`document.querySelector("#records-card .fail-fold").click()`);
+      await waitFor(() => evalIn<boolean>(`${records}.length > 0`));
       for (let n = 1; n <= 3; n++) {
-        const counted = await evalIn<string>(tab);
+        const before = await evalIn<string>(total);
         l.merge([
-          {
-            ...makeMockRows()[2],
-            t: new Date(now - n * 1000).toISOString(),
-            route_id: 7400 + n,
-            status: 590 + n,
-            err: `poll_${n}: a failure that arrived after the group was opened`,
-          },
+          ccRow(now - n * 1000, {
+            route_id: 61500 + n,
+            providerAccount: "acct-y@example.com",
+            status: 502,
+            err: `API Error: Connection dropped (ECONNRESET) on poll ${n}`,
+          }),
         ]);
-        await waitFor(
-          () => evalIn<boolean>(`window.__answers >= ${n} && ${tab} !== ${JSON.stringify(counted)}`),
-          8000,
-        ).catch(() => assert.fail(`poll ${n} brought no new data`));
-        const after = await evalIn<typeof before | null>(place);
-        assert.ok(after, `poll ${n}: the open group closed`);
-        assert.ok(
-          after.status === before.status &&
-            Math.abs(after.top - before.top) <= 2 &&
-            Math.abs(after.height - before.height) <= 2,
-          `poll ${n}: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`,
+        await waitFor(() => evalIn<boolean>(`${total} !== ${JSON.stringify(before)}`), 8000).catch(() =>
+          assert.fail(`poll ${n} brought no new data`),
         );
+        assert.equal(await evalIn(openCause), "connection", `poll ${n}: the panel closed`);
+        assert.ok((await evalIn<number>(`${records}.length`)) > 0, `poll ${n}: the log folded`);
       }
       assert.equal(await evalIn<number>("window.__alive"), 1, "the page was loaded again");
-      assert.deepEqual(pageErrors, []);
-      assert.deepEqual(consoleErrors, []);
-    } finally {
-      await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }, pageSession);
-      l.drop(now - 6 * 3600_000, now, routeIn(7000, 7500));
-    }
-  });
 
-  test("failure records stay folded until opened and the fold is kept in the address; View all records opens them for its group and brings them into view in one click, and a record with a session opens that session's requests", async () => {
-    assert.ok(ledger);
-    const l = ledger;
-    await setViewport(1280, 800, false);
-    clearErrors();
-    const now = Date.now();
-    const records = `document.querySelectorAll("#records-card tbody tr:not(.empty-row)")`;
-    const fold = `document.querySelector("#records-card .fl-fold")`;
-    const param = async (name: string) => new URLSearchParams(await evalIn<string>("location.search")).get(name);
-    try {
-      l.merge(failureGroups(now));
-      await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&lang=en&theme=light`);
-      await waitFor(() => evalIn<boolean>(`Boolean(${groupRow(500)})`));
-      assert.equal(await evalIn<string | null>(`${fold}?.getAttribute("aria-expanded") ?? null`), "false");
-      assert.equal(await evalIn<number>(`${records}.length`), 0);
-
-      await evalIn(`${groupRow(500)}.click()`);
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("tr.sub .fl-panel"))`));
-      // Its samples have the group's own reason, which the row shows, so they show no message of their own.
-      assert.deepEqual(
-        await evalIn(
-          `[...document.querySelectorAll("tr.sub .sample-table tr")].map((tr) => tr.querySelector(".msg")?.textContent ?? "")`,
-        ),
-        ["", "", ""],
-      );
-      await evalIn(
-        `[...document.querySelectorAll("tr.sub button")].find((b) => b.textContent.startsWith("View all records")).click()`,
-      );
-      const inView = `(() => {
-        const top = document.getElementById("records-card").getBoundingClientRect().top;
-        return top >= document.querySelector("header.bar").getBoundingClientRect().bottom - 2 && top <= innerHeight - 80;
-      })()`;
-      await waitFor(() => evalIn<boolean>(`${records}.length === 16 && ${inView}`), 8000).catch(() =>
-        assert.fail("one click did not bring the group's 16 records into view"),
-      );
-      assert.equal(await param("records"), "1");
-      assert.ok(await param("group"));
-
-      // A page load at that address shows them open; the fold closes and opens through the address.
-      await goto(await evalIn<string>("location.href"));
-      await waitFor(() => evalIn<boolean>(`${records}.length === 16`));
-      assert.equal(await evalIn<string>(`${fold}.getAttribute("aria-expanded")`), "true");
-      await evalIn(`${fold}.click()`);
-      await waitFor(() =>
-        evalIn<boolean>(`${records}.length === 0 && ${fold}.getAttribute("aria-expanded") === "false"`),
-      );
-      assert.equal(await param("records"), null);
-      await evalIn(`${fold}.click()`);
-      await waitFor(() => evalIn<boolean>(`${records}.length === 16`));
-      assert.equal(await param("records"), "1");
-
-      // Only the record with a session leads anywhere: to that session's requests.
-      assert.equal(await evalIn<number>(`[...${records}].filter((tr) => tr.tabIndex === 0).length`), 1);
-      await evalIn(`[...${records}].find((tr) => tr.tabIndex === 0).click()`);
+      // Only a record with a session leads anywhere: to that session's requests.
+      await evalIn(`[...${records}].find((tr) => tr.tabIndex === 0 && tr.textContent.includes("ECONNRESET")).click()`);
       await waitFor(
         () =>
           evalIn<boolean>(
@@ -9442,490 +9510,307 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
           ),
         8000,
       );
-      assert.equal(await param("mode"), "records");
-      assert.match((await param("session")) || "", /sess-fail-0/);
-      assert.equal(await evalIn<number>(`document.querySelectorAll("tr.req-row").length`), 1);
-      assert.deepEqual(pageErrors, []);
-      assert.deepEqual(consoleErrors, []);
-    } finally {
-      l.drop(now - 6 * 3600_000, now, routeIn(7000, 7500));
-    }
-  });
-
-  test("on a phone the failure groups keep their count and last seen in view without scrolling sideways, and the kind tabs scroll sideways under a fade on each side with tabs out of view, light and dark", async () => {
-    assert.ok(ledger);
-    const l = ledger;
-    await setViewport(390, 844, true);
-    clearErrors();
-    const now = Date.now();
-    try {
-      l.merge(failureGroups(now));
-      for (const theme of [`theme=light`, `theme=dark&tk=${encodeURIComponent(DARK_TK)}`]) {
-        await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&lang=en&${theme}`);
-        await waitFor(() => evalIn<boolean>(`document.querySelectorAll("tr.problem").length >= 14`));
-        const fit = await evalIn<{ scrolls: boolean; cut: string[]; cause: number; page: boolean }>(`(() => {
-          const box = document.querySelector("table.problems").closest(".scroll");
-          const b = box.getBoundingClientRect();
-          const rows = [...document.querySelectorAll("tr.problem")].slice(0, 6);
-          const cut = rows.flatMap((tr) => [...tr.children].slice(-2)).filter((td) => {
-            const r = td.getBoundingClientRect();
-            return !r.width || r.left < b.left - 1 || r.right > b.right + 1;
-          });
-          return {
-            scrolls: box.scrollWidth > box.clientWidth + 1,
-            cut: cut.map((td) => td.textContent),
-            cause: Math.round(rows[0].querySelector("td.cause").getBoundingClientRect().width),
-            page: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
-          };
-        })()`);
-        assert.ok(!fit.scrolls && !fit.cut.length && !fit.page && fit.cause >= 150, `${theme}: ${JSON.stringify(fit)}`);
-
-        const tabs = () =>
-          evalIn<{ scrolls: boolean; left: string; right: string; inside: boolean }>(`(() => {
-            const wrap = document.querySelector(".fl-kinds");
-            const box = wrap.querySelector(".segs");
-            return {
-              scrolls: box.scrollWidth > box.clientWidth + 1,
-              left: getComputedStyle(wrap, "::before").visibility,
-              right: getComputedStyle(wrap, "::after").visibility,
-              inside: box.getBoundingClientRect().right <= innerWidth,
-            };
-          })()`);
-        assert.deepEqual(await tabs(), { scrolls: true, left: "hidden", right: "visible", inside: true }, theme);
-        await evalIn(
-          `(() => { const box = document.querySelector(".fl-kinds .segs"); box.scrollLeft = box.scrollWidth; })()`,
-        );
-        await waitFor(async () => (await tabs()).left === "visible");
-        assert.deepEqual(await tabs(), { scrolls: true, left: "visible", right: "hidden", inside: true }, theme);
-
-        // A record's error keeps one line, cut with an ellipsis and whole in its title, so a row is as tall as its
-        // cells of a name and a second line under it.
-        await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&records=1&lang=en&${theme}`);
-        await waitFor(() => evalIn<boolean>(`document.querySelectorAll("#records-card tbody tr").length >= 50`));
-        const records = await evalIn<{ tallest: number; lines: number[]; titled: boolean }>(`(() => {
-          const rows = [...document.querySelectorAll("#records-card tbody tr")];
-          const lines = (el) => {
-            const range = document.createRange();
-            range.selectNodeContents(el);
-            return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
-          };
-          return {
-            tallest: Math.max(...rows.map((tr) => Math.round(tr.getBoundingClientRect().height))),
-            lines: [...new Set(rows.map((tr) => lines(tr.querySelector(".msg"))))],
-            titled: rows.every((tr) => tr.querySelector(".msg").title === tr.querySelector(".msg").textContent),
-          };
-        })()`);
-        assert.ok(records.tallest <= 56, `${theme}: ${JSON.stringify(records)}`);
-        assert.deepEqual([records.lines, records.titled], [[1], true], theme);
-      }
-      assert.deepEqual(pageErrors, []);
-      assert.deepEqual(consoleErrors, []);
-    } finally {
-      l.drop(now - 6 * 3600_000, now, routeIn(7000, 7500));
-    }
-  });
-
-  /**
-   * 30 issue groups: group i (status 700 + i) has 40 - i failures within the last two hours, the higher i the newer,
-   * so status 700 + i is row i + 1 by count; route ids from 30000.
-   */
-  const thirtyGroups = (now: number): RawRequestRow[] => {
-    const rows: RawRequestRow[] = [];
-    for (let i = 0; i < 30; i++) {
-      for (let k = 0; k < 40 - i; k++) {
-        rows.push({
-          ...makeMockRows()[2],
-          t: new Date(now - (30 - i) * 120_000 - k * 1000).toISOString(),
-          route_id: 30000 + rows.length,
-          status: 700 + i,
-          err: `group_${i}: the provider answered with an error`,
-        });
-      }
-    }
-    return rows;
-  };
-
-  test("an open failure group that a poll moves out of the groups listed first, by count and by last seen, stays open with its details, and the list grows by that group alone", async () => {
-    assert.ok(cdp && ledger);
-    const l = ledger;
-    await setViewport(1280, 800, false);
-    clearErrors();
-    const now = Date.now();
-    // Group 714 is 15th by count and not among the 15 newest, so the view sends its parts until a larger, newer group
-    // lands.
-    const rows = thirtyGroups(now);
-    const newer: RawRequestRow[] = Array.from({ length: 60 }, (_, k) => ({
-      ...makeMockRows()[2],
-      t: new Date(now - 10_000 - k * 1000).toISOString(),
-      route_id: 31000 + k,
-      status: 799,
-      err: "a group that arrived after the other was opened",
-    }));
-    // The page asks every 15 s whether its records changed; here every 300 ms.
-    const { identifier } = (await cdp.send(
-      "Page.addScriptToEvaluateOnNewDocument",
-      {
-        source: `(() => {
-          const later = window.setTimeout;
-          window.setTimeout = (fn, ms, ...args) => later(fn, ms === 15000 ? 300 : ms, ...args);
-        })()`,
-      },
-      pageSession,
-    )) as { identifier: string };
-    const state = `(() => {
-      const rows = [...document.querySelectorAll("tr.problem")];
-      const row = ${groupRow(714)};
-      const sub = row?.nextElementSibling;
-      const panel = row?.getAttribute("aria-expanded") === "true" && sub?.classList.contains("sub") ? sub : null;
-      return {
-        rows: rows.length,
-        at: rows.indexOf(row),
-        open: Boolean(panel?.querySelector(".fl-panel .parts")),
-        top: row ? Math.round(row.getBoundingClientRect().top) : null,
-        height: panel ? Math.round(panel.getBoundingClientRect().height) : null,
-      };
-    })()`;
-    type Shown = { rows: number; at: number; open: boolean; top: number | null; height: number | null };
-    try {
-      l.merge(rows);
-      await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&lang=en&theme=light`);
-      await waitFor(() => evalIn<boolean>(`Boolean(${groupRow(714)})`));
-      await evalIn(`(() => {
-        window.__alive = 1;
-        window.__groupCalls = 0;
-        const fetch = window.fetch;
-        window.fetch = (url, init) => {
-          if (String(url).includes("format=anomaly-group")) window.__groupCalls++;
-          return fetch(url, init);
-        };
-      })()`);
-      await evalIn(`${groupRow(714)}.click()`);
-      await waitFor(() => evalIn<boolean>(`${state}.open`));
-      // The open group in view, with the top of the list above the window, as a reader scrolled down to it.
-      await evalIn(`scrollBy(0, ${groupRow(714)}.getBoundingClientRect().top - 200)`);
-      await new Promise((r) => setTimeout(r, 200));
-      const before = await evalIn<Shown>(state);
-      assert.deepEqual([before.rows, before.at, before.open], [15, 14, true]);
-      assert.equal(await evalIn<number>("window.__groupCalls"), 0, "the view sent the open group's parts");
-
-      l.merge(newer);
-      await waitFor(() => evalIn<boolean>(`Boolean(${groupRow(799)})`), 8000).catch(() =>
-        assert.fail("the poll brought no new data"),
+      const q = new URLSearchParams(await evalIn<string>("location.search"));
+      assert.deepEqual([q.get("mode"), q.get("session")], ["records", "sess-conn-01"]);
+      await evalIn(`document.querySelectorAll(".head-steps button")[0].click()`);
+      await waitFor(
+        () => evalIn<boolean>(`location.search.includes("view=anomalies") && ${openCause} === "connection"`),
+        8000,
       );
-      await new Promise((r) => setTimeout(r, 500));
-      const after = await evalIn<Shown>(state);
-      assert.deepEqual(
-        { rows: after.rows, at: after.at, open: after.open },
-        { rows: 16, at: 15, open: true },
-        `${JSON.stringify(before)} -> ${JSON.stringify(after)}`,
-      );
-      assert.ok(
-        Math.abs((after.height ?? 0) - (before.height ?? 0)) <= 2 &&
-          Math.abs((after.top ?? 0) - (before.top ?? 0)) <= 2,
-        `the open group moved or changed height: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`,
-      );
-      await waitFor(() => evalIn<boolean>("window.__groupCalls >= 1"), 4000).catch(() =>
-        assert.fail("the open group's parts were not fetched again"),
-      );
-
-      // Closed at row 16, near the page's end, it keeps its row, and the page stays where it was.
-      const y = await evalIn<number>("scrollY");
-      await evalIn(`${groupRow(714)}.click()`);
-      await waitFor(() => evalIn<boolean>(`!${state}.open`));
-      await new Promise((r) => setTimeout(r, 200));
-      const closed = await evalIn<Shown>(state);
-      const moved = Math.abs((await evalIn<number>("scrollY")) - y);
-      assert.ok(
-        closed.rows === 16 && closed.at === 15 && Math.abs((closed.top ?? 0) - (after.top ?? 0)) <= 2 && moved <= 2,
-        `closing row 16: ${JSON.stringify(after)} -> ${JSON.stringify(closed)}, the page moved ${moved}px`,
-      );
-      assert.equal(await evalIn<number>("window.__alive"), 1, "the page was loaded again");
+      assert.ok((await evalIn<number>(`${records}.length`)) > 0);
       assert.deepEqual(pageErrors, []);
       assert.deepEqual(consoleErrors, []);
     } finally {
       await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }, pageSession);
-      l.drop(now - 6 * 3600_000, now, routeIn(30000, 31100));
+      dropFailures(now);
     }
   });
 
-  test("a failure group closed past the first 15 rows keeps its row and the page its place; Collapse to top 15 takes the list back to 15 and closes a group it hides, and the room left under the page is never more than the reader's place needs", async () => {
-    assert.ok(cdp && ledger);
-    const client = cdp;
-    const l = ledger;
-    await setViewport(1280, 800, false);
+  test("failures: a panel's View these requests narrows the log to that message and brings it into view in one click, and the log's cause select filters it", async () => {
+    assert.ok(ledger);
     clearErrors();
+    await setViewport(1280, 800, false);
     const now = Date.now();
-    const base = `http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&lang=en&theme=light`;
-    const shown = (status: number) => `(() => {
-      const rows = [...document.querySelectorAll("tr.problem")];
-      const row = ${groupRow(status)};
-      return {
-        rows: rows.length,
-        at: rows.indexOf(row),
-        open: row?.getAttribute("aria-expanded") === "true",
-        top: row ? Math.round(row.getBoundingClientRect().top) : null,
-        y: Math.round(scrollY),
-      };
-    })()`;
-    type Shown = { rows: number; at: number; open: boolean; top: number | null; y: number };
-    const collapse = `[...document.querySelectorAll("tr button.text")].find((b) => b.textContent === "Collapse to top 15").click()`;
+    const records = `document.querySelectorAll("#records-card tbody tr.fail-row")`;
+    const param = async (name: string) => new URLSearchParams(await evalIn<string>("location.search")).get(name);
     try {
-      l.merge(thirtyGroups(now));
-      await goto(base);
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("tr.problem"))`));
-      const ids = await evalIn<Record<string, string>>(
-        `Object.fromEntries(JSON.parse(document.getElementById("state").textContent).data.groups.map((g) => [g.status, g.id]))`,
+      ledger.merge(failureRows(now));
+      // The held account's message: its one try finished on another account, so nothing of it failed.
+      await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&fo=blocked&lang=en&theme=light`);
+      const heldCount = await waitFor(() =>
+        evalIn<string | null>(`document.querySelector(".fail-cause.open .fc-n")?.textContent ?? null`),
       );
-      const opened = (status: number, more = "") => `${base}&group=${encodeURIComponent(ids[status])}${more}`;
+      assert.equal(heldCount, "1 OK on retry");
 
-      // The page brings a group= address's row into view with a smooth scroll of about 600 ms, which a slower machine
-      // starts later; a reading taken while it runs measures that scroll, not the close. So each close below is read
-      // in the same task as its click, at rest once the page has stopped scrolling, and also while that scroll still
-      // has its last 10px to go, at the CPU's speed and slowed three times.
-      /** Resolves to true once the page has not scrolled for 12 frames in a row, false if it still scrolls after 5 s. */
-      const scrollStill = `new Promise((resolve) => {
-        let y = scrollY, still = 0;
-        const end = performance.now() + 5000;
-        const tick = () => {
-          if (scrollY === y) still++;
-          else (still = 0), (y = scrollY);
-          if (still >= 12) resolve(true);
-          else if (performance.now() > end) resolve(false);
-          else requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
-      })`;
-      /** Clicks the group's row; the row and the page as the click found them. */
-      const closeAt = (status: number) =>
-        evalIn<Shown>(`(() => { const at = ${shown(status)}; ${groupRow(status)}.click(); return at; })()`);
-      /**
-       * From the top, brings the group's row into view as the page does for its address, and clicks it while that
-       * scroll still has its last 10px to go; the row and the page as the click found them, or null if it never did.
-       */
-      const closeWhileScrolling = (status: number) =>
-        evalIn<Shown | null>(`new Promise((resolve) => {
-          scrollTo(0, 0);
-          const max = document.documentElement.scrollHeight - innerHeight;
-          ${groupRow(status)}.scrollIntoView({ block: "start", behavior: "smooth" });
-          const end = performance.now() + 5000;
-          const tick = () => {
-            if (scrollY >= max - 10 && scrollY < max - 1) {
-              const at = ${shown(status)};
-              ${groupRow(status)}.click();
-              resolve(at);
-            } else if (performance.now() > end) resolve(null);
-            else requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
-        })`);
-      const stays = async (status: number, at: Shown | null, how: string) => {
-        assert.ok(at && at.y > 0 && at.open, `${how} ${status}: ${JSON.stringify(at)}`);
-        await waitFor(() => evalIn<boolean>(`!${shown(status)}.open`));
-        await new Promise((r) => setTimeout(r, 300));
-        const after = await evalIn<Shown>(shown(status));
-        assert.ok(
-          after.rows === at.rows &&
-            after.at === status - 700 &&
-            Math.abs((after.top ?? 0) - (at.top ?? 0)) <= 2 &&
-            Math.abs(after.y - at.y) <= 2,
-          `${how} ${status}: ${JSON.stringify(at)} -> ${JSON.stringify(after)}`,
-        );
-      };
-      // Opened by its address at row 16 and at row 21, which the page brings into view, then closed by a click.
-      for (const rate of [1, 3]) {
-        await client.send("Emulation.setCPUThrottlingRate", { rate }, pageSession);
-        for (const status of [715, 720]) {
-          const load = async () => {
-            await goto(opened(status));
-            await waitFor(() =>
-              evalIn<boolean>(`${shown(status)}.open && Boolean(document.querySelector("tr.sub .fl-panel"))`),
-            );
-            assert.equal(await evalIn<boolean>(scrollStill), true, `${status}: the page kept scrolling`);
-          };
-          await load();
-          await stays(status, await closeAt(status), `at rest, CPU x${rate}:`);
-          await load();
-          await stays(status, await closeWhileScrolling(status), `while scrolling, CPU x${rate}:`);
-        }
-      }
-      await client.send("Emulation.setCPUThrottlingRate", { rate: 1 }, pageSession);
-      // The list keeps its length until Collapse to top 15.
-      await evalIn(collapse);
-      await waitFor(() => evalIn<boolean>(`${shown(720)}.rows === 15`));
+      await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&fo=connection&lang=en&theme=light`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".fail-cause.open .fc-go"))`));
+      assert.equal(await evalIn<string>(`document.querySelector(".fail-cause.open .fc-n").textContent`), "6");
+      await evalIn(`document.querySelector(".fail-cause.open .fc-go").click()`);
+      const inView = `(() => {
+        const top = document.getElementById("records-card").getBoundingClientRect().top;
+        return top >= document.querySelector("header.bar").getBoundingClientRect().bottom - 2 && top <= innerHeight - 80;
+      })()`;
+      await waitFor(() => evalIn<boolean>(`${records}.length === 6 && ${inView}`), 8000).catch(async () =>
+        assert.fail(
+          `one click did not bring the message's 6 records into view: ${await evalIn<string>(
+            `JSON.stringify({ n: ${records}.length, top: document.getElementById("records-card").getBoundingClientRect().top, y: scrollY, h: document.documentElement.scrollHeight, q: location.search })`,
+          )}`,
+        ),
+      );
+      assert.equal(await param("records"), "1");
+      assert.ok(await param("msg"));
+      assert.equal(await evalIn(openCause), "connection");
+      // Without the message the log lists every failure of the range again, the other causes' too.
+      await evalIn(`document.querySelector("#records-card .chip .x").click()`);
+      await waitFor(() => evalIn<boolean>(`${records}.length > 6`));
+      assert.equal(await param("msg"), null);
 
-      // Collapse to top 15 hides an open group past row 15, with all groups shown or not, and closes it.
-      for (const more of ["", "&pa=1"]) {
-        await goto(opened(720, more));
-        await waitFor(() => evalIn<boolean>(`${shown(720)}.open`));
-        await evalIn(collapse);
-        await waitFor(() => evalIn<boolean>(`${shown(720)}.rows === 15`), 4000).catch(async () =>
-          assert.fail(`${more || "top rows"}: ${JSON.stringify(await evalIn(shown(720)))}`),
-        );
-        assert.equal(await evalIn<number>(`document.querySelectorAll("tr.problem[aria-expanded=true]").length`), 0);
-        assert.equal(await evalIn<number>(`document.querySelectorAll("tr.sub").length`), 0);
-      }
-
-      // Opened, taken to the page's end, closed, opened again, taken to the end again and closed: the room under the
-      // page stays within one panel's height, the records card ends within it of where it ends with no room, and back
-      // at the top there is none. Taken to the end by the wheel in 100px steps and by End.
-      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-      const space = `(document.querySelector(".fl-space")?.offsetHeight ?? 0)`;
-      const cardGap = `Math.round(innerHeight - document.getElementById("records-card").getBoundingClientRect().bottom)`;
-      const toEnd = async (how: "wheel" | "End") => {
-        let y = -1;
-        for (let still = 0, i = 0; still < 3 && i < 80; i++) {
-          if (how === "wheel") {
-            await client.send(
-              "Input.dispatchMouseEvent",
-              { type: "mouseWheel", x: 400, y: 400, deltaX: 0, deltaY: 100 },
-              pageSession,
-            );
-          } else if (i === 0) {
-            for (const type of ["rawKeyDown", "keyUp"]) {
-              await client.send(
-                "Input.dispatchKeyEvent",
-                { type, key: "End", code: "End", windowsVirtualKeyCode: 35 },
-                pageSession,
-              );
-            }
-          }
-          await sleep(100);
-          const now = await evalIn<number>("Math.round(scrollY)");
-          still = now === y ? still + 1 : 0;
-          y = now;
-        }
-        assert.ok(
-          await evalIn<boolean>("scrollY + innerHeight >= document.documentElement.scrollHeight - 1"),
-          `${how}: not at the page's end`,
-        );
-      };
-      const toggle714 = async (open: boolean) => {
-        await evalIn(`${groupRow(714)}.click()`);
-        await waitFor(() => evalIn<boolean>(`${shown(714)}.open === ${open}`));
-        await sleep(200);
-      };
-      for (const how of ["wheel", "End"] as const) {
-        await goto(base);
-        await waitFor(() => evalIn<boolean>(`Boolean(${groupRow(714)})`));
-        await toggle714(true);
-        const panel = await evalIn<number>(
-          `Math.round(${groupRow(714)}.nextElementSibling.getBoundingClientRect().height)`,
-        );
-        await toEnd(how);
-        const natural = await evalIn<number>(cardGap);
-        await toggle714(false);
-        const first = await evalIn<number>(space);
-        await toggle714(true);
-        await toEnd(how);
-        await toggle714(false);
-        const second = { space: await evalIn<number>(space), gap: await evalIn<number>(cardGap) };
-        assert.ok(
-          first <= panel + 1 && second.space <= panel + 1 && second.gap <= natural + panel + 1,
-          `${how}: panel ${panel}px, first close ${first}px, second ${JSON.stringify(second)}, card gap without room ${natural}px`,
-        );
-        await evalIn("scrollTo(0, 0)");
-        await waitFor(() => evalIn<boolean>(`${space} === 0`), 3000).catch(async () =>
-          assert.fail(`${how}: ${await evalIn<number>(space)}px of room left at the top`),
-        );
-      }
+      await evalIn(`(() => {
+        const s = document.querySelector("#records-card select");
+        s.value = "canceled";
+        s.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      await waitFor(() =>
+        evalIn<boolean>(
+          `${records}.length > 0 && [...${records}].every((tr) => tr.textContent.includes("Cancelled by the caller"))`,
+        ),
+      );
+      assert.equal(await param("cause"), "canceled");
       assert.deepEqual(pageErrors, []);
       assert.deepEqual(consoleErrors, []);
     } finally {
-      await client.send("Emulation.setCPUThrottlingRate", { rate: 1 }, pageSession).catch(() => {});
-      l.drop(now - 6 * 3600_000, now, routeIn(30000, 31100));
+      dropFailures(now);
     }
   });
 
-  const ECONNRESET = "API Error: Connection dropped (ECONNRESET). Check the proxy set in https_proxy, then try again.";
-  const LONG_REASON = `upstream_overloaded: ${"the provider is shedding load for this model and asks callers to try again later; ".repeat(2)}`;
-  /** A group of 35 failures with ECONNRESET's reason and one of 3 with a reason longer than a wide row; ids from 32000. */
-  const reasonGroups = (now: number): RawRequestRow[] =>
-    [...Array.from({ length: 35 }, () => ECONNRESET), ...Array.from({ length: 3 }, () => LONG_REASON)].map(
-      (err, k) => ({
-        ...makeMockRows()[2],
-        t: new Date(now - (k + 1) * 60_000).toISOString(),
-        route_id: 32000 + k,
-        status: err === ECONNRESET ? 200 : 529,
-        err,
+  test("failures: an account that keeps failing marks the causes of its tries to be fixed and is named on their rows, wide and on a phone, in Chinese and English", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    const failing = "acct-g@example.com";
+    const refused = Array.from({ length: 6 }, (_, k) =>
+      ccRow(now - (30 - k) * 60_000, {
+        route_id: 61300 + k,
+        provider: "omlx",
+        providerName: "oMLX",
+        providerAccount: failing,
+        status: 502,
+        err: 'Post "http://127.0.0.1:8000/v1/chat/completions": dial tcp 127.0.0.1:8000: connect: connection refused',
+        in: 0,
+        out: 0,
+        cache_read: 0,
+        cache_write: 0,
+        cost: 0,
       }),
     );
-  /** Page expression: the issue group row whose reason starts with `text`. */
-  const reasonRow = (text: string) =>
-    `[...document.querySelectorAll("tr.problem")].find((r) => r.querySelector(".cause .line").textContent.startsWith(${JSON.stringify(text)}))`;
-
-  test("an open failure group shows its whole reason where its row cuts it: on a phone always, on a wide table once it is longer than the row", async () => {
-    assert.ok(ledger);
-    const l = ledger;
-    clearErrors();
-    const now = Date.now();
-    // The open panel's whole reason: shown, inside the window, and cut neither way
-    const reason = `(() => {
-      const el = [...document.querySelectorAll("tr.sub .fl-panel .msg.full")][0];
-      if (!el) return null;
-      const r = el.getBoundingClientRect();
-      return {
-        text: el.textContent,
-        shown: el.getClientRects().length > 0 && r.left >= 0 && r.right <= innerWidth,
-        whole: el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
-      };
-    })()`;
-    const open = async (text: string) => {
-      await evalIn(`${reasonRow(text)}.click()`);
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("tr.sub .fl-panel .parts"))`));
-      await new Promise((r) => setTimeout(r, 100));
-    };
     try {
-      l.merge(reasonGroups(now));
-      await setViewport(390, 844, true);
-      await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&lang=en&theme=light`);
-      await waitFor(() => evalIn<boolean>(`Boolean(${reasonRow("API Error")})`));
-      await open("API Error");
-      assert.deepEqual(await evalIn(reason), { text: ECONNRESET, shown: true, whole: true });
-      // The samples, whose reason is the group's, still leave it out.
-      assert.equal(await evalIn<number>(`document.querySelectorAll("tr.sub .sample-table .msg").length`), 0);
-
-      await setViewport(1280, 800, false);
-      await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&lang=en&theme=light`);
-      await waitFor(() => evalIn<boolean>(`Boolean(${reasonRow("API Error")})`));
-      await open("API Error");
-      assert.equal(await evalIn(reason), null, "a reason the row shows whole is repeated");
-      await open("upstream_overloaded");
-      assert.deepEqual(await evalIn(reason), { text: LONG_REASON, shown: true, whole: true });
-      assert.deepEqual(pageErrors, []);
-      assert.deepEqual(consoleErrors, []);
-    } finally {
-      l.drop(now - 3 * 3600_000, now, routeIn(32000, 32100));
-    }
-  });
-
-  test("an open failure group's samples keep their cells together when they show no message of their own, wide or on a phone", async () => {
-    assert.ok(ledger);
-    const l = ledger;
-    clearErrors();
-    const now = Date.now();
-    // How far the samples' first five cells reach, from the time's left edge to the duration's right one
-    const span = `(() => {
-      const cells = [...document.querySelector("tr.sub .sample-table tr").children].slice(0, 5);
-      return Math.round(cells[4].getBoundingClientRect().right - cells[0].getBoundingClientRect().left);
-    })()`;
-    try {
-      l.merge(reasonGroups(now));
-      for (const [width, height, mobile, most] of [
-        [1316, 860, false, 640],
-        [390, 844, true, 640],
+      ledger.merge([...failureRows(now), ...refused]);
+      for (const [width, height, mobile] of [
+        [1316, 900, false],
+        [390, 844, true],
       ] as const) {
         await setViewport(width, height, mobile);
-        await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&lang=en&theme=light`);
-        await waitFor(() => evalIn<boolean>(`Boolean(${reasonRow("API Error")})`));
-        await evalIn(`${reasonRow("API Error")}.click()`);
-        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("tr.sub .sample-table tr"))`));
-        const reach = await evalIn<number>(span);
-        assert.ok(reach <= most, `${width}: the samples' cells span ${reach}px`);
+        for (const lang of ["zh", "en"]) {
+          const at = `${width} ${lang}`;
+          await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&lang=${lang}&theme=light`);
+          await waitFor(() =>
+            evalIn<boolean>(`Boolean(document.querySelector('.fail-cause[data-cause="connection"]'))`),
+          );
+          const row = await evalIn<{
+            items: string[];
+            causes: string[];
+            chip: string;
+            who: string;
+            whoShown: boolean;
+            wide: boolean;
+          }>(`(() => {
+            const row = document.querySelector('.fail-cause[data-cause="connection"]');
+            const who = row.querySelector(".fc-who");
+            const r = who?.getBoundingClientRect();
+            return {
+              items: [...document.querySelectorAll(".fail-item")].map((i) => i.querySelector(".fi-label")?.textContent ?? ""),
+              causes: [...document.querySelectorAll(".fail-cause")].map((c) => c.dataset.cause),
+              chip: row.querySelector(".fc-chip").textContent,
+              who: who?.textContent ?? "",
+              whoShown: Boolean(r && r.width > 0 && r.height > 0 && r.right <= innerWidth),
+              wide: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+            };
+          })()`);
+          assert.ok(row.items.includes(say(lang, "Account keeps failing")), `${at}: ${JSON.stringify(row)}`);
+          assert.deepEqual(row.causes.slice(0, 2), ["blocked", "connection"], at);
+          assert.equal(row.chip, say(lang, "Fix"), at);
+          assert.equal(row.who, say(lang, "Account keeps failing: {who}").replace("{who}", `oMLX · ${failing}`), at);
+          assert.ok(row.whoShown, `${at}: the account is named on the row: ${JSON.stringify(row)}`);
+          assert.equal(row.wide, false, at);
+        }
       }
       assert.deepEqual(pageErrors, []);
       assert.deepEqual(consoleErrors, []);
     } finally {
-      l.drop(now - 3 * 3600_000, now, routeIn(32000, 32100));
+      dropFailures(now);
+    }
+  });
+
+  test("failures inside magpie's frame, by fetch and by page loads: View these requests brings the narrowed log into view, Back from another view and a reload come back where the reader left the page, and Escape lifts the narrowing, then closes the cause panel", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(1280, 560, false);
+    const now = Date.now();
+    const records = `document.querySelectorAll("#records-card tbody tr.fail-row")`;
+    const inView = `(() => {
+      const top = document.getElementById("records-card").getBoundingClientRect().top;
+      return top >= document.querySelector("header.bar").getBoundingClientRect().bottom - 2 && top <= innerHeight - 80;
+    })()`;
+    const param = async (name: string, sid: string) =>
+      new URLSearchParams(await evalIn<string>("location.search", sid)).get(name);
+    const pressEscape = (sid: string) =>
+      evalIn(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`, sid);
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    /** The page comes to rest at `y` and stays there. */
+    const restsAt = async (y: number, sid: string, at: string) => {
+      await waitFor(async () => Math.abs((await evalIn<number>("Math.round(scrollY)", sid)) - y) <= 1, 3000).catch(
+        () => {},
+      );
+      await sleep(800);
+      const got = await evalIn<number>("Math.round(scrollY)", sid);
+      assert.ok(Math.abs(got - y) <= 1, `${at}: the page is at ${got}, not where the reader left it at ${y}`);
+    };
+    try {
+      ledger.merge(failureRows(now));
+      for (const navigation of [false, true]) {
+        const label = navigation ? "by page loads" : "by fetch";
+        blockCrossOriginFetch = navigation;
+        await goto(`http://127.0.0.1:${proxyPort}/host?view=anomalies&period=7d`);
+        let sid = await waitFor(
+          () => frameWhere(`document.querySelector('.fail-cause[data-cause="connection"]')`),
+          8000,
+        );
+        await evalIn(
+          `window.__FIRST = 1; document.querySelector('.fail-cause[data-cause="connection"] .fc-row').click()`,
+          sid,
+        );
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".fail-cause.open .fc-go"))`, sid));
+        // Scrolled a little, as a reader on the way to the panel is: a page load carries the position along.
+        await evalIn("scrollTo(0, 100)", sid);
+        await sleep(300);
+        assert.equal(await evalIn<boolean>(inView, sid), false, `${label}: the log starts below the screen`);
+
+        await evalIn(`document.querySelector(".fail-cause.open .fc-go").click()`, sid);
+        sid = await waitFor(() => frameWhere(`${records}.length === 6 && ${openCause} === "connection"`), 8000);
+        assert.equal(
+          await evalIn<boolean>("window.__FIRST === 1", sid),
+          !navigation,
+          `${label}: the step is ${navigation ? "a page load" : "fetched"}`,
+        );
+        await waitFor(() => evalIn<boolean>(inView, sid), 3000).catch(async () =>
+          assert.fail(
+            `${label}: the narrowed log is not in view: ${await evalIn<string>(
+              `JSON.stringify({ top: document.getElementById("records-card").getBoundingClientRect().top, y: scrollY, q: location.search })`,
+              sid,
+            )}`,
+          ),
+        );
+        assert.ok(await param("msg", sid), label);
+
+        // Back up where they clicked, the reader leaves for another view and comes back, then reloads: the page opens
+        // where they left it each time, not at the log the address names.
+        await evalIn("scrollTo(0, 100)", sid);
+        // Where the page has come to rest is where the reader leaves it.
+        let kept = -1;
+        await waitFor(async () => {
+          const y = await evalIn<number>("Math.round(scrollY)", sid);
+          const still = y === kept;
+          kept = y;
+          return still;
+        }, 3000);
+        await sleep(300);
+        assert.equal(await evalIn<number>("Math.round(scrollY)", sid), kept, `${label}: the page keeps still`);
+        assert.equal(await evalIn<boolean>(inView, sid), false, `${label}: the log is out of view at ${kept}`);
+        await clickTab("Overview", sid);
+        sid = await waitFor(
+          () => frameWhere(`${tabOn("Overview")} && Boolean(document.querySelector(".view-stage .kpi-card"))`),
+          8000,
+        );
+        await evalIn(`document.querySelectorAll(".head-steps button")[0].click()`, sid);
+        sid = await waitFor(() => frameWhere(`${records}.length === 6 && ${openCause} === "connection"`), 8000);
+        await restsAt(kept, sid, `${label}: Back`);
+        await evalIn("window.__BEFORE_RELOAD = 1; location.reload()", sid);
+        sid = await waitFor(
+          () =>
+            frameWhere(
+              `window.__BEFORE_RELOAD === undefined && ${records}.length === 6 && ${openCause} === "connection"`,
+            ),
+          8000,
+        );
+        await restsAt(kept, sid, `${label}: a reload`);
+
+        // Escape lifts the narrowing first; the panel it came from stays open.
+        await evalIn("window.__SECOND = 1", sid);
+        await pressEscape(sid);
+        sid = await waitFor(
+          () => frameWhere(`!new URLSearchParams(location.search).has("msg") && ${records}.length > 6`),
+          8000,
+        );
+        assert.equal(await evalIn(openCause, sid), "connection", `${label}: the panel stays open`);
+        assert.equal(await evalIn<boolean>("window.__SECOND === 1", sid), !navigation, label);
+
+        // Then it closes the panel, which needs no load.
+        await evalIn("window.__THIRD = 1", sid);
+        await pressEscape(sid);
+        await waitFor(() => evalIn<boolean>(`${openCause} === null`, sid));
+        assert.equal(await param("fo", sid), null, label);
+        assert.equal(await evalIn<boolean>("window.__THIRD === 1", sid), true, `${label}: the panel closed in place`);
+        assert.ok((await evalIn<number>(`${records}.length`, sid)) > 6, `${label}: the log stays open`);
+      }
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      blockCrossOriginFetch = false;
+      dropFailures(now);
+    }
+  });
+
+  test("failures on a phone: the needs-you items, the causes and the log fit the screen's width, every button and row is at least 44px tall, and the first item and its buttons are on the first screen, light and dark, Chinese and English", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(390, 844, true);
+    const now = Date.now();
+    try {
+      ledger.merge(failureRows(now));
+      for (const [theme, tk] of themes) {
+        for (const lang of ["zh", "en"]) {
+          const at = `${theme} ${lang}`;
+          await goto(
+            `http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&records=1&fo=connection&fr=1&lang=${lang}&${tk}`,
+          );
+          await waitFor(() => evalIn<boolean>(`document.querySelectorAll("#records-card tr.fail-row").length > 0`));
+          const fit = await evalIn<{ wide: string[]; short: string[]; page: boolean; first: number }>(`(() => {
+            const parts = [".fail-item", ".fc-row", ".fc-panel", "#records-card tr.fail-row", "#records-card .tbl"];
+            const wide = parts.flatMap((sel) => [...document.querySelectorAll(sel)])
+              .filter((el) => el.getBoundingClientRect().right > innerWidth + 1 || el.scrollWidth > el.clientWidth + 1)
+              .map((el) => el.className + ": " + el.textContent.slice(0, 40));
+            const taps = [...document.querySelectorAll(".fail-now button, .fail-causes button, .fc-row, #records-card button, #records-card select, #records-card tr.fail-row")]
+              .filter((el) => el.getClientRects().length > 0);
+            const short = taps.filter((el) => el.getBoundingClientRect().height < 44 - 0.5)
+              .map((el) => el.tagName + "." + el.className + " " + Math.round(el.getBoundingClientRect().height) + ": " + el.textContent.slice(0, 30));
+            const first = document.querySelector(".fail-item");
+            const buttons = [...first.querySelectorAll("button")].map((b) => b.getBoundingClientRect().bottom);
+            return {
+              wide,
+              short,
+              page: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+              first: Math.max(first.getBoundingClientRect().bottom, ...buttons),
+            };
+          })()`);
+          assert.deepEqual(fit.wide, [], at);
+          assert.deepEqual(fit.short, [], at);
+          assert.equal(fit.page, false, at);
+          assert.ok(fit.first <= 844, `${at}: the first item ends at ${fit.first}`);
+        }
+      }
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      dropFailures(now);
     }
   });
 

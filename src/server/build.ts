@@ -6,7 +6,8 @@ import { aiView } from "./ai/index.ts";
 import type { Ledger } from "./ledger.ts";
 import type { Magpie } from "./magpie.ts";
 import type { DayClock } from "./util.ts";
-import { baselineOf, baselineWindow } from "./views/baseline.ts";
+import { attentionSpan } from "./views/attention.ts";
+import { baselineOf, baselineWindow, previousWindow } from "./views/baseline.ts";
 import type { DayOption, FilterOptions, ViewContext, ViewData } from "./views/index.ts";
 import {
   accounts,
@@ -44,7 +45,8 @@ export interface BuildOptions {
 /**
  * Time spans of the ledger a view's data come from, end exclusive; the filter option lists are not
  * included. Overview reads the spans overviewSpans() names and accounts every row; analysis compares
- * with the baseline its query `q` asks for, by `clock`.
+ * with the baseline its query `q` asks for, by `clock`; failures with the previous period and the
+ * days its needs-you items are worked out from.
  */
 export function ledgerSpans(
   view: string,
@@ -60,6 +62,11 @@ export function ledgerSpans(
   if (view === "analysis") {
     const prev = baselineWindow(baselineOf(q, clock, now), ui, win, clock, now);
     if (prev) spans.push({ start: prev.start, end: prev.end });
+  }
+  if (view === "anomalies") {
+    const prev = previousWindow(ui, win, clock, now);
+    if (prev) spans.push({ start: prev.start, end: prev.end });
+    spans.push(attentionSpan(now));
   }
   return spans;
 }
@@ -105,10 +112,10 @@ export async function build(
       break;
     case "anomalies":
       data = await anomalies(ctx, {
-        kind: q.get("kind") || undefined,
         page,
-        group: q.get("group") || "",
         records: q.get("records") === "1",
+        cause: q.get("cause") || "",
+        msg: q.get("msg") || "",
       });
       break;
     case "ai":

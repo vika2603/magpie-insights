@@ -103,7 +103,6 @@ const FETCH_OPS: Record<string, OpName> = {
   "ai-batch-action": "batch",
   "ai-undo": "undo",
   "ai-packet": "packet",
-  "anomaly-group": "group",
   "export-table": "export",
   session: "session",
   settings: "settings",

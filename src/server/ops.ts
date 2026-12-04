@@ -43,15 +43,7 @@ import type { MagpieSource } from "./magpie.ts";
 import { ApiError, Magpie, TextError } from "./magpie.ts";
 import { createSessionReader, defaultSessionSources, type SessionSources } from "./sessions.ts";
 import { errorCode, localDate, safeErrorMessage } from "./util.ts";
-import {
-  anomalyGroup,
-  buildCopyPacket,
-  dayOptions,
-  filterOptions,
-  filtersOf,
-  parseFilter,
-  viewContext,
-} from "./views/index.ts";
+import { buildCopyPacket, dayOptions, filterOptions, filtersOf, parseFilter, viewContext } from "./views/index.ts";
 
 /** What replaces the ledger and AI threads after the settings point to another magpie. */
 export interface UrlChangeResult {
@@ -94,7 +86,6 @@ export type OpName =
   | "batch"
   | "undo"
   | "packet"
-  | "group"
   | "export"
   | "session"
   | "settings"
@@ -187,7 +178,7 @@ export const MAGPIE_SOURCES: Record<ViewId, readonly MagpieSource[]> = {
   analysis: [],
   requests: ["trace", "accounts"],
   accounts: ["quotas", "quotas/history", "trace", ...KEY_SOURCES],
-  anomalies: [],
+  anomalies: ["quotas", "accounts"],
   ai: [],
 };
 
@@ -526,14 +517,6 @@ export function createOps(options: OpsOptions): Ops {
       } catch (e) {
         return ok({ error: safeErrorMessage(e) }, 500);
       }
-    },
-
-    // The parts of one issue group of the Failures view, which the view sends only for its first groups.
-    group: async ({ q }) => {
-      if (!ledger.ready) return ok({ error: t("Local copy of request records is not ready yet") }, 503);
-      const ctx = viewContext(magpie, ledger, q);
-      const parts = anomalyGroup(ctx, { kind: q.get("kind") || undefined, group: q.get("group") || "" });
-      return parts ? ok(parts) : ok({ error: t("This issue group is no longer in the range."), code: "no_group" }, 404);
     },
 
     export: async ({ q }) => exportOf(q),

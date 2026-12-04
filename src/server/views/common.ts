@@ -17,7 +17,7 @@ import type {
   TraceResponse,
   TraceRoute,
 } from "../magpie.ts";
-import { DIMENSIONS, gatewayKeyName, isFailed, isProbe, isRejected, upKeyLabel } from "../stats.ts";
+import { DIMENSIONS, gatewayKeyName, isFailed, isProbe, isRejected, keyServed, upKeyLabel } from "../stats.ts";
 import type { DayClock } from "../util.ts";
 import { localStamp, maskKeys, safeErrorMessage } from "../util.ts";
 import { filterOptions } from "./filter.ts";
@@ -132,6 +132,61 @@ export async function gatewayKeys(magpie: Magpie, accList: AccountRecord[] | nul
 /** Accounts are matched across magpie's endpoints by provider and user (email or label), case-insensitively. */
 export const accountKey = (provider: string | undefined, user: string | undefined): string =>
   `${provider}/${String(user || "")}`.toLowerCase();
+
+/** magpie's account list as views match an account to it. */
+export interface AccountIndex {
+  /** Whether magpie sent the list: without it no account can be told disabled or removed. */
+  known: boolean;
+  /** Signed-in accounts by accountKey() of their provider with their user and with their label. */
+  byUser: Map<string, AccountRecord>;
+  /** Upstream API keys by accountKey() of their provider with the fingerprint rows carry (`id`). */
+  byKey: Map<string, AccountRecord>;
+}
+
+export function indexAccounts(list: readonly AccountRecord[] | null): AccountIndex {
+  const byUser = new Map<string, AccountRecord>();
+  const byKey = new Map<string, AccountRecord>();
+  for (const a of list || []) {
+    if (a.user) byUser.set(accountKey(a.provider, a.user), a);
+    if (a.label) byUser.set(accountKey(a.provider, a.label), a);
+    if (a.id) byKey.set(accountKey(a.provider, a.id), a);
+  }
+  return { known: list !== null, byUser, byKey };
+}
+
+export type AccountState = "" | "active" | "disabled" | "removed";
+
+/**
+ * An account's state by magpie's list: unknown without the list and for a remote magpie's account, which the list
+ * never holds; removed only when `mayBeRemoved`, as for a signed-in account, since the list holds neither the seats
+ * of plans bought with a key nor accounts read from elsewhere.
+ */
+export function accountState(
+  index: AccountIndex,
+  meta: AccountRecord | undefined,
+  remote: string,
+  mayBeRemoved: boolean,
+): AccountState {
+  if (!index.known || remote) return "";
+  if (meta) return meta.on === false ? "disabled" : "active";
+  return mayBeRemoved ? "removed" : "";
+}
+
+/** The state of the account that served row i, matched as the accounts view matches its rows. */
+export function rowAccountState(
+  index: AccountIndex,
+  quotas: ReadonlyMap<string, QuotaEntry>,
+  tb: RowTable,
+  i: number,
+): AccountState {
+  const provider = tb.provider.at(i);
+  const served = keyServed(tb, i);
+  const k = accountKey(provider, tb.account.at(i));
+  const meta = served ? index.byKey.get(accountKey(provider, tb.upKey.at(i))) : index.byUser.get(k);
+  const qt = served ? undefined : quotas.get(k);
+  const signedIn = !qt?.kind || qt.kind === "subscription";
+  return accountState(index, meta, qt?.from || "", !served && signedIn);
+}
 
 const windowId = (w: QuotaWindow): string => `${w.name}\u0001${w.lane || ""}\u0001${w.pool || ""}`;
 
@@ -411,20 +466,8 @@ export function eventOf(tb: RowTable, i: number, kind: RecordKind = kindOf(tb, i
 }
 
 /**
- * Whether an upstream refused the account itself: its sign-in or key (401), or its use at all (403, as
- * for an account on hold). Unlike a rate limit or an outage, it lasts until the account is replaced,
- * signed in again or re-enabled, so it needs action even when another account answered the request.
+ * Records listed under failures: local rejections, client cancels, failed requests and failed tries magpie handed on
+ * to another account, which show an account failing behind failover; magpie's own calls are none.
  */
-const isAccountRefusal = (tb: RowTable, i: number): boolean =>
-  !isRejected(tb, i) && (tb.status[i] === 401 || tb.status[i] === 403);
-
-/**
- * Records listed under failures: local rejections, client cancels and failed requests, and tries handed
- * on after an account refusal (isAccountRefusal); other tries handed on are counted, not listed, and
- * magpie's own calls are neither.
- */
-export const isAnomaly = (tb: RowTable, i: number): boolean => {
-  if (isProbe(tb, i)) return false;
-  if (tb.handedOn[i]) return isFailed(tb, i) && isAccountRefusal(tb, i);
-  return isRejected(tb, i) || tb.canceled[i] === 1 || isFailed(tb, i);
-};
+export const isAnomaly = (tb: RowTable, i: number): boolean =>
+  !isProbe(tb, i) && (isRejected(tb, i) || tb.canceled[i] === 1 || isFailed(tb, i));

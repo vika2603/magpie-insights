@@ -6,7 +6,6 @@ import { filterCondition, filterValueOf, optionsOf } from "../shared/filters";
 import { currentLang, resolveLang, t } from "../shared/i18n";
 import type { AiAssistantItem, AiUserItem, SettingsSaveResponse, TableExport } from "../shared/types";
 import { buildViewportContext, viewportLabel } from "../shared/viewport";
-import type { AnomalyGroupParts } from "../shared/views";
 import { CalendarPop } from "./components/CalendarPop";
 import { SegGroup, tabIdOf } from "./components/Controls";
 import { FloatingAiDock } from "./components/FloatingAiDock";
@@ -87,8 +86,6 @@ export function App() {
     prefetchView,
     refreshShown,
     setUiParam,
-    scheduleBusy,
-    clearBusy,
     listsVersion,
     syncIfStale,
   } = usePageNav({
@@ -323,48 +320,10 @@ export function App() {
     return () => ro.disconnect();
   }, []);
 
-  useShortcuts({
-    view: () => stateRef.current.view,
-    query: () => queryRef.current,
-    modal: settingsOpen,
-    popOpen: Boolean(popAnchor || copyFallback),
-    closePops: () => {
-      if (popAnchor) closePop();
-      setCopyFallback(null);
-    },
-    dockOpen: ai.dockOpen,
-    openDock: ai.openDock,
-    closeDock: ai.closeDock,
-    go,
-    stepBy,
-  });
-
   /* ------------------------------ Stable view callbacks ------------------------------ */
 
   const onGo = useCallback((c: UrlChanges, opts?: { replace?: boolean }) => void go(c, opts), [go]);
 
-  /** Parts of an issue group the Failures view did not send; in navigation mode the group opens through the URL. */
-  const loadGroupParts = useCallback(
-    async (id: string): Promise<AnomalyGroupParts | null> => {
-      if ((await mode()) === "navigate") {
-        void go({ group: id, page: null });
-        return null;
-      }
-      const q = jsonParams(`?${queryRef.current}`);
-      q.set("group", id);
-      scheduleBusy(300);
-      try {
-        return await call<AnomalyGroupParts>("anomaly-group", q);
-      } catch (e) {
-        const message = failureMessage(e);
-        if (message) showToast(message);
-        return null;
-      } finally {
-        clearBusy();
-      }
-    },
-    [clearBusy, go, scheduleBusy, showToast],
-  );
   const onAskAi = useCallback((p: string) => void ai.askAbout(p), [ai.askAbout]);
   const onFillAi = useCallback((p: string) => ai.fillPrompt(p), [ai.fillPrompt]);
   const onOpenSettings = useCallback(() => setSettingsOpen(true), []);
@@ -417,15 +376,25 @@ export function App() {
     },
     [setUiParam],
   );
+
+  useShortcuts({
+    view: () => stateRef.current.view,
+    query: () => queryRef.current,
+    modal: settingsOpen,
+    popOpen: Boolean(popAnchor || copyFallback),
+    closePops: () => {
+      if (popAnchor) closePop();
+      setCopyFallback(null);
+    },
+    dockOpen: ai.dockOpen,
+    openDock: ai.openDock,
+    closeDock: ai.closeDock,
+    go,
+    stepBy,
+    setUi: updateLocalUi,
+  });
+
   const onChangeShare = useCallback((share: Share) => updateLocalUi({ share }), [updateLocalUi]);
-  const onChangeProblemSort = useCallback(
-    (s: string) => updateLocalUi({ problemSort: s === "last" ? "last" : "count" }),
-    [updateLocalUi],
-  );
-  const onToggleAllProblems = useCallback(
-    () => updateLocalUi({ showAllProblems: !localUi.showAllProblems }),
-    [localUi.showAllProblems, updateLocalUi],
-  );
   const onChangeTrend = useCallback(
     ({ metric, dim }: { metric?: TrendMetric; dim?: LocalUi["trendDim"] }) => {
       updateLocalUi({
@@ -693,12 +662,10 @@ export function App() {
           {dataNotices}
           <AnomaliesPane
             state={state}
-            problemSort={localUi.problemSort}
-            showAllProblems={localUi.showAllProblems}
-            onChangeProblemSort={onChangeProblemSort}
-            onToggleAllProblems={onToggleAllProblems}
+            openCause={localUi.failOpen}
+            showResolved={localUi.failResolved}
+            onUi={updateLocalUi}
             onGo={onGo}
-            onLoadGroupParts={loadGroupParts}
             onAskAi={onAskAi}
             onShowTip={showTip}
             onHideTip={hideTip}

@@ -2,9 +2,10 @@
 // every row and column for its filters, so a copy is the view's full result, not only the rows the
 // page shows (src/server/export.ts).
 import { type Change, changeUnit, flatColumns, rowChange, shareMode, shownCell } from "./analysisTable.ts";
+import { CAUSES } from "./causes.ts";
 import type { Metric, ViewId } from "./constants.ts";
-import { KIND_LABELS, METRIC_NAMES } from "./constants.ts";
-import { fmtNames, fmtPct } from "./format.ts";
+import { METRIC_NAMES } from "./constants.ts";
+import { fmtPct } from "./format.ts";
 import { t } from "./i18n.ts";
 import type { ViewDataMap } from "./views.ts";
 
@@ -181,31 +182,28 @@ function tableData(state: TableView, share: string | null): { head: string[]; ro
     };
   }
   if (state.view === "anomalies") {
+    // The failures log's rows the page has: the newest few while it is folded, its shown page once open.
     const d = state.data;
     return {
       head: [
-        t("Type"),
+        t("Time"),
+        t("Cause"),
         t("Status code"),
-        t("Provider"),
-        t("Reason"),
-        t("Count"),
-        t("First"),
-        t("Latest"),
-        t("Upstream account"),
         t("Gateway key"),
         t("Model"),
+        t("Provider"),
+        t("Upstream account"),
+        t("Error message"),
       ],
-      rows: d.groups.map((g) => [
-        t(KIND_LABELS[g.kind]),
-        String(g.status || ""),
-        g.provider,
-        g.message,
-        num(g.count),
-        when(g.first),
-        when(g.last),
-        fmtNames(g.accounts),
-        fmtNames(g.keys),
-        fmtNames(g.models),
+      rows: d.events.map((e) => [
+        when(e.t),
+        e.cause ? t(CAUSES[e.cause].label) : "",
+        String(e.status || ""),
+        e.keyName,
+        e.model,
+        e.provider,
+        e.account,
+        e.message,
       ]),
     };
   }

@@ -69,8 +69,8 @@ const VIEW_BUDGETS = {
   "records, 30 days": ["view=requests&period=30d&mode=records", 1, 65],
   // with every account paced against its quota history (stubMagpie)
   "accounts, all days": ["view=accounts&period=all", 2, 410],
-  "anomalies, all days": ["view=anomalies&period=all", 1.6, 380],
-  "anomalies, all days, records open": ["view=anomalies&period=all&records=1", 1.6, 390],
+  "anomalies, all days": ["view=anomalies&period=all", 1.6, 75],
+  "anomalies, all days, records open": ["view=anomalies&period=all&records=1", 1.6, 95],
 };
 /**
  * A session's first page read from magpie's recordings (budget-harness.mjs readSession), the day's 81 MiB of files

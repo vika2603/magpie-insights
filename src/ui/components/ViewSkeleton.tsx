@@ -96,12 +96,14 @@ function Requests() {
 function Anomalies() {
   return (
     <>
-      <div className="section">
-        <Bar w={620} h={26} />
-      </div>
+      <Card>
+        <Head title={200} />
+        <Rows n={2} cols={3} />
+      </Card>
       <Card>
         <Head title={120} />
-        <Bar w="100%" h={120} />
+        <Bar w="60%" h={14} />
+        <Bar w="100%" h={100} />
       </Card>
       <Card>
         <Head title={90} note={300} />

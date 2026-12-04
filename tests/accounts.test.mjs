@@ -4,6 +4,7 @@ import { build } from "../src/server/build.ts";
 import { REJECTED } from "../src/server/ledger.ts";
 import { LOCAL_CLOCK } from "../src/server/util.ts";
 import { pace, quotaBurn } from "../src/server/views/index.ts";
+import { t } from "../src/shared/i18n.ts";
 import { DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 
 const iso = (ms) => new Date(ms).toISOString();
@@ -268,7 +269,8 @@ test("accounts: traffic served by an upstream API key is listed under the key, w
   const rows = [
     req(now - HOUR, { ...ds, providerKeyId: "fp1", cost: 4 }),
     req(now - 2 * HOUR, { ...ds, providerKeyId: "fp1", cost: 6 }),
-    // A failed try magpie handed on: its cost counts and it hit a limit, but it is no failed request.
+    // A failed try magpie handed on: its cost counts, it hit a limit and it is among the account's errors, though its
+    // request did not fail.
     req(now - 20 * 60000, { ...ds, providerKeyId: "fp1", cost: 0.5, status: 429, err: "rate limit", handed_on: true }),
     // magpie's own test call counts nowhere.
     req(now - 10 * 60000, { ...ds, providerKeyId: "fp1", cost: 100, source: "probe" }),
@@ -294,7 +296,8 @@ test("accounts: traffic served by an upstream API key is listed under the key, w
   assert.deepEqual(main.drill, { account: "deepseek/fp1" });
   assert.equal(main.state, "disabled");
   assert.equal(main.alias, "DS main");
-  assert.equal(main.recentErrors, 0);
+  assert.equal(main.recentErrors, 1);
+  assert.equal(main.calls, 2);
   assert.equal(main.limitHits.count, 1);
   const backup = d.accounts.find((x) => x.id === "deepseek/fp2");
   assert.equal(backup.account, "backup");
@@ -604,4 +607,62 @@ test("accounts: each account carries its cost in the previous period under the s
   assert.deepEqual(await byId("period=7d"), { "claude/x@a": 6 });
   assert.deepEqual(await byId("period=7d&callerKey=!k2"), { "claude/x@a": 2 });
   assert.deepEqual(await byId("period=all"), { "claude/x@a": null, "claude/gone@a": null });
+});
+
+test("accounts: an account refused behind failover counts its failed tries among its errors and carries Failures' needs-you item", async () => {
+  const now = Date.now();
+  const onHold =
+    "Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai/restricted";
+  const rows = [];
+  for (let k = 0; k < 3; k++) {
+    rows.push(req(now - (30 - k) * 60000, { providerAccount: "y@a", tries: 2, route_id: 900 + k }));
+    rows.push(
+      req(now - (30 - k) * 60000 + 5, {
+        providerAccount: "x@a",
+        status: 403,
+        err: onHold,
+        handed_on: true,
+        route_id: 900 + k,
+      }),
+    );
+  }
+  // A key that blocked a model within the last hour.
+  rows.push(
+    req(now - 10 * 60000, {
+      provider: "",
+      providerAccount: "",
+      rejected: true,
+      status: 403,
+      err: "model not allowed for the gateway key",
+      callerKeyId: "kb",
+      callerKeyName: "B",
+      req: "m9",
+    }),
+  );
+  const magpie = stubMagpie({
+    hasAdmin: true,
+    accounts: async () => ({
+      data: [
+        { provider: "claude", user: "x@a", on: true },
+        { provider: "claude", user: "y@a", on: true },
+      ],
+    }),
+    gatewayKeys: async () => ({
+      keys: [
+        { id: "kb", name: "B" },
+        { id: "k1", name: "K1" },
+      ],
+    }),
+    accountGroups: async () => ({ groups: [] }),
+  });
+  const d = await accountsOf(magpie, rows, "period=today");
+  const x = d.accounts.find((a) => a.id === "claude/x@a");
+  assert.deepEqual([x.recentErrors, x.recentCalls, x.calls], [3, 0, 0]);
+  assert.deepEqual([x.attention.cause, x.attention.short, x.attention.ongoing], ["blocked", t("Suspended"), true]);
+  const y = d.accounts.find((a) => a.id === "claude/y@a");
+  assert.deepEqual([y.recentErrors, y.recentCalls, y.attention], [0, 3, null]);
+  assert.deepEqual(Object.fromEntries(d.keys.map((k) => [k.id, k.attention?.cause ?? null])), {
+    k1: null,
+    kb: "keySetup",
+  });
 });

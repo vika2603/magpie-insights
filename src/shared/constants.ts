@@ -140,13 +140,6 @@ export const VIEWS = [
 export type ViewId = (typeof VIEWS)[number][0];
 export const VIEW_IDS: readonly ViewId[] = VIEWS.map(([id]) => id);
 
-/** Anomaly view tabs. `problems` combines upstream failures and local rejections. */
-export const KINDS = ["problems", "error", "rejected", "canceled", "retried"] as const;
-export type AnomalyKind = (typeof KINDS)[number];
-
-/** Issue groups the Failures view lists until "Show all". */
-export const INITIAL_GROUPS = 15;
-
 /** Classification of a single ledger record (see views `kindOf`). */
 export type RecordKind = "rejected" | "error" | "canceled" | "retried" | "ok";
 export const KIND_LABELS: Record<RecordKind, string> = {

@@ -112,6 +112,26 @@ test("accounts: the most expensive account ranks below one that runs out in 16 h
   ]);
 });
 
+test("accounts: an account Failures says needs the reader is urgent and pressing, its badge names the cause, whatever its quota", async () => {
+  const { orderAccounts, badgeOf, riskOf, needsAttention } = await pageModule();
+  const now = NOW;
+  const held = account("held", {
+    windows: [win("5h", 10)],
+    attention: { cause: "blocked", short: "Suspended", since: iso(now - HOUR), ongoing: true },
+  });
+  const full = account("full", { windows: [win("5h", 90)] });
+  const calm = account("calm", { windows: [win("5h", 5)] });
+  assert.deepEqual(orderAccounts([calm, full, held], "urgent", now), [
+    ["urgent", ["held", "full"]],
+    ["normal", ["calm"]],
+    ["off", []],
+  ]);
+  assert.deepEqual([badgeOf(held, now), riskOf(held, now), needsAttention(held, now)], ["attention", "danger", true]);
+  // Switched off, it is no longer urgent: Failures closes its item then too.
+  const off = { ...held, state: "disabled" };
+  assert.deepEqual([badgeOf(off, now), needsAttention(off, now)], ["disabled", false]);
+});
+
 test("accounts: ties go by name, cost never decides, and disabled accounts come last", async () => {
   const { orderAccounts } = await pageModule();
   const list = [

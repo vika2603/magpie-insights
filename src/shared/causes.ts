@@ -1,0 +1,334 @@
+// What a failure means for the reader: each failed, blocked or cancelled request, and each failed try magpie handed
+// on to another account, is put under one cause, and each cause says whether the reader has to act. The service
+// classifies rows (views/attention.ts); the page names and explains the causes.
+import { fmtCount } from "./format.ts";
+import { currentLang, msg, t } from "./i18n.ts";
+
+export const CAUSE_IDS = [
+  "blocked",
+  "signedOut",
+  "noCredit",
+  "toolOutdated",
+  "failing",
+  "keySetup",
+  "clientSetup",
+  "providerError",
+  "connection",
+  "limitHit",
+  "modelMissing",
+  "other",
+  "refused",
+  "yourLimits",
+  "canceled",
+] as const;
+export type CauseId = (typeof CAUSE_IDS)[number];
+
+/** Whether a cause asks the reader to fix something, to keep an eye on its rate, or nothing. */
+export type Advice = "fix" | "watch" | "none";
+
+export interface CauseText {
+  advice: Advice;
+  /** Marked with msg(); pass through t() where shown. */
+  label: string;
+  explain: string;
+  /** The word an account's or key's row shows for an open item of this cause; "" for causes that open none. */
+  short: string;
+  /** What to do about an open item; "" for causes that open none. */
+  action: string;
+}
+
+export const CAUSES: Record<CauseId, CauseText> = {
+  blocked: {
+    advice: "fix",
+    label: msg("Account suspended"),
+    explain: msg("The provider suspended this account; every request sent to it is refused."),
+    short: msg("Suspended"),
+    action: msg("Switch this account off or remove it; to appeal, use the address below."),
+  },
+  signedOut: {
+    advice: "fix",
+    label: msg("Signed out"),
+    explain: msg("This account's sign-in expired or was revoked; it needs a new sign-in."),
+    short: msg("Sign in again"),
+    action: msg("Sign this account in again on magpie's Providers page."),
+  },
+  noCredit: {
+    advice: "fix",
+    label: msg("Out of credit"),
+    explain: msg("The account has run out of credit; top it up to use it again."),
+    short: msg("No credit"),
+    action: msg("Top up with the provider, or switch the account off for now."),
+  },
+  toolOutdated: {
+    advice: "fix",
+    label: msg("Local tool out of date"),
+    explain: msg("The command-line tool magpie runs on this computer is too old."),
+    short: msg("Tool outdated"),
+    action: msg("Update the tool on this computer as the error says."),
+  },
+  failing: {
+    advice: "fix",
+    label: msg("Account keeps failing"),
+    explain: msg("This account's last {n} tries all failed, with no success in between."),
+    short: msg("Failing"),
+    action: msg("Check the account's service address and network, or switch it off for now."),
+  },
+  keySetup: {
+    advice: "fix",
+    label: msg("Blocked by key settings"),
+    explain: msg("The caller asked for a model or account this gateway key doesn't allow."),
+    short: msg("Key settings"),
+    action: msg("Allow the model on this key on magpie's Gateway page, or have the caller use another model."),
+  },
+  clientSetup: {
+    advice: "fix",
+    label: msg("Unknown model or address"),
+    explain: msg(
+      "The caller asked for a model or address magpie doesn't have, usually a mistake in the caller's settings.",
+    ),
+    short: msg("Unknown model"),
+    action: msg("Correct the model name or address in the caller's settings."),
+  },
+  providerError: {
+    advice: "watch",
+    label: msg("Provider error or overload"),
+    explain: msg(
+      "The provider had errors or was too busy. This usually clears by itself; act only if the rate keeps rising.",
+    ),
+    short: "",
+    action: "",
+  },
+  connection: {
+    advice: "watch",
+    label: msg("Connection dropped"),
+    explain: msg(
+      "The connection to the provider dropped or couldn't be made. Now and then is normal; check the network or proxy if it clusters.",
+    ),
+    short: "",
+    action: "",
+  },
+  limitHit: {
+    advice: "watch",
+    label: msg("Usage limit reached"),
+    explain: msg("The account hit its usage or rate limit; it recovers at the reset time."),
+    short: "",
+    action: "",
+  },
+  modelMissing: {
+    advice: "watch",
+    label: msg("Model not on this account"),
+    explain: msg("The request went to an account that doesn't offer this model."),
+    short: "",
+    action: "",
+  },
+  other: {
+    advice: "watch",
+    label: msg("Other errors"),
+    explain: msg("Errors that fit no other group; open to read them."),
+    short: "",
+    action: "",
+  },
+  refused: {
+    advice: "none",
+    label: msg("Request refused for its content"),
+    explain: msg(
+      "The provider refused the request itself (safety filter, conversation too long and the like); the gateway and accounts are fine.",
+    ),
+    short: "",
+    action: "",
+  },
+  yourLimits: {
+    advice: "none",
+    label: msg("Stopped by your limits"),
+    explain: msg("The accounts reached the limits you set, so magpie refused the request as configured."),
+    short: "",
+    action: "",
+  },
+  canceled: {
+    advice: "none",
+    label: msg("Cancelled by the caller"),
+    explain: msg("The caller disconnected before the reply finished, usually a stop button or a client timeout."),
+    short: "",
+    action: "",
+  },
+};
+
+export const isCause = (v: string): v is CauseId => (CAUSE_IDS as readonly string[]).includes(v);
+
+/** Causes that open a needs-you item on an account, and the order open items are listed in. */
+export const ACCOUNT_CAUSES: readonly CauseId[] = ["blocked", "signedOut", "noCredit", "toolOutdated"];
+export const KEY_CAUSES: readonly CauseId[] = ["keySetup", "clientSetup"];
+export const ATTENTION_ORDER: readonly CauseId[] = [
+  "blocked",
+  "signedOut",
+  "noCredit",
+  "failing",
+  "toolOutdated",
+  "keySetup",
+  "clientSetup",
+];
+
+// magpie's gateway words an unknown path in the reader's language; the escaped Chinese below reads "no such path".
+
+/** Patterns of a local rejection's message, tried in order. */
+export const REJECTED_PATTERNS: readonly [CauseId, RegExp][] = [
+  ["yourLimits", /every account held|budget|concurren/i],
+  ["keySetup", /not allowed for the gateway key|outside the key's accounts|outside the group's accounts/i],
+  [
+    "clientSetup",
+    /unknown model|provider switched off|knows no model|\u6ca1\u6709\u8fd9\u4e2a\u8def\u5f84|no such (path|route)/i,
+  ],
+];
+
+/**
+ * Patterns of an upstream failure's message, tried in order. Providers word their errors themselves, magpie relays
+ * a remote magpie's with its name in front, and some arrive in Chinese, so only the telling words are matched.
+ */
+export const FAILED_PATTERNS: readonly [CauseId, RegExp][] = [
+  [
+    "blocked",
+    /on hold|has disabled this account|account (has been )?(suspended|banned|disabled)|claude\.ai\/restricted/i,
+  ],
+  [
+    "signedOut",
+    /could not authenticate|failed to authenticate|token revoked|log ?in again|run \/login|not logged in|login expired|time limit and cannot be renewed|credential validation failed|invalid (x-)?api.?key|authentication_error/i,
+  ],
+  ["noCredit", /credit balance is too low|insufficient (balance|credit|funds)|payment required/i],
+  ["toolOutdated", /is older than .*update/i],
+  ["keySetup", /gateway key .* may not use/i],
+  ["clientSetup", /knows no model|\u6ca1\u6709\u8fd9\u4e2a\u8def\u5f84|no such (path|route)/i],
+  [
+    "refused",
+    /refused this request|prompt is too long|could not parse image|invalid request parameters|defer_loading|context.?length|larger than it takes/i,
+  ],
+  ["modelMissing", /unavailable to this .*account|issue with the selected model|entity was not found|is not served/i],
+  ["limitHit", /rate.?limit|usage limit|hit your .*limit|quota reached|exhausted your capacity/i],
+  ["providerError", /overloaded|unavailable|no capacity|active response|unfinished response|server error/i],
+  [
+    "connection",
+    /econnreset|\beof\b|connection (refused|lost|dropped|reset|closed|force closed)|no such host|cut short|empty reply|ended without|socket/i,
+  ],
+];
+
+/** The first cause whose pattern matches `text`, or "". */
+export function causeOfText(patterns: readonly [CauseId, RegExp][], text: string): CauseId | "" {
+  for (const [id, re] of patterns) if (re.test(text)) return id;
+  return "";
+}
+
+/** A local rejection's cause when its message tells none. */
+export function rejectedByStatus(status: number): CauseId {
+  if (status === 404) return "clientSetup";
+  if (status === 429) return "yourLimits";
+  return "keySetup";
+}
+
+/** An upstream failure's cause when its message tells none. */
+export function failedByStatus(status: number): CauseId {
+  if (status === 401) return "signedOut";
+  if (status === 402) return "noCredit";
+  if (status === 429) return "limitHit";
+  if (status >= 500) return "providerError";
+  return "other";
+}
+
+/** Who an item is about: an account with its provider, or a gateway key with the model it was asked for. */
+export function attentionWho(a: {
+  scope: { kind: "account" | "key"; name: string; provider: string };
+  model: string;
+}): string {
+  if (a.scope.kind === "key")
+    return [t("Gateway key {name}", { name: a.scope.name }), a.model].filter(Boolean).join(" · ");
+  return [a.scope.provider, a.scope.name].filter(Boolean).join(" · ");
+}
+
+/** A cause row's note naming the open failing accounts whose failed tries it holds; "" without any. */
+export function failingText(items: readonly Parameters<typeof attentionWho>[0][]): string {
+  if (!items.length) return "";
+  const who = items.map(attentionWho).join(currentLang() === "en" ? ", " : "、");
+  return t("Account keeps failing: {who}", { who });
+}
+
+/** What an item did to requests: those that failed, and those another account finished, or those a key blocked. */
+export function impactText(a: { scope: { kind: "account" | "key" }; failed: number; rescued: number }): string {
+  if (a.scope.kind === "key") {
+    const n = a.failed + a.rescued;
+    return n === 1 ? t("1 request blocked") : t("{n} requests blocked", { n: fmtCount(n) });
+  }
+  const rescued = fmtCount(a.rescued);
+  if (a.failed && a.rescued) {
+    return a.failed === 1
+      ? t("1 request failed, {rescued} finished on another account", { rescued })
+      : t("{failed} requests failed, {rescued} finished on another account", { failed: fmtCount(a.failed), rescued });
+  }
+  if (a.rescued)
+    return a.rescued === 1
+      ? t("1 request finished on another account")
+      : t("{n} requests finished on another account", { n: rescued });
+  return a.failed === 1 ? t("1 request failed") : t("{n} requests failed", { n: fmtCount(a.failed) });
+}
+
+/** How many requests the range had. */
+export const requestsText = (n: number): string => (n === 1 ? t("1 request") : t("{n} requests", { n: fmtCount(n) }));
+
+/**
+ * How a resolved item closed. A quiet one names its last failure, `last` as the caller writes times: a later failure
+ * of the same key or account that did not need the reader may have come since.
+ */
+export function closedText(a: { closed: string; scope: { kind: "account" | "key" } }, last: string): string {
+  if (a.closed === "off") return t("Switched off");
+  if (a.closed === "removed") return t("Removed");
+  if (a.closed === "recovered") return t("Working again");
+  return a.scope.kind === "key"
+    ? t("No block for 24 h after {time}", { time: last })
+    : t("No failure for 24 h after {time}", { time: last });
+}
+
+/** A cause's counts in the range, those that are not zero: failed, blocked, cancelled, then rescued tries. */
+export function countsText(g: { failed: number; blocked: number; canceled: number; rescued: number }): string {
+  return [
+    g.failed ? t("{n} failed", { n: fmtCount(g.failed) }) : "",
+    g.blocked ? t("{n} blocked", { n: fmtCount(g.blocked) }) : "",
+    g.canceled ? t("{n} cancelled", { n: fmtCount(g.canceled) }) : "",
+    g.rescued ? t("{n} OK on retry", { n: fmtCount(g.rescued) }) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** What the status chip of a cause says: act, watch, nothing now, or nothing at all. */
+export function adviceText(advice: Advice, openItems: number): string {
+  if (openItems > 0) return t("Fix");
+  if (advice === "watch") return t("Watch");
+  if (advice === "fix") return t("Not happening now");
+  return t("No action");
+}
+
+/** Hosts whose address in a provider's message is where the account's owner appeals or reads why. */
+const APPEAL_HOSTS = new Set(["claude.ai", "console.anthropic.com", "platform.openai.com", "support.google.com"]);
+
+/** The first appeal address in a message, without its query; "" without one. */
+export function appealOf(message: string): string {
+  for (const m of message.matchAll(/https:\/\/[^\s"'<>)\]]+/g)) {
+    try {
+      const u = new URL(m[0].replace(/[.,;:]+$/, ""));
+      if (APPEAL_HOSTS.has(u.hostname)) return `${u.origin}${u.pathname}`;
+    } catch {
+      /* not an address */
+    }
+  }
+  return "";
+}
+
+/**
+ * Words of a message to find its requests with the Requests search: its start, up to the first sentence end, digit
+ * or address, at most 60 characters. Numbers and addresses differ between requests of the same cause.
+ */
+export function searchPhrase(message: string): string {
+  let s = message.split(/https?:\/\//)[0];
+  const digit = s.search(/\d/);
+  if (digit >= 0) s = s.slice(0, digit);
+  const end = s.search(/[.!?](\s|$)/);
+  if (end >= 0) s = s.slice(0, end + 1);
+  return s.trim().slice(0, 60).trim();
+}

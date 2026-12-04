@@ -1241,7 +1241,7 @@ test("series splits and filter options count requests, not tries", () => {
   assert.equal(dayOptions(l)[0].calls, 1);
 });
 
-test("failures and retries: retried requests come from the ledger under any filter, grouped by how they ended; tries handed on are not failures", async () => {
+test("failures and retries: failed requests and failed tries come from the ledger under any filter, each under its cause; a try handed on is no failed request", async () => {
   const t0 = recentToday();
   const l = ledgerOf([
     ...retriedPair(t0, { effort: "high" }),
@@ -1250,22 +1250,16 @@ test("failures and retries: retried requests come from the ledger under any filt
     req(t0 + 200, { effort: "high" }),
   ]);
   const d = await view(l, "anomalies", "period=7d&effort=high");
-  assert.deepEqual(d.counts, {
-    problems: 1,
-    error: 1,
-    rejected: 0,
-    canceled: 0,
-    retried: 2,
-    retriedOk: 1,
-    handedOn: 2,
-  });
-  assert.deepEqual([d.requests, d.tries, d.failureRate], [3, 5, 1 / 3]);
+  const h = d.health;
+  assert.deepEqual([h.requests, h.failed, h.blocked, h.canceled, h.retriedOk, h.failureRate], [3, 1, 0, 0, 1, 1 / 3]);
   assert.deepEqual(
-    d.groups.map((g) => [g.kind, g.status]),
-    [["error", 502]],
+    d.causes.map((g) => [g.cause, g.failed, g.rescued]),
+    [
+      ["providerError", 1, 1],
+      ["limitHit", 0, 1],
+    ],
   );
-  const r = await view(l, "anomalies", "period=7d&effort=high&kind=retried");
-  assert.deepEqual(r.groups.map((g) => g.message).sort(), ["bad", t("Succeeded after retry")].sort());
+  assert.equal(d.shownTotal, 3);
 });
 
 test("records list a try handed on as a retry, and the request's row carries its tries", async () => {
@@ -1370,7 +1364,7 @@ test("magpie's own calls (tests, MCP tool calls, search API asks) are listed but
   assert.deepEqual([s.calls, s.tries, s.errors, s.rejected, s.cost], [1, 1, 0, 0, 1]);
   assert.deepEqual(dayOptions(l).map((d) => [d.calls, d.cost])[0], [1, 1]);
   const failures = await view(l, "anomalies", "period=7d");
-  assert.equal(failures.counts.problems, 0);
+  assert.deepEqual([failures.causes, failures.shownTotal, failures.now.open], [[], 0, []]);
   const records = await view(l, "requests", "period=7d&mode=records");
   assert.deepEqual([records.records.length, records.kpi.calls], [4, 1]);
 });
@@ -1758,7 +1752,7 @@ test("retried counts every request that took more than one try; retriedOk is mag
   const ov = await view(l, "overview", "period=7d");
   assert.deepEqual([ov.kpi.retried, ov.kpi.retriedOk], [3, 1]);
   const an = await view(l, "anomalies", "period=7d");
-  assert.deepEqual([an.counts.retried, an.counts.retriedOk], [3, 1]);
+  assert.equal(an.health.retriedOk, 1);
 });
 
 test("overview quota alert counts accounts by the window that heads them on the accounts view", async () => {

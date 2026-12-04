@@ -36,6 +36,18 @@ export function isLoaded<V extends ViewId>(state: PageState, view: V): state is 
 
 export const hasData = (state: PageState): state is AnyLoadedPage => state.data !== undefined;
 
+/** Address parameters that name a part of the page to bring into view, marked `.is-focus`, once it is shown. */
+const FOCUS_PARAMS = ["cell", "msg", "cause", "page"] as const;
+
+/**
+ * Whether this document was loaded afresh, not by a reload or by Back or Forward to its entry, whose reader expects
+ * the page where they left it.
+ */
+const loadedAfresh = (): boolean => {
+  const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  return !nav || nav.type === "navigate";
+};
+
 /** The `data-focus-key` of the focused control, which a step keeps to focus it again on coming back. */
 const focusKey = (): string | undefined =>
   document.activeElement?.closest<HTMLElement>("[data-focus-key]")?.dataset.focusKey;
@@ -233,7 +245,7 @@ export function usePageNav(hooks: PageNavHooks) {
   );
 
   const focusActive = useCallback((changes: UrlChanges = {}) => {
-    if (!changes.cell && !changes.group && !changes.page) return;
+    if (!FOCUS_PARAMS.some((k) => changes[k])) return;
     requestAnimationFrame(() => {
       const focus = document.querySelector(".is-focus");
       if (!focus) return;
@@ -492,14 +504,14 @@ export function usePageNav(hooks: PageNavHooks) {
   });
 
   // On load: where this history entry was left, so a reload, or Back to a page loaded as a document, opens where the
-  // reader was; else the scroll position or the focused part the address names. Where the page can keep the entry's
-  // position, the browser restores none of its own, which it does before the view has its full height or, in a
-  // sandboxed frame, not on a reload; where it cannot, the browser's stays.
+  // reader was; else the scroll position the address names, then the focused part it names, as a fetched change
+  // shows it. Where the page can keep the entry's position, the browser restores none of its own, which it does before
+  // the view has its full height or, in a sandboxed frame, not on a reload; where it cannot, the browser's stays.
   useEffect(() => {
     const q = queryRef.current;
     if (keepPosition(openAt)) window.history.scrollRestoration = "manual";
     if (openAt > 0) restoreScroll(openAt);
-    focusActive({ cell: q.get("cell"), group: q.get("group"), page: q.get("page") });
+    if (loadedAfresh()) focusActive(Object.fromEntries(FOCUS_PARAMS.map((k) => [k, q.get(k)])));
   }, [focusActive, keepPosition, openAt]);
 
   // The entry's scroll position is kept as the reader scrolls.
@@ -558,8 +570,6 @@ export function usePageNav(hooks: PageNavHooks) {
     prefetchView,
     refreshShown,
     setUiParam,
-    scheduleBusy,
-    clearBusy,
     listsVersion,
     syncIfStale,
   };

@@ -7,7 +7,7 @@
 export { buildAccountLookup } from "../lookup.ts";
 export { accounts } from "./accounts.ts";
 export { analysis } from "./analysis.ts";
-export { anomalies, anomalyGroup } from "./anomalies.ts";
+export { anomalies } from "./anomalies.ts";
 export { previousWindow } from "./baseline.ts";
 export { pace, quotaBurn } from "./common.ts";
 export { dayOptions, filterOptions, filtersOf, parseFilter, viewContext } from "./filter.ts";

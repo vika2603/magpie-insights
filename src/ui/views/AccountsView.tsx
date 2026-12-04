@@ -176,6 +176,8 @@ interface RowModel {
   title: string;
   risk: Risk;
   badge: AccountBadge;
+  /** The open needs-you item's word, as Failures names its cause. */
+  attention: string;
   errors: number;
   hits: number;
   cooldownUntil: string | null;
@@ -210,6 +212,7 @@ function rowModel(a: AccountRow, now: number): RowModel {
     title: [`${name} ${sub}`.trim(), a.alias ? a.account : ""].filter(Boolean).join(" · "),
     risk: riskOf(a, now),
     badge: badgeOf(a, now),
+    attention: a.attention?.short || "",
     errors: a.recentErrors,
     hits: a.limitHits.count,
     cooldownUntil: a.cooldownUntil,
@@ -226,6 +229,8 @@ function RowBadge({ m }: { m: RowModel }) {
       return <Badge kind="off">{t("Disabled")}</Badge>;
     case "removed":
       return <Badge kind="off">{t("Removed")}</Badge>;
+    case "attention":
+      return <Badge kind="danger">{m.attention}</Badge>;
     case "cooling":
       return <CooldownBadge until={m.cooldownUntil as string} />;
     case "failing":

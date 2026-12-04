@@ -161,21 +161,4 @@ export const PROMPT_PART_COLORS: Record<string, string> = {
   skills: "var(--s6)",
 };
 
-export const KIND_SLOT: Record<string, number> = {
-  error: 7,
-  rejected: 1,
-  canceled: -1,
-  retried: 0,
-};
-
-export const KIND_NOTE: Record<string, string> = {
-  problems: msg(
-    "Upstream failures and local rejections; client cancellations are usually stopped by the caller and listed separately",
-  ),
-  error: msg("Requests that ended with an error returned by upstream; failed tries a retry took over are not counted"),
-  rejected: msg("Requests rejected locally by gateway validation or rate limiting, excluded from usage and cost"),
-  canceled: msg("Caller disconnected early (499) or connection interrupted"),
-  retried: msg("Requests retried by magpie across accounts or providers, grouped by final outcome"),
-};
-
 export const RANGE_PARAMS = ["period", "from", "to", "fromAt", "toAt", "hours"];

@@ -218,3 +218,51 @@ export function ClockIcon() {
     </svg>
   );
 }
+
+/** A circle with an exclamation mark: something that needs the reader. */
+export function AlertIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg className="alert-icon" viewBox="0 0 16 16" width={size} height={size} aria-hidden="true">
+      <g fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+        <circle cx="8" cy="8" r="6.25" />
+        <path d="M8 4.75v3.75" />
+      </g>
+      <circle cx="8" cy="11.1" r="0.9" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** An eye: something to keep watching. */
+export function EyeIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg className="eye-icon" viewBox="0 0 16 16" width={size} height={size} aria-hidden="true">
+      <g fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M1.75 8s2.3-4.25 6.25-4.25S14.25 8 14.25 8 11.95 12.25 8 12.25 1.75 8 1.75 8z" />
+        <circle cx="8" cy="8" r="1.9" />
+      </g>
+    </svg>
+  );
+}
+
+/** Small marks before the failures view's figures: failed, blocked, retried, cancelled. */
+const FIGURES = {
+  failed: <path d="M5 5l6 6M11 5l-6 6" />,
+  blocked: (
+    <>
+      <circle cx="8" cy="8" r="5.25" />
+      <path d="M4.3 11.7 11.7 4.3" />
+    </>
+  ),
+  retried: <path d="M12.5 8a4.5 4.5 0 1 1-1.3-3.2M12.5 3.2v2.6H9.9" />,
+  canceled: <rect x="4.5" y="4.5" width="7" height="7" rx="1.5" />,
+};
+
+export function FigureIcon({ kind }: { kind: keyof typeof FIGURES }) {
+  return (
+    <svg className="figure-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+      <g fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        {FIGURES[kind]}
+      </g>
+    </svg>
+  );
+}

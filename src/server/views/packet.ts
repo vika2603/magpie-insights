@@ -4,6 +4,7 @@ import { t } from "../../shared/i18n.ts";
 import { activeCooldowns, pctNum, round } from "../util.ts";
 import { accounts } from "./accounts.ts";
 import { anomalies } from "./anomalies.ts";
+import { attentionForAi, causeForAi } from "./attention.ts";
 import { fetchTrace } from "./common.ts";
 import { overview } from "./overview.ts";
 import { requestsView } from "./requests.ts";
@@ -13,7 +14,7 @@ export async function buildCopyPacket(ctx: ViewContext): Promise<string> {
   const [ov, ac, an, sess, tr] = await Promise.all([
     overview(ctx),
     accounts(ctx),
-    anomalies(ctx, { kind: "problems" }),
+    anomalies(ctx),
     requestsView(ctx, { mode: "sessions", sort: "cost" }),
     fetchTrace(ctx.magpie, ctx.ledger),
   ]);
@@ -60,14 +61,8 @@ export async function buildCopyPacket(ctx: ViewContext): Promise<string> {
       costUsd: round(a.cost, 2),
       quota: a.quota ? { name: a.quota.name, used: a.quota.used, etaAt: a.quota.etaAt || null } : null,
     })),
-    topProblems: an.groups.slice(0, 8).map((g) => ({
-      kind: g.kind,
-      status: g.status,
-      provider: g.provider,
-      message: g.message.slice(0, 140),
-      count: g.count,
-      active: g.active,
-    })),
+    needsYou: an.now.open.map(attentionForAi),
+    failureCauses: an.causes.slice(0, 10).map((g) => causeForAi(g, an.now.open)),
     cooldownAccounts: activeCooldowns(tr?.lifted),
   };
   const intro = t(
