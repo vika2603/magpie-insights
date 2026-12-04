@@ -1,6 +1,8 @@
 // Time and memory budgets of the built service under the Bun that magpie's plugin host runs it with,
 // over a saved copy of 1.1 million synthetic records across 365 days (tests/synthetic.mjs). The Bun
-// is found as in runtime.test.mjs; skipped where there is none. Each run prints what it measured.
+// is found as in runtime.test.mjs; skipped where there is none. Each run prints what it measured and
+// its budgets. With BUDGET_REPORT_ONLY=1, a machine the budgets were not set for has its times and
+// resident memory reported, not asserted; answer sizes and the heap are asserted as usual.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
@@ -20,42 +22,54 @@ const NOW = Math.floor(Date.now() / DAY) * DAY - 1;
 /** magpie's date `n` days before the saved copy's last day, by its clock (UTC). */
 const dateBefore = (n) => new Date(NOW - n * DAY).toISOString().slice(0, 10);
 
-// Budgets are about 1.5 times what an Apple M-series Mac measured under magpie's Bun 1.4.5, and at
-// least 20 ms for a view, as scheduling alone can take a few.
-/** Milliseconds for the service to load the saved copy and answer its first view. */
-const LOAD_BUDGET_MS = 2100;
+// Time budgets are multiples of the median time of a fixed reference workload, which the harness
+// runs in the same Bun process before the load, so that they follow the speed of the machine: a
+// slower one takes longer for the reference and for the service alike. The multiples were set on an
+// Apple M5 Max under magpie's Bun 1.4.5, where the reference took REF_CALIBRATION_MS, at about 1.5
+// times what it measured, and at least one reference for a view, as scheduling alone can take a few ms.
+/** The reference's median time on the Mac where the multiples below were set, in ms. */
+const REF_CALIBRATION_MS = 20;
+/** References for the service to load the saved copy and answer its first view. */
+const LOAD_BUDGET = 105;
 /**
- * Each view measured: the query that builds it, the milliseconds the median of three builds may
+ * Each view measured: the query that builds it, the references the median of three builds may
  * take, and the KiB of its answer to a page that has the option lists.
  */
 const VIEW_BUDGETS = {
-  "overview, all days": ["view=overview&period=all", 120, 400],
-  "overview, 30 days": ["view=overview&period=30d", 25, 90],
+  "overview, all days": ["view=overview&period=all", 6, 400],
+  "overview, 30 days": ["view=overview&period=30d", 1.25, 90],
   "overview, a range cut within days": [
     `view=overview&period=custom&from=${dateBefore(200)}&to=${dateBefore(100)}&fromAt=13:07&toAt=09:41`,
-    40,
+    2,
     170,
   ],
-  "analysis, all days by model and day": ["view=analysis&period=all&rows=model&cols=day", 70, 195],
-  "analysis, all days by session and week": ["view=analysis&period=all&rows=session&cols=week", 50, 150],
-  "analysis, 30 days by agent": ["view=analysis&period=30d&rows=agent", 20, 65],
-  "sessions, all days": ["view=requests&period=all&mode=sessions", 35, 50],
-  "sessions, 7 days": ["view=requests&period=7d&mode=sessions", 20, 50],
-  "records by cost, all days": ["view=requests&period=all&mode=records&sort=cost", 35, 60],
-  "records, all days, page 40": ["view=requests&period=all&mode=records&page=40", 30, 60],
-  "records, 30 days": ["view=requests&period=30d&mode=records", 20, 65],
+  "analysis, all days by model and day": ["view=analysis&period=all&rows=model&cols=day", 3.5, 195],
+  "analysis, all days by session and week": ["view=analysis&period=all&rows=session&cols=week", 2.5, 150],
+  "analysis, 30 days by agent": ["view=analysis&period=30d&rows=agent", 1, 65],
+  "sessions, all days": ["view=requests&period=all&mode=sessions", 1.75, 50],
+  "sessions, 7 days": ["view=requests&period=7d&mode=sessions", 1, 50],
+  "records by cost, all days": ["view=requests&period=all&mode=records&sort=cost", 1.75, 60],
+  "records, all days, page 40": ["view=requests&period=all&mode=records&page=40", 1.5, 60],
+  "records, 30 days": ["view=requests&period=30d&mode=records", 1, 65],
   // with every account paced against its quota history (stubMagpie)
-  "accounts, all days": ["view=accounts&period=all", 50, 410],
-  "anomalies, all days": ["view=anomalies&period=all", 40, 380],
+  "accounts, all days": ["view=accounts&period=all", 2.5, 410],
+  "anomalies, all days": ["view=anomalies&period=all", 2, 380],
 };
 /** KiB of the option lists, sent with the first answer and again only when they change. */
 const LISTS_BUDGET_KB = 70;
-/** Resident memory with the copy loaded, after a full collection, in MiB. */
-const READY_BUDGET_MB = 110;
-/** Peak resident memory over the load, the views above and 50 more builds, in MiB. */
-const PEAK_BUDGET_MB = 235;
+/**
+ * Resident memory in MiB, by platform, as macOS and Linux count it differently for the same heap:
+ * with the copy loaded, after a full collection (ready), and its peak over the load, the views above
+ * and 50 more builds. macOS's were set on the Mac above; Linux's are about 1.4 times what GitHub's
+ * ubuntu-26.04 runner measured under Bun 1.4.5, 138.7 and 230.4 MiB. Other platforms have none.
+ */
+const RSS_BUDGETS_MB = {
+  darwin: { ready: 110, peak: 235 },
+  linux: { ready: 195, peak: 325 },
+};
 /** The JS heap after a full collection, with the copy loaded and every view built, in MiB. */
 const HEAP_BUDGET_MB = 75;
+const REPORT_ONLY = process.env.BUDGET_REPORT_ONLY === "1";
 
 const SERVER = fileURLToPath(new URL("../dist/server.mjs", import.meta.url));
 const HARNESS = fileURLToPath(new URL("./budget-harness.mjs", import.meta.url));
@@ -204,25 +218,43 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
   const code = await new Promise((r) => child.on("exit", r));
   assert.equal(code, 0, stderr);
   const got = JSON.parse(stdout.trim().split("\n").pop());
+  const loadBudget = LOAD_BUDGET * got.refMs;
+  const rss = RSS_BUDGETS_MB[process.platform];
+  const mib = (mb, budget) => `${mb.toFixed(1)} MiB${budget === undefined ? "" : ` of ${budget}`}`;
   t.diagnostic(
-    `rows ${got.rows}; load ${Math.round(got.loadMs)} ms; ready ${got.readyMB.toFixed(1)} MiB; ` +
-      `lists ${Math.round(got.listsKB)} KiB; ` +
-      `peak ${got.peakMB.toFixed(1)} MiB; heap ${got.heapMB.toFixed(1)} MiB; ` +
+    `reference ${got.refMs.toFixed(1)} ms, ${(got.refMs / REF_CALIBRATION_MS).toFixed(2)} times the calibration's; ` +
+      `rows ${got.rows}; load ${Math.round(got.loadMs)} ms of ${Math.round(loadBudget)}; ` +
+      `ready ${mib(got.readyMB, rss?.ready)}; lists ${Math.round(got.listsKB)} KiB; ` +
+      `peak ${mib(got.peakMB, rss?.peak)}; heap ${mib(got.heapMB, HEAP_BUDGET_MB)}; ` +
       Object.entries(got.views)
-        .map(([name, ms]) => `${name} ${Math.round(ms)} ms ${Math.round(got.kb[name])} KiB`)
-        .join("; "),
+        .map(([name, ms]) => {
+          const budget = VIEW_BUDGETS[name][1] * got.refMs;
+          return `${name} ${Math.round(ms)} ms of ${Math.round(budget)} ${Math.round(got.kb[name])} KiB`;
+        })
+        .join("; ") +
+      (rss ? "" : `; no resident memory budgets on ${process.platform}`),
   );
   assert.equal(got.rows, ROWS);
   assert.equal(got.records, ROWS, "the records of all days are every record");
   assert.equal(got.paced, 12, "every account is paced against its quota history, past cycles and all");
-  assert.ok(got.loadMs <= LOAD_BUDGET_MS, `load took ${Math.round(got.loadMs)} ms, budget ${LOAD_BUDGET_MS}`);
-  for (const [name, [, budget, kb]] of Object.entries(VIEW_BUDGETS)) {
+  const over = [];
+  /** A budget that depends on the machine: asserted, or only reported with BUDGET_REPORT_ONLY=1. */
+  const within = (ok, message) => {
+    if (!REPORT_ONLY) assert.ok(ok, message);
+    else if (!ok) over.push(message);
+  };
+  within(got.loadMs <= loadBudget, `load took ${Math.round(got.loadMs)} ms, budget ${Math.round(loadBudget)}`);
+  for (const [name, [, multiple, kb]] of Object.entries(VIEW_BUDGETS)) {
     const ms = got.views[name];
-    assert.ok(ms <= budget, `${name} took ${Math.round(ms)} ms, budget ${budget}`);
+    const budget = multiple * got.refMs;
+    within(ms <= budget, `${name} took ${Math.round(ms)} ms, budget ${Math.round(budget)}`);
     assert.ok(got.kb[name] <= kb, `${name} sent ${Math.round(got.kb[name])} KiB, budget ${kb}`);
   }
   assert.ok(got.listsKB <= LISTS_BUDGET_KB, `lists of ${Math.round(got.listsKB)} KiB, budget ${LISTS_BUDGET_KB}`);
-  assert.ok(got.readyMB <= READY_BUDGET_MB, `${got.readyMB.toFixed(1)} MiB at ready, budget ${READY_BUDGET_MB}`);
-  assert.ok(got.peakMB <= PEAK_BUDGET_MB, `peak ${got.peakMB.toFixed(1)} MiB, budget ${PEAK_BUDGET_MB}`);
+  if (rss) {
+    within(got.readyMB <= rss.ready, `${got.readyMB.toFixed(1)} MiB at ready, budget ${rss.ready}`);
+    within(got.peakMB <= rss.peak, `peak ${got.peakMB.toFixed(1)} MiB, budget ${rss.peak}`);
+  }
   assert.ok(got.heapMB <= HEAP_BUDGET_MB, `heap ${got.heapMB.toFixed(1)} MiB, budget ${HEAP_BUDGET_MB}`);
+  if (over.length) t.diagnostic(`over budget, reported only: ${over.join("; ")}`);
 });

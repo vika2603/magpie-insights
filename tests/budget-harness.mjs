@@ -1,15 +1,97 @@
-// Run by tests/budget.test.mjs under Bun: starts the built service in this process (with the
-// environment the test sets), waits for its ledger to load the saved copy, builds each view in
-// argv[3] (a JSON list of [name, query]) three times, then MIXED_BUILDS views in turn, and prints
-// one JSON line with the load time, the option lists' size, each view's median time and payload
-// once the page has the lists, the number of records listed over all days, the resident memory at
-// ready and its peak, and the JS heap after a full collection.
+// Run by tests/budget.test.mjs under Bun: times a reference workload, starts the built service in
+// this process (with the environment the test sets), waits for its ledger to load the saved copy,
+// builds each view in argv[3] (a JSON list of [name, query]) three times, then MIXED_BUILDS views
+// in turn, and prints one JSON line with the reference's time, the load time, the option lists'
+// size, each view's median time and payload once the page has the lists, the number of records
+// listed over all days, the resident memory at ready and its peak, and the JS heap after a full
+// collection.
 const server = process.argv[2];
 const views = JSON.parse(process.argv[3]);
 const port = Number(process.env.MAGPIE_INSIGHTS_PORT);
 const tokenFile = `${process.env.MAGPIE_INSIGHTS_CACHE}/magpie-insights/token`;
 const MIXED_BUILDS = 50;
 const MB = 2 ** 20;
+const REF_ROWS = 770_000;
+const REF_WARMUPS = 3;
+const REF_RUNS = 9;
+
+const median = (list) => list.toSorted((a, b) => a - b)[list.length >> 1];
+
+const REF_NAMES = Array.from({ length: 1024 }, (_, i) => `key-${i.toString(36)}`);
+const REF_MODELS = Array.from({ length: 32 }, (_, i) => `model-${i}`);
+
+/**
+ * Work of the kinds the service's views do, on fixed pseudo-random data and none of the service's
+ * code, so that a slower service cannot slow it too: fills typed-array columns, groups the rows
+ * through a Map into objects, some by a string id made per row, and by day and model into typed
+ * arrays, selects rows into an index and sorts part of it by cost. The string ids add allocation
+ * and collection, which the views do too and which slow more than arithmetic on smaller cores.
+ * Returns a checksum so that no part can be skipped.
+ */
+function reference() {
+  const n = REF_ROWS;
+  const key = new Uint16Array(n);
+  const model = new Uint8Array(n);
+  const day = new Uint16Array(n);
+  const tokens = new Uint32Array(n);
+  const cost = new Float64Array(n);
+  let seed = 0x9e3779b9;
+  for (let i = 0; i < n; i++) {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    const r = seed >>> 0;
+    key[i] = r & 1023;
+    model[i] = (r >>> 10) & 31;
+    day[i] = (i * 365) / n;
+    tokens[i] = r >>> 12;
+    cost[i] = (r >>> 8) * 1e-6;
+  }
+  const groups = new Map();
+  for (let i = 0; i < n; i++) {
+    const h = key[i] * 32 + model[i];
+    let g = groups.get(h);
+    if (g === undefined) groups.set(h, (g = { rows: 0, tokens: 0, cost: 0, top: 0 }));
+    g.rows++;
+    g.tokens += tokens[i];
+    g.cost += cost[i];
+    if (tokens[i] > g.top) g.top = tokens[i];
+  }
+  const named = new Map();
+  for (let i = 0; i < n; i += 8) {
+    const id = `${REF_NAMES[key[i]]}/${REF_MODELS[model[i]]}`;
+    let g = named.get(id);
+    if (g === undefined) named.set(id, (g = { id, rows: 0, cost: 0 }));
+    g.rows++;
+    g.cost += cost[i];
+  }
+  const dayCost = new Float64Array(365 * 32);
+  const dayRows = new Uint32Array(365 * 32);
+  for (let i = 0; i < n; i++) {
+    const at = day[i] * 32 + model[i];
+    dayCost[at] += cost[i];
+    dayRows[at]++;
+  }
+  const idx = new Uint32Array(n);
+  let picked = 0;
+  for (let i = 0; i < n; i++) if ((tokens[i] & 7) === 0 && key[i] < 768) idx[picked++] = i;
+  const top = idx.subarray(0, Math.min(picked, n >> 5)).sort((a, b) => cost[b] - cost[a]);
+  return groups.size + named.size + dayRows[dayRows.length - 1] + dayCost[0] + cost[top[0]];
+}
+
+// Collected before each run and after the last, so that the peak resident memory the service is
+// budgeted for holds at most one run's arrays and garbage, well under the service's own.
+let checksum = 0;
+const refTimes = [];
+for (let k = 0; k < REF_WARMUPS + REF_RUNS; k++) {
+  Bun.gc(true);
+  const at = performance.now();
+  checksum += reference();
+  if (k >= REF_WARMUPS) refTimes.push(performance.now() - at);
+}
+Bun.gc(true);
+if (!Number.isFinite(checksum)) throw new Error("the reference workload gave no checksum");
+const refMs = median(refTimes);
 
 const started = performance.now();
 await import(server);
@@ -30,14 +112,19 @@ const get = async (query) => {
   return { body, bytes: Buffer.byteLength(text) };
 };
 
-const median = (list) => list.toSorted((a, b) => a - b)[list.length >> 1];
-
 for (;;) {
   const state = await get("view=overview&period=today").catch(() => null);
   if (state?.body.ledger?.rows) {
     const loadMs = performance.now() - started;
     Bun.gc(true);
-    const out = { rows: state.body.ledger.rows, loadMs, readyMB: process.memoryUsage().rss / MB, views: {}, kb: {} };
+    const out = {
+      refMs,
+      rows: state.body.ledger.rows,
+      loadMs,
+      readyMB: process.memoryUsage().rss / MB,
+      views: {},
+      kb: {},
+    };
     out.listsKB = Buffer.byteLength(JSON.stringify(state.body.lists)) / 1024;
     ls = state.body.lists.version;
     for (const [name, query] of views) {
