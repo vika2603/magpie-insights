@@ -1,29 +1,45 @@
 import type React from "react";
-import { memo } from "react";
-import { VIEWS } from "../../shared/constants";
-import { localeTag, t } from "../../shared/i18n";
+import { memo, useEffect, useRef } from "react";
+import { VIEWS, type ViewId } from "../../shared/constants";
+import { localeTag, msg, t } from "../../shared/i18n";
 import type { FilterState, LedgerStatus } from "../../shared/types";
 import { firstDay, fmtCount } from "../format";
 import type { StepAvailability } from "../navHistory";
 import { ledgerLoading } from "../usePageNav";
 import { NavTabs } from "./Controls";
-import { ArrowIcon, CopyIcon, RefreshIcon, SettingsIcon } from "./Icons";
+import { ArrowIcon, CopyIcon, MoreIcon, RefreshIcon, SettingsIcon } from "./Icons";
+import { keepTabInside, type PopAnchor, popStyle } from "./Popovers";
 
 export const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 /** The id of the shown view's panel, which the view tabs control. */
 export const VIEW_PANEL_ID = "view-panel";
+/** The popover name of the header's menu, which holds the actions a phone has no room for. */
+export const PAGE_MENU = "pageMenu";
 
-/** The page's sticky header: Back and Forward, the view tabs, and the page's actions. */
+/** The names a phone's view tabs show when the full names do not fit. */
+const SHORT_VIEW_NAMES: Record<ViewId, string> = {
+  overview: msg("Overview"),
+  analysis: msg("Analysis@@short view name"),
+  requests: msg("Requests@@short view name"),
+  accounts: msg("Accounts@@short view name"),
+  anomalies: msg("Failures@@short view name"),
+  ai: msg("AI@@short view name"),
+};
+
+/** The page's sticky header: Back and Forward, the view tabs, and the page's actions. On a phone, Back, Forward,
+ * Refresh and Copy CSV move into the header's menu (app.css). */
 export const PageHeader = memo(function PageHeader({
   steps,
   current,
   isAi,
   hasAdmin,
+  menuOpen,
   onStep,
   onSelectView,
   onPrefetch,
   onRefresh,
   onCopyTable,
+  onOpenMenu,
   onOpenSettings,
 }: {
   steps: StepAvailability;
@@ -31,13 +47,17 @@ export const PageHeader = memo(function PageHeader({
   current: string;
   isAi: boolean;
   hasAdmin: boolean;
+  menuOpen: boolean;
   onStep: (delta: -1 | 1) => void;
   onSelectView: (id: string) => void;
   onPrefetch: (id: string) => void;
   onRefresh: () => void;
   onCopyTable: (btn: HTMLElement) => void;
+  onOpenMenu: (btn: HTMLElement) => void;
   onOpenSettings: () => void;
 }) {
+  // The AI view's menu holds only Back and Forward; with neither to take, the button stays in place, disabled.
+  const menuEmpty = isAi && !steps.back && !steps.forward;
   return (
     <header className="bar">
       <div className="page-head">
@@ -64,7 +84,7 @@ export const PageHeader = memo(function PageHeader({
           </button>
         </div>
         <NavTabs
-          items={VIEWS.map(([id, label]): [string, string] => [id, t(label)])}
+          items={VIEWS.map(([id, label]) => [id, t(label), t(SHORT_VIEW_NAMES[id])] as const)}
           current={current}
           panelId={VIEW_PANEL_ID}
           onSelect={onSelectView}
@@ -75,7 +95,7 @@ export const PageHeader = memo(function PageHeader({
           {!isAi && (
             <button
               type="button"
-              className="text"
+              className="text in-menu"
               title={t("Read the latest requests from magpie now")}
               aria-label={t("Refresh")}
               onClick={onRefresh}
@@ -87,7 +107,7 @@ export const PageHeader = memo(function PageHeader({
           {!isAi && (
             <button
               type="button"
-              className="text"
+              className="text in-menu"
               data-export
               title={t("Copy this view's full table as CSV: every row for the range and filters, not only those shown")}
               aria-label={t("Copy CSV")}
@@ -97,6 +117,19 @@ export const PageHeader = memo(function PageHeader({
               <span className="btn-txt">{t("Copy CSV")}</span>
             </button>
           )}
+          <button
+            type="button"
+            className={`text head-more${menuOpen ? " on" : ""}`}
+            disabled={menuEmpty}
+            title={menuEmpty ? t("No more actions: there is no step to go back or forward to") : t("More actions")}
+            aria-label={t("More actions")}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => onOpenMenu(e.currentTarget)}
+          >
+            <MoreIcon />
+          </button>
           <button
             type="button"
             className="text cfg-btn"
@@ -114,6 +147,91 @@ export const PageHeader = memo(function PageHeader({
     </header>
   );
 });
+
+/** The header's menu on a phone: Back, Forward, Refresh and Copy CSV. Its first item takes the focus; App closes the
+ * menu on Escape or a tap outside, and the focus then goes back to the menu's button. */
+export function PageMenu({
+  anchor,
+  steps,
+  isAi,
+  onStep,
+  onRefresh,
+  onCopyTable,
+  onClose,
+}: {
+  anchor: PopAnchor;
+  steps: StepAvailability;
+  isAi: boolean;
+  onStep: (delta: -1 | 1) => void;
+  onRefresh: () => void;
+  onCopyTable: (btn: HTMLElement) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const opener = () => document.querySelector<HTMLElement>("header.bar .head-more");
+  useEffect(() => {
+    ref.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
+    // A tap outside closes the menu without onClose; the focus it leaves on nothing goes back to the button.
+    return () => {
+      setTimeout(() => {
+        if (document.activeElement && document.activeElement !== document.body) return;
+        opener()?.focus({ preventScroll: true });
+      }, 0);
+    };
+  }, []);
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")];
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    let next = -1;
+    if (e.key === "ArrowDown") next = (at + 1) % items.length;
+    else if (e.key === "ArrowUp") next = at <= 0 ? items.length - 1 : at - 1;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = items.length - 1;
+    if (next >= 0 && items[next]) {
+      e.preventDefault();
+      items[next].focus();
+      return;
+    }
+    keepTabInside(e.currentTarget, e);
+  };
+
+  const item = (name: string, icon: React.ReactNode, act: () => void, disabled = false) => (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={disabled}
+      onClick={() => {
+        onClose();
+        act();
+      }}
+    >
+      {icon}
+      <span>{name}</span>
+    </button>
+  );
+
+  return (
+    <div
+      ref={ref}
+      className="pop page-menu"
+      role="menu"
+      aria-label={t("More actions")}
+      style={popStyle(anchor.rect, 200)}
+      onMouseDown={(e) => e.stopPropagation()}
+      onKeyDown={onKeyDown}
+    >
+      {item(t("Back"), <ArrowIcon dir="left" size={14} />, () => onStep(-1), !steps.back)}
+      {item(t("Forward"), <ArrowIcon dir="right" size={14} />, () => onStep(1), !steps.forward)}
+      {!isAi && item(t("Refresh"), <RefreshIcon />, onRefresh)}
+      {!isAi &&
+        item(t("Copy CSV"), <CopyIcon />, () => {
+          const btn = opener();
+          if (btn) onCopyTable(btn);
+        })}
+    </div>
+  );
+}
 
 /** The page's foot: where its figures come from and what the service stores. */
 export function PageFooter({ source, ledger }: { source: string; ledger?: LedgerStatus }) {

@@ -81,3 +81,17 @@ test("language resolution, placeholder filling and fallback for a missing entry"
   }
   assert.equal(t("Last {n}h", { n: 5 }), ZH["Last {n}h"].replace("{n}", "5"));
 });
+
+test("a key with a context after @@ shows its own Chinese entry, and in English and without an entry the text before @@", () => {
+  const key = "Analysis@@short view name";
+  assert.ok(ZH[key] && ZH[key] !== ZH.Analysis, "the short name has a Chinese entry of its own");
+  assert.equal(t(key), ZH[key]);
+  assert.equal(t("Not in the dictionary@@some context"), "Not in the dictionary");
+  try {
+    setLangSource(() => "en");
+    assert.equal(t(key), "Analysis");
+    assert.equal(t("Not in the dictionary@@some context"), "Not in the dictionary");
+  } finally {
+    setLangSource(() => "zh");
+  }
+});

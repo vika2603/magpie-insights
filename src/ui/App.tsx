@@ -10,7 +10,7 @@ import { CalendarPop } from "./components/CalendarPop";
 import { SegGroup, tabIdOf } from "./components/Controls";
 import { FloatingAiDock } from "./components/FloatingAiDock";
 import { ChevronIcon } from "./components/Icons";
-import { DataNotices, PageFooter, PageHeader, VIEW_PANEL_ID } from "./components/PageChrome";
+import { DataNotices, PAGE_MENU, PageFooter, PageHeader, PageMenu, VIEW_PANEL_ID } from "./components/PageChrome";
 import { CopyFallbackPop, PickerPop, type PopAnchor } from "./components/Popovers";
 import { Card, ToastLayer } from "./components/Primitives";
 import { SettingsModal } from "./components/SettingsModal";
@@ -239,7 +239,10 @@ export function App() {
       showToast(t("Failed to copy the table: {message}", { message: exported.error }));
       return;
     }
-    const anchor = document.querySelector<HTMLElement>("[data-export]") || document.querySelector("header.bar");
+    // On a phone Copy CSV is in the header's menu and its own button is not drawn; the menu's button stands for it.
+    const anchor = ["[data-export]", "header.bar .head-more", "header.bar"]
+      .map((sel) => document.querySelector<HTMLElement>(sel))
+      .find((el) => el && el.getClientRects().length > 0);
     if (anchor) setCopyFallback({ text: exported.text, rect: anchor.getBoundingClientRect() });
   }, [setUiParam, showToast]);
 
@@ -363,6 +366,7 @@ export function App() {
   const onSelectView = useCallback((id: string) => void go({ view: id, tab: 1 }), [go]);
   const onRefresh = useCallback(() => void go({ sync: 1, page: queryRef.current.get("page") }), [go, queryRef]);
   const onCopyTable = useCallback((btn: HTMLElement) => void copyTable(btn), [copyTable]);
+  const onOpenMenu = useCallback((btn: HTMLElement) => openPickerAt(PAGE_MENU, btn), [openPickerAt]);
 
   const handleDrillTime = useCallback(
     (time: string, hourly: boolean) => {
@@ -733,11 +737,13 @@ export function App() {
         current={loading?.view || state.view}
         isAi={isAi}
         hasAdmin={state.hasAdmin}
+        menuOpen={popAnchor?.name === PAGE_MENU}
         onStep={onStep}
         onSelectView={onSelectView}
         onPrefetch={prefetchView}
         onRefresh={onRefresh}
         onCopyTable={onCopyTable}
+        onOpenMenu={onOpenMenu}
         onOpenSettings={onOpenSettings}
       />
 
@@ -781,7 +787,19 @@ export function App() {
         />
       )}
 
-      {popAnchor && popAnchor.name !== "calendar" && popAnchor.name !== "vsCalendar" && (
+      {popAnchor?.name === PAGE_MENU && (
+        <PageMenu
+          anchor={popAnchor}
+          steps={steps}
+          isAi={isAi}
+          onStep={onStep}
+          onRefresh={onRefresh}
+          onCopyTable={onCopyTable}
+          onClose={closePop}
+        />
+      )}
+
+      {popAnchor && !["calendar", "vsCalendar", PAGE_MENU].includes(popAnchor.name) && (
         <PickerPop
           anchor={popAnchor}
           state={state}

@@ -285,6 +285,8 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     traceCalls: 0,
     traceMostAtOnce: 0,
     traceDelayMs: 0,
+    /** A refresh drops magpie's cached answers; the stub keeps none. */
+    clear() {},
     async requests() {
       return { calls: rows.length, errors: 1, canceled: 0, retried: 0, unpriced: 0, total: rows.length, rows };
     },
@@ -985,7 +987,13 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         setTimeout(done, 2000).unref();
       });
     }
+    // Chrome's helper processes can outlive it a while, holding its output pipes and connections to the servers;
+    // either keeps this process from exiting.
+    chromeProc?.stdout?.destroy();
+    chromeProc?.stderr?.destroy();
     ledger?.stop();
+    proxySrv?.closeAllConnections();
+    pluginSrv?.closeAllConnections();
     if (proxySrv) await new Promise<void>((r) => proxySrv?.close(() => r()));
     if (pluginSrv) await new Promise<void>((r) => pluginSrv?.close(() => r()));
     if (tmpDir) {
@@ -3440,50 +3448,42 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(pageErrors, []);
   });
 
-  test("the view switch tightens in magpie's header steps before it drops the labels of its last views first, each only as far as the header needs, in English and Chinese, and the analysis view's icon is magpie's bar chart", async () => {
+  test("above a phone's width the view switch tightens in magpie's header steps, each only as far as the header needs, and when even the tightest step does not fit it scrolls with every label kept, in English and Chinese; the analysis view's icon is magpie's bar chart", async () => {
     clearErrors();
-    // Which tabs show only their icon, whether the switch fits without scrolling, the room left over in the header,
-    // the width the first bare tab would gain with its label (the text, the gap before it and the wider padding), the
-    // step the switch is drawn at, how a labelled tab is drawn, and the width the switch would gain a step looser.
+    // Whether every tab shows its label, whether the switch fits without scrolling and shows no scroll bar, the room
+    // left over in the header, the step the switch is drawn at, how a tab not open is drawn, and the width the
+    // switch would gain a step looser.
     const tabs = `new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
       const nav = document.querySelector(".ptabs");
       const buttons = [...nav.querySelectorAll(":scope > button")];
-      const bare = buttons.map((b) => !b.querySelector(":scope > span").getClientRects().length);
-      const first = buttons[bare.indexOf(true)];
-      const labelled = buttons.find((b, i) => !bare[i] && !b.classList.contains("on"));
-      const shown = getComputedStyle(buttons[bare.indexOf(false)]);
-      const ctx = document.createElement("canvas").getContext("2d");
-      if (first) ctx.font = getComputedStyle(first).font;
-      const pad = first ? 2 * (parseFloat(shown.paddingLeft) - parseFloat(getComputedStyle(first).paddingLeft)) : 0;
+      const labelled = buttons.find((b) => !b.classList.contains("on"));
       const steps = ["", "cramped", "crowded", "packed"];
       const step = steps.findLastIndex((s) => !s || nav.classList.contains(s));
       let looser = 0;
-      if (step > 0 && !first) {
+      if (step > 0) {
         const was = nav.className;
         const now = nav.scrollWidth;
         nav.className = "ptabs " + steps[step - 1];
         looser = nav.scrollWidth - now;
         nav.className = was;
       }
-      const ls = labelled && getComputedStyle(labelled);
+      const ls = getComputedStyle(labelled);
       done({
-        bare,
-        on: buttons.findIndex((b) => b.classList.contains("on")),
+        labels: buttons.every((b) => b.querySelector(":scope > span").getClientRects().length > 0),
         fits: nav.scrollWidth <= nav.clientWidth + 1,
+        bar: nav.offsetHeight - nav.clientHeight,
         left: document.querySelector(".page-head > .grow").getBoundingClientRect().width,
-        label: first ? ctx.measureText(first.getAttribute("aria-label")).width + parseFloat(shown.columnGap) + pad : 0,
         titled: buttons.every((b) => b.title === b.getAttribute("aria-label")),
         step,
-        looks: ls ? [labelled.getBoundingClientRect().height, ls.paddingLeft, ls.fontSize].join() : "",
+        looks: [labelled.getBoundingClientRect().height, ls.paddingLeft, ls.fontSize].join(),
         looser,
       });
     })))`;
     type Tabs = {
-      bare: boolean[];
-      on: number;
+      labels: boolean;
       fits: boolean;
+      bar: number;
       left: number;
-      label: number;
       titled: boolean;
       step: number;
       looks: string;
@@ -3500,31 +3500,23 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         `http://127.0.0.1:${pluginPort}/?view=${view}&period=7d&lang=${lang}&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
       );
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ptabs > .on"))`));
-      let before = 0;
       let stepBefore = 0;
       const stepsSeen = new Set<number>();
-      for (let width = 1400; width >= 400; width -= 20) {
+      for (let width = 1400; width >= 740; width -= 20) {
         await setViewport(width, 800, false);
         const got = await evalIn<Tabs>(tabs);
         const at = `${lang} ${view} ${width}: ${JSON.stringify(got)}`;
-        const closed = got.bare.map((_, i) => i).filter((i) => i !== got.on);
-        const dropped = closed.filter((i) => got.bare[i]);
-        assert.equal(got.bare[got.on], false, at);
-        assert.deepEqual(dropped, closed.slice(closed.length - dropped.length), at);
-        assert.ok(dropped.length >= before, at);
-        assert.ok(got.fits || dropped.length === closed.length, at);
-        if (dropped.length) assert.ok(got.left < got.label, at);
+        assert.ok(got.labels, at);
+        assert.ok(got.fits || got.step === stepLooks.length - 1, at);
+        assert.equal(got.bar, 0, at);
         assert.ok(got.titled, at);
         assert.ok(got.step >= stepBefore, at);
-        if (dropped.length) assert.equal(got.step, stepLooks.length - 1, at);
-        else if (got.step > 0) assert.ok(got.left < got.looser, at);
-        if (got.looks) assert.equal(got.looks, stepLooks[got.step], at);
+        if (got.step > 0) assert.ok(got.left < got.looser, at);
+        assert.equal(got.looks, stepLooks[got.step], at);
         stepsSeen.add(got.step);
-        before = dropped.length;
         stepBefore = got.step;
       }
-      assert.ok(before > 0, `${lang} ${view}: no label dropped at 400px`);
-      assert.equal(stepsSeen.size, stepLooks.length, `${lang} ${view}: ${[...stepsSeen]}`);
+      if (lang === "en") assert.equal(stepsSeen.size, stepLooks.length, `${lang} ${view}: ${[...stepsSeen]}`);
     }
     assert.equal(
       await evalIn<string>(`document.querySelector("#tab-analysis svg path")?.getAttribute("d")`),
@@ -4626,13 +4618,14 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       "Failures & retries",
       "AI assistant",
     ]) {
+      // A phone's tabs may show short names; each keeps its full name as its label.
       await evalIn(`(() => {
-        const btn = [...document.querySelectorAll(".ptabs button")].find((b) => b.textContent.includes(${JSON.stringify(label)}));
+        const btn = [...document.querySelectorAll(".ptabs button")].find((b) => b.getAttribute("aria-label") === ${JSON.stringify(label)});
         btn?.click();
       })()`);
       await waitFor(() =>
         evalIn<boolean>(
-          `Boolean(document.querySelector(".ptabs button.on")?.textContent?.includes(${JSON.stringify(label)}))`,
+          `document.querySelector(".ptabs button.on")?.getAttribute("aria-label") === ${JSON.stringify(label)}`,
         ),
       );
       const overflow = await evalIn<number>(`document.documentElement.scrollWidth - window.innerWidth`);
@@ -6521,6 +6514,585 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     } finally {
       const tb = l.rows;
       l.drop(t, t + 1, (i) => tb.routeId[i] === 9810 || tb.routeId[i] === 9811);
+    }
+  });
+
+  /** `promise`, or a failure naming `what` once `ms` pass without it settling. */
+  const within = async <T>(promise: Promise<T>, ms: number, what: string): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${what}: no answer in ${ms}ms`)), ms);
+    });
+    try {
+      return await Promise.race([promise, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  /** One touch event. Chrome answers it once the page has handled it, which a page that draws no frame never does. */
+  const touch = (type: string, touchPoints: { x: number; y: number }[]) => {
+    assert.ok(cdp);
+    return within(
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints }, pageSession),
+      5000,
+      `Input.dispatchTouchEvent ${type}`,
+    );
+  };
+  /** A finger's tap at (x, y) with touch emulation on; `hold` keeps the finger down that long first, in ms. */
+  const tap = async (x: number, y: number, hold = 0): Promise<void> => {
+    await touch("touchStart", [{ x, y }]);
+    if (hold) await new Promise((r) => setTimeout(r, hold));
+    await touch("touchEnd", []);
+  };
+  /** A tap on the middle of the first element `sel` matches. */
+  const tapOn = async (sel: string, hold = 0): Promise<void> => {
+    const at = await evalIn<{ x: number; y: number }>(
+      `(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
+    );
+    await tap(at.x, at.y, hold);
+  };
+  /** A finger drawn along the view tabs' strip from its right end to its left. */
+  const swipeTabs = async (): Promise<void> => {
+    const r = await evalIn<{ left: number; right: number; y: number }>(
+      `(() => { const r = document.querySelector(".ptabs").getBoundingClientRect(); return { left: r.left, right: r.right, y: r.top + r.height / 2 }; })()`,
+    );
+    const steps = 8;
+    const from = r.right - 10;
+    const to = r.left + 10;
+    await touch("touchStart", [{ x: from, y: r.y }]);
+    for (let i = 1; i <= steps; i++) {
+      await touch("touchMove", [{ x: from + ((to - from) * i) / steps, y: r.y }]);
+    }
+    await touch("touchEnd", []);
+  };
+  /** Resolves once the view tabs' strip has stopped scrolling. */
+  const tabsSettled = async (): Promise<void> => {
+    let last = Number.NaN;
+    await waitFor(async () => {
+      await new Promise((r) => setTimeout(r, 150));
+      const now = await within(
+        evalIn<number>(`document.querySelector(".ptabs").scrollLeft`),
+        2000,
+        "the strip's scroll position",
+      );
+      const still = now === last;
+      last = now;
+      return still;
+    });
+  };
+  /** Where the view tabs' strip stands: its box, how far it scrolls, its fades, and its open tab and thumb. */
+  type Strip = {
+    left: number;
+    right: number;
+    scroll: number;
+    max: number;
+    fades: string[];
+    on: { left: number; right: number; mid: number };
+    thumb: { left: number; width: number };
+    last: { left: number; right: number };
+  };
+  const stripNow = `(() => {
+    const box = document.querySelector(".ptabs-box");
+    const nav = box.querySelector(".ptabs");
+    const r = nav.getBoundingClientRect();
+    const rect = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, mid: b.left + b.width / 2, width: b.width }; };
+    return {
+      left: r.left,
+      right: r.right,
+      scroll: nav.scrollLeft,
+      max: nav.scrollWidth - nav.clientWidth,
+      fades: [["::before", "left"], ["::after", "right"]]
+        .filter(([pseudo]) => getComputedStyle(box, pseudo).content !== "none")
+        .map(([, side]) => side),
+      on: rect(nav.querySelector(":scope > .on")),
+      thumb: rect(nav.querySelector(":scope > .thumb")),
+      last: rect([...nav.querySelectorAll(":scope > button")].at(-1)),
+    };
+  })()`;
+  const PHONE_FULL_NAMES = [
+    "Overview",
+    "Analysis",
+    "Requests & sessions",
+    "Accounts & limits",
+    "Failures & retries",
+    "AI assistant",
+  ];
+  const PHONE_SHORT_KEYS = [
+    "Overview",
+    "Analysis@@short view name",
+    "Requests@@short view name",
+    "Accounts@@short view name",
+    "Failures@@short view name",
+    "AI@@short view name",
+  ];
+
+  test("on a phone, at 360, 390 and 430px in English and Chinese, every view tab shows its name, the short one when the full names do not fit and its icon only when there is room, in a box at least 44px wide and 40px tall, with the full name as its label and title; the header's own buttons are 40px and the settings dot stays", async () => {
+    assert.ok(cdp);
+    clearErrors();
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, pageSession);
+    try {
+      for (const lang of ["en", "zh"] as const) {
+        const tr = (k: string) => (lang === "zh" ? ZH[k] : k.split("@@")[0]);
+        const full = PHONE_FULL_NAMES.map(tr);
+        const short = PHONE_SHORT_KEYS.map(tr);
+        for (const width of [360, 390, 430]) {
+          await setViewport(width, 844, true);
+          await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=${lang}&theme=light`);
+          await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
+          const at = `${lang} ${width}`;
+          const tabs = await evalIn<{
+            shown: string[];
+            named: string[];
+            boxes: number[][];
+            icons: boolean[];
+            short: boolean;
+            fullOverflows: boolean;
+            iconsOverflow: boolean;
+            buttons: Record<string, number[]>;
+            dotInside: boolean;
+          }>(`(() => {
+            const nav = document.querySelector(".ptabs");
+            const tabs = [...nav.querySelectorAll(":scope > button")];
+            const labels = tabs.map((b) => b.querySelector(":scope > span"));
+            const shown = labels.map((s) => (s.getClientRects().length ? s.innerText.trim() : ""));
+            const short = ${JSON.stringify(short)};
+            const usesShort = shown.some((x, i) => x !== ${JSON.stringify(full)}[i]);
+            // Whether the strip would scroll with the tabs drawn at \`step\` and named from \`names\`
+            const overflowsAs = (step, names) => {
+              const was = nav.className;
+              const texts = labels.map((s) => s.firstChild.nodeValue);
+              nav.className = "ptabs " + step;
+              labels.forEach((s, i) => { s.firstChild.nodeValue = names[i]; });
+              const over = nav.scrollWidth > nav.clientWidth + 1;
+              nav.className = was;
+              labels.forEach((s, i) => { s.firstChild.nodeValue = texts[i]; });
+              return over;
+            };
+            const box = (sel) => { const el = document.querySelector(sel); const r = el.getBoundingClientRect(); return el.getClientRects().length ? [r.width, r.height] : []; };
+            const gear = document.querySelector("[data-open-settings]").getBoundingClientRect();
+            const dot = document.querySelector("[data-open-settings] .cfg-dot").getBoundingClientRect();
+            return {
+              shown,
+              named: tabs.map((b) => b.getAttribute("aria-label") + "|" + b.title),
+              boxes: tabs.map((b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; }),
+              icons: tabs.map((b) => b.querySelector("svg").getClientRects().length > 0),
+              short: usesShort,
+              fullOverflows: overflowsAs("plain", ${JSON.stringify(full)}),
+              iconsOverflow: overflowsAs(usesShort ? "short" : "", usesShort ? short : ${JSON.stringify(full)}),
+              buttons: {
+                more: box(".head-more"),
+                settings: box("[data-open-settings]"),
+                back: box('.head-steps [aria-label="${tr("Back")}"]'),
+                refresh: box('.head-actions [aria-label="${tr("Refresh")}"]'),
+                copy: box(".head-actions [data-export]"),
+              },
+              dotInside: dot.width > 0 && dot.left >= gear.left && dot.right <= gear.right && dot.top >= gear.top && dot.bottom <= gear.bottom,
+            };
+          })()`);
+          assert.ok(
+            tabs.shown.every((x, i) => x === full[i] || x === short[i]),
+            `${at}: every tab shows its name: ${tabs.shown}`,
+          );
+          assert.deepEqual(
+            tabs.named,
+            full.map((x) => `${x}|${x}`),
+            `${at}: label and title`,
+          );
+          for (const [i, [w, h]] of tabs.boxes.entries()) {
+            assert.ok(w >= 44 && h >= 40, `${at}: ${full[i]} is ${w}x${h}px`);
+          }
+          if (tabs.short) assert.ok(tabs.fullOverflows, `${at}: short names although the full names fit`);
+          if (!tabs.icons.some(Boolean)) assert.ok(tabs.iconsOverflow, `${at}: no icons although they fit`);
+          assert.ok(
+            tabs.icons.every((x) => x === tabs.icons[0]),
+            `${at}: icons ${tabs.icons}`,
+          );
+          assert.deepEqual(
+            tabs.buttons,
+            { more: [40, 40], settings: [40, 40], back: [], refresh: [], copy: [] },
+            `${at}: the header's buttons`,
+          );
+          assert.ok(tabs.dotInside, `${at}: the settings button keeps its dot`);
+        }
+      }
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false }, pageSession);
+    }
+  });
+
+  test("on a phone the view tabs that do not fit are reached by swiping the strip, which fades the side with more tabs and keeps the thumb under the open tab; the open tab comes to the strip's middle on load and when the view changes, and a tap or a long press selects no text", async () => {
+    assert.ok(cdp);
+    clearErrors();
+    await setViewport(360, 844, true);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, pageSession);
+    try {
+      for (const lang of ["en", "zh"]) {
+        const at = (what: string, s: Strip) => `${lang} ${what}: ${JSON.stringify(s)}`;
+        await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=${lang}&theme=light`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
+        // Six tabs at least 44px wide each are wider than what the header leaves the strip at 360px.
+        let s = await evalIn<Strip>(stripNow);
+        assert.ok(s.max > 0 && s.scroll === 0 && s.last.right > s.right, at("loaded", s));
+        assert.deepEqual(s.fades, ["right"], at("loaded", s));
+        assert.equal(
+          await evalIn<number>(
+            `(() => { const n = document.querySelector(".ptabs"); return n.offsetHeight - n.clientHeight; })()`,
+          ),
+          0,
+          "the strip shows a scroll bar",
+        );
+
+        for (let i = 0; i < 4 && s.scroll < s.max - 1; i++) {
+          await swipeTabs();
+          await tabsSettled();
+          s = await evalIn<Strip>(stripNow);
+        }
+        assert.ok(s.scroll >= s.max - 1, at("swiped to the end", s));
+        assert.ok(s.last.left >= s.left - 0.5 && s.last.right <= s.right + 0.5, at("swiped to the end", s));
+        assert.deepEqual(s.fades, ["left"], at("swiped to the end", s));
+        assert.ok(s.on.left < s.left, at("the open tab moved with the strip", s));
+        assert.ok(
+          Math.abs(s.thumb.left - s.on.left) < 1 && Math.abs(s.thumb.width - (s.on.right - s.on.left)) < 1,
+          at("thumb", s),
+        );
+
+        await evalIn(`document.querySelector(".ptabs").scrollTo({ left: 0 })`);
+        await tabsSettled();
+        // The last view, opened by its shortcut while its tab is out of view
+        await evalIn(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "6", bubbles: true }))`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
+        await tabsSettled();
+        s = await evalIn<Strip>(stripNow);
+        assert.ok(s.on.left >= s.left - 0.5 && s.on.right <= s.right + 0.5, at("the AI view opened", s));
+        assert.ok(Math.abs(s.thumb.left - s.on.left) < 1, at("the AI view opened", s));
+
+        // A view in the middle, loaded: its tab is centred unless the strip cannot scroll that far
+        await goto(`http://127.0.0.1:${pluginPort}/?view=requests&period=7d&lang=${lang}&theme=light`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ptabs > .on"))`));
+        await tabsSettled();
+        s = await evalIn<Strip>(stripNow);
+        const want = Math.min(s.max, Math.max(0, s.scroll + s.on.mid - (s.left + s.right) / 2));
+        assert.ok(Math.abs(s.scroll - want) <= 1, at("requests loaded", s));
+        if (want > 0 && want < s.max) assert.deepEqual(s.fades, ["left", "right"], at("requests loaded", s));
+
+        await evalIn(`getSelection().removeAllRanges()`);
+        await tapOn("#tab-analysis", 900);
+        await tapOn("#tab-overview");
+        await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("view") === "overview"`));
+        assert.equal(await evalIn<string>(`getSelection().toString()`), "", `${lang}: a tap selected text`);
+      }
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false }, pageSession);
+    }
+  });
+
+  test("on a phone Back, Forward, Refresh and Copy CSV are in the header's menu, which opens on a tap with its first item focused, does its actions, gives way to another pop-up, and closes on Escape or a tap outside, giving the focus back to its button", async () => {
+    assert.ok(cdp);
+    clearErrors();
+    await setViewport(390, 844, true);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, pageSession);
+    const menu = `(() => {
+      const m = document.querySelector(".page-menu");
+      return m && {
+        role: m.getAttribute("role"),
+        items: [...m.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent + (b.disabled ? " (off)" : "")),
+        rows: [...new Set([...m.querySelectorAll("button")].map((b) => b.getBoundingClientRect().height >= 40))],
+        focused: m.contains(document.activeElement) ? document.activeElement.textContent : "",
+        onScreen: m.getBoundingClientRect().left >= 0 && m.getBoundingClientRect().right <= document.documentElement.clientWidth,
+      };
+    })()`;
+    const focusOnButton = `document.activeElement === document.querySelector(".head-more") && document.querySelector(".head-more").getAttribute("aria-expanded") === "false"`;
+    const openMenu = async () => {
+      await tapOn(".head-more");
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".page-menu"))`));
+    };
+    const pick = async (name: string) => {
+      const at = await evalIn<{ x: number; y: number }>(`(() => {
+        const b = [...document.querySelectorAll(".page-menu button")].find((x) => x.textContent === ${JSON.stringify(name)});
+        const r = b.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`);
+      await tap(at.x, at.y);
+      await waitFor(() => evalIn<boolean>(`!document.querySelector(".page-menu")`));
+    };
+    try {
+      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
+      await openMenu();
+      assert.deepEqual(await evalIn(menu), {
+        role: "menu",
+        items: ["Back (off)", "Forward (off)", "Refresh", "Copy CSV"],
+        rows: [true],
+        focused: "Refresh",
+        onScreen: true,
+      });
+      assert.equal(await evalIn<string>(`document.querySelector(".head-more").getAttribute("aria-expanded")`), "true");
+
+      for (const [type, extra] of [
+        ["rawKeyDown", { windowsVirtualKeyCode: 27 }],
+        ["keyUp", {}],
+      ] as const) {
+        await cdp.send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", ...extra }, pageSession);
+      }
+      await waitFor(() => evalIn<boolean>(`!document.querySelector(".page-menu")`));
+      await waitFor(() => evalIn<boolean>(focusOnButton)).catch(() => assert.fail("Escape: the focus is not back"));
+
+      await openMenu();
+      // A tap on the page's margin, where nothing takes the focus
+      await tap(4, 600);
+      await waitFor(() => evalIn<boolean>(`!document.querySelector(".page-menu")`));
+      await waitFor(() => evalIn<boolean>(focusOnButton)).catch(() =>
+        assert.fail("a tap outside: the focus is not back"),
+      );
+
+      await openMenu();
+      await evalIn(
+        `[...document.querySelectorAll("button[aria-haspopup]")].find((b) => b.textContent.trim() === "Model").click()`,
+      );
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".pop ul.opts li"))`));
+      assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".page-menu"))`), false, "two pop-ups");
+      await evalIn(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+      await waitFor(() => evalIn<boolean>(`!document.querySelector(".pop")`));
+
+      await evalIn(`(() => {
+        window.__syncs = 0;
+        const fetch = window.fetch;
+        window.fetch = (url, init) => {
+          if (new URL(String(url), location.href).searchParams.get("sync") === "1") window.__syncs++;
+          return fetch(url, init);
+        };
+        window.__copied = null;
+        document.execCommand = (cmd) => {
+          if (cmd === "copy") window.__copied = [...document.querySelectorAll("textarea")].at(-1).value;
+          return true;
+        };
+      })()`);
+      await openMenu();
+      await pick("Refresh");
+      await waitFor(() => evalIn<boolean>(`window.__syncs > 0`)).catch(() => assert.fail("Refresh read nothing"));
+      await openMenu();
+      await pick("Copy CSV");
+      await waitFor(() =>
+        evalIn<boolean>(`typeof window.__copied === "string" && window.__copied.includes(",")`),
+      ).catch(() => assert.fail("Copy CSV copied nothing"));
+
+      await tapOn("#tab-analysis");
+      await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("view") === "analysis"`));
+      await waitFor(() => evalIn<boolean>(`!document.querySelector("[aria-busy]")`));
+      await openMenu();
+      assert.deepEqual((await evalIn<{ items: string[] }>(menu)).items, [
+        "Back",
+        "Forward (off)",
+        "Refresh",
+        "Copy CSV",
+      ]);
+      await pick("Back");
+      await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("view") === "overview"`));
+      await openMenu();
+      await pick("Forward");
+      await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("view") === "analysis"`));
+
+      // The AI view has nothing to refresh or copy; its menu keeps Back and Forward
+      await swipeTabs();
+      await tabsSettled();
+      await tapOn("#tab-ai");
+      await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
+      await openMenu();
+      assert.deepEqual((await evalIn<{ items: string[] }>(menu)).items, ["Back", "Forward (off)"]);
+
+      // Opened afresh, the AI view has no step either way and its menu nothing to do: the button keeps its place,
+      // disabled, and says why
+      await goto(`http://127.0.0.1:${pluginPort}/?view=ai&lang=en&theme=light`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
+      assert.deepEqual(
+        await evalIn(
+          `(() => { const b = document.querySelector(".head-more"); const r = b.getBoundingClientRect(); return [b.disabled, b.title, r.width, r.height]; })()`,
+        ),
+        [true, "No more actions: there is no step to go back or forward to", 40, 40],
+      );
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false }, pageSession);
+    }
+  });
+
+  test("at 1280px the header is drawn as before, in English and Chinese: every tab with its icon and full name at magpie's header sizes, Back, Forward and the actions as 26px icons, and no menu button; from 720px up a switch that does not fit at the tightest step scrolls with its labels and a fade, never dropping to icons", async () => {
+    clearErrors();
+    const header = `(() => {
+      const nav = document.querySelector(".ptabs");
+      const tabs = [...nav.querySelectorAll(":scope > button")];
+      const shown = (el) => el.getClientRects().length > 0;
+      return {
+        step: nav.className,
+        box: document.querySelector(".ptabs-box").className,
+        scrolls: nav.scrollWidth > nav.clientWidth,
+        bar: nav.offsetHeight - nav.clientHeight,
+        head: document.querySelector(".page-head").clientHeight,
+        tabs: tabs.map((b) => {
+          const s = getComputedStyle(b);
+          const label = b.querySelector(":scope > span");
+          const parts = s.paddingLeft + " " + s.columnGap + " " + s.fontSize + " " + b.getBoundingClientRect().height;
+          return (shown(b.querySelector("svg")) ? "icon " : "") + (shown(label) ? label.textContent : "") + " | " + parts;
+        }),
+        buttons: [...document.querySelectorAll(".page-head button:not([role=tab])")].filter(shown).map((b) => {
+          const r = b.getBoundingClientRect();
+          return b.getAttribute("aria-label") + " " + r.width + "x" + r.height;
+        }),
+      };
+    })()`;
+    type Header = {
+      step: string;
+      box: string;
+      scrolls: boolean;
+      bar: number;
+      head: number;
+      tabs: string[];
+      buttons: string[];
+    };
+    for (const lang of ["en", "zh"] as const) {
+      const tr = (k: string) => (lang === "zh" ? ZH[k] : k);
+      await setViewport(1280, 800, false);
+      await goto(
+        `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=${lang}&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+      );
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
+      assert.deepEqual(await evalIn<Header>(header), {
+        step: "ptabs",
+        box: "ptabs-box",
+        scrolls: false,
+        bar: 0,
+        head: 44,
+        tabs: PHONE_FULL_NAMES.map((x) => `icon ${tr(x)} | 12px 5px 12.5px 24`),
+        buttons: ["Back", "Forward", "Refresh", "Copy CSV", "Settings"].map((x) => `${tr(x)} 26x26`),
+      });
+    }
+
+    await setViewport(740, 800, false);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=ai&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
+    await tabsSettled();
+    const narrow = await evalIn<Header>(header);
+    const s = await evalIn<Strip>(stripNow);
+    assert.equal(narrow.step, "ptabs packed", JSON.stringify(narrow));
+    assert.ok(narrow.scrolls, JSON.stringify(narrow));
+    assert.equal(narrow.bar, 0, "the strip shows a scroll bar");
+    assert.deepEqual(
+      narrow.tabs,
+      PHONE_FULL_NAMES.map((x) => `icon ${x} | 3px 5px 11.5px 24`),
+    );
+    assert.ok(s.on.left >= s.left - 0.5 && s.on.right <= s.right + 0.5, JSON.stringify(s));
+    assert.ok(s.fades.length > 0, JSON.stringify(s));
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("when magpie's font changes, the view switch is measured again on a phone and above, taking the loosest step that fits, and the thumb keeps to the open tab's new size", async () => {
+    clearErrors();
+    const full = PHONE_FULL_NAMES;
+    const short = PHONE_SHORT_KEYS.map((k) => k.split("@@")[0]);
+    // The step the switch is drawn at and the first of its steps at which it fits, each measured with the step's
+    // classes and names; the open tab's box and the thumb's.
+    const fit = (phone: boolean) => `(() => {
+      const nav = document.querySelector(".ptabs");
+      const labels = [...nav.querySelectorAll(":scope > button > span")];
+      const steps = ${JSON.stringify(["", "plain", "short", "short plain"])};
+      const desk = ${JSON.stringify(["", "cramped", "crowded", "packed"])};
+      const list = ${phone} ? steps : desk;
+      const was = nav.className;
+      const texts = labels.map((s) => s.firstChild.nodeValue);
+      const fits = list.map((step) => {
+        nav.className = step ? "ptabs " + step : "ptabs";
+        const names = step.split(" ").includes("short") ? ${JSON.stringify(short)} : ${JSON.stringify(full)};
+        labels.forEach((s, i) => { s.firstChild.nodeValue = names[i]; });
+        return nav.scrollWidth <= nav.clientWidth + 1;
+      });
+      nav.className = was;
+      labels.forEach((s, i) => { s.firstChild.nodeValue = texts[i]; });
+      const loosest = fits.indexOf(true);
+      const box = (el) => { const r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; };
+      return {
+        step: list.indexOf(was.replace(/^ptabs ?/, "")),
+        want: loosest < 0 ? list.length - 1 : loosest,
+        on: box(nav.querySelector(":scope > .on")),
+        thumb: box(nav.querySelector(":scope > .thumb")),
+        font: getComputedStyle(nav.querySelector(":scope > button")).fontFamily,
+      };
+    })()`;
+    type Fit = { step: number; want: number; on: number[]; thumb: number[]; font: string };
+    for (const [width, phone, view] of [
+      [430, true, "analysis"],
+      [660, true, "overview"],
+      [1000, false, "overview"],
+    ] as const) {
+      await setViewport(width, 844, phone);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=${view}&period=7d&lang=en&theme=light`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ptabs > .on"))`));
+      const before = await evalIn<Fit>(fit(phone));
+      await evalIn(
+        `window.postMessage({ magpie: 1, event: "theme", data: { dark: false, tokens: { font: "Courier New, monospace" } } }, "*")`,
+      );
+      await waitFor(() => evalIn<boolean>(`${fit(phone)}.font.includes("Courier")`));
+      let after: Fit | null = null;
+      await waitFor(async () => {
+        after = await evalIn<Fit>(fit(phone));
+        return after.step === after.want && after.on.join() === after.thumb.join();
+      }, 2000).catch(() => assert.fail(`${width}px: before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`));
+    }
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("on a phone in navigation mode, the table copied by a page load opens under the header's menu button, not over the header", async () => {
+    // Not a mobile viewport: it would lay the host's page, which names no viewport, out 980px wide, frame and all.
+    await setViewport(390, 844, false);
+    clearErrors();
+    blockCrossOriginFetch = true;
+    try {
+      await goto(`http://127.0.0.1:${proxyPort}/host`);
+      const overview = await waitFor(() => frameWhere(tabOn("Overview")), 8000);
+      const records = "?view=requests&mode=records&period=7d&lang=en&theme=light";
+      await evalIn(`window.__BEFORE_EXPORT = 1; location.search = ${JSON.stringify(records)}`, overview);
+      const log = await waitFor(
+        () =>
+          frameWhere(
+            `window.__BEFORE_EXPORT === undefined && location.search.includes("mode=records") && document.querySelector(".head-more")`,
+          ),
+        8000,
+      );
+      await evalIn(`window.__BEFORE_EXPORT = 1; document.querySelector(".head-more").click()`, log);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".page-menu"))`, log));
+      await evalIn(
+        `[...document.querySelectorAll(".page-menu button")].find((b) => b.textContent === "Copy CSV").click()`,
+        log,
+      );
+      const copied = await waitFor(
+        () => frameWhere(`window.__BEFORE_EXPORT === undefined && document.querySelector(".pop textarea.export")`),
+        8000,
+      );
+      const where = await evalIn<{ pop: number[]; header: number; more: number[]; width: number }>(
+        `(() => {
+          const p = document.querySelector(".pop").getBoundingClientRect();
+          const m = document.querySelector(".head-more").getBoundingClientRect();
+          return {
+            pop: [p.left, p.right, p.top],
+            header: document.querySelector("header.bar").getBoundingClientRect().bottom,
+            more: [m.left, m.right, m.bottom],
+            width: document.documentElement.clientWidth,
+          };
+        })()`,
+        copied,
+      );
+      const at = JSON.stringify(where);
+      assert.ok(where.pop[2] >= where.more[2] && where.pop[2] >= where.header - 1, `the copy covers the header: ${at}`);
+      assert.ok(where.pop[0] >= 0 && where.pop[1] <= where.width, `the copy runs off the screen: ${at}`);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      blockCrossOriginFetch = false;
     }
   });
 });

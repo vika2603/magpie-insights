@@ -30,6 +30,8 @@ function useThumbPosition(ref: React.RefObject<HTMLElement | null>, depKey: stri
     placedRef.current = depKey;
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => place(true)) : null;
     ro?.observe(box);
+    // An item can change size while its box does not, as in a switch that scrolls when the font changes.
+    for (const item of box.querySelectorAll(":scope > button")) ro?.observe(item);
     return () => ro?.disconnect();
   }, [ref, depKey, sizeKey]);
 }
@@ -121,26 +123,39 @@ function TabIcon({ id }: { id: string }) {
 
 /** The classes that tighten the view switch, one step at a time, as magpie's header does to its .seg. */
 const TAB_STEPS = ["", "cramped", "crowded", "packed"];
+/** On a phone every tab keeps its text, at a size for a finger: full names with icons, full names alone, short
+ * names with icons, then short names alone. */
+const PHONE_TAB_STEPS = ["", "plain", "short", "short plain"];
+/** The widths that take the header's phone layout in app.css. */
+const PHONE_WIDTHS = "(max-width: 720px)";
 
-/** How tight the switch must be drawn (an index in TAB_STEPS), and then how many of the tabs not open, counted from
- * the last, must show only their icon for it to fit the room its row leaves it: the row's width less its other items,
- * except those that only take up what is left. Labels go only once the tightest step is not enough. */
-function tabsFit(nav: HTMLElement, head: HTMLElement): { step: number; drop: number } {
+const showsShortNames = (step: string) => step.split(" ").includes("short");
+
+/** The first of `steps` at which the switch fits the room its row leaves it: the row's width less its other items,
+ * except those that only take up what is left. The last step when none does, and the switch then scrolls. `names`
+ * holds each tab's name and short name. */
+function tabsFit(
+  nav: HTMLElement,
+  box: HTMLElement,
+  head: HTMLElement,
+  steps: readonly string[],
+  names: readonly (readonly [string, string])[],
+): string {
   const tabs = [...nav.querySelectorAll<HTMLElement>(":scope > button")];
-  const was = tabs.map((b) => b.className);
+  // Each tab's label text, written as each step would write it while it is measured, and then put back.
+  const labels = tabs.map((b) => b.querySelector(":scope > span")?.firstChild);
   const navWas = nav.className;
-  const widthsAs = (step: number, cls: (b: HTMLElement) => string) => {
-    nav.className = TAB_STEPS[step] ? `ptabs ${TAB_STEPS[step]}` : "ptabs";
-    for (const b of tabs) b.className = cls(b);
-    return tabs.map((b) => b.getBoundingClientRect().width);
-  };
-  const isOn = (b: HTMLElement) => b.getAttribute("aria-selected") === "true";
-  const full = TAB_STEPS.map((_, step) => widthsAs(step, (b) => (isOn(b) ? "on" : "")));
-  const last = TAB_STEPS.length - 1;
-  const icon = widthsAs(last, (b) => (isOn(b) ? "on" : "bare"));
+  const labelsWere = labels.map((x) => x?.nodeValue ?? null);
+  const widths = steps.map((step) => {
+    nav.className = step ? `ptabs ${step}` : "ptabs";
+    labels.forEach((x, i) => {
+      if (x && names[i]) x.nodeValue = names[i][showsShortNames(step) ? 1 : 0];
+    });
+    return tabs.reduce((sum, b) => sum + b.getBoundingClientRect().width, 0);
+  });
   nav.className = navWas;
-  tabs.forEach((b, i) => {
-    b.className = was[i];
+  labels.forEach((x, i) => {
+    if (x) x.nodeValue = labelsWere[i];
   });
 
   const hs = getComputedStyle(head);
@@ -153,7 +168,7 @@ function tabsFit(nav: HTMLElement, head: HTMLElement): { step: number; drop: num
   // Each item takes its margin box: a negative margin gives room back.
   for (const el of shown) {
     const es = getComputedStyle(el);
-    if (el === nav || es.flexGrow !== "0") continue;
+    if (el === box || es.flexGrow !== "0") continue;
     room -= el.getBoundingClientRect().width + Number.parseFloat(es.marginLeft) + Number.parseFloat(es.marginRight);
   }
   const ns = getComputedStyle(nav);
@@ -162,17 +177,14 @@ function tabsFit(nav: HTMLElement, head: HTMLElement): { step: number; drop: num
     Number.parseFloat(ns.paddingRight) +
     (Number.parseFloat(ns.columnGap) || 0) * (tabs.length - 1);
   // Half a pixel of slack for widths the layout rounds
-  const step = full.findIndex((w) => frame + w.reduce((a, b) => a + b, 0) <= room + 0.5);
-  if (step >= 0) return { step, drop: 0 };
-  let need = frame + full[last].reduce((a, b) => a + b, 0);
-  const order = tabs.map((_, i) => i).filter((i) => !isOn(tabs[i]));
-  let drop = 0;
-  while (need > room + 0.5 && drop < order.length) {
-    const i = order[order.length - 1 - drop];
-    need -= full[last][i] - icon[i];
-    drop++;
-  }
-  return { step: last, drop };
+  const fit = widths.findIndex((w) => frame + w <= room + 0.5);
+  return steps[fit < 0 ? steps.length - 1 : fit];
+}
+
+/** Scrolls the switch to bring its open tab near its middle. */
+function centreOpenTab(nav: HTMLElement) {
+  const on = nav.querySelector<HTMLElement>(":scope > button.on");
+  if (on) nav.scrollLeft = on.offsetLeft + on.offsetWidth / 2 - nav.clientWidth / 2;
 }
 
 /** The id of a NavTabs tab, which names the panel it controls. */
@@ -185,36 +197,59 @@ export function NavTabs({
   onSelect,
   onPrefetch,
 }: {
-  items: readonly [string, string][];
+  /** Each view's id, name and the shorter name a phone may show. */
+  items: readonly (readonly [string, string, string])[];
   current: string;
   /** The one panel every tab shows its view in. */
   panelId: string;
   onSelect: (id: string) => void;
   onPrefetch?: (id: string) => void;
 }) {
+  const boxRef = useRef<HTMLDivElement | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
-  const itemsKey = items.map((x) => x[1]).join(",");
-  const [{ step, drop: bare }, setFit] = useState({ step: 0, drop: 0 });
-  useThumbPosition(navRef, `${current}|${itemsKey}`, `${step}|${bare}`);
+  const itemsKey = items.map((x) => `${x[1]}/${x[2]}`).join(",");
+  const [step, setStep] = useState("");
+  const shortNames = showsShortNames(step);
+  // " more-left" and " more-right" while tabs lie out of view on that side
+  const [edges, setEdges] = useState("");
+  useThumbPosition(navRef, `${current}|${itemsKey}`, step);
+
+  const markEdges = () => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const left = nav.scrollLeft > 1;
+    const right = nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1;
+    setEdges(`${left ? " more-left" : ""}${right ? " more-right" : ""}`);
+  };
+  useLayoutEffect(markEdges);
+
   useLayoutEffect(() => {
     const nav = navRef.current;
-    const head = nav?.parentElement;
-    if (!nav || !head) return;
-    const fit = () =>
-      setFit((was) => {
-        const now = tabsFit(nav, head);
-        return now.step === was.step && now.drop === was.drop ? was : now;
-      });
+    const box = boxRef.current;
+    const head = box?.parentElement;
+    if (!nav || !box || !head) return;
+    const names = items.map(([, name, short]) => [name, short] as const);
+    const fit = () => {
+      const phone = window.matchMedia?.(PHONE_WIDTHS).matches;
+      setStep(tabsFit(nav, box, head, phone ? PHONE_TAB_STEPS : TAB_STEPS, names));
+      markEdges();
+    };
     fit();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
     ro?.observe(head);
-    for (const el of head.children) if (el !== nav && getComputedStyle(el).flexGrow === "0") ro?.observe(el);
+    for (const el of head.children) if (el !== box && getComputedStyle(el).flexGrow === "0") ro?.observe(el);
+    // The tabs themselves, whose sizes change with the font while the header's may not
+    for (const tab of nav.querySelectorAll(":scope > button")) ro?.observe(tab);
     void document.fonts?.ready.then(fit);
     return () => ro?.disconnect();
   }, [current, itemsKey]);
-  const closed = items.map(([id]) => id).filter((id) => id !== current);
-  // The tabs that show only their icon: the last `bare` of those not open, as later views are the less used ones.
-  const bareIds = new Set(closed.slice(Math.max(0, closed.length - bare)));
+
+  // The open tab comes to the middle of a switch that scrolls, on load, when another view opens and when the tabs'
+  // sizes change. It moves there at once: the AI view lays the page out anew as it opens and closes, which stops a
+  // smooth scroll part way.
+  useLayoutEffect(() => {
+    if (navRef.current) centreOpenTab(navRef.current);
+  }, [current, step]);
 
   // A tab list is one Tab stop: the arrow keys, Home and End move between its tabs, Enter or Space opens one.
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
@@ -231,45 +266,38 @@ export function NavTabs({
     tabs[next].focus();
   };
 
-  useEffect(() => {
-    const active = navRef.current?.querySelector<HTMLButtonElement>("button.on");
-    if (!active) return;
-    try {
-      active.scrollIntoView({ block: "nearest", inline: "nearest" });
-    } catch {
-      /* ignore */
-    }
-  }, [current]);
-
   return (
-    <nav
-      ref={navRef}
-      className={TAB_STEPS[step] ? `ptabs ${TAB_STEPS[step]}` : "ptabs"}
-      role="tablist"
-      aria-label={t("Views")}
-      onKeyDown={onKeyDown}
-    >
-      <i className="thumb" />
-      {items.map(([id, name]) => (
-        <button
-          key={id}
-          id={tabIdOf(id)}
-          type="button"
-          role="tab"
-          aria-controls={panelId}
-          className={`${id === current ? "on" : ""}${bareIds.has(id) ? "bare" : ""}`}
-          aria-selected={id === current}
-          tabIndex={id === current ? 0 : -1}
-          aria-label={name}
-          title={name}
-          onMouseEnter={id !== current && onPrefetch ? () => onPrefetch(id) : undefined}
-          onFocus={id !== current && onPrefetch ? () => onPrefetch(id) : undefined}
-          onClick={() => onSelect(id)}
-        >
-          <TabIcon id={id} />
-          <span>{name}</span>
-        </button>
-      ))}
-    </nav>
+    <div ref={boxRef} className={`ptabs-box${edges}`}>
+      <nav
+        ref={navRef}
+        className={step ? `ptabs ${step}` : "ptabs"}
+        role="tablist"
+        aria-label={t("Views")}
+        onKeyDown={onKeyDown}
+        onScroll={markEdges}
+      >
+        <i className="thumb" />
+        {items.map(([id, name, short]) => (
+          <button
+            key={id}
+            id={tabIdOf(id)}
+            type="button"
+            role="tab"
+            aria-controls={panelId}
+            className={id === current ? "on" : ""}
+            aria-selected={id === current}
+            tabIndex={id === current ? 0 : -1}
+            aria-label={name}
+            title={name}
+            onMouseEnter={id !== current && onPrefetch ? () => onPrefetch(id) : undefined}
+            onFocus={id !== current && onPrefetch ? () => onPrefetch(id) : undefined}
+            onClick={() => onSelect(id)}
+          >
+            <TabIcon id={id} />
+            <span>{shortNames ? short : name}</span>
+          </button>
+        ))}
+      </nav>
+    </div>
   );
 }

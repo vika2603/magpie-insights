@@ -178,6 +178,38 @@ header.bar {
   border-radius: 999px;
   background: var(--amber);
 }
+/* The menu button shows only on a phone, where its menu (PageMenu) holds Back, Forward, Refresh and Copy CSV */
+.head-global .head-more {
+  display: none;
+}
+
+/* The view switch's box: while tabs lie out of view on one side, a band over that end fades them into the header's
+   ground, as a table's columns cut on the right fade (.tbl.more-right) */
+.ptabs-box {
+  --fade-w: 24px;
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.ptabs-box.more-left::before,
+.ptabs-box.more-right::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: var(--fade-w);
+  pointer-events: none;
+}
+.ptabs-box.more-left::before {
+  left: 0;
+  background: linear-gradient(to left, transparent, var(--nav-bg));
+}
+.ptabs-box.more-right::after {
+  right: 0;
+  background: linear-gradient(to right, transparent, var(--nav-bg));
+}
 
 /* The view switch, as magpie's header .seg: no track, only the open view's thumb */
 .ptabs {
@@ -239,15 +271,88 @@ header.bar {
 .ptabs button svg {
   flex: none;
 }
-/* A view whose label does not fit the header at the tightest step keeps only its icon (as magpie's range options do
-   when its usage head is tight), as a 24px square to click; NavTabs picks these by measure, and the switch scrolls
-   if even the icons do not fit */
-.ptabs.packed button.bare {
-  gap: 0;
-  padding: 0 4px;
+
+/* A phone's header: the tabs keep their text, at 44px square or wider for a finger, and the switch scrolls sideways
+   when they do not fit. NavTabs picks by measure whether they show their full or short names and their icons. */
+@media (max-width: 720px) {
+  .page-head {
+    height: 48px;
+    gap: 4px;
+  }
+  .page-head > .grow,
+  .head-steps,
+  .head-global .in-menu {
+    display: none;
+  }
+  .head-global .head-more {
+    display: inline-flex;
+  }
+  .head-global .text {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+  }
+  .head-global .cfg-dot {
+    top: 10px;
+    right: 10px;
+  }
+  .ptabs-box {
+    flex: 1 1 0;
+  }
+  .ptabs {
+    flex: 1 1 auto;
+    -webkit-overflow-scrolling: touch;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .ptabs > .thumb {
+    top: 8px;
+    bottom: 8px;
+    border-radius: 8px;
+  }
+  .ptabs button {
+    justify-content: center;
+    gap: 6px;
+    min-width: 44px;
+    height: 44px;
+    /* a two-character Chinese name and this padding come to the least width, 44px */
+    padding: 0 9px;
+    font-size: 13px;
+  }
+  .ptabs.plain button svg {
+    display: none;
+  }
 }
-.ptabs button.bare > span {
-  display: none;
+
+/* The header's menu (PageMenu), in rows a finger can tap */
+.page-menu {
+  padding: 4px;
+}
+.page-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+.page-menu button svg {
+  flex: none;
+  color: var(--ctl-fg);
+}
+.page-menu button:hover:not(:disabled) {
+  background: var(--pop-hover);
+}
+.page-menu button:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+.page-menu button:disabled svg {
+  color: inherit;
 }
 
 /* ============================== Layer 2: in-page context toolbar (filters + page actions) ============================== */

@@ -40,10 +40,17 @@ function fill(text: string, params?: Params): string {
   );
 }
 
-/** Text in the current language; `{name}` placeholders are filled from `params`. */
+/** Text in the current language; `{name}` placeholders are filled from `params`. English text that needs a
+ * second translation is keyed with a context after "@@", such as "Analysis@@short view name"; the context is never
+ * shown. */
 export function t(text: string, params?: Params): string {
-  const out = currentLang() === "zh" && Object.hasOwn(ZH, text) ? ZH[text] : text;
+  const out = currentLang() === "zh" && Object.hasOwn(ZH, text) ? ZH[text] : withoutContext(text);
   return fill(out, params);
+}
+
+function withoutContext(text: string): string {
+  const at = text.indexOf("@@");
+  return at < 0 ? text : text.slice(0, at);
 }
 
 /** Marks text kept in a table built at load time; pass it through t() where it is shown. */
