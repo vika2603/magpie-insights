@@ -11,6 +11,7 @@ import type { AiEventName, AiItem, AiThreadSummary, AiThreadView, FilterState } 
 import type { ChatMessage } from "../magpie.ts";
 import type { PendingActionPlan } from "../tools/index.ts";
 import type { ActionStep } from "../tools/steps.ts";
+import { errorCode } from "../util.ts";
 
 /** Messages kept in a thread's model history; trimming always starts at a user message. */
 const MAX_MESSAGES = 40;
@@ -196,6 +197,15 @@ export class AiStore {
   /** The running write; a save asked for meanwhile sets `again` and is written after it. */
   private writing: Promise<void> | null = null;
   private again = false;
+  /**
+   * Whether a save was asked for since the last write. During a restart the old service writes the file after the
+   * new one loaded it, so a store that changed nothing must not write its copy over the newer file. A running thread
+   * counts as changed too: a turn adds items without asking for a save, and loading never resumes one, so only this
+   * store holds its latest state.
+   */
+  private changed = false;
+  /** Ids of the threads this store loaded or created; the file's other threads were written by another service. */
+  private known = new Set<string>();
 
   constructor(max = 20, filePath: string | null = null) {
     this.max = max;
@@ -212,6 +222,7 @@ export class AiStore {
       if (!Array.isArray(raw?.threads)) return;
       for (const s of raw.threads.slice(-this.max) as SavedThread[]) {
         if (!s?.id) continue;
+        this.known.add(s.id);
         const actions = new Map<string, AiAction>();
         for (const a of s.actions || []) if (a?.actionId) actions.set(a.actionId, fromSaved(a));
         const items = Array.isArray(s.items) ? s.items : [];
@@ -248,6 +259,7 @@ export class AiStore {
   /** Writes the threads to disk in the background, debounced by 300 ms unless `immediate`. */
   save(immediate = false): void {
     if (!this.filePath) return;
+    this.changed = true;
     if (immediate) {
       void this.flush();
       return;
@@ -258,9 +270,9 @@ export class AiStore {
   }
 
   /**
-   * Writes the threads now, unless the file already holds them, and resolves once they are on
-   * disk. One write runs at a time; saves asked for during it are written once after it, with the
-   * threads as they are then.
+   * Writes the threads now, if a save was asked for or a thread is running, and the file does not
+   * already hold them, and resolves once they are on disk. One write runs at a time; saves asked for
+   * during it are written once after it, with the threads as they are then.
    */
   flush(): Promise<void> {
     if (this.saveTimer) {
@@ -276,18 +288,23 @@ export class AiStore {
     const run = async (): Promise<void> => {
       do {
         this.again = false;
-        const body = this.serializeAll();
-        if (body === this.written) continue;
+        if (!this.changed && ![...this.threads.values()].some((t) => t.running)) continue;
+        this.changed = false;
         // Each write has its own temporary file, so a store of the same file from before a settings
         // change cannot rename another's half-written one.
         const tmp = `${file}.${process.pid}.${++tmpSeq}.tmp`;
         try {
+          const own = this.serializeAll();
+          const others = await this.othersOnDisk(file);
+          const body = others.length ? this.withOthers(own, others) : own;
+          if (body === this.written) continue;
           await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
           await fsp.writeFile(tmp, body, { mode: 0o600 });
           await fsp.rename(tmp, file);
           this.written = body;
         } catch {
-          // The threads stay usable in memory.
+          // The threads stay usable in memory, and the next flush tries again.
+          this.changed = true;
           await fsp.rm(tmp, { force: true }).catch(() => {});
         }
       } while (this.again);
@@ -296,6 +313,36 @@ export class AiStore {
       this.writing = null;
     });
     return this.writing;
+  }
+
+  /**
+   * The file's threads that this store never held, which another service wrote after this one loaded the file. A
+   * missing or corrupt file has none; a file that cannot be read fails the write rather than lose them.
+   */
+  private async othersOnDisk(file: string): Promise<SavedThread[]> {
+    let text: string;
+    try {
+      text = await fsp.readFile(file, "utf8");
+    } catch (e) {
+      if (errorCode(e) === "ENOENT") return [];
+      throw e;
+    }
+    try {
+      const raw = JSON.parse(text) as { threads?: unknown };
+      if (!Array.isArray(raw?.threads)) return [];
+      return (raw.threads as SavedThread[]).filter((s) => s?.id && !this.known.has(s.id));
+    } catch {
+      return [];
+    }
+  }
+
+  /** `body` from serializeAll with `others` from the file kept beside its threads. */
+  private withOthers(body: string, others: SavedThread[]): string {
+    const { threads } = JSON.parse(body) as { threads: SavedThread[] };
+    const list = [...threads, ...others]
+      .sort((a, b) => (Number(a.updatedAt) || 0) - (Number(b.updatedAt) || 0))
+      .slice(-this.max);
+    return JSON.stringify({ version: 1, threads: list });
   }
 
   /** The file's content for the threads as they are. */
@@ -367,6 +414,7 @@ export class AiStore {
       listeners: new Set(),
     };
     this.threads.set(id, t);
+    this.known.add(id);
     while (this.threads.size > this.max) {
       let victim: AiThread | null = null;
       for (const cand of this.threads.values()) {

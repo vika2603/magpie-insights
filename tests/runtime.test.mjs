@@ -188,6 +188,8 @@ test("the built service runs under magpie's Bun: ping, a JSON view and a streame
     stderr += c;
   });
   const exited = new Promise((r) => child.on("exit", (code) => r(code)));
+  let code;
+  let threads = "";
   try {
     let token = "";
     const ping = await until("ping", async () => {
@@ -236,13 +238,14 @@ test("the built service runs under magpie's Bun: ping, a JSON view and a streame
   } finally {
     // The plugin host stops the service by closing its stdin.
     child.stdin.end();
-    const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r("timeout"), 5000))]);
+    code = await Promise.race([exited, new Promise((r) => setTimeout(() => r("timeout"), 5000))]);
     if (code === "timeout") child.kill("SIGKILL");
     magpie.close();
     const threadsFile = fs.readdirSync(path.join(tmp, "magpie-insights")).find((n) => /^ai-threads-.*\.json$/.test(n));
-    const threads = threadsFile ? fs.readFileSync(path.join(tmp, "magpie-insights", threadsFile), "utf8") : "";
+    threads = threadsFile ? fs.readFileSync(path.join(tmp, "magpie-insights", threadsFile), "utf8") : "";
     fs.rmSync(tmp, { recursive: true, force: true });
-    assert.equal(code, 0, `the service exits when its stdin closes\n${stderr}`);
-    assert.match(threads, /Hello from the stub\./, "the threads are on disk when the service has exited");
   }
+  // Asserted after the cleanup, not in it, so that an earlier failure is the one reported.
+  assert.equal(code, 0, `the service exits when its stdin closes\n${stderr}`);
+  assert.match(threads, /Hello from the stub\./, "the threads are on disk when the service has exited");
 });

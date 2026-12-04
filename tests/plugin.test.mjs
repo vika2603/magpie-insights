@@ -299,6 +299,87 @@ test("AI threads are written in the background and atomically, once for the save
   }
 });
 
+// During a restart the plugin host starts the new service while the old one still runs, so the new
+// service loads the threads file before the old one writes it for the last time. Two stores of one
+// file stand for the two services.
+test("a service that changed no thread leaves the threads file as another service last wrote it when it stops", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-store-restart-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "threads.json");
+
+  // No file yet: the old service's first thread is still unsaved when the new service starts.
+  const old = new AiStore(20, file);
+  let next = new AiStore(20, file);
+  const th = old.create({ model: "m" });
+  th.items.push({ role: "user", text: "the question", at: "" });
+  th.running = true;
+  old.save(true);
+  await old.flush();
+  await next.flush();
+  assert.match(fs.readFileSync(file, "utf8"), /the question/);
+
+  // The thread was saved while its turn ran: the new service shows it as interrupted, and the old one finishes it.
+  next = new AiStore(20, file);
+  th.items.push({ role: "assistant", text: "the answer", at: "" });
+  th.running = false;
+  old.save(true);
+  await old.flush();
+  const written = fs.readFileSync(file, "utf8");
+  await next.flush();
+  assert.equal(fs.readFileSync(file, "utf8"), written);
+});
+
+test("a service stopped during a reply writes what the turn added since its last save, and one that only loaded the file writes nothing", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-store-running-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "threads.json");
+  const store = new AiStore(20, file);
+  const th = store.create({ model: "m" });
+  th.items.push({ role: "user", text: "the question", at: "" });
+  th.running = true;
+  store.save(true);
+  await store.flush();
+  // A turn adds the results of its steps without asking for a save.
+  th.items.push({ role: "tool", name: "query_usage", label: "Usage", summary: "the tool result" });
+  th.items.push({ role: "assistant", text: "the first step's answer", at: "" });
+  await store.flush();
+  const saved = fs.readFileSync(file, "utf8");
+  assert.match(saved, /the tool result/);
+  assert.match(saved, /the first step's answer/);
+
+  // Loaded, the thread is interrupted, not running: the store has nothing of its own to write.
+  const loaded = new AiStore(20, file);
+  const newer = JSON.stringify({ version: 1, threads: [] });
+  fs.writeFileSync(file, newer);
+  await loaded.flush();
+  assert.equal(fs.readFileSync(file, "utf8"), newer);
+});
+
+test("a store that writes its threads keeps those another service wrote that it never held, and leaves out those it deleted", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-store-merge-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "threads.json");
+  const saved = { id: "0000000a", title: "Deleted", updatedAt: 1, items: [{ role: "user", text: "deleted", at: "" }] };
+  fs.writeFileSync(file, JSON.stringify({ version: 1, threads: [saved] }));
+  const next = new AiStore(20, file);
+  const old = new AiStore(20, file);
+  const late = old.create({ model: "m" });
+  late.items.push({ role: "user", text: "asked in the old service", at: "" });
+  old.save(true);
+  await old.flush();
+
+  assert.equal(next.remove(saved.id), true);
+  const own = next.create({ model: "m" });
+  own.items.push({ role: "user", text: "asked in the new service", at: "" });
+  next.save(true);
+  await next.flush();
+  const threads = JSON.parse(fs.readFileSync(file, "utf8")).threads;
+  assert.deepEqual(threads.map((x) => x.items[0].text).sort(), [
+    "asked in the new service",
+    "asked in the old service",
+  ]);
+});
+
 test("AI threads saved with actions from before steps load their CLI commands as steps, which run in order once confirmed", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-store-actions-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
