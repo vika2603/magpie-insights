@@ -4,6 +4,7 @@ import { API_DIMS, type ApiDim, FILTERS, PERIOD_NAMES } from "../shared/constant
 import { formatFilterValue, parseFilterValue } from "../shared/filters";
 import { APPEARANCE_PARAMS, UI_PARAMS } from "../shared/params";
 import type { FilterState } from "../shared/types";
+import { ACCOUNT_SORTS, type AccountSort, KEY_TABS, type KeyTab } from "./accountsOrder";
 import { ACCT_STATES, RANGE_PARAMS } from "./constants";
 
 /** Parameters to set in the page URL; null, undefined or "" removes one. */
@@ -27,9 +28,14 @@ export interface LocalUi {
   cellMetric: TrendMetric;
   keySort: { by: KeySort; desc: boolean };
   problemSort: ProblemSort;
-  showUnlimited: boolean;
   showAllProblems: boolean;
   acctState: string;
+  /** The accounts view's open row, `a:<account id>` or `k:<key id>`; `row` in the URL, as the overview's `open` is data. */
+  open: string;
+  acctSort: AccountSort;
+  keyTab: KeyTab;
+  /** The accounts view's disabled and removed accounts are shown. */
+  showOff: boolean;
 }
 
 export const DEFAULT_LOCAL_UI: LocalUi = {
@@ -38,9 +44,12 @@ export const DEFAULT_LOCAL_UI: LocalUi = {
   cellMetric: "cost",
   keySort: { by: "cost", desc: true },
   problemSort: "count",
-  showUnlimited: false,
   showAllProblems: false,
   acctState: "all",
+  open: "",
+  acctSort: "urgent",
+  keyTab: "limited",
+  showOff: false,
 };
 
 /** Each control's URL parameter and how its value is written there. */
@@ -50,9 +59,12 @@ const LOCAL_UI_PARAMS: { [K in keyof LocalUi]: [name: string, text: (value: Loca
   cellMetric: ["cm", (v) => v],
   keySort: ["ks", (v) => `${v.by}:${v.desc ? "d" : "a"}`],
   problemSort: ["ps", (v) => v],
-  showUnlimited: ["ul", (v) => (v ? "1" : "")],
   showAllProblems: ["pa", (v) => (v ? "1" : "")],
   acctState: ["as", (v) => v],
+  open: ["row", (v) => v],
+  acctSort: ["asort", (v) => v],
+  keyTab: ["ktab", (v) => v],
+  showOff: ["off", (v) => (v ? "1" : "")],
 };
 
 const localUiText = <K extends keyof LocalUi>(key: K, value: LocalUi[K]): string => LOCAL_UI_PARAMS[key][1](value);
@@ -65,15 +77,21 @@ export function readLocalUi(q: URLSearchParams): LocalUi {
   const cm = get("cellMetric");
   const [by, dir] = get("keySort").split(":");
   const as = get("acctState");
+  const open = get("open");
+  const asort = get("acctSort");
+  const ktab = get("keyTab");
   return {
     trendMetric: oneOf(TREND_METRICS, tm) ? tm : d.trendMetric,
     trendDim: oneOf(API_DIMS, td) ? td : d.trendDim,
     cellMetric: oneOf(TREND_METRICS, cm) ? cm : d.cellMetric,
     keySort: oneOf(KEY_SORTS, by) ? { by, desc: dir !== "a" } : d.keySort,
     problemSort: get("problemSort") === "last" ? "last" : d.problemSort,
-    showUnlimited: get("showUnlimited") === "1",
     showAllProblems: get("showAllProblems") === "1",
     acctState: ACCT_STATES.some(([id]) => id === as) ? as : d.acctState,
+    open: /^[ak]:./.test(open) ? open : d.open,
+    acctSort: oneOf(ACCOUNT_SORTS, asort) ? asort : d.acctSort,
+    keyTab: oneOf(KEY_TABS, ktab) ? ktab : d.keyTab,
+    showOff: get("showOff") === "1",
   };
 }
 

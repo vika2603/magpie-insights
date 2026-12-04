@@ -4,6 +4,9 @@
 // - Navigation mode has no choice: every step is a page load and so a session history entry. Each
 //   entry's state records its depth among the page's steps and the deepest step after it; the next
 //   document learns them from the HIST_PARAM it is loaded with.
+// Each entry also keeps the scroll position its page was left at (keepScroll), for a reload or a return to it.
+
+import { viewKey } from "./viewCache";
 
 /** URL parameter `depth.top` that hands a navigation-mode step's position to the document it loads. */
 export const HIST_PARAM = "hist";
@@ -18,6 +21,8 @@ export interface StepAvailability {
 interface Step {
   search: string;
   y: number;
+  /** The `data-focus-key` of the control that left the step, focused again on coming back. */
+  focus?: string;
 }
 
 /** Steps of a fetch-mode page. `search` is compared without the page-only parameters. */
@@ -34,8 +39,9 @@ export class StepStack {
   }
 
   /** A new step after the current one; the steps ahead of it are dropped, as a browser does. */
-  record(search: string, leavingY: number): void {
+  record(search: string, leavingY: number, leavingFocus?: string): void {
     this.steps[this.at].y = leavingY;
+    this.steps[this.at].focus = leavingFocus;
     this.steps.splice(this.at + 1);
     this.steps.push({ search, y: 0 });
     if (this.steps.length > MAX_STEPS) this.steps.shift();
@@ -48,10 +54,11 @@ export class StepStack {
   }
 
   /** Moves `delta` steps; the step to show, or null at either end. */
-  move(delta: -1 | 1, leavingY: number): Step | null {
+  move(delta: -1 | 1, leavingY: number, leavingFocus?: string): Step | null {
     const to = this.at + delta;
     if (to < 0 || to >= this.steps.length) return null;
     this.steps[this.at].y = leavingY;
+    this.steps[this.at].focus = leavingFocus;
     this.at = to;
     return this.steps[to];
   }
@@ -59,6 +66,46 @@ export class StepStack {
   availability(): StepAvailability {
     return { back: this.at > 0, forward: this.at < this.steps.length - 1 };
   }
+}
+
+const SCROLL_KEY = "insightsScroll";
+
+/**
+ * Whether the page keeps its scroll position in its address rather than in its history entry's state. A document of
+ * opaque origin, as in magpie's frames, sandboxed without allow-same-origin, has no sessionStorage; Chrome drops its
+ * entry's state on a reload and WebKit keeps none at all, but both keep a change to its address, which a frame does not
+ * show.
+ */
+const inAddress = (): boolean => window.origin === "null";
+
+/**
+ * Keeps `y` as the scroll position of the page at `search` for this history entry, which a reload or a return to the
+ * entry gives back; false where neither the state nor the address takes it.
+ */
+export function keepScroll(search: string, y: number): boolean {
+  try {
+    const prev = window.history.state;
+    if (inAddress()) {
+      const q = new URLSearchParams(search.slice(1));
+      if (y > 0) q.set("y", String(y));
+      else q.delete("y");
+      window.history.replaceState(prev, "", `?${q}`);
+      return new URLSearchParams(window.location.search).get("y") === q.get("y");
+    }
+    const base = prev && typeof prev === "object" ? prev : {};
+    window.history.replaceState({ ...base, [SCROLL_KEY]: { page: viewKey(search), y } }, "");
+    return (window.history.state as Record<string, { y?: number }> | null)?.[SCROLL_KEY]?.y === y;
+  } catch {
+    /* a frame that refuses replaceState */
+    return false;
+  }
+}
+
+/** The scroll position kept for the page at `q`: its entry's, else the one its address names. */
+export function keptScroll(q: URLSearchParams): number {
+  const kept = (window.history.state as Record<string, { page?: string; y?: number }> | null)?.[SCROLL_KEY];
+  if (kept && kept.page === viewKey(`?${q}`) && Number.isFinite(kept.y)) return kept.y as number;
+  return Number(q.get("y")) || 0;
 }
 
 interface Position {

@@ -114,36 +114,38 @@ function Anomalies() {
   );
 }
 
+/** List rows at the heights of the real ones (.acct-row), so nothing moves when the accounts arrive. */
+function ListRows({ n }: { n: number }) {
+  return (
+    <section className="subscription-card acct-list">
+      {Array.from({ length: n }, (_, i) => (
+        <div key={i} className="acct-row sk-acct-row">
+          <span />
+          <span className="skeleton sk-dot" />
+          <Bar w={`${46 - (i % 3) * 7}%`} />
+          <Bar w="80%" h={5} />
+          <Bar w="80%" h={5} />
+          <Bar w="60%" />
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function Accounts() {
   return (
     <>
-      <div className="section">
-        <Bar w={190} h={12} />
-      </div>
-      <div className="accounts">
-        {[0, 1, 2, 3].map((i) => (
-          <section key={i} className="subscription-card sk-card">
-            <Head title={110} />
-            <Bar w="55%" h={15} />
-            <div className="sk-stats">
-              {[0, 1, 2, 3].map((j) => (
-                <span key={j}>
-                  <Bar w={52} h={14} />
-                  <Bar w={60} h={8} />
-                </span>
-              ))}
-            </div>
-            <Bar w="100%" h={5} />
-            <Bar w="100%" h={5} />
-          </section>
-        ))}
+      <div className="acct-summary">
+        <Bar w={320} h={11} />
       </div>
       <div className="section">
-        <Bar w={110} h={12} />
+        <Bar w={90} h={12} />
       </div>
-      <Card>
-        <Rows n={4} cols={7} />
-      </Card>
+      <ListRows n={10} />
+      <div className="section">
+        <Bar w={70} h={12} />
+      </div>
+      <ListRows n={4} />
     </>
   );
 }

@@ -646,6 +646,16 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     void load();
   }, [load]);
 
+  /** A prompt put in the dock's input without sending it; `seq` tells the same prompt put again apart. */
+  const [prompt, setPrompt] = useState<{ text: string; seq: number } | null>(null);
+  const fillPrompt = useCallback(
+    (text: string) => {
+      openDock();
+      setPrompt((prev) => ({ text, seq: (prev?.seq ?? 0) + 1 }));
+    },
+    [openDock],
+  );
+
   const closeDock = useCallback(() => {
     setDockOpen(false);
     hostRef.current.setUiParam("coai", "");
@@ -738,6 +748,8 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     pickThread,
     remove,
     askAbout,
+    prompt,
+    fillPrompt,
     syncFromPage,
   };
 }

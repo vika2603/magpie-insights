@@ -56,14 +56,15 @@ export function SegGroup<T extends string>({
   const dep = `${current}|${items.map((x) => x[1]).join(",")}`;
   useThumbPosition(ref, dep);
 
+  // A group wider than its row (a phone) scrolls sideways to show its chosen option. Only the group scrolls:
+  // scrollIntoView would also scroll the page to the group, away from a scroll position just restored.
   useEffect(() => {
-    const on = ref.current?.querySelector<HTMLButtonElement>("button.on");
-    if (!on) return;
-    try {
-      on.scrollIntoView({ block: "nearest", inline: "nearest" });
-    } catch {
-      /* ignore */
-    }
+    const box = ref.current;
+    const on = box?.querySelector<HTMLButtonElement>("button.on");
+    if (!box || !on || box.scrollWidth <= box.clientWidth) return;
+    const right = on.offsetLeft + on.offsetWidth;
+    if (on.offsetLeft < box.scrollLeft) box.scrollLeft = on.offsetLeft;
+    else if (right > box.scrollLeft + box.clientWidth) box.scrollLeft = right - box.clientWidth;
   }, [current]);
 
   return (

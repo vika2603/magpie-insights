@@ -120,6 +120,8 @@ export interface QuotaPace {
   unlimited: boolean;
   /** The window is a vendor's text alone, without a used share. */
   textOnly: boolean;
+  /** Using it up stops the account (see stoppingWindows); set by the accounts view only. */
+  stops: boolean;
   /** Count in the vendor's unit ("120 / 500 credits") or the vendor's own text; empty for a share only. */
   figure: string;
   /** When the soonest credits batch expires apart from the reset, and how much ("200 credits"). */
@@ -554,11 +556,11 @@ export interface AccountResets {
 
 export interface AccountQuota {
   /**
-   * Headline window: the most used one that stops the account when used up (not aside, unlimited or
-   * text only), with its burn curve when history is available.
+   * Headline window for summaries of the account (the AI's packet, the CSV): the most used one that stops
+   * the account when used up (not aside, unlimited or text only), with its burn curve when history is available.
    */
   quota: QuotaPace | null;
-  /** The headline window first, then the account's own windows, then the others grouped by lane or pool. */
+  /** Every window, in magpie's order. */
   windows: QuotaPace[];
   /** subscription, plan or balance; empty without a quota entry. */
   kind: string;
@@ -588,8 +590,13 @@ export interface AccountKeyShare {
   share: number;
 }
 
-/** List-price value of the headline window's current cycle, from ledger cost since the window start. */
+/**
+ * List-price value of the current cycle of the account's cycle window, from ledger cost since the window start.
+ * The cycle window is the stopping window with the longest cycle, so it does not change as use shifts.
+ */
 export interface CycleValue {
+  /** Name of the cycle window; `pastCycles` are its cycles too. */
+  window: string;
   start: string;
   cost: number;
   /** Value of the whole allowance: magpie's reckoning, or cost ÷ used share once 5% is used. */

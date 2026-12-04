@@ -16,6 +16,8 @@ interface FloatingAiDockProps {
   viewport: ViewportContext;
   snapshot: AiBridgeSnapshot;
   actions: AiBridgeActions;
+  /** Text put in the input, to edit and send; a new `seq` puts it again. */
+  prompt?: { text: string; seq: number } | null;
   threadsCount: number;
   onOpen: () => void;
   onClose: () => void;
@@ -136,6 +138,7 @@ export function FloatingAiDock({
   viewport,
   snapshot,
   actions,
+  prompt = null,
   threadsCount,
   onOpen,
   onClose,
@@ -230,6 +233,14 @@ export function FloatingAiDock({
       ro?.disconnect();
     };
   }, []);
+
+  useEffect(() => {
+    if (!prompt) return;
+    setDraft(prompt.text);
+    if (!(window.matchMedia?.("(pointer: coarse)").matches || isNarrowScreen())) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+  }, [prompt]);
 
   // Auto-size the input height
   useLayoutEffect(() => {

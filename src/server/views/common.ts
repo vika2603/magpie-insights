@@ -232,6 +232,7 @@ export function pace(w: QuotaWindow, now = Date.now(), start: string | null = nu
     aside: Boolean(w.aside),
     unlimited: Boolean(w.unlimited),
     textOnly,
+    stops: false,
     figure,
     runsOutAt: w.runsOut && w.runsOutAt ? w.runsOutAt : null,
     runsOut: w.runsOut && w.runsOutAt ? countText(w.runsOut, w.unit) : "",

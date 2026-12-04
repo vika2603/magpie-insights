@@ -514,19 +514,6 @@ td .brand-inline {
 .brand-inline > .faint {
   flex: none;
 }
-.plan-pill {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  flex: none;
-  white-space: nowrap;
-  text-transform: none;
-}
 
 .hit-good {
   color: var(--green-ink);
@@ -600,9 +587,6 @@ td .brand-inline {
 .subscription-head > b {
   flex-shrink: 0;
   white-space: nowrap;
-}
-.accounts .subscription-head > b {
-  flex-shrink: 1;
 }
 /* the trend card's switches drop below its title and note when the card is narrow */
 .trend-card {
@@ -759,84 +743,13 @@ td .brand-inline {
   color: var(--fg-2);
 }
 
-/* ============================== Account and quota cards (rich color, less text, bottom-aligned) ============================== */
+/* ============================== Two-column areas, stat rows and quota figures ============================== */
 .cols {
   display: grid;
   /* side by side from about 1160px wide; below that each table gets the full width */
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr));
   gap: 12px;
 }
-.accounts {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-  gap: 12px;
-}
-.accounts .subscription-card {
-  margin-top: 0;
-  padding: 13px 14px 12px;
-  display: flex;
-  flex-direction: column;
-  transition: border-color 0.16s var(--ease);
-}
-.accounts .subscription-card:hover {
-  border-color: color-mix(in srgb, var(--acct-brand, var(--accent)) 40%, var(--line));
-}
-.accounts .subscription-head {
-  flex-wrap: nowrap;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-.accounts .subscription-head b {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-}
-.acct-actions {
-  display: flex;
-  align-items: center;
-  gap: 1px;
-  margin-left: auto;
-  flex: none;
-}
-.acct-actions .text {
-  font-size: 11px;
-  padding: 2px 5px;
-  border-radius: 5px;
-}
-.acct-actions .text:hover {
-  background: var(--pill);
-  color: var(--fg);
-}
-
-/* Account identity row: the alias stands out, the email is secondary */
-.acct-identity {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0 0 10px;
-  min-width: 0;
-}
-.acct-alias-main {
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--fg);
-  flex: 0 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.acct-email-sub {
-  font-size: 11px;
-  color: var(--muted);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .acct-stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -872,86 +785,17 @@ td .brand-inline {
   color: var(--fg);
 }
 
-/* Colored stacked key attribution bar (replaces a long 6-row list) */
-.acct-share-box {
-  margin: 11px 0 4px;
-}
-.share-stack {
-  display: flex;
-  height: 7px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--pill);
-  gap: 1.5px;
-}
-.share-stack i {
-  display: block;
-  height: 100%;
-  border-radius: 2px;
-  cursor: pointer;
-  transition:
-    opacity 0.13s,
-    filter 0.13s;
-}
-.share-stack i:hover {
-  filter: brightness(1.15);
-}
-.share-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  margin-top: 6px;
-  font-size: 11px;
-}
-.share-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-  cursor: pointer;
-  color: var(--fg-2);
-  padding: 1px 0;
-  border-radius: 4px;
-  transition: color 0.12s;
-}
-.share-chip:hover {
-  color: var(--fg);
-}
-.share-chip .k {
-  max-width: 110px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-.share-chip .v {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  font-size: 10.5px;
-}
-.share-chip.cur .k {
-  color: var(--accent-ink);
-  font-weight: 600;
-}
-.share-more {
-  margin-top: 4px;
-  font-size: 10.5px;
-  color: var(--muted);
-}
-/* <details> disclosures draw no marker; an AI tool call and an account's other windows draw a chevron that turns
-   down while open */
-:is(.share-more, .ai-tool, .acct-win-toggle) > summary {
+/* <details> disclosures draw no marker; an AI tool call draws a chevron that turns down while open */
+.ai-tool > summary {
   list-style: none;
   display: inline-flex;
   align-items: center;
   cursor: pointer;
 }
-:is(.share-more, .ai-tool, .acct-win-toggle) > summary::-webkit-details-marker {
+.ai-tool > summary::-webkit-details-marker {
   display: none;
 }
-:is(.ai-tool, .acct-win-toggle) > summary::before {
+.ai-tool > summary::before {
   content: "";
   width: 4.5px;
   height: 4.5px;
@@ -964,26 +808,11 @@ td .brand-inline {
   transition: transform 0.14s var(--ease);
   flex-shrink: 0;
 }
-:is(.ai-tool, .acct-win-toggle)[open] > summary::before {
+.ai-tool[open] > summary::before {
   transform: rotate(45deg);
 }
-.share-more summary {
-  gap: 3px;
-}
-.share-more summary:hover {
-  color: var(--fg);
-}
 
-/* Quota progress bars: bottom-aligned, colored by usage level */
-.acct-quota {
-  margin-top: auto;
-  padding-top: 10px;
-  border-top: 1px solid var(--line-2);
-}
-.acct-spacer {
-  flex: 1 1 8px;
-  min-height: 8px;
-}
+/* A quota figure coloured by usage level */
 .quota-n.warn {
   color: var(--amber-ink) !important;
 }
@@ -1938,32 +1767,6 @@ table.problems td.when .badge {
   background: var(--green-soft);
   color: var(--green-ink);
 }
-.burn-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 6px;
-  font-size: 11px;
-  color: var(--muted);
-}
-.burn-spark {
-  display: block;
-  flex: none;
-}
-.burn-spark path {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.burn-spark.warn path {
-  stroke: var(--amber);
-}
-.burn-spark.danger path {
-  stroke: var(--red);
-}
-
 /* Inline samples in failure groups */
 .sample-head {
   display: flex;
@@ -2205,26 +2008,6 @@ a:hover {
   color: var(--muted);
   font-size: 11px;
 }
-.acct-win-toggle {
-  margin-top: 6px;
-  font-size: 11px;
-  color: var(--muted);
-}
-.acct-win-toggle summary {
-  user-select: none;
-  gap: 4px;
-}
-.acct-win-toggle summary:hover {
-  color: var(--fg);
-}
-.acct-win-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--line-2);
-}
 .req-row {
   cursor: pointer;
 }
@@ -2288,10 +2071,6 @@ a:hover {
 
 /* ============================== Touch and mobile (≤ 720px) layout ============================== */
 @media (hover: none), (pointer: coarse) {
-  /* an account card's buttons, tapped with a finger, are at least 28px tall */
-  .acct-actions .text {
-    padding: 6px 7px;
-  }
   .chip .x {
     opacity: 0.75;
   }
@@ -2408,9 +2187,8 @@ a:hover {
     font-size: 10px;
   }
 
-  /* Account cards, two-column areas, live traffic and matrix tables: never wider than the phone screen */
+  /* Two-column areas, live traffic and matrix tables: never wider than the phone screen */
   .cols,
-  .accounts,
   .live-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;

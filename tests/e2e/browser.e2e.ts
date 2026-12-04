@@ -18,6 +18,7 @@ import { dayStart, LOCAL_CLOCK } from "../../src/server/util.ts";
 import { dayOptions } from "../../src/server/views/filter.ts";
 import { fmtCount, fmtMoney } from "../../src/shared/format.ts";
 import { ZH } from "../../src/shared/i18n-zh.ts";
+import { type AccountsFixture, makeAccountsFixture, ROUTE_BASE, ROUTE_END } from "./accounts-fixture.ts";
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
@@ -295,6 +296,10 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     lifted: {} as Record<string, string>,
     /** The live trace's routes, as magpie sends them. */
     routes: [] as Record<string, unknown>[],
+    /** A test sets this to read magpie's quotas, their history, its accounts and gateway keys from the fixture. */
+    fixture: null as AccountsFixture | null,
+    /** Requests sent to the AI model so far. */
+    chatCalls: 0,
     /** Reads of the live trace so far, the most at once, and how long each takes. */
     traceCalls: 0,
     traceMostAtOnce: 0,
@@ -305,6 +310,7 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
       return { calls: rows.length, errors: 1, canceled: 0, retried: 0, unpriced: 0, total: rows.length, rows };
     },
     async quotas() {
+      if (stub.fixture) return { data: stub.fixture.quotas };
       return {
         quotas: [
           {
@@ -324,7 +330,11 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
         ],
       };
     },
+    async quotasHistory() {
+      return { data: stub.fixture?.history || [] };
+    },
     async accounts() {
+      if (stub.fixture) return { data: stub.fixture.accounts };
       return {
         accounts: [
           { provider: "anthropic", user: "acct-alpha@example.com", alias: "Alpha main", enabled: true },
@@ -333,6 +343,7 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
       };
     },
     async gatewayKeys() {
+      if (stub.fixture) return { keys: stub.fixture.keys };
       const day = {
         period: "day",
         start: new Date(Date.now() - 10 * 3600_000).toISOString(),
@@ -405,6 +416,7 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
       messages?: { role?: string; content?: string; tool_call_id?: string }[];
       onDelta?: (chunk: string) => void;
     }) {
+      stub.chatCalls++;
       const last = messages?.at(-1);
       if (last?.role === "tool" && last.tool_call_id === "tc-cap") {
         const ran = JSON.parse(String(last.content)).status === "succeeded";
@@ -752,6 +764,8 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   type MagpieStub = {
     hasAdmin: boolean;
     totalLimit: boolean;
+    fixture: AccountsFixture | null;
+    chatCalls: number;
     lifted: Record<string, string>;
     routes: Record<string, unknown>[];
     traceCalls: number;
@@ -879,10 +893,14 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         // image.copy and image.save, keeping each picture's size and its centre pixel in window.__images.
         const bridge = hostPage.searchParams.get("bridge") === "1";
         const origin = bridge ? `&_o=${encodeURIComponent(`http://127.0.0.1:${proxyPort}`)}` : "";
-        const view = hostPage.searchParams.get("view") ? `&view=${hostPage.searchParams.get("view")}` : "";
+        // `view` and `period` pass on to the page.
+        const view = ["view", "period"]
+          .filter((k) => hostPage.searchParams.has(k))
+          .map((k) => `&${k}=${encodeURIComponent(hostPage.searchParams.get(k) || "")}`)
+          .join("");
         const frame =
           hostPage.pathname === "/host"
-            ? `src="/_magpie/plugin/e2etest/_magpie/service/?${appearance}${ext}${origin}"`
+            ? `src="/_magpie/plugin/e2etest/_magpie/service/?${appearance}${ext}${origin}${view}"`
             : `sandbox="allow-scripts" src="http://127.0.0.1:${pluginPort}/?${appearance}&ext=1${view}"`;
         const answers = bridge
           ? `<script>
@@ -1618,28 +1636,12 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   test("light theme at 1000px: small labels reach 4.5:1, and the analysis table fits, sorts through the URL and keeps its names in view", async () => {
     await setViewport(1000, 900, false);
     clearErrors();
-    // Contrast of each element's text with the first opaque background behind it.
-    const contrastOf = (selector: string) =>
-      evalIn<number[]>(`(() => {
-        const rgb = (s) => (s.match(/[\\d.]+/g) || []).map(Number);
-        const lum = ([r, g, b]) => [r, g, b].map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
-        const bgOf = (el) => {
-          for (let e = el; e; e = e.parentElement) {
-            const c = rgb(getComputedStyle(e).backgroundColor);
-            if (c.length === 3 || c[3] === 1) return c;
-          }
-          return [255, 255, 255];
-        };
-        return [...document.querySelectorAll(${JSON.stringify(selector)})].map((el) => {
-          const [a, b] = [lum(rgb(getComputedStyle(el).color)), lum(bgOf(el))].sort((x, y) => y - x);
-          return Math.round(((a + 0.05) / (b + 0.05)) * 100) / 100;
-        });
-      })()`);
-    await goto(`http://127.0.0.1:${pluginPort}/?view=accounts&period=7d&lang=en&theme=light`);
-    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-parts-label"))`));
-    for (const sel of [".aa-parts-label", ".aa-meta", ".aa-chip", ".aa-group"]) {
-      for (const ratio of await contrastOf(sel)) assert.ok(ratio >= 4.5, `${sel} contrast ${ratio}`);
-    }
+    await goto(
+      `http://127.0.0.1:${pluginPort}/?view=accounts&period=7d&lang=en&theme=light&row=${encodeURIComponent("a:anthropic/acct-alpha@example.com")}`,
+    );
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".acct-panel .acct-k"))`));
+    // Every text of the list and the open panel, their colours mixed from the theme's as the page draws them
+    assert.deepEqual(await evalIn<string[]>(LOW_CONTRAST_TEXT), []);
 
     await goto(`http://127.0.0.1:${pluginPort}/?view=analysis&period=7d&rows=model&cols=callerKey&lang=en&theme=light`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage table .th-sort"))`));
@@ -1681,7 +1683,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("accounts beside magpie's sidebar: arrows are icons, key limits and the account table fit with one-line headers, filters beyond two join More at 820px, and small text passes", async () => {
+  test("accounts beside magpie's sidebar: arrows are icons, the account and key lists fit, filters beyond two join More at 820px, and small text passes", async () => {
     assert.ok(magpieStub);
     clearErrors();
     const pageUrl = (q: string, theme = "light") =>
@@ -1706,23 +1708,18 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     magpieStub.hasAdmin = true;
     try {
       // Views are cached by their query, so each query below is one no earlier build has seen.
+      const listsFit = `[...document.querySelectorAll(".view-stage .acct-list")]
+        .filter((l) => l.scrollWidth > l.clientWidth + 1)
+        .map((l) => l.scrollWidth + " > " + l.clientWidth)`;
       await goto(pageUrl("view=accounts"));
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage td.limit"))`));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .acct-row[data-row^='k:']"))`));
       assert.deepEqual(await evalIn<string[]>(overflowing), []);
-      await evalIn(
-        `[...document.querySelectorAll(".view-stage .segs button")].find((b) => b.textContent === "Table").click()`,
-      );
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("table.aa-accounts"))`));
-      assert.deepEqual(await evalIn<string[]>(overflowing), []);
-      const head = await evalIn<number>(`document.querySelector("table.aa-accounts thead tr").offsetHeight`);
-      assert.ok(head <= 32, `account table header on more than one line: ${head}px`);
-      await evalIn(
-        `[...document.querySelectorAll(".view-stage .segs button")].find((b) => b.textContent === "Cards").click()`,
-      );
+      assert.deepEqual(await evalIn<string[]>(listsFit), []);
 
       await setViewport(820, 800, false);
       await goto(pageUrl("view=accounts"));
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage td.limit"))`));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .acct-row[data-row^='k:']"))`));
+      assert.deepEqual(await evalIn<string[]>(listsFit), []);
       const bar = await evalIn<{ rows: number; buttons: string[] }>(`(() => {
         const tops = [];
         for (const e of document.querySelector(".view-bar").children) {
@@ -1782,7 +1779,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   };
 
-  test("a row that leads somewhere is clicked anywhere: accounts' key and account rows, analysis rows and pivot names, and a button inside a row keeps its own click", async () => {
+  test("a row that leads somewhere is clicked anywhere: accounts' key and account rows open in place, analysis rows and pivot names pick, and a button inside keeps its own click", async () => {
     clearErrors();
     await setViewport(1280, 900, false);
     const pageUrl = (q: string) => `http://127.0.0.1:${pluginPort}/?${q}&period=24h&lang=en&theme=light`;
@@ -1790,41 +1787,40 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     const shown = (sel: string) =>
       waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(${JSON.stringify(sel)}))`));
 
-    // The gateway keys with a budget, then the accounts, each open the overview filtered to them.
-    // Views are cached by their query, so the admin key's tables come under queries not used before.
+    // A gateway key's and an account's row open their panels in place, wherever they are clicked; the panel's
+    // buttons keep their own clicks. Views are cached by their query, so the admin key's lists come under a query not
+    // used before.
     assert.ok(magpieStub);
     magpieStub.hasAdmin = true;
     try {
-      const keyRow = ".view-stage .subscription-card:has(td.limit) tbody tr";
+      const clickRow = async (sel: string) => {
+        const at = await evalIn<{ x: number; y: number }>(`(() => {
+          const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
+          return { x: r.right - 4, y: r.top + r.height / 2 };
+        })()`);
+        assert.ok(cdp);
+        for (const type of ["mousePressed", "mouseReleased"]) {
+          await cdp.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 }, pageSession);
+        }
+      };
       await goto(pageUrl("view=accounts&agent=claude-code"));
-      await shown(keyRow);
-      await clickRowBlank(keyRow);
-      await waitFor(async () => /view=overview/.test(await search()));
-      assert.match(await search(), /callerKey=/);
+      for (const row of [".view-stage .acct-row[data-row^='k:']", ".view-stage .acct-row[data-row^='a:']"]) {
+        await shown(row);
+        await clickRow(row);
+        await waitFor(() => evalIn<boolean>(`document.querySelector(${JSON.stringify(row)}).ariaExpanded === "true"`));
+        assert.match(await search(), /view=accounts&.*row=/);
+      }
+      assert.equal(await evalIn<number>(`document.querySelectorAll(".view-stage [aria-expanded=true]").length`), 1);
 
-      await goto(pageUrl("view=accounts&agent=claude-code"));
-      await shown(keyRow);
-      await evalIn(
-        `[...document.querySelectorAll(".view-stage .segs button")].find((b) => b.textContent === "Table").click()`,
-      );
-      const acctRow = ".view-stage table.aa-accounts tbody tr[tabindex]";
-      await shown(acctRow);
-      await clickRowBlank(acctRow);
-      await waitFor(async () => /view=overview/.test(await search()));
-      assert.match(await search(), /account=/);
-
-      // A button inside a key row does its own thing only.
-      await goto(pageUrl("view=accounts&agent=claude-code"));
-      await shown(`${keyRow} button.text`);
-      await evalIn(`document.querySelector(${JSON.stringify(`${keyRow} button.text`)}).click()`);
+      // Copy name in a key's panel copies and stays.
+      await clickRow(".view-stage .acct-row[data-row^='k:']");
+      await shown(".acct-panel .acct-links button:nth-child(2)");
+      await evalIn(`document.querySelector(".acct-panel .acct-links button:nth-child(2)").click()`);
       await new Promise((r) => setTimeout(r, 400));
       assert.match(await search(), /view=accounts/);
+      assert.equal(await evalIn<string>(`document.querySelector("#toast")?.textContent || ""`), "Copied Key name");
     } finally {
       magpieStub.hasAdmin = false;
-      // the layout picked above is kept by the page; the views after this test expect the cards
-      await evalIn(
-        `[...document.querySelectorAll(".view-stage .segs button")].find((b) => b.textContent === "Cards")?.click()`,
-      );
     }
 
     // Analysis: a breakdown row picks itself, and so does the name cell of a pivot row.
@@ -1854,6 +1850,394 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
     await waitFor(async () => /cell=/.test(await search()));
     assert.deepEqual(pageErrors, []);
+  });
+
+  /* ------------------------------ Accounts & limits with fourteen accounts ------------------------------ */
+
+  /** Runs `fn` with the accounts fixture: its quotas, accounts, keys and cooldown, and its requests in the ledger. */
+  const withAccounts = async (fn: (fx: AccountsFixture) => Promise<void>): Promise<void> => {
+    assert.ok(magpieStub && ledger);
+    const fx = makeAccountsFixture();
+    magpieStub.fixture = fx;
+    magpieStub.hasAdmin = true;
+    magpieStub.lifted = fx.lifted;
+    ledger.merge(fx.rows);
+    try {
+      await fn(fx);
+    } finally {
+      magpieStub.fixture = null;
+      magpieStub.hasAdmin = false;
+      magpieStub.lifted = {};
+      ledger.drop(Date.now() - 2 * 86400_000, Date.now() + 1, routeIn(ROUTE_BASE, ROUTE_END));
+    }
+  };
+  const accountsUrl = (q: string) =>
+    `http://127.0.0.1:${pluginPort}/?view=accounts&${q}&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`;
+  /** Every list row: its key, its top on screen and its height. */
+  const listRows = () =>
+    evalIn<{ y: number; keys: string[]; tops: number[]; heights: number[] }>(`(() => {
+      const rows = [...document.querySelectorAll(".view-stage .acct-row[data-row]")];
+      return {
+        y: scrollY,
+        keys: rows.map((r) => r.dataset.row),
+        tops: rows.map((r) => r.getBoundingClientRect().top),
+        heights: rows.map((r) => r.getBoundingClientRect().height),
+      };
+    })()`);
+  /** A real click on a row, right of its name; a row off screen is scrolled into view first. */
+  const clickListRow = async (key: string): Promise<void> => {
+    assert.ok(cdp);
+    const at = await evalIn<{ x: number; y: number }>(`(() => {
+      const row = document.querySelector('[data-row="' + CSS.escape(${JSON.stringify(key)}) + '"]');
+      if (row.getBoundingClientRect().bottom > innerHeight) row.scrollIntoView({ block: "center" });
+      const r = row.getBoundingClientRect();
+      return { x: r.right - 6, y: r.top + r.height / 2 };
+    })()`);
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await cdp.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 }, pageSession);
+    }
+  };
+  const expanded = (key: string) =>
+    evalIn<boolean>(
+      `document.querySelector('[data-row="' + CSS.escape(${JSON.stringify(key)}) + '"]')?.ariaExpanded === "true"`,
+    );
+
+  test("accounts: a row shows at most six items and the first screen every enabled account; a panel opens under its row, moving only the rows below it, one at a time", async () => {
+    clearErrors();
+    await setViewport(1316, 820, false);
+    await withAccounts(async () => {
+      await goto(accountsUrl("period=today"));
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".acct-row[data-row^='a:']").length === 12`));
+      const items = await evalIn<{ accounts: number[]; keys: number[] }>(`(() => {
+        const count = (sel) => [...document.querySelectorAll(sel)].map((r) => r.querySelectorAll(":scope > [data-slot]").length);
+        return { accounts: count(".acct-row[data-row^='a:']"), keys: count(".acct-row[data-row^='k:']") };
+      })()`);
+      assert.ok(Math.max(...items.accounts) <= 6, `account row items ${items.accounts}`);
+      assert.ok(items.keys.length > 0 && Math.max(...items.keys) <= 5, `key row items ${items.keys}`);
+      // A title only where the text is cut short; an account with a balance alone shows it in its row.
+      assert.deepEqual(
+        await evalIn<string[]>(
+          `[...document.querySelectorAll(".acct-list [title]")].filter((el) => el.scrollWidth <= el.clientWidth).map((el) => el.title)`,
+        ),
+        [],
+      );
+      assert.match(
+        await evalIn<string>(`document.querySelector('[data-row="a:deepseek/ds@example.com"]').innerText`),
+        /Balance\s+¥120\.50/,
+      );
+      // The first screen: every enabled account with its windows, time and status.
+      assert.deepEqual(
+        await evalIn<string[]>(
+          `[...document.querySelectorAll(".acct-row[data-row^='a:']")].filter((r) => r.getBoundingClientRect().bottom > innerHeight).map((r) => r.dataset.row)`,
+        ),
+        [],
+      );
+
+      const before = await listRows();
+      assert.ok(
+        before.heights.every((h) => h >= 40),
+        `rows ${before.heights}`,
+      );
+      await clickListRow(before.keys[2]);
+      await waitFor(() => expanded(before.keys[2]));
+      const opened = await listRows();
+      const panel = await evalIn<number>(`document.querySelector(".acct-panel").getBoundingClientRect().height`);
+      assert.ok(panel > 60, `panel ${panel}px`);
+      assert.equal(opened.y, before.y);
+      before.tops.forEach((top, i) => {
+        const shift = i <= 2 ? 0 : panel;
+        assert.ok(Math.abs(opened.tops[i] - top - shift) <= 1, `row ${i + 1}: ${top} → ${opened.tops[i]}`);
+        assert.ok(Math.abs(opened.heights[i] - before.heights[i]) <= 0.5, `row ${i + 1} height`);
+      });
+
+      await clickListRow(before.keys[4]);
+      await waitFor(() => expanded(before.keys[4]));
+      assert.equal(await evalIn<number>(`document.querySelectorAll("[aria-expanded=true]").length`), 1);
+      await evalIn(
+        `document.querySelector('[data-row="' + CSS.escape(${JSON.stringify(before.keys[4])}) + '"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+      );
+      await waitFor(async () => !(await expanded(before.keys[4])));
+      assert.equal(
+        await evalIn<string>(`document.activeElement?.dataset.row || ""`),
+        before.keys[4],
+        "the focus goes back to the row",
+      );
+      const closed = await listRows();
+      before.tops.forEach((top, i) => {
+        assert.ok(Math.abs(closed.tops[i] + closed.y - top - before.y) <= 1, `row ${i + 1} back in place`);
+      });
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    });
+  });
+
+  test("accounts: a refresh keeps the order, the open panel and the scroll position when new data ranks the rows otherwise, and the summary names the account that became urgent; a reload opens the same panel", async () => {
+    clearErrors();
+    await setViewport(1316, 700, false);
+    await withAccounts(async (fx) => {
+      assert.ok(ledger);
+      const open = "a:gemini/g1@example.com";
+      await goto(accountsUrl(`period=24h&row=${encodeURIComponent(open)}`));
+      await waitFor(() => expanded(open));
+      await evalIn(`window.scrollTo(0, 260)`);
+      await new Promise((r) => setTimeout(r, 200));
+      const before = await listRows();
+      assert.equal(before.y, 260);
+      // g2's 5-hour window now at 97% would put it among the urgent ones, and new requests change every cost.
+      const g2 = fx.quotas.find((q) => q.user === "g2@example.com");
+      assert.ok(g2?.windows?.[0]);
+      g2.windows[0].used = 97;
+      ledger.merge(
+        fx.rows.slice(0, 6).map((r, i) => ({
+          ...r,
+          route_id: ROUTE_BASE + 900 + i,
+          providerAccount: "g2@example.com",
+          provider: "gemini",
+          providerName: "Gemini",
+          cost: 40,
+        })),
+      );
+      await waitFor(
+        () => evalIn<boolean>(`document.querySelector(".acct-summary").textContent.includes("g2@example.com")`),
+        20_000,
+      );
+      const after = await listRows();
+      assert.deepEqual(after.keys, before.keys);
+      assert.equal(after.y, before.y);
+      assert.ok(await expanded(open));
+
+      // The browser restores nothing of its own, so only the page can bring the position back.
+      await evalIn(`history.scrollRestoration = "manual"`);
+      assert.ok(cdp);
+      await cdp.send("Page.reload", {}, pageSession);
+      await waitFor(() => expanded(open));
+      await new Promise((r) => setTimeout(r, 300));
+      assert.ok(Math.abs((await evalIn<number>("scrollY")) - before.y) <= 2, "the reload keeps the scroll position");
+      assert.equal(await evalIn<string>("history.scrollRestoration"), "manual");
+      assert.deepEqual(pageErrors, []);
+    });
+  });
+
+  test("accounts: with no new data, a row reads its window's reset and its cooldown's end as they pass", async () => {
+    clearErrors();
+    await setViewport(1316, 820, false);
+    await withAccounts(async (fx) => {
+      assert.ok(magpieStub);
+      const at = Date.now() + 6000;
+      const g1 = fx.quotas.find((q) => q.user === "g1@example.com");
+      assert.ok(g1?.windows?.[0]);
+      g1.windows[0].resetsAt = new Date(at).toISOString();
+      magpieStub.lifted = { "workbuddy@wb@example.com": new Date(at).toISOString() };
+      await goto(accountsUrl("period=today"));
+      const g1Text = `document.querySelector('[data-row="a:gemini/g1@example.com"]')?.textContent || ""`;
+      const wbDot = `document.querySelector('[data-row="a:workbuddy/wb@example.com"] .acct-dot')?.className || ""`;
+      await waitFor(async () => (await evalIn<string>(g1Text)).includes("5 hours"));
+      assert.doesNotMatch(await evalIn<string>(g1Text), /awaiting reading/);
+      assert.equal(await evalIn<string>(wbDot), "acct-dot warn");
+      // Long before the page asks whether the data changed (every 15 s), and it has not.
+      await new Promise((r) => setTimeout(r, Math.max(0, at - Date.now())));
+      await waitFor(
+        async () =>
+          /awaiting reading/.test(await evalIn<string>(g1Text)) && (await evalIn<string>(wbDot)) === "acct-dot ok",
+        1500,
+      );
+      assert.deepEqual(pageErrors, []);
+    });
+  });
+
+  test("accounts: Back from a drill-down comes back to the same scroll position, the row still open and the focus on the link used", async () => {
+    clearErrors();
+    await setViewport(1316, 700, false);
+    await withAccounts(async () => {
+      await goto(accountsUrl("period=7d"));
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".acct-row[data-row^='a:']").length === 12`));
+      const key = await evalIn<string>(`(() => {
+        window.scrollTo(0, 600);
+        const bar = document.querySelector("header.bar").getBoundingClientRect().bottom;
+        return [...document.querySelectorAll(".acct-row[data-row^='a:']")].find((r) => r.getBoundingClientRect().top > bar).dataset.row;
+      })()`);
+      await clickListRow(key);
+      await waitFor(() => expanded(key));
+      await evalIn(`window.scrollTo(0, 600)`);
+      await new Promise((r) => setTimeout(r, 150));
+      const left = await evalIn<number>("scrollY");
+      assert.equal(left, 600);
+      await evalIn(`document.querySelector(".acct-panel [data-focus-key=usage]").click()`);
+      await waitFor(() =>
+        evalIn<boolean>(`location.search.includes("view=overview") && Boolean(document.querySelector(".kpi-card"))`),
+      );
+      await evalIn(`document.querySelectorAll(".head-steps button")[0].click()`);
+      await waitFor(() => evalIn<boolean>(`location.search.includes("view=accounts")`));
+      await waitFor(() => expanded(key));
+      await new Promise((r) => setTimeout(r, 300));
+      assert.ok(Math.abs((await evalIn<number>("scrollY")) - left) <= 2, `scrollY ${await evalIn<number>("scrollY")}`);
+      assert.equal(await evalIn<string>(`document.activeElement?.dataset.focusKey || ""`), "usage");
+      assert.deepEqual(pageErrors, []);
+    });
+  });
+
+  test("Back to a step left at the page's end on a phone lands there, though the view takes its full height after it draws", async () => {
+    clearErrors();
+    await setViewport(390, 600, true);
+    const shown: Record<string, string> = {
+      analysis: `Boolean(document.querySelector(".view-stage .aa-table tbody tr"))`,
+      overview: `Boolean(document.querySelector(".view-stage .kpi-card"))`,
+    };
+    const tab = async (label: string, view: string) => {
+      await evalIn(
+        `[...document.querySelectorAll(".ptabs button")].find((b) => b.textContent.includes(${JSON.stringify(label)})).click()`,
+      );
+      await waitFor(() => evalIn<boolean>(`location.search.includes("view=${view}") && ${shown[view]}`));
+    };
+    try {
+      for (const [view, other, otherLabel] of [
+        ["analysis", "overview", "Overview"],
+        ["overview", "analysis", "Analysis"],
+      ]) {
+        await goto(
+          `http://127.0.0.1:${pluginPort}/?view=${view}&period=7d&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
+        );
+        await waitFor(() => evalIn<boolean>(shown[view]));
+        await new Promise((r) => setTimeout(r, 300));
+        const left = await evalIn<number>(
+          `(() => { scrollTo(0, document.documentElement.scrollHeight); return Math.round(scrollY); })()`,
+        );
+        assert.ok(left > 200, `${view}: scrollY ${left}`);
+        await tab(otherLabel, other);
+        // A phone's Back is in the header's menu.
+        await evalIn(`document.querySelector(".head-more").click()`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".page-menu"))`));
+        await evalIn(
+          `[...document.querySelectorAll(".page-menu button")].find((b) => b.textContent === "Back").click()`,
+        );
+        await waitFor(() => evalIn<boolean>(`location.search.includes("view=${view}") && ${shown[view]}`));
+        await new Promise((r) => setTimeout(r, 1200));
+        const back = await evalIn<number>("Math.round(scrollY)");
+        assert.ok(Math.abs(back - left) <= 1, `${view}: scrollY ${back} of ${left}`);
+      }
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      await setViewport(1280, 800, false);
+    }
+  });
+
+  test("accounts: Ask AI puts an editable prompt about the account in the dock and sends nothing", async () => {
+    clearErrors();
+    await setViewport(1316, 820, false);
+    await withAccounts(async () => {
+      assert.ok(magpieStub);
+      const open = "a:codex/prolite@example.com";
+      await goto(accountsUrl(`period=7d&row=${encodeURIComponent(open)}`));
+      await waitFor(() => expanded(open));
+      const sent = magpieStub.chatCalls;
+      await evalIn(
+        `[...document.querySelectorAll(".acct-panel .acct-links button")].find((b) => b.textContent === "Ask AI…").click()`,
+      );
+      const prompt = await waitFor(() => evalIn<string>(`document.querySelector("#coai-input")?.value || ""`));
+      assert.match(prompt, /codex\/prolite@example\.com/);
+      assert.doesNotMatch(prompt, /action card/i);
+      await new Promise((r) => setTimeout(r, 500));
+      assert.equal(magpieStub.chatCalls, sent, "the prompt was sent");
+      assert.equal(await evalIn<string>(`document.querySelector("#coai-input").value`), prompt);
+      await evalIn(
+        `document.querySelector("#coai-input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+      );
+      assert.deepEqual(pageErrors, []);
+    });
+  });
+
+  test("accounts on a phone: nothing wider than the screen, rows of 48px or more, finger-sized panel buttons, and each idle key listed once", async () => {
+    clearErrors();
+    await setViewport(390, 844, true);
+    try {
+      await withAccounts(async () => {
+        const open = "a:claude/main@example.com";
+        await goto(accountsUrl(`period=7d&row=${encodeURIComponent(open)}`));
+        await waitFor(() => expanded(open));
+        const phone = await evalIn<{ over: number; rows: number[]; buttons: number[] }>(`({
+          over: document.documentElement.scrollWidth - innerWidth,
+          rows: [...document.querySelectorAll(".acct-row")].map((r) => Math.round(r.getBoundingClientRect().height)),
+          buttons: [...document.querySelectorAll(".acct-panel .acct-links button")].map((b) => Math.round(b.getBoundingClientRect().height)),
+        })`);
+        assert.ok(phone.over <= 1, `${phone.over}px wider than the screen`);
+        assert.ok(
+          phone.rows.every((h) => h >= 48),
+          `rows ${phone.rows}`,
+        );
+        assert.ok(phone.buttons.length >= 5 && phone.buttons.every((h) => h >= 44), `buttons ${phone.buttons}`);
+        // At any scroll position, a row's second line ends clear of the AI ball, and a window that reset says so in
+        // short.
+        const underBall = await evalIn<string[]>(`(async () => {
+          const out = new Set();
+          const ball = document.querySelector(".coai-fab").getBoundingClientRect();
+          const max = document.documentElement.scrollHeight - innerHeight;
+          for (let y = 0; y <= max + 20; y += 20) {
+            scrollTo(0, y);
+            await new Promise((r) => requestAnimationFrame(r));
+            for (const el of document.querySelectorAll(".acct-row > [data-slot=win], .acct-row > [data-slot=when]")) {
+              const range = document.createRange();
+              range.selectNodeContents(el);
+              for (const r of range.getClientRects()) {
+                if (r.right > ball.left && r.left < ball.right && r.bottom > ball.top && r.top < ball.bottom) out.add(el.textContent);
+              }
+            }
+          }
+          scrollTo(0, 0);
+          return [...out];
+        })()`);
+        assert.deepEqual(underBall, []);
+        // A row's names, in short, its figures and the words saying a window reset keep their whole width: a title would
+        // not help on a phone. The open panel names the windows in full.
+        const meters = await evalIn<{ cut: string[]; names: string[]; panel: string[] }>(`(() => {
+          const shown = (sel) => [...document.querySelectorAll(sel)].filter((el) => el.getClientRects().length && el.textContent.trim());
+          const over = (el) => el.scrollWidth > el.clientWidth + 0.5 || el.getBoundingClientRect().right > el.closest(".win-meter, .acct-row").getBoundingClientRect().right + 0.5;
+          return {
+            cut: shown(".acct-row .wm-name, .acct-row .wm-n, .acct-row .wm-fig, .acct-row > [data-slot=concurrency]").filter(over).map((el) => el.innerText),
+            names: [...new Set(shown(".acct-row[data-row^='a:'] .wm-name").map((el) => el.innerText))],
+            panel: [...new Set(shown(".acct-panel .wl-name").map((el) => el.innerText))],
+          };
+        })()`);
+        assert.deepEqual(meters.cut, []);
+        assert.ok(
+          ["5h", "7d", "Total"].every((n) => meters.names.includes(n)),
+          `row names ${meters.names}`,
+        );
+        assert.ok(
+          ["5 hours", "7 days"].every((n) => meters.panel.includes(n)),
+          `panel names ${meters.panel}`,
+        );
+        const mainRow = await evalIn<string>(
+          `document.querySelector('[data-row="a:claude/main@example.com"]').innerText`,
+        );
+        assert.match(mainRow, /Has reset/);
+        assert.doesNotMatch(mainRow, /awaiting/);
+
+        const listed: string[] = [];
+        for (const tab of ["With limits", "No limit", "No requests"]) {
+          await evalIn(
+            `[...document.querySelectorAll(".section .segs button")].find((b) => b.textContent.startsWith(${JSON.stringify(tab)})).click()`,
+          );
+          await waitFor(() =>
+            evalIn<boolean>(
+              `[...document.querySelectorAll(".section .segs button.on")].some((b) => b.textContent.startsWith(${JSON.stringify(tab)}))`,
+            ),
+          );
+          await new Promise((r) => setTimeout(r, 100));
+          listed.push(
+            ...(await evalIn<string[]>(
+              `[...document.querySelectorAll(".acct-row[data-row^='k:']")].map((r) => r.dataset.row)`,
+            )),
+          );
+          assert.ok((await evalIn<number>(`document.documentElement.scrollWidth - innerWidth`)) <= 1, tab);
+        }
+        for (const idle of ["k:kf-idle1", "k:kf-idle2", "k:kf-idle3"]) {
+          assert.equal(listed.filter((k) => k === idle).length, 1, idle);
+        }
+        assert.deepEqual(pageErrors, []);
+      });
+    } finally {
+      await setViewport(1280, 800, false);
+    }
   });
 
   test("every view keeps the page's width, the tabs' place and one length for the header's and the bar's lines, scrolling or not", async () => {
@@ -3889,12 +4273,6 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     )) as { identifier: string };
     magpieStub.lifted = { "anthropic@acct-alpha@example.com": new Date(Date.now() + 9000).toISOString() };
     const badge = `([...document.querySelectorAll(".view-stage .badge")].map((b) => b.textContent).find((x) => x.startsWith("Cooling down ·")) || "")`;
-    const stateCell = `[...document.querySelectorAll(".view-stage td")].some((td) => td.textContent.trim() === "Cooling down")`;
-    // The cards or the table; the choice is kept in the page's storage.
-    const layout = (name: string) =>
-      evalIn(
-        `[...document.querySelectorAll(".view-stage .opt")].find((b) => b.textContent === ${JSON.stringify(name)})?.click()`,
-      );
     try {
       await goto(
         `http://127.0.0.1:${pluginPort}/?view=accounts&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
@@ -3907,18 +4285,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       // Each tick draws the badge alone: a few components, not the hundreds of the view.
       const renders = await evalIn<number[]>(`window.__renders.slice(${from})`);
       assert.ok(renders.length >= 2 && Math.max(...renders) <= 4, JSON.stringify(renders));
-      // The table's status cell says so until the cooldown ends, in place; the cards then show no cooldown badge.
-      await layout("Table");
-      await waitFor(() => evalIn<boolean>(stateCell));
-      await waitFor(() => evalIn<boolean>(`!${stateCell}`), 10000);
-      await layout("Cards");
-      await waitFor(() =>
-        evalIn<boolean>(`Boolean(document.querySelector(".view-stage .aa-badges, .view-stage .subscription-card"))`),
-      );
-      assert.equal(await evalIn<string>(badge), "");
+      // The badge goes once the cooldown ends, in place.
+      await waitFor(() => evalIn<boolean>(`${badge} === ""`), 10000);
+      assert.ok(await evalIn<boolean>(`Boolean(document.querySelector(".view-stage .acct-row[data-row^='a:']"))`));
       assert.deepEqual(pageErrors, []);
     } finally {
-      await layout("Cards").catch(() => {});
       magpieStub.lifted = {};
       await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }, pageSession);
     }
@@ -4729,7 +5100,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("on a phone every pop-up opens whole on the screen, a section's switch shows each option whole beside a one-line title, and an account card's buttons are big enough for a finger", async () => {
+  test("on a phone every pop-up opens whole on the screen, a section's switch shows each option whole beside a one-line title, and an account panel's buttons are big enough for a finger", async () => {
     assert.ok(cdp);
     clearErrors();
     await setViewport(390, 844, true);
@@ -4768,22 +5139,21 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         );
       }
 
-      await goto(`http://127.0.0.1:${pluginPort}/?view=accounts&period=7d&lang=en&theme=light`);
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".acct-card .acct-actions .text"))`));
+      await goto(
+        `http://127.0.0.1:${pluginPort}/?view=accounts&period=7d&lang=en&theme=light&row=${encodeURIComponent("a:anthropic/acct-alpha@example.com")}`,
+      );
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".acct-panel .acct-links .text"))`));
       const head = await evalIn<{ hidden: string[]; titles: number[]; buttons: number[] }>(`(() => {
         const lines = (e) => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; };
         return {
           hidden: [...document.querySelectorAll(".section > .segs")].filter((s) => s.scrollWidth > s.clientWidth + 1).map((s) => s.textContent),
           titles: [...document.querySelectorAll(".section > .label")].map(lines),
-          buttons: [...new Set([...document.querySelectorAll(".acct-actions .text")].map((b) => Math.round(b.getBoundingClientRect().height)))],
+          buttons: [...new Set([...document.querySelectorAll(".acct-links .text")].map((b) => Math.round(b.getBoundingClientRect().height)))],
         };
       })()`);
       assert.deepEqual(head.hidden, [], "a section's switch hides an option");
       assert.ok(head.titles.length > 0 && head.titles.every((n) => n === 1), `title lines ${head.titles}`);
-      assert.ok(
-        head.buttons.every((h) => h >= 28),
-        `card buttons ${head.buttons}px tall`,
-      );
+      assert.ok(head.buttons.length > 0 && head.buttons.every((h) => h >= 44), `panel buttons ${head.buttons}px tall`);
       assert.deepEqual(pageErrors, []);
     } finally {
       await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false }, pageSession);
@@ -4895,6 +5265,130 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     );
   const tabOn = (label: string) =>
     `document.querySelector(".ptabs button.on")?.textContent?.includes(${JSON.stringify(label)})`;
+
+  test("inside magpie's sandboxed frames, by fetch and by page loads, Back, Forward and a reload come back to each step's scroll position", async () => {
+    clearErrors();
+    await setViewport(1280, 560, false);
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const overview = `${tabOn("Overview")} && Boolean(document.querySelector(".view-stage .kpi-card"))`;
+    const analysis = `${tabOn("Analysis")} && Boolean(document.querySelector(".view-stage .aa-table tbody tr"))`;
+    /** The frame's page once it shows `check`, and where it has come to rest, given up to 3 s to reach `y`. */
+    const landing = async (check: string, y: number): Promise<{ sid: string; at: number }> => {
+      const sid = await waitFor(() => frameWhere(check), 8000);
+      let at = -1;
+      await waitFor(async () => Math.abs((at = await evalIn<number>("Math.round(scrollY)", sid)) - y) <= 1, 3000).catch(
+        () => {},
+      );
+      return { sid, at };
+    };
+    const landed: Record<string, number[]> = {};
+    const expected: Record<string, number[]> = {};
+    try {
+      for (const [page, navigation] of [
+        ["/host", false],
+        ["/host", true],
+        ["/desktop", false],
+      ] as const) {
+        const label = `${page} by ${navigation ? "page loads" : "fetch"}`;
+        blockCrossOriginFetch = navigation;
+        await goto(`http://127.0.0.1:${proxyPort}${page}?view=overview&period=7d`);
+        let sid = await waitFor(() => frameWhere(overview), 8000);
+        assert.equal(await evalIn<string>("window.origin", sid), "null", `${label}: an opaque origin`);
+        const overviewAt = await evalIn<number>("window.__FIRST = 1; scrollTo(0, 300); Math.round(scrollY)", sid);
+        assert.equal(overviewAt, 300, `${label}: the overview scrolls`);
+        await sleep(400);
+        await clickTab("Analysis", sid);
+        sid = await waitFor(() => frameWhere(analysis), 8000);
+        assert.equal(
+          await evalIn<boolean>("window.__FIRST === 1", sid),
+          !navigation,
+          `${label}: the step is ${navigation ? "a page load" : "fetched"}`,
+        );
+        await sleep(300);
+        // Somewhere short of its end, the position the browser would land at by itself.
+        const analysisAt = await evalIn<number>(
+          "scrollTo(0, Math.min(193, document.documentElement.scrollHeight - innerHeight - 40)); Math.round(scrollY)",
+          sid,
+        );
+        assert.ok(analysisAt > 60, `${label}: the analysis scrolls to ${analysisAt}`);
+        await sleep(400);
+        await evalIn(`document.querySelectorAll(".head-steps button")[0].click()`, sid);
+        const back = await landing(overview, 300);
+        await evalIn(`document.querySelectorAll(".head-steps button")[1].click()`, back.sid);
+        const forward = await landing(analysis, analysisAt);
+        await evalIn("window.__BEFORE_RELOAD = 1; location.reload()", forward.sid);
+        const reload = await landing(`${analysis} && window.__BEFORE_RELOAD === undefined`, analysisAt);
+        landed[label] = [back.at, forward.at, reload.at];
+        expected[label] = [300, analysisAt, analysisAt];
+      }
+      assert.deepEqual(landed, expected, "Back, Forward and a reload");
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      blockCrossOriginFetch = false;
+    }
+  });
+
+  test("a choice that changes nothing adds no Back step, though the page opened at the scroll position its address names", async () => {
+    clearErrors();
+    await setViewport(1316, 700, false);
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const overview = `${tabOn("Overview")} && Boolean(document.querySelector(".view-stage .kpi-card"))`;
+    const chooseShown = `[...document.querySelectorAll(".view-bar .segs .opt")].find((b) => b.textContent === "7d" && b.getAttribute("aria-pressed") === "true").click()`;
+    const backOn = `!document.querySelectorAll(".head-steps button")[0].disabled`;
+    const steps: Record<string, boolean> = {};
+    try {
+      // Reloaded inside magpie's frame, whose address then keeps the position as y.
+      await goto(`http://127.0.0.1:${proxyPort}/host?view=overview&period=7d`);
+      let sid = await waitFor(() => frameWhere(overview), 8000);
+      await evalIn("scrollTo(0, 300)", sid);
+      await sleep(500);
+      await evalIn("window.__BEFORE_RELOAD = 1; location.reload()", sid);
+      sid = await waitFor(() => frameWhere(`${overview} && window.__BEFORE_RELOAD === undefined`), 8000);
+      await waitFor(() => evalIn<boolean>(`scrollY === 300 && location.search.includes("y=300")`, sid));
+      await evalIn(chooseShown, sid);
+      await sleep(600);
+      steps.frame = await evalIn<boolean>(backOn, sid);
+
+      // The service's own address, opened with a position.
+      await goto(
+        `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&y=200&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
+      );
+      await waitFor(() => evalIn<boolean>(`${overview} && scrollY === 200`));
+      await evalIn(chooseShown);
+      await sleep(600);
+      steps.own = await evalIn<boolean>(backOn);
+      assert.deepEqual(steps, { frame: false, own: false }, "a Back step after choosing the chosen range");
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      blockCrossOriginFetch = false;
+    }
+  });
+
+  test("a scroll position the page no longer reaches leaves it at its end, and the page's own scroll then stays", async () => {
+    clearErrors();
+    await setViewport(1316, 450, false);
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const opened = Date.now();
+    await goto(
+      `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&y=3000&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
+    );
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .kpi-card"))`));
+    const end = await evalIn<number>("document.documentElement.scrollHeight - innerHeight");
+    assert.ok(end > 200 && end < 3000, `the page's end ${end}`);
+    await waitFor(() =>
+      evalIn<boolean>(`Math.abs(scrollY - (document.documentElement.scrollHeight - innerHeight)) <= 1`),
+    );
+    // A second after the page opened it scrolls itself, as scrollIntoView or a focused part does.
+    await sleep(Math.max(0, opened + 1000 - Date.now()));
+    await evalIn("scrollTo(0, 50)");
+    const seen: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      await sleep(250);
+      seen.push(await evalIn<number>("Math.round(scrollY)"));
+    }
+    assert.deepEqual(seen, [50, 50, 50, 50, 50, 50]);
+    assert.deepEqual(pageErrors, []);
+  });
 
   test("behind a sign-in proxy the settings are saved through magpie's window as the plugin's options, keeping the options the form does not edit, and a page that does not know magpie's origin sends nothing", async () => {
     clearErrors();
@@ -6406,24 +6900,26 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     magpieStub.hasAdmin = true;
     magpieStub.totalLimit = true;
     try {
-      // A range no other test reads the accounts in: the service keeps a view it built for a while, and the stub
-      // never says that its keys changed
-      await goto(`http://127.0.0.1:${pluginPort}/?view=accounts&period=hours&hours=47&${darkTheme}`);
-      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".view-stage .aa-forecast").length >= 4`));
-      const forecasts = await evalIn<Record<string, string[]>>(`(() => {
-        const out = {};
-        for (const f of document.querySelectorAll(".view-stage .aa-forecast")) {
-          const key = f.closest("tr").querySelector(".aa-link").textContent;
-          (out[key] ||= []).push(f.textContent);
-        }
-        return out;
-      })()`);
-      const [cost, tokens] = forecasts["team-beta"] || [];
-      assert.match(cost || "", /^Runs out .+ at the pace so far$/, JSON.stringify(forecasts));
-      assert.match(tokens || "", /^Tokens run out .+ at the pace so far$/, JSON.stringify(forecasts));
+      // A key's forecasts, read in its open panel. A range no other test reads the accounts in: the service keeps a
+      // view it built for a while, and the stub never says that its keys changed
+      const forecastsOf = async (id: string): Promise<string[]> => {
+        await goto(
+          `http://127.0.0.1:${pluginPort}/?view=accounts&period=hours&hours=47&row=${encodeURIComponent(`k:${id}`)}&${darkTheme}`,
+        );
+        await waitFor(() =>
+          evalIn<boolean>(`document.querySelectorAll(".view-stage .acct-panel .aa-forecast").length >= 2`),
+        );
+        return evalIn<string[]>(
+          `[...document.querySelectorAll(".view-stage .acct-panel .aa-forecast")].map((f) => f.textContent)`,
+        );
+      };
+      const beta = await forecastsOf("k2");
+      assert.match(beta[0] || "", /^Runs out .+ at the pace so far$/, JSON.stringify(beta));
+      assert.match(beta[1] || "", /^Tokens run out .+ at the pace so far$/, JSON.stringify(beta));
+      const alpha = await forecastsOf("k1");
       assert.ok(
-        forecasts["team-alpha"]?.every((x) => x.endsWith(", before it resets")),
-        `a daily limit still runs out before its reset: ${JSON.stringify(forecasts)}`,
+        alpha.every((x) => x.endsWith(", before it resets")),
+        `a daily limit still runs out before its reset: ${JSON.stringify(alpha)}`,
       );
     } finally {
       magpieStub.hasAdmin = false;

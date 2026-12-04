@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ViewId } from "../shared/constants";
 import { currentLang, t } from "../shared/i18n";
 import type { LedgerStatus, LoadedPage, PageState, VersionResponse } from "../shared/types";
@@ -6,8 +6,17 @@ import type { DayOption } from "../shared/views";
 import { RANGE_PARAMS } from "./constants";
 import type { AnyLoadedPage } from "./format";
 import { setPageClock } from "./format";
-import { hrefWithPosition, positionAvailability, type StepAvailability, StepStack, takePosition } from "./navHistory";
+import {
+  hrefWithPosition,
+  keepScroll,
+  keptScroll,
+  positionAvailability,
+  type StepAvailability,
+  StepStack,
+  takePosition,
+} from "./navHistory";
 import { usePoll } from "./poll";
+import { restoreScroll, stopRestore } from "./scrollRestore";
 import { call, failureMessage, initTransport, knownMode, mode, pageToken } from "./transport";
 import { type HeldVersions, jsonParams, nextHref, type UrlChanges, writeUrl } from "./urlState";
 import { ViewCache, viewKey } from "./viewCache";
@@ -25,6 +34,17 @@ export function isLoaded<V extends ViewId>(state: PageState, view: V): state is 
 }
 
 export const hasData = (state: PageState): state is AnyLoadedPage => state.data !== undefined;
+
+/** The `data-focus-key` of the focused control, which a step keeps to focus it again on coming back. */
+const focusKey = (): string | undefined =>
+  document.activeElement?.closest<HTMLElement>("[data-focus-key]")?.dataset.focusKey;
+
+/** A page's address as its kept scroll position is filed under: without the position the address may carry. */
+const pageSearch = (q: URLSearchParams): string => {
+  const rest = new URLSearchParams(q);
+  rest.delete("y");
+  return `?${rest}`;
+};
 
 /** Parts of a page state that JSON answers leave out while the page has their current version. */
 type HeldParts = Pick<PageState, "lists" | "days" | "daysVersion" | "aiMeta">;
@@ -85,10 +105,22 @@ export function usePageNav(hooks: PageNavHooks) {
   if (clock) setPageClock(clock);
   const queryRef = useRef(new URLSearchParams(window.location.search));
   const [navPos] = useState(() => takePosition(queryRef.current));
+  // The position the page opens at: its entry's, else its address's. The page's own address then leaves it out, so
+  // the addresses of its steps, which are compared and kept, never carry one (keepScroll keeps it apart).
+  const [openAt] = useState(() => {
+    const y = keptScroll(queryRef.current);
+    queryRef.current.delete("y");
+    return y;
+  });
+  // A reload for a new token opens where the reader was.
   useState(() =>
-    initTransport(state.token || "", currentLang(), () => `${window.location.pathname}?${queryRef.current}`),
+    initTransport(state.token || "", currentLang(), () => {
+      const q = new URLSearchParams(queryRef.current);
+      if (window.scrollY) q.set("y", String(Math.round(window.scrollY)));
+      return `${window.location.pathname}?${q}`;
+    }),
   );
-  const stepsRef = useRef(new StepStack(`?${queryRef.current}`));
+  const stepsRef = useRef(new StepStack(pageSearch(queryRef.current)));
   const [steps, setSteps] = useState<StepAvailability>({ back: false, forward: false });
   useEffect(() => {
     void mode().then((m) =>
@@ -117,6 +149,9 @@ export function usePageNav(hooks: PageNavHooks) {
   );
   const loadingTimerRef = useRef<number | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  /** Where to scroll and what to focus once the page put on screen has drawn; `seq` draws it again for them. */
+  const restoreRef = useRef<{ y: number; focus?: string; changes: UrlChanges } | null>(null);
+  const [restoreSeq, setRestoreSeq] = useState(0);
 
   const scheduleBusy = useCallback((ms: number) => {
     if (busyTimerRef.current) window.clearTimeout(busyTimerRef.current);
@@ -158,13 +193,20 @@ export function usePageNav(hooks: PageNavHooks) {
     [clearBusy],
   );
 
-  const setUiParam = useCallback((k: string, v: string) => {
-    const q = queryRef.current;
-    if (!v) q.delete(k);
-    else q.set(k, v);
-    writeUrl(q);
-    stepsRef.current.replace(`?${q}`);
-  }, []);
+  /** Keeps `y`, the current scroll position by default, as the shown page's, after each change to its address. */
+  const keepPosition = useCallback((y = window.scrollY) => keepScroll(pageSearch(queryRef.current), Math.round(y)), []);
+
+  const setUiParam = useCallback(
+    (k: string, v: string) => {
+      const q = queryRef.current;
+      if (!v) q.delete(k);
+      else q.set(k, v);
+      writeUrl(q);
+      keepPosition();
+      stepsRef.current.replace(`?${q}`);
+    },
+    [keepPosition],
+  );
 
   const hrefFor = useCallback(
     (changes: UrlChanges) =>
@@ -172,16 +214,21 @@ export function usePageNav(hooks: PageNavHooks) {
     [],
   );
 
+  /** The control that left this document in navigation mode, focused again if the browser brings it back. */
+  const leftByRef = useRef<string | undefined>(undefined);
+
   /** A page load in navigation mode; the current document stays until the next one arrives. */
   const navigate = useCallback(
     (href: string, view: string = stateRef.current.view, newStep = true) => {
+      leftByRef.current = focusKey();
+      keepPosition();
       scheduleBusy(LOADING_DELAY_MS);
       startLoading(view, href);
       const target = hrefWithPosition(href, navPos, newStep);
       if (newStep) window.location.href = target;
       else window.location.replace(target);
     },
-    [navPos, scheduleBusy, startLoading],
+    [keepPosition, navPos, scheduleBusy, startLoading],
   );
 
   const focusActive = useCallback((changes: UrlChanges = {}) => {
@@ -192,14 +239,16 @@ export function usePageNav(hooks: PageNavHooks) {
       const r = focus.getBoundingClientRect();
       const top = document.querySelector<HTMLElement>("header.bar")?.offsetHeight || 0;
       if (r.top < top || r.top > window.innerHeight - 80) {
+        stopRestore();
         focus.scrollIntoView({ block: "start", behavior: "smooth" });
       }
     });
   }, []);
 
   /**
-   * Shows a fetched page state. `newStep` makes it a step Back returns from; `y` is the scroll position
-   * to restore, else the current one within a view and the saved one across views.
+   * Shows a fetched page state. `newStep` makes it a step Back returns from, left at `leavingY`, the position when the
+   * navigation began; `y` is the scroll position to restore, else the current one within a view and the saved one
+   * across views.
    */
   const applyNavState = useCallback(
     (
@@ -207,7 +256,14 @@ export function usePageNav(hooks: PageNavHooks) {
       nextSearch: string,
       changes: UrlChanges,
       same: boolean,
-      opts: { preserveScroll?: boolean; newStep?: boolean; y?: number } = {},
+      opts: {
+        preserveScroll?: boolean;
+        newStep?: boolean;
+        y?: number;
+        focus?: string;
+        leavingY?: number;
+        leavingFocus?: string;
+      } = {},
     ) => {
       clearBusy();
       stopLoading();
@@ -225,19 +281,33 @@ export function usePageNav(hooks: PageNavHooks) {
       hooksRef.current.onShow(next, nextQ);
       writeUrl(nextQ);
       const shown = `?${nextQ}`;
-      if (opts.newStep && shown !== stepsRef.current.current()) stepsRef.current.record(shown, Math.round(prevScroll));
+      if (opts.newStep && shown !== stepsRef.current.current())
+        stepsRef.current.record(shown, opts.leavingY ?? Math.round(prevScroll), opts.leavingFocus);
       else stepsRef.current.replace(shown);
       setSteps(stepsRef.current.availability());
 
-      if (!opts.preserveScroll) {
-        requestAnimationFrame(() => {
-          window.scrollTo(0, opts.y ?? (same ? prevScroll : savedY));
-          focusActive(changes);
-        });
+      if (opts.preserveScroll) {
+        keepPosition();
+      } else {
+        const y = opts.y ?? (same ? prevScroll : savedY);
+        keepPosition(y);
+        restoreRef.current = { y, focus: opts.focus, changes };
+        setRestoreSeq((n) => n + 1);
       }
     },
-    [clearBusy, focusActive, stopLoading],
+    [clearBusy, keepPosition, stopLoading],
   );
+
+  // Once the page put on screen has drawn, with its lists at their full length.
+  useLayoutEffect(() => {
+    const r = restoreRef.current;
+    if (!r) return;
+    restoreRef.current = null;
+    restoreScroll(r.y);
+    if (r.focus)
+      document.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(r.focus)}"]`)?.focus({ preventScroll: true });
+    focusActive(r.changes);
+  }, [restoreSeq, focusActive]);
 
   /** The versions of the parts the page has; answers leave each out while it is current. */
   const held = (): HeldVersions => {
@@ -278,7 +348,7 @@ export function usePageNav(hooks: PageNavHooks) {
       target: string,
       changes: UrlChanges,
       same: boolean,
-      step: { newStep: boolean; y?: number },
+      step: { newStep: boolean; y?: number; focus?: string; leavingY?: number; leavingFocus?: string },
     ) => {
       const cache = cacheRef.current;
       if (changes.sync) cache.clear();
@@ -337,7 +407,9 @@ export function usePageNav(hooks: PageNavHooks) {
       }
       const same = !changes.view || changes.view === stateRef.current.view;
       if (!opts.keepRangeBack && RANGE_PARAMS.some((k) => k in changes)) setPrevRange(null);
-      const withScroll = same ? { ...changes, y: Math.round(window.scrollY) || null } : changes;
+      // Where the step is left: the reader may scroll on while the next page loads.
+      const leavingY = Math.round(window.scrollY);
+      const withScroll = same ? { ...changes, y: leavingY || null } : changes;
       const nextSearch = hrefFor(withScroll);
       const target = String(changes.view || stateRef.current.view);
       // A refresh shows the same step again; anything else is a step Back returns from.
@@ -346,7 +418,7 @@ export function usePageNav(hooks: PageNavHooks) {
         navigate(changes.sync ? hrefFor({ ...withScroll, token: pageToken() }) : nextSearch, target, newStep);
         return;
       }
-      await load(nextSearch, target, changes, same, { newStep });
+      await load(nextSearch, target, changes, same, { newStep, leavingY, leavingFocus: focusKey() });
     },
     [hrefFor, load, navigate],
   );
@@ -359,12 +431,16 @@ export function usePageNav(hooks: PageNavHooks) {
         else window.history.forward();
         return;
       }
-      const step = stepsRef.current.move(delta, Math.round(window.scrollY));
+      const step = stepsRef.current.move(delta, Math.round(window.scrollY), focusKey());
       if (!step) return;
       setSteps(stepsRef.current.availability());
       setPrevRange(null);
       const target = new URLSearchParams(step.search.slice(1)).get("view") || "overview";
-      await load(step.search, target, {}, target === stateRef.current.view, { newStep: false, y: step.y });
+      await load(step.search, target, {}, target === stateRef.current.view, {
+        newStep: false,
+        y: step.y,
+        focus: step.focus,
+      });
     },
     [load],
   );
@@ -399,13 +475,50 @@ export function usePageNav(hooks: PageNavHooks) {
     if (changed || (shown.ledger && ledgerLoading(shown.ledger))) await refreshShown();
   });
 
-  // An address with a scroll position or a focused part shows it on load.
+  // On load: where this history entry was left, so a reload, or Back to a page loaded as a document, opens where the
+  // reader was; else the scroll position or the focused part the address names. Where the page can keep the entry's
+  // position, the browser restores none of its own, which it does before the view has its full height or, in a
+  // sandboxed frame, not on a reload; where it cannot, the browser's stays.
   useEffect(() => {
     const q = queryRef.current;
-    const y = Number(q.get("y"));
-    if (y > 0) window.scrollTo(0, y);
+    if (keepPosition(openAt)) window.history.scrollRestoration = "manual";
+    if (openAt > 0) restoreScroll(openAt);
     focusActive({ cell: q.get("cell"), group: q.get("group"), page: q.get("page") });
-  }, [focusActive]);
+  }, [focusActive, keepPosition, openAt]);
+
+  // The entry's scroll position is kept as the reader scrolls.
+  useEffect(() => {
+    let timer = 0;
+    const keep = () => {
+      window.clearTimeout(timer);
+      keepPosition();
+    };
+    const keepSoon = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(keep, 200);
+    };
+    window.addEventListener("scroll", keepSoon, { passive: true });
+    window.addEventListener("pagehide", keep);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("scroll", keepSoon);
+      window.removeEventListener("pagehide", keep);
+    };
+  }, [keepPosition]);
+
+  // Back to this document from the browser's page cache brings it back as it was left: without the load it had
+  // started, and with the focus on the control that left it.
+  useEffect(() => {
+    const back = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      clearBusy();
+      stopLoading();
+      restoreRef.current = { y: window.scrollY, focus: leftByRef.current, changes: {} };
+      setRestoreSeq((n) => n + 1);
+    };
+    window.addEventListener("pageshow", back);
+    return () => window.removeEventListener("pageshow", back);
+  }, [clearBusy, stopLoading]);
 
   /** On the page coming back into view: the shown view read again if it was loaded over two minutes ago. */
   const syncIfStale = useCallback(() => {

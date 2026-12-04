@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import * as esbuild from "esbuild";
 import { localeTag, resolveLang, setLangSource, t } from "../src/shared/i18n.ts";
 import { ZH } from "../src/shared/i18n-zh.ts";
 
@@ -94,4 +95,32 @@ test("a key with a context after @@ shows its own Chinese entry, and in English 
   } finally {
     setLangSource(() => "zh");
   }
+});
+
+test("quota window names magpie sends read in Chinese, a longer name keeps its rest, an unknown one stays as sent, and a phone's row has short forms", async () => {
+  const out = await esbuild.build({
+    stdin: {
+      contents: `export { quotaWindowName, quotaWindowShort } from "./src/ui/format.ts"; export { setLangSource } from "./src/shared/i18n.ts";`,
+      resolveDir: fileURLToPath(new URL("..", import.meta.url)),
+      loader: "ts",
+    },
+    bundle: true,
+    format: "esm",
+    platform: "neutral",
+    write: false,
+    logLevel: "silent",
+  });
+  const page = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`);
+  page.setLangSource(() => "zh");
+  assert.deepEqual(
+    ["5 hours", "7 days", "Month", "Total credits", "Extra usage", "Images", "Window", "7 days Opus", "Flash"].map(
+      page.quotaWindowName,
+    ),
+    ["5 小时", "7 天", "月", "总积分", "额外用量", "图片", "窗口", "7 天 Opus", "Flash"],
+  );
+  const short = ["5 hours", "7 days", "Total credits", "7 days Opus", "Month", "Flash"];
+  assert.deepEqual(short.map(page.quotaWindowShort), ["5 小时", "7 天", "总积分", "7 天 Opus", "月", "Flash"]);
+  page.setLangSource(() => "en");
+  assert.equal(page.quotaWindowName("5 hours"), "5 hours");
+  assert.deepEqual(short.map(page.quotaWindowShort), ["5h", "7d", "Total", "7d Opus", "Month", "Flash"]);
 });

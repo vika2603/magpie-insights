@@ -106,9 +106,15 @@ test("accounts: the headline window skips aside and unlimited windows; windows c
   const a = d.accounts.find((x) => x.account === "x@a");
   assert.equal(a.quota.name, "7 days");
   assert.equal(Math.round(a.quota.elapsed * 7), 4);
+  // magpie's order, each marked whether it stops the account: a pool's window does not beside the account's own.
   assert.deepEqual(
-    a.windows.map((w) => w.name),
-    ["7 days", "Extra credits", "Images", "Flash"],
+    a.windows.map((w) => [w.name, w.stops]),
+    [
+      ["Extra credits", false],
+      ["Images", false],
+      ["7 days", true],
+      ["Flash", false],
+    ],
   );
   const flash = a.windows.find((w) => w.name === "Flash");
   assert.equal(flash.group, "Gemini");
@@ -117,8 +123,124 @@ test("accounts: the headline window skips aside and unlimited windows; windows c
   assert.ok(a.until && a.readAt);
   assert.deepEqual([a.resets.count, Date.parse(a.resets.until)], [2, Date.parse(iso(now + 2 * DAY))]);
   // Cycle value: ledger cost since the window start ($8, not the $100 before it) ÷ 40% used.
+  assert.equal(a.cycle.window, "7 days");
   assert.equal(a.cycle.cost, 8);
   assert.equal(a.cycle.fullValue, 20);
+});
+
+test("accounts: the cycle value and past cycles stay on the longest stopping window when a shorter one resets", async () => {
+  // Whole seconds, as magpie's history times are.
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const weekStart = now - 2 * DAY;
+  const weekReset = now + 5 * DAY;
+  // A week before this one, and six finished 5-hour cycles.
+  const weekLine = [
+    { at: iso(now - 3 * DAY), left: 40, start: iso(weekStart - 7 * DAY), resetsAt: iso(weekStart) },
+    { at: iso(now - DAY), left: 96, start: iso(weekStart), resetsAt: iso(weekReset) },
+    { at: iso(now - HOUR), left: 93, start: iso(weekStart), resetsAt: iso(weekReset) },
+  ];
+  const fiveHourLine = (resetAt) => {
+    const points = [];
+    for (let i = 7; i >= 1; i--) {
+      const end = resetAt - i * 5 * HOUR;
+      points.push({ at: iso(end - HOUR), left: 50, start: iso(end - 5 * HOUR), resetsAt: iso(end) });
+    }
+    points.push({ at: iso(now - 10 * 60000), left: 62, start: iso(resetAt - 5 * HOUR), resetsAt: iso(resetAt) });
+    return points;
+  };
+  const magpieAt = (fiveHours) =>
+    stubMagpie({
+      quotas: async () => ({
+        data: [
+          {
+            provider: "claude",
+            kind: "subscription",
+            user: "x@a",
+            windows: [fiveHours, { name: "7 days", used: 7, resetsAt: iso(weekReset) }],
+          },
+        ],
+      }),
+      quotasHistory: async () => ({
+        data: [
+          {
+            provider: "claude",
+            user: "x@a",
+            lines: [
+              { name: "5 hours", points: fiveHourLine(Date.parse(fiveHours.resetsAt)) },
+              { name: "7 days", points: weekLine },
+            ],
+          },
+        ],
+      }),
+    });
+  const rows = [req(now - HOUR, { cost: 3 })];
+  const before = (
+    await accountsOf(magpieAt({ name: "5 hours", used: 38, resetsAt: iso(now + HOUR) }), rows)
+  ).accounts.find((x) => x.account === "x@a");
+  const after = (
+    await accountsOf(magpieAt({ name: "5 hours", used: 0, resetsAt: iso(now + 4.5 * HOUR) }), rows)
+  ).accounts.find((x) => x.account === "x@a");
+  for (const a of [before, after]) {
+    assert.equal(a.cycle.window, "7 days");
+    assert.equal(Date.parse(a.cycle.start), weekStart);
+    assert.equal(a.pastCycles.length, 1);
+  }
+  assert.deepEqual(
+    before.windows.map((w) => [w.name, w.stops]),
+    [
+      ["5 hours", true],
+      ["7 days", true],
+    ],
+  );
+});
+
+test("accounts: a plan whose 5-hour window has a known start keeps its cycle value there, however soon a month of unknown start resets", async () => {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const fiveReset = now + 3 * HOUR;
+  const fiveStart = fiveReset - 5 * HOUR;
+  const fiveLine = [
+    { at: iso(fiveStart - HOUR), left: 50, start: iso(fiveStart - 5 * HOUR), resetsAt: iso(fiveStart) },
+    { at: iso(now - HOUR), left: 80, start: iso(fiveStart), resetsAt: iso(fiveReset) },
+    { at: iso(now - 10 * 60000), left: 70, start: iso(fiveStart), resetsAt: iso(fiveReset) },
+  ];
+  const seat = async (monthReset, lines) => {
+    const magpie = stubMagpie({
+      quotas: async () => ({
+        data: [
+          {
+            provider: "glm",
+            kind: "plan",
+            user: "seat@c",
+            windows: [
+              { name: "5 hours", used: 30, resetsAt: iso(fiveReset) },
+              { name: "Month", used: 26, resetsAt: iso(monthReset) },
+            ],
+          },
+        ],
+      }),
+      quotasHistory: async () => ({ data: [{ provider: "glm", user: "seat@c", lines }] }),
+    });
+    return (await accountsOf(magpie, [req(now - HOUR, { cost: 4.5 })])).accounts.find((x) => x.account === "seat@c");
+  };
+  // Month's start unknown, 20 days and then 2 hours before its reset: the cycle stays on the 5-hour window.
+  for (const monthReset of [now + 20 * DAY, now + 2 * HOUR]) {
+    const a = await seat(monthReset, [{ name: "5 hours", points: fiveLine }]);
+    assert.equal(a.cycle?.window, "5 hours", `Month resets in ${(monthReset - now) / HOUR} h`);
+    assert.equal(Date.parse(a.cycle.start), fiveStart);
+    assert.equal(a.pastCycles.length, 1);
+  }
+  // Once Month's start is read, its cycle is the longer one.
+  const monthStart = now - 10 * DAY;
+  const monthLine = [
+    { at: iso(now - 2 * HOUR), left: 75, start: iso(monthStart), resetsAt: iso(now + 20 * DAY) },
+    { at: iso(now - 30 * 60000), left: 74, start: iso(monthStart), resetsAt: iso(now + 20 * DAY) },
+  ];
+  const known = await seat(now + 20 * DAY, [
+    { name: "5 hours", points: fiveLine },
+    { name: "Month", points: monthLine },
+  ]);
+  assert.equal(known.cycle.window, "Month");
+  assert.equal(Date.parse(known.cycle.start), monthStart);
 });
 
 test("accounts: a remote magpie's account and a key plan's seat are not marked removed from the account list", async () => {

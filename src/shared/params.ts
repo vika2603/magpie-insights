@@ -12,10 +12,26 @@ export const APPEARANCE_PARAMS = ["theme", "tk", "bc", "lang", "ext", "_o"] as c
 /**
  * Page-only state: per-view memory (`m`), scroll (`y`), the tab-switch marker, the place among the
  * page's steps (`hist`, src/ui/navHistory.ts), and controls that sort or show data the page already
- * has (trend metric and split, cell metric, key sort, account state, problem sort, unlimited keys,
- * all problems).
+ * has (trend metric and split, cell metric, key sort, account state, problem sort, all problems, and the
+ * accounts view's open row, sort, key tab and disabled accounts).
  */
-export const UI_PARAMS = ["m", "y", "tab", "hist", "tm", "td", "cm", "ks", "as", "ps", "ul", "pa"] as const;
+export const UI_PARAMS = [
+  "m",
+  "y",
+  "tab",
+  "hist",
+  "tm",
+  "td",
+  "cm",
+  "ks",
+  "as",
+  "ps",
+  "pa",
+  "row",
+  "asort",
+  "ktab",
+  "off",
+] as const;
 
 /** AI dock and assistant state; only the AI view reads them, and it is never cached. */
 const AI_PARAMS = ["coai", "thread", "am", "shareVision", "showPacket"] as const;

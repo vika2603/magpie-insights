@@ -361,6 +361,7 @@ export function App() {
     [clearBusy, go, scheduleBusy, showToast],
   );
   const onAskAi = useCallback((p: string) => void ai.askAbout(p), [ai.askAbout]);
+  const onFillAi = useCallback((p: string) => ai.fillPrompt(p), [ai.fillPrompt]);
   const onOpenSettings = useCallback(() => setSettingsOpen(true), []);
   const onStep = useCallback((delta: -1 | 1) => void stepBy(delta), [stepBy]);
   const onSelectView = useCallback((id: string) => void go({ view: id, tab: 1 }), [go]);
@@ -412,10 +413,6 @@ export function App() {
     [setUiParam],
   );
   const onChangeCellMetric = useCallback((m: TrendMetric) => updateLocalUi({ cellMetric: m }), [updateLocalUi]);
-  const onToggleUnlimited = useCallback(
-    () => updateLocalUi({ showUnlimited: !localUi.showUnlimited }),
-    [localUi.showUnlimited, updateLocalUi],
-  );
   const onChangeProblemSort = useCallback(
     (s: string) => updateLocalUi({ problemSort: s === "last" ? "last" : "count" }),
     [updateLocalUi],
@@ -669,10 +666,13 @@ export function App() {
           <AccountsPane
             state={state}
             acctState={localUi.acctState}
-            showUnlimited={localUi.showUnlimited}
-            onToggleUnlimited={onToggleUnlimited}
+            open={localUi.open}
+            acctSort={localUi.acctSort}
+            keyTab={localUi.keyTab}
+            showOff={localUi.showOff}
+            onUi={updateLocalUi}
             onGo={onGo}
-            onAskAi={onAskAi}
+            onFillAi={onFillAi}
             onCopy={copyText}
             onOpenSettings={onOpenSettings}
           />
@@ -759,6 +759,7 @@ export function App() {
             viewport={viewportCtx}
             snapshot={aiSnapshot}
             actions={ai.actions}
+            prompt={ai.prompt}
             threadsCount={allThreads.length}
             onOpen={ai.openDock}
             onClose={ai.closeDock}

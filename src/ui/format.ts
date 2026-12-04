@@ -165,6 +165,60 @@ export function periodName(p?: string): string {
   return (p && map[p]) || p || "";
 }
 
+/** A gateway key limit's period as a phone's row names it ("Day", "Month"); periodName gives its full name. */
+export function periodShort(p?: string): string {
+  const map: Record<string, string> = {
+    day: t("Day@@short limit name"),
+    week: t("Week@@short limit name"),
+    month: t("Month@@short limit name"),
+    total: t("Total@@short limit name"),
+  };
+  return (p && map[p]) || periodName(p);
+}
+
+/** `name` put in the words `names` gives it, or a name it starts with followed by the rest as sent; else null. */
+function knownName(name: string, names: Record<string, string>): string | null {
+  if (Object.hasOwn(names, name)) return names[name];
+  const known = Object.keys(names).find((k) => name.startsWith(`${k} `));
+  return known ? `${names[known]}${name.slice(known.length)}` : null;
+}
+
+/**
+ * A quota window's name as magpie sends it, in the page's language. A name that starts with a known one, such as
+ * "7 days Opus", keeps the rest as sent; any other name, such as a model's, is shown as sent.
+ */
+export function quotaWindowName(name: string): string {
+  const names: Record<string, string> = {
+    "5 hours": t("5 hours"),
+    "7 days": t("7 days"),
+    Day: t("Day"),
+    Week: t("Week"),
+    Month: t("Month"),
+    Daily: t("Daily"),
+    Weekly: t("Weekly"),
+    Monthly: t("Monthly"),
+    Window: t("Window"),
+    Credits: t("Credits"),
+    "Total credits": t("Total credits"),
+    "Extra credits": t("Extra credits"),
+    "Extra usage": t("Extra usage"),
+    Images: t("Images"),
+  };
+  return knownName(name, names) ?? name;
+}
+
+/** A quota window's name as a phone's row shows it ("5h", "7d", "Total"); a name without a short form as in full. */
+export function quotaWindowShort(name: string): string {
+  const names: Record<string, string> = {
+    "5 hours": t("5h@@short quota window name"),
+    "7 days": t("7d@@short quota window name"),
+    "Total credits": t("Total@@short quota window name"),
+    "Extra credits": t("Extra@@short quota window name"),
+    "Extra usage": t("Extra@@short quota window name"),
+  };
+  return knownName(name, names) ?? quotaWindowName(name);
+}
+
 export function kindColor(k: string): string {
   const slot = KIND_SLOT[k];
   return slot < 0 ? "var(--other)" : `var(--s${(slot ?? 0) + 1})`;

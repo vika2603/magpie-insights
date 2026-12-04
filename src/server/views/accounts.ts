@@ -161,24 +161,49 @@ function exhaustedAt(points: QuotaHistoryPoint[], since: number): number[] {
   return out;
 }
 
-/** Headline first, then the account's own windows (aside last), then the others by lane or pool. */
-function orderWindows(windows: QuotaPace[], top: QuotaPace | null): QuotaPace[] {
-  const rank = (p: QuotaPace): [number, number, string, number, number] => [
-    p === top ? 0 : 1,
-    p.group ? 1 : 0,
-    p.group,
-    p.aside || p.unlimited || p.textOnly ? 1 : 0,
-    -p.used,
-  ];
-  return [...windows].sort((a, b) => {
-    const x = rank(a);
-    const y = rank(b);
-    for (let i = 0; i < x.length; i++) {
-      if (x[i] === y[i]) continue;
-      return x[i] < y[i] ? -1 : 1;
+/**
+ * How long a window's name says its cycle is ("5 hours", "7 days", "Week", "Monthly"…); 0 for a name that says none,
+ * such as "Credits". magpie sends no length of its own.
+ */
+function nominalLength(name: string): number {
+  const n = /(\d+)\s*(hour|day)s?\b/i.exec(name);
+  if (n) return Number(n[1]) * (n[2].toLowerCase() === "hour" ? HOUR : DAY);
+  if (/\bmonth(ly)?\b/i.test(name)) return 30 * DAY;
+  if (/\bweek(ly)?\b/i.test(name)) return 7 * DAY;
+  if (/\b(day|daily)\b/i.test(name)) return DAY;
+  return 0;
+}
+
+const startKnown = ({ p }: PacedWindow): boolean => Number.isFinite(Date.parse(p.start || ""));
+
+/** Length of a window's cycle: from its start to its reset, else its last finished cycle's, else its nominal one. */
+function cycleLength({ p, past }: PacedWindow): number {
+  const start = Date.parse(p.start || "");
+  const reset = Date.parse(p.resetsAt || "");
+  if (reset > start) return reset - start;
+  const last = past[past.length - 1];
+  return (last && Date.parse(last.end) - Date.parse(last.start)) || nominalLength(p.name);
+}
+
+/**
+ * The window an account's cycle value and past cycles follow: of the stopping windows whose current start is known,
+ * else of them all, the one with the longest cycle, the first in magpie's order on a tie. A known start gives the
+ * account a cycle value, and lengths that do not count the time left keep the choice as use shifts between windows
+ * and as a reset nears.
+ */
+function cycleWindow(paced: readonly PacedWindow[]): PacedWindow | null {
+  const stops = stoppingWindows(paced, (y) => y.p);
+  const pool = stops.some(startKnown) ? stops.filter(startKnown) : stops;
+  let best: PacedWindow | null = null;
+  let bestLength = -1;
+  for (const x of pool) {
+    const length = cycleLength(x);
+    if (length > bestLength) {
+      best = x;
+      bestLength = length;
     }
-    return 0;
-  });
+  }
+  return best;
 }
 
 /** A cycle younger than this is paced over this long, so one call at its start does not read as a burst. */
@@ -294,10 +319,10 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
   // read after the awaits, as a merge meanwhile may move them.
   const cycleSpans: TimeWindow[] = [];
   for (const [k, qt] of quotas) {
-    const top = headWindow(pacedOf(k, qt), (x) => x.p);
-    const startMs = Date.parse(top?.p.start || "");
+    const cw = cycleWindow(pacedOf(k, qt));
+    const startMs = Date.parse(cw?.p.start || "");
     if (Number.isFinite(startMs)) cycleSpans.push({ start: startMs, end: now + 1 });
-    for (const c of top?.past.slice(-MAX_PAST_CYCLES) || []) {
+    for (const c of cw?.past.slice(-MAX_PAST_CYCLES) || []) {
       cycleSpans.push({ start: Date.parse(c.start), end: Date.parse(c.end) });
     }
   }
@@ -350,6 +375,8 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
 
   interface QuotaOfAccount {
     quota: AccountQuota;
+    /** The window the cycle value follows, and its finished cycles. */
+    cycle: QuotaPace | null;
     past: QuotaCycle[];
     /** Names of the windows that stop the account when used up, the headline's candidates. */
     stops: Set<string>;
@@ -364,14 +391,13 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
     const paced = pacedOf(k, qt);
     const heads = stoppingWindows(paced, (x) => x.p);
     const top = headWindow(paced, (x) => x.p);
+    const cw = cycleWindow(paced);
+    for (const x of paced) x.p.stops = heads.includes(x);
     // History lines are keyed by window name alone, so a name shared with a window that does not stop
     // the account is left out.
     const stops = new Set(heads.map((x) => x.p.name));
     for (const x of paced) if (!heads.includes(x)) stops.delete(x.p.name);
-    const windows = orderWindows(
-      paced.map((x) => x.p),
-      top?.p || null,
-    );
+    const windows = paced.map((x) => x.p);
     const remote = qt?.from || "";
     let state: AccountQuota["state"] = "";
     // The account list holds this computer's signed-in accounts and upstream keys: not a remote
@@ -402,7 +428,7 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
       resets:
         resetCount > 0 ? { count: resetCount, until: qt?.resets?.until || qt?.resets?.each?.[0]?.until || null } : null,
     };
-    return { quota, past: top ? top.past.slice(-MAX_PAST_CYCLES) : [], stops };
+    return { quota, cycle: cw?.p || null, past: cw ? cw.past.slice(-MAX_PAST_CYCLES) : [], stops };
   };
 
   /**
@@ -412,7 +438,7 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
   const usageOf = (
     k: string,
     quotaKey: string,
-    { quota, past, stops }: QuotaOfAccount,
+    { cycle: w, past, stops }: QuotaOfAccount,
     lastServedAt: string | undefined,
   ) => {
     const u = usage.get(k);
@@ -432,10 +458,9 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
       cycle: null,
       pastCycles: [],
     };
-    const w = quota.quota;
     const startMs = Date.parse(w?.start || "");
     if (w?.start && Number.isFinite(startMs)) {
-      const cycle: CycleValue = { start: w.start, cost: 0, fullValue: null, atReset: null };
+      const cycle: CycleValue = { window: w.name, start: w.start, cost: 0, fullValue: null, atReset: null };
       out.cycle = cycle;
       const sum = new CostSum();
       spans.push({ key: k, start: startMs, end: now + 1, cost: sum });

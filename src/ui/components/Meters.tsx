@@ -1,7 +1,7 @@
 // Quota and limit meters, and the sparklines of a window's use.
 import type React from "react";
 import { t } from "../../shared/i18n";
-import type { GatewayKeyLimitView } from "../../shared/views";
+import type { GatewayKeyLimitView, PaceStatus } from "../../shared/views";
 import { fmtClock, fmtCompact, fmtMoney, fmtUntil, periodName } from "../format";
 
 export function QuotaWindow({
@@ -50,6 +50,57 @@ export function QuotaTrack({ used, elapsed, full }: { used: number; elapsed?: nu
   );
 }
 
+/**
+ * A window's meter on a list row: its name, a short bar and its used share, which `tone` colours as QuotaWindow's
+ * figure; `text` stands in for the share, `figure` follows it.
+ */
+export function WindowMeter({
+  name,
+  shortName,
+  used,
+  tone = "ok",
+  text,
+  short,
+  figure,
+}: {
+  name: string;
+  /** The name as a phone's row shows it. */
+  shortName?: string;
+  used: number;
+  tone?: PaceStatus;
+  /** Words in place of the share; `short` takes their place in a narrow list. */
+  text?: string;
+  short?: string;
+  figure?: string;
+}) {
+  return (
+    <span className="win-meter">
+      <span className="wm-name" data-full={name}>
+        {shortName && shortName !== name ? (
+          <>
+            <span className="long-name">{name}</span>
+            <span className="short-name">{shortName}</span>
+          </>
+        ) : (
+          name
+        )}
+      </span>
+      <QuotaTrack used={used} full={used >= 100} />
+      <span className={`wm-n${text ? " wm-text" : ""}${tone !== "ok" ? ` ${tone}` : ""}`} data-full={text}>
+        {short ? (
+          <>
+            <span className="wm-long">{text}</span>
+            <span className="wm-short">{short}</span>
+          </>
+        ) : (
+          (text ?? `${Math.round(used)}%`)
+        )}
+      </span>
+      {figure && <span className="wm-fig">{figure}</span>}
+    </span>
+  );
+}
+
 /** A reset in the 2100s stands for a limit that never resets. */
 const resetsNever = (reset: string): boolean => reset.startsWith("21");
 
@@ -73,24 +124,6 @@ export function LimitWindow({ limit, unit = "cost" }: { limit: GatewayKeyLimitVi
       figure={`${fmt(spent)} / ${fmt(cap)}`}
       reset={reset}
     />
-  );
-}
-
-export function BurnSpark({ curve, status }: { curve?: number[]; status?: string }) {
-  if (!curve || curve.length < 2) return null;
-  const W = 96;
-  const H = 20;
-  const d = curve
-    .map((v, i) => {
-      const x = (i / (curve.length - 1)) * (W - 2) + 1;
-      const y = H - 2 - (Math.max(0, Math.min(100, v)) / 100) * (H - 4);
-      return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join("");
-  return (
-    <svg className={`burn-spark ${status || ""}`} viewBox={`0 0 ${W} ${H}`} width={W} height={H} aria-hidden="true">
-      <path d={d} />
-    </svg>
   );
 }
 

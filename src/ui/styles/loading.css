@@ -78,6 +78,20 @@
   gap: 5px;
 }
 
+.sk-acct-row {
+  cursor: default;
+}
+
+.sk-acct-row:hover {
+  background: none;
+}
+
+.sk-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
 .sk-quick {
   display: flex;
   flex-direction: column;
