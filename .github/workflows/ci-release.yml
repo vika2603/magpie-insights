@@ -5,6 +5,8 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  # To run the checks again on a branch without a new push.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -52,7 +54,8 @@ jobs:
 
   release:
     needs: [check, e2e]
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Only a pushed tag releases; a run started by hand on a tag checks it and no more.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

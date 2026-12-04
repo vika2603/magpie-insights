@@ -3,7 +3,7 @@
 // Floating AI dock streaming, Settings modal, and Remote Sandboxed Iframe (Origin: null)
 // in both CORS-allowed (Cloudflare Access SameSite=None) and CORS-blocked fallback modes.
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -598,7 +598,32 @@ interface LaunchedChrome {
   stderr: () => string;
 }
 
+/**
+ * Starts the suite's Chrome. It gets a minute to offer DevTools, as its first start on a fresh CI runner can take
+ * longer than 15s; the time it took goes to stderr, and if it does not start, so do clues to why.
+ */
 async function launchChrome(chromePath: string, userDataDir: string): Promise<LaunchedChrome> {
+  try {
+    const chrome = await startChrome(chromePath, userDataDir, [], 60_000);
+    process.stderr.write(`Chrome offered DevTools after ${chrome.took} (${machineLoad()})\n`);
+    return chrome;
+  } catch (err) {
+    process.stderr.write(`\n${await startClues(chromePath, `${userDataDir}-verbose`)}\n`);
+    throw err;
+  }
+}
+
+/**
+ * Starts Chrome with the suite's flags and `extra`, and waits up to `waitMs` for its DevTools address, which Chrome
+ * writes to stderr and to DevToolsActivePort in its profile. If none comes, it ends Chrome and throws, with what
+ * Chrome's threads were waiting on and the end of its stderr.
+ */
+async function startChrome(
+  chromePath: string,
+  userDataDir: string,
+  extra: string[],
+  waitMs: number,
+): Promise<LaunchedChrome & { took: string }> {
   const args = [
     "--headless=new",
     "--disable-gpu",
@@ -612,24 +637,40 @@ async function launchChrome(chromePath: string, userDataDir: string): Promise<La
     // show. Emulation.setEmulatedMedia ignores these features; touch emulation, which the phone tests turn on,
     // still makes the pointer coarse.
     "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+    ...extra,
     "about:blank",
   ];
+  const started = Date.now();
   const proc = spawn(chromePath, args, { stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   proc.stderr?.on("data", (chunk: Buffer) => {
     stderr = (stderr + chunk.toString("utf8")).slice(-16_000);
   });
+  let threads = "";
+  let poll: NodeJS.Timeout | undefined;
 
   try {
-    const wsUrl = await new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("no DevTools address after 15s")), 15_000);
+    const found = await new Promise<{ wsUrl: string; from: string }>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        threads = chromeThreads(userDataDir);
+        reject(new Error(`no DevTools address after ${waitMs / 1000}s`));
+      }, waitMs);
+      const offer = (wsUrl: string, from: string) => {
+        clearTimeout(timer);
+        resolve({ wsUrl, from });
+      };
       proc.stderr?.on("data", () => {
         const m = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-        if (m) {
-          clearTimeout(timer);
-          resolve(m[1]);
-        }
+        if (m) offer(m[1], "stderr");
       });
+      const portFile = path.join(userDataDir, "DevToolsActivePort");
+      poll = setInterval(() => {
+        const [port, wsPath] = fs.existsSync(portFile) ? fs.readFileSync(portFile, "utf8").split("\n") : [];
+        // A file read while Chrome writes it can end early, before the whole of the browser's id
+        if (/^\d+$/.test(port || "") && /^\/devtools\/browser\/[\da-f-]{36}$/.test(wsPath || "")) {
+          offer(`ws://127.0.0.1:${port}${wsPath}`, "DevToolsActivePort");
+        }
+      }, 100);
       proc.once("error", (err) => {
         clearTimeout(timer);
         reject(err);
@@ -639,14 +680,62 @@ async function launchChrome(chromePath: string, userDataDir: string): Promise<La
         reject(new Error(`exited early (${signal || code})`));
       });
     });
-    return { proc, wsUrl, stderr: () => stderr };
+    const took = `${((Date.now() - started) / 1000).toFixed(1)}s, first in ${found.from}`;
+    return { proc, wsUrl: found.wsUrl, stderr: () => stderr, took };
   } catch (err) {
     await stopChrome(proc);
     throw new Error(
       `Chrome did not start: ${err instanceof Error ? err.message : err}\n${chromePath} ${args.join(" ")}\n` +
+        (threads ? `Chrome's threads:\n${threads}\n` : "") +
         `Chrome's stderr:\n${stderr || "(empty)"}`,
     );
+  } finally {
+    clearInterval(poll);
   }
+}
+
+/**
+ * Each thread of the Chrome using `userDataDir`, with its state and wait channel (Linux only): a start held up by the
+ * disk shows D, and one waiting on a lock, a socket or another process shows S and where it waits.
+ */
+function chromeThreads(userDataDir: string): string {
+  if (process.platform !== "linux") return "";
+  const ps = (args: string[]) => spawnSync("ps", args, { encoding: "utf8" }).stdout || "";
+  const pids = ps(["-eo", "pid=,args="])
+    .split("\n")
+    .filter((line) => line.includes(userDataDir))
+    .map((line) => line.trim().split(/\s+/)[0]);
+  return pids.length ? ps(["-L", "-o", "pid,tid,stat,wchan:32,comm", "-p", pids.join(",")]).trimEnd() : "(none)";
+}
+
+/** How long the machine has been up and how busy it is, to read the time Chrome took to start against. */
+function machineLoad(): string {
+  const load = os.loadavg().map((x) => x.toFixed(2));
+  return `uptime ${Math.round(os.uptime())}s, load ${load.join(" ")}, ${os.cpus().length} CPUs`;
+}
+
+/**
+ * Clues to why Chrome did not start: the machine's uptime and load, what the environment says about buses, sessions,
+ * time zones and displays, and a second start with Chrome's own logging on, whose last lines show how far it got.
+ */
+async function startClues(chromePath: string, userDataDir: string): Promise<string> {
+  const env = Object.entries(process.env)
+    .filter(([name]) => /dbus|xdg|tz|display|wayland/i.test(name))
+    .map(([name, value]) => `${name}=${String(value).slice(0, 80)}`);
+  let again: string;
+  try {
+    const chrome = await startChrome(chromePath, userDataDir, ["--enable-logging=stderr", "--v=1"], 30_000);
+    again = `Started again with its logging on, Chrome offered DevTools after ${chrome.took}. Its last lines:\n${chrome.stderr().slice(-6000)}`;
+    await stopChrome(chrome.proc);
+  } catch (err) {
+    again = `Started again with its logging on, Chrome did not start either.\n${err instanceof Error ? err.message : err}`;
+  }
+  return [
+    "Clues to why Chrome did not start:",
+    machineLoad(),
+    `Environment:\n${env.join("\n") || "(no DBUS, XDG, TZ, DISPLAY or WAYLAND variable)"}`,
+    again,
+  ].join("\n");
 }
 
 /** Ends Chrome and lets go of its output pipes, which its helper processes can hold a while after it; while either
@@ -8943,12 +9032,22 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       await evalIn(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
       await waitFor(() => evalIn<boolean>(`!document.querySelector(".pop")`));
 
+      // A page answer closes any open pop-up, the header's menu too, so the menu is opened for Copy CSV only once
+      // Refresh's answer is shown. The page shows it in the microtasks after reading its body; the timer counts it
+      // after them.
       await evalIn(`(() => {
-        window.__syncs = 0;
+        window.__synced = 0;
         const fetch = window.fetch;
         window.fetch = (url, init) => {
-          if (new URL(String(url), location.href).searchParams.get("sync") === "1") window.__syncs++;
-          return fetch(url, init);
+          if (new URL(String(url), location.href).searchParams.get("sync") !== "1") return fetch(url, init);
+          return fetch(url, init).then((res) => {
+            const json = res.json.bind(res);
+            res.json = () => json().then((body) => {
+              setTimeout(() => window.__synced++);
+              return body;
+            });
+            return res;
+          });
         };
         window.__copied = null;
         document.execCommand = (cmd) => {
@@ -8958,7 +9057,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       })()`);
       await openMenu();
       await pick("Refresh");
-      await waitFor(() => evalIn<boolean>(`window.__syncs > 0`)).catch(() => assert.fail("Refresh read nothing"));
+      await waitFor(() => evalIn<boolean>(`window.__synced > 0`)).catch(() => assert.fail("Refresh showed nothing"));
       await openMenu();
       await pick("Copy CSV");
       await waitFor(() =>
