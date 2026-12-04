@@ -17,12 +17,16 @@ import type {
   AnomalyGroupBrief,
   AnomalyGroupDetail,
   AnomalyGroupParts,
+  AnomalyTrendPoint,
+  EventRow,
   Tally,
   TopTally,
   ViewContext,
 } from "./types.ts";
 
 const MAX_GROUPS = 100;
+/** Records sent while the page has them folded: the AI's snapshot of the page lists the newest 8 (viewport.ts). */
+const FOLDED_EVENTS = 8;
 
 export interface AnomaliesOptions {
   /** One of KINDS; `problems` (upstream failures and local rejections) otherwise. */
@@ -30,6 +34,8 @@ export interface AnomaliesOptions {
   page?: number;
   /** Id of an expanded group. */
   group?: string;
+  /** Whether the page has its records unfolded; `events` holds only the newest FOLDED_EVENTS while they are folded. */
+  records?: boolean;
 }
 
 /**
@@ -44,9 +50,13 @@ const causeText = (err: string): string =>
     .trim()
     .slice(0, 200);
 
+/** Whether a record listed under `kind` was answered: a retried request that succeeded in the end. */
+const answered = (kind: RecordKind, tb: RowTable, i: number): boolean =>
+  kind === "retried" && !tb.canceled[i] && !isFailed(tb, i);
+
 /** The cause of a record for grouping: its error's wording (causeText), worked out once per message. */
 function causeOf(kind: RecordKind, tb: RowTable, i: number): string {
-  if (kind === "retried" && !tb.canceled[i] && !isFailed(tb, i)) return t("Succeeded after retry");
+  if (answered(kind, tb, i)) return t("Succeeded after retry");
   const status = tb.status[i];
   const text = tb.err.derived(causeText, i);
   return text || (status ? `HTTP ${status}` : t("No error message"));
@@ -130,7 +140,7 @@ interface GroupAcc {
 
 export async function anomalies(
   ctx: ViewContext,
-  { kind: requested = "problems", page = 1, group: picked = "" }: AnomaliesOptions = {},
+  { kind: requested = "problems", page = 1, group: picked = "", records = false }: AnomaliesOptions = {},
 ): Promise<AnomaliesData> {
   const { ledger, ui, win } = ctx;
   const kind = kindParam(requested);
@@ -148,16 +158,30 @@ export async function anomalies(
     retriedOk: 0,
     handedOn: st.handedOn,
   };
+  const bucketKey = s.bucket === "hour" ? DIMENSIONS.hour.id : DIMENSIONS.day.id;
+  const slot = new Map(s.buckets.map((b, i) => [b.time, i]));
+  // Each kind's points count the rows its tab counts, so the chart of a tab adds up to the tab's count.
+  const trend: AnomalyTrendPoint[] = s.buckets.map((b) => ({
+    time: b.time,
+    error: 0,
+    rejected: 0,
+    canceled: 0,
+    retried: 0,
+    calls: b.calls,
+  }));
   for (const i of failed) {
     const k = kindOf(tb, i);
     counts[k]++;
     if (k !== "canceled") counts.problems++;
+    const b = slot.get(bucketKey(tb, i));
+    if (b !== undefined) trend[b][k]++;
+  }
+  for (const i of retried) {
+    const b = slot.get(bucketKey(tb, i));
+    if (b !== undefined) trend[b].retried++;
   }
   counts.retried = retried.length;
   counts.retriedOk = retried.filter((i) => !tb.canceled[i] && !isFailed(tb, i)).length;
-
-  const bucketKey = s.bucket === "hour" ? DIMENSIONS.hour.id : DIMENSIONS.day.id;
-  const slot = new Map(s.buckets.map((b, i) => [b.time, i]));
   const groups = new Map<string, GroupAcc>();
   for (const i of rows) {
     const k = kindOfRow(i);
@@ -209,7 +233,8 @@ export async function anomalies(
       count: g.count,
       first: localStamp(g.first, tb.clock),
       last: localStamp(g.last, tb.clock),
-      active: live && g.last >= now - HOUR,
+      // Answered requests are no failure in progress; a group's rows share their cause, so its first tells.
+      active: live && g.last >= now - HOUR && !answered(g.kind, tb, g.rows[0]),
       series: g.series,
       accounts: top("account"),
       keys: top("callerKey"),
@@ -236,18 +261,15 @@ export async function anomalies(
     tries: st.tries,
     failureRate: st.failureRate,
     bucket: s.bucket,
-    trend: s.buckets.map((b) => ({
-      time: b.time,
-      error: b.errors,
-      rejected: b.rejected,
-      canceled: b.canceled,
-      calls: b.calls,
-    })),
+    trend,
     groups: topGroups.map(brief),
     groupTotal: groups.size,
     group,
     groupParts,
-    events: shown.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE).map((i) => eventOf(tb, i, kindOfRow(i))),
+    records,
+    events: (records ? shown.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE) : shown.slice(0, FOLDED_EVENTS)).map(
+      (i): EventRow => ({ ...eventOf(tb, i, kindOfRow(i)), session: tb.session.at(i) }),
+    ),
     shownTotal: shown.length,
     page: p,
     pages,

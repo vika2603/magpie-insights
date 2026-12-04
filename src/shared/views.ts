@@ -163,6 +163,8 @@ export interface EventRow {
   ms: number;
   endpoint: string;
   message: string;
+  /** The request's session, "" without one; the failures view's records carry it to open the session's records. */
+  session?: string;
 }
 
 /* ------------------------------ Overview ------------------------------ */
@@ -729,6 +731,8 @@ export interface AnomalyTrendPoint {
   error: number;
   rejected: number;
   canceled: number;
+  /** Requests that needed more than one try. */
+  retried: number;
   calls: number;
 }
 
@@ -751,6 +755,8 @@ export interface AnomaliesData {
    * page asks for any other group's parts when it is expanded (`anomaly-group`).
    */
   groupParts: Record<string, AnomalyGroupParts>;
+  /** Whether the records are unfolded (`records=1`); while they are folded `events` holds only the newest few. */
+  records: boolean;
   events: EventRow[];
   shownTotal: number;
   page: number;

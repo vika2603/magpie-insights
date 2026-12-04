@@ -54,6 +54,7 @@ const VIEW_BUDGETS = {
   // with every account paced against its quota history (stubMagpie)
   "accounts, all days": ["view=accounts&period=all", 2.5, 410],
   "anomalies, all days": ["view=anomalies&period=all", 2, 380],
+  "anomalies, all days, records open": ["view=anomalies&period=all&records=1", 2, 390],
 };
 /** KiB of the option lists, sent with the first answer and again only when they change. */
 const LISTS_BUDGET_KB = 70;

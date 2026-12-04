@@ -817,7 +817,13 @@ function anomaliesSnapshot(d: AnomaliesData): ViewSnapshot {
     }
   }
   if (d.events.length) {
-    lines.push(`\n${t("[Recent failure events on this page (first 8)]")}`);
+    lines.push(
+      `\n${
+        d.records
+          ? t("[Recent failure events on this page (first 8)]")
+          : t("[Newest failure events (first 8), not on screen while the page's records are folded]")
+      }`,
+    );
     for (const ev of d.events.slice(0, 8)) {
       lines.push(
         `- ${fmtClock(ev.t)} [${ev.kind}/${ev.status || "-"}] Key=${ev.keyName} · ${ev.model} · ${ev.provider}${ev.account ? `/${ev.account}` : ""} · ${String(ev.message || "").slice(0, 90)}`,

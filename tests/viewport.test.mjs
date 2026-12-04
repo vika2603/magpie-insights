@@ -134,3 +134,32 @@ test("the AI snapshot names filters, dimensions and metrics as the page does, an
     /Row dimension: Upstream account \(account\) · column dimension: None · metric: Requests \(calls\)/,
   );
 });
+
+test("the AI snapshot of the failures view lists its newest failures, as not on screen while the page has its records folded and as on the page once they are open", async () => {
+  const now = Date.now();
+  const rows = [
+    req(now - HOUR, { status: 500, err: "upstream boom" }),
+    req(now - HOUR + 1000, { status: 429, err: "rate limited", rejected: true }),
+  ];
+  const events = (summary, head) => {
+    assert.ok(summary.includes(head), summary);
+    const after = summary
+      .slice(summary.indexOf(head) + head.length)
+      .split("\n")
+      .slice(1);
+    const end = after.findIndex((line) => !line.startsWith("- "));
+    return end < 0 ? after : after.slice(0, end);
+  };
+  const folded = events(
+    await snapshotOf(stubMagpie(), rows, "anomalies", "period=7d"),
+    "[Newest failure events (first 8), not on screen while the page's records are folded]",
+  );
+  assert.equal(folded.length, 2);
+  assert.match(folded[0], /\[rejected\/429\].*rate limited/);
+  assert.match(folded[1], /\[error\/500\].*upstream boom/);
+  const open = events(
+    await snapshotOf(stubMagpie(), rows, "anomalies", "period=7d&records=1"),
+    "[Recent failure events on this page (first 8)]",
+  );
+  assert.deepEqual(open, folded);
+});

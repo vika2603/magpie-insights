@@ -109,3 +109,80 @@ test("anomaly-group request: the parts of a group not sent with the view, under 
     await close();
   }
 });
+
+test("failures view: each kind's trend counts the rows its tab counts, retries included, in the bucket of each row", async () => {
+  const now = Date.now() - HOUR;
+  // 31 hours and 3 hours ago lie on two different days, whatever the time of day.
+  const older = now - 30 * HOUR;
+  const newer = now - 2 * HOUR;
+  const l = ledgerOf([
+    req(older, { status: 500, err: "boom" }),
+    req(older + 1000, { status: 529, err: "overloaded" }),
+    req(older + 2000, { status: 502, err: "bad gateway", tries: 3 }),
+    // a try handed on to the next is neither a failure nor a retried request of its own
+    req(older + 3000, { status: 500, err: "boom", handed_on: true }),
+    req(newer, { status: 429, err: "too many", rejected: true }),
+    req(newer + 1000, { status: 499, err: "the agent canceled the request", canceled: true }),
+    req(newer + 2000, { tries: 2 }),
+    req(newer + 3000),
+  ]);
+  const d = (await build(stubMagpie(), l, "anomalies", new URLSearchParams("period=7d"))).data;
+  assert.equal(d.bucket, "day");
+  const kinds = ["error", "rejected", "canceled", "retried"];
+  assert.deepEqual(
+    kinds.map((k) => d.counts[k]),
+    [3, 1, 1, 2],
+  );
+  for (const k of kinds) {
+    assert.equal(
+      d.trend.reduce((a, p) => a + p[k], 0),
+      d.counts[k],
+      k,
+    );
+  }
+  assert.deepEqual(
+    d.trend.filter((p) => kinds.some((k) => p[k])).map((p) => kinds.map((k) => p[k])),
+    [
+      [3, 0, 0, 1],
+      [0, 1, 1, 1],
+    ],
+  );
+});
+
+test("failures view: folded records send only the newest 8, unfolded ones a page, newest first, each with its session or none", async () => {
+  const now = Date.now() - HOUR;
+  const l = ledgerOf([
+    req(now - 20_000, { status: 500, err: "boom", session: "sess-a" }),
+    ...Array.from({ length: 9 }, (_, i) => req(now - 9000 + i * 1000, { status: 500, err: "boom" })),
+  ]);
+  const view = async (q) => (await build(stubMagpie(), l, "anomalies", new URLSearchParams(q))).data;
+
+  const folded = await view("period=7d");
+  assert.equal(folded.records, false);
+  assert.equal(folded.events.length, 8);
+  assert.equal(folded.shownTotal, 10);
+  assert.ok(folded.events.every((e) => e.session === ""));
+
+  const open = await view("period=7d&records=1");
+  assert.equal(open.records, true);
+  assert.equal(open.events.length, 10);
+  assert.deepEqual(
+    open.events.slice(-2).map((e) => e.session),
+    ["", "sess-a"],
+  );
+  assert.deepEqual(open.events.slice(0, 8), folded.events);
+  assert.equal(open.groups[0].count, 10);
+});
+
+test("failures view: a retry group of requests answered in the end is never in progress; one that still failed is", async () => {
+  const now = Date.now();
+  const l = ledgerOf([
+    req(now - 5 * 60_000, { tries: 2 }),
+    req(now - 4 * 60_000, { tries: 3, status: 529, err: "overloaded" }),
+  ]);
+  const d = (await build(stubMagpie(), l, "anomalies", new URLSearchParams("period=7d&kind=retried"))).data;
+  assert.deepEqual(d.groups.map((g) => [g.status, g.active]).sort(), [
+    [200, false],
+    [529, true],
+  ]);
+});

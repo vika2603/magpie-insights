@@ -101,19 +101,14 @@ function Anomalies() {
       </div>
       <Card>
         <Head title={120} />
-        <div className="sk-stats">
-          {[0, 1, 2, 3, 4].map((i) => (
-            <span key={i}>
-              <Bar w={56} h={14} />
-              <Bar w={120} h={8} />
-            </span>
-          ))}
-        </div>
-        <Bar w="100%" h={150} />
+        <Bar w="100%" h={120} />
       </Card>
       <Card>
         <Head title={90} note={300} />
         <Rows n={6} cols={5} />
+      </Card>
+      <Card>
+        <Head title={110} />
       </Card>
     </>
   );

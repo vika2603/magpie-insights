@@ -103,7 +103,12 @@ export async function build(
       data = await accounts(ctx);
       break;
     case "anomalies":
-      data = await anomalies(ctx, { kind: q.get("kind") || undefined, page, group: q.get("group") || "" });
+      data = await anomalies(ctx, {
+        kind: q.get("kind") || undefined,
+        page,
+        group: q.get("group") || "",
+        records: q.get("records") === "1",
+      });
       break;
     case "ai":
       data = await aiView(ctx, aiStore, {
