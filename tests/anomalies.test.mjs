@@ -188,3 +188,65 @@ test("failures view: a retry group of requests answered in the end is never in p
     [529, true],
   ]);
 });
+
+test("failures view: a try handed on after its account was refused needs action under that account, though another answered", async () => {
+  const now = Date.now() - HOUR;
+  // As magpie logs a request whose first account is on hold: the try on the held account is handed on
+  // and ends after the row of the request, which another account answered on its second try.
+  const route = 1796383120539;
+  const held = {
+    providerAccount: "held@a",
+    status: 403,
+    err_type: "account_on_hold",
+    err: "Your account is on hold and can't use Claude Code. View details or appeal: https://example.invalid/appeal",
+    handed_on: true,
+    in: 0,
+    out: 0,
+    cache_read: 0,
+    cache_write: 0,
+    cost: 0,
+  };
+  const l = ledgerOf([
+    req(now - 60_000, { route_id: route, providerAccount: "other@a", tries: 2, session: "s1" }),
+    req(now - 60_000 + 29, { ...held, route_id: route, session: "s1" }),
+    req(now - 50_000, { providerAccount: "other@a", tries: 2 }),
+    req(now - 50_000 + 10, {
+      ...held,
+      providerAccount: "signed-out@a",
+      status: 401,
+      err_type: "authentication_error",
+      err: "invalid credentials",
+    }),
+    // Tries handed on after a rate limit or an outage say nothing lasting about their account.
+    req(now - 40_000, { providerAccount: "other@a", tries: 3 }),
+    req(now - 40_000 + 10, { ...held, status: 429, err_type: "rate_limit_error", err: "rate limited" }),
+    req(now - 40_000 + 20, { ...held, status: 502, err_type: "", err: "bad gateway" }),
+  ]);
+  const view = async (q) => (await build(stubMagpie(), l, "anomalies", new URLSearchParams(q))).data;
+
+  const d = await view("period=7d");
+  assert.equal(d.counts.problems, 2);
+  assert.equal(d.counts.error, 2);
+  assert.equal(d.counts.handedOn, 4);
+  assert.deepEqual(d.groups.map((g) => [g.kind, g.status]).sort(), [
+    ["error", 401],
+    ["error", 403],
+  ]);
+  const ban = d.groups.find((g) => g.status === 403);
+  assert.match(ban.message, /^Your account is on hold and can't use Claude Code\./);
+  assert.deepEqual(
+    ban.accounts.top.map((a) => a.name),
+    ["held@a"],
+  );
+  const event = d.events.find((e) => e.status === 403);
+  assert.equal(event.account, "held@a");
+  assert.equal(event.kind, "error");
+  assert.equal(event.session, "s1");
+
+  const upstream = await view("period=7d&kind=error");
+  assert.deepEqual(upstream.groups.map((g) => g.status).sort(), [401, 403]);
+
+  const retries = await view("period=7d&kind=retried");
+  assert.equal(retries.counts.retriedOk, 3, "each request still counts as answered after its retry");
+  assert.ok(retries.events.every((e) => e.status === 200 && e.account === "other@a"));
+});

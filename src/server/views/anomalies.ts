@@ -1,6 +1,7 @@
 // Failures and retries: failed, rejected, canceled and retried requests grouped by cause, with a
 // trend and the affected accounts, keys and models. Tries handed on to a later try are counted, not
-// listed: their request is listed by how it ended.
+// listed: their request is listed by how it ended. A try handed on after its account was refused is
+// listed as well, under its account, since that account needs action whatever became of the request.
 
 import type { AnomalyKind, DimensionId, RecordKind } from "../../shared/constants.ts";
 import { HOUR, INITIAL_GROUPS, KINDS } from "../../shared/constants.ts";

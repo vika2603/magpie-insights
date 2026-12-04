@@ -410,6 +410,21 @@ export function eventOf(tb: RowTable, i: number, kind: RecordKind = kindOf(tb, i
   return { ...rowBase(tb, i, kind), ms: tb.ms[i], endpoint: tb.ep.at(i), message: cleanMessage(tb.err.at(i)) };
 }
 
-/** Records listed under failures: local rejections, client cancels and failed requests; neither a try handed on nor magpie's own call is one. */
-export const isAnomaly = (tb: RowTable, i: number): boolean =>
-  !tb.handedOn[i] && !isProbe(tb, i) && (isRejected(tb, i) || tb.canceled[i] === 1 || isFailed(tb, i));
+/**
+ * Whether an upstream refused the account itself: its sign-in or key (401), or its use at all (403, as
+ * for an account on hold). Unlike a rate limit or an outage, it lasts until the account is replaced,
+ * signed in again or re-enabled, so it needs action even when another account answered the request.
+ */
+const isAccountRefusal = (tb: RowTable, i: number): boolean =>
+  !isRejected(tb, i) && (tb.status[i] === 401 || tb.status[i] === 403);
+
+/**
+ * Records listed under failures: local rejections, client cancels and failed requests, and tries handed
+ * on after an account refusal (isAccountRefusal); other tries handed on are counted, not listed, and
+ * magpie's own calls are neither.
+ */
+export const isAnomaly = (tb: RowTable, i: number): boolean => {
+  if (isProbe(tb, i)) return false;
+  if (tb.handedOn[i]) return isFailed(tb, i) && isAccountRefusal(tb, i);
+  return isRejected(tb, i) || tb.canceled[i] === 1 || isFailed(tb, i);
+};
