@@ -50,6 +50,11 @@ const req = (t, o = {}) => ({
 
 /** A timestamp within today and not later than now, so cases filtered by "today" do not depend on when they run. */
 const recentToday = (ago = 3600000) => Math.max(Date.now() - ago, new Date().setHours(0, 0, 0, 0));
+/**
+ * Runs a test on a clock stopped at noon. A test that stamps rows of today some seconds apart needs
+ * those seconds to have passed today, which they have not just after midnight.
+ */
+const atNoon = (ctx) => ctx.mock.timers.enable({ apis: ["Date"], now: new Date().setHours(12, 0, 0, 0) });
 
 /** A ledger's rows with only the stored fields, as compact() gives them. */
 const stored = (l) => l.records().map(({ day, hour, upKeyLabel, ...r }) => r);
@@ -1204,7 +1209,8 @@ test("totals: a try handed on is a try whose tokens and cost count, but neither 
   assert.deepEqual([s.cost, s.input], [1 + 1 + 0.5 + 0 + 1, 0 + 10 + 40 + 10 + 10]);
 });
 
-test("costs are summed exactly, so a total does not depend on the order or grouping of its rows", async () => {
+test("costs are summed exactly, so a total does not depend on the order or grouping of its rows", async (ctx) => {
+  atNoon(ctx);
   const t0 = recentToday(3 * 3600000);
   const l = ledgerOf([req(t0, { cost: 0.1 }), req(t0 + 1000, { cost: 0.2 }), req(t0 + 2000, { cost: 0.3 })]);
   const rows = select(l.rows, { start: 0, end: Date.now() + 1 });
@@ -1469,7 +1475,8 @@ function seeded(seed) {
 /** The exact percentile `p` of `values` by nearest rank. */
 const exactPercentile = (values, p) => values.toSorted((a, b) => a - b)[Math.max(1, Math.ceil(p * values.length)) - 1];
 
-test("latency percentiles: p50 and p95 of duration and TTFT are within 4.5% of the exact ones, also merged into Other", async () => {
+test("latency percentiles: p50 and p95 of duration and TTFT are within 4.5% of the exact ones, also merged into Other", async (ctx) => {
+  atNoon(ctx);
   const rand = seeded(7);
   // From 1 ms to an hour, spread evenly by ratio.
   const logUniform = (hi) => Math.max(1, Math.round(hi ** rand()));

@@ -193,7 +193,10 @@ interface CachedView {
   /** magpie's version before the build, against the view's MAGPIE_SOURCES. */
   magpieVersion: number;
   sources: readonly MagpieSource[];
-  /** ledgerSpans() with the ends moved on by the TTL, which covers a window that ends now for as long as the entry lasts. */
+  /**
+   * ledgerSpans(), the ends of those that move with now taken on by the TTL, which covers them for as
+   * long as the entry lasts.
+   */
   spans: TimeWindow[];
   /** A view of the ledger alone over a window that has ended: it lasts beyond the TTL while its window stays the same. */
   fixed: boolean;
@@ -299,10 +302,13 @@ export function createOps(options: OpsOptions): Ops {
     const built = await build(magpie, read, view, q, aiStore, { omitLists, canWrite: canWrite(), aiModel });
     if (cacheable && read.ready) {
       const { filter, window: win } = built;
-      const spans = ledgerSpans(view, filter, win, at, q, read.clock).map((s) => ({
-        start: s.start,
-        end: s.end + VIEW_CACHE_TTL_MS,
-      }));
+      // A span moves with now when it ends now or is reckoned from a window that does, as the
+      // previous period of today is. One that has ended stays as it is: taken on, it would reach into
+      // the next hour, the grain the ledger notes changes in, so that hour's rows would drop the entry.
+      const moving = win.end >= at;
+      const spans = ledgerSpans(view, filter, win, at, q, read.clock).map((s) =>
+        moving || s.end >= at ? { start: s.start, end: s.end + VIEW_CACHE_TTL_MS } : s,
+      );
       const fixed = LEDGER_ONLY_VIEWS.has(view) && win.end < at;
       viewCache.delete(key);
       viewCache.set(key, { at, ledger: read, version, magpieVersion: mv, sources, spans, fixed, built });

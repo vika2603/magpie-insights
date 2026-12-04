@@ -536,7 +536,8 @@ function answeringMagpie(answers, options = {}) {
 }
 
 test("the version operation tells a page whether its view's data changed: rows in the spans the view reads, or magpie's answers it reads once their TTL is over", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  // Noon, so the call stamped 30 s before now is of today.
+  t.mock.timers.enable({ apis: ["Date"], now: new Date().setHours(12, 0, 0, 0) });
   const answers = { trace: { routes: [] } };
   const { magpie } = answeringMagpie(answers);
   const ledger = readyLedger([row()]);

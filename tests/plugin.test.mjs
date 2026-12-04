@@ -113,6 +113,11 @@ const recentToday = (ago = HOUR) => {
   midnight.setHours(0, 0, 0, 0);
   return Math.max(Date.now() - ago, midnight.getTime());
 };
+/**
+ * Runs a test on a clock stopped at noon. A test that stamps rows of today some seconds apart needs
+ * those seconds to have passed today, which they have not just after midnight.
+ */
+const atNoon = (ctx) => ctx.mock.timers.enable({ apis: ["Date"], now: new Date().setHours(12, 0, 0, 0) });
 const at = (day, hh = 12, mm = 0) =>
   new Date(`${day}T${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:00`).getTime();
 let seq = 0;
@@ -546,7 +551,8 @@ test("analysis: selecting the Other row shows only values not listed separately"
   assert.deepEqual([s.data.cell.calls, s.data.cell.cost], [5, 56 + 57 + 58 + 59 + 60]);
 });
 
-test("failures and retries: the same cause groups across keys regardless of numbers; client cancellations are excluded by default", async () => {
+test("failures and retries: the same cause groups across keys regardless of numbers; client cancellations are excluded by default", async (ctx) => {
+  atNoon(ctx);
   const at = recentToday();
   const l = ledgerOf([
     req(at, { status: 429, err: "limit, resets in 3h (sk-zyxwvutsrqp)", callerKeyId: "k1" }),
@@ -708,7 +714,8 @@ test("accepts cross-origin requests only from the sandboxed page and the service
   }
 });
 
-test("recent failures in single-key detail keep their real kind instead of the array index", async () => {
+test("recent failures in single-key detail keep their real kind instead of the array index", async (ctx) => {
+  atNoon(ctx);
   const t = recentToday();
   const l = ledgerOf([
     req(t, { callerKeyId: "k1", status: 502, err: "upstream down" }),
@@ -745,7 +752,8 @@ test("overview outputs top alerts and key cost compared with the previous period
   assert.equal(d.keys[0].prevCost, 4);
 });
 
-test("records and sessions: ranks session aggregates and supports sorting by cost/cache write and search", async () => {
+test("records and sessions: ranks session aggregates and supports sorting by cost/cache write and search", async (ctx) => {
+  atNoon(ctx);
   const t = recentToday();
   const l = ledgerOf([
     req(t, {
@@ -860,7 +868,10 @@ test("accounts view marks disabled/removed state, errors in the last hour and th
   assert.equal(gone.state, "removed");
 });
 
-test("a cached view lasts until rows change in its window, its previous period or what a window ending now reaches", async () => {
+test("a cached view lasts until rows change in its window, its previous period or what a window ending now reaches", async (t) => {
+  // Ten minutes into the day: today's rows are in the hour yesterday ends at, and twenty seconds on is
+  // still the same day.
+  t.mock.timers.enable({ apis: ["Date"], now: new Date().setHours(0, 10, 0, 0) });
   const today = dayStart(localDate(0), LOCAL_CLOCK);
   const recent = (ago) => Math.max(Date.now() - ago, today);
   const l = ledgerOf([req(today - 30 * HOUR), req(today - 6 * HOUR), req(recent(60000))]);
@@ -918,7 +929,8 @@ test("a cached view lasts until rows change in its window, its previous period o
   }
 });
 
-test("a view asked for when the last poll is older than three seconds polls first", async () => {
+test("a view asked for when the last poll is older than three seconds polls first", async (ctx) => {
+  atNoon(ctx);
   const today = dayStart(localDate(0), LOCAL_CLOCK);
   const recent = (ago) => Math.max(Date.now() - ago, today);
   let latest = [];
@@ -1000,7 +1012,8 @@ test("JSON endpoint checks the random token and omits lists by their version; wi
   }
 });
 
-test("AI assistant: read-only tools, allowlisted write action cards, POST SSE, batch approval, deletion and restore after restart", async () => {
+test("AI assistant: read-only tools, allowlisted write action cards, POST SSE, batch approval, deletion and restore after restart", async (ctx) => {
+  atNoon(ctx);
   assert.equal(pickDefaultModel(["foo", "claude-haiku-5-5", "claude-sonnet-5-5"]), "claude-sonnet-5-5");
   assert.equal(pickDefaultModel(["foo", "bar"], "bar"), "bar");
 
@@ -2296,9 +2309,17 @@ test("sandbox navigation with in-place co-view (coai=1&run=1) stays on the curre
       };
     },
   });
+  // Route ids keep the two calls apart in the first hour of the day, when recentToday puts both at
+  // midnight: rows without one are told apart by their time and tokens.
   const rows = [
-    req(recentToday(2 * HOUR), { callerKeyId: "ka", callerKeyName: "team-a", model: "claude-opus-5-5", cost: 12.5 }),
-    req(recentToday(), { callerKeyId: "kb", callerKeyName: "team-b", model: "gemini-4-neon", cost: 3.25 }),
+    req(recentToday(2 * HOUR), {
+      route_id: 1,
+      callerKeyId: "ka",
+      callerKeyName: "team-a",
+      model: "claude-opus-5-5",
+      cost: 12.5,
+    }),
+    req(recentToday(), { route_id: 2, callerKeyId: "kb", callerKeyName: "team-b", model: "gemini-4-neon", cost: 3.25 }),
   ];
   const { request, close } = await listenServer({ magpie, ledger: ledgerOf(rows) });
   try {

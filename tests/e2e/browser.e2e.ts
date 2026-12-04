@@ -37,6 +37,19 @@ function findChrome(): string {
   return "";
 }
 
+/** An Etc/GMT zone in which it is now between 12:00 and 13:00. */
+function middayZone(): string {
+  const east = ((12 - new Date().getUTCHours() + 36) % 24) - 12;
+  return `Etc/GMT${east > 0 ? "-" : "+"}${Math.abs(east)}`;
+}
+
+// The views show today by default, and the tests take the mock rows and the failures they add, up to
+// about three and a half hours before now, to be of today; one also picks a range of the hours since
+// midnight less one that holds every mock row. The suite therefore runs in a zone where it is midday
+// whatever the time it is started at: this process and the Chrome it starts read TZ, and the local
+// clock is read on each use, not when the modules load.
+process.env.TZ = middayZone();
+
 function makeMockRows(): RawRequestRow[] {
   const now = Date.now();
   const hour = 3600_000;
