@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-// 构建脚本：
-// - 页面：用 esbuild 内存构建（write: false）把 src/ui/main.tsx 编译为零外部依赖的
-//   dist/ui.js + dist/ui.css，无临时目录竞争，产物缺失直接失败；
-// - 服务与插件入口：把 src/server/main.ts 和 src/plugin/index.ts 分别打包为 Node ESM 的
-//   dist/server.mjs 与 dist/index.mjs。server.mjs 从自身所在目录读取页面产物，二者须同在 dist/。
+// Build script:
+// - Page: an in-memory esbuild build (write: false) compiles src/ui/main.tsx into
+//   dist/ui.js + dist/ui.css with no external dependencies; there is no temp-directory race,
+//   and a missing output fails the build. The Chinese dictionary stays out of ui.js: the
+//   service inlines it into Chinese pages only (src/server/page.ts).
+// - Service and plugin entry: bundles src/server/main.ts and src/plugin/index.ts as Node ESM
+//   dist/server.mjs and dist/index.mjs. server.mjs reads the page outputs from its own
+//   directory, so both must be in dist/.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,7 +26,7 @@ function writeOutputs(result) {
   const files = result.outputFiles || [];
   const jsFile = files.find((f) => f.path.endsWith(".js"));
   const cssFile = files.find((f) => f.path.endsWith(".css"));
-  if (!jsFile) throw new Error("[build] esbuild 未产出 JS 文件");
+  if (!jsFile) throw new Error("[build] esbuild produced no JS file");
 
   fs.mkdirSync(DIST_DIR, { recursive: true });
   fs.copyFileSync(path.join(SRC_UI, "index.html"), path.join(DIST_DIR, "index.html"));
@@ -32,7 +35,7 @@ function writeOutputs(result) {
   const css = cssFile ? cssFile.text : "";
   fs.writeFileSync(path.join(DIST_DIR, "ui.css"), css);
 
-  // 防止内联进 <script> 时内容里出现 </script> 提前闭合脚本标签
+  // Keep a </script> in the content from closing the script tag early when inlined into <script>
   const safeJs = jsFile.text.replace(/<\/script/gi, "<\\/script");
   fs.writeFileSync(path.join(DIST_DIR, "ui.js"), safeJs);
 
@@ -50,6 +53,20 @@ const emitPlugin = {
   },
 };
 
+/** Replaces the dictionary module in the page bundle with one that reads the page's inlined copy. */
+const pageDictionary = {
+  name: "page-dictionary",
+  setup(build) {
+    build.onResolve({ filter: /\/i18n-zh(\.ts)?$/ }, () => ({ path: "i18n-zh", namespace: "page-dictionary" }));
+    build.onLoad({ filter: /.*/, namespace: "page-dictionary" }, () => ({
+      loader: "js",
+      contents: `let zh = {};
+try { zh = JSON.parse(document.getElementById("i18n")?.textContent || "{}"); } catch {}
+export const ZH = zh;`,
+    }));
+  },
+};
+
 const options = {
   entryPoints: [SRC_ENTRY],
   bundle: true,
@@ -63,7 +80,7 @@ const options = {
   define: {
     "process.env.NODE_ENV": watch ? '"development"' : '"production"',
   },
-  plugins: [emitPlugin],
+  plugins: [pageDictionary, emitPlugin],
 };
 
 const nodeOptions = NODE_ENTRIES.map(([entry, out]) => ({

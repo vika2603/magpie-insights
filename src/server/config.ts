@@ -1,6 +1,12 @@
 // Plugin settings saved with mode 0600 under the user's config directory, so they are edited in a
 // form instead of as JSON on magpie's plugin page. magpie's plugin options (passed in through the
-// environment) still apply: a value saved here wins, an unset one falls back to the options.
+// environment) still apply: the later of the two wins. A value saved here wins over the options it was
+// saved beside; an option changed after it on magpie's plugin page wins over it. Where the page cannot
+// reach this service the settings form saves through magpie's window, into the options, and notes when:
+// `savedAt` makes the address and the model options win (the form writes the values in effect for what
+// the reader left alone), and `keySavedAt` the key, which the form sets only when the reader set or
+// cleared it, since the page never sees a saved key. An unset value falls back to the options.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,8 +14,8 @@ import { t } from "../shared/i18n.ts";
 import type { ConfigPatch, ConfigPublicView, ConfigSource, ConfigValues } from "../shared/types.ts";
 
 export function defaultConfigPath(): string {
-  if (process.env.MAGPIE_STATS_CONFIG) return process.env.MAGPIE_STATS_CONFIG;
-  return path.join(os.homedir(), ".config", "magpie", "magpie-stats-plugin", "config.json");
+  if (process.env.MAGPIE_INSIGHTS_CONFIG) return process.env.MAGPIE_INSIGHTS_CONFIG;
+  return path.join(os.homedir(), ".config", "magpie", "magpie-insights", "config.json");
 }
 
 export function maskKey(key: unknown): string {
@@ -28,30 +34,55 @@ export function normalizeUrl(raw: unknown): string {
   try {
     u = new URL(s);
   } catch {
-    throw new Error(t("远程地址格式无效，请输入完整的 http:// 或 https:// 地址"));
+    throw new Error(t("Invalid remote URL format. Enter a full http:// or https:// URL."));
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") {
-    throw new Error(t("远程地址只支持 http:// 或 https://"));
+    throw new Error(t("Remote URL only supports http:// or https://"));
   }
   return s.replace(/\/+$/, "");
 }
 
 const KEYS = ["url", "key", "aiModel"] as const satisfies readonly (keyof ConfigValues)[];
 
+/** When the settings form last saved the options through magpie's window: all of them, and the key. */
+export interface FormSaves {
+  all: string;
+  key: string;
+}
+
+type Fingerprints = Record<keyof ConfigValues, string> & { savedAt?: string; keySavedAt?: string };
+
+const digest = (x: string): string => createHash("sha256").update(x).digest("hex").slice(0, 16);
+
+/** Which option values a save was made beside, without the key itself. */
+function fingerprints(v: ConfigValues, saves: FormSaves): Fingerprints {
+  return {
+    url: digest(v.url),
+    key: digest(v.key),
+    aiModel: digest(v.aiModel),
+    savedAt: saves.all,
+    keySavedAt: saves.key,
+  };
+}
+
 export interface ConfigStoreOptions {
   /** Settings file; empty keeps the settings in memory only. */
   file?: string;
   /** magpie's plugin options. */
   defaults?: Partial<Record<keyof ConfigValues, unknown>>;
+  /** The `savedAt` and `keySavedAt` options. */
+  formSaves?: Partial<FormSaves>;
 }
 
 export class ConfigStore {
   file: string;
   defaults: ConfigValues;
   overrides: Partial<ConfigValues> = {};
+  private formSaves: FormSaves;
 
-  constructor({ file = defaultConfigPath(), defaults = {} }: ConfigStoreOptions = {}) {
+  constructor({ file = defaultConfigPath(), defaults = {}, formSaves = {} }: ConfigStoreOptions = {}) {
     this.file = file;
+    this.formSaves = { all: formSaves.all || "", key: formSaves.key || "" };
     this.defaults = {
       url: String(defaults.url || "")
         .trim()
@@ -64,19 +95,37 @@ export class ConfigStore {
 
   load(): void {
     if (!this.file) return;
+    let src: Record<string, unknown>;
     try {
       const raw: unknown = JSON.parse(fs.readFileSync(this.file, "utf8"));
-      if (raw && typeof raw === "object") {
-        const src = raw as Record<string, unknown>;
-        const next: Partial<ConfigValues> = {};
-        if (typeof src.url === "string") next.url = src.url.trim().replace(/\/+$/, "");
-        if (typeof src.key === "string") next.key = src.key.trim();
-        if (typeof src.aiModel === "string") next.aiModel = src.aiModel.trim();
-        this.overrides = next;
-      }
+      if (!raw || typeof raw !== "object") return;
+      src = raw as Record<string, unknown>;
     } catch {
-      /* missing or corrupt file: use the defaults */
+      return; /* missing or corrupt file: use the defaults */
     }
+    const next: Partial<ConfigValues> = {};
+    if (typeof src.url === "string") next.url = src.url.trim().replace(/\/+$/, "");
+    if (typeof src.key === "string") next.key = src.key.trim();
+    if (typeof src.aiModel === "string") next.aiModel = src.aiModel.trim();
+    const seen = src.optionsSeen as Partial<Fingerprints> | undefined;
+    const now = fingerprints(this.defaults, this.formSaves);
+    let changed = !seen;
+    if (seen) {
+      const formSaved = (seen.savedAt ?? "") !== now.savedAt;
+      const keySaved = (seen.keySavedAt ?? "") !== now.keySavedAt;
+      // the options' address takes over, and it is not the one in effect until now
+      const urlMoved =
+        (seen.url !== now.url || formSaved) && (next.url !== undefined ? digest(next.url) : seen.url) !== now.url;
+      for (const k of KEYS) {
+        const newer = seen[k] !== now[k] || (k === "key" ? keySaved || urlMoved : formSaved);
+        if (!newer || !Object.hasOwn(next, k)) continue;
+        delete next[k];
+        changed = true;
+      }
+    }
+    this.overrides = next;
+    // A file from before optionsSeen is taken as saved beside the options of now.
+    if (changed) this.write(next);
   }
 
   effective(): ConfigValues {
@@ -123,14 +172,20 @@ export class ConfigStore {
       next.key = patch.key!.trim();
     }
     this.overrides = next;
-    if (this.file) {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, `${JSON.stringify({ ...next, updatedAt: new Date().toISOString() }, null, 2)}\n`, {
-        mode: 0o600,
-      });
-      fs.renameSync(tmp, this.file);
-    }
+    this.write(next);
     return this.effective();
+  }
+
+  private write(values: Partial<ConfigValues>): void {
+    if (!this.file) return;
+    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    const tmp = `${this.file}.${process.pid}.tmp`;
+    const body = {
+      ...values,
+      optionsSeen: fingerprints(this.defaults, this.formSaves),
+      updatedAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(tmp, this.file);
   }
 }

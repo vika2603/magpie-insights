@@ -1,0 +1,854 @@
+/* AI assistant: the AI page's layout, its conversation, actions awaiting confirmation, composer, replies, charts and
+   dashboards. The floating window (floating-ai.css) restyles some of these inside it. */
+.view-stage.ai-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Separate secondary context toolbar of the AI assistant */
+.ai-subbar {
+  flex: none;
+  background: var(--bg);
+  padding: 0 16px;
+}
+.ai-subbar-inner {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line-2);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ai-subbar-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-subbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.ai-subbar-actions .text {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ctl-fg);
+  transition:
+    color 0.13s,
+    background-color 0.13s;
+}
+.ai-subbar-actions .text:hover {
+  color: var(--fg);
+  background: var(--pill);
+}
+.ai-subbar-actions .text.action {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--fg-2);
+}
+.ai-subbar-actions .text.action:hover {
+  border-color: var(--accent);
+  color: var(--fg);
+}
+
+/* ============================== AI assistant: full-viewport layout + centered welcome area ============================== */
+html:has(body.is-ai) {
+  height: 100%;
+}
+body.is-ai {
+  height: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+body.is-ai #app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+body.is-ai header.bar {
+  flex: none;
+  position: static;
+  margin: 0;
+  padding: 0 16px;
+}
+body.is-ai header.bar .page-head {
+  max-width: 1440px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.ai-main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.ai-inner {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 16px 16px 20px;
+  box-sizing: border-box;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.ai-empty {
+  margin: 48px 0 auto;
+  padding: 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ai-empty-head {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 0 2px;
+}
+.ai-quick-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 4px 12px;
+}
+.ai-quick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  text-align: left;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  transition:
+    background-color 0.13s,
+    border-color 0.13s;
+}
+.ai-quick-row:hover {
+  background: var(--card);
+  border-color: var(--line-2);
+}
+.ai-quick-row-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ai-quick-row b {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--fg);
+}
+.ai-quick-row span {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-quick-row-arrow {
+  flex: none;
+  display: inline-flex;
+  color: var(--faint);
+  transition:
+    color 0.13s,
+    transform 0.13s;
+}
+.ai-quick-row:hover .ai-quick-row-arrow {
+  color: var(--fg-2);
+  transform: translate(1px, -1px);
+}
+
+.ai-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ai-msg-user {
+  align-self: flex-end;
+  max-width: 82%;
+  padding: 8px 12px;
+  border-radius: 10px 10px 3px 10px;
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ai-tool {
+  align-self: flex-start;
+  max-width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.ai-tool summary {
+  gap: 6px;
+  padding: 2px 6px 2px 0;
+  border-radius: 5px;
+  user-select: none;
+  transition: color 0.12s;
+}
+.ai-tool summary:hover {
+  color: var(--fg-2);
+}
+/* the chevron (app.css) stays muted while the summary lights up */
+.ai-tool summary::before {
+  border-color: var(--muted);
+}
+.ai-tool summary b {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.ai-tool-body {
+  margin: 4px 0 2px;
+  padding: 4px 0 4px 10px;
+  border: 0;
+  border-left: 2px solid var(--line);
+  max-height: 240px;
+  overflow: auto;
+  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--fg-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ai-msg-bot {
+  padding: 2px 0;
+}
+.ai-msg-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-2);
+  font-size: 11px;
+  color: var(--muted);
+}
+.ai-status-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 3px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ai-err-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ai-spinner {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* magpie actions awaiting confirmation (emphasized by a left rule, without nested borders) */
+.ai-action {
+  padding: 10px 13px;
+  border-radius: 6px;
+  background: var(--card-2);
+  border-left: 3px solid var(--accent);
+}
+.ai-action.done {
+  border-left-color: var(--green);
+}
+.ai-action.failed {
+  border-left-color: var(--red);
+}
+.ai-action.canceled {
+  opacity: 0.68;
+  border-left-color: var(--line);
+}
+.ai-action-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ai-action-head b {
+  font-size: 13px;
+  color: var(--fg);
+}
+.ai-action-reason {
+  margin: 5px 0 8px;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+.ai-action-cmd {
+  padding: 6px 10px;
+  border-radius: 5px;
+  background: var(--bg);
+  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
+  font-size: 11.5px;
+  color: var(--fg);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.ai-action-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+}
+.ai-action-out {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  background: var(--green-soft);
+  color: var(--green-ink);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ai-action.failed .ai-action-out {
+  background: var(--red-soft);
+  color: var(--red-ink);
+}
+.ai-action.canceled .ai-action-out {
+  background: var(--pill);
+  color: var(--muted);
+}
+.ai-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--card-2);
+  font-size: 12px;
+  color: var(--fg-2);
+}
+
+/* Fixed bottom input bar (single-layer input box on the full-screen AI page; toolbar buttons are flat and borderless, not boxed) */
+.ai-dock {
+  flex: none;
+  padding: 6px 16px 14px;
+  background: var(--bg);
+  border-top: 0;
+}
+.ai-dock-inner {
+  max-width: 880px;
+  margin: 0 auto;
+}
+.ai-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px 8px;
+  /* a text field's border, as .search-box's */
+  border: 1px solid var(--muted);
+  border-radius: 10px;
+  background: var(--card);
+  transition: border-color 0.14s;
+}
+.ai-box:focus-within {
+  border-color: var(--accent);
+}
+.ai-textarea {
+  width: 100%;
+  min-height: 24px;
+  max-height: 140px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: none;
+  outline: none;
+  box-sizing: border-box;
+}
+.ai-box-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ai-box-bar .text.action {
+  height: 26px;
+  font-size: 12px;
+  padding: 0 7px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+.ai-box-bar .text.action:hover {
+  border-color: transparent;
+  background: var(--pill);
+  color: var(--fg);
+}
+
+.btn-stop {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--red);
+  border-radius: 6px;
+  background: var(--red-soft);
+  color: var(--red-ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ai-output {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--fg);
+}
+.ai-output h1,
+.ai-output h2,
+.ai-output h3,
+.ai-output h4,
+.ai-output h5,
+.ai-output h6 {
+  margin: 12px 0 5px;
+  font-weight: 600;
+  color: var(--fg);
+  line-height: 1.35;
+}
+.ai-output h1:first-child,
+.ai-output h2:first-child,
+.ai-output h3:first-child {
+  margin-top: 0;
+}
+.ai-output h2 {
+  font-size: 15px;
+}
+.ai-output h3 {
+  font-size: 13.5px;
+}
+.ai-output p {
+  margin: 6px 0;
+}
+.ai-output ul,
+.ai-output ol {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+.ai-output li {
+  margin: 3px 0;
+}
+.ai-output code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--pill);
+  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
+  font-size: 11.5px;
+}
+.ai-output pre {
+  margin: 8px 0;
+  padding: 9px 12px;
+  border-radius: 6px;
+  background: var(--card-2);
+  border: 0;
+  overflow-x: auto;
+}
+.ai-output pre code {
+  padding: 0;
+  background: none;
+}
+.ai-output hr {
+  border: 0;
+  border-top: 1px solid var(--line-2);
+  margin: 12px 0;
+}
+.ai-output table {
+  margin: 8px 0;
+  font-size: 12px;
+}
+.ai-output th,
+.ai-output td {
+  padding: 5px 8px;
+}
+.ai-cursor {
+  display: inline-block;
+  width: 7px;
+  height: 14px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  background: var(--accent);
+  border-radius: 1px;
+  animation: blink 1s steps(2, start) infinite;
+}
+@keyframes blink {
+  to {
+    opacity: 0;
+  }
+}
+
+/* AI-generated charts (laid out flat with thin dividers, without an outer frame or inner cards) */
+.ai-vis {
+  padding: 11px 0;
+  border-top: 1px solid var(--line-2);
+  border-bottom: 1px solid var(--line-2);
+}
+.ai-vis-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.ai-vis-head b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.ai-vis-head span {
+  font-size: 11px;
+  color: var(--muted);
+}
+.ai-vis-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px 14px;
+}
+.ai-vis-kpi {
+  padding: 2px 0;
+}
+.ai-vis-kpi .k {
+  font-size: 11px;
+  color: var(--muted);
+}
+.ai-vis-kpi .v {
+  font-size: 17px;
+  font-weight: 600;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+.ai-vis-kpi.ok .v {
+  color: var(--green-ink);
+}
+.ai-vis-kpi.warn .v {
+  color: var(--amber-ink);
+}
+.ai-vis-kpi.danger .v {
+  color: var(--red-ink);
+}
+.ai-vis-kpi .s {
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.ai-vis-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ai-vis-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ai-vis-bar-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+.ai-vis-bar-top .k {
+  color: var(--fg);
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-vis-bar-top .s {
+  color: var(--muted);
+  font-size: 11px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-vis-bar-top .v {
+  margin-left: auto;
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+.ai-vis-track {
+  position: relative;
+  height: 7px;
+  border-radius: 4px;
+  background: var(--pill);
+  overflow: hidden;
+}
+.ai-vis-track.has-tick {
+  overflow: visible;
+}
+.ai-vis-track i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.ai-vis-track.ok i {
+  background: var(--green);
+}
+.ai-vis-track.warn i {
+  background: var(--amber);
+}
+.ai-vis-track.danger i {
+  background: var(--red);
+}
+.ai-vis-donut {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+}
+.ai-vis-donut > svg {
+  flex: none;
+}
+.ai-vis-legend {
+  flex: 1;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ai-vis-leg-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+.ai-vis-leg-row .dot {
+  flex: none;
+}
+.ai-vis-leg-row .k {
+  color: var(--fg);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-vis-leg-row .s {
+  color: var(--muted);
+  font-size: 11px;
+}
+.ai-vis-leg-row .v {
+  margin-left: auto;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.ai-vis-trend {
+  width: 100%;
+  overflow-x: auto;
+}
+.ai-vis-trend > svg {
+  display: block;
+  width: 100%;
+}
+.ai-vis-trend text {
+  font-size: 10.5px;
+  fill: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.ai-vis-trend line {
+  stroke: var(--line-2);
+}
+
+/* AI dashboards: related charts as cards on a grid of 1, 2 or 4 columns by the dashboard's own width, since the same
+   reply shows in the AI page and in the narrow dock. Panels keep their order, and each takes the columns
+   DashboardView gives it for the grid's count (--span-2, --span-4), which fill every row. */
+.ai-dash {
+  container: ai-dash / inline-size;
+}
+.ai-dash-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-bottom: 8px;
+}
+.ai-dash-head b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+  letter-spacing: -0.01em;
+}
+.ai-dash-head span {
+  font-size: 11px;
+  color: var(--muted);
+}
+.ai-dash-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.ai-dash-panel {
+  container: ai-panel / inline-size;
+  margin: 0;
+}
+@container ai-dash (min-width: 520px) {
+  .ai-dash-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ai-dash-panel {
+    grid-column: span var(--span-2);
+  }
+}
+@container ai-dash (min-width: 800px) {
+  .ai-dash-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .ai-dash-panel {
+    grid-column: span var(--span-4);
+  }
+}
+/* A panel's title gives way to the card's width; texts and figures longer than the panel end in an ellipsis */
+.ai-dash-panel .subscription-head > b {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ai-dash-panel .ai-vis-kpi {
+  min-width: 0;
+}
+.ai-dash-panel .ai-vis-kpi :is(.k, .v),
+.ai-dash-panel .ai-vis-bar-top .v,
+.ai-dash-panel .ai-vis-leg-row .s {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-dash-panel .ai-vis-kpi .s {
+  overflow-wrap: anywhere;
+}
+/* In a narrow panel a bar's note goes under its name, and a donut's legend under its ring (the card's note: app.css) */
+@container ai-panel (max-width: 300px) {
+  .ai-vis-bar-top {
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
+  .ai-vis-bar-top .s {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+@container ai-panel (max-width: 345px) {
+  /* one flex line, which is as wide as the panel; wrapped lines would take the legend's widest label */
+  .ai-vis-donut {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .ai-vis-donut > svg {
+    align-self: center;
+  }
+  .ai-vis-legend {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 720px) {
+  body.is-ai header.bar {
+    padding: 0 12px;
+  }
+  .ai-output table {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    white-space: nowrap;
+  }
+
+  /* Full-screen AI assistant page on mobile: padding and safe areas */
+  .ai-subbar {
+    padding: 0 12px;
+  }
+  .ai-subbar-title {
+    max-width: 160px;
+  }
+  .ai-inner {
+    padding: 12px 12px 16px;
+  }
+  .ai-empty {
+    margin-top: 16px;
+  }
+  .ai-quick-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ai-msg-user {
+    max-width: 90%;
+  }
+  .ai-msg-bot {
+    padding: 11px 12px;
+  }
+  .ai-dock {
+    padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+  .ai-textarea {
+    font-size: 16px;
+  }
+  .ai-vis-donut {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .ai-vis-legend {
+    min-width: 0;
+    width: 100%;
+  }
+}

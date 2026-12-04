@@ -1,11 +1,13 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
-import { fmtCompact } from "../format";
-import type { AiActionItem, AiBridgeActions, AiBridgeSnapshot, AiToolItem } from "../types";
-import type { ViewportContext } from "../viewportContext";
-import { ChartView } from "./ChartView";
+import type { ViewportContext } from "../../shared/viewport";
+import { useLiveText } from "../aiLive";
+import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
+import { AiBatchBar, AiMessages } from "./AiThread";
+import { ArrowIcon, ChevronIcon, SparkleIcon } from "./Icons";
 import { MarkdownView } from "./MarkdownView";
-import { ChevronIcon } from "./Primitives";
+import { imeKey } from "./Primitives";
 
 interface FloatingAiDockProps {
   open: boolean;
@@ -23,208 +25,108 @@ interface FloatingAiDockProps {
   onExpandFull: () => void;
 }
 
-interface BoxGeom {
-  x: number;
-  y: number;
+/** Where the ball sits on the page's right edge and the size of the window it opens; kept between visits. */
+interface DockPlace {
+  /** The ball's top as a share of the height it can move along: 0 at the top, 1 at the bottom. */
+  ball: number;
   w: number;
   h: number;
-  docked: boolean;
-  /** 悬浮球相对视口安全区的归一化锚点（0..1），确保在桌面端与手机端之间切换时始终保持相对位置 */
-  fabRx: number;
-  fabRy: number;
 }
 
-type ResizeDir = "w" | "e" | "n" | "s" | "nw" | "ne" | "sw" | "se";
+/** The window's box, worked out from the ball's place and the viewport. */
+interface WinBox {
+  top: number;
+  right: number;
+  width: number;
+  height: number;
+  /** It grows up from a ball in the lower half of the page, and down from one in the upper half. */
+  up: boolean;
+}
+
+/** The window's edges away from the ball: the left one sets its width, the far one its height, the corner both. */
+type ResizeEdge = "w" | "far" | "corner";
 
 const STORAGE_KEY = "magpie_coai_geom_v3";
-const FAB_SIZE = 44;
+const BALL = 44;
+const GAP = 8;
+/** How far a press on the ball moves before it is a drag rather than a click. */
+const DRAG_START = 4;
+/** Longer than the window's closing animation (coai-shrink in floating-ai.css). */
+const CLOSE_MS = 400;
 
 function isNarrowScreen(): boolean {
   return typeof window !== "undefined" && window.innerWidth <= 680;
 }
 
-function fabBounds(): { minX: number; maxX: number; minY: number; maxY: number } {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const padX = vw <= 680 ? 12 : 18;
-  const padTop = 52;
-  const padBottom = vw <= 680 ? 16 : 20;
-  const size = vw <= 680 ? 46 : FAB_SIZE;
-  return {
-    minX: padX,
-    maxX: Math.max(padX, vw - size - padX),
-    minY: padTop,
-    maxY: Math.max(padTop, vh - size - padBottom),
-  };
+const edgeOf = (vw: number): number => (vw <= 680 ? 10 : 16);
+
+/** The viewport without its scroll bars, which a fixed box's right and bottom are measured from. */
+function viewport(): { vw: number; vh: number } {
+  const root = document.documentElement;
+  return { vw: root.clientWidth || window.innerWidth, vh: root.clientHeight || window.innerHeight };
 }
 
-function fabPixelPos(rx: number, ry: number): { x: number; y: number } {
-  const b = fabBounds();
-  const cx = Math.max(0, Math.min(1, rx));
-  const cy = Math.max(0, Math.min(1, ry));
-  return {
-    x: Math.round(b.minX + cx * (b.maxX - b.minX)),
-    y: Math.round(b.minY + cy * (b.maxY - b.minY)),
-  };
+/** The highest the ball and the window go: under the page's sticky header. */
+function topLimit(): number {
+  const bottom = document.querySelector("header.bar")?.getBoundingClientRect().bottom ?? 0;
+  return Math.max(GAP, Math.round(bottom) + GAP);
 }
 
-function fabRatioFromPixel(px: number, py: number): { rx: number; ry: number } {
-  const b = fabBounds();
-  const spanX = b.maxX - b.minX;
-  const spanY = b.maxY - b.minY;
-  return {
-    rx: spanX > 0 ? Math.max(0, Math.min(1, (px - b.minX) / spanX)) : 1,
-    ry: spanY > 0 ? Math.max(0, Math.min(1, (py - b.minY) / spanY)) : 1,
-  };
+function ballRange(): { min: number; max: number } {
+  const min = topLimit();
+  const { vw, vh } = viewport();
+  return { min, max: Math.max(min, vh - BALL - edgeOf(vw)) };
 }
 
-function clampGeom(g: BoxGeom): BoxGeom {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const minW = Math.min(340, Math.max(260, vw - 16));
-  const minH = Math.min(360, Math.max(260, vh - 56));
-  const w = Math.max(minW, Math.min(vw - 20, g.w));
-  const h = Math.max(minH, Math.min(vh - 56, g.h));
-  const x = Math.max(10, Math.min(vw - w - 10, g.x));
-  const y = Math.max(44, Math.min(vh - h - 10, g.y));
-  const fabRx = Math.max(0, Math.min(1, Number.isFinite(g.fabRx) ? g.fabRx : 1));
-  const fabRy = Math.max(0, Math.min(1, Number.isFinite(g.fabRy) ? g.fabRy : 1));
-  return { ...g, x, y, w, h, fabRx, fabRy };
+function ballTop(place: DockPlace): number {
+  const { min, max } = ballRange();
+  return Math.round(min + Math.max(0, Math.min(1, place.ball)) * (max - min));
 }
 
-function loadGeom(): BoxGeom {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const defW = Math.min(430, Math.max(340, vw - 24));
-  const defH = Math.min(600, Math.max(420, vh - 96));
-  const fallback: BoxGeom = {
-    x: Math.max(10, vw - defW - 18),
-    y: Math.max(46, vh - defH - 18),
-    w: defW,
-    h: defH,
-    docked: false,
-    fabRx: 1,
-    fabRy: 1,
-  };
+function winBox(place: DockPlace): WinBox {
+  const { vw, vh } = viewport();
+  const edge = edgeOf(vw);
+  const highest = topLimit();
+  const top = ballTop(place);
+  const up = top + BALL / 2 > (highest + vh - edge) / 2;
+  const room = up ? top + BALL - highest : vh - edge - top;
+  const height = Math.round(Math.min(room, Math.max(Math.min(360, room), place.h)));
+  const width = vw <= 680 ? vw - 2 * edge : Math.round(Math.min(vw - 2 * edge, Math.max(340, place.w)));
+  return { top: up ? top + BALL - height : top, right: edge, width, height, up };
+}
+
+function loadPlace(): DockPlace {
+  const fallback: DockPlace = { ball: 1, w: 420, h: 600 };
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return fallback;
-    const p = JSON.parse(raw);
-    return clampGeom({
-      x: Number.isFinite(Number(p.x)) ? Number(p.x) : fallback.x,
-      y: Number.isFinite(Number(p.y)) ? Number(p.y) : fallback.y,
-      w: Number.isFinite(Number(p.w)) ? Number(p.w) : fallback.w,
-      h: Number.isFinite(Number(p.h)) ? Number(p.h) : fallback.h,
-      docked: Boolean(p.docked),
-      fabRx: Number.isFinite(Number(p.fabRx)) ? Number(p.fabRx) : 1,
-      fabRy: Number.isFinite(Number(p.fabRy)) ? Number(p.fabRy) : 1,
-    });
+    const p = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "null");
+    if (!p || typeof p !== "object") return fallback;
+    const num = (v: unknown, d: number) => (Number.isFinite(Number(v)) ? Number(v) : d);
+    return {
+      ball: Math.max(0, Math.min(1, num(p.ball, fallback.ball))),
+      w: num(p.w, fallback.w),
+      h: num(p.h, fallback.h),
+    };
   } catch {
     return fallback;
   }
 }
 
-function saveGeom(g: BoxGeom) {
+function savePlace(p: DockPlace) {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(g));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(p));
   } catch {
-    /* 沙箱或隐私模式忽略 */
+    /* ignored in sandboxed or private mode */
   }
 }
 
-function CompactToolRow({ item }: { item: AiToolItem }) {
-  const argsText =
-    item.args && Object.keys(item.args).length ? `${t("参数：{args}", { args: JSON.stringify(item.args) })}\n\n` : "";
-  const body = `${argsText}${item.detail || ""}`.trim();
-  if (!body) {
-    return (
-      <div className="ai-tool">
-        <summary>
-          <b>{item.label}</b>
-          <span>{item.summary}</span>
-          <span className="faint">{item.ms}ms</span>
-        </summary>
-      </div>
-    );
+/** Whether a box from `from` up to `root` scrolls along the wheel's axis. */
+function scrollerOnAxis(from: EventTarget | null, root: Element, vertical: boolean): boolean {
+  for (let el = from instanceof Element ? from : null; el && el !== root; el = el.parentElement) {
+    const overflow = vertical ? getComputedStyle(el).overflowY : getComputedStyle(el).overflowX;
+    if (overflow !== "auto" && overflow !== "scroll") continue;
+    if (vertical ? el.scrollHeight > el.clientHeight : el.scrollWidth > el.clientWidth) return true;
   }
-  return (
-    <details className="ai-tool">
-      <summary>
-        <b>{item.label}</b>
-        <span>{item.summary}</span>
-        <span className="faint">{item.ms}ms</span>
-      </summary>
-      <pre className="ai-tool-body">{body}</pre>
-    </details>
-  );
-}
-
-function CompactActionCard({
-  action,
-  running,
-  busyActionId,
-  actions,
-}: {
-  action: AiActionItem;
-  running: boolean;
-  busyActionId: string;
-  actions: AiBridgeActions;
-}) {
-  const busyNow = busyActionId === action.actionId || busyActionId === "__batch__";
-  let badgeText = t("待确认");
-  let badgeKind = "warn";
-  switch (action.status) {
-    case "done":
-      badgeText = t("已执行");
-      badgeKind = "ok";
-      break;
-    case "failed":
-      badgeText = t("执行失败");
-      badgeKind = "danger";
-      break;
-    case "canceled":
-      badgeText = t("已取消");
-      badgeKind = "off";
-      break;
-  }
-  return (
-    <div className={`ai-action ${action.status}`}>
-      <div className="ai-action-head">
-        <span className={`badge ${badgeKind}`}>{badgeText}</span>
-        <b>{action.title}</b>
-      </div>
-      {action.reason && <div className="ai-action-reason">{action.reason}</div>}
-      <div className="ai-action-cmd">{action.commandPreview}</div>
-      {action.status === "pending" && (
-        <div className="ai-action-btns">
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={busyNow}
-            onClick={() => actions.approveAction(action.actionId, true)}
-          >
-            {busyNow ? t("执行中…") : t("确认执行")}
-          </button>
-          <button
-            type="button"
-            className="text action"
-            disabled={busyNow}
-            onClick={() => actions.approveAction(action.actionId, false)}
-          >
-            {t("取消")}
-          </button>
-        </div>
-      )}
-      {action.status === "done" && !running && (
-        <div className="ai-action-btns">
-          <button type="button" className="text" onClick={() => actions.verifyAction(action.title)}>
-            {t("让 AI 复查结果")}
-          </button>
-        </div>
-      )}
-      {action.output && <div className="ai-action-out">{action.output}</div>}
-    </div>
-  );
+  return false;
 }
 
 export function FloatingAiDock({
@@ -242,13 +144,15 @@ export function FloatingAiDock({
   onOpenHistory,
   onExpandFull,
 }: FloatingAiDockProps) {
-  const [geom, setGeom] = useState<BoxGeom>(loadGeom);
+  const [place, setPlace] = useState<DockPlace>(loadPlace);
   const [isMobile, setIsMobile] = useState<boolean>(isNarrowScreen);
-  const [, setVpTick] = useState(0);
-  const [fabDragging, setFabDragging] = useState(false);
-  const [winDragging, setWinDragging] = useState(false);
-  const [snapRight, setSnapRight] = useState(false);
+  // The window stays drawn after it is closed while it shrinks back into the ball.
+  const [drawn, setDrawn] = useState(open);
+  if (open && !drawn) setDrawn(true);
+  const closing = drawn && !open;
+  const [ballDragging, setBallDragging] = useState(false);
   const [resizing, setResizing] = useState(false);
+  const [, setViewportTick] = useState(0);
   const [previewVision, setPreviewVision] = useState(false);
   const [draft, setDraft] = useState("");
 
@@ -257,25 +161,41 @@ export function FloatingAiDock({
   const autoScrollRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const lastForceSeqRef = useRef(snapshot.scrollForceSeq);
-  const geomRef = useRef(geom);
-  geomRef.current = geom;
-  const snapRightRef = useRef(false);
-  const fabSuppressUntilRef = useRef(0);
+  const placeRef = useRef(place);
+  placeRef.current = place;
+  const ballRef = useRef<HTMLButtonElement | null>(null);
+  /** The press that just ended moved the ball, so the click it makes opens nothing. */
+  const draggedRef = useRef(false);
+  const refocusBallRef = useRef(false);
+  const winRef = useRef<HTMLElement | null>(null);
   const activeCleanupRef = useRef<(() => void) | null>(null);
 
-  // 组件卸载时清理进行中的拖拽/缩放监听
+  // Remove in-progress drag/resize listeners on unmount
   useEffect(() => () => activeCleanupRef.current?.(), []);
 
+  // A wheel over the window never scrolls the page under it. Its scrolling parts hold the wheel at their ends
+  // (overscroll-behavior in floating-ai.css); over the parts that do not scroll, such as the title bar and the
+  // input row, it stops here, since WebKit ignores overscroll-behavior on the window, which clips but does not scroll.
+  useEffect(() => {
+    const win = winRef.current;
+    if (!open || !win) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return; // a pinch zooms the page
+      if (!scrollerOnAxis(e.target, win, Math.abs(e.deltaY) >= Math.abs(e.deltaX))) e.preventDefault();
+    };
+    win.addEventListener("wheel", onWheel, { passive: false });
+    return () => win.removeEventListener("wheel", onWheel);
+  }, [open]);
+
+  const { text: streamText, status: statusText } = useLiveText(snapshot.live);
   const items = snapshot.thread?.items || [];
   const running = snapshot.running;
   const pendingCount = items.filter((x) => x.role === "action" && x.status === "pending").length;
   const batchBusy = Boolean(snapshot.busyActionId);
-  const [pendingBefore, pendingAfter] = t("{n} 项待确认操作").split("{n}");
 
-  // 打开浮窗时确保坐标夹紧在当前视口内（仅桌面非触屏自动聚焦，避免手机端强弹软键盘）
+  // On open, focus the input, but only with a fine pointer, so a phone does not raise its keyboard
   useEffect(() => {
     if (!open) return;
-    setGeom((g) => clampGeom(g));
     const coarse = window.matchMedia?.("(pointer: coarse)").matches || isNarrowScreen();
     if (coarse) return;
     const timer = window.setTimeout(() => {
@@ -288,18 +208,25 @@ export function FloatingAiDock({
     return () => window.clearTimeout(timer);
   }, [open]);
 
-  // 窗口缩放或桌面/手机切换时按相对比例实时重算悬浮球像素坐标，保持相对位置不漂移
-  useEffect(() => {
+  // The ball and the window are placed from the viewport and the sticky header as each render reads them, so a
+  // change to either renders again. The first render comes before the header is in the document.
+  useLayoutEffect(() => {
     const onResize = () => {
       setIsMobile(isNarrowScreen());
-      setVpTick((n) => n + 1);
-      setGeom((g) => clampGeom(g));
+      setViewportTick((n) => n + 1);
     };
+    onResize();
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const header = document.querySelector("header.bar");
+    const ro = header && typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
+    if (header) ro?.observe(header);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      ro?.disconnect();
+    };
   }, []);
 
-  // 自适应输入框高度
+  // Auto-size the input height
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
@@ -307,7 +234,7 @@ export function FloatingAiDock({
     el.style.height = `${Math.min(110, Math.max(24, el.scrollHeight))}px`;
   }, [draft, open]);
 
-  // 流式跟底（向上滚动自动解锁）
+  // Follow the bottom while streaming (scrolling up releases it)
   useLayoutEffect(() => {
     const sc = bodyRef.current;
     if (!sc) return;
@@ -319,7 +246,7 @@ export function FloatingAiDock({
       sc.scrollTop = sc.scrollHeight;
       lastScrollTopRef.current = sc.scrollTop;
     }
-  }, [items.length, snapshot.streamText, snapshot.statusText, running, snapshot.scrollForceSeq, open]);
+  }, [items.length, streamText, statusText, running, snapshot.scrollForceSeq, open]);
 
   const handleScroll = () => {
     const sc = bodyRef.current;
@@ -331,31 +258,39 @@ export function FloatingAiDock({
     lastScrollTopRef.current = cur;
   };
 
-  const openNearFab = () => {
-    setGeom((g) => {
-      if (g.docked) return clampGeom(g);
-      const pos = fabPixelPos(g.fabRx, g.fabRy);
-      const onRight = g.fabRx >= 0.5;
-      const targetX = onRight ? pos.x + FAB_SIZE - g.w : pos.x;
-      const targetY = pos.y + FAB_SIZE - g.h;
-      const next = clampGeom({ ...g, x: targetX, y: targetY });
-      saveGeom(next);
-      return next;
-    });
-    onOpen();
+  // The window is removed once it has shrunk back into the ball (its animation's end), or after the time that takes
+  // where no animation runs, as in a view WebKit does not draw. A window closed while it had the focus gives the
+  // focus to the ball.
+  const finishClosing = () => {
+    refocusBallRef.current = Boolean(winRef.current?.contains(document.activeElement));
+    setDrawn(false);
   };
+  const finishClosingRef = useRef(finishClosing);
+  finishClosingRef.current = finishClosing;
+  useEffect(() => {
+    if (!closing) return;
+    const timer = window.setTimeout(() => finishClosingRef.current(), CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [closing]);
+  useEffect(() => {
+    if (drawn || !refocusBallRef.current) return;
+    refocusBallRef.current = false;
+    ballRef.current?.focus({ preventScroll: true });
+  }, [drawn]);
 
-  /* -------------------- 1) 圆形悬浮球：全屏任意拖动（相对视口比例记忆） / 轻点展开 -------------------- */
+  /* -------------------- 1) The ball: a click opens or closes the window, a drag moves it along the right edge -------------------- */
 
-  const onFabDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const onBallDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
     activeCleanupRef.current?.();
     const el = e.currentTarget;
     const pid = e.pointerId;
-    const startX = e.clientX;
     const startY = e.clientY;
-    const orig = fabPixelPos(geomRef.current.fabRx, geomRef.current.fabRy);
+    // What the last move asked for: a move's render can come after the release, so placeRef may not hold it yet.
+    let latest = placeRef.current;
+    const startTop = ballTop(latest);
     let moved = false;
+    draggedRef.current = false;
     try {
       el.setPointerCapture(pid);
     } catch {
@@ -364,30 +299,30 @@ export function FloatingAiDock({
 
     const onMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pid) return;
-      const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
-      if (!moved && dx * dx + dy * dy > 25) {
+      if (!moved) {
+        if (Math.abs(dy) < DRAG_START) return;
         moved = true;
-        setFabDragging(true);
+        setBallDragging(true);
+      }
+      const { min, max } = ballRange();
+      const top = Math.max(min, Math.min(max, startTop + dy));
+      latest = { ...latest, ball: max > min ? (top - min) / (max - min) : 1 };
+      setPlace(latest);
+    };
+
+    const finish = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      cleanup();
+      try {
+        el.releasePointerCapture(pid);
+      } catch {
+        /* ignore */
       }
       if (!moved) return;
-      const nextRatio = fabRatioFromPixel(orig.x + dx, orig.y + dy);
-      setGeom((g) => ({ ...g, fabRx: nextRatio.rx, fabRy: nextRatio.ry }));
-    };
-
-    const finish = (ev?: PointerEvent) => {
-      if (ev && ev.pointerId !== pid) return;
-      cleanup();
-      try {
-        el.releasePointerCapture(pid);
-      } catch {
-        /* ignore */
-      }
-      setFabDragging(false);
-      if (moved) {
-        fabSuppressUntilRef.current = Date.now() + 180;
-        saveGeom(geomRef.current);
-      }
+      draggedRef.current = true;
+      setBallDragging(false);
+      savePlace(latest);
     };
 
     const cleanup = () => {
@@ -403,96 +338,18 @@ export function FloatingAiDock({
     window.addEventListener("pointercancel", finish);
   };
 
-  const onFabClick = () => {
-    if (Date.now() < fabSuppressUntilRef.current) return;
-    openNearFab();
-  };
-
-  /* -------------------- 2) 浮窗标题栏：上下左右拖动 + 停靠脱离 + 右缘吸附展开 -------------------- */
-
-  const onHeadDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest("button")) return;
-    e.preventDefault();
-    activeCleanupRef.current?.();
-    const el = e.currentTarget;
-    const pid = e.pointerId;
-    const g0 = geomRef.current;
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const origX = g0.docked ? window.innerWidth - g0.w - 10 : g0.x;
-    const origY = g0.docked ? 46 : g0.y;
-    const origW = g0.w;
-    let detached = !g0.docked;
-    snapRightRef.current = false;
-    setSnapRight(false);
-    setWinDragging(true);
-    try {
-      el.setPointerCapture(pid);
-    } catch {
-      /* ignore */
+  const onBallClick = () => {
+    if (draggedRef.current) {
+      draggedRef.current = false;
+      return;
     }
-
-    const onMove = (ev: PointerEvent) => {
-      if (ev.pointerId !== pid) return;
-      const dx = ev.clientX - startX;
-      const dy = ev.clientY - startY;
-      if (!detached) {
-        if (dx * dx + dy * dy < 36) return;
-        detached = true;
-      }
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const curH = geomRef.current.h;
-      const nx = Math.max(10, Math.min(vw - origW - 10, origX + dx));
-      const ny = Math.max(44, Math.min(vh - curH - 10, origY + dy));
-      setGeom((g) => ({ ...g, docked: false, x: nx, y: ny }));
-      const shouldSnap = ev.clientX >= vw - 28 || nx + origW >= vw - 14;
-      if (shouldSnap !== snapRightRef.current) {
-        snapRightRef.current = shouldSnap;
-        setSnapRight(shouldSnap);
-      }
-    };
-
-    const finish = (ev?: PointerEvent) => {
-      if (ev && ev.pointerId !== pid) return;
-      cleanup();
-      try {
-        el.releasePointerCapture(pid);
-      } catch {
-        /* ignore */
-      }
-      setWinDragging(false);
-      const shouldDock = snapRightRef.current;
-      snapRightRef.current = false;
-      setSnapRight(false);
-      if (shouldDock) {
-        setGeom((g) => {
-          const next = { ...g, docked: true };
-          saveGeom(next);
-          return next;
-        });
-      } else {
-        saveGeom(geomRef.current);
-      }
-    };
-
-    const cleanup = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", finish);
-      if (activeCleanupRef.current === cleanup) activeCleanupRef.current = null;
-    };
-
-    activeCleanupRef.current = cleanup;
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", finish);
+    if (open) onClose();
+    else onOpen();
   };
 
-  /* -------------------- 3) 四边/四角调尺寸 -------------------- */
+  /* -------------------- 2) Resize from the edges away from the ball -------------------- */
 
-  const onResizeDown = (dir: ResizeDir) => (e: React.PointerEvent<HTMLDivElement>) => {
+  const onResizeDown = (edge: ResizeEdge) => (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
@@ -501,7 +358,9 @@ export function FloatingAiDock({
     const pid = e.pointerId;
     const startX = e.clientX;
     const startY = e.clientY;
-    const orig = geomRef.current;
+    // What the last move asked for, as in onBallDown
+    let latest = placeRef.current;
+    const start = winBox(latest);
     setResizing(true);
     try {
       el.setPointerCapture(pid);
@@ -511,37 +370,22 @@ export function FloatingAiDock({
 
     const onMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pid) return;
-      const dx = ev.clientX - startX;
-      const dy = ev.clientY - startY;
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      let { x, y, w, h } = orig;
-
-      if (dir.includes("w")) {
-        const maxW = orig.docked ? Math.min(780, vw - 24) : orig.x + orig.w - 10;
-        const nextW = Math.max(340, Math.min(maxW, orig.w - dx));
-        if (!orig.docked) x = orig.x + (orig.w - nextW);
-        w = nextW;
-      }
-      if (dir.includes("e") && !orig.docked) {
-        const maxW = vw - orig.x - 10;
-        w = Math.max(340, Math.min(maxW, orig.w + dx));
-      }
-      if (dir.includes("n") && !orig.docked) {
-        const maxH = orig.y + orig.h - 44;
-        const nextH = Math.max(360, Math.min(maxH, orig.h - dy));
-        y = orig.y + (orig.h - nextH);
-        h = nextH;
-      }
-      if (dir.includes("s") && !orig.docked) {
-        const maxH = vh - orig.y - 10;
-        h = Math.max(360, Math.min(maxH, orig.h + dy));
-      }
-      setGeom((g) => ({ ...g, x, y, w, h }));
+      const wider = startX - ev.clientX;
+      const taller = start.up ? startY - ev.clientY : ev.clientY - startY;
+      const next = {
+        ...latest,
+        w: edge === "far" ? start.width : start.width + wider,
+        h: edge === "w" ? start.height : start.height + taller,
+      };
+      // The size drawn is kept, not the one asked for, so a size past this viewport's room does not come back on a
+      // larger one.
+      const box = winBox(next);
+      latest = { ...next, w: box.width, h: box.height };
+      setPlace(latest);
     };
 
-    const finish = (ev?: PointerEvent) => {
-      if (ev && ev.pointerId !== pid) return;
+    const finish = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
       cleanup();
       try {
         el.releasePointerCapture(pid);
@@ -549,7 +393,7 @@ export function FloatingAiDock({
         /* ignore */
       }
       setResizing(false);
-      saveGeom(geomRef.current);
+      savePlace(latest);
     };
 
     const cleanup = () => {
@@ -563,14 +407,6 @@ export function FloatingAiDock({
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", finish);
-  };
-
-  const toggleDocked = () => {
-    setGeom((g) => {
-      const next = clampGeom({ ...g, docked: !g.docked });
-      saveGeom(next);
-      return next;
-    });
   };
 
   const handleSubmit = () => {
@@ -582,129 +418,86 @@ export function FloatingAiDock({
     actions.send(text);
   };
 
-  if (!open) {
-    const fabPos = fabPixelPos(geom.fabRx, geom.fabRy);
-    let tipTitle = t("共视 AI（{label}）· 点击展开，按住拖动", { label: viewport.label });
-    if (running) {
-      tipTitle = t("正在分析：{status} · 点击查看", { status: snapshot.statusText || t("思考中…") });
-    } else if (hasUnread) {
-      tipTitle = t("共视 AI 已完成分析 · 点击查看结果");
-    }
-    return (
-      <button
-        type="button"
-        id="coai-fab"
-        className={`coai-fab${fabDragging ? " dragging" : ""}${running ? " is-running" : ""}`}
-        style={{ left: fabPos.x, top: fabPos.y }}
-        title={tipTitle}
-        aria-label={running ? t("共视 AI 正在分析，点击展开") : t("打开共视 AI")}
-        onPointerDown={onFabDown}
-        onClick={onFabClick}
-      >
-        {running && <span className="coai-fab-ring" aria-hidden="true" />}
-        {!running && hasUnread && <span className="coai-fab-unread" aria-hidden="true" />}
-        <svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true">
-          <path
-            d="M4.2 5.2A2.2 2.2 0 0 1 6.4 3h7.2a2.2 2.2 0 0 1 2.2 2.2v6.6a2.2 2.2 0 0 1-2.2 2.2H9.6l-3.3 2.6a.6.6 0 0 1-.97-.47V14H6.4a2.2 2.2 0 0 1-2.2-2.2V5.2Z"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-          />
-          <circle cx="8" cy="8.6" r="1" fill="currentColor" />
-          <circle cx="12" cy="8.6" r="1" fill="currentColor" />
-        </svg>
-      </button>
-    );
+  let launcherTitle = t("Screen-sharing AI ({label})", { label: viewport.label });
+  if (running) {
+    launcherTitle = t("Analyzing: {status} · Click to view", { status: statusText || t("Thinking…") });
+  } else if (hasUnread) {
+    launcherTitle = t("Screen-sharing AI finished analysis · Click to view results");
   }
+  const box = winBox(place);
+  const ball = (
+    <button
+      type="button"
+      id="coai-fab"
+      ref={ballRef}
+      className={`coai-fab${drawn ? " under" : ""}${running ? " is-running" : ""}${ballDragging ? " dragging" : ""}`}
+      style={{ top: ballTop(place), right: box.right }}
+      title={`${launcherTitle}\n${t("Drag up or down to move it")}`}
+      aria-label={running ? t("Screen-sharing AI is analyzing, click to expand") : t("Open screen-sharing AI")}
+      aria-expanded={open}
+      aria-controls={drawn ? "coai-win" : undefined}
+      aria-hidden={drawn || undefined}
+      tabIndex={drawn ? -1 : undefined}
+      onPointerDown={onBallDown}
+      onClick={onBallClick}
+    >
+      {running && <span className="coai-fab-ring" aria-hidden="true" />}
+      {!running && hasUnread && !open && <span className="coai-fab-unread" aria-hidden="true" />}
+      <SparkleIcon size={16} />
+    </button>
+  );
 
-  let winLayoutClass = "";
-  let winStyle: { left?: number; top?: number; width: number; height?: number } | undefined;
-  if (isMobile) {
-    winLayoutClass = " mobile-sheet";
-  } else if (geom.docked) {
-    winLayoutClass = " docked";
-    winStyle = { width: geom.w };
-  } else {
-    winStyle = { left: geom.x, top: geom.y, width: geom.w, height: geom.h };
-  }
+  if (!drawn) return ball;
 
   return (
     <>
-      {isMobile && <div className="coai-backdrop" onClick={onClose} />}
-      {!isMobile && snapRight && <div className="coai-snap-hint" style={{ width: geom.w }} />}
+      {ball}
       <aside
+        ref={winRef}
         id="coai-win"
-        className={`coai-win${winLayoutClass}${winDragging ? " dragging" : ""}${resizing ? " resizing" : ""}`}
-        style={winStyle}
-        aria-label={t("共视 AI 悬浮窗")}
+        className={`coai-win${box.up ? " up" : ""}${isMobile ? " narrow" : ""}${closing ? " closing" : ""}${resizing ? " resizing" : ""}`}
+        style={{ top: box.top, right: box.right, width: box.width, height: box.height }}
+        aria-label={t("Screen-sharing AI dock")}
+        onAnimationEnd={(e) => {
+          if (e.target === e.currentTarget && closing) finishClosing();
+        }}
       >
-        {isMobile && <div className="coai-sheet-handle" onClick={onClose} aria-hidden="true" />}
         {!isMobile && (
           <>
             <div className="coai-rh coai-rh-w" onPointerDown={onResizeDown("w")} />
-            {!geom.docked &&
-              (["e", "n", "s", "nw", "ne", "sw", "se"] as ResizeDir[]).map((dir) => (
-                <div key={dir} className={`coai-rh coai-rh-${dir}`} onPointerDown={onResizeDown(dir)} />
-              ))}
+            <div className={`coai-rh ${box.up ? "coai-rh-n" : "coai-rh-s"}`} onPointerDown={onResizeDown("far")} />
+            <div className={`coai-rh ${box.up ? "coai-rh-nw" : "coai-rh-sw"}`} onPointerDown={onResizeDown("corner")} />
           </>
         )}
 
-        <div className="coai-head" onPointerDown={isMobile ? undefined : onHeadDown}>
-          {!isMobile && (
-            <span className="coai-head-grip" aria-hidden="true">
-              <svg viewBox="0 0 12 12" width="11" height="11">
-                <circle cx="3.5" cy="3.5" r="1" fill="currentColor" />
-                <circle cx="8.5" cy="3.5" r="1" fill="currentColor" />
-                <circle cx="3.5" cy="8.5" r="1" fill="currentColor" />
-                <circle cx="8.5" cy="8.5" r="1" fill="currentColor" />
-              </svg>
-            </span>
-          )}
-          <span className="coai-head-title" title={snapshot.thread?.title || t("共视 AI")}>
-            {snapshot.thread?.title || t("共视 AI")}
+        <div className="coai-head">
+          <span className="coai-head-title" title={snapshot.thread?.title || t("Screen-sharing AI")}>
+            {snapshot.thread?.title || t("Screen-sharing AI")}
           </span>
           <div className="coai-head-btns">
             {threadsCount > 0 && (
               <button
                 type="button"
                 className="coai-icon-btn"
-                title={t("切换历史对话")}
+                title={t("Switch to past chat")}
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => onOpenHistory(e.currentTarget)}
               >
-                {t("历史 ({n})", { n: threadsCount })}
+                {t("History ({n})", { n: threadsCount })}
               </button>
             )}
             {items.length > 0 && (
-              <button type="button" className="coai-icon-btn" title={t("开启新对话")} onClick={onNewThread}>
+              <button type="button" className="coai-icon-btn" title={t("Start new chat")} onClick={onNewThread}>
                 +
               </button>
             )}
-            {!isMobile && (
-              <button
-                type="button"
-                className={`coai-icon-btn${geom.docked ? " on" : ""}`}
-                title={geom.docked ? t("切回自由悬浮窗") : t("停靠到右侧展开")}
-                onClick={toggleDocked}
-              >
-                <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-                  <rect
-                    x="2"
-                    y="2.5"
-                    width="12"
-                    height="11"
-                    rx="2"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                  />
-                  <path d="M9.5 2.5v11" stroke="currentColor" strokeWidth="1.4" />
-                </svg>
-              </button>
-            )}
-            <button type="button" className="coai-icon-btn" title={t("在全屏 AI 助手页继续")} onClick={onExpandFull}>
-              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+            <button
+              type="button"
+              className="coai-icon-btn"
+              title={t("Continue in full-screen AI assistant")}
+              onClick={onExpandFull}
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <path
                   d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"
                   fill="none"
@@ -715,7 +508,13 @@ export function FloatingAiDock({
                 />
               </svg>
             </button>
-            <button type="button" className="coai-icon-btn" title={t("收起为悬浮球")} onClick={onClose}>
+            <button
+              type="button"
+              className="coai-icon-btn"
+              title={t("Collapse")}
+              aria-label={t("Collapse")}
+              onClick={onClose}
+            >
               ×
             </button>
           </div>
@@ -725,16 +524,16 @@ export function FloatingAiDock({
           <div className="coai-vision-row">
             <i className="coai-vision-dot" aria-hidden="true" />
             <span className="coai-vision-label" title={viewport.summary}>
-              <b>{shareVision ? t("正在共视") : t("已暂停共视")}</b>
+              <b>{shareVision ? t("Sharing screen") : t("Screen sharing paused")}</b>
               {viewport.label}
             </span>
             {shareVision && (
               <button type="button" className="coai-vision-toggle" onClick={() => setPreviewVision((v) => !v)}>
-                {previewVision ? t("收起") : t("所见")}
+                {previewVision ? t("Collapse") : t("In view")}
               </button>
             )}
             <button type="button" className="coai-vision-toggle" onClick={onToggleVision}>
-              {shareVision ? t("暂停") : t("开启")}
+              {shareVision ? t("Pause") : t("Enable")}
             </button>
           </div>
           {shareVision && previewVision && <div className="coai-vision-preview">{viewport.summary}</div>}
@@ -745,8 +544,12 @@ export function FloatingAiDock({
             <div className="coai-empty">
               <div className="coai-empty-tip">
                 {shareVision
-                  ? t("正和你一起看着「{view}」的整页数据，直接提问或选一项开始：", { view: viewport.viewName })
-                  : t("已暂停共享当前屏幕视野，你仍可以直接提问或调工具查全量账本。")}
+                  ? t('Viewing the full "{view}" page with you. Ask a question or pick a prompt to start:', {
+                      view: viewport.viewName,
+                    })
+                  : t(
+                      "Screen sharing is paused. You can still ask questions directly or use tools to query the full local copy of request records.",
+                    )}
               </div>
               {viewport.suggestions.map((s) => (
                 <button
@@ -759,116 +562,27 @@ export function FloatingAiDock({
                   }}
                 >
                   <span>{s.title}</span>
-                  <span aria-hidden="true">↗</span>
+                  <ArrowIcon dir="upRight" />
                 </button>
               ))}
             </div>
           ) : (
             <div className="ai-stream">
-              {items.map((item, idx) => {
-                if (item.role === "user") {
-                  return (
-                    <div key={idx} className="ai-msg-user">
-                      {item.text}
-                    </div>
-                  );
-                }
-                if (item.role === "tool") {
-                  return <CompactToolRow key={idx} item={item} />;
-                }
-                if (item.role === "visual") {
-                  return <ChartView key={idx} visual={item} />;
-                }
-                if (item.role === "action") {
-                  return (
-                    <CompactActionCard
-                      key={item.actionId || idx}
-                      action={item}
-                      running={running}
-                      busyActionId={snapshot.busyActionId}
-                      actions={actions}
-                    />
-                  );
-                }
-                if (item.role === "assistant") {
-                  const metaParts: React.ReactNode[] = [];
-                  if (item.model)
-                    metaParts.push(
-                      <span key="m" className="mono">
-                        {item.model}
-                      </span>,
-                    );
-                  if (item.ms) metaParts.push(`${(item.ms / 1000).toFixed(1)}s`);
-                  if (item.usage) {
-                    metaParts.push(
-                      `${fmtCompact(item.usage.prompt_tokens)}→${fmtCompact(item.usage.completion_tokens)}`,
-                    );
-                  }
-                  return (
-                    <div key={idx} className="ai-msg-bot">
-                      <div className="ai-output">
-                        <MarkdownView text={item.text} />
-                      </div>
-                      <div className="ai-msg-meta">
-                        {metaParts.map((part, pi) => (
-                          <React.Fragment key={pi}>
-                            {pi > 0 && " · "}
-                            {part}
-                          </React.Fragment>
-                        ))}
-                        <span className="grow" />
-                        <button
-                          type="button"
-                          className="text"
-                          onClick={(e) => actions.copyText(item.text, e.currentTarget, t("内容"))}
-                        >
-                          {t("复制")}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                }
-                return null;
-              })}
+              <AiMessages items={items} running={running} busyActionId={snapshot.busyActionId} actions={actions} />
 
-              {pendingCount >= 2 && (
-                <div className="ai-batch-bar">
-                  <span>
-                    {pendingBefore}
-                    <b>{pendingCount}</b>
-                    {pendingAfter}
-                  </span>
-                  <span className="grow" />
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={batchBusy}
-                    onClick={() => actions.batchAction(true)}
-                  >
-                    {batchBusy ? t("执行中…") : t("全部确认执行")}
-                  </button>
-                  <button
-                    type="button"
-                    className="text action"
-                    disabled={batchBusy}
-                    onClick={() => actions.batchAction(false)}
-                  >
-                    {t("全部取消")}
-                  </button>
-                </div>
-              )}
+              {pendingCount >= 2 && !running && <AiBatchBar count={pendingCount} busy={batchBusy} actions={actions} />}
 
               {running &&
-                (snapshot.streamText ? (
+                (streamText ? (
                   <div className="ai-msg-bot">
                     <div className="ai-output">
-                      <MarkdownView text={snapshot.streamText} streaming />
+                      <MarkdownView text={streamText} streaming />
                     </div>
                   </div>
                 ) : (
                   <div className="ai-status-bar">
                     <i className="ai-spinner" />
-                    <span>{snapshot.statusText || t("正在思考…")}</span>
+                    <span>{statusText || t("Thinking…")}</span>
                   </div>
                 ))}
 
@@ -892,18 +606,19 @@ export function FloatingAiDock({
               rows={1}
               placeholder={
                 shareVision
-                  ? t("问眼前「{view}」里的任何内容…", { view: viewport.viewName })
-                  : t("输入问题或配置调整指令…")
+                  ? t("Ask about anything shown in {view}…", { view: viewport.viewName })
+                  : t("Ask a question or request a config change…")
               }
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
+                if (imeKey(e.nativeEvent)) return;
                 if (e.key === "Escape") {
                   e.preventDefault();
                   onClose();
                   return;
                 }
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   if (!running) handleSubmit();
                 }
@@ -916,17 +631,17 @@ export function FloatingAiDock({
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => actions.openModelPicker(e.currentTarget)}
               >
-                {snapshot.model || t("选择模型")}
+                {snapshot.model || t("Select model")}
                 <ChevronIcon />
               </button>
               <span className="grow" />
               {running ? (
                 <button type="button" className="btn-stop" onClick={actions.stop}>
-                  {t("停止")}
+                  {t("Stop")}
                 </button>
               ) : (
                 <button type="button" className="btn-primary" disabled={!draft.trim()} onClick={handleSubmit}>
-                  {t("发送")}
+                  {t("Send")}
                 </button>
               )}
             </div>

@@ -1,11 +1,11 @@
 // Client for magpie's gateway API: /v1/magpie/usage/requests, /v1/magpie/quotas, the
 // /v1/magpie/admin/ endpoints that need an admin key, /v1/models and /v1/chat/completions.
+import crypto from "node:crypto";
 import http from "node:http";
 import https from "node:https";
+import { MAGPIE_LOCAL_ADDR } from "../shared/constants.ts";
 import { msg, t } from "../shared/i18n.ts";
 import type { AiUsage } from "../shared/types.ts";
-
-export { localDate } from "./util.ts";
 
 /* ------------------------------ Response shapes ------------------------------ */
 // Only the fields this plugin reads are declared; magpie may send more.
@@ -19,6 +19,9 @@ export interface RawRequestRow {
   provider?: string;
   providerName?: string;
   providerAccount?: string;
+  /** Fingerprint and name of the upstream API key that served the try. */
+  providerKeyId?: string;
+  providerKeyName?: string;
   access?: string;
   callerKeyId?: string;
   callerKeyName?: string;
@@ -28,6 +31,12 @@ export interface RawRequestRow {
   ep?: string;
   session?: string;
   native_session?: string;
+  subagent?: string;
+  /** What the agent made the call for when it is not a conversation turn (review, compact …). */
+  kind?: string;
+  tier_served?: string;
+  /** "" for the gateway's own calls; "log" for calls read from agent session files, "reported", "probe" … */
+  source?: string;
   stop?: string;
   in?: number;
   out?: number;
@@ -40,48 +49,124 @@ export interface RawRequestRow {
   priced?: boolean;
   status?: number;
   err?: string;
+  err_type?: string;
   rejected?: boolean;
+  /** The agent canceled the request before it was answered (usage.Record.Canceled); omitted when false. */
+  canceled?: boolean;
+  /** A failed try that handed its request on to the next try; the request's outcome is a later row. */
+  handed_on?: boolean;
+  /** Tries made at the request this row ends, when more than one. */
+  tries?: number;
   ms?: number;
   ttft_ms?: number;
+  queued_ms?: number;
 }
 
-export interface RequestsResponse {
-  rows?: RawRequestRow[];
-  series?: { time: string }[];
+/**
+ * One point of a page's chart. `time` is RFC 3339 in magpie's day zone: its time zone moved back by
+ * its day start. `label` is the wall-clock hour ("09") in an hourly series.
+ */
+export interface SeriesPoint {
+  time: string;
+  label?: string;
+  /**
+   * The point's totals (magpie's usage.Totals) over its rows but the rejected ones and magpie's own
+   * calls: requests (rows not handed on), of them the canceled and, apart from those, the failed
+   * ones, tokens of every try, and the cost of the priced ones.
+   */
   calls?: number;
   errors?: number;
   canceled?: number;
-  retried?: number;
-  unpriced?: number;
-  /** Number of matching requests; with `retried=1`, the number of retried requests. */
+  input?: number;
+  output?: number;
+  cache_read?: number;
+  cache_write?: number;
+  cost?: number;
+}
+
+/** The totals of a page or of a point of its series. */
+export type PageTotals = Omit<SeriesPoint, "time" | "label">;
+
+/**
+ * A page of /v1/magpie/usage/requests: the period it read, which magpie gives back as asked when it
+ * knows it, and up to `limit` of its rows. `series` is by hour for one day or a range with minute
+ * ends of up to 48 hours, by day for a range of up to 60 days, and by week beyond.
+ */
+export interface RequestsResponse {
+  period?: string;
+  /** How many rows the period has, counted in the totals or not. */
   total?: number;
+  rows?: RawRequestRow[];
+  series?: SeriesPoint[];
+  /** The totals of the whole period, as SeriesPoint's. */
+  calls?: number;
+  errors?: number;
+  canceled?: number;
+  input?: number;
+  output?: number;
+  cache_read?: number;
+  cache_write?: number;
+  cost?: number;
 }
 
 export interface QuotaWindow {
   name?: string;
   used?: number;
-  startsAt?: string;
   resetsAt?: string;
+  /** No cap; `used` means nothing. */
+  unlimited?: boolean;
+  /** Using it up does not stop the account (extra credits beside the main allowance). */
+  aside?: boolean;
+  /** The window is its `display` text alone; `used` is no reading. */
+  text?: boolean;
+  display?: string;
+  /** An allowance apart from the account's own, and the shared pool the window draws on. */
+  lane?: string;
+  pool?: string;
+  /** Count used of `limit`, in `unit`, when the vendor counts the window so. */
+  amount?: number;
+  limit?: number;
+  unit?: string;
+  /** When the soonest credits batch expires apart from the reset, and how much of it, in `unit`. */
+  runsOutAt?: string;
+  runsOut?: number;
+  /** magpie's reckoning of the whole window; `since` is the window start. */
   holds?: { since?: string } | null;
+  holdsWhy?: string;
 }
 
 export interface QuotaEntry {
   provider: string;
+  /** subscription, plan (bought with a key) or balance (a key's money). */
+  kind?: string;
   user?: string;
   alias?: string;
   name?: string;
   plan?: string;
   balance?: string;
   windows?: QuotaWindow[];
+  /** When the windows were read; `asOf` is set when the reading is a kept one instead of a new one. */
+  readAt?: string;
+  asOf?: string;
+  /** End of the plan's paid time; `renew` is "auto", "off" or empty when unknown. */
+  until?: string;
+  renew?: string;
+  /** Rate-limit reset credits the account holds, each with its expiry. */
+  resets?: { count?: number; until?: string; each?: { until?: string }[] } | null;
+  /** Name of the remote magpie the account belongs to; empty for this computer's own. */
+  from?: string;
+  lastServedAt?: string;
 }
 
 export interface QuotasResponse {
   data?: QuotaEntry[];
 }
 
+/** One reading of a window; `start` and `resetsAt` bound the cycle it was read in. */
 export interface QuotaHistoryPoint {
   at: string;
   left: number;
+  start?: string;
   resetsAt?: string;
 }
 
@@ -98,6 +183,9 @@ export interface QuotasHistoryResponse {
 /** One account of /v1/magpie/accounts. */
 export interface AccountRecord {
   provider?: string;
+  /** "account" for a signed-in account, "key" for an upstream API key. */
+  kind?: string;
+  /** For a key, the fingerprint request rows carry as providerKeyId. */
   id?: string;
   user?: string;
   label?: string;
@@ -120,9 +208,18 @@ export interface GatewayKeyLimit {
   spent?: boolean;
 }
 
+/** A limit as magpie stores it on a key; one that caps nothing is not counted among the key's limits. */
+export interface GatewayKeyStoredLimit {
+  tokens?: number;
+  cost?: number;
+  usedPct?: number;
+}
+
 export interface GatewayKeyRecord {
   id: string;
   name: string;
+  limit?: GatewayKeyStoredLimit | null;
+  moreLimits?: GatewayKeyStoredLimit[] | null;
   masked?: string;
   off?: boolean;
   admin?: string;
@@ -258,22 +355,42 @@ export interface HttpResult {
 }
 
 export type HttpGet = (url: string, headers: Record<string, string>, timeoutMs: number) => Promise<HttpResult>;
+export type HttpPost = (
+  url: string,
+  headers: Record<string, string>,
+  body: string,
+  timeoutMs: number,
+) => Promise<HttpResult>;
 
 const httpAgent = new http.Agent({ keepAlive: true, maxSockets: 16 });
 const httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 16 });
 
 /**
- * Uses node:http instead of fetch: Node's fetch adds Sec-Fetch-Mode, and magpie's admin endpoints
- * reject requests carrying Origin or Sec-Fetch-* headers as coming from a web page.
+ * A GET, or with `body` a JSON POST. Uses node:http instead of fetch: Node's fetch adds Sec-Fetch-Mode,
+ * and magpie's admin endpoints reject requests carrying Origin or Sec-Fetch-* headers as coming from a
+ * web page.
  */
-function httpGet(url: string, headers: Record<string, string>, timeoutMs: number): Promise<HttpResult> {
+function httpRequest(
+  url: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+  body?: string,
+): Promise<HttpResult> {
   // Socket callbacks may run in another request's language context, so the error is made here.
-  const timedOut = new TextError(msg("{url} 超时"), { url });
+  const timedOut = new TextError(msg("{url} timed out"), { url });
   return new Promise((resolve, reject) => {
     const isHttps = url.startsWith("https:");
-    const req = (isHttps ? https : http).get(
+    const req = (isHttps ? https : http).request(
       url,
-      { headers, timeout: timeoutMs, agent: isHttps ? httpsAgent : httpAgent },
+      {
+        method: body === undefined ? "GET" : "POST",
+        headers:
+          body === undefined
+            ? headers
+            : { ...headers, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) },
+        timeout: timeoutMs,
+        agent: isHttps ? httpsAgent : httpAgent,
+      },
       (res) => {
         const chunks: Buffer[] = [];
         res.on("data", (c: Buffer) => chunks.push(c));
@@ -283,6 +400,7 @@ function httpGet(url: string, headers: Record<string, string>, timeoutMs: number
     );
     req.on("timeout", () => req.destroy(timedOut));
     req.on("error", reject);
+    req.end(body);
   });
 }
 
@@ -315,18 +433,56 @@ export class TextError extends Error {
   }
 }
 
+/** magpie's error message: `{error: {message}}` from its API, `{error: "..."}` from its management API's own checks. */
 function errorMessageOf(body: unknown): string {
   if (!body || typeof body !== "object" || !("error" in body)) return "";
   const err = body.error;
+  if (typeof err === "string") return err;
   return err && typeof err === "object" && "message" in err && typeof err.message === "string" ? err.message : "";
 }
 
-function ttlFor(path: string): number {
-  if (path.startsWith("admin/")) return 30000;
-  if (/period=(30d|all)\b/.test(path)) return 300000;
-  if (/period=7d/.test(path)) return 120000;
-  return 30000;
+/** The error of a call magpie answered with `status` outside 2xx: its message, else the answer's start. */
+function apiErrorOf(status: number, text: string): ApiError {
+  let body: unknown = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    /* not JSON: the text is the message */
+  }
+  return new ApiError(status, errorMessageOf(body) || text.slice(0, 200) || `HTTP ${status}`);
 }
+
+/** The JSON answer of a call to `path`; throws magpie's error, or when a 2xx answer is not JSON. */
+function answerOf<T>(status: number, text: string, path: string): T {
+  if (status < 200 || status >= 300) throw apiErrorOf(status, text);
+  let body: unknown = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    /* reported below */
+  }
+  if (body === null) throw new TextError(msg("{path} did not return JSON"), { path }, 502);
+  return body as T;
+}
+
+/** A cached path that views read besides the ledger. */
+export type MagpieSource =
+  | "quotas"
+  | "quotas/history"
+  | "accounts"
+  | "trace"
+  | "admin/gateway-keys"
+  | "admin/account-groups";
+
+/** How long an answer of each source is fresh, and whether it needs the admin key. */
+const SOURCES: Record<MagpieSource, { admin?: boolean; ttlMs: number }> = {
+  quotas: { ttlMs: 60000 },
+  "quotas/history": { ttlMs: 120000 },
+  accounts: { ttlMs: 60000 },
+  trace: { ttlMs: 5000 },
+  "admin/gateway-keys": { admin: true, ttlMs: 30000 },
+  "admin/account-groups": { admin: true, ttlMs: 300000 },
+};
 
 interface CacheEntry {
   at: number;
@@ -346,9 +502,8 @@ export interface MagpieOptions {
   key?: string;
   localAddr?: string;
   get?: HttpGet;
+  post?: HttpPost;
 }
-
-export type QueryValue = string | number | boolean | null | undefined;
 
 export class Magpie {
   localAddr: string;
@@ -356,14 +511,26 @@ export class Magpie {
   base: string;
   key: string;
   httpGet: HttpGet;
+  httpPost: HttpPost;
   cache = new Map<string, CacheEntry>();
+  /** Counts the answers of cached paths that differed from the one before; see changedAt. */
+  version = 0;
+  /** For each cached path, the version at which its answer last changed, and a digest of that answer. */
+  changedAt = new Map<string, { version: number; digest: string }>();
 
-  constructor({ url = "", key = "", localAddr = "127.0.0.1:3425", get = httpGet }: MagpieOptions = {}) {
+  constructor({
+    url = "",
+    key = "",
+    localAddr = MAGPIE_LOCAL_ADDR,
+    get = httpRequest,
+    post = (url, headers, body, timeoutMs) => httpRequest(url, headers, timeoutMs, body),
+  }: MagpieOptions = {}) {
     this.localAddr = localAddr;
     this.remote = Boolean(url);
     this.base = (url || `http://${localAddr}`).replace(/\/+$/, "");
     this.key = key;
     this.httpGet = get;
+    this.httpPost = post;
   }
 
   /** Changes the gateway address or admin key; clears the cache so the change applies at once. */
@@ -385,68 +552,118 @@ export class Magpie {
     return Boolean(this.key);
   }
 
+  /** The key as an Authorization header where it is sent (see MagpieOptions.key); none elsewhere. */
+  private authHeader(admin: boolean): Record<string, string> {
+    return this.key && (admin || this.remote) ? { Authorization: `Bearer ${this.key}` } : {};
+  }
+
   /**
-   * After the TTL expires the stale value is returned while a refresh runs in the background, so
-   * switching views and pages never waits for magpie. Longer periods get longer TTLs: 30-day totals
-   * barely move within minutes.
+   * The answer `read` gives, kept under `key` for `ttlMs`. After the TTL expires the stale value is
+   * returned while a refresh runs in the background, so switching views and pages never waits for magpie.
    */
-  get<T>(path: string, { admin = false, ttlMs = ttlFor(path) }: { admin?: boolean; ttlMs?: number } = {}): Promise<T> {
-    const hit = this.cache.get(path);
-    if (hit) {
-      if (!hit.ok || Date.now() - hit.at < ttlMs) return hit.value as Promise<T>;
-      if (!hit.refreshing) {
-        hit.refreshing = true;
-        this.load(path, admin).catch(() => {
-          hit.refreshing = false;
-        });
-      }
-      return hit.value as Promise<T>;
-    }
-    return this.load<T>(path, admin);
-  }
-
-  async fetchJson<T>(path: string, admin: boolean): Promise<T> {
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (this.key && (admin || this.remote)) headers.Authorization = `Bearer ${this.key}`;
-    const { status, text } = await this.httpGet(`${this.base}/v1/magpie/${path}`, headers, 60000);
-    let body: unknown = null;
-    try {
-      body = JSON.parse(text);
-    } catch {
-      /* reported by status below */
-    }
-    if (status < 200 || status >= 300)
-      throw new ApiError(status, errorMessageOf(body) || text.slice(0, 200) || `HTTP ${status}`);
-    if (body === null) throw new TextError(msg("{path} 返回的不是 JSON"), { path }, 502);
-    return body as T;
-  }
-
-  /** One page of request rows, newest first, at most 500 per page. Not cached; used by the ledger. */
-  page(period: string, offset = 0): Promise<RequestsResponse> {
-    return this.fetchJson<RequestsResponse>(
-      `usage/requests?period=${encodeURIComponent(period)}&limit=500&offset=${offset}`,
-      false,
-    );
-  }
-
-  load<T>(path: string, admin: boolean): Promise<T> {
-    const value = this.fetchJson<T>(path, admin);
+  private cached<T>(key: string, ttlMs: number, read: () => Promise<T>): Promise<T> {
+    const hit = this.cache.get(key);
+    if (hit && (!hit.ok || hit.refreshing || Date.now() - hit.at < ttlMs)) return hit.value as Promise<T>;
+    const value = read();
     const entry: CacheEntry = { at: Date.now(), value, ok: false, refreshing: false };
-    // Registered before it settles so concurrent callers share one request; a background refresh
-    // replaces the old value only once it succeeds.
-    if (!this.cache.get(path)?.ok) this.cache.set(path, entry);
+    // A first read is registered before it settles so concurrent callers share one request; a
+    // background refresh replaces the stale value only once it succeeds.
+    if (hit) hit.refreshing = true;
+    else this.cache.set(key, entry);
     value.then(
       () => {
         entry.ok = true;
         entry.at = Date.now();
-        this.cache.set(path, entry);
+        this.cache.set(key, entry);
         this.prune();
       },
       () => {
-        if (this.cache.get(path) === entry) this.cache.delete(path);
+        if (this.cache.get(key) === entry) this.cache.delete(key);
+        if (hit) hit.refreshing = false;
       },
     );
-    return value;
+    return (hit?.value ?? value) as Promise<T>;
+  }
+
+  /** GET /v1/magpie/<path>, cached for `ttlMs`; an answer that differs from the one before moves the version on. */
+  get<T>(path: string, { admin = false, ttlMs = 30000 }: { admin?: boolean; ttlMs?: number } = {}): Promise<T> {
+    return this.cached(path, ttlMs, async () => {
+      const { body, text } = await this.fetchBody<T>(path, admin);
+      this.noteAnswer(path, text);
+      return body;
+    });
+  }
+
+  async fetchJson<T>(path: string, admin: boolean): Promise<T> {
+    return (await this.fetchBody<T>(path, admin)).body;
+  }
+
+  private async fetchBody<T>(path: string, admin: boolean): Promise<{ body: T; text: string }> {
+    const headers = { Accept: "application/json", ...this.authHeader(admin) };
+    const { status, text } = await this.httpGet(`${this.base}/v1/magpie/${path}`, headers, 60000);
+    return { body: answerOf<T>(status, text, path), text };
+  }
+
+  /**
+   * One call of magpie's management API (POST /v1/magpie/admin/<call>) with the admin key, and its JSON answer.
+   * Not cached; the cache is cleared after it, so views show the change.
+   */
+  async admin<T = unknown>(call: string, body: Record<string, unknown>): Promise<T> {
+    return this.postJson<T>(`${this.base}/v1/magpie/admin/${call}`, true, body, call);
+  }
+
+  /** A management API read (GET /v1/magpie/admin/<path>), not cached. */
+  adminRead<T = unknown>(path: string): Promise<T> {
+    return this.fetchJson<T>(`admin/${path}`, true);
+  }
+
+  /**
+   * A short-lived key (POST /v1/magpie/keys). magpie issues one to a request from its own computer that sends no
+   * key, as its CLI does; a remote magpie takes the request only with a key allowed to issue them.
+   */
+  issueKey(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.postJson(`${this.base}/v1/magpie/keys`, false, body, "keys");
+  }
+
+  private async postJson<T>(url: string, admin: boolean, body: Record<string, unknown>, path: string): Promise<T> {
+    const headers = { Accept: "application/json", ...this.authHeader(admin) };
+    const { status, text } = await this.httpPost(url, headers, JSON.stringify(body), 60000);
+    return answerOf<T>(status, text, path);
+  }
+
+  /** One page of request rows, newest first, at most 500 per page. Not cached; used by the ledger. */
+  page(period: string, offset = 0, limit = 500): Promise<RequestsResponse> {
+    return this.fetchJson<RequestsResponse>(
+      `usage/requests?period=${encodeURIComponent(period)}&limit=${limit}&offset=${offset}`,
+      false,
+    );
+  }
+
+  /**
+   * Notes an answer of `path`: one that differs from the one before moves the version on. The first
+   * answer does not, as nothing read an earlier one; answers are kept apart from the cache, which
+   * clear() empties.
+   */
+  private noteAnswer(path: string, text: string): void {
+    const digest = crypto.createHash("sha1").update(text).digest("base64");
+    const known = this.changedAt.get(path);
+    if (known?.digest === digest) return;
+    this.changedAt.set(path, { version: known ? ++this.version : this.version, digest });
+  }
+
+  /**
+   * The version at which the answer of any of `paths` (as cached by get) last changed. With
+   * `refresh`, asks again for those whose TTL is over, so that a change shows at a later call.
+   */
+  changedVersion(paths: readonly MagpieSource[], refresh = false): number {
+    let v = 0;
+    for (const p of paths) {
+      const { admin = false, ttlMs } = SOURCES[p];
+      if (admin && !this.hasAdmin) continue;
+      if (refresh) this.get(p, { admin, ttlMs }).catch(() => {});
+      v = Math.max(v, this.changedAt.get(p)?.version ?? 0);
+    }
+    return v;
   }
 
   prune(): void {
@@ -459,96 +676,43 @@ export class Magpie {
     this.cache.clear();
   }
 
-  requests(filter: Record<string, QueryValue>, extra: Record<string, QueryValue> = {}): Promise<RequestsResponse> {
-    const q = new URLSearchParams();
-    const params: Record<string, QueryValue> = { limit: 0, ...filter, ...extra };
-    for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== null && v !== "") q.set(k, String(v));
-    }
-    return this.get<RequestsResponse>(`usage/requests?${q}`);
-  }
-
   quotas(): Promise<QuotasResponse> {
-    return this.get("quotas", { ttlMs: 60000 });
+    return this.get("quotas", SOURCES.quotas);
   }
 
   quotasHistory(): Promise<QuotasHistoryResponse> {
-    return this.get("quotas/history", { ttlMs: 120000 });
+    return this.get("quotas/history", SOURCES["quotas/history"]);
   }
 
   accounts(): Promise<AccountsResponse> {
-    return this.get("accounts", { ttlMs: 60000 });
+    return this.get("accounts", SOURCES.accounts);
   }
 
   trace(): Promise<TraceResponse> {
-    return this.get("trace", { ttlMs: 5000 });
+    return this.get("trace", SOURCES.trace);
   }
 
   gatewayKeys(): Promise<GatewayKeysResponse> {
-    return this.get("admin/gateway-keys", { admin: true });
+    return this.get("admin/gateway-keys", SOURCES["admin/gateway-keys"]);
   }
 
   accountGroups(): Promise<AccountGroupsResponse> {
-    return this.get("admin/account-groups", { admin: true, ttlMs: 300000 });
+    return this.get("admin/account-groups", SOURCES["admin/account-groups"]);
   }
 
   /** Models currently offered by the gateway (/v1/models), stale-while-revalidate with 5-minute TTL. */
   models(): Promise<string[]> {
-    const key = "__v1_models__";
-    const hit = this.cache.get(key);
-    if (hit) {
-      if (!hit.ok || Date.now() - hit.at < 300000) return hit.value as Promise<string[]>;
-      if (!hit.refreshing) {
-        hit.refreshing = true;
-        this.loadModels(key).catch(() => {
-          hit.refreshing = false;
-        });
-      }
-      return hit.value as Promise<string[]>;
-    }
-    return this.loadModels(key);
-  }
-
-  private loadModels(key: string): Promise<string[]> {
-    const value = (async (): Promise<string[]> => {
-      const headers: Record<string, string> = { Accept: "application/json" };
-      if (this.key && this.remote) headers.Authorization = `Bearer ${this.key}`;
+    return this.cached("__v1_models__", 300000, async () => {
+      const headers = { Accept: "application/json", ...this.authHeader(false) };
       const { status, text } = await this.httpGet(`${this.base}/v1/models`, headers, 15000);
-      let body: { data?: { id?: string }[] } | null = null;
-      try {
-        body = JSON.parse(text);
-      } catch {
-        /* reported by status below */
-      }
-      if (status < 200 || status >= 300)
-        throw new ApiError(status, errorMessageOf(body) || text.slice(0, 200) || `HTTP ${status}`);
-      return (body?.data || []).map((m) => m.id).filter((id): id is string => Boolean(id));
-    })();
-    const entry: CacheEntry = { at: Date.now(), value, ok: false, refreshing: false };
-    if (!this.cache.get(key)?.ok) this.cache.set(key, entry);
-    value.then(
-      () => {
-        entry.ok = true;
-        entry.at = Date.now();
-        this.cache.set(key, entry);
-        this.prune();
-      },
-      () => {
-        if (this.cache.get(key) === entry) this.cache.delete(key);
-      },
-    );
-    return value;
+      const body = answerOf<{ data?: { id?: string }[] }>(status, text, "/v1/models");
+      return (body.data || []).map((m) => m.id).filter((id): id is string => Boolean(id));
+    });
   }
 
   /** Pre-populates frequently read upstream caches in the background so first view switches never block. */
   warm(): void {
-    const tasks: Promise<unknown>[] = [
-      this.quotas(),
-      this.quotasHistory(),
-      this.accounts(),
-      this.models(),
-      this.requests({ period: "today" }),
-    ];
+    const tasks: Promise<unknown>[] = [this.quotas(), this.quotasHistory(), this.accounts(), this.models()];
     if (this.hasAdmin) {
       tasks.push(this.gatewayKeys(), this.accountGroups());
     }
@@ -568,8 +732,8 @@ export class Magpie {
     onDelta = () => {},
   }: ChatStreamOptions): Promise<ChatResult> {
     // Socket and abort callbacks may run in another request's language context.
-    const timedOut = new Error(t("AI 响应超时"));
-    const stoppedText = t("已停止");
+    const timedOut = new Error(t("AI response timed out"));
+    const stoppedText = t("Stopped");
     return new Promise((resolve, reject) => {
       const reqBody: Record<string, unknown> = {
         model,
@@ -584,9 +748,9 @@ export class Magpie {
         "Content-Type": "application/json",
         "Content-Length": Buffer.byteLength(payload),
         Accept: "text/event-stream",
-        "User-Agent": "magpie-stats-plugin",
+        "User-Agent": "magpie-insights",
+        ...this.authHeader(false),
       };
-      if (this.key && this.remote) headers.Authorization = `Bearer ${this.key}`;
       const target = `${this.base}/v1/chat/completions`;
       const mod = target.startsWith("https:") ? https : http;
       let done = false;
@@ -601,16 +765,7 @@ export class Magpie {
         if (code < 200 || code >= 300) {
           const chunks: Buffer[] = [];
           res.on("data", (c: Buffer) => chunks.push(c));
-          res.on("end", () => {
-            const raw = Buffer.concat(chunks).toString("utf8");
-            let detail = raw.slice(0, 240);
-            try {
-              detail = errorMessageOf(JSON.parse(raw)) || detail;
-            } catch {
-              /* keep the raw text */
-            }
-            finish(new ApiError(code, detail || `HTTP ${code}`));
-          });
+          res.on("end", () => finish(apiErrorOf(code, Buffer.concat(chunks).toString("utf8"))));
           return;
         }
         let buf = "";

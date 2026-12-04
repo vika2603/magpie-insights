@@ -1,0 +1,77 @@
+// Follows a running AI turn on one response until the turn ends or the client goes away. The
+// fetch transport frames events as SSE; the navigation transport, whose page cannot fetch, gets
+// them as <script> chunks at the end of the streamed HTML document.
+import type http from "node:http";
+import type { AiListener, AiStore, AiThread } from "./ai/index.ts";
+
+export interface TurnWriter {
+  event(name: string, data: unknown): void;
+  ping(): void;
+  end(): void;
+}
+
+export function sseWriter(res: http.ServerResponse): TurnWriter {
+  return {
+    event: (name, data) => {
+      if (!res.writableEnded) res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+    },
+    ping: () => {
+      if (!res.writableEnded) res.write(": ping\n\n");
+    },
+    end: () => {
+      if (!res.writableEnded) res.end();
+    },
+  };
+}
+
+const scriptJson = (v: unknown): string => JSON.stringify(v).replace(/</g, "\\u003c");
+
+/** Events call `window.__aiEv` (src/ui/useAiController.ts); `tail` closes the document once the turn ends. */
+export function scriptWriter(res: http.ServerResponse, tail: string): TurnWriter {
+  return {
+    event: (name, data) => {
+      if (!res.writableEnded)
+        res.write(`<script>window.__aiEv&&window.__aiEv(${scriptJson(name)},${scriptJson(data)});</script>\n`);
+    },
+    ping: () => {
+      if (!res.writableEnded) res.write("<!-- ping -->\n");
+    },
+    end: () => {
+      if (!res.writableEnded) res.end(tail);
+    },
+  };
+}
+
+/** `greet` first sends the thread itself; a streamed page already carries it in its state. */
+export function followTurn(
+  res: http.ServerResponse,
+  store: AiStore,
+  thread: AiThread,
+  out: TurnWriter,
+  { greet }: { greet: boolean },
+): void {
+  // The client may have left while the response was being prepared; its close event is past.
+  if (res.destroyed) return;
+  if (greet) out.event("thread", { thread: store.serialize(thread) });
+  if (!thread.running) {
+    out.event("done", { thread: store.serialize(thread), threads: store.list() });
+    out.end();
+    return;
+  }
+  // Proxies close responses that stay silent for long.
+  const ping = setInterval(() => out.ping(), 15000);
+  ping.unref?.();
+  const stop = (): void => {
+    clearInterval(ping);
+    thread.listeners.delete(onEvent);
+  };
+  const onEvent: AiListener = (event, data) => {
+    out.event(event, data);
+    if (event === "done") {
+      stop();
+      out.end();
+    }
+  };
+  thread.listeners.add(onEvent);
+  res.on("close", stop);
+}

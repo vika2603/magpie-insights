@@ -1,51 +1,113 @@
 // Read-only tools of the AI assistant: ledger statistics, costly sessions, magpie's live trace,
 // magpie's configuration, its log and local agent sessions. Results are compact JSON for the model;
-// everything taken from magpie CLI output is passed through maskKeys.
+// magpie CLI output arrives with its keys masked (runMagpieCli).
 
-import { msg } from "../../shared/i18n.ts";
-import { loadLookup } from "../lookup.ts";
-import { windowOf } from "../stats.ts";
-import { activeCooldowns, maskKeys, pctNum, round } from "../util.ts";
+import type { Metric } from "../../shared/constants.ts";
+import { FILTERS, MESSAGE_CHARS, METRICS, OTHER, PERIODS, TIME_DIMS } from "../../shared/constants.ts";
+import type { FilterSpec } from "../../shared/filters.ts";
+import { formatFilterValue, onlyFilterValue, parseFilterValue } from "../../shared/filters.ts";
+import { msg, t } from "../../shared/i18n.ts";
+import type { FilterState } from "../../shared/types.ts";
+import { loadLookup, resolveKey } from "../lookup.ts";
+import { DIMENSIONS, isDimension, windowOf } from "../stats.ts";
+import { activeCooldowns, localDate, maskKeys, modelStamp, pctNum, round, safeErrorMessage } from "../util.ts";
+import { fetchTrace, traceNames } from "../views/common.ts";
 import type { ViewContext } from "../views/index.ts";
-import { accounts, anomalies, overview, parseFilter, requestsView } from "../views/index.ts";
-import { resolveKey, runMagpieCli, SAFE_SETTINGS } from "./cli.ts";
+import { accounts, analysis, anomalies, overview, viewContext as queryContext, requestsView } from "../views/index.ts";
+import { runMagpieCli, SAFE_SETTINGS } from "./cli.ts";
 import type { ReadToolSpec, ToolArgs, ToolContext, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
 
 /** Infers the result type of a spec from `execute` so `summarize` is checked against it. */
 const defineReadTool = <R>(spec: ReadToolSpec<R>): ReadToolSpec<R> => spec;
 
-/**
- * Converts the tool's `period` (a preset, `last:<n>h` or `from..to`) and filters to the page's
- * query string, so the views parse them exactly as they parse the page's filters.
- */
-function makeQueryParams(args: ToolArgs = {}): URLSearchParams {
-  const q = new URLSearchParams();
-  const period = String(args.period || "today").trim();
-  const lastHours = period.match(/^last:(\d+)h$/);
-  if (period.includes("..")) {
-    const [from, to] = period.split("..");
-    q.set("period", "custom");
-    q.set("from", from);
-    q.set("to", to);
-  } else if (lastHours) {
-    q.set("period", "hours");
-    q.set("hours", lastHours[1]);
-  } else {
-    q.set("period", period);
-  }
-  for (const k of ["callerKey", "model", "provider", "account", "agent", "status", "session"]) {
-    if (args[k]) q.set(k, String(args[k]));
-  }
-  return q;
+/** The page's limit of a last-N-hours range (views/filter.ts). */
+const MAX_HOURS = 24 * 366;
+const MAX_DAYS = 366;
+const PERIOD_VALUES = `${PERIODS.map(([id]) => id).join(", ")}, <n>h (n up to ${MAX_HOURS}), <n>d (n up to ${MAX_DAYS}), or whole days from..to such as 2026-12-01..2026-12-03`;
+
+/** n of an `<n>h` or `<n>d` period with that unit's cap, else null. */
+function countOf(period: string, unit: "h" | "d", max: number): number | null {
+  const m = period.match(unit === "h" ? /^(?:last:)?(\d{1,4})h$/ : /^(\d{1,4})d$/);
+  const n = m ? Number(m[1]) : 0;
+  return n >= 1 && n <= max ? n : null;
 }
 
-/** View context for the tool's filters; `callerKey` may be given as a key name. */
+/**
+ * Converts the tool's `period` (a preset, `<n>h` until now, or `from..to`) and filters to the page's
+ * query string, so the views parse them exactly as they parse the page's filters. `<n>d`, which the
+ * page's address has no parameter for, comes back as `days`. Unlike the page, which shows today for a
+ * period it cannot read, it throws naming the accepted values.
+ */
+function makeQueryParams(args: ToolArgs): { q: URLSearchParams; days: number | null } {
+  const q = new URLSearchParams();
+  const period = String(args.period ?? "").trim() || "today";
+  const hours = countOf(period, "h", MAX_HOURS);
+  const days = countOf(period, "d", MAX_DAYS);
+  let wholeDays: number | null = null;
+  if (PERIODS.some(([id]) => id === period)) {
+    q.set("period", period);
+  } else if (period.includes("..")) {
+    const [from, to] = period.split("..");
+    q.set("period", "custom");
+    q.set("from", from.trim());
+    q.set("to", to.trim());
+  } else if (hours !== null) {
+    q.set("period", "hours");
+    q.set("hours", String(hours));
+  } else if (days !== null) {
+    wholeDays = days;
+  } else {
+    throw new Error(t("Unknown period: {period}. Use one of: {values}", { period, values: PERIOD_VALUES }));
+  }
+  for (const k of FILTERS) {
+    const spec = filterArg(args[k]);
+    if (spec) q.set(k, formatFilterValue(spec.values, spec.exclude));
+  }
+  return { q, days: wholeDays };
+}
+
+/** A filter argument: the page's parameter syntax, or a list of values of which any matches. */
+function filterArg(v: unknown): FilterSpec | null {
+  if (!Array.isArray(v)) return parseFilterValue(v);
+  const values = v.filter((x) => typeof x === "string" || typeof x === "number").map(String);
+  return parseFilterValue(formatFilterValue(values));
+}
+
+/** View context for the tool's filters; gateway keys may be given by name. */
 async function viewContext(args: ToolArgs, { magpie, ledger }: ToolContext): Promise<ViewContext> {
   const resolved = { ...args };
-  if (resolved.callerKey) resolved.callerKey = (await resolveKey(resolved.callerKey, magpie, ledger)).id;
-  const { api, ui } = parseFilter(makeQueryParams(resolved));
-  return { magpie, ledger, api, ui, win: windowOf(ui) };
+  const keys = filterArg(args.callerKey);
+  if (keys) {
+    const ids = await Promise.all(keys.values.map(async (v) => (await resolveKey(v, magpie, ledger)).id));
+    resolved.callerKey = formatFilterValue(ids, keys.exclude);
+  }
+  const { q, days } = makeQueryParams(resolved);
+  const now = Date.now();
+  const ctx = queryContext(magpie, ledger, q, now);
+  if (days !== null) {
+    const ui: FilterState = { ...ctx.ui, range: "days", days };
+    return { ...ctx, ui, win: windowOf(ui, ctx.clock, now) };
+  }
+  if (q.get("period") === "custom" && ctx.ui.range !== "custom")
+    throw new Error(
+      t(
+        "Invalid date range: {period}. Give dates as YYYY-MM-DD, the first not after the last, and the last not after today ({today})",
+        { period: String(args.period), today: localDate(0, now, ctx.clock) },
+      ),
+    );
+  return ctx;
+}
+
+/** The range and filters a tool's answer covers, with the window's start and end. */
+function scopeOf({ ui, win, clock }: ViewContext): Record<string, unknown> {
+  // Tonight's start is the window's.
+  const { start: _start, split, ...rest } = ui;
+  return {
+    ...rest,
+    ...(split ? { split: modelStamp(split, clock) } : {}),
+    window: { start: win.start > 0 ? modelStamp(win.start, clock) : null, end: modelStamp(win.end, clock) },
+  };
 }
 
 /** Parses JSON output of the magpie CLI; falls back to truncated text. */
@@ -57,28 +119,40 @@ function cliJson(out: string): { data: unknown } | { text: string } {
   }
 }
 
+const filterProp = (what: string) => ({
+  type: "string",
+  description: `Optional filter by ${what}: one value, several separated by commas (any of them), or ! before them to leave them out ("!a,b" is everything but a and b)`,
+});
+
+/** Filters of the usage tools. */
+const FILTER_PROPERTIES = {
+  callerKey: filterProp("gateway key ID or name"),
+  model: filterProp("model name"),
+  provider: filterProp("provider ID"),
+  account: filterProp("upstream account, format provider/email"),
+  agent: filterProp("agent ID"),
+  status: filterProp("HTTP status code"),
+};
+
+const PERIOD_PROPERTY = {
+  type: "string",
+  description: `Time range, default today: today, yesterday, tonight (since the latest 18:00), 24h, 7d or 30d (from midnight 6 or 29 days ago until now), all; <n>h for the last n hours until now (up to ${MAX_HOURS}), such as 36h; <n>d for n whole days ending today so far, from midnight as 7d and 30d (up to ${MAX_DAYS}), such as 14d; or whole days from..to such as 2026-12-01..2026-12-03`,
+};
+
+/** Time range and filters of the usage tools. */
+const USAGE_FILTER_PROPERTIES = {
+  period: PERIOD_PROPERTY,
+  ...FILTER_PROPERTIES,
+};
+
 const queryUsage = defineReadTool({
   name: "query_usage",
   kind: "read",
-  label: msg("查询用量与故障统计"),
+  label: msg("Query usage and failure stats"),
   schema: toolSchema(
     "query_usage",
-    "查询 magpie 任意时间范围和筛选条件下的用量汇总、环比变化、Top 网关 Key、Top 模型、供应商和故障分组。",
-    {
-      type: "object",
-      properties: {
-        period: {
-          type: "string",
-          description: "时间范围：today、yesterday、24h、7d、30d、all、tonight，或自定义如 2026-12-01..2026-12-03",
-        },
-        callerKey: { type: "string", description: "按网关 Key ID 或名称筛选（可选）" },
-        model: { type: "string", description: "按模型名筛选（可选）" },
-        provider: { type: "string", description: "按供应商 ID 筛选（可选）" },
-        account: { type: "string", description: "按上游账号筛选，格式 provider/email（可选）" },
-        agent: { type: "string", description: "按 Agent ID 筛选（可选）" },
-        status: { type: "string", description: "按 HTTP 状态码筛选（可选）" },
-      },
-    },
+    "Query magpie's usage summary for any time range and filters: change versus the previous period, top gateway keys, top models, providers and failure groups.",
+    { type: "object", properties: USAGE_FILTER_PROPERTIES },
   ),
   async execute(args, toolCtx) {
     const ctx = await viewContext(args, toolCtx);
@@ -88,21 +162,27 @@ const queryUsage = defineReadTool({
       loadLookup(toolCtx.magpie),
     ]);
     const k = ov.kpi;
-    const n = ov.counts;
     return {
-      scope: ctx.ui,
+      scope: scopeOf(ctx),
       kpi: {
         costUsd: round(k.cost, 2),
-        requests: n ? n.calls : k.calls,
-        finalErrors: n ? n.errors : null,
-        attemptErrors: k.errors,
-        canceled: n ? n.canceled : k.canceled,
-        retried: n ? n.retried : an.counts.retried,
-        retriedOk: an.counts.retriedOk,
+        requests: k.calls,
+        failedRequests: k.errors,
+        failureRatePct: pctNum(k.failureRate),
+        handedOnTries: k.handedOn,
+        canceled: k.canceled,
+        // Named apart from magpie's own `retried`, which counts only the answered ones.
+        retriedRequests: k.retried,
+        retriedAndAnswered: k.retriedOk,
         rejected: k.rejected,
         hitRatePct: pctNum(k.hitRate),
         avgCostUsd: round(k.avgCost, 4),
         avgTtftMs: round(k.avgTtft, 0),
+        p50TtftMs: round(k.p50Ttft, 0),
+        p95TtftMs: round(k.p95Ttft, 0),
+        avgDurationMs: round(k.avgMs, 0),
+        p50DurationMs: round(k.p50Ms, 0),
+        p95DurationMs: round(k.p95Ms, 0),
         tps: round(k.tps, 1),
         promptOverheadPct: pctNum(k.overheadShare),
       },
@@ -124,7 +204,7 @@ const queryUsage = defineReadTool({
         calls: x.calls,
         avgCostUsd: round(x.avgCost, 4),
         hitRatePct: pctNum(x.hitRate),
-        attemptErrors: x.errors,
+        failedRequests: x.errors,
         rejected: x.rejected,
         topModel: x.topModel?.model || null,
       })),
@@ -138,7 +218,7 @@ const queryUsage = defineReadTool({
           calls: x.calls,
           avgCostUsd: round(x.avgCost, 4),
           hitRatePct: pctNum(x.hitRate),
-          attemptErrors: x.errors,
+          failedRequests: x.errors,
         })),
       topProblems: an.groups.slice(0, 8).map((g) => ({
         kind: g.kind,
@@ -153,32 +233,140 @@ const queryUsage = defineReadTool({
     };
   },
   summarize: (res) =>
-    `$${res.kpi?.costUsd ?? 0} · ${res.kpi?.requests ?? 0} 次请求 · 最终失败 ${res.kpi?.finalErrors ?? 0}`,
+    t("{cost} · {requests} requests · {errors} final failures", {
+      cost: `$${res.kpi?.costUsd ?? 0}`,
+      requests: res.kpi?.requests ?? 0,
+      errors: res.kpi?.failedRequests ?? 0,
+    }),
+});
+
+const PIVOT_DIMS: readonly string[] = [...FILTERS, ...TIME_DIMS];
+const METRIC_UNITS: Partial<Record<Metric, string>> = {
+  cost: "USD",
+  avgCost: "USD per priced request",
+  costPerMTok: "USD per 1M tokens",
+  hitRate: "percent",
+  failureRate: "percent",
+  avgContext: "prompt tokens per request",
+  avgQueue: "ms",
+  avgTtft: "ms",
+  p50Ttft: "ms",
+  p95Ttft: "ms",
+  avgMs: "ms",
+  p50Ms: "ms",
+  p95Ms: "ms",
+  tps: "output tokens per second",
+};
+
+const METRIC_DIGITS: Partial<Record<Metric, number>> = { cost: 4, avgCost: 4, costPerMTok: 4, tps: 1 };
+
+/** A metric value for the model: rates as percentages, money to 4 decimals, the rest rounded. */
+function metricOut(m: Metric, v: unknown): number | null {
+  if (m === "hitRate" || m === "failureRate") return typeof v === "number" ? pctNum(v) : null;
+  return round(v, METRIC_DIGITS[m] ?? 0);
+}
+
+const pivotUsage = defineReadTool({
+  name: "pivot_usage",
+  kind: "read",
+  label: msg("Pivot usage by dimensions"),
+  schema: toolSchema(
+    "pivot_usage",
+    "Group usage by a row dimension and, optionally, a column dimension (a pivot table) for any time range and filters, with each row's value in the previous period of the same length (null when the row had no requests then). Shows the top 40 rows and top 8 columns by the metric (by cost for ratio metrics); the rest are merged into a row or column with other: true. Time columns are never merged; more than 60 hour or day columns switch to the next coarser one (columnsFrom names the dimension asked for). A retried request counts once in requests and failures; a failed try handed on to the next try adds only its tokens and cost.",
+    {
+      type: "object",
+      properties: {
+        row: { type: "string", enum: PIVOT_DIMS, description: "Row dimension, default callerKey" },
+        col: { type: "string", enum: PIVOT_DIMS, description: "Column dimension (optional; omit for rows only)" },
+        metric: { type: "string", enum: METRICS, description: "Metric of the cells, default cost" },
+        sort: {
+          type: "string",
+          description:
+            "Order of all rows before the top 40 are kept, - first for descending: name, total (the metric), delta (change from the previous period), eff:<metric>, col:<column id> (that column's cell). Omit for the top rows by the metric",
+        },
+        ...USAGE_FILTER_PROPERTIES,
+      },
+    },
+  ),
+  async execute(args, toolCtx) {
+    const row = String(args.row || "callerKey");
+    const col = args.col ? String(args.col) : "";
+    const metric = String(args.metric || "cost");
+    for (const d of [row, col]) {
+      if (d && !isDimension(d)) return { error: t("Unknown dimension: {name}", { name: d }) };
+    }
+    if (!(METRICS as readonly string[]).includes(metric))
+      return { error: t("Unknown metric: {name}", { name: metric }) };
+    if (col === row) return { error: t("Rows and columns need different dimensions") };
+    const ctx = await viewContext(args, toolCtx);
+    const d = analysis(ctx, { row, col, metric, sort: typeof args.sort === "string" ? args.sort : "" });
+    const m = d.metric;
+    const head = (x: { id: string; name: string; extra: string }) =>
+      x.id === OTHER
+        ? { other: true, name: "Other" }
+        : { id: x.id, name: x.name, ...(x.extra ? { extra: x.extra } : {}) };
+    return {
+      scope: scopeOf(ctx),
+      row: d.rowDim,
+      col: d.colDim || null,
+      columnsFrom: d.colFrom || null,
+      metric: m,
+      sort: d.sort || null,
+      unit: METRIC_UNITS[m] || "",
+      total: metricOut(m, d.total[m]),
+      previous: d.compare ? { label: d.compare.label, total: metricOut(m, d.compare.total) } : null,
+      columns: d.columns.map((c) => ({ ...head(c), value: metricOut(m, c.stat[m]) })),
+      // `values` follow `columns`; null marks a cell without requests or without a value.
+      rows: d.rows.map((r) => ({
+        ...head(r),
+        value: metricOut(m, r.stat[m]),
+        requests: r.stat.calls,
+        previous: d.compare ? metricOut(m, d.compare.rows[r.id]) : null,
+        ...(d.colDim ? { values: d.columns.map((c) => metricOut(m, r.cells[c.id]?.[m])) } : {}),
+      })),
+    };
+  },
+  summarize: (res) =>
+    t("{n} rows by {dims}", {
+      n: res.rows?.length ?? 0,
+      dims: [res.row, res.col]
+        .filter((x) => x && isDimension(x))
+        .map((x) => t(DIMENSIONS[x as keyof typeof DIMENSIONS].label))
+        .join(" × "),
+    }),
 });
 
 const inspectSessions = defineReadTool({
   name: "inspect_sessions",
   kind: "read",
-  label: msg("检查会话与请求明细"),
+  label: msg("Inspect sessions and request records"),
   schema: toolSchema(
     "inspect_sessions",
-    "查看高耗会话排行，或按会话 ID 查看单次对话的逐条请求明细（模型、账号、上下文大小、缓存命中、耗时、报错）。",
+    "List the costliest sessions, or, given a session ID, the individual requests of that conversation (model, account, context size, cache hits, duration, errors).",
     {
       type: "object",
       properties: {
-        period: { type: "string", description: "时间范围，默认 today" },
-        session: { type: "string", description: "指定会话 ID 时返回该会话的逐条请求；留空返回高耗会话排行" },
-        callerKey: { type: "string", description: "按网关 Key ID 或名称筛选（可选）" },
-        sort: { type: "string", enum: ["cost", "calls", "maxContext", "recent"], description: "排序方式，默认 cost" },
-        limit: { type: "integer", description: "返回条数上限（默认 10，最多 25）" },
+        period: PERIOD_PROPERTY,
+        session: {
+          type: "string",
+          description:
+            "One session ID returns that session's individual requests; several separated by commas, or ! before them to leave them out, rank the sessions that match; leave empty for the costliest-sessions ranking",
+        },
+        ...FILTER_PROPERTIES,
+        sort: {
+          type: "string",
+          enum: ["cost", "calls", "maxContext", "recent"],
+          description: "Sort order, default cost",
+        },
+        limit: { type: "integer", description: "Maximum number of entries returned (default 10, at most 25)" },
       },
     },
   ),
   async execute(args, toolCtx) {
     const ctx = await viewContext(args, toolCtx);
     const lim = Math.min(25, Math.max(1, Number(args.limit) || 10));
-    if (ctx.ui.session) {
-      const session = ctx.ui.session;
+    const session = onlyFilterValue(ctx.ui.session);
+    if (session) {
       const [r, lookup] = await Promise.all([
         requestsView(ctx, { mode: "records", sort: "recent" }),
         loadLookup(toolCtx.magpie),
@@ -202,10 +390,10 @@ const inspectSessions = defineReadTool({
           out: x.out,
           cr: x.cr,
           cw: x.cw,
-          costUsd: round(x.cost, 4),
+          costUsd: x.unpriced ? null : round(x.cost, 4),
           ms: x.ms,
           stop: x.stop,
-          err: x.message || undefined,
+          err: x.message.slice(0, MESSAGE_CHARS) || undefined,
         })),
       };
     }
@@ -231,38 +419,39 @@ const inspectSessions = defineReadTool({
   },
   summarize: (res) =>
     res.session
-      ? `会话 ${res.session.slice(0, 8)} · ${res.records?.length || 0} 条记录`
-      : `${res.totalSessions ?? 0} 个会话`,
+      ? t("Session {id} · {n} records", { id: res.session.slice(0, 8), n: res.records?.length || 0 })
+      : t("{n} sessions", { n: res.totalSessions ?? 0 }),
 });
 
 const getLiveTrace = defineReadTool({
   name: "get_live_trace",
   kind: "read",
-  label: msg("读取实时流量、路由与 Prompt 拆解"),
+  label: msg("Read live traffic, routing, and prompt breakdown"),
   schema: toolSchema(
     "get_live_trace",
-    "读取 magpie 实时的 /v1/magpie/trace：查看当前正在运行的请求、活跃冷却账号、近期请求的路由决策（选中账号与跳过原因）、项目目录（folder）以及 Prompt 逐项 Token 拆解（system/tools/skills/memory/files/results/chat）。",
+    "Read magpie's live /v1/magpie/trace: currently running requests, active cooling-down accounts, routing decisions of recent requests (the chosen account and why others were skipped), the project folder (folder), and the per-item prompt token breakdown (system/tools/skills/memory/files/results/chat).",
     {
       type: "object",
       properties: {
-        includePrompts: { type: "boolean", description: "是否包含近期大请求的 Prompt 构成拆解（默认 true）" },
+        includePrompts: {
+          type: "boolean",
+          description: "Whether to include the prompt composition breakdown of recent large requests (default true)",
+        },
       },
     },
   ),
-  async execute(args, { magpie }) {
-    const [tr, lookup] = await Promise.all([
-      magpie.trace ? magpie.trace().catch(() => null) : Promise.resolve(null),
-      loadLookup(magpie),
-    ]);
-    if (!tr) return { error: "无法读取 /v1/magpie/trace" };
+  async execute(args, { magpie, ledger }) {
+    const [tr, lookup] = await Promise.all([fetchTrace(magpie, ledger), loadLookup(magpie)]);
+    if (!tr) return { error: t("Unable to read /v1/magpie/trace") };
     const routes = tr.routes || [];
+    const names = traceNames(ledger);
     const inFlight = routes
       .filter((r) => r.done === false)
       .map((r) => ({
         id: r.id,
         time: r.time,
-        key: r.callerKeyName,
-        agent: r.agent,
+        key: names.keyName(r),
+        agent: names.agent(r),
         model: r.model,
         folder: r.folder || "",
         account: lookup.labelFor(
@@ -278,7 +467,7 @@ const getLiveTrace = defineReadTool({
         const top = r.order?.[0];
         return {
           time: r.time,
-          key: r.callerKeyName,
+          key: names.keyName(r),
           model: r.model,
           folder: r.folder || "",
           done: r.done,
@@ -308,7 +497,7 @@ const getLiveTrace = defineReadTool({
             .slice(-6)
             .reverse()
             .map((r) => ({
-              key: r.callerKeyName,
+              key: names.keyName(r),
               model: r.model,
               folder: r.folder || "",
               session: r.session ? r.session.slice(0, 10) : "",
@@ -340,15 +529,45 @@ const getLiveTrace = defineReadTool({
     };
   },
   summarize: (res) =>
-    `进行中 ${res.inFlightCount ?? 0} · 冷却 ${Object.keys(res.cooldownAccounts || {}).length} · Prompt 样本 ${res.promptBreakdowns?.length || 0}`,
+    t("{inFlight} in progress · {cooling} cooling down · {samples} prompt samples", {
+      inFlight: res.inFlightCount ?? 0,
+      cooling: Object.keys(res.cooldownAccounts || {}).length,
+      samples: res.promptBreakdowns?.length || 0,
+    }),
 });
+
+/** The fields of a provider in magpie's management API that the assistant is given. */
+interface AdminProvider {
+  id: string;
+  name: string;
+  preset?: string;
+  off?: boolean;
+  ready?: boolean;
+  routing?: string;
+  fallback?: string[];
+  maxConcurrency?: number;
+  models?: (string | { id: string })[];
+}
+
+interface AdminRoutingGroup {
+  id: string;
+  name: string;
+  members?: string[];
+  patterns?: string[];
+  routing?: string;
+  affinity?: string;
+  compact?: number;
+  note?: string;
+  ready?: boolean;
+}
 
 interface MagpieConfigResult {
   keys?: unknown[];
   accountGroups?: unknown[];
   accounts?: unknown[];
-  providers?: string;
-  routingGroups?: string;
+  /** The management API's providers and routing groups, or without an admin key the CLI's listing. */
+  providers?: unknown;
+  routingGroups?: unknown;
   agents?: string;
   settings?: string;
 }
@@ -356,17 +575,17 @@ interface MagpieConfigResult {
 const listMagpieConfig = defineReadTool({
   name: "list_magpie_config",
   kind: "read",
-  label: msg("读取 magpie 当前配置"),
+  label: msg("Read current magpie configuration"),
   schema: toolSchema(
     "list_magpie_config",
-    "读取 magpie 当前配置：网关 Key（ID、限额、账号范围、模型范围、并发）、账号组、上游账号与额度窗口/触顶预测、供应商及 Fallback、路由组、本机 Agent 配置、通用设置。",
+    "Read magpie's current configuration: gateway keys (ID, limits, account scope, model scope, concurrency), account groups, upstream accounts with quota windows and limit-hit forecasts, providers and fallbacks, routing groups, local agent configuration, and general settings.",
     {
       type: "object",
       properties: {
         section: {
           type: "string",
           enum: ["all", "keys", "accounts", "providers", "groups", "agents", "settings"],
-          description: "要查看的配置块，默认 all",
+          description: "Configuration section to read, default all",
         },
       },
     },
@@ -433,13 +652,58 @@ const listMagpieConfig = defineReadTool({
         }));
       }
     }
+    // Providers and routing groups come from magpie's management API, the fields an assistant needs only:
+    // a provider's answer also holds its keys.
+    if (magpie.hasAdmin && (sec === "all" || sec === "providers")) {
+      out.providers = await magpie
+        .adminRead<{ providers?: AdminProvider[] }>("providers")
+        .then(({ providers = [] }) =>
+          JSON.parse(
+            maskKeys(
+              JSON.stringify(
+                providers.map((p) => ({
+                  id: p.id,
+                  name: p.name,
+                  preset: p.preset || undefined,
+                  off: p.off || undefined,
+                  ready: p.ready,
+                  routing: p.routing || undefined,
+                  fallback: p.fallback?.length ? p.fallback : undefined,
+                  maxConcurrency: p.maxConcurrency || undefined,
+                  models: (p.models || []).slice(0, 40).map((m) => (typeof m === "string" ? m : m.id)),
+                })),
+              ),
+            ),
+          ),
+        )
+        .catch((e: unknown) => ({ error: safeErrorMessage(e) }));
+    }
+    if (magpie.hasAdmin && (sec === "all" || sec === "groups")) {
+      out.routingGroups = await magpie
+        .adminRead<{ groups?: AdminRoutingGroup[] }>("routing-groups")
+        .then(({ groups = [] }) =>
+          groups.map((g) => ({
+            id: g.id,
+            name: g.name,
+            members: g.members,
+            match: g.patterns?.length ? g.patterns : undefined,
+            routing: g.routing || undefined,
+            stays: g.affinity || undefined,
+            compact: g.compact || undefined,
+            note: g.note || undefined,
+            ready: g.ready,
+          })),
+        )
+        .catch((e: unknown) => ({ error: safeErrorMessage(e) }));
+    }
     if (!magpie.remote && bin) {
       const cliText = async (cli: string[]): Promise<{ ok: boolean; text: string }> => {
         const r = await runMagpieCli(cli, { bin });
-        return { ok: r.ok, text: maskKeys(r.ok ? r.stdout : r.stderr) };
+        return { ok: r.ok, text: r.ok ? r.stdout : r.stderr };
       };
-      if (sec === "all" || sec === "providers") out.providers = (await cliText(["providers"])).text;
-      if (sec === "all" || sec === "groups") out.routingGroups = (await cliText(["groups"])).text;
+      if (!magpie.hasAdmin && (sec === "all" || sec === "providers"))
+        out.providers = (await cliText(["providers"])).text;
+      if (!magpie.hasAdmin && (sec === "all" || sec === "groups")) out.routingGroups = (await cliText(["groups"])).text;
       if (sec === "all" || sec === "agents") out.agents = (await cliText(["ls"])).text;
       if (sec === "settings") {
         const r = await cliText(["settings", "list"]);
@@ -453,37 +717,38 @@ const listMagpieConfig = defineReadTool({
     }
     return out;
   },
-  summarize: (res) => `Key ${res.keys?.length ?? "—"} · 账号 ${res.accounts?.length ?? "—"}`,
+  summarize: (res) =>
+    t("Keys {keys} · Accounts {accounts}", { keys: res.keys?.length ?? "—", accounts: res.accounts?.length ?? "—" }),
 });
 
 const readMagpieLog = defineReadTool({
   name: "read_magpie_log",
   kind: "read",
-  label: msg("读取 magpie 近期运行日志"),
+  label: msg("Read recent magpie logs"),
   schema: toolSchema(
     "read_magpie_log",
-    "读取本机 magpie 最近的运行日志（自动脱敏密钥），用于排查网关报错、上游连接异常或插件问题。",
+    "Read the recent runtime log of the local magpie (keys are masked automatically) to investigate gateway errors, upstream connection problems or plugin issues.",
     {
       type: "object",
       properties: {
-        lines: { type: "integer", description: "读取尾部行数（默认 80，范围 10~200）" },
-        filter: { type: "string", description: "可选的关键词过滤（不区分大小写）" },
+        lines: { type: "integer", description: "Number of trailing lines to read (default 80, range 10~200)" },
+        filter: { type: "string", description: "Optional keyword filter (case-insensitive)" },
       },
     },
   ),
   async execute(args, { magpie, bin }): Promise<{ lineCount: number; lines: string } | ToolError> {
-    if (magpie.remote || !bin) return { error: "仅本机 magpie 支持读取日志" };
+    if (magpie.remote || !bin) return { error: t("Reading logs is only supported for a local magpie") };
     const n = Math.min(200, Math.max(10, Number(args.lines) || 80));
     const r = await runMagpieCli(["log", "-n", String(n)], { bin });
-    if (!r.ok) return { error: maskKeys(r.stderr) || "读取日志失败" };
-    let lines = maskKeys(r.stdout).split("\n");
+    if (!r.ok) return { error: r.stderr || t("Failed to read logs") };
+    let lines = r.stdout.split("\n");
     const flt = String(args.filter || "")
       .trim()
       .toLowerCase();
     if (flt) lines = lines.filter((l) => l.toLowerCase().includes(flt));
     return { lineCount: lines.length, lines: lines.slice(-120).join("\n").slice(0, 12000) };
   },
-  summarize: (res) => `${res.lineCount ?? 0} 行日志`,
+  summarize: (res) => t("{n} log lines", { n: res.lineCount ?? 0 }),
 });
 
 type AgentSessionsResult = ({ sessionRef: string } | { days: string }) & ({ data: unknown } | { text: string });
@@ -491,54 +756,62 @@ type AgentSessionsResult = ({ sessionRef: string } | { days: string }) & ({ data
 const inspectAgentSessions = defineReadTool({
   name: "inspect_agent_sessions",
   kind: "read",
-  label: msg("查本机 Agent 会话目录与内容"),
+  label: msg("Check local agent session folders and contents"),
   schema: toolSchema(
     "inspect_agent_sessions",
-    "通过本机 magpie sessions 读取本地 Agent 会话按项目目录的花费列表，或查看指定会话（agent:id）的对话摘要以定位为什么消耗大量 token。",
+    "Use the local `magpie sessions` to list local agent sessions with their spend by project folder, or show the conversation digest of one session (agent:id) to find out why it consumed many tokens.",
     {
       type: "object",
       properties: {
         mode: {
           type: "string",
           enum: ["list", "show"],
-          description: "list 列出会话与项目目录花费，show 查看某条会话内容",
+          description: "list: list sessions and spend by project folder; show: view the content of one session",
         },
-        days: { type: "string", description: "mode=list 时的天数如 '1'、'7'、'today'（默认 today）" },
-        folder: { type: "string", description: "mode=list 时按项目目录关键词过滤（可选）" },
-        model: { type: "string", description: "mode=list 时按模型过滤（可选）" },
-        sessionRef: { type: "string", description: "mode=show 时的会话标识，格式 <agent>:<id>" },
-        find: { type: "string", description: "mode=show 时定位包含该关键词的片段（可选）" },
+        days: {
+          type: "string",
+          description: "Number of days for mode=list, such as '1', '7', 'today' (default today)",
+        },
+        folder: { type: "string", description: "For mode=list, filter by project folder keyword (optional)" },
+        model: { type: "string", description: "For mode=list, filter by model (optional)" },
+        sessionRef: { type: "string", description: "Session reference for mode=show, format <agent>:<id>" },
+        find: { type: "string", description: "For mode=show, locate the passages containing this keyword (optional)" },
       },
       required: ["mode"],
     },
   ),
   async execute(args, { magpie, bin }): Promise<AgentSessionsResult | ToolError> {
-    if (magpie.remote || !bin) return { error: "仅本机 magpie 支持读取本地 Agent 会话" };
+    if (magpie.remote || !bin) return { error: t("Reading local agent sessions is only supported for a local magpie") };
     const mode = args.mode || "list";
     if (mode === "show") {
       const ref = String(args.sessionRef || "").trim();
-      if (!ref || !/^[a-z0-9_-]+:[A-Za-z0-9_.:-]+$/.test(ref)) return { error: "sessionRef 格式应为 <agent>:<id>" };
+      if (!ref || !/^[a-z0-9_-]+:[A-Za-z0-9_.:-]+$/.test(ref))
+        return { error: t("sessionRef must be in the format <agent>:<id>") };
       const cli = ["sessions", "show", ref, "--max-chars", "1500", "--json"];
       if (args.find) cli.push("--find", String(args.find).trim());
       const r = await runMagpieCli(cli, { bin, timeoutMs: 25000 });
-      if (!r.ok) return { error: maskKeys(r.stderr) || "读取会话失败" };
-      return { sessionRef: ref, ...cliJson(maskKeys(r.stdout)) };
+      if (!r.ok) return { error: r.stderr || t("Failed to read the session") };
+      return { sessionRef: ref, ...cliJson(r.stdout) };
     }
     const days = String(args.days || "today").trim();
-    if (!/^(today|all|\d+)$/.test(days)) return { error: `无效 days 参数：${days}` };
+    if (!/^(today|all|\d+)$/.test(days)) return { error: t("Invalid days parameter: {days}", { days }) };
     const cli = ["sessions", "--days", days, "--json"];
     if (args.folder) cli.push("--folder", String(args.folder).trim());
     if (args.model) cli.push("--model", String(args.model).trim());
     const r = await runMagpieCli(cli, { bin, timeoutMs: 25000 });
-    if (!r.ok) return { error: maskKeys(r.stderr) || "读取会话列表失败" };
-    return { days, ...cliJson(maskKeys(r.stdout)) };
+    if (!r.ok) return { error: r.stderr || t("Failed to read the session list") };
+    return { days, ...cliJson(r.stdout) };
   },
-  summarize: (res) => ("sessionRef" in res ? `会话 ${res.sessionRef}` : `目录会话（${res.days || "today"}）`),
+  summarize: (res) =>
+    "sessionRef" in res
+      ? t("Session {id}", { id: res.sessionRef })
+      : t("Folder sessions ({days})", { days: res.days || "today" }),
 });
 
 /** In the order of the schemas sent to the model. */
 export const READ_TOOL_SPECS: readonly ReadToolSpec[] = [
   queryUsage,
+  pivotUsage,
   inspectSessions,
   getLiveTrace,
   listMagpieConfig,

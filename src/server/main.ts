@@ -3,56 +3,72 @@
 import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { SERVICE_PORT } from "../shared/constants.ts";
+import { MAGPIE_LOCAL_ADDR, SERVICE_PORT } from "../shared/constants.ts";
 import { AiStore } from "./ai/index.ts";
 import { ConfigStore } from "./config.ts";
 import { Ledger } from "./ledger.ts";
 import { Magpie } from "./magpie.ts";
 import { createServer } from "./server.ts";
+import { loadToken } from "./token.ts";
 import { errorCode } from "./util.ts";
 
 /**
  * Local files per magpie address in the system cache directory, not under ~/.config/magpie, whose
  * files magpie may sync elsewhere.
  */
-function cacheFile(url: string, kind = "requests", ext = "json.gz"): string {
+function cacheDir(): string {
   const home = os.homedir();
   const dir =
-    process.env.MAGPIE_STATS_CACHE ||
+    process.env.MAGPIE_INSIGHTS_CACHE ||
     (process.platform === "darwin"
       ? path.join(home, "Library", "Caches")
       : process.env.XDG_CACHE_HOME || path.join(home, ".cache"));
+  return path.join(dir, "magpie-insights");
+}
+
+/** Path of a local file or directory of one magpie address, without an extension. */
+function cachePath(url: string, kind: string): string {
   const id = crypto
     .createHash("sha256")
     .update(url || "local")
     .digest("hex")
     .slice(0, 12);
-  return path.join(dir, "magpie-stats-plugin", `${kind}-${id}.${ext}`);
+  return path.join(cacheDir(), `${kind}-${id}`);
 }
 
+/** How long a shutdown may write the ledger's copy, and when it exits whatever is left. */
+const CLOSE_MS = 2000;
+const EXIT_MS = 3000;
+
 function main(): void {
-  const port = Number(process.env.MAGPIE_STATS_PORT) || SERVICE_PORT;
+  const port = Number(process.env.MAGPIE_INSIGHTS_PORT) || SERVICE_PORT;
   const configStore = new ConfigStore({
     defaults: {
-      url: (process.env.MAGPIE_STATS_URL || "").trim(),
-      key: (process.env.MAGPIE_STATS_KEY || "").trim(),
-      aiModel: (process.env.MAGPIE_STATS_AI_MODEL || "").trim(),
+      url: (process.env.MAGPIE_INSIGHTS_URL || "").trim(),
+      key: (process.env.MAGPIE_INSIGHTS_KEY || "").trim(),
+      aiModel: (process.env.MAGPIE_INSIGHTS_AI_MODEL || "").trim(),
+    },
+    formSaves: {
+      all: (process.env.MAGPIE_INSIGHTS_SAVED_AT || "").trim(),
+      key: (process.env.MAGPIE_INSIGHTS_KEY_SAVED_AT || "").trim(),
     },
   });
   const eff = configStore.effective();
-  const magpie = new Magpie({ url: eff.url, key: eff.key, localAddr: process.env.MAGPIE_ADDR || "127.0.0.1:3425" });
+  const magpie = new Magpie({ url: eff.url, key: eff.key, localAddr: process.env.MAGPIE_ADDR || MAGPIE_LOCAL_ADDR });
   magpie.warm();
   const makeLedger = (targetUrl: string): Ledger => {
     const l = new Ledger({
-      page: (period, offset) => magpie.page(period, offset),
-      file: cacheFile(targetUrl),
+      page: (period, offset, limit) => magpie.page(period, offset, limit),
+      accounts: () => magpie.accounts(),
+      // A copy of an older format beside it, requests-<id>.json.gz, is converted.
+      dir: cachePath(targetUrl, "requests"),
       source: targetUrl || "local",
-      log: (m) => console.error(`[magpie-stats] ${m}`),
+      log: (m) => console.error(`[magpie-insights] ${m}`),
     });
     l.start();
     return l;
   };
-  const makeAiStore = (targetUrl: string): AiStore => new AiStore(20, cacheFile(targetUrl, "ai-threads", "json"));
+  const makeAiStore = (targetUrl: string): AiStore => new AiStore(20, `${cachePath(targetUrl, "ai-threads")}.json`);
 
   let ledger = makeLedger(eff.url);
   let aiStore = makeAiStore(eff.url);
@@ -64,10 +80,12 @@ function main(): void {
     aiModel: eff.aiModel,
     aiStore,
     configStore,
+    // Kept across restarts; replaced at start once 7 days old or readable by other users (token.ts).
+    apiToken: loadToken(path.join(cacheDir(), "token")),
     // Ledger and AI threads belong to one magpie address; switching addresses starts fresh ones.
     onUrlChanged: (next) => {
-      ledger.stop();
-      aiStore.save(true);
+      void ledger.close();
+      void aiStore.flush();
       ledger = makeLedger(next.url);
       aiStore = makeAiStore(next.url);
       return { ledger, aiStore };
@@ -78,13 +96,15 @@ function main(): void {
   const shutdown = (code = 0): void => {
     if (closing) return;
     closing = true;
-    ledger.stop();
-    // Threads saved while running are shown as interrupted after the next start.
-    aiStore.save(true);
-    server.close(() => process.exit(code));
+    // The rows synced since the last save are written, so the next start reads less of magpie, and
+    // threads saved while running are shown as interrupted after it. The process exits once both
+    // are written, or after EXIT_MS, as the host may not wait for it.
+    const saved = Promise.allSettled([ledger.close(Date.now() + CLOSE_MS), aiStore.flush()]);
+    const exit = (): void => void saved.finally(() => process.exit(code));
+    server.close(exit);
     // SSE and streamed HTML responses would keep close() waiting.
     server.closeAllConnections();
-    setTimeout(() => process.exit(code), 2000).unref();
+    setTimeout(() => process.exit(code), EXIT_MS).unref();
   };
   process.on("SIGTERM", () => shutdown(0));
   process.on("SIGINT", () => shutdown(0));
@@ -99,7 +119,7 @@ function main(): void {
       setTimeout(() => server.listen(port, "127.0.0.1"), 1000);
       return;
     }
-    console.error(`[magpie-stats] listen failed: ${e.message}`);
+    console.error(`[magpie-insights] listen failed: ${e.message}`);
     process.exit(1);
   });
   server.listen(port, "127.0.0.1");

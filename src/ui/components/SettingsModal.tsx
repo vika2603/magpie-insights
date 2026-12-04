@@ -1,36 +1,31 @@
 import type React from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type {
+  ConfigPublicView,
   ConfigSource,
-  PluginState,
-  SettingsConfig,
   SettingsFetchResponse,
   SettingsSaveResponse,
   SettingsTestResponse,
   TestChecks,
-} from "../types";
-import { BrandDot, CheckIcon, ChevronIcon, SearchIcon } from "./Primitives";
-
-function readInitialState(): PluginState | null {
-  try {
-    const el = document.getElementById("state");
-    if (el?.textContent) return JSON.parse(el.textContent) as PluginState;
-  } catch {
-    /* ignore */
-  }
-  return null;
-}
+} from "../../shared/types";
+import { callMagpie, magpieOrigin } from "../magpieBridge";
+import { call, HttpError, mode } from "../transport";
+import { CheckIcon, ChevronIcon, SearchIcon } from "./Icons";
+import { keepTabInside, matchItems, popStyle, useActiveRow } from "./Popovers";
+import { BrandDot, imeKey } from "./Primitives";
 
 function sourceLabel(src: ConfigSource): string {
-  if (src === "file") return t("来自页面设置");
-  if (src === "plugin-options") return t("来自宿主插件 JSON");
-  return t("未设置");
+  if (src === "file") return t("From page settings");
+  if (src === "plugin-options") return t("From host plugin JSON");
+  return t("Not set");
 }
 
-function apiUrl(token: string): string {
-  return `?format=settings&token=${encodeURIComponent(token)}`;
-}
+/** The service restarted with another token, and the transport loads the page again for the new one. */
+const tokenExpired = (e: unknown): boolean => e instanceof HttpError && e.code === "token_expired";
+
+/** How long magpie takes to start the plugin again after its options change, before the page loads again. */
+const RESTART_WAIT_MS = 4000;
 
 type TestResult = { ok: boolean; checks?: TestChecks; error?: string };
 
@@ -40,51 +35,170 @@ function testBannerKind(r: TestResult): string {
 }
 
 function adminStatusText(checks: TestChecks): string {
-  if (checks.adminOk) return t("✓ 正常");
-  if (checks.adminError) return t("✕ 失败（{error}）", { error: checks.adminError });
-  return t("未提供 Key（仅基础用量）");
+  if (checks.adminOk) return t("✓ OK");
+  if (checks.adminError) return t("✕ Failed ({error})", { error: checks.adminError });
+  return t("No key provided (basic usage only)");
 }
 
 function renderTestBody(r: TestResult): React.ReactNode {
-  if (r.error) return <div>{t("测试失败：{error}", { error: r.error })}</div>;
+  if (r.error) return <div>{t("Test failed: {error}", { error: r.error })}</div>;
   if (!r.checks) return null;
   return (
     <div>
       <div>
-        <strong>{r.checks.reachable ? t("✓ 网关连通正常") : t("✕ 无法连接网关")}</strong>
+        <strong>{r.checks.reachable ? t("✓ Gateway connected") : t("✕ Cannot connect to gateway")}</strong>
         {" · "}
         <span>{r.checks.target}</span>
       </div>
-      {r.checks.error && <div>{t("错误：{error}", { error: r.checks.error })}</div>}
+      {r.checks.error && <div>{t("Error: {error}", { error: r.checks.error })}</div>}
       {r.checks.reachable && (
         <div>
-          {t("管理权限：{status}", { status: adminStatusText(r.checks) })}
+          {t("Admin access: {status}", { status: adminStatusText(r.checks) })}
           {" · "}
-          {t("可用模型：{n} 个", { n: r.checks.modelCount })}
+          {t("Available models: {n}", { n: r.checks.modelCount })}
         </div>
       )}
     </div>
   );
 }
 
+/** The default model's picker: a searchable list whose first row, without a search, picks automatically (""). */
+function ModelPickerMenu({
+  rect,
+  models,
+  current,
+  buttonRef,
+  onPick,
+  onClose,
+}: {
+  rect: DOMRect;
+  models: string[];
+  current: string;
+  buttonRef: React.RefObject<HTMLButtonElement | null>;
+  onPick: (model: string) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const matched = useMemo(
+    () =>
+      matchItems(
+        models.map((m) => ({ value: m, name: m })),
+        query,
+      ),
+    [models, query],
+  );
+  const rows = query.trim()
+    ? matched
+    : [{ value: "", name: t("Auto-select (by available gateway model priority)") }, ...matched];
+  const { active, setActive, listRef, onArrow } = useActiveRow(
+    rows.length,
+    Math.max(
+      0,
+      rows.findIndex((x) => x.value === current),
+    ),
+  );
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (menuRef.current?.contains(target) || buttonRef.current?.contains(target)) return;
+      onClose();
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("resize", onClose);
+    requestAnimationFrame(() => searchRef.current?.focus());
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [buttonRef, onClose]);
+
+  const pick = (row: { value: string } | undefined) => {
+    if (!row) return;
+    onPick(row.value);
+    onClose();
+  };
+
+  return (
+    <div
+      ref={menuRef}
+      className="cfg-picker-menu"
+      role="listbox"
+      style={popStyle(rect, rect.width)}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      <div className="cfg-picker-search">
+        <SearchIcon />
+        <input
+          ref={searchRef}
+          type="search"
+          placeholder={t("Search model name…")}
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setActive(0);
+          }}
+          onKeyDown={(e) => {
+            if (imeKey(e.nativeEvent) || onArrow(e)) return;
+            if (e.key === "Enter") {
+              e.preventDefault();
+              pick(rows[active]);
+            }
+          }}
+        />
+      </div>
+      <ul className="cfg-picker-list" ref={listRef}>
+        {rows.map((row, i) => {
+          const cur = row.value === current;
+          return (
+            <li
+              key={row.value || "auto"}
+              role="option"
+              aria-selected={cur}
+              data-i={i}
+              className={`cfg-picker-opt${cur ? " cur" : ""}${i === active ? " sel" : ""}`}
+              onMouseEnter={() => setActive(i)}
+              onClick={() => pick(row)}
+            >
+              {row.value && <BrandDot name={row.value} />}
+              <span className={row.value ? "label mono" : "label"}>{row.name}</span>
+              {cur && (
+                <span className="chk">
+                  <CheckIcon />
+                </span>
+              )}
+            </li>
+          );
+        })}
+        {!matched.length && <li className="cfg-picker-empty">{t("No matching models")}</li>}
+      </ul>
+    </div>
+  );
+}
+
 interface SettingsModalProps {
   open: boolean;
-  token?: string;
-  initialSettings?: SettingsConfig;
-  onSaved?: (resp: SettingsSaveResponse) => void;
+  initialSettings?: ConfigPublicView;
+  /** The models the page state lists, which the dialog shows where it cannot ask the service (navigation mode). */
+  models?: string[];
+  onSaved: (resp: SettingsSaveResponse) => void;
   onClose: () => void;
 }
 
-export function SettingsModal({ open, token: propToken, initialSettings, onSaved, onClose }: SettingsModalProps) {
-  const [token, setToken] = useState(propToken || "");
+export function SettingsModal({ open, initialSettings, models: pageModels, onSaved, onClose }: SettingsModalProps) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
 
-  const [config, setConfig] = useState<SettingsConfig | null>(null);
+  const [config, setConfig] = useState<ConfigPublicView | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [localAddr, setLocalAddr] = useState("127.0.0.1:3425");
   const [canWrite, setCanWrite] = useState(false);
+  // Where the page reaches the service only by page loads (behind a proxy that signs readers in by cookie),
+  // the settings are saved through magpie's window, as the plugin's options (src/server/config.ts).
+  const [viaMagpie, setViaMagpie] = useState(false);
 
   const [keyInput, setKeyInput] = useState("");
   const [showKey, setShowKey] = useState(false);
@@ -92,28 +206,24 @@ export function SettingsModal({ open, token: propToken, initialSettings, onSaved
   const [urlInput, setUrlInput] = useState("");
   const [aiModelInput, setAiModelInput] = useState("");
 
-  // 自定义可搜索模型选择器状态
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
-  const [modelQuery, setModelQuery] = useState("");
   const [pickerRect, setPickerRect] = useState<DOMRect | null>(null);
   const pickerBtnRef = useRef<HTMLButtonElement | null>(null);
-  const pickerMenuRef = useRef<HTMLDivElement | null>(null);
-  const pickerSearchRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const closePicker = useCallback(() => setModelPickerOpen(false), []);
 
   const [loadError, setLoadError] = useState("");
   const [saveMsg, setSaveMsg] = useState<{ kind: "ok" | "bad"; text: string } | null>(null);
   const [testResult, setTestResult] = useState<TestResult | null>(null);
 
-  const propTokenRef = useRef(propToken);
-  propTokenRef.current = propToken;
   const initSettingsRef = useRef(initialSettings);
   initSettingsRef.current = initialSettings;
+  const pageModelsRef = useRef(pageModels);
+  pageModelsRef.current = pageModels;
 
   const loadSettings = useCallback(async () => {
-    const st = readInitialState();
-    const tk = propTokenRef.current || st?.token || "";
-    const initCfg = initSettingsRef.current || st?.settings;
-    setToken(tk);
+    const initCfg = initSettingsRef.current;
     setLoadError("");
     setSaveMsg(null);
     setTestResult(null);
@@ -121,31 +231,39 @@ export function SettingsModal({ open, token: propToken, initialSettings, onSaved
     setClearKey(false);
     setShowKey(false);
     setModelPickerOpen(false);
-    setModelQuery("");
 
     if (initCfg) {
       setConfig(initCfg);
       setUrlInput(initCfg.url || "");
       setAiModelInput(initCfg.aiModel || "");
     }
-    if (!tk) {
-      setLoadError(t("当前页面缺少会话令牌，请刷新后重试。"));
-      return;
-    }
     setLoading(true);
     try {
-      const res = await fetch(apiUrl(tk), { credentials: "include", cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as SettingsFetchResponse;
+      const navigation = (await mode()) === "navigate";
+      setViaMagpie(navigation);
+      if (navigation) {
+        setModels(pageModelsRef.current || []);
+        setCanWrite(false);
+        if (!magpieOrigin()) {
+          setLoadError(
+            t("Settings cannot be saved from this page here; change the plugin's options on magpie's Plugins page."),
+          );
+        }
+        return;
+      }
+      const data = await call<SettingsFetchResponse>("settings");
       setConfig(data.config);
       setModels(Array.isArray(data.models) ? data.models : []);
       setLocalAddr(data.localAddr || "127.0.0.1:3425");
       setCanWrite(Boolean(data.canWrite));
       setUrlInput(data.config.url || "");
       setAiModelInput(data.config.aiModel || "");
-    } catch {
+    } catch (e) {
+      if (tokenExpired(e)) return;
       setLoadError(
-        t("当前环境无法直接访问设置接口（若刚调整 Cloudflare Access Cookie，请重新登录后再试，或在本机桌面端修改）。"),
+        t(
+          "The settings API cannot be accessed directly in this environment (if you just updated the Cloudflare Access Cookie, sign in again and retry, or update settings in the local desktop app).",
+        ),
       );
     } finally {
       setLoading(false);
@@ -161,10 +279,11 @@ export function SettingsModal({ open, token: propToken, initialSettings, onSaved
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !imeKey(e)) {
         if (modelPickerOpen) {
           e.stopPropagation();
           setModelPickerOpen(false);
+          pickerBtnRef.current?.focus();
         } else {
           onClose();
         }
@@ -174,108 +293,128 @@ export function SettingsModal({ open, token: propToken, initialSettings, onSaved
     return () => window.removeEventListener("keydown", onKey);
   }, [open, modelPickerOpen, onClose]);
 
+  // A modal dialog: it takes the focus when it opens, Tab and Shift+Tab go round its own controls, and on closing the
+  // focus goes back to what held it, such as the Settings button.
   useEffect(() => {
-    if (!modelPickerOpen) return;
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (pickerMenuRef.current?.contains(target) || pickerBtnRef.current?.contains(target)) {
-        return;
-      }
-      setModelPickerOpen(false);
+    if (!open) return;
+    const back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    formRef.current?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (dialogRef.current) keepTabInside(dialogRef.current, e);
     };
-    const onResize = () => setModelPickerOpen(false);
-    document.addEventListener("mousedown", onDown);
-    window.addEventListener("resize", onResize);
-    requestAnimationFrame(() => pickerSearchRef.current?.focus());
+    document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("resize", onResize);
+      document.removeEventListener("keydown", onKey);
+      if (back?.isConnected) back.focus({ preventScroll: true });
     };
-  }, [modelPickerOpen]);
+  }, [open]);
 
   if (!open) return null;
 
   const handleTest = async () => {
-    if (!token) return;
     setTesting(true);
     setTestResult(null);
     setSaveMsg(null);
     try {
-      const res = await fetch(apiUrl(token), {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "text/plain;charset=UTF-8" },
-        body: JSON.stringify({
-          action: "test",
-          url: urlInput.trim(),
-          key: keyInput.trim(),
-          clearKey,
-        }),
-        cache: "no-store",
-      });
-      const data = (await res.json()) as SettingsTestResponse;
-      if (!res.ok) {
-        setTestResult({ ok: false, error: data.error || `HTTP ${res.status}` });
-      } else {
-        setTestResult({ ok: Boolean(data.ok), checks: data.checks, error: data.error });
-      }
+      const data = await call<SettingsTestResponse>(
+        "settings",
+        {},
+        { body: { action: "test", url: urlInput.trim(), key: keyInput.trim(), clearKey } },
+      );
+      setTestResult({ ok: Boolean(data.ok), checks: data.checks, error: data.error });
     } catch (err) {
-      setTestResult({ ok: false, error: err instanceof Error ? err.message : t("网络请求失败") });
+      if (tokenExpired(err)) return;
+      setTestResult({ ok: false, error: err instanceof Error ? err.message : t("Network request failed") });
     } finally {
       setTesting(false);
     }
   };
 
+  /** Saves into the plugin's options through magpie's window; magpie then starts the plugin again with them. */
+  const saveThroughMagpie = async () => {
+    const url = urlInput.trim().replace(/\/+$/, "");
+    if (url && !/^https?:\/\/[^/]/i.test(url)) {
+      throw new Error(t("Invalid remote URL format. Enter a full http:// or https:// URL."));
+    }
+    const current = (await callMagpie<Record<string, unknown> | null>("options.get")) || {};
+    const now = new Date().toISOString();
+    // The saved key belongs to the saved address: a new address without a new key clears it.
+    const keySet = Boolean(keyInput.trim()) || clearKey || url !== (config?.url || "");
+    await callMagpie("options.set", {
+      options: {
+        ...current,
+        url,
+        aiModel: aiModelInput.trim(),
+        key: keySet ? keyInput.trim() : (current.key ?? ""),
+        savedAt: now,
+        ...(keySet ? { keySavedAt: now } : {}),
+      },
+    });
+    setKeyInput("");
+    setClearKey(false);
+    setSaveMsg({ kind: "ok", text: t("Saved. magpie starts the plugin again with these settings…") });
+    setTimeout(() => window.location.reload(), RESTART_WAIT_MS);
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token) return;
+    if (viaMagpie) {
+      setSaving(true);
+      setSaveMsg(null);
+      try {
+        await saveThroughMagpie();
+      } catch (err) {
+        setSaveMsg({ kind: "bad", text: err instanceof Error ? err.message : t("Failed to save") });
+        setSaving(false);
+      }
+      return;
+    }
     setSaving(true);
     setSaveMsg(null);
     try {
-      const res = await fetch(apiUrl(token), {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "text/plain;charset=UTF-8" },
-        body: JSON.stringify({
-          action: "save",
-          url: urlInput.trim(),
-          key: keyInput.trim(),
-          clearKey,
-          aiModel: aiModelInput.trim(),
-        }),
-        cache: "no-store",
-      });
-      const data = (await res.json()) as SettingsSaveResponse;
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || t("保存失败（HTTP {status}）", { status: res.status }));
-      }
+      const data = await call<SettingsSaveResponse>(
+        "settings",
+        {},
+        {
+          body: {
+            action: "save",
+            url: urlInput.trim(),
+            key: keyInput.trim(),
+            clearKey,
+            aiModel: aiModelInput.trim(),
+          },
+        },
+      );
+      if (!data.ok) throw new Error(data.error || t("Failed to save"));
       if (data.config) setConfig(data.config);
       if (Array.isArray(data.models)) setModels(data.models);
       setCanWrite(Boolean(data.canWrite));
       setKeyInput("");
       setClearKey(false);
-      setSaveMsg({ kind: "ok", text: t("设置已保存并立即生效，正在刷新数据…") });
-      onSaved?.(data);
-      window.__magpieRefreshAfterSettings?.(data);
-      setTimeout(() => {
-        onClose();
-        if (!onSaved && !window.__magpieRefreshAfterSettings) window.location.reload();
-      }, 450);
+      setSaveMsg({ kind: "ok", text: t("Settings saved and applied. Refreshing data…") });
+      onSaved(data);
+      setTimeout(onClose, 450);
     } catch (err) {
-      setSaveMsg({ kind: "bad", text: err instanceof Error ? err.message : t("保存失败") });
+      if (tokenExpired(err)) return;
+      setSaveMsg({ kind: "bad", text: err instanceof Error ? err.message : t("Failed to save") });
     } finally {
       setSaving(false);
     }
   };
 
-  const [keyHelpBefore, keyHelpAfter] = t(
-    "不填也能看用量和明细；填管理 Key 后解锁网关 Key 限额、账号组映射和 AI 助手的深度诊断。保存在本机 {mode} 权限文件中。",
-  ).split("{mode}");
+  const [keyHelpBefore, keyHelpAfter] = viaMagpie
+    ? [
+        t(
+          "Optional for viewing usage and request details. Providing an admin key unlocks gateway key limits, account group mappings, and deep diagnostics in the AI assistant. Saved in the plugin's options in magpie.",
+        ),
+        "",
+      ]
+    : t(
+        "Optional for viewing usage and request details. Providing an admin key unlocks gateway key limits, account group mappings, and deep diagnostics in the AI assistant. Saved to a local file with {mode} permissions.",
+      ).split("{mode}");
 
   const modelOptions = [...models];
   if (aiModelInput && !modelOptions.includes(aiModelInput)) modelOptions.unshift(aiModelInput);
-  const qLower = modelQuery.trim().toLowerCase();
-  const filteredModels = qLower ? modelOptions.filter((m) => m.toLowerCase().includes(qLower)) : modelOptions;
   const effectiveHasKey = clearKey ? Boolean(keyInput.trim()) : Boolean(keyInput.trim() || config?.hasKey);
 
   const toggleModelPicker = () => {
@@ -286,23 +425,12 @@ export function SettingsModal({ open, token: propToken, initialSettings, onSaved
     }
     const r = pickerBtnRef.current?.getBoundingClientRect() || null;
     setPickerRect(r);
-    setModelQuery("");
-    setModelPickerOpen(true);
-  };
-
-  const pickerMenuStyle = (): React.CSSProperties => {
-    if (!pickerRect) return {};
-    const spaceBelow = window.innerHeight - pickerRect.bottom - 12;
-    const openUp = spaceBelow < 220 && pickerRect.top > spaceBelow;
-    return {
-      left: Math.max(8, Math.min(pickerRect.left, window.innerWidth - pickerRect.width - 8)),
-      width: pickerRect.width,
-      ...(openUp ? { bottom: window.innerHeight - pickerRect.top + 6 } : { top: pickerRect.bottom + 6 }),
-    };
+    setModelPickerOpen(Boolean(r));
   };
 
   return (
     <div
+      ref={dialogRef}
       className="cfg-backdrop"
       role="dialog"
       aria-modal="true"
@@ -311,25 +439,29 @@ export function SettingsModal({ open, token: propToken, initialSettings, onSaved
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <form className="cfg-modal" onSubmit={handleSave}>
+      <form ref={formRef} className="cfg-modal" tabIndex={-1} onSubmit={handleSave}>
         <div className="cfg-head">
           <div>
             <h2 className="cfg-title" id="cfg-modal-title">
-              {t("插件设置")}
+              {t("Plugin settings")}
             </h2>
-            <p className="cfg-sub">{t("无需在 magpie 插件页手写 JSON，保存后立即生效。")}</p>
+            <p className="cfg-sub">
+              {t(
+                "No need to edit JSON manually on the magpie plugins page. Changes take effect immediately after saving.",
+              )}
+            </p>
           </div>
-          <button type="button" className="cfg-close" onClick={onClose} aria-label={t("关闭设置")}>
+          <button type="button" className="cfg-close" onClick={onClose} aria-label={t("Close settings")}>
             ×
           </button>
         </div>
 
         <div className="cfg-status">
-          <span className="cfg-pill">{urlInput.trim() || t("本机 {addr}", { addr: localAddr })}</span>
+          <span className="cfg-pill">{urlInput.trim() || t("Local {addr}", { addr: localAddr })}</span>
           <span className={`cfg-pill ${effectiveHasKey ? "ok" : "warn"}`}>
-            {effectiveHasKey ? t("管理 Key 已配置") : t("未配置管理 Key（仅基础用量）")}
+            {effectiveHasKey ? t("Admin key configured") : t("Admin key not configured (basic usage only)")}
           </span>
-          {canWrite && <span className="cfg-pill ok">{t("支持 AI 改配置")}</span>}
+          {canWrite && <span className="cfg-pill ok">{t("Supports AI config changes")}</span>}
         </div>
 
         {loadError && <div className="cfg-banner warn">{loadError}</div>}
@@ -337,7 +469,7 @@ export function SettingsModal({ open, token: propToken, initialSettings, onSaved
         <div className="cfg-field">
           <div className="cfg-label-row">
             <label className="cfg-label" htmlFor="cfg-key-input">
-              {t("Magpie 管理 Key")}
+              {t("Magpie admin key")}
             </label>
             {config && <span className="cfg-source">{sourceLabel(config.source.key)}</span>}
           </div>
@@ -346,7 +478,8 @@ export function SettingsModal({ open, token: propToken, initialSettings, onSaved
               id="cfg-key-input"
               className="cfg-input mono"
               type={showKey ? "text" : "password"}
-              autoComplete="off"
+              // browsers fill a saved password into a password field marked "off", never into a new one
+              autoComplete="new-password"
               spellCheck={false}
               value={keyInput}
               onChange={(e) => {
@@ -355,23 +488,23 @@ export function SettingsModal({ open, token: propToken, initialSettings, onSaved
               }}
               placeholder={
                 config?.hasKey && !clearKey
-                  ? t("留空保持当前 Key 不变，输入新 Key 可覆盖")
-                  : t("输入带有管理权限的网关 Key（如 mstats-...）")
+                  ? t("Leave blank to keep the current key, or enter a new key to replace it")
+                  : t("Enter a gateway key with admin permissions (e.g. mstats-...)")
               }
               disabled={loading || saving}
             />
             <button type="button" className="cfg-mini-btn" onClick={() => setShowKey((v) => !v)} disabled={!keyInput}>
-              {showKey ? t("隐藏") : t("显示")}
+              {showKey ? t("Hide") : t("Show")}
             </button>
           </div>
           {config?.hasKey && (
             <div className="cfg-key-meta">
               <span>
                 {clearKey ? (
-                  t("已标记清除（点击保存后生效）")
+                  t("Marked for clearing (takes effect after saving)")
                 ) : (
                   <>
-                    {t("当前已存：")}
+                    {t("Currently saved: ")}
                     <code className="mono">{config.keyMasked}</code>
                   </>
                 )}
@@ -385,13 +518,13 @@ export function SettingsModal({ open, token: propToken, initialSettings, onSaved
                   if (!clearKey) setKeyInput("");
                 }}
               >
-                {clearKey ? t("撤销清除") : t("清除 Key")}
+                {clearKey ? t("Undo clear") : t("Clear key")}
               </button>
             </div>
           )}
           <p className="cfg-help">
             {keyHelpBefore}
-            <code>0600</code>
+            {!viaMagpie && <code>0600</code>}
             {keyHelpAfter}
           </p>
         </div>
@@ -399,7 +532,7 @@ export function SettingsModal({ open, token: propToken, initialSettings, onSaved
         <div className="cfg-field">
           <div className="cfg-label-row">
             <label className="cfg-label" htmlFor="cfg-url-input">
-              {t("远程 Magpie 地址（可选）")}
+              {t("Remote Magpie address (optional)")}
             </label>
             {config && <span className="cfg-source">{sourceLabel(config.source.url)}</span>}
           </div>
@@ -411,16 +544,18 @@ export function SettingsModal({ open, token: propToken, initialSettings, onSaved
             spellCheck={false}
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
-            placeholder={t("留空默认连接本机（http://{addr}）", { addr: localAddr })}
+            placeholder={t("Leave blank to connect locally (http://{addr})", { addr: localAddr })}
             disabled={loading || saving}
           />
-          <p className="cfg-help">{t("仅在监控另一台机器上的 magpie 时填写；连接本机请保持为空。")}</p>
+          <p className="cfg-help">
+            {t("Fill in only when monitoring magpie on another machine; leave blank when connecting locally.")}
+          </p>
         </div>
 
         <div className="cfg-field">
           <div className="cfg-label-row">
             <label className="cfg-label" htmlFor="cfg-model-picker">
-              {t("AI 助手默认模型")}
+              {t("AI assistant default model")}
             </label>
             {config && <span className="cfg-source">{sourceLabel(config.source.aiModel)}</span>}
           </div>
@@ -436,7 +571,7 @@ export function SettingsModal({ open, token: propToken, initialSettings, onSaved
           >
             {aiModelInput && <BrandDot name={aiModelInput} />}
             <span className={`cfg-picker-val${aiModelInput ? " mono" : " is-auto"}`}>
-              {aiModelInput || t("自动选择（按网关可用模型优先级）")}
+              {aiModelInput || t("Auto-select (by available gateway model priority)")}
             </span>
             <span className="cfg-picker-chev">
               <ChevronIcon />
@@ -448,89 +583,51 @@ export function SettingsModal({ open, token: propToken, initialSettings, onSaved
 
         {saveMsg && <div className={`cfg-banner ${saveMsg.kind}`}>{saveMsg.text}</div>}
 
+        {viaMagpie && !loadError && (
+          <p className="cfg-help">
+            {t(
+              "In this browser the page reaches the plugin only by loading again, so the settings are saved through magpie as the plugin's options; magpie starts the plugin again to apply them, which briefly restarts its other plugins too.",
+            )}
+          </p>
+        )}
+
         <div className="cfg-foot">
-          <button
-            type="button"
-            className="cfg-btn-sec"
-            onClick={handleTest}
-            disabled={testing || saving || loading || Boolean(loadError)}
-          >
-            {testing ? t("测试中…") : t("测试连接")}
-          </button>
+          {viaMagpie ? (
+            <span />
+          ) : (
+            <button
+              type="button"
+              className="cfg-btn-sec"
+              onClick={handleTest}
+              disabled={testing || saving || loading || Boolean(loadError)}
+            >
+              {testing ? t("Testing…") : t("Test connection")}
+            </button>
+          )}
           <div className="cfg-foot-right">
             <button type="button" className="cfg-btn-sec" onClick={onClose} disabled={saving}>
-              {t("取消")}
+              {t("Cancel")}
             </button>
             <button type="submit" className="cfg-btn-pri" disabled={saving || loading || Boolean(loadError)}>
-              {saving ? t("保存中…") : t("保存并生效")}
+              {saving ? t("Saving…") : t("Save and apply")}
             </button>
           </div>
         </div>
       </form>
 
-      {modelPickerOpen && (
-        <div
-          ref={pickerMenuRef}
-          className="cfg-picker-menu"
-          role="listbox"
-          style={pickerMenuStyle()}
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          <div className="cfg-picker-search">
-            <SearchIcon />
-            <input
-              ref={pickerSearchRef}
-              type="search"
-              placeholder={t("搜索模型名称…")}
-              value={modelQuery}
-              onChange={(e) => setModelQuery(e.target.value)}
-            />
-          </div>
-          <ul className="cfg-picker-list">
-            {!qLower && (
-              <li
-                role="option"
-                aria-selected={!aiModelInput}
-                className={`cfg-picker-opt${!aiModelInput ? " cur" : ""}`}
-                onClick={() => {
-                  setAiModelInput("");
-                  setModelPickerOpen(false);
-                }}
-              >
-                <span className="label">{t("自动选择（按网关可用模型优先级）")}</span>
-                {!aiModelInput && (
-                  <span className="chk">
-                    <CheckIcon />
-                  </span>
-                )}
-              </li>
-            )}
-            {filteredModels.length > 0 ? (
-              filteredModels.map((m) => (
-                <li
-                  key={m}
-                  role="option"
-                  aria-selected={aiModelInput === m}
-                  className={`cfg-picker-opt${aiModelInput === m ? " cur" : ""}`}
-                  onClick={() => {
-                    setAiModelInput(m);
-                    setModelPickerOpen(false);
-                  }}
-                >
-                  <BrandDot name={m} />
-                  <span className="label mono">{m}</span>
-                  {aiModelInput === m && (
-                    <span className="chk">
-                      <CheckIcon />
-                    </span>
-                  )}
-                </li>
-              ))
-            ) : (
-              <li className="cfg-picker-empty">{t("没有匹配的模型")}</li>
-            )}
-          </ul>
-        </div>
+      {modelPickerOpen && pickerRect && (
+        <ModelPickerMenu
+          rect={pickerRect}
+          models={modelOptions}
+          current={aiModelInput}
+          buttonRef={pickerBtnRef}
+          onPick={(m) => {
+            setAiModelInput(m);
+            // The menu's search field, which held the focus, goes with the menu.
+            pickerBtnRef.current?.focus();
+          }}
+          onClose={closePicker}
+        />
       )}
     </div>
   );

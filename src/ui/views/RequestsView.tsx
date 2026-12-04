@@ -1,24 +1,37 @@
 import React, { useEffect, useState } from "react";
+import { MESSAGE_CHARS } from "../../shared/constants";
+import { filterValueName, filterValueOf, optionsOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
-import { Badge, BrandDot, Card, ErrCount, ExpandCaret, HitRate, SearchIcon, SegGroup } from "../components/Primitives";
-import { PROMPT_PART_COLORS, RECORD_SORTS, SESSION_SORTS } from "../constants";
+import type { LoadedPage } from "../../shared/types";
+import type { LiveRoute } from "../../shared/views";
+import { SegGroup } from "../components/Controls";
+import { CopyIcon, ExpandCaret, SearchIcon, SparkleIcon } from "../components/Icons";
+import { Badge, BrandDot, Card, CardNote, ErrCount, HitRate, imeKey, pressable } from "../components/Primitives";
+import { EmptyRow, Pager, TableScroll, Th } from "../components/Table";
+import { PROMPT_PART_COLORS, RECORD_SORT_ITEMS, SESSION_SORT_ITEMS } from "../constants";
 import { fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtMs, fmtPct, fmtUntil } from "../format";
+import { usePoll } from "../poll";
+import type { UrlChanges } from "../urlState";
 
 export interface RequestsViewProps {
-  state: any;
-  onGo: (changes: Record<string, any>) => void;
+  state: LoadedPage<"requests">;
+  onGo: (changes: UrlChanges) => void;
   onAskAi: (prompt: string) => void;
   onCopy: (text: string, btn: HTMLElement | null, what: string) => void;
+  /** Fetches the view again in place, as live traffic does while it is shown. */
+  onRefresh: () => Promise<void>;
 }
 
-function PromptBar({ prompt }: { prompt: any }) {
-  if (!prompt?.parts?.length || !prompt.tokens) return null;
-  const total = prompt.parts.reduce((s: number, x: any) => s + (x.tokens || 0), 0) || prompt.tokens;
+const LIVE_POLL_MS = 5000;
+
+function PromptBar({ prompt }: { prompt: LivePrompt }) {
+  if (!prompt.parts.length || !prompt.tokens) return null;
+  const total = prompt.parts.reduce((s, x) => s + (x.tokens || 0), 0) || prompt.tokens;
   return (
     <div className="prompt-bar">
       {prompt.parts
-        .filter((x: any) => x.tokens > 0)
-        .map((x: any, idx: number) => {
+        .filter((x) => x.tokens > 0)
+        .map((x, idx) => {
           const pctW = Math.max(1, (x.tokens / total) * 100);
           const col = PROMPT_PART_COLORS[x.kind] || "var(--other)";
           return (
@@ -33,6 +46,8 @@ function PromptBar({ prompt }: { prompt: any }) {
   );
 }
 
+type LivePrompt = NonNullable<LiveRoute["prompt"]>;
+
 function dotClass(kind: string): string {
   switch (kind) {
     case "ok":
@@ -46,22 +61,22 @@ function dotClass(kind: string): string {
   }
 }
 
-function LiveTokCell({ route: r }: { route: any }) {
+function LiveTokCell({ route: r }: { route: LiveRoute }) {
   if (r.prompt) {
     return (
       <>
-        <div>{fmtCompact(r.prompt.tokens)} tok</div>
+        <div>{t("{n} tok", { n: fmtCompact(r.prompt.tokens) })}</div>
         <PromptBar prompt={r.prompt} />
       </>
     );
   }
-  if (r.estTok) return <div className="faint">{t("预估 {n}", { n: fmtCompact(r.estTok) })}</div>;
+  if (r.estTok) return <div className="faint">{t("Est. {n}", { n: fmtCompact(r.estTok) })}</div>;
   return <span className="faint">—</span>;
 }
 
-function LiveMsCell({ route: r }: { route: any }) {
+function LiveMsCell({ route: r }: { route: LiveRoute }) {
   if (r.ms) return <>{fmtMs(r.ms)}</>;
-  if (!r.done) return <span className="faint">{t("运行中")}</span>;
+  if (!r.done) return <span className="faint">{t("Running")}</span>;
   return <>—</>;
 }
 
@@ -70,22 +85,22 @@ function LiveRouteDetail({
   onGo,
   onAskAi,
 }: {
-  route: any;
-  onGo: (changes: Record<string, any>) => void;
+  route: LiveRoute;
+  onGo: (changes: UrlChanges) => void;
   onAskAi: (prompt: string) => void;
 }) {
-  const promptTotal = r.prompt?.parts?.length
-    ? r.prompt.parts.reduce((s: number, x: any) => s + (x.tokens || 0), 0) || r.prompt.tokens || 1
+  const promptTotal = r.prompt?.parts.length
+    ? r.prompt.parts.reduce((s, x) => s + (x.tokens || 0), 0) || r.prompt.tokens || 1
     : 1;
-  const promptTops = (r.prompt?.parts || []).filter((x: any) => x.topItems?.length);
+  const promptTops = (r.prompt?.parts || []).filter((x) => x.topItems.length);
   const askPrompt = t(
-    "帮我分析这条实时路由请求：Key={key}、模型={model}、目录={folder}、会话={session}、状态={status}，请用 get_live_trace 结合账本说明路由选号是否合理、Prompt 有没有可压缩空间。",
+    "Help me analyze this live-routed request: Key={key}, model={model}, folder={folder}, session={session}, status={status}. Use get_live_trace together with the local request records to explain whether the routing decision is reasonable and whether the prompt can be compressed.",
     {
-      key: r.keyName || t("无"),
+      key: r.keyName || t("None"),
       model: r.model,
-      folder: r.folder || t("无"),
-      session: r.session || t("无"),
-      status: r.done ? r.status || t("完成") : t("进行中"),
+      folder: r.folder || t("None"),
+      session: r.session || t("None"),
+      status: r.done ? r.status || t("Done") : t("In progress"),
     },
   );
   let promptSummary = "";
@@ -93,8 +108,12 @@ function LiveRouteDetail({
     const tokens = fmtCompact(r.prompt.tokens);
     const turns = fmtCount(r.prompt.turns);
     promptSummary = r.prompt.window
-      ? t("（共 {tokens} / 窗口 {window} · {turns} 轮）", { tokens, window: fmtCompact(r.prompt.window), turns })
-      : t("（共 {tokens} · {turns} 轮）", { tokens, turns });
+      ? t(" ({tokens} total / {window} window · turns: {turns})", {
+          tokens,
+          window: fmtCompact(r.prompt.window),
+          turns,
+        })
+      : t(" ({tokens} total · turns: {turns})", { tokens, turns });
   }
 
   return (
@@ -103,28 +122,34 @@ function LiveRouteDetail({
         <span className="mono">{r.model}</span>
         <span className="faint">
           {r.done
-            ? `${t("状态 {status}", { status: r.status || 200 })}${r.ms ? ` · ${fmtMs(r.ms)}` : ""}`
-            : t("进行中")}
-          {r.tries ? ` · ${t("尝试 {n} 次", { n: r.tries })}` : ""}
+            ? `${t("Status {status}", { status: r.status || 200 })}${r.ms ? ` · ${fmtMs(r.ms)}` : ""}`
+            : t("In progress")}
+          {r.tries ? ` · ${t("Attempts: {n}", { n: r.tries })}` : ""}
         </span>
         {r.session && (
           <>
             <span>
-              {t("会话")} <code className="mono">{String(r.session).slice(0, 12)}</code>
+              {t("Session")} <code className="mono">{String(r.session).slice(0, 12)}</code>
             </span>
             <button
               type="button"
               className="text"
               onClick={() => onGo({ session: r.session, mode: "records", page: null })}
             >
-              {t("看该会话全部请求")}
+              {t("View all requests in this session")}
             </button>
           </>
         )}
-        {r.movedTo && <span className="faint">{t("实际改写至 {model}", { model: r.movedTo })}</span>}
+        {r.movedTo && <span className="faint">{t("Rewritten to {model}", { model: r.movedTo })}</span>}
         <span className="grow" />
-        <button type="button" className="text action" onClick={() => onAskAi(askPrompt)}>
-          {t("问 AI 诊断")}
+        <button
+          type="button"
+          className="text icon-btn"
+          title={t("Ask AI to diagnose")}
+          aria-label={t("Ask AI to diagnose")}
+          onClick={() => onAskAi(askPrompt)}
+        >
+          <SparkleIcon />
         </button>
       </div>
 
@@ -132,41 +157,41 @@ function LiveRouteDetail({
 
       <div className="live-grid">
         <div className="live-box">
-          <b>{t("选中账号")}</b>
+          <b>{t("Selected account")}</b>
           <div className="live-list">
             {r.picked ? (
               <div className="live-item">
                 <span className="k">{r.picked.account}</span>
                 <span className="v">
-                  {r.picked.used !== null ? t("已用 {pct}%", { pct: r.picked.used }) : ""}
-                  {r.picked.pace !== null ? ` · ${t("速率 {pace}", { pace: r.picked.pace })}` : ""}
+                  {r.picked.used !== null ? t("{pct}% used", { pct: r.picked.used }) : ""}
+                  {r.picked.pace !== null ? ` · ${t("Speed {pace}", { pace: r.picked.pace })}` : ""}
                   {r.picked.renews
-                    ? ` · ${Date.parse(r.picked.renews) > Date.now() ? t("{time}重置", { time: fmtUntil(r.picked.renews) }) : fmtUntil(r.picked.renews)}`
+                    ? ` · ${Date.parse(r.picked.renews) > Date.now() ? t("Resets {time}", { time: fmtUntil(r.picked.renews) }) : fmtUntil(r.picked.renews)}`
                     : ""}
                 </span>
               </div>
             ) : (
-              <span className="faint">{t("无路由选号记录")}</span>
+              <span className="faint">{t("No routing decision recorded")}</span>
             )}
           </div>
         </div>
 
         <div className="live-box">
-          <b>{t("跳过的候选账号（{n}）", { n: fmtCount(r.skipped?.length || 0) })}</b>
+          <b>{t("Skipped candidate accounts ({n})", { n: fmtCount(r.skipped.length) })}</b>
           <div className="live-list">
-            {r.skipped?.length ? (
-              r.skipped.map((l: any, idx: number) => (
+            {r.skipped.length ? (
+              r.skipped.map((l, idx) => (
                 <div key={idx} className="live-item">
                   <span className="k">{l.account}</span>
                   <span className="v">
-                    {l.held ? t("占用中") : ""}
-                    {l.used !== null ? `${l.held ? " · " : ""}${t("已用 {pct}%", { pct: l.used })}` : ""}
-                    {l.pace !== null ? ` · ${t("速率 {pace}", { pace: l.pace })}` : ""}
+                    {l.held ? t("In use") : ""}
+                    {l.used !== null ? `${l.held ? " · " : ""}${t("{pct}% used", { pct: l.used })}` : ""}
+                    {l.pace !== null ? ` · ${t("Speed {pace}", { pace: l.pace })}` : ""}
                   </span>
                 </div>
               ))
             ) : (
-              <span className="faint">{t("无跳过账号")}</span>
+              <span className="faint">{t("No skipped accounts")}</span>
             )}
           </div>
         </div>
@@ -174,15 +199,15 @@ function LiveRouteDetail({
 
       <div className="live-box">
         <b>
-          {t("Prompt Token 构成")}
+          {t("Prompt token breakdown")}
           {promptSummary}
         </b>
-        {r.prompt?.parts?.length ? (
+        {r.prompt?.parts.length ? (
           <>
             <div className="prompt-legend">
               {r.prompt.parts
-                .filter((x: any) => x.tokens > 0)
-                .map((x: any, idx: number) => (
+                .filter((x) => x.tokens > 0)
+                .map((x, idx) => (
                   <span key={x.kind + idx}>
                     <i className="dot" style={{ background: PROMPT_PART_COLORS[x.kind] || "var(--other)" }} />
                     {x.kind} <b>{fmtCompact(x.tokens)}</b> ({Math.round((x.tokens / promptTotal) * 100)}%)
@@ -191,15 +216,15 @@ function LiveRouteDetail({
             </div>
             {promptTops.length > 0 && (
               <div className="live-list" style={{ marginTop: 6 }}>
-                {promptTops.map((x: any, idx: number) => (
+                {promptTops.map((x, idx) => (
                   <div key={x.kind + idx} className="live-item">
                     <span className="k">
                       <b>{x.kind}</b>
-                      {t("：{items}", {
+                      {t(": {items}", {
                         items: x.topItems
                           .slice(0, 4)
-                          .map((it: any) => `${it.name}(${fmtCompact(it.tokens)})`)
-                          .join(t("、")),
+                          .map((it) => `${it.name}(${fmtCompact(it.tokens)})`)
+                          .join(t(", ")),
                       })}
                     </span>
                   </div>
@@ -208,52 +233,48 @@ function LiveRouteDetail({
             )}
           </>
         ) : (
-          <span className="faint">{t("该请求未采集 Prompt 逐项拆解")}</span>
+          <span className="faint">{t("No detailed prompt breakdown captured for this request")}</span>
         )}
       </div>
     </div>
   );
 }
 
-export function RequestsView({ state, onGo, onAskAi, onCopy }: RequestsViewProps) {
+export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: RequestsViewProps) {
   const d = state.data;
+  usePoll(d.mode === "live", LIVE_POLL_MS, onRefresh);
   const k = d.kpi;
-  const [searchInput, setSearchInput] = useState(d.search || "");
+  const [searchInput, setSearchInput] = useState(d.search);
   const [openReqKey, setOpenReqKey] = useState("");
   const [openLiveId, setOpenLiveId] = useState("");
 
   useEffect(() => {
-    setSearchInput(d.search || "");
+    setSearchInput(d.search);
   }, [d.search]);
 
-  const liveLabel = d.liveCount > 0 ? t("实时流量 · {n} 进行中", { n: fmtCount(d.liveCount) }) : t("实时流量");
-  const sortList = d.mode === "sessions" ? SESSION_SORTS : RECORD_SORTS;
+  const liveLabel =
+    d.liveCount > 0 ? t("Live traffic · {n} in progress", { n: fmtCount(d.liveCount) }) : t("Live traffic");
+  const sortList = d.mode === "sessions" ? SESSION_SORT_ITEMS : RECORD_SORT_ITEMS;
 
   const bar = (
     <div className="req-bar">
       <SegGroup
         items={[
-          ["sessions", t("高耗会话 {n}", { n: fmtCount(d.sessionCount) })],
-          ["records", t("逐条请求 {n}", { n: fmtCount(d.totalRecords) })],
+          ["sessions", t("High-cost sessions: {n}", { n: fmtCount(d.sessionCount) })],
+          ["records", t("Requests: {n}", { n: fmtCount(d.totalRecords) })],
           ["live", liveLabel],
         ]}
         current={d.mode}
         onSelect={(id) => onGo({ mode: id, sort: null, page: null })}
       />
       {d.mode !== "live" && (
-        <div className="sort-pills" role="group" aria-label={t("排序方式")}>
-          {sortList.map(([id, name]) => (
-            <button
-              key={id}
-              type="button"
-              className={d.sort === id ? "on" : ""}
-              aria-pressed={d.sort === id}
-              onClick={() => onGo({ sort: id, page: null })}
-            >
-              {t(name)}
-            </button>
-          ))}
-        </div>
+        <SegGroup
+          className="sortby"
+          label={t("Sort by")}
+          items={sortList.map(([id, name]): [string, string] => [id, t(name)])}
+          current={d.sort}
+          onSelect={(id) => onGo({ sort: id, page: null })}
+        />
       )}
       <span className="grow" />
       <label className="search-box">
@@ -261,11 +282,11 @@ export function RequestsView({ state, onGo, onAskAi, onCopy }: RequestsViewProps
         <input
           type="search"
           id="req-search"
-          placeholder={t("搜索模型 / 会话 / 目录 / Key")}
+          placeholder={t("Model, session, folder or key")}
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
+            if (e.key === "Enter" && !imeKey(e.nativeEvent)) {
               e.preventDefault();
               onGo({ q: searchInput.trim() || null, page: null });
             }
@@ -274,32 +295,41 @@ export function RequestsView({ state, onGo, onAskAi, onCopy }: RequestsViewProps
       </label>
       {d.search && (
         <button type="button" className="text" onClick={() => onGo({ q: null, page: null })}>
-          {t("清空搜索")}
+          {t("Clear search")}
         </button>
       )}
     </div>
   );
 
   if (d.mode === "live") {
-    const lv = d.live || {};
+    const lv = d.live;
     if (!lv.available) {
       return (
         <>
           {bar}
-          <Card head={<b>{t("实时流量")}</b>}>
+          <Card head={<b>{t("Live traffic")}</b>}>
             <div className="quota-reset">
-              <span>{t("无法读取 /v1/magpie/trace（确认 magpie 正在运行且为最新版本）。")}</span>
+              <span>{t("Unable to read /v1/magpie/trace (make sure magpie is running and up to date).")}</span>
             </div>
           </Card>
         </>
       );
     }
 
-    const renderStatus = (r: any) => {
-      if (!r.done) return <Badge kind="warn">{t("进行中")}</Badge>;
-      if (r.canceled) return <Badge kind="off">{t("中断 {status}", { status: r.status || 499 })}</Badge>;
+    // Named as the records name them. The trace sends an agent's id only, the same id the agent filter lists by
+    // name, and leaves a request without a gateway key unnamed.
+    const agentName = filterValueName(state.lists, "agent");
+    const keyName = (r: LiveRoute): string => {
+      if (r.keyName) return r.keyName;
+      if (!r.keyId) return t("(no gateway key)");
+      return optionsOf(state.lists, "callerKey").find((x) => x.id === r.keyId)?.name || r.keyId.slice(0, 8);
+    };
+
+    const renderStatus = (r: LiveRoute) => {
+      if (!r.done) return <Badge kind="warn">{t("In progress")}</Badge>;
+      if (r.canceled) return <Badge kind="off">{t("Interrupted {status}", { status: r.status || 499 })}</Badge>;
       if (r.status >= 400 || r.error)
-        return <Badge kind="danger">{t("失败 {status}", { status: r.status || "" })}</Badge>;
+        return <Badge kind="danger">{t("Failed {status}", { status: r.status || "" })}</Badge>;
       return (
         <>
           <i className="ok-dot" />
@@ -314,84 +344,105 @@ export function RequestsView({ state, onGo, onAskAi, onCopy }: RequestsViewProps
         <Card
           head={
             <>
-              <b>{t("实时流量与路由透视")}</b>
-              <span className="plan">
-                {t("来自 /v1/magpie/trace（零模型消耗），点任意一行展开选号决策与 Prompt 拆解")}
-              </span>
+              <b>{t("Live traffic & routing inspector")}</b>
+              <CardNote
+                text={t(
+                  "From /v1/magpie/trace (zero model usage); click any row to expand routing decision and prompt breakdown",
+                )}
+              />
             </>
           }
         >
           <div className="acct-stats first inline" style={{ marginBottom: 10 }}>
             <span>
               <b>
-                {(lv.inFlight?.length || 0) > 0 && <i className="live-pulse" aria-hidden="true" />}
-                {fmtCount(lv.inFlight?.length || 0)}
+                {lv.inFlight.length > 0 && <i className="live-pulse" aria-hidden="true" />}
+                {fmtCount(lv.inFlight.length)}
               </b>
-              {t("进行中请求")}
+              {t("In-progress requests")}
             </span>
             <span>
-              <b>{fmtCount(lv.cooldowns?.length || 0)}</b>
-              {t("冷却中账号")}
+              <b>{fmtCount(lv.cooldowns.length)}</b>
+              {t("Cooling-down accounts")}
             </span>
             <span>
               <b>
-                {fmtCount(lv.routes?.length || 0)} / {fmtCount(lv.totalRoutes || 0)}
+                {fmtCount(lv.routes.length)} / {fmtCount(lv.totalRoutes)}
               </b>
-              {t("近期路由样本")}
+              {t("Recent routing samples")}
             </span>
-            <span style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              {lv.cooldowns?.length ? (
-                lv.cooldowns.map((c: any, idx: number) => (
-                  <Badge key={idx} kind="warn" title={t("冷却至 {time}", { time: fmtClock(c.until) })}>
-                    {c.account} · {fmtUntil(c.until)}
-                  </Badge>
+            <span className="cooldowns" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              {lv.cooldowns.length ? (
+                lv.cooldowns.map((c, idx) => (
+                  <span
+                    key={idx}
+                    className="acct-chip"
+                    title={`${c.account} · ${fmtUntil(c.until)} · ${t("Cooldown until {time}", { time: fmtClock(c.until) })}`}
+                  >
+                    <span className="v">{c.account}</span>
+                    <span className="when">· {fmtUntil(c.until)}</span>
+                  </span>
                 ))
               ) : (
-                <span className="faint">{t("当前无冷却中账号")}</span>
+                <span className="faint">{t("No accounts currently cooling down")}</span>
               )}
             </span>
             <span className="grow" />
             <button type="button" className="text action" onClick={() => onGo({ sync: 1 })}>
-              {t("刷新实时快照")}
+              {t("Refresh live snapshot")}
             </button>
           </div>
 
-          <div className="scroll">
+          <TableScroll className="live-table">
             <table>
               <thead>
                 <tr>
-                  <th className="n">{t("时间")}</th>
-                  <th className="n">{t("状态")}</th>
-                  <th>Key / Agent</th>
-                  <th>{t("模型与目录")}</th>
-                  <th>{t("路由选号")}</th>
-                  <th className="n">{t("Prompt 构成")}</th>
-                  <th className="n">{t("耗时")}</th>
+                  <th className="n time-col">{t("Time")}</th>
+                  <th className="n">{t("Status")}</th>
+                  <th>{t("Key & agent")}</th>
+                  <th>{t("Model & folder")}</th>
+                  <Th label={t("Routing")} full={t("Routing decision")} />
+                  <Th className="n" label={t("Prompt")} full={t("Prompt breakdown")} />
+                  <th className="n">{t("Duration")}</th>
                 </tr>
               </thead>
               <tbody>
-                {lv.routes?.length ? (
-                  lv.routes.map((r: any, idx: number) => {
+                {lv.routes.length ? (
+                  lv.routes.map((r, idx) => {
                     const rid = String(r.id || r.time || idx);
                     const open = openLiveId === rid;
+                    const pickedNote = [
+                      r.picked?.used != null ? t("{pct}% used", { pct: r.picked.used }) : "",
+                      r.skipped.length ? t("Skipped: {n}", { n: r.skipped.length }) : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
                     return (
                       <React.Fragment key={rid}>
                         <tr
                           className={`req-row${open ? " picked" : ""}`}
-                          style={{ cursor: "pointer" }}
-                          onClick={() => setOpenLiveId(open ? "" : rid)}
+                          aria-expanded={open}
+                          {...pressable(() => setOpenLiveId(open ? "" : rid))}
                         >
-                          <td className="n faint">
+                          <td className="n faint time-col">
                             <ExpandCaret open={open} />
                             {fmtClock(r.time)}
                           </td>
                           <td className="n">{renderStatus(r)}</td>
                           <td>
-                            {r.keyName || "—"}
-                            {r.agent && <div className="faint">{r.agent}</div>}
+                            <div className="clip" title={keyName(r)}>
+                              {keyName(r)}
+                            </div>
+                            {r.agent && (
+                              <div className="faint clip" title={agentName(r.agent)}>
+                                {agentName(r.agent)}
+                              </div>
+                            )}
                           </td>
-                          <td className="mono">
-                            {r.model}
+                          <td className="mono live-shrink">
+                            <div className="clip" title={r.model}>
+                              {r.model}
+                            </div>
                             {r.folder && (
                               <div>
                                 <span className="folder-tag" title={r.folder}>
@@ -400,13 +451,14 @@ export function RequestsView({ state, onGo, onAskAi, onCopy }: RequestsViewProps
                               </div>
                             )}
                           </td>
-                          <td>
+                          <td className="live-shrink">
                             {r.picked ? (
                               <>
-                                <div>{r.picked.account}</div>
-                                <div className="faint">
-                                  {r.picked.used !== null ? t("已用 {pct}%", { pct: r.picked.used }) : ""}
-                                  {r.skipped?.length ? ` · ${t("跳过 {n}", { n: r.skipped.length })}` : ""}
+                                <div className="clip" title={r.picked.account}>
+                                  {r.picked.account}
+                                </div>
+                                <div className="faint clip" title={pickedNote}>
+                                  {pickedNote}
                                 </div>
                               </>
                             ) : (
@@ -431,73 +483,65 @@ export function RequestsView({ state, onGo, onAskAi, onCopy }: RequestsViewProps
                     );
                   })
                 ) : (
-                  <tr>
-                    <td colSpan={7} className="faint">
-                      {t("当前条件下没有实时路由样本")}
-                    </td>
-                  </tr>
+                  <EmptyRow cols={7}>{t("No live routing samples match the current filters")}</EmptyRow>
                 )}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </Card>
       </>
     );
   }
 
   const pager = d.pages > 1 && (
-    <div className="pager">
-      {d.page > 1 && (
-        <button type="button" className="text action" onClick={() => onGo({ page: d.page - 1 })}>
-          {t("上一页")}
-        </button>
-      )}
-      <span>
-        {t("第 {page} / {pages} 页（共 {total} 条）", { page: d.page, pages: d.pages, total: fmtCount(d.shownTotal) })}
-      </span>
-      {d.page < d.pages && (
-        <button type="button" className="text action" onClick={() => onGo({ page: d.page + 1 })}>
-          {t("下一页")}
-        </button>
-      )}
-    </div>
+    <Pager
+      page={d.page}
+      pages={d.pages}
+      label={t("Page {page} / {pages} ({total} total)", {
+        page: d.page,
+        pages: d.pages,
+        total: fmtCount(d.shownTotal),
+      })}
+      onPage={(page) => onGo({ page })}
+    />
   );
 
   const stats = (
     <div className="acct-stats first inline" style={{ marginBottom: 10 }}>
       <span className="stat-cost">
         <b>{fmtMoney(k.cost)}</b>
-        {t("匹配费用")}
+        {t("Matched cost")}
       </span>
       <span>
         <b>{fmtCount(k.calls)}</b>
-        {t("有效尝试")}
+        {t("Valid requests")}
       </span>
       <span>
         <b>{fmtCompact(k.tokens)}</b>
-        {t("总 Token")}
+        {t("Total tokens")}
       </span>
       <span>
         <b>
           <HitRate value={k.hitRate} />
         </b>
-        {t("缓存命中")}
+        {t("Cache hit")}
       </span>
       <span>
         <b>{fmtMs(k.avgTtft)}</b>
-        {t("首字延迟")}
+        {t("TTFT")}
+        {k.p95Ttft != null && ` · ${t("p95 {time}", { time: fmtMs(k.p95Ttft) })}`}
       </span>
       {k.overheadShare !== null && (
         <span>
           <b>{fmtPct(k.overheadShare, 0)}</b>
-          {t("系统+工具 Prompt 占比")}
+          {t("System + tool prompt share")}
         </span>
       )}
     </div>
   );
 
   if (d.mode === "sessions") {
-    const maxSessCost = Math.max(0.01, ...(d.sessions || []).map((x: any) => Number(x.cost) || 0));
+    const maxSessCost = Math.max(0.01, ...d.sessions.map((x) => x.cost || 0));
     return (
       <>
         {bar}
@@ -505,39 +549,38 @@ export function RequestsView({ state, onGo, onAskAi, onCopy }: RequestsViewProps
           className={d.page > 1 ? "is-focus" : ""}
           head={
             <>
-              <b>{t("高耗会话排行")}</b>
-              <span className="plan">{t("按会话聚合，点一行查看该对话的全部逐条请求")}</span>
+              <b>{t("High-cost session ranking")}</b>
+              <CardNote text={t("Grouped by session; click a row to view all requests in that session")} />
             </>
           }
         >
           {stats}
-          <div className="scroll">
+          <TableScroll>
             <table>
               <thead>
                 <tr>
-                  <th>{t("会话与目录")}</th>
-                  <th>{t("网关 Key")}</th>
-                  <th>Agent</th>
-                  <th>{t("主力模型")}</th>
-                  <th className="n">{t("轮次")}</th>
-                  <th className="n">{t("累计费用")}</th>
-                  <th className="n">{t("单轮均价")}</th>
-                  <th className="n">{t("峰值上下文")}</th>
-                  <th className="n">{t("缓存命中")}</th>
-                  <th className="n">{t("失败")}</th>
+                  <th>{t("Session & folder")}</th>
+                  <th>{t("Key & agent")}</th>
+                  <Th label={t("Model")} full={t("Primary model")} />
+                  <th className="n">{t("Turns")}</th>
+                  <Th className="n" label={t("Cost")} full={t("Total cost")} />
+                  <Th className="n" label={t("Cost/turn")} full={t("Avg cost per turn")} />
+                  <Th className="n" label={t("Context")} full={t("Peak context")} />
+                  <th className="n opt-col">{t("Cache hit")}</th>
+                  <th className="n opt-col">{t("Failed")}</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
-                {d.sessions?.length ? (
-                  d.sessions.map((s: any) => {
+                {d.sessions.length ? (
+                  d.sessions.map((s) => {
                     const ask = t(
-                      "请拆解高耗会话 {id}（Key={key}、主力模型={model}{folder}、累计 {cost}、{calls} 轮、峰值上下文 {context}），分析为什么消耗这么多、缓存命中与上下文有没有优化空间。",
+                      "Help me break down high-cost session {id} (Key={key}, primary model={model}{folder}, total cost={cost}, turns={calls}, peak context={context}), explain why it used so much, and check whether cache hit rate and context can be optimized.",
                       {
                         id: s.id,
                         key: s.keyName,
                         model: s.topModel,
-                        folder: s.folder ? t("、目录={folder}", { folder: s.folder }) : "",
+                        folder: s.folder ? t(", folder={folder}", { folder: s.folder }) : "",
                         cost: fmtMoney(s.cost),
                         calls: s.calls,
                         context: fmtCompact(s.maxContext),
@@ -547,12 +590,13 @@ export function RequestsView({ state, onGo, onAskAi, onCopy }: RequestsViewProps
                     return (
                       <tr
                         key={s.id}
-                        style={{ cursor: "pointer" }}
-                        onClick={() => onGo({ session: s.id, mode: "records", sort: "recent", page: null })}
+                        {...pressable(() =>
+                          onGo({ session: filterValueOf(s.id), mode: "records", sort: "recent", page: null }),
+                        )}
                       >
-                        <td>
+                        <td className="sess-cell">
                           <span className="sess-id" title={s.id}>
-                            {String(s.id).slice(0, 10)}
+                            {s.id}
                           </span>
                           {s.folder && (
                             <>
@@ -566,16 +610,28 @@ export function RequestsView({ state, onGo, onAskAi, onCopy }: RequestsViewProps
                             {fmtDuration(s.durationMs)} · {fmtClock(s.last)}
                           </div>
                         </td>
-                        <td>{s.keyName}</td>
-                        <td>{s.agent}</td>
+                        <td className="cell-name">
+                          <span className="clip" title={s.keyName}>
+                            {s.keyName}
+                          </span>
+                          {s.agent && <div className="faint">{s.agent}</div>}
+                        </td>
                         <td>
-                          <span className="brand-inline">
+                          <span
+                            className="brand-inline"
+                            title={s.modelsCount > 1 ? `${s.topModel} +${s.modelsCount - 1}` : s.topModel}
+                          >
                             <BrandDot name={s.topModel} />
                             <span className="mono">{s.topModel}</span>
                             {s.modelsCount > 1 && <span className="faint">+{s.modelsCount - 1}</span>}
                           </span>
                         </td>
-                        <td className="n">{fmtCount(s.calls)}</td>
+                        <td className="n">
+                          {fmtCount(s.calls)}
+                          {s.errors > 0 && (
+                            <div className="tok-sub narrow-only bad">{t("{n} failed", { n: fmtCount(s.errors) })}</div>
+                          )}
+                        </td>
                         <td className="n cost-strong">
                           <div className="cost-bar-wrap">
                             <span>{fmtMoney(s.cost)}</span>
@@ -590,51 +646,51 @@ export function RequestsView({ state, onGo, onAskAi, onCopy }: RequestsViewProps
                           {s.maxContext >= 500000 && (
                             <>
                               {" "}
-                              <Badge kind="warn">{t("超长")}</Badge>
+                              <Badge kind="warn">{t("Extra long")}</Badge>
                             </>
                           )}
                         </td>
-                        <td className="n">
+                        <td className="n opt-col">
                           <HitRate value={s.hitRate} />
                           {s.calls >= 10 && s.hitRate !== null && s.hitRate < 0.75 && (
                             <>
                               {" "}
-                              <Badge kind="warn">{t("低命中")}</Badge>
+                              <Badge kind="warn">{t("Low cache hit")}</Badge>
                             </>
                           )}
                         </td>
-                        <td className="n">
+                        <td className="n opt-col">
                           <ErrCount n={s.errors} />
                         </td>
                         <td className="n">
                           <button
                             type="button"
-                            className="text"
+                            className="text icon-btn"
+                            title={t("Break down with AI")}
+                            aria-label={t("Break down with AI")}
                             onClick={(e) => {
                               e.stopPropagation();
                               onAskAi(ask);
                             }}
                           >
-                            {t("AI 拆解")}
+                            <SparkleIcon />
                           </button>
                         </td>
                       </tr>
                     );
                   })
                 ) : (
-                  <tr>
-                    <td colSpan={11} className="faint">
-                      {t("这段时间没有携带会话 ID 的请求")}
-                    </td>
-                  </tr>
+                  <EmptyRow cols={10} hint={t("Pick a longer range or clear the filters.")}>
+                    {t("No requests with a session ID in this time range")}
+                  </EmptyRow>
                 )}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
           {d.noSessionCalls > 0 && (
             <div className="quota-reset">
               <span>
-                {t("另有 {n} 条请求（{cost}）未携带会话 ID，可在「逐条请求」中查看。", {
+                {t('Additional requests without a session ID: {n} ({cost}). View under "Requests".', {
                   n: fmtCount(d.noSessionCalls),
                   cost: fmtMoney(d.noSessionCost),
                 })}
@@ -656,53 +712,55 @@ export function RequestsView({ state, onGo, onAskAi, onCopy }: RequestsViewProps
         className={d.page > 1 ? "is-focus" : ""}
         head={
           <>
-            <b>{t("逐条请求明细")}</b>
-            <span className="plan">{t("{n} 条，点任意一行展开完整报错与详情", { n: fmtCount(d.shownTotal) })}</span>
+            <b>{t("Request log")}</b>
+            <CardNote
+              text={t("{n} total; click any row to expand full error and details", { n: fmtCount(d.shownTotal) })}
+            />
           </>
         }
       >
         {stats}
-        <div className="scroll">
+        <TableScroll>
           <table>
             <thead>
               <tr>
-                <th className="n">{t("时间")}</th>
-                <th className="n">{t("状态")}</th>
-                <th>{t("网关 Key")}</th>
-                <th>{t("模型与报错")}</th>
-                <th>{t("供应商与账号")}</th>
-                <th className="n">{t("Token 明细")}</th>
-                <th className="n">{t("费用")}</th>
-                <th className="n">{t("首字 / 耗时")}</th>
-                <th>{t("结束 / 会话")}</th>
+                <th className="n time-col">{t("Time")}</th>
+                <th className="n">{t("Status")}</th>
+                <th>{t("Gateway key")}</th>
+                <th>{t("Model & error")}</th>
+                <Th className="opt-col" label={t("Provider")} full={t("Provider & account")} />
+                <Th className="n" label={t("Tokens")} full={t("Token details")} />
+                <th className="n">{t("Cost")}</th>
+                <th className="n opt-col">{t("TTFT / duration")}</th>
+                <th>{t("Ended / session")}</th>
               </tr>
             </thead>
             <tbody>
-              {d.records?.length ? (
-                d.records.map((r: any, idx: number) => {
+              {d.records.length ? (
+                d.records.map((r, idx) => {
                   const rk = `${r.t}|${r.routeId || idx}`;
                   const open = openReqKey === rk;
                   const ask = t(
-                    "帮我排查这条请求：时间={time}、状态={status}、Key={key}、模型={model}、账号={account}、费用={cost}{session}{error}。",
+                    "Help me troubleshoot this request: time={time}, status={status}, Key={key}, model={model}, account={account}, cost={cost}{session}{error}.",
                     {
                       time: r.t,
                       status: r.status,
                       key: r.keyName,
                       model: r.model,
                       account: r.account || r.provider,
-                      cost: fmtMoney(r.cost),
-                      session: r.session ? t("、会话={session}", { session: r.session }) : "",
-                      error: r.message ? t("、报错={error}", { error: r.message }) : "",
+                      cost: r.unpriced ? t("no price known") : fmtMoney(r.cost),
+                      session: r.session ? t(", session={session}", { session: r.session }) : "",
+                      error: r.message ? t(", error={error}", { error: r.message.slice(0, MESSAGE_CHARS) }) : "",
                     },
                   );
                   return (
                     <React.Fragment key={rk}>
                       <tr
                         className={`req-row${open ? " picked" : ""}`}
-                        style={{ cursor: "pointer" }}
-                        onClick={() => setOpenReqKey(open ? "" : rk)}
+                        aria-expanded={open}
+                        {...pressable(() => setOpenReqKey(open ? "" : rk))}
                       >
-                        <td className="n faint">
+                        <td className="n faint time-col">
                           <ExpandCaret open={open} />
                           {fmtClock(r.t)}
                         </td>
@@ -710,47 +768,75 @@ export function RequestsView({ state, onGo, onAskAi, onCopy }: RequestsViewProps
                           {dotOf(r.kind)}
                           {r.status || "—"}
                         </td>
-                        <td>{r.keyName}</td>
-                        <td className="mono">
-                          {r.model}
-                          {r.requested && <div className="faint">{t("请求 {model}", { model: r.requested })}</div>}
-                          {r.message && <div className="msg bad">{r.message}</div>}
+                        <td className="cell-name">
+                          <span className="clip" title={r.keyName}>
+                            {r.keyName}
+                          </span>
                         </td>
-                        <td>
+                        <td className="mono">
+                          <span className="clip" title={r.model}>
+                            {r.model}
+                          </span>
+                          {r.requested && (
+                            <div className="faint clip" title={t("Requested {model}", { model: r.requested })}>
+                              {t("Requested {model}", { model: r.requested })}
+                            </div>
+                          )}
+                          {(r.provider || r.account) && (
+                            <div className="narrow-only">
+                              <span className="faint clip" title={r.account || r.provider}>
+                                {r.account || r.provider}
+                              </span>
+                            </div>
+                          )}
+                          {r.message && <div className="msg bad">{r.message.slice(0, MESSAGE_CHARS)}</div>}
+                        </td>
+                        <td className="opt-col">
                           {r.provider || <span className="faint">—</span>}
-                          {r.account && <div className="faint">{r.account}</div>}
+                          {r.account && (
+                            <div className="faint clip" title={r.account}>
+                              {r.account}
+                            </div>
+                          )}
                         </td>
                         <td className="n tok-cell">
                           <div>
-                            {t("入 {input} · 出 {output}", { input: fmtCompact(r.in), output: fmtCompact(r.out) })}
+                            {t("in {input} · out {output}", { input: fmtCompact(r.in), output: fmtCompact(r.out) })}
                           </div>
                           <div className="tok-sub">
-                            {t("读 {read} · 写 {write}", { read: fmtCompact(r.cr), write: fmtCompact(r.cw) })}
-                            {r.overhead !== null ? ` · sys ${fmtPct(r.overhead, 0)}` : ""}
+                            {t("read {read} · write {write}", { read: fmtCompact(r.cr), write: fmtCompact(r.cw) })}
+                            {r.overhead !== null ? ` · ${t("sys {pct}", { pct: fmtPct(r.overhead, 0) })}` : ""}
                           </div>
                         </td>
                         <td className="n">
-                          <b>{fmtMoney(r.cost)}</b>
+                          {r.unpriced ? (
+                            <span className="faint" title={t("magpie knows no price for this model")}>
+                              —
+                            </span>
+                          ) : (
+                            <b>{fmtMoney(r.cost)}</b>
+                          )}
+                          <div className="tok-sub narrow-only">{fmtMs(r.ms)}</div>
                         </td>
-                        <td className="n tok-cell">
+                        <td className="n tok-cell opt-col">
                           <div>{fmtMs(r.ttft)}</div>
-                          <div className="tok-sub">{t("总 {time}", { time: fmtMs(r.ms) })}</div>
+                          <div className="tok-sub">{t("Total {time}", { time: fmtMs(r.ms) })}</div>
                         </td>
                         <td>
                           {r.stop ? <span className="stop-tag">{r.stop}</span> : <span className="faint">—</span>}
                           {r.session && (
                             <div>
-                              <a
-                                className="sess-id"
-                                style={{ cursor: "pointer" }}
+                              <button
+                                type="button"
+                                className="sess-id inline-link"
                                 title={r.session}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onGo({ session: r.session, mode: "records", page: null });
                                 }}
                               >
-                                {String(r.session).slice(0, 8)}
-                              </a>
+                                {r.session}
+                              </button>
                             </div>
                           )}
                         </td>
@@ -768,44 +854,52 @@ export function RequestsView({ state, onGo, onAskAi, onCopy }: RequestsViewProps
                                 }}
                               >
                                 <span>
-                                  <b>{t("路由号")}</b> {r.routeId || "—"}
+                                  <b>{t("Route number")}</b> {r.routeId || "—"}
                                 </span>
                                 <span>
-                                  <b>Agent</b> {r.agent || "—"}
+                                  <b>{t("Agent")}</b> {r.agent || "—"}
                                 </span>
                                 {r.requested && (
                                   <span>
-                                    <b>{t("原始请求模型")}</b> <code className="mono">{r.requested}</code>
+                                    <b>{t("Original requested model")}</b> <code className="mono">{r.requested}</code>
                                   </span>
                                 )}
                                 {r.reasoning > 0 && (
                                   <span>
-                                    <b>{t("推理 Token")}</b> {fmtCompact(r.reasoning)}
+                                    <b>{t("Reasoning tokens")}</b> {fmtCompact(r.reasoning)}
                                   </span>
                                 )}
                                 {r.overhead !== null && (
                                   <span>
-                                    <b>{t("系统+工具占比")}</b> {fmtPct(r.overhead, 1)}
+                                    <b>{t("System + tools share")}</b> {fmtPct(r.overhead, 1)}
                                   </span>
                                 )}
                                 {r.session && (
                                   <span>
-                                    <b>{t("会话")}</b> <code className="mono">{r.session}</code>{" "}
+                                    <b>{t("Session")}</b> <code className="mono">{r.session}</code>{" "}
                                     <button
                                       type="button"
-                                      className="text"
-                                      onClick={(e) => onCopy(r.session, e.currentTarget, t("会话 ID"))}
+                                      className="text icon-btn"
+                                      title={t("Copy")}
+                                      aria-label={t("Copy")}
+                                      onClick={(e) => onCopy(r.session, e.currentTarget, t("Session ID"))}
                                     >
-                                      {t("复制")}
+                                      <CopyIcon />
                                     </button>
                                   </span>
                                 )}
                                 <span className="grow" />
-                                <button type="button" className="text action" onClick={() => onAskAi(ask)}>
-                                  {t("问 AI 分析")}
+                                <button
+                                  type="button"
+                                  className="text icon-btn"
+                                  title={t("Ask AI to analyze")}
+                                  aria-label={t("Ask AI to analyze")}
+                                  onClick={() => onAskAi(ask)}
+                                >
+                                  <SparkleIcon />
                                 </button>
                               </div>
-                              {r.fullMessage && <div className="req-detail-err">{r.fullMessage}</div>}
+                              {r.message && <div className="req-detail-err">{r.message}</div>}
                             </div>
                           </td>
                         </tr>
@@ -814,15 +908,11 @@ export function RequestsView({ state, onGo, onAskAi, onCopy }: RequestsViewProps
                   );
                 })
               ) : (
-                <tr>
-                  <td colSpan={9} className="faint">
-                    {t("没有匹配的请求记录")}
-                  </td>
-                </tr>
+                <EmptyRow cols={9}>{t("No matching request records")}</EmptyRow>
               )}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         {pager}
       </Card>
     </>

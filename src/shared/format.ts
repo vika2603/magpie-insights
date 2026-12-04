@@ -1,0 +1,126 @@
+// Formatters shared by the page (src/ui/format.ts) and the AI snapshot (src/shared/viewport.ts): the
+// snapshot describes the page, so it writes every value as the page shows it. Runs in Node and the browser.
+import { PERIODS } from "./constants.ts";
+import { pad2 } from "./days.ts";
+import { currentLang, localeTag, t } from "./i18n.ts";
+import type { FilterState } from "./types.ts";
+
+/**
+ * A value with nothing to show. The page reads its data as JSON, which turns NaN and ±Infinity into
+ * null, while the service builds the snapshot from the data before it is serialized; both treat them alike.
+ */
+const missing = (v: number | null | undefined): v is null | undefined =>
+  v === null || v === undefined || !Number.isFinite(Number(v));
+
+export function fmtCount(n: number | null | undefined): string {
+  if (missing(n)) return "—";
+  return Math.round(Number(n)).toLocaleString("en-US");
+}
+
+export function fmtCompact(n: number | null | undefined): string {
+  const v = missing(n) ? 0 : Number(n);
+  const a = Math.abs(v);
+  if (a >= 1e9) return `${(v / 1e9).toFixed(2).replace(/\.00$/, "")}B`;
+  if (a >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
+  if (a >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
+  return String(Math.round(v));
+}
+
+export function fmtMoney(n: number | null | undefined): string {
+  const v = missing(n) ? 0 : Number(n);
+  const a = Math.abs(v);
+  // Under a billionth of a dollar is what a subtraction of costs leaves over (about 1e-17), not a cost.
+  if (a < 1e-9) return "$0";
+  // What four decimals would write as $0.0000 is still a cost, so it reads as a bound, as "<1s" does.
+  if (a < 0.00005) return v > 0 ? "<$0.0001" : "-<$0.0001";
+  if (a < 0.01) return `$${v.toFixed(4)}`;
+  return `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/** A relative change as a signed percentage; ten times or more reads >999%, as a longer figure tells no more. */
+export function fmtChange(ratio: number, digits = 0): string {
+  const sign = ratio >= 0 ? "+" : "−";
+  const a = Math.abs(ratio);
+  return `${sign}${a >= 10 ? ">999%" : `${(a * 100).toFixed(digits)}%`}`;
+}
+
+export function fmtPct(v: number | null | undefined, digits = 1): string {
+  if (missing(v)) return "—";
+  return `${(v * 100).toFixed(digits)}%`;
+}
+
+const ZONED = /(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * "MM-DD HH:MM" of a time. One with its zone, as the service and magpie send times, is shown in the
+ * reader's zone, as magpie's Usage page shows them; an hour bucket ("YYYY-MM-DDTHH:00") as written.
+ */
+export function fmtClock(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const s = String(iso);
+  const ms = ZONED.test(s) ? Date.parse(s) : Number.NaN;
+  if (!Number.isFinite(ms)) return s.slice(5, 16).replace("T", " ");
+  const d = new Date(ms);
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+export function fmtUntil(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const msVal = Date.parse(iso) - Date.now();
+  if (!Number.isFinite(msVal)) return "";
+  if (msVal <= 0) return t("Already reset");
+  const h = msVal / 3600000;
+  if (h < 1) return t("in {n}m", { n: Math.max(1, Math.round(msVal / 60000)) });
+  if (h < 48) return t("in {n}h", { n: h.toFixed(h < 10 ? 1 : 0) });
+  return t("in {n}d", { n: Math.round(h / 24) });
+}
+
+export function fmtMs(n: number | null | undefined): string {
+  if (missing(n)) return "—";
+  const v = Number(n);
+  return v >= 1000 ? t("{n}s", { n: (v / 1000).toFixed(v >= 10000 ? 0 : 1) }) : t("{n} ms", { n: Math.round(v) });
+}
+
+export function fmtMetric(m: string, v: number | null | undefined): string {
+  if (missing(v)) return "—";
+  if (m === "cost" || m === "avgCost" || m === "costPerMTok") return fmtMoney(v);
+  if (m === "hitRate" || m === "failureRate") return fmtPct(v);
+  if (["avgQueue", "avgTtft", "p50Ttft", "p95Ttft", "avgMs", "p50Ms", "p95Ms"].includes(m)) return fmtMs(v);
+  if (m === "tps") return t("{n} token/s", { n: fmtCount(v) });
+  if (["tokens", "avgOutput", "input", "output", "cacheRead", "cacheWrite", "reasoning", "avgContext"].includes(m))
+    return fmtCompact(v);
+  if (m === "readWrite") return v.toFixed(1);
+  return fmtCount(v);
+}
+
+/** A calendar date (YYYY-MM-DD) without the year: "12-03" in Chinese, "Dec 3" in English. */
+function fmtMonthDay(date: string): string {
+  if (currentLang() !== "en") return date.slice(5);
+  return new Date(`${date}T00:00:00`).toLocaleDateString(localeTag(), { month: "short", day: "numeric" });
+}
+
+function fmtDayName(date: string): string {
+  const day = new Date(`${date}T00:00:00`);
+  if (currentLang() === "en") {
+    return day.toLocaleDateString(localeTag(), { weekday: "short", month: "short", day: "numeric" });
+  }
+  return `${date.slice(5)} ${day.toLocaleDateString(localeTag(), { weekday: "short" })}`;
+}
+
+export function fmtRangeName(filter?: Partial<FilterState> | null): string {
+  const f: Partial<FilterState> = filter || {};
+  if (f.range === "hours") return t("Last {n}h", { n: f.hours ?? 6 });
+  if (f.range === "custom" && f.from && f.to) {
+    const a = `${fmtMonthDay(String(f.from))}${f.fromAt ? ` ${f.fromAt}` : ""}`;
+    const b = `${fmtMonthDay(String(f.to))}${f.toAt ? ` ${f.toAt}` : ""}`;
+    return f.from === f.to && !f.fromAt && !f.toAt ? fmtDayName(f.from) : t("{from} to {to}", { from: a, to: b });
+  }
+  const label = PERIODS.find(([id]) => id === f.range)?.[1];
+  return label ? t(label) : t("Today");
+}
+
+/** Names of the top entries of a ranked list, noting the full count when there are more. */
+export function fmtNames(x: { top: { name: string }[]; n: number }): string {
+  const names = x.top.map((item) => item.name).join(t(", "));
+  return x.n > x.top.length ? t("{names}, etc. ({n} total)", { names, n: x.n }) : names;
+}

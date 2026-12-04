@@ -7,7 +7,7 @@ const root = new URL("../", import.meta.url);
 const pkg = JSON.parse(fs.readFileSync(new URL("package.json", root), "utf8"));
 const manifest = pkg.magpie;
 
-test("默认端口在清单、服务和启动页中一致，端口可由插件选项 port 覆盖", () => {
+test("default port matches across manifest, service and boot page, and the port option overrides it", () => {
   const boot = fs.readFileSync(new URL("page/boot.js", root), "utf8");
   const bootPort = Number(boot.match(/const DEFAULT_PORT = (\d+);/)?.[1]);
   assert.equal(manifest.page.service.option, "port");
@@ -16,7 +16,7 @@ test("默认端口在清单、服务和启动页中一致，端口可由插件�
   assert.equal(bootPort, SERVICE_PORT);
 });
 
-test("插件卡片图标与 assets/icon.svg 相同，名称与简介在 magpie 的长度限制内", () => {
+test("plugin card icon equals assets/icon.svg, and name and summary are within magpie length limits", () => {
   const svg = fs.readFileSync(new URL("assets/icon.svg", root));
   assert.equal(manifest.icon, `data:image/svg+xml;base64,${svg.toString("base64")}`);
   assert.ok(Buffer.byteLength(manifest.name) <= 80);

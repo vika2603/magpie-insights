@@ -19,9 +19,17 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci
-      # Lint and format, typecheck, build, unit tests. The browser end-to-end suite (npm run test:e2e)
-      # needs a local Chrome and is not run here.
+      # magpie's plugin host runs the service under its own Bun; keep this version close to that one.
+      - uses: oven-sh/setup-bun@v2
+        id: bun
+        with:
+          bun-version: "1.4.5"
+      # Lint and format, typecheck, build, unit tests, and the built service under Bun (tests/runtime.test.mjs).
       - run: npm run check
+        env:
+          BUN: ${{ steps.bun.outputs.bun-path }}
+      # The browser end-to-end suite, in the Google Chrome of the runner image (CHROME_BIN).
+      - run: npm run test:e2e
       - name: List the package contents
         run: npm pack --dry-run
 

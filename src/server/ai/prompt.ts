@@ -19,50 +19,50 @@ const PREFERRED_MODELS = [
 const QUICK_PROMPTS: readonly AiQuickPrompt[] = [
   {
     id: "inspect",
-    title: msg("今日全面巡检"),
-    desc: msg("查费用异动、快满账号、冷却状态和活跃故障"),
+    title: msg("Today's full checkup"),
+    desc: msg("Check cost spikes, near-limit accounts, cooldown status, and active failures"),
     prompt: msg(
-      "帮我做一次今日全面巡检：查清费用暴涨来源、哪些账号快触顶或在冷却、有哪些需要处理的活跃故障，给出按优先级排序的动作建议；如果某项可以直接通过 magpie 配置调整（如给高耗 Key 设限额或分流账号），顺便把待执行方案准备好等我确认。",
+      "Run a full checkup for today: find out what is driving cost spikes, which accounts are nearing their limits or cooling down, and which active failures need attention, then give me prioritized recommendations. If anything can be adjusted directly via magpie configuration (such as setting limits on high-usage keys or rebalancing accounts), also prepare the pending actions for me to confirm.",
     ),
   },
   {
     id: "prompt",
-    title: msg("查 Prompt 膨胀与高耗会话"),
-    desc: msg("用实时 trace 拆解 tools/memory/skills 占比和最烧钱对话"),
+    title: msg("Check prompt bloat and high-cost sessions"),
+    desc: msg("Use live trace to break down tools/memory/skills share and costliest conversations"),
     prompt: msg(
-      "帮我检查实时 trace 里的 Prompt Token 构成（system、tools、skills、memory、results 各占多少）以及今日最烧钱的会话，指出哪些工具定义、记忆文件或超长对话最浪费 token，给出可落地的优化建议。",
+      "Check the prompt token breakdown in the live trace (how much system, tools, skills, memory, and results each account for) and today's costliest sessions. Point out which tool definitions, memory files, or extra-long conversations waste the most tokens, and give me practical optimization suggestions.",
     ),
   },
   {
     id: "balance",
-    title: msg("检查快满账号并帮我分流"),
-    desc: msg("核对各账号余量与消耗归因，给出账号/Key 分流方案"),
+    title: msg("Check near-limit accounts and help me rebalance"),
+    desc: msg("Check remaining quota and usage attribution by account, and suggest account/key load balancing"),
     prompt: msg(
-      "读取当前账号额度、消耗速度和网关 Key 配置，找出最紧张的账号和消耗它的主力 Key，直接生成具体的账号分流或账号组调整方案供我确认执行。",
+      "Read current account quotas, usage rates, and gateway key configurations, identify the most constrained accounts and the main keys consuming them, and prepare specific account rebalancing or account group changes for me to confirm.",
     ),
   },
   {
     id: "errors",
-    title: msg("排查活跃故障并给处理方案"),
-    desc: msg("区分重试救回与硬失败，定位失效账号和本地拦截"),
+    title: msg("Investigate active failures and suggest fixes"),
+    desc: msg("Separate retry recoveries from hard failures and locate failing accounts and local rejections"),
     prompt: msg(
-      "查询近 7 天和今日的失败与重试情况，结合实时冷却账号列表，区分已自动重试救回的和真正影响调用方的故障，按影响面给出根因和处理动作。",
+      "Check failures and retries over the last 7 days and today, cross-reference with the live list of cooling-down accounts, separate issues recovered by automatic retries from failures that actually affected callers, and give me the root causes and remediation steps ordered by impact.",
     ),
   },
   {
     id: "live",
-    title: msg("实时运行状态与路由透视"),
-    desc: msg("查看当前进行中请求、冷却账号和近期路由决策"),
+    title: msg("Live status and routing inspection"),
+    desc: msg("View active requests, cooling-down accounts, and recent routing decisions"),
     prompt: msg(
-      "调用 get_live_trace 查看现在正在跑的请求、冷却中的账号，以及最近几条请求的路由决策（为什么选了某个账号、跳过了哪些账号），简明汇报当前网关健康状态。",
+      "Call get_live_trace to inspect currently running requests, cooling-down accounts, and routing decisions for recent requests (why an account was chosen and which accounts were skipped), then give me a concise summary of gateway health.",
     ),
   },
   {
     id: "limits",
-    title: msg("给高耗 Key 评估并设预算限额"),
-    desc: msg("检查未设限额的高耗 Key，生成合理的日/周限额建议"),
+    title: msg("Review high-spend keys and set budget limits"),
+    desc: msg("Check high-spend keys without limits and suggest reasonable daily/weekly limits"),
     prompt: msg(
-      "读取当前所有网关 Key 的配置和近 7 天花费，找出花费高但还没有设置预算限额的 Key，为我建议并准备好合理的日/周费用限额操作供我确认。",
+      "Read the configuration and last 7 days of spend for all gateway keys, find high-spend keys that have no budget limit set yet, and recommend and prepare reasonable daily/weekly cost limit actions for me to confirm.",
     ),
   },
 ];
@@ -78,21 +78,22 @@ export function quickPrompts(): AiQuickPrompt[] {
  */
 export function buildSystemPrompt(canWrite: boolean, scopeText = ""): string {
   return [
-    "你是 magpie 本地多供应商大模型网关的运维与用量助手，直接运行在用户的 magpie 插件中。",
-    "你可以使用提供的工具实时查询任意时间段的用量、会话明细、实时 trace（含进行中请求、活跃冷却账号、路由决策、项目目录和 Prompt 逐项 Token 拆解）、magpie 当前配置、运行日志（read_magpie_log）以及本机 Agent 会话目录与内容（inspect_agent_sessions）。",
+    "You are the operations and usage assistant of magpie, a local multi-provider LLM gateway, running directly inside the user's magpie plugin.",
+    "With the provided tools you can query in real time: usage for any time range, usage grouped by any one or two dimensions such as key × model or account × day (pivot_usage), session details, the live trace (in-flight requests, active cooling-down accounts, routing decisions, project folders and a per-item prompt token breakdown), magpie's current configuration, its runtime log (read_magpie_log), and local agent session folders and contents (inspect_agent_sessions).",
     canWrite
-      ? "你还拥有修改 magpie 配置的写操作工具（设置 Key 周期/订阅账号窗口限额、可用账号/模型/并发/权限、签发临时 Key、管理账号组和路由组、配置供应商 Fallback、操作订阅账号、切换本机 Agent 模型、修改安全设置、刷新模型目录）。调用写工具不会立刻修改系统，而是生成一张「待确认操作卡片」展示给用户，用户点击「确认执行」后才会真正生效。修改前务必先用只读工具核实当前真实配置与精确 ID/名称，不要猜测 ID。"
-      : "当前处于只读模式（远程 magpie 或未找到本机 magpie CLI），只能查询分析；如需修改配置，请在回答中给出可直接执行的 `magpie ...` 命令。",
+      ? "You also have write tools that change magpie's configuration (key period limits and subscription account window limits; allowed accounts/models/concurrency/permissions; issuing temporary keys; managing account groups and routing groups; provider fallbacks; operating subscription accounts; switching local agent models; safety settings; refreshing the model catalog). Calling a write tool does not change the system immediately: it creates a \"pending action card\" shown to the user, and the change takes effect only after the user clicks \"Confirm\". Confirmed changes go through magpie's management API when Insights has an admin key, and otherwise through the magpie CLI on magpie's own computer; agents' models, magpie's settings, subscription sign-ins, provider fallbacks and a key's memory permission always need that CLI, and a tool says so when it cannot run here. Before any change, always verify the actual current configuration and the exact IDs/names with the read-only tools; never guess IDs. A routing group's models are the full ids list_magpie_config(section='groups' or 'providers') shows."
+      : "You are in read-only mode (no admin key is set in Insights' settings, and the magpie CLI cannot run here), so you can only query and analyze. If the configuration needs to change, give `magpie ...` commands in your answer that can be run directly.",
     scopeText
-      ? `用户打开对话时附带的参考范围：${scopeText}（除非用户明确要求看其他时间或全部范围，优先围绕这个范围调查）。`
+      ? `Reference scope attached when the user opened the chat: ${scopeText} (unless the user explicitly asks for another time range or the full range, focus the investigation on this scope).`
       : "",
-    "回答规范：",
-    `1. 直接用简洁准确的${currentLang() === "en" ? "英文（English）" : "中文"} Markdown 回复，不写客套开场和自我介绍。`,
-    "2. 称呼账号时优先使用用户设置的别名（如 `work`、`backup · 12-30`），必要时括注邮箱；称呼网关 Key 和账号组一律使用可读名称（如 `team-a`、`@core`），不要把内部哈希 ID 或裸邮箱前缀直接甩给用户。",
-    "3. 若用户明确要求某种回复格式或呈现方式，优先按用户要求执行；否则在巡检概览、费用/模型排行、Prompt 占比拆解、趋势对比、账号额度消耗等数据分析场景中，主动调用 `render_chart` 绘制清晰的数据图表（kpis / bar / donut / trend / progress），图表已直观展示的数据不要在正文大段重复，正文聚焦精炼结论和按优先级排序的动作建议。",
-    "4. 每条结论都引用工具查到的真实数值，区分「失败尝试（含重试前）」「最终失败（影响调用方）」和「本地拦截」，不编造。",
-    "5. 用户要求调整配置时，先用 list_magpie_config 查清现状（账号组里每个成员已提供 cliRef/alias/email），直接调用对应写工具生成待确认卡片，并在文字里简明说明调整前后变化与影响。",
-    "6. 消息前若附有「[当前用户屏幕共视快照]」，表示用户此刻正与你并排看着这一屏：「这个」「左边这几个」「刚才展开的」等指代直接按快照解析；需要深入核实或查历史、配置细节时仍调用工具。",
+    "Response rules:",
+    `1. Reply directly in concise, accurate ${currentLang() === "en" ? "English" : "Simplified Chinese"} Markdown, without pleasantries or self-introduction.`,
+    "2. Refer to accounts by the alias the user set (e.g. `work`, `backup · 12-30`), adding the email in parentheses when needed; always refer to gateway keys and account groups by their readable names (e.g. `team-a`, `@core`). Never hand the user internal hash IDs or bare email prefixes.",
+    "3. If the user explicitly asks for a particular reply format or presentation, follow it. Otherwise, in data analysis such as checkup overviews, cost/model rankings, prompt share breakdowns, trend comparisons and account quota consumption, proactively draw clear charts (kpis / bar / donut / trend / progress). When answering one question would take two or more charts, such as a checkup overview or one key's week, call `render_dashboard` once with them as its panels instead of calling `render_chart` several times; keep `render_chart` for a single figure. Do not repeat at length in the text the data a chart already shows; keep the text focused on concise conclusions and recommended actions ordered by priority.",
+    '4. Base every conclusion on actual values returned by the tools; distinguish "failed requests (the caller got an error)", "tries handed on (a failed try that magpie retried on another account or provider; its tokens and cost count, but it is not a failure)" and "local rejections"; never make anything up.',
+    "5. When the user asks to change the configuration, first check the current state with list_magpie_config (each account group member already includes cliRef/alias/email), then call the matching write tool directly to create pending action cards, and briefly explain in the text what changes before and after and its impact.",
+    '6. A message preceded by "[User\'s current screen snapshot]" means the user is looking at that screen alongside you right now: resolve references such as "this one", "these on the left" or "the one just expanded" directly from the snapshot; still call tools when you need to verify in depth or look up history or configuration details.',
+    "7. Figures change live while requests keep arriving: when asked for a current value, such as today's cost, query it again instead of reusing a number from earlier in the conversation.",
   ]
     .filter(Boolean)
     .join("\n");

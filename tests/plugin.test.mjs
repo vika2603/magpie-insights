@@ -5,14 +5,25 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import zlib from "node:zlib";
-import { AiStore, pickDefaultModel, resolveAction, trimMessages } from "../src/server/ai/index.ts";
+import { AiStore, pickDefaultModel, resolveAction, startAgentTurn, trimMessages } from "../src/server/ai/index.ts";
 import { build } from "../src/server/build.ts";
 import { ConfigStore, maskKey, normalizeUrl } from "../src/server/config.ts";
+import { withLang } from "../src/server/lang.ts";
 import { Ledger } from "../src/server/ledger.ts";
-import { localDate, Magpie } from "../src/server/magpie.ts";
-import { baseCss, createServer, renderPage, tokenCss } from "../src/server/server.ts";
-import { OTHER, pivot, select, series, total, windowOf } from "../src/server/stats.ts";
-import { buildChartView, executePendingAction, executeReadTool, planWriteAction } from "../src/server/tools/index.ts";
+import { Magpie } from "../src/server/magpie.ts";
+import { createOps } from "../src/server/ops.ts";
+import { baseCss, renderPage, tokenCss } from "../src/server/page.ts";
+import { createServer } from "../src/server/server.ts";
+import { allRows, OTHER, pivot, select, series, total, windowOf } from "../src/server/stats.ts";
+import {
+  buildChartView,
+  buildDashboardView,
+  executePendingAction,
+  executeReadTool,
+  planWriteAction,
+  summarizeToolResult,
+} from "../src/server/tools/index.ts";
+import { localDate as dateBy, dayStart, LOCAL_CLOCK } from "../src/server/util.ts";
 import {
   buildAccountLookup,
   buildCopyPacket,
@@ -21,8 +32,16 @@ import {
   previousWindow,
   quotaBurn,
 } from "../src/server/views/index.ts";
+import { t } from "../src/shared/i18n.ts";
+import { daySeries } from "./fixtures.mjs";
 
-/** 记录收到的请求头，按路径返回预设的 JSON。 */
+/** magpie's date `offset` days after `now` by this process's clock, which a ledger keeps until it reads magpie's. */
+const localDate = (offset = 0, now = Date.now()) => dateBy(offset, now, LOCAL_CLOCK);
+
+/** Range pages of more than one day, which the ledger reads to find older days that changed. */
+const isRangeCheck = (period) => /^(\d{4}-\d{2}-\d{2})\.\.(?!\1)/.test(period);
+
+/** Records received request headers and answers preset JSON by path. */
 async function fakeMagpie(routes) {
   const seen = [];
   const server = http.createServer((req, res) => {
@@ -40,35 +59,35 @@ async function fakeMagpie(routes) {
   return { addr: `127.0.0.1:${server.address().port}`, seen, close: () => new Promise((r) => server.close(r)) };
 }
 
-test("管理接口的请求不带 Origin 和 Sec-Fetch-*，key 只发给管理接口", async () => {
+test("admin requests carry no Origin or Sec-Fetch-* headers, and the key goes only to admin endpoints", async () => {
   const m = await fakeMagpie({ "admin/gateway-keys": { keys: [] }, "usage/requests": { calls: 0 } });
   try {
     const magpie = new Magpie({ key: "k-1", localAddr: m.addr });
     await magpie.gatewayKeys();
-    await magpie.requests({ period: "today" });
+    await magpie.page("today");
     const admin = m.seen.find((s) => s.url.includes("admin/"));
     const usage = m.seen.find((s) => s.url.includes("usage/"));
     assert.equal(admin.headers.authorization, "Bearer k-1");
     assert.ok(!Object.keys(admin.headers).some((h) => h === "origin" || h.startsWith("sec-fetch")));
-    // 受模型限制的 key 调用用量接口只能看到它自己的请求，本机读用量时不带 key。
+    // A model-restricted key sees only its own requests on the usage endpoint, so local usage reads send no key.
     assert.equal(usage.headers.authorization, undefined);
   } finally {
     await m.close();
   }
 });
 
-test("读其他电脑上的 magpie 时每个接口都带 key", async () => {
+test("reading magpie on another machine sends the key to every endpoint", async () => {
   const m = await fakeMagpie({ "usage/requests": { calls: 0 } });
   try {
     const magpie = new Magpie({ url: `http://${m.addr}/`, key: "k-2" });
-    await magpie.requests({ period: "today" });
+    await magpie.page("today");
     assert.equal(m.seen[0].headers.authorization, "Bearer k-2");
   } finally {
     await m.close();
   }
 });
 
-test("缓存过期后先返回旧值，后台取到新值后再替换", async () => {
+test("an expired cache entry returns the old value first and is replaced once the background fetch finishes", async () => {
   let n = 0;
   const m = await fakeMagpie({ "usage/requests": () => ({ calls: ++n }) });
   try {
@@ -83,7 +102,10 @@ test("缓存过期后先返回旧值，后台取到新值后再替换", async ()
 });
 
 const HOUR = 3600000;
-/** 今天之内、不晚于此刻的时间戳：默认一小时前，凌晨运行时不早于今天 0 点，按「今天」筛选的用例因此与运行时刻无关。 */
+/**
+ * A timestamp within today and not later than now: one hour ago by default, but not before midnight when run just after
+ * midnight, so cases filtered by "today" do not depend on when they run.
+ */
 const recentToday = (ago = HOUR) => {
   const midnight = new Date();
   midnight.setHours(0, 0, 0, 0);
@@ -92,7 +114,7 @@ const recentToday = (ago = HOUR) => {
 const at = (day, hh = 12, mm = 0) =>
   new Date(`${day}T${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:00`).getTime();
 let seq = 0;
-/** 请求接口的一行。 */
+/** One row from the requests endpoint. */
 const req = (t, o = {}) => ({
   t: new Date(t).toISOString(),
   route_id: `r${++seq}`,
@@ -116,7 +138,7 @@ const req = (t, o = {}) => ({
   ...o,
 });
 
-/** 已经读好的账本。 */
+/** A ledger that has finished loading. */
 function ledgerOf(rows) {
   const l = new Ledger({ page: async () => ({ rows: [] }) });
   l.merge(rows);
@@ -133,12 +155,13 @@ const stubMagpie = (more = {}) => ({
   ...more,
 });
 
-/** 首屏 HTML 里 <script id="state"> 的数据。 */
+/** The data in <script id="state"> of the initial page HTML. */
 const stateOf = (html) => JSON.parse(html.match(/<script id="state" type="application\/json">([\s\S]*?)<\/script>/)[1]);
 
 /**
- * 在一个空闲端口上启动服务。createServer 只接受发往自身端口的 Host，因此先占一个端口拿到号再用它创建。
- * 返回 request(method, path, { headers, body }) 和 close()。
+ * Starts the server on a free port. createServer accepts only a Host aimed at its own port, so a port is reserved
+ * first to learn its number and then used to create the server.
+ * Returns request(method, path, { headers, body }) and close().
  */
 async function listenServer(opts) {
   const probe = http.createServer();
@@ -168,24 +191,24 @@ async function listenServer(opts) {
   return { port, request, close: () => new Promise((r) => srv.close(r)) };
 }
 
-test("账本按记录标识合并：同一请求被 magpie 改写时原地更新，不重复计", () => {
+test("ledger merges by record id: a request rewritten by magpie is updated in place, not counted twice", () => {
   const l = ledgerOf([]);
   const t = recentToday();
-  const a = req(t, { route_id: "same", out: 0, cost: 0 });
+  const a = req(t, { route_id: 4242, out: 0, cost: 0 });
   assert.equal(l.merge([a, req(t + 1000)]), 2);
   const v = l.version;
   assert.equal(l.merge([a]), 0);
   assert.equal(l.version, v);
   assert.equal(l.merge([{ ...a, out: 300, cost: 2 }]), 1);
-  assert.equal(l.all().length, 2);
-  assert.equal(l.all()[0].cost, 2);
+  assert.equal(l.records().length, 2);
+  assert.equal(l.records()[0].cost, 2);
 });
 
-test("启动时从今天往前逐天读，不超过保留天数，每天翻页读完", async () => {
+test("startup reads day by day back from today within the retention days, paging through each day", async () => {
   const now = at("2026-12-03");
   const asked = [];
   const page = async (period, offset) => {
-    asked.push(`${period}@${offset}`);
+    if (!isRangeCheck(period)) asked.push(`${period}@${offset}`);
     if (period === "all") return { series: [{ time: "2026-11-01" }], rows: [] };
     if (period === "2026-12-03..2026-12-03" && offset === 0)
       return { rows: Array.from({ length: 500 }, (_, i) => req(at("2026-12-03", 9) + i * 1000)) };
@@ -204,7 +227,7 @@ test("启动时从今天往前逐天读，不超过保留天数，每天翻页�
   assert.deepEqual([l.ready, l.status().rows, l.oldest], [true, 501, "2026-12-01"]);
 });
 
-test("整天重取时去掉 magpie 那天已经没有的记录；超出保留期的在定时整理时丢掉", async () => {
+test("refetching a whole day drops records magpie no longer has for that day; records past retention are dropped by the periodic sweep", async () => {
   let now = at("2026-12-03", 20);
   const keep = req(at("2026-12-03", 9));
   const gone = req(at("2026-12-03", 10));
@@ -212,7 +235,9 @@ test("整天重取时去掉 magpie 那天已经没有的记录；超出保留期
   const day = { "2026-12-03": [keep, gone], "2026-12-02": [], "2026-12-01": [old] };
   const l = new Ledger({
     page: async (period) =>
-      period === "all" ? { series: [{ time: "2026-12-01" }] } : { rows: day[period.slice(0, 10)] || [] },
+      period === "all"
+        ? { series: [{ time: "2026-12-01" }] }
+        : { rows: day[period.slice(0, 10)] || [], series: daySeries(period.slice(0, 10)) },
     now: () => now,
     keepDays: 3,
   });
@@ -221,20 +246,111 @@ test("整天重取时去掉 magpie 那天已经没有的记录；超出保留期
   day["2026-12-03"] = [keep];
   await l.refetchDay("2026-12-03");
   assert.deepEqual(
-    l.all().map((r) => r.t),
+    l.records().map((r) => r.t),
     [Date.parse(old.t), Date.parse(keep.t)],
   );
   now = at("2026-12-04", 9);
   await l.sweep();
-  assert.deepEqual([l.all().length, l.oldest], [1, "2026-12-02"]);
+  assert.deepEqual([l.records().length, l.oldest], [1, "2026-12-02"]);
 });
 
-test("启动时读取失败（magpie 还没起来）后，下一次定时读取重新开始", async () => {
+test("AI threads are written in the background and atomically, once for the saves asked for during a write, and not when unchanged", async () => {
+  const fsp = (await import("node:fs/promises")).default;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-store-"));
+  const file = path.join(dir, "threads.json");
+  const writes = [];
+  const writeFile = fsp.writeFile;
+  fsp.writeFile = (p, ...rest) => {
+    if (String(p).startsWith(file)) writes.push(p);
+    return writeFile.call(fsp, p, ...rest);
+  };
+  try {
+    const store = new AiStore(20, file);
+    const th = store.create({ model: "m" });
+    th.items.push({ role: "user", text: "first", at: "" });
+    store.save(true);
+    assert.equal(fs.existsSync(file), false, "save returns before the file is written");
+    th.items.push({ role: "user", text: "second", at: "" });
+    store.save(true);
+    store.save(true);
+    await store.flush();
+    assert.equal(writes.length, 2);
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.deepEqual(
+      saved.threads[0].items.map((x) => x.text),
+      ["first", "second"],
+    );
+    assert.deepEqual(fs.readdirSync(dir), ["threads.json"]);
+    await store.flush();
+    const again = new AiStore(20, file);
+    await again.flush();
+    assert.equal(writes.length, 2, "unchanged threads are not written again");
+    assert.equal(again.list().length, 1);
+  } finally {
+    fsp.writeFile = writeFile;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AI threads saved with actions from before steps load their CLI commands as steps, which run in order once confirmed", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-store-actions-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const log = path.join(dir, "runs");
+  const bin = path.join(dir, "fake-magpie");
+  fs.writeFileSync(bin, `#!/bin/sh\necho "$*" >> '${log}'\n`, { mode: 0o755 });
+  const file = path.join(dir, "threads.json");
+  const action = (actionId, commands) => ({
+    actionId,
+    tool: "set_key_limit",
+    title: actionId,
+    reason: "",
+    commandPreview: "",
+    status: "pending",
+    output: "",
+    ...commands,
+  });
+  const concurrency = ["gateway-key", "concurrency", "k1", "4"];
+  const thread = {
+    id: "0a1b2c3d",
+    title: "Saved actions",
+    items: ["one", "two"].map((actionId) => ({ role: "action", actionId, status: "pending" })),
+    actions: [
+      action("one", { cliArgs: ["gateway-key", "limit", "k1", "off"] }),
+      action("two", { cliArgs: concurrency, cliCommands: [concurrency, ["gateway-key", "sessions", "k1", "2"]] }),
+    ],
+  };
+  fs.writeFileSync(file, JSON.stringify({ version: 1, threads: [thread] }));
+  const store = new AiStore(20, file);
+  for (const actionId of ["one", "two"]) {
+    const { item } = await resolveAction({
+      magpie: stubMagpie(),
+      store,
+      threadId: thread.id,
+      actionId,
+      approve: true,
+      bin,
+    });
+    assert.equal(item.status, "done", item.output);
+  }
+  assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), [
+    "gateway-key limit k1 off",
+    "gateway-key concurrency k1 4",
+    "gateway-key sessions k1 2",
+  ]);
+  assert.deepEqual(
+    [...store.get(thread.id).actions.values()].map((a) => a.status),
+    ["done", "done"],
+  );
+});
+
+test("after a failed startup read (magpie not up yet), the next scheduled read starts over", async () => {
   let up = false;
+  // Startup reads today and yesterday; both pages carry the same record, which merges into one row.
+  const row = req(Date.now() - 1000);
   const l = new Ledger({
     page: async (period) => {
       if (!up) throw new Error("ECONNREFUSED");
-      return period === "all" ? { series: [] } : { rows: [req(Date.now() - 1000)] };
+      return period === "all" ? { series: [] } : { rows: [row] };
     },
   });
   await l.initial();
@@ -244,16 +360,16 @@ test("启动时读取失败（magpie 还没起来）后，下一次定时读取�
   assert.deepEqual([l.ready, l.error, l.status().rows], [true, "", 1]);
 });
 
-test("副本：重启后载入上次保存的记录，只补读保存前一天到今天；来源不同时不载入", async () => {
+test("copy: after a restart, loads the saved records and reads only from the day before the save to today; a different source is not loaded", async () => {
   const fs = await import("node:fs/promises");
   const os = await import("node:os");
   const dir = await fs.mkdtemp(`${os.tmpdir()}/ledger-test-`);
   try {
-    const file = `${dir}/requests.json.gz`;
+    const store = `${dir}/requests`;
     let now = at("2026-12-03", 20);
     const old = req(at("2026-11-30", 9), { err: "bad sk-abcdefghijk", status: 502, rejected: false });
     const first = new Ledger({
-      file,
+      dir: store,
       source: "local",
       now: () => now,
       keepDays: 10,
@@ -267,30 +383,32 @@ test("副本：重启后载入上次保存的记录，只补读保存前一天�
     const asked = [];
     const fresh = req(at("2026-12-05", 8));
     const second = new Ledger({
-      file,
+      dir: store,
       source: "local",
       now: () => now,
       keepDays: 10,
       page: async (period) => {
-        asked.push(period);
+        if (!isRangeCheck(period)) asked.push(period);
         return { rows: period.startsWith("2026-12-05") ? [fresh] : [] };
       },
     });
     await second.initial();
+    // The copy begins after the limit, so magpie's first day is read too.
     assert.deepEqual(asked, [
+      "all",
       "2026-12-05..2026-12-05",
       "2026-12-04..2026-12-04",
       "2026-12-03..2026-12-03",
       "2026-12-02..2026-12-02",
     ]);
-    const [a, b] = second.all();
+    const [a, b] = second.records();
     assert.deepEqual(
       [a.t, a.err, a.status, a.priced, a.rejected, a.day, second.oldest],
       [Date.parse(old.t), "bad sk-***", 502, true, false, "2026-11-30", "2026-11-30"],
     );
     assert.equal(b.t, Date.parse(fresh.t));
     const other = new Ledger({
-      file,
+      dir: store,
       source: "http://other",
       now: () => now,
       keepDays: 10,
@@ -303,14 +421,16 @@ test("副本：重启后载入上次保存的记录，只补读保存前一天�
   }
 });
 
-test("合计：本地拦截的不进用量，中断和失败分开计，耗时只算成功的", () => {
+test("totals: local rejections stay out of usage, cancellations and failures count separately, and latency counts only successes", () => {
   const t = Date.now();
-  const rows = ledgerOf([
-    req(t, { cost: 2, ms: 3000, ttft_ms: 1000, out: 100 }),
-    req(t + 1, { status: 502, err: "bad gateway", cost: 0, ms: 9000 }),
-    req(t + 2, { status: 499, err: "agent_canceled", cost: 0.5 }),
-    req(t + 3, { provider: "", status: 429, rejected: true, cost: 0 }),
-  ]).all();
+  const rows = allRows(
+    ledgerOf([
+      req(t, { cost: 2, ms: 3000, ttft_ms: 1000, out: 100 }),
+      req(t + 1, { status: 502, err: "bad gateway", cost: 0, ms: 9000 }),
+      req(t + 2, { status: 499, err_type: "agent_canceled", err: "the agent canceled the request", cost: 0.5 }),
+      req(t + 3, { provider: "", status: 429, rejected: true, cost: 0 }),
+    ]).rows,
+  );
   const s = total(rows);
   assert.deepEqual([s.calls, s.errors, s.canceled, s.rejected, s.cost], [3, 1, 1, 1, 2.5]);
   assert.equal(s.avgMs, 3000);
@@ -318,21 +438,21 @@ test("合计：本地拦截的不进用量，中断和失败分开计，耗时�
   assert.equal(s.hitRate, 80 / 100);
 });
 
-test("窗口左闭右开，筛选按维度取值比较", () => {
+test("windows are half-open, and filters compare dimension values", () => {
   const l = ledgerOf([
     req(at("2026-12-02", 23, 59)),
     req(at("2026-12-03", 0)),
     req(at("2026-12-03", 1), { model: "m2" }),
   ]);
-  const win = windowOf({ range: "custom", from: "2026-12-03", to: "2026-12-03" }, at("2026-12-05"));
-  assert.equal(select(l.all(), win).length, 2);
-  assert.equal(select(l.all(), win, { model: "m2" }).length, 1);
-  assert.equal(select(l.all(), win, { account: "claude/x@a", model: "m1" }).length, 1);
+  const win = windowOf({ range: "custom", from: "2026-12-03", to: "2026-12-03" }, LOCAL_CLOCK, at("2026-12-05"));
+  assert.equal(select(l.rows, win).idx.length, 2);
+  assert.equal(select(l.rows, win, { model: "m2" }).idx.length, 1);
+  assert.equal(select(l.rows, win, { account: "claude/x@a", model: "m1" }).idx.length, 1);
 });
 
-test("按小时的序列包含没有请求的小时", () => {
+test("hourly series include hours without requests", () => {
   const l = ledgerOf([req(at("2026-12-03", 1, 30)), req(at("2026-12-03", 4, 10), { callerKeyId: "k2" })]);
-  const s = series(l.all(), { start: at("2026-12-03", 0), end: at("2026-12-03", 6) }, ["callerKey"]);
+  const s = series(allRows(l.rows), { start: at("2026-12-03", 0), end: at("2026-12-03", 6) }, ["callerKey"]);
   assert.equal(s.bucket, "hour");
   assert.deepEqual(
     s.buckets.map((b) => b.calls),
@@ -341,13 +461,15 @@ test("按小时的序列包含没有请求的小时", () => {
   assert.deepEqual(Object.keys(s.buckets[4].callerKey), ["k2"]);
 });
 
-test("透视：超出的行和列合为「其他」，比率由合并后的累加器重新算；时间列按时间排且不截断", () => {
+test("pivot: overflow rows and columns merge into Other with ratios recomputed from the merged accumulator; time columns sort by time and are not truncated", () => {
   const t = recentToday();
-  const rows = ledgerOf([
-    req(t, { model: "a", cost: 5, in: 0, cache_read: 100, cache_write: 0 }),
-    req(t + 1, { model: "b", cost: 3, in: 100, cache_read: 0, cache_write: 0 }),
-    req(t + 2, { model: "c", cost: 1, in: 100, cache_read: 100, cache_write: 0, callerKeyId: "k2" }),
-  ]).all();
+  const rows = allRows(
+    ledgerOf([
+      req(t, { model: "a", cost: 5, in: 0, cache_read: 100, cache_write: 0 }),
+      req(t + 1, { model: "b", cost: 3, in: 100, cache_read: 0, cache_write: 0 }),
+      req(t + 2, { model: "c", cost: 1, in: 100, cache_read: 100, cache_write: 0, callerKeyId: "k2" }),
+    ]).rows,
+  );
   const p = pivot(rows, "model", "callerKey", { maxRows: 1, maxCols: 1 });
   assert.deepEqual(
     p.rows.map((r) => r.id),
@@ -360,7 +482,7 @@ test("透视：超出的行和列合为「其他」，比率由合并后的累�
   );
   assert.equal(p.rows[1].cells[OTHER].cost, 1);
   const byDay = pivot(
-    ledgerOf([req(at("2026-12-03")), req(at("2026-12-01")), req(at("2026-12-02"))]).all(),
+    allRows(ledgerOf([req(at("2026-12-03")), req(at("2026-12-01")), req(at("2026-12-02"))]).rows),
     "model",
     "day",
     { maxCols: 1 },
@@ -371,42 +493,42 @@ test("透视：超出的行和列合为「其他」，比率由合并后的累�
   );
 });
 
-test("上一段时间：今天比昨天同时段，7 天比前 7 天，自定义比前面同样长的一段", () => {
+test("previous window: today compares with the same time yesterday, 7d with the previous 7 days, custom with the preceding span of equal length", () => {
   const now = new Date().setHours(13, 20, 0, 0);
-  const prev = (ui) => previousWindow(ui, windowOf(ui, now), now);
+  const prev = (ui) => previousWindow(ui, windowOf(ui, LOCAL_CLOCK, now), now);
   const today = prev({ range: "today" });
-  assert.deepEqual([today.end, today.label], [now - 24 * HOUR, "昨天同时段"]);
-  assert.equal(prev({ range: "7d" }).end, windowOf({ range: "7d" }, now).start);
+  assert.deepEqual([today.end, today.label], [now - 24 * HOUR, t("Same time yesterday")]);
+  assert.equal(prev({ range: "7d" }).end, windowOf({ range: "7d" }, LOCAL_CLOCK, now).start);
   const custom = prev({ range: "custom", from: "2026-11-10", to: "2026-11-12" });
-  assert.deepEqual([custom.start, custom.label], [at("2026-11-07", 0), "前 3 天"]);
+  assert.deepEqual([custom.start, custom.label], [at("2026-11-07", 0), t("Previous {n}d", { n: 3 })]);
   assert.equal(prev({ range: "all" }), null);
 });
 
-test("账本后台拉取未完成时不阻塞页面，直接按已有记录返回正常视图", async () => {
+test("an unfinished background ledger fetch does not block the page; the normal view uses the records already loaded", async () => {
   const l = new Ledger({ page: async () => ({ rows: [] }) });
   const s = await build(stubMagpie(), l, "overview", new URLSearchParams());
   assert.ok(s.data?.kpi);
   assert.equal(s.ledger.ready, false);
 });
 
-test("总览：只在筛选都是 magpie 认得的维度时向它要请求数，带同样的筛选", async () => {
-  const asked = [];
-  const magpie = stubMagpie({
-    requests: async (f) => {
-      asked.push(f);
-      return { calls: 7, errors: 1, canceled: 0, retried: 2 };
-    },
-  });
-  const l = ledgerOf([req(recentToday(), { effort: "high" }), req(recentToday() + 1, { model: "m2" })]);
-  const a = await build(magpie, l, "overview", new URLSearchParams("period=7d&account=claude/x@a"));
-  assert.deepEqual(asked, [{ period: "7d", account: "x@a" }]);
-  assert.deepEqual([a.data.counts.calls, a.data.kpi.calls], [7, 2]);
-  const b = await build(magpie, l, "overview", new URLSearchParams("period=7d&effort=high"));
-  assert.equal(asked.length, 1);
-  assert.deepEqual([b.data.counts, b.data.kpi.calls], [null, 1]);
+test("overview counts requests from the ledger under any filter: a try handed on to a later try is a try, not a request or a failure", async () => {
+  const t = recentToday();
+  const l = ledgerOf([
+    req(t, { status: 429, err: "limited", handed_on: true, effort: "high", in: 0, out: 0, cost: 0 }),
+    req(t + 1, { tries: 2, effort: "high" }),
+    req(t + 2, { status: 502, err: "bad", effort: "high" }),
+    req(t + 3, { model: "m2" }),
+  ]);
+  const magpie = stubMagpie({ requests: async () => assert.fail("request counts come from the ledger") });
+  const { kpi } = (await build(magpie, l, "overview", new URLSearchParams("period=7d&effort=high"))).data;
+  assert.deepEqual(
+    [kpi.calls, kpi.tries, kpi.handedOn, kpi.errors, kpi.retried, kpi.failureRate],
+    [2, 3, 1, 1, 1, 1 / 2],
+  );
+  assert.deepEqual([kpi.canceled, kpi.retriedOk, kpi.unpriced], [0, 1, 0]);
 });
 
-test("多维分析：点「其他」行只看没有单独列出的取值", async () => {
+test("analysis: selecting the Other row shows only values not listed separately", async () => {
   const t = recentToday();
   const rows = Array.from({ length: 45 }, (_, i) =>
     req(t + i, { model: `m${String(i).padStart(2, "0")}`, cost: 100 - i }),
@@ -422,21 +544,31 @@ test("多维分析：点「其他」行只看没有单独列出的取值", async
   assert.deepEqual([s.data.cell.calls, s.data.cell.cost], [5, 56 + 57 + 58 + 59 + 60]);
 });
 
-test("失败与重试：同一原因跨 Key 归为一组，数字不参与区分；默认不含客户端中断", async () => {
-  const t = recentToday();
+test("failures and retries: the same cause groups across keys regardless of numbers; client cancellations are excluded by default", async () => {
+  const at = recentToday();
   const l = ledgerOf([
-    req(t, { status: 429, err: "limit, resets in 3h (sk-zyxwvutsrqp)", callerKeyId: "k1" }),
-    req(t + 1000, { status: 429, err: "limit, resets in 2h (sk-abcdefghijk)", callerKeyId: "k2", callerKeyName: "K2" }),
-    req(t + 2000, { status: 404, err: "unknown model", provider: "", rejected: true, callerKeyId: "k2" }),
-    req(t + 3000, { status: 499, err: "agent_canceled", callerKeyId: "" }),
-    req(t + 4000),
+    req(at, { status: 429, err: "limit, resets in 3h (sk-zyxwvutsrqp)", callerKeyId: "k1" }),
+    req(at + 1000, {
+      status: 429,
+      err: "limit, resets in 2h (sk-abcdefghijk)",
+      callerKeyId: "k2",
+      callerKeyName: "K2",
+    }),
+    req(at + 2000, { status: 404, err: "unknown model", provider: "", rejected: true, callerKeyId: "k2" }),
+    req(at + 3000, { status: 499, err_type: "agent_canceled", err: "the agent canceled the request", callerKeyId: "" }),
+    req(at + 4000),
   ]);
-  const magpie = stubMagpie({
-    requests: async (_f, extra) =>
-      extra?.retried ? { total: 2, rows: [req(t, { model: "m9" }), req(t + 1, { status: 502, err: "bad" })] } : {},
-  });
+  const magpie = stubMagpie();
   const d = (await build(magpie, l, "anomalies", new URLSearchParams("period=7d"))).data;
-  assert.deepEqual(d.counts, { problems: 3, error: 2, rejected: 1, canceled: 1, retried: 2, retriedOk: 1 });
+  assert.deepEqual(d.counts, {
+    problems: 3,
+    error: 2,
+    rejected: 1,
+    canceled: 1,
+    retried: 0,
+    retriedOk: 0,
+    handedOn: 0,
+  });
   assert.deepEqual(
     d.groups.map((g) => [g.kind, g.count]),
     [
@@ -459,11 +591,9 @@ test("失败与重试：同一原因跨 Key 归为一组，数字不参与区分
   assert.deepEqual([one.groups.length, one.shownTotal, one.group.parts.callerKey.length], [2, 2, 2]);
   const canceled = (await build(magpie, l, "anomalies", new URLSearchParams("period=7d&kind=canceled"))).data;
   assert.equal(canceled.groups[0].keys.top[0].id, "none");
-  const retried = (await build(magpie, l, "anomalies", new URLSearchParams("period=7d&kind=retried"))).data;
-  assert.deepEqual(retried.groups.map((x) => x.message).sort(), ["bad", "重试后成功"]);
 });
 
-test("账号视图按 Key 筛选时只列出这个 Key 用过的账号，费用是它在该账号上的那一份", async () => {
+test("accounts view filtered by key lists only the accounts that key used, with its own share of the cost on each", async () => {
   const t = recentToday();
   const l = ledgerOf([
     req(t, { providerAccount: "x@a", callerKeyId: "k1", cost: 3 }),
@@ -484,7 +614,7 @@ test("账号视图按 Key 筛选时只列出这个 Key 用过的账号，费用�
   );
 });
 
-test("额度窗口：剩余少或明显快于时间进度时提示", () => {
+test("quota window warns when little remains or usage clearly outpaces elapsed time", () => {
   const now = Date.parse("2026-12-03T12:00:00+08:00");
   const w = (used, since, reset) => ({ name: "7 days", used, resetsAt: reset, holds: { since } });
   assert.equal(pace(w(90, "2026-12-01T00:00:00+08:00", "2026-12-08T00:00:00+08:00"), now).status, "danger");
@@ -492,42 +622,47 @@ test("额度窗口：剩余少或明显快于时间进度时提示", () => {
   assert.equal(pace(w(20, "2026-12-01T00:00:00+08:00", "2026-12-08T00:00:00+08:00"), now).status, "ok");
 });
 
-test("时间范围换成 magpie 原生的 period：日期区间、带时刻的区间和最近 N 小时", () => {
-  const q = (s, now) => parseFilter(new URLSearchParams(s), now);
+test("time ranges: date ranges, ranges with times, and the last N hours", () => {
+  const q = (s, now) => parseFilter(new URLSearchParams(s), LOCAL_CLOCK, now).ui;
   const y = localDate(-1);
-  assert.deepEqual(q("period=yesterday&callerKey=a").api, { period: `${y}..${y}`, callerKey: "a" });
-  assert.equal(q("period=24h").api.period, "last:24h");
-  assert.equal(q("period=hours&hours=6").api.period, "last:6h");
-  assert.equal(q("period=hours&hours=0").ui.range, "today");
-  assert.equal(q(`period=day&day=${localDate(-40)}`).api.period, `${localDate(-40)}..${localDate(-40)}`);
-  assert.equal(
-    q(`period=custom&from=${localDate(-9)}&to=${localDate(-2)}&fromAt=09:00&toAt=18:30`).api.period,
-    `${localDate(-9)}T09:00..${localDate(-2)}T18:30`,
-  );
-  assert.equal(q(`period=custom&from=${localDate(-2)}&to=${localDate(-9)}`).ui.range, "today");
-  assert.equal(q(`period=custom&from=${localDate(-2)}&to=${localDate(-2)}&fromAt=12:00&toAt=11:00`).ui.range, "today");
-  assert.equal(q(`period=custom&from=${localDate(0)}&to=${localDate(1)}`).ui.range, "today");
-  assert.deepEqual(q("period=all").api, { period: "all" });
-  assert.deepEqual(q("period=bogus").api, { period: "today" });
+  assert.deepEqual(q("period=yesterday&callerKey=a"), { range: "yesterday", from: y, to: y, callerKey: "a" });
+  assert.deepEqual(q("period=24h"), { range: "24h" });
+  assert.deepEqual(q("period=hours&hours=6"), { range: "hours", hours: 6 });
+  assert.equal(q("period=hours&hours=0").range, "today");
+  const d = localDate(-40);
+  assert.deepEqual(q(`period=day&day=${d}`), { range: "custom", from: d, to: d, fromAt: "", toAt: "" });
+  assert.deepEqual(q(`period=custom&from=${localDate(-9)}&to=${localDate(-2)}&fromAt=09:00&toAt=18:30`), {
+    range: "custom",
+    from: localDate(-9),
+    to: localDate(-2),
+    fromAt: "09:00",
+    toAt: "18:30",
+  });
+  assert.equal(q(`period=custom&from=${localDate(-2)}&to=${localDate(-9)}`).range, "today");
+  assert.equal(q(`period=custom&from=${localDate(-2)}&to=${localDate(-2)}&fromAt=12:00&toAt=11:00`).range, "today");
+  assert.equal(q(`period=custom&from=${localDate(0)}&to=${localDate(1)}`).range, "today");
+  assert.deepEqual(q("period=all"), { range: "all" });
+  assert.deepEqual(q("period=bogus"), { range: "today" });
 });
 
-test("今晚从最近的 18:00 起；还没到 18:00 时从昨天 18:00 起，并在零点分开", () => {
+test("tonight starts at the latest 18:00; before 18:00 it starts at 18:00 yesterday and splits at midnight", () => {
   const at = (h, m = 0) => new Date().setHours(h, m, 0, 0);
-  const evening = parseFilter(new URLSearchParams("period=tonight"), at(21, 5));
-  assert.equal(evening.api.period, `${localDate(0)}T18:00..${localDate(0)}`);
-  assert.equal(evening.ui.split, undefined);
-  const night = parseFilter(new URLSearchParams("period=tonight"), at(2, 30));
-  assert.equal(night.api.period, `${localDate(-1, at(2, 30))}T18:00..${localDate(0, at(2, 30))}`);
-  assert.equal(night.ui.split, at(0));
+  const evening = parseFilter(new URLSearchParams("period=tonight"), LOCAL_CLOCK, at(21, 5)).ui;
+  assert.equal(evening.start, at(18));
+  assert.equal(evening.split, undefined);
+  const night = parseFilter(new URLSearchParams("period=tonight"), LOCAL_CLOCK, at(2, 30)).ui;
+  assert.equal(localDate(0, night.start), localDate(-1, at(2, 30)));
+  assert.equal(new Date(night.start).getHours(), 18);
+  assert.equal(night.split, at(0));
 });
 
-test("页面数据里的 </script> 不会提前结束脚本", () => {
+test("a </script> in page data does not end the script early", () => {
   const html = renderPage({ view: "overview", error: "</script><script>alert(1)</script>" });
   const state = html.match(/<script id="state" type="application\/json">([\s\S]*?)<\/script>/)[1];
   assert.equal(JSON.parse(state).error, "</script><script>alert(1)</script>");
 });
 
-test("基础样式里的 </style> 不会结束样式块，数据里的占位符文本不会被替换", () => {
+test("a </style> in base styles does not end the style block, and placeholder text in data is not replaced", () => {
   const css = baseCss(Buffer.from(":where(html){color:red}</style><script>alert(1)</script>").toString("base64"));
   const html = renderPage({ view: "overview", error: "/*SCRIPT*/" }, css);
   const style = html.match(/<style data-magpie="base">([\s\S]*?)<\/style>/)[1];
@@ -537,7 +672,7 @@ test("基础样式里的 </style> 不会结束样式块，数据里的占位符�
   assert.equal(JSON.parse(state).error, "/*SCRIPT*/");
 });
 
-test("只回答发往本机地址的请求", async () => {
+test("answers only requests addressed to the local host", async () => {
   const server = createServer({ magpie: stubMagpie(), ledger: ledgerOf([]), port: 1, source: "test" });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   try {
@@ -551,7 +686,7 @@ test("只回答发往本机地址的请求", async () => {
   }
 });
 
-test("只接受沙箱页面和本服务自身的跨域来源，其他网站的请求被拒绝且拿不到页面", async () => {
+test("accepts cross-origin requests only from the sandboxed page and the service itself; other sites are refused and get no page", async () => {
   const { request, port, close } = await listenServer({ magpie: stubMagpie(), ledger: ledgerOf([]) });
   try {
     const foreign = await request("GET", "/", { headers: { Origin: "https://evil.example" } });
@@ -571,12 +706,17 @@ test("只接受沙箱页面和本服务自身的跨域来源，其他网站的�
   }
 });
 
-test("单 Key 详情的最近失败保持真实类型，不会把数组下标当类型", async () => {
+test("recent failures in single-key detail keep their real kind instead of the array index", async () => {
   const t = recentToday();
   const l = ledgerOf([
     req(t, { callerKeyId: "k1", status: 502, err: "upstream down" }),
     req(t + 1000, { callerKeyId: "k1", provider: "", status: 404, rejected: true, err: "unknown model" }),
-    req(t + 2000, { callerKeyId: "k1", status: 499, err: "agent_canceled" }),
+    req(t + 2000, {
+      callerKeyId: "k1",
+      status: 499,
+      err_type: "agent_canceled",
+      err: "the agent canceled the request",
+    }),
   ]);
   const d = (await build(stubMagpie(), l, "overview", new URLSearchParams("period=7d&callerKey=k1"))).data;
   assert.deepEqual(
@@ -585,7 +725,7 @@ test("单 Key 详情的最近失败保持真实类型，不会把数组下标当
   );
 });
 
-test("总览输出顶部预警与较上周期的 Key 费用对比", async () => {
+test("overview outputs top alerts and key cost compared with the previous period", async () => {
   const now = Date.now();
   const l = ledgerOf([
     req(now - 36 * HOUR, { callerKeyId: "k1", cost: 4 }),
@@ -603,7 +743,7 @@ test("总览输出顶部预警与较上周期的 Key 费用对比", async () => 
   assert.equal(d.keys[0].prevCost, 4);
 });
 
-test("明细与会话：按会话聚合排行，并支持按费用/缓存写排序与搜索", async () => {
+test("records and sessions: ranks session aggregates and supports sorting by cost/cache write and search", async () => {
   const t = recentToday();
   const l = ledgerOf([
     req(t, {
@@ -649,7 +789,7 @@ test("明细与会话：按会话聚合排行，并支持按费用/缓存写排�
   assert.equal(filtered.records[1].overhead, 0.5);
 });
 
-test("额度消耗历史：高速消耗早于重置时给出触顶预测，缓慢消耗不误报", () => {
+test("quota burn history: fast burn before reset gives an exhaustion forecast; slow burn raises no false alarm", () => {
   const now = Date.parse("2026-12-03T12:00:00+08:00");
   const reset = "2026-12-04T12:00:00+08:00";
   const fast = quotaBurn(
@@ -659,6 +799,7 @@ test("额度消耗历史：高速消耗早于重置时给出触顶预测，缓�
     ],
     reset,
     now,
+    LOCAL_CLOCK,
   );
   assert.ok(fast.etaAt);
   assert.deepEqual(fast.curve, [50, 80]);
@@ -669,11 +810,12 @@ test("额度消耗历史：高速消耗早于重置时给出触顶预测，缓�
     ],
     reset,
     now,
+    LOCAL_CLOCK,
   );
   assert.equal(slow.etaAt, null);
 });
 
-test("账号视图标出已停用/已移除状态、近 1 小时报错和消耗曲线", async () => {
+test("accounts view marks disabled/removed state, errors in the last hour and the burn curve", async () => {
   const now = Date.now();
   const reset = new Date(now + 24 * HOUR).toISOString();
   const l = ledgerOf([
@@ -686,7 +828,7 @@ test("账号视图标出已停用/已移除状态、近 1 小时报错和消耗�
     quotas: async () => ({
       data: [{ provider: "claude", user: "live@x", windows: [{ name: "7 days", used: 70, resetsAt: reset }] }],
     }),
-    accounts: async () => ({ data: [{ provider: "claude", user: "live@x", on: true, label: "主账号" }] }),
+    accounts: async () => ({ data: [{ provider: "claude", user: "live@x", on: true, label: "Main account" }] }),
     quotasHistory: async () => ({
       data: [
         {
@@ -709,19 +851,111 @@ test("账号视图标出已停用/已移除状态、近 1 小时报错和消耗�
   const live = d.accounts.find((a) => a.account === "live@x");
   const gone = d.accounts.find((a) => a.account === "gone@x");
   assert.equal(live.state, "active");
-  assert.equal(live.alias, "主账号");
+  assert.equal(live.alias, "Main account");
   assert.equal(live.recentErrors, 3);
   assert.deepEqual(live.quota.curve, [40, 70]);
   assert.ok(live.quota.etaAt);
   assert.equal(gone.state, "removed");
 });
 
-test("JSON 接口校验随机令牌并按账本版本省略 lists，无令牌返回 403 且无 CORS", async () => {
+test("a cached view lasts until rows change in its window, its previous period or what a window ending now reaches", async () => {
+  const today = dayStart(localDate(0), LOCAL_CLOCK);
+  const recent = (ago) => Math.max(Date.now() - ago, today);
+  const l = ledgerOf([req(today - 30 * HOUR), req(today - 6 * HOUR), req(recent(60000))]);
+  const ops = createOps({
+    magpie: stubMagpie(),
+    ledger: l,
+    source: "",
+    aiModel: "",
+    magpieBin: "",
+    aiStore: new AiStore(20),
+    configStore: null,
+    onUrlChanged: null,
+  });
+  const state = async (qs) => (await ops.table.view({ q: new URLSearchParams(qs) })).body;
+  const realNow = Date.now;
+  let ahead = 0;
+  Date.now = () => realNow() + ahead;
+  try {
+    const yesterday = (await state("view=analysis&period=yesterday")).data;
+    const recordsYesterday = (await state("view=requests&period=yesterday&mode=records")).data;
+    const todays = (await state("view=analysis&period=today")).data;
+
+    // A new row today: views of yesterday stay, today's is built again, and a kept view carries the
+    // current ledger version.
+    l.merge([req(recent(30000))]);
+    const kept = await state("view=analysis&period=yesterday");
+    assert.equal(kept.data, yesterday);
+    assert.equal(kept.ledgerVersion, l.version);
+    assert.equal((await state("view=requests&period=yesterday&mode=records")).data, recordsYesterday);
+    const rebuilt = (await state("view=analysis&period=today")).data;
+    assert.notEqual(rebuilt, todays);
+    assert.equal(rebuilt.total.calls, 2);
+
+    // A row in the day before yesterday changes the analysis' previous period, not the records.
+    l.merge([req(today - 29 * HOUR)]);
+    const compared = (await state("view=analysis&period=yesterday")).data;
+    assert.notEqual(compared, yesterday);
+    assert.equal(compared.compare.total, 2);
+    assert.equal((await state("view=requests&period=yesterday&mode=records")).data, recordsYesterday);
+
+    // A row after the moment today's view was built, read once the window has reached it.
+    l.merge([req(Date.now() + 2000)]);
+    ahead = 3000;
+    assert.equal((await state("view=analysis&period=today")).data.total.calls, 3);
+
+    // Past the TTL a view with magpie's data is built again; one of the ledger alone over a past
+    // window stays until the window becomes another day.
+    ahead = 20000;
+    assert.notEqual((await state("view=requests&period=yesterday&mode=records")).data, recordsYesterday);
+    assert.equal((await state("view=analysis&period=yesterday")).data, compared);
+    ahead = 86400000;
+    assert.notEqual((await state("view=analysis&period=yesterday")).data, compared);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("a view asked for when the last poll is older than three seconds polls first", async () => {
+  const today = dayStart(localDate(0), LOCAL_CLOCK);
+  const recent = (ago) => Math.max(Date.now() - ago, today);
+  let latest = [];
+  const l = new Ledger({ page: async (period) => ({ rows: period.startsWith("last:") ? latest : [] }) });
+  l.merge([req(recent(60000))]);
+  l.ready = true;
+  l.oldest = localDate(-91);
+  const ops = createOps({
+    magpie: stubMagpie(),
+    ledger: l,
+    source: "",
+    aiModel: "",
+    magpieBin: "",
+    aiStore: new AiStore(20),
+    configStore: null,
+    onUrlChanged: null,
+  });
+  const calls = async () =>
+    (await ops.table.view({ q: new URLSearchParams("view=analysis&period=today") })).body.data.total.calls;
+  const realNow = Date.now;
+  let ahead = 0;
+  Date.now = () => realNow() + ahead;
+  try {
+    assert.equal(await calls(), 1);
+    latest = [req(recent(1000))];
+    assert.equal(await calls(), 1, "polled a moment ago");
+    ahead = 3500;
+    assert.equal(await calls(), 2);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("JSON endpoint checks the random token and omits lists by their version; without a token it returns 403 and no CORS", async () => {
   const l = ledgerOf([req(Date.now() - 1000)]);
   const server = createServer({ magpie: stubMagpie(), ledger: l, port: 0, source: "test" });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
-  // 测试里 port 为 0，新建一个绑定真实端口的 server 测试 Host 校验与 token
+  // port is 0 above; create a server bound to the real port to test the Host check and the token
   await new Promise((r) => server.close(r));
   const s2 = createServer({ magpie: stubMagpie(), ledger: l, port, source: "test" });
   await new Promise((r) => s2.listen(port, "127.0.0.1", r));
@@ -744,22 +978,31 @@ test("JSON 接口校验随机令牌并按账本版本省略 lists，无令牌返
     const state = JSON.parse(page.body.match(/<script id="state" type="application\/json">([\s\S]*?)<\/script>/)[1]);
     assert.ok(state.token);
 
-    const ok = await fetchRaw(`/?format=json&token=${state.token}&lv=${state.ledgerVersion}`, { Origin: "null" });
+    const ok = await fetchRaw(`/?format=json&token=${state.token}&ls=${state.lists.version}`, { Origin: "null" });
     assert.equal(ok.status, 200);
     assert.equal(ok.headers["access-control-allow-origin"], "null");
     const json = JSON.parse(ok.body);
     assert.equal(json.lists, undefined);
     assert.equal(json.token, undefined);
+
+    // The page in navigation mode probes with its token; a token the service never issued is refused.
+    // The sandboxed page can read both answers only with CORS headers.
+    const ping = await fetchRaw(`/?format=ping&token=${state.token}`, { Origin: "null" });
+    assert.equal(ping.status, 200);
+    assert.equal(ping.headers["access-control-allow-origin"], "null");
+    const stale = await fetchRaw("/?format=ping&token=stale", { Origin: "null" });
+    assert.equal(stale.status, 403);
+    assert.equal(stale.headers["access-control-allow-origin"], "null");
   } finally {
     await new Promise((r) => s2.close(r));
   }
 });
 
-test("AI 助手：只读调查工具、白名单写操作卡片、POST SSE、批量确认、删除与重启恢复", async () => {
+test("AI assistant: read-only tools, allowlisted write action cards, POST SSE, batch approval, deletion and restore after restart", async () => {
   assert.equal(pickDefaultModel(["foo", "claude-haiku-5-5", "claude-sonnet-5-5"]), "claude-sonnet-5-5");
   assert.equal(pickDefaultModel(["foo", "bar"], "bar"), "bar");
 
-  // trimMessages 保留 system 且不会截断在孤立的 tool 消息上
+  // trimMessages keeps the system message and never starts at an orphaned tool message
   const longMsgs = [{ role: "system", content: "sys" }];
   for (let i = 0; i < 20; i++) {
     longMsgs.push({ role: "user", content: `u${i}` });
@@ -776,10 +1019,10 @@ test("AI 助手：只读调查工具、白名单写操作卡片、POST SSE、批
   const futureCooldown = new Date(Date.now() + 30 * 60000).toISOString();
   const pastCooldown = new Date(Date.now() - 30 * 60000).toISOString();
   const l = ledgerOf([
-    req(t, { session: "sess-1", callerKeyId: "k1", callerKeyName: "测试Key", model: "claude-opus-5-5", cost: 12 }),
+    req(t, { session: "sess-1", callerKeyId: "k1", callerKeyName: "Test Key", model: "claude-opus-5-5", cost: 12 }),
     req(t + 1000, {
       callerKeyId: "k2",
-      callerKeyName: "其他Key",
+      callerKeyName: "Other Key",
       providerAccount: "expired@a",
       status: 502,
       err: "bad key sk-secret12345678",
@@ -789,7 +1032,7 @@ test("AI 助手：只读调查工具、白名单写操作卡片、POST SSE、批
   const stub = stubMagpie({
     hasAdmin: true,
     gatewayKeys: async () => ({
-      keys: [{ id: "k1", name: "测试Key", limits: [], accounts: [], models: null, spend: {} }],
+      keys: [{ id: "k1", name: "Test Key", limits: [], accounts: [], models: null, spend: {} }],
     }),
     accountGroups: async () => ({ groups: [] }),
     trace: async () => ({
@@ -799,61 +1042,69 @@ test("AI 助手：只读调查工具、白名单写操作卡片、POST SSE、批
     }),
   });
 
-  // 账号视图标出活跃冷却，并过滤已过期冷却
+  // The accounts view marks active cooldowns and drops expired ones
   const ac = (await build(stub, l, "accounts", new URLSearchParams("period=7d"))).data;
   const activeAcc = ac.accounts.find((a) => a.account === "x@a");
   const expiredAcc = ac.accounts.find((a) => a.account === "expired@a");
   assert.equal(activeAcc.cooldownUntil, futureCooldown);
   assert.equal(expiredAcc.cooldownUntil, null);
 
-  // 数据包脱敏
+  // The data packet is redacted
   const pktText = await buildCopyPacket({
     magpie: stub,
     ledger: l,
-    api: { period: "today" },
     ui: { range: "today" },
     win: { start: t - 1000, end: Date.now() },
+    clock: l.clock,
   });
   assert.ok(!pktText.includes("sk-secret12345678"));
   assert.ok(pktText.includes("sess-1"));
 
-  // 只读工具支持按 Key 名称解析 & 写操作双参数顺序执行
+  // Read-only tools resolve a key by name; a write action with two parameters runs both commands in order
   const usageByName = await executeReadTool(
     "query_usage",
-    { period: "today", callerKey: "测试Key" },
+    { period: "today", callerKey: "Test Key" },
     { magpie: stub, ledger: l, bin: "" },
   );
   assert.equal(usageByName.kpi.costUsd, 12);
   const plan = await planWriteAction(
     "set_key_limit",
-    { keyId: "测试Key", action: "add", period: "day", cost: 200, reason: "控预算" },
-    { magpie: stub },
+    { keyId: "Test Key", action: "add", period: "day", cost: 200, reason: "budget control" },
+    { magpie: stub, cli: false },
   );
-  assert.deepEqual(plan.cliArgs, ["gateway-key", "limit", "k1", "add", "day", "--cost", "200"]);
+  assert.deepEqual(plan.steps, [{ addLimit: { key: "k1", limit: { period: "day", cost: 200 } } }]);
   const bothConc = await planWriteAction(
     "set_key_concurrency",
-    { keyId: "测试Key", concurrency: "4", sessions: "2", reason: "限并发" },
-    { magpie: stub },
+    { keyId: "Test Key", concurrency: "4", sessions: "2", reason: "cap concurrency" },
+    { magpie: stub, cli: false },
   );
-  assert.equal(bothConc.cliCommands.length, 2);
-  const bothExec = await executePendingAction(bothConc, { magpie: stub, bin: "/bin/echo" });
+  const calls = [];
+  const recording = { ...stub, admin: async (call, body) => calls.push([call, body]) };
+  const bothExec = await executePendingAction(bothConc, { magpie: recording, bin: "" });
   assert.equal(bothExec.ok, true);
-  assert.ok(bothExec.output.includes("concurrency k1 4") && bothExec.output.includes("sessions k1 2"));
+  assert.deepEqual(calls, [
+    ["gateway-keys/concurrency-key", { key: "k1", maxConcurrency: 4 }],
+    ["gateway-keys/sessions-key", { key: "k1", maxSessions: 2 }],
+  ]);
   await assert.rejects(() =>
     planWriteAction(
       "set_magpie_setting",
       { action: "set", key: "badSecretKey", value: "1", reason: "x" },
-      { magpie: stub },
+      { magpie: stub, cli: true },
     ),
   );
 
-  // 端到端测试：POST SSE -> 工具调用(含明细) -> 多张待确认卡片 -> 单条/批量执行 -> 重启恢复 -> 删除对话
+  // End to end: POST SSE -> tool calls (with detail) -> several pending cards -> single/batch execution -> restore after restart -> delete thread
   let turnStep = 0;
+  const adminCalls = [];
   const magpie = stubMagpie({
     hasAdmin: true,
     gatewayKeys: async () => ({
-      keys: [{ id: "k1", name: "测试Key", limits: [], accounts: [], models: null, spend: {} }],
+      keys: [{ id: "k1", name: "Test Key", limits: [], accounts: [], models: null, spend: {} }],
     }),
+    // the key has one limit already, so the new one is added after it
+    adminRead: async () => ({ keys: [{ id: "k1", name: "Test Key", limit: { period: "week", cost: 50 } }] }),
+    admin: async (call, body) => adminCalls.push([call, body]),
     accountGroups: async () => ({ groups: [] }),
     models: async () => ["claude-sonnet-5-5"],
     chatStream: async ({ model, onDelta }) => {
@@ -865,7 +1116,7 @@ test("AI 助手：只读调查工具、白名单写操作卡片、POST SSE、批
             {
               id: "tc1",
               type: "function",
-              function: { name: "query_usage", arguments: JSON.stringify({ period: "today", callerKey: "测试Key" }) },
+              function: { name: "query_usage", arguments: JSON.stringify({ period: "today", callerKey: "Test Key" }) },
             },
             {
               id: "tc2",
@@ -873,11 +1124,11 @@ test("AI 助手：只读调查工具、白名单写操作卡片、POST SSE、批
               function: {
                 name: "set_key_limit",
                 arguments: JSON.stringify({
-                  keyId: "测试Key",
+                  keyId: "Test Key",
                   action: "add",
                   period: "day",
                   cost: 300,
-                  reason: "防超支",
+                  reason: "prevent overspend",
                 }),
               },
             },
@@ -886,7 +1137,7 @@ test("AI 助手：只读调查工具、白名单写操作卡片、POST SSE、批
               type: "function",
               function: {
                 name: "set_key_concurrency",
-                arguments: JSON.stringify({ keyId: "测试Key", concurrency: "3", reason: "控并发" }),
+                arguments: JSON.stringify({ keyId: "Test Key", concurrency: "3", reason: "control concurrency" }),
               },
             },
           ],
@@ -895,7 +1146,7 @@ test("AI 助手：只读调查工具、白名单写操作卡片、POST SSE、批
           usage: { prompt_tokens: 80, completion_tokens: 30 },
         };
       }
-      const reply = "已查清用量并准备好 2 张卡片，请确认。";
+      const reply = "Usage checked and 2 cards prepared; please confirm.";
       onDelta(reply);
       return {
         text: reply,
@@ -912,7 +1163,8 @@ test("AI 助手：只读调查工具、白名单写操作卡片、POST SSE、批
   await new Promise((r) => tmp.close(r));
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "magpie-ai-test-"));
   const aiFile = path.join(tmpDir, "ai-threads.json");
-  const srv = createServer({ magpie, ledger: l, port, source: "test", magpieBin: "/bin/echo", aiFile });
+  const aiStore = new AiStore(20, aiFile);
+  const srv = createServer({ magpie, ledger: l, port, source: "test", magpieBin: "/bin/echo", aiStore });
   await new Promise((r) => srv.listen(port, "127.0.0.1", r));
   let savedTid = "";
   try {
@@ -934,11 +1186,11 @@ test("AI 助手：只读调查工具、白名单写操作卡片、POST SSE、批
     const st = JSON.parse(page.body.match(/<script id="state" type="application\/json">([\s\S]*?)<\/script>/)[1]);
     assert.equal(st.data.canWrite, true);
 
-    // POST 长文本 SSE
+    // POST SSE with a long question
     const sse = await fetchRaw(
       `/?format=ai-chat&token=${st.token}`,
       { Origin: "null", "Content-Type": "text/plain;charset=UTF-8" },
-      JSON.stringify({ am: "claude-sonnet-5-5", ask: `帮我设限额和并发 ${"x".repeat(2500)}` }),
+      JSON.stringify({ am: "claude-sonnet-5-5", ask: `Set a limit and concurrency ${"x".repeat(2500)}` }),
     );
     assert.equal(sse.status, 200);
     assert.ok(sse.body.includes("event: tool"));
@@ -950,26 +1202,33 @@ test("AI 助手：只读调查工具、白名单写操作卡片、POST SSE、批
     const actItems = done.thread.items.filter((x) => x.role === "action");
     assert.equal(actItems.length, 2);
 
-    // 批量确认执行 2 张卡片
-    const batchRes = await fetchRaw(`/?format=ai-batch-action&token=${st.token}&thread=${savedTid}&approve=1`, {
-      Origin: "null",
-    });
+    // Batch-approve and execute the 2 cards
+    const batchRes = await fetchRaw(
+      "/?format=ai-batch-action",
+      { Origin: "null" },
+      JSON.stringify({ thread: savedTid, approve: "1", pageToken: st.token }),
+    );
     assert.equal(batchRes.status, 200);
     const batchJson = JSON.parse(batchRes.body);
     assert.equal(batchJson.ok, 2);
     assert.equal(batchJson.failed, 0);
+    assert.deepEqual(adminCalls, [
+      ["gateway-keys/limit-key", { key: "k1", limit: { period: "day", cost: 300 }, index: 1 }],
+      ["gateway-keys/concurrency-key", { key: "k1", maxConcurrency: 3 }],
+    ]);
 
-    // 纯导航 303 模式（兼容 Cloudflare Access）
+    // Plain navigation with a 303 answer (works behind Cloudflare Access)
     const navRun = await fetchRaw(
-      `/?view=ai&run=1&am=claude-sonnet-5-5&ask=${encodeURIComponent("再查一次")}&token=${encodeURIComponent(st.token)}`,
+      `/?view=ai&run=1&am=claude-sonnet-5-5&ask=${encodeURIComponent("Check again")}&token=${encodeURIComponent(st.token)}`,
     );
     assert.equal(navRun.status, 303);
     assert.ok(navRun.headers.location.includes("thread="));
   } finally {
     await new Promise((r) => srv.close(r));
+    await aiStore.flush();
   }
 
-  // 验证重启后仍能从 aiFile 恢复历史对话、已执行的操作卡片，并可删除对话
+  // After a restart, threads and executed action cards are restored from aiFile, and a thread can be deleted
   const srv2 = createServer({ magpie, ledger: l, port: port + 1, source: "test", magpieBin: "/bin/echo", aiFile });
   await new Promise((r) => srv2.listen(port + 1, "127.0.0.1", r));
   try {
@@ -1006,7 +1265,7 @@ test("AI 助手：只读调查工具、白名单写操作卡片、POST SSE、批
   }
 });
 
-test("第 2 步增强：实时流量分段、高耗会话目录关联、账号多窗口、新增写工具与流式 HTML 推送", async () => {
+test("live traffic section, costly-session folder link, multiple account windows, newer write tools and streamed HTML push", async () => {
   const t = recentToday();
   const futureCooldown = new Date(Date.now() + 20 * 60000).toISOString();
   const l = ledgerOf([
@@ -1044,8 +1303,8 @@ test("第 2 步增强：实时流量分段、高耗会话目录关联、账号�
           provider: "claude",
           folder: "projects/app",
           session: "sess-live-1",
-          order: [{ who: "x@a", used: 78, pace: 2.1 }],
-          left: [{ who: "y@b", used: 30, held: true }],
+          order: [{ who: "x@a", used: 1.9671366797237997, pace: 2.1 }],
+          left: [{ who: "y@b", used: 30.5, held: true }],
           prompt: {
             tokens: 120000,
             window: 1000000,
@@ -1057,74 +1316,80 @@ test("第 2 步增强：实时流量分段、高耗会话目录关联、账号�
     }),
   });
 
-  // 高耗会话关联 trace 的 folder
+  // Costly sessions are linked to the trace folder
   const sessRes = await build(stub, l, "requests", new URLSearchParams("mode=sessions"));
   assert.equal(sessRes.data.sessions[0].folder, "projects/app");
   assert.equal(sessRes.data.liveCount, 1);
 
-  // 实时流量分段返回进行中请求、活跃冷却和 Prompt 拆解
+  // The live traffic section returns in-flight requests, active cooldowns and the prompt breakdown
   const liveRes = await build(stub, l, "requests", new URLSearchParams("mode=live"));
   assert.equal(liveRes.data.mode, "live");
   assert.equal(liveRes.data.live.inFlight.length, 1);
   assert.equal(liveRes.data.live.cooldowns.length, 1);
   assert.equal(liveRes.data.live.routes[0].prompt.parts[0].kind, "files");
+  // a quota's used share comes in whole percent, as magpie shows it, whatever digits the provider sent
+  assert.deepEqual([liveRes.data.live.routes[0].picked.used, liveRes.data.live.routes[0].skipped[0].used], [2, 31]);
 
-  // 账号视图返回完整 windows 列表
+  // A filter on one session keeps the mode picked: live traffic shows that session's requests in the trace,
+  // the sessions that one session; an address naming no mode shows its records.
+  const one = (q) => build(stub, l, "requests", new URLSearchParams(`session=sess-live-1&${q}`));
+  const liveOne = await one("mode=live");
+  assert.equal(liveOne.data.mode, "live");
+  assert.deepEqual(
+    liveOne.data.live.routes.map((r) => r.session),
+    ["sess-live-1"],
+  );
+  assert.equal(
+    (await build(stub, l, "requests", new URLSearchParams("session=other&mode=live"))).data.live.routes.length,
+    0,
+  );
+  const sessOne = await one("mode=sessions");
+  assert.deepEqual([sessOne.data.mode, sessOne.data.sessions.map((s) => s.id)], ["sessions", ["sess-live-1"]]);
+  assert.equal((await one("")).data.mode, "records");
+
+  // The accounts view returns the full windows list
   const acRes = await build(stub, l, "accounts", new URLSearchParams("period=today"));
   assert.equal(acRes.data.accounts[0].windows.length, 2);
 
-  // 新增写工具规划校验
+  // Planning for the newer write tools
   const accLim = await planWriteAction(
     "set_key_limit",
-    { keyId: "K1", action: "account", account: "claude/x@a", window: "7 days", stopAt: 80, reason: "保号" },
-    { magpie: stub },
+    { keyId: "K1", action: "account", account: "claude/x@a", window: "7 days", stopAt: 80, reason: "protect account" },
+    { magpie: stub, cli: false },
   );
-  assert.deepEqual(accLim.cliArgs, [
-    "gateway-key",
-    "limit",
-    "k1",
-    "add",
-    "account",
-    "--account",
-    "claude/x@a",
-    "--window",
-    "7 days",
-    "--stop-at",
-    "80",
+  assert.deepEqual(accLim.steps, [
+    {
+      addLimit: {
+        key: "k1",
+        limit: { period: "account", account: "claude/x@a", accountWindow: "7 days", usedPct: 80 },
+      },
+    },
   ]);
   const issueKey = await planWriteAction(
     "manage_gateway_key",
-    { action: "issue", ttl: "24h", name: "temp-ci", cost: 10, readOnly: true, reason: "临时访问" },
-    { magpie: stub },
+    { action: "issue", ttl: "24h", name: "temp-ci", cost: 10, readOnly: true, reason: "temporary access" },
+    { magpie: stub, cli: false },
   );
-  assert.deepEqual(issueKey.cliArgs, [
-    "gateway-key",
-    "issue",
-    "--ttl",
-    "24h",
-    "--name",
-    "temp-ci",
-    "--cost",
-    "10",
-    "--read-only",
-  ]);
-  const fb = await planWriteAction(
-    "set_provider_fallback",
-    { providerId: "claude", fallbacks: ["openrouter/claude-sonnet"], reason: "容灾" },
-    { magpie: stub },
+  assert.deepEqual(issueKey.steps, [{ issue: { ttl: 86400, name: "temp-ci", cost: 10, readOnly: true } }]);
+  // magpie's management API has no call for a provider's fallback: it takes the local CLI, and is refused without
+  const fbArgs = { providerId: "claude", fallbacks: ["openrouter/claude-sonnet"], reason: "failover" };
+  const fb = await planWriteAction("set_provider_fallback", fbArgs, { magpie: stub, cli: true });
+  assert.deepEqual(fb.steps, [{ cli: ["provider", "fallback", "claude", "openrouter/claude-sonnet"] }]);
+  await assert.rejects(
+    () => planWriteAction("set_provider_fallback", fbArgs, { magpie: stub, cli: false }),
+    /magpie CLI cannot run here/,
   );
-  assert.deepEqual(fb.cliArgs, ["provider", "fallback", "claude", "openrouter/claude-sonnet"]);
 
-  // 流式 HTML 推送（零刷新闪烁）验证：运行中的 thread 打开 HTML 页时直接附带 __aiEv 脚本推送直至 done
+  // Streamed HTML push (no reload flicker): the HTML page of a running thread carries __aiEv script pushes until done
   const slowMagpie = stubMagpie({
     models: async () => ["claude-sonnet-5-5"],
     chatStream: async ({ model, onDelta }) => {
       await new Promise((r) => setTimeout(r, 80));
-      onDelta("流式");
+      onDelta("streamed ");
       await new Promise((r) => setTimeout(r, 40));
-      onDelta("到达");
+      onDelta("reply");
       return {
-        text: "流式到达",
+        text: "streamed reply",
         toolCalls: [],
         finishReason: "stop",
         model,
@@ -1151,22 +1416,22 @@ test("第 2 步增强：实时流量分段、高耗会话目录关联、账号�
       });
     const token = stateOf((await get("/?view=ai")).body).token;
     const r303 = await get(
-      `/?view=ai&run=1&am=claude-sonnet-5-5&ask=${encodeURIComponent("测试流式HTML")}&token=${encodeURIComponent(token)}`,
+      `/?view=ai&run=1&am=claude-sonnet-5-5&ask=${encodeURIComponent("test streamed HTML")}&token=${encodeURIComponent(token)}`,
     );
     assert.equal(r303.status, 303);
     const streamed = await get(`/${r303.headers.location}`);
     assert.equal(streamed.status, 200);
     assert.equal(streamed.headers["x-accel-buffering"], "no");
     assert.ok(streamed.body.includes("window.__aiEv"));
-    assert.ok(streamed.body.includes("流式到达"));
+    assert.ok(streamed.body.includes("streamed reply"));
     assert.ok(streamed.body.includes("</body>") && streamed.body.includes("</html>"));
   } finally {
     await new Promise((r) => srv.close(r));
   }
 });
 
-test("账号别名映射、render_chart 数据图表工具与前端模块拼装", async () => {
-  // 1. buildAccountLookup 正确翻译内部 pin 哈希、反向组和反向账号排除
+test("account alias mapping, the render_chart tool and front-end bundle assembly", async () => {
+  // 1. buildAccountLookup translates internal pin hashes, negated groups and negated account exclusions
   const accList = [
     {
       provider: "claude",
@@ -1193,11 +1458,30 @@ test("账号别名映射、render_chart 数据图表工具与前端模块拼装"
   assert.equal(lookup.formatRef("claude/436b3a0d41982422"), "claude/1 · 12-07");
   assert.equal(lookup.formatRef("claude/!99ab12cd34ef5678"), "claude/!5 · 12-30");
 
-  // 2. list_magpie_config 将 accountGroups 内的 pin 翻译为 { cliRef, alias, email, pin }，且 gatewayKeys 翻译账号与组名
+  // 2. list_magpie_config translates pins in accountGroups to { cliRef, alias, email, pin }, and gatewayKeys translates accounts and group names
   const today = localDate();
   const l = ledgerOf([req(at(today, 10, 0), { providerAccount: "a5@example.com", cost: 12 })]);
   const cfgStub = stubMagpie({
     hasAdmin: true,
+    // the management API's provider holds its key, which never reaches the model
+    adminRead: async (p) =>
+      p === "providers"
+        ? {
+            providers: [
+              {
+                id: "or",
+                name: "OpenRouter",
+                key: "sk-or-v1-0123456789abcdefghij",
+                fallback: ["claude/x"],
+                models: ["a/b"],
+              },
+            ],
+          }
+        : {
+            groups: [
+              { id: "fast", name: "Fast", members: ["or/a/b"], patterns: [], affinity: "turn", memberInfo: [{}] },
+            ],
+          },
     accounts: async () => ({ data: accList }),
     accountGroups: async () => ({
       groups: [{ id: "g1", name: "team-core", accounts: ["claude/436b3a0d41982422", "claude/99ab12cd34ef5678"] }],
@@ -1206,7 +1490,7 @@ test("账号别名映射、render_chart 数据图表工具与前端模块拼装"
       keys: [
         {
           id: "k1",
-          name: "tt cc 续命",
+          name: "tt cc extend",
           limits: [],
           accounts: ["@g1", "!@g1", "claude/!99ab12cd34ef5678"],
           models: null,
@@ -1227,28 +1511,36 @@ test("账号别名映射、render_chart 数据图表工具与前端模块拼装"
       ],
     }),
   });
-  const cfg = await executeReadTool("list_magpie_config", { section: "all" }, { magpie: cfgStub, ledger: l });
+  const cfg = await executeReadTool("list_magpie_config", { section: "all" }, { magpie: cfgStub, ledger: l, bin: "" });
   assert.equal(cfg.accountGroups[0].accounts[0].alias, "1 · 12-07");
   assert.equal(cfg.accountGroups[0].accounts[0].cliRef, "claude/1 · 12-07");
   assert.equal(cfg.accountGroups[0].accounts[0].email, "a1@example.com");
   assert.equal(cfg.accountGroups[0].accounts[0].pin, "claude/436b3a0d41982422");
   assert.equal(cfg.accounts[0].displayName, "5 · 12-30 (a5@example.com)");
   assert.deepEqual(cfg.keys[0].accounts, ["@team-core", "!@team-core", "claude/!5 · 12-30"]);
+  assert.deepEqual(cfg.providers, [{ id: "or", name: "OpenRouter", fallback: ["claude/x"], models: ["a/b"] }]);
+  // as the model is sent them, without the fields that are not set
+  assert.deepEqual(JSON.parse(JSON.stringify(cfg.routingGroups)), [
+    { id: "fast", name: "Fast", members: ["or/a/b"], stays: "turn" },
+  ]);
 
-  // 3. buildChartView 校验合法与非法输入
+  // 3. buildChartView accepts valid input and rejects invalid input
   const bar = buildChartView({
     kind: "bar",
-    title: "今日 Key 费用排行",
+    title: "Key cost ranking today",
     unit: "usd",
-    items: [{ label: "tt cc 续命", value: 42.5, sub: "占比 68%", tone: "warn" }],
+    items: [{ label: "tt cc extend", value: 42.5, sub: "68% share", tone: "warn" }],
   });
   assert.equal(bar.role, "visual");
   assert.equal(bar.kind, "bar");
   assert.equal(bar.items[0].value, 42.5);
-  assert.throws(() => buildChartView({ kind: "invalid", title: "x", items: [{ label: "a" }] }), /不支持的图表类型/);
-  assert.throws(() => buildChartView({ kind: "bar", title: "x", items: [] }), /items 不能为空/);
+  assert.throws(
+    () => buildChartView({ kind: "invalid", title: "x", items: [{ label: "a" }] }),
+    /Unsupported chart kind/,
+  );
+  assert.throws(() => buildChartView({ kind: "bar", title: "x", items: [] }), /Chart items must not be empty/);
 
-  // 4. 端到端 SSE 推送 render_chart -> event: visual 并落盘到 thread.items
+  // 4. End-to-end SSE: render_chart -> event: visual, persisted to thread.items
   let turn = 0;
   const chartMagpie = stubMagpie({
     models: async () => ["claude-sonnet-5-5"],
@@ -1265,8 +1557,8 @@ test("账号别名映射、render_chart 数据图表工具与前端模块拼装"
                 name: "render_chart",
                 arguments: JSON.stringify({
                   kind: "progress",
-                  title: "账号 7 天额度",
-                  items: [{ label: "5 · 12-30", pct: 84, elapsedPct: 48, sub: "剩余 16%", tone: "danger" }],
+                  title: "Account 7-day quota",
+                  items: [{ label: "5 · 12-30", pct: 84, elapsedPct: 48, sub: "16% left", tone: "danger" }],
                 }),
               },
             },
@@ -1276,9 +1568,9 @@ test("账号别名映射、render_chart 数据图表工具与前端模块拼装"
           usage: { prompt_tokens: 100, completion_tokens: 40 },
         };
       }
-      onDelta("5 · 12-30 消耗偏快，建议分流。");
+      onDelta("5 · 12-30 is burning fast; consider shifting load.");
       return {
-        text: "5 · 12-30 消耗偏快，建议分流。",
+        text: "5 · 12-30 is burning fast; consider shifting load.",
         toolCalls: [],
         finishReason: "stop",
         model,
@@ -1305,19 +1597,19 @@ test("账号别名映射、render_chart 数据图表工具与前端模块拼装"
       });
     const token = stateOf((await get("/?view=ai")).body).token;
     const r303 = await get(
-      `/?view=ai&run=1&am=claude-sonnet-5-5&ask=${encodeURIComponent("画一下账号额度图")}&token=${encodeURIComponent(token)}`,
+      `/?view=ai&run=1&am=claude-sonnet-5-5&ask=${encodeURIComponent("chart the account quotas")}&token=${encodeURIComponent(token)}`,
     );
     assert.equal(r303.status, 303);
     const streamed = await get(`/${r303.headers.location}`);
     assert.equal(streamed.status, 200);
     assert.ok(streamed.body.includes('"visual"'));
-    assert.ok(streamed.body.includes("账号 7 天额度"));
-    assert.ok(streamed.body.includes("5 · 12-30 消耗偏快"));
+    assert.ok(streamed.body.includes("Account 7-day quota"));
+    assert.ok(streamed.body.includes("5 · 12-30 is burning fast"));
   } finally {
     await new Promise((r) => srv.close(r));
   }
 
-  // 5. renderPage 正确输出编译后的纯 React + TSX 单文件产物，并支持服务端直出主题与流式同步挂载
+  // 5. renderPage outputs the compiled single-file React + TSX bundle, with the server-rendered theme and synchronous mounting for streaming
   const html = renderPage({ ready: true, view: "ai", data: {} }, "", "dark");
   assert.ok(html.includes('<html lang="zh-CN" data-theme="dark"'));
   assert.ok(html.includes('id="state"'));
@@ -1327,15 +1619,140 @@ test("账号别名映射、render_chart 数据图表工具与前端模块拼装"
   assert.ok(!mainSrc.includes('addEventListener("DOMContentLoaded"'));
 });
 
-test("可视化设置持久化（ConfigStore）与 GET/POST ?format=settings 接口", async () => {
-  // 1. maskKey 与 normalizeUrl 校验
+test("render_dashboard checks every panel as a chart, gives each a span of 1 to 4 columns, and its dashboard is kept in the saved thread", async () => {
+  const panel = (kind, more = {}) => ({
+    kind,
+    title: `A ${kind} panel`,
+    unit: "usd",
+    items: [{ label: "team-alpha", value: 4.2, pct: 62, valueText: "$4.20" }],
+    ...more,
+  });
+
+  // A panel is the chart render_chart would draw from the same arguments, with a span by its kind unless given.
+  const dash = buildDashboardView({
+    title: "Today's checkup",
+    subtitle: "Today",
+    panels: [
+      panel("kpis"),
+      panel("bar"),
+      panel("donut"),
+      panel("trend"),
+      panel("progress"),
+      panel("bar", { span: 9 }),
+      panel("trend", { span: 0 }),
+      panel("donut", { span: "2.4" }),
+    ],
+  });
+  assert.equal(dash.role, "dashboard");
+  assert.deepEqual([dash.title, dash.subtitle], ["Today's checkup", "Today"]);
+  assert.deepEqual(
+    dash.panels.map((p) => p.span),
+    [4, 3, 1, 3, 1, 4, 1, 2],
+  );
+  const { role, ...bar } = buildChartView(panel("bar"));
+  assert.equal(role, "visual");
+  assert.deepEqual(dash.panels[1], { ...bar, span: 3 });
+
+  assert.throws(() => buildDashboardView({ title: "x", panels: [] }), /Dashboard panels must not be empty/);
+  assert.throws(() => buildDashboardView({ title: "x" }), /Dashboard panels must not be empty/);
+  assert.throws(
+    () => buildDashboardView({ title: "x", panels: Array.from({ length: 9 }, () => panel("bar")) }),
+    /at most 8 panels, got 9/,
+  );
+  assert.throws(() => buildDashboardView({ panels: [panel("bar")] }), /The dashboard has no title/);
+  assert.throws(
+    () => buildDashboardView({ title: "x", panels: [panel("kpis"), panel("bar"), panel("pie")] }),
+    /panels\[2\] is invalid: Unsupported chart kind: pie/,
+  );
+  assert.throws(
+    () => buildDashboardView({ title: "x", panels: [panel("bar", { items: [] })] }),
+    /panels\[0\] is invalid: Chart items must not be empty/,
+  );
+
+  // In a turn: an invalid panel goes back to the model, which fixes it; the dashboard drawn is pushed and saved.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-dashboard-"));
+  const file = path.join(dir, "threads.json");
+  try {
+    const store = new AiStore(20, file);
+    const good = { title: "Today's checkup", panels: [panel("kpis"), panel("bar"), panel("donut")] };
+    const toolCall = (id, args) => ({
+      id,
+      type: "function",
+      function: { name: "render_dashboard", arguments: JSON.stringify(args) },
+    });
+    const replies = [];
+    let step = 0;
+    const magpie = stubMagpie({
+      models: async () => ["m"],
+      chatStream: async ({ messages }) => {
+        step++;
+        if (step > 1) replies.push(JSON.parse(messages.at(-1).content));
+        if (step === 1) return { text: "", toolCalls: [toolCall("tc-1", { ...good, panels: [panel("pie")] })] };
+        if (step === 2) return { text: "", toolCalls: [toolCall("tc-2", good)] };
+        return { text: "Spend is on track.", toolCalls: [] };
+      },
+    });
+    const th = startAgentTurn({ magpie, ledger: null, store, userText: "run a checkup", model: "m", bin: "" });
+    const events = [];
+    await new Promise((resolve) =>
+      th.listeners.add((name, data) => {
+        events.push([name, data]);
+        if (name === "done") resolve();
+      }),
+    );
+    assert.match(replies[0].error, /panels\[0\] is invalid: Unsupported chart kind: pie/);
+    assert.deepEqual([replies[1].status, replies[1].title, replies[1].panels], ["rendered", "Today's checkup", 3]);
+    assert.match(replies[1].note, /The dashboard has been drawn/);
+    const drawn = buildDashboardView(good);
+    assert.deepEqual(
+      events.filter(([name]) => name === "visual").map(([, data]) => data),
+      [drawn],
+    );
+    assert.deepEqual(
+      th.items.map((x) => x.role),
+      ["user", "dashboard", "assistant"],
+    );
+    assert.equal(
+      withLang("en", () => summarizeToolResult("render_dashboard", replies[1])),
+      "Dashboard · Today's checkup · 3 panels",
+    );
+
+    await store.flush();
+    assert.deepEqual(new AiStore(20, file).get(th.id).items[1], drawn);
+
+    // A file saved before dashboards existed still loads as it was.
+    const before = {
+      version: 1,
+      threads: [
+        {
+          id: "0a1b2c3d",
+          title: "Old chart",
+          items: [
+            { role: "user", text: "chart the keys", at: "" },
+            { role: "visual", ...bar },
+            { role: "assistant", text: "Done." },
+          ],
+        },
+      ],
+    };
+    fs.writeFileSync(file, JSON.stringify(before));
+    assert.deepEqual(new AiStore(20, file).get("0a1b2c3d").items, before.threads[0].items);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("settings persistence (ConfigStore) and the GET/POST ?format=settings endpoint", async () => {
+  // 1. maskKey and normalizeUrl
   assert.equal(maskKey("mstats-abcdef1234567890"), "mstats-••••7890");
   assert.equal(maskKey(""), "");
   assert.equal(normalizeUrl("https://example.com///"), "https://example.com");
-  assert.throws(() => normalizeUrl("ftp://bad.host"), /只支持 http/);
-  assert.throws(() => normalizeUrl("not-a-url"), /格式无效/);
+  assert.throws(() => normalizeUrl("ftp://bad.host"), { message: t("Remote URL only supports http:// or https://") });
+  assert.throws(() => normalizeUrl("not-a-url"), {
+    message: t("Invalid remote URL format. Enter a full http:// or https:// URL."),
+  });
 
-  // 2. ConfigStore 合并默认值、0600 落盘、留空不覆盖已有 Key、clearKey 清除
+  // 2. ConfigStore merges defaults, writes the file with mode 0600, keeps the saved key when none is given, and clearKey clears it
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "magpie-cfg-test-"));
   const cfgPath = path.join(tmpDir, "config.json");
   try {
@@ -1347,25 +1764,28 @@ test("可视化设置持久化（ConfigStore）与 GET/POST ?format=settings 接
     assert.equal(store.publicView().source.key, "plugin-options");
     assert.ok(!JSON.stringify(store.publicView()).includes("mstats-default1234"));
 
-    // 仅改 aiModel，不传 key 时保留原 key
+    // Changing only aiModel without a key keeps the existing key
     store.save({ aiModel: "gemini-4-neon" });
     assert.equal(store.effective().key, "mstats-default1234");
     assert.equal(store.effective().aiModel, "gemini-4-neon");
     assert.equal(fs.statSync(cfgPath).mode & 0o777, 0o600);
 
-    // 写入新 key 并持久化重新加载
+    // Save a new key, then reload it from the file
     store.save({ key: "mstats-newsecret9999" });
-    const reloaded = new ConfigStore({ file: cfgPath, defaults: { key: "mstats-default1234" } });
+    const reloaded = new ConfigStore({
+      file: cfgPath,
+      defaults: { url: "", key: "mstats-default1234", aiModel: "claude-sonnet-5-5" },
+    });
     assert.equal(reloaded.effective().key, "mstats-newsecret9999");
     assert.equal(reloaded.publicView().keyMasked, "mstats-••••9999");
     assert.equal(reloaded.publicView().source.key, "file");
 
-    // 显式 clearKey 清空即使有默认值也生效
+    // An explicit clearKey clears the key even when a default exists
     reloaded.save({ clearKey: true });
     assert.equal(reloaded.effective().key, "");
     assert.equal(reloaded.publicView().hasKey, false);
 
-    // 3. HTTP 接口测试：无 token 403、GET 读取脱敏配置、POST test & save 热生效
+    // 3. HTTP endpoint: 403 without a token, GET returns the masked config, POST test and save take effect immediately
     const fake = await fakeMagpie({
       "usage/requests": { calls: 1, total: 1, rows: [] },
       "admin/gateway-keys": { keys: [{ id: "k1", name: "K1" }] },
@@ -1373,14 +1793,14 @@ test("可视化设置持久化（ConfigStore）与 GET/POST ?format=settings 接
     const m = new Magpie({ localAddr: fake.addr });
     const l = ledgerOf([]);
     const srvStore = new ConfigStore({ file: path.join(tmpDir, "srv-config.json") });
-    const tmp = createServer({ magpie: m, ledger: l, port: 0, source: "本机 magpie", configStore: srvStore });
+    const tmp = createServer({ magpie: m, ledger: l, port: 0, source: "local magpie", configStore: srvStore });
     await new Promise((r) => tmp.listen(0, "127.0.0.1", r));
     const { port } = tmp.address();
     await new Promise((r) => tmp.close(r));
-    const srv = createServer({ magpie: m, ledger: l, port, source: "本机 magpie", configStore: srvStore });
+    const srv = createServer({ magpie: m, ledger: l, port, source: "local magpie", configStore: srvStore });
     await new Promise((r) => srv.listen(port, "127.0.0.1", r));
     try {
-      const reqHttp = (method, p, bodyObj = null) =>
+      const reqHttp = (method, p, bodyObj = null, headers = {}) =>
         new Promise((resolve) => {
           const payload = bodyObj ? JSON.stringify(bodyObj) : "";
           const r = http.request(
@@ -1390,8 +1810,8 @@ test("可视化设置持久化（ConfigStore）与 GET/POST ?format=settings 接
               path: p,
               method,
               headers: payload
-                ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) }
-                : {},
+                ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload), ...headers }
+                : headers,
             },
             (res) => {
               let buf = "";
@@ -1405,11 +1825,11 @@ test("可视化设置持久化（ConfigStore）与 GET/POST ?format=settings 接
           r.end();
         });
 
-      // 无 token 必须 403
+      // No token must give 403
       const denied = await reqHttp("GET", "/?format=settings");
       assert.equal(denied.status, 403);
 
-      // 获取首屏 HTML 拿 token
+      // Take the token from the initial page HTML
       const home = await reqHttp("GET", "/?view=overview");
       const tk = home.body.match(/"token":"([a-f0-9]+)"/)?.[1];
       assert.ok(tk);
@@ -1421,9 +1841,10 @@ test("可视化设置持久化（ConfigStore）与 GET/POST ?format=settings 接
       assert.equal(gd.config.hasKey, false);
 
       // POST test
-      const tRes = await reqHttp("POST", `/?format=settings&token=${tk}`, {
+      const tRes = await reqHttp("POST", "/?format=settings", {
         action: "test",
         key: "mstats-livekey1234",
+        pageToken: tk,
       });
       assert.equal(tRes.status, 200);
       const td = JSON.parse(tRes.body);
@@ -1431,11 +1852,12 @@ test("可视化设置持久化（ConfigStore）与 GET/POST ?format=settings 接
       assert.equal(td.checks.reachable, true);
       assert.equal(td.checks.adminOk, true);
 
-      // POST save 并立即热更新 Magpie 实例
-      const sRes = await reqHttp("POST", `/?format=settings&token=${tk}`, {
+      // POST save updates the Magpie instance immediately
+      const sRes = await reqHttp("POST", "/?format=settings", {
         action: "save",
         key: "mstats-livekey1234",
         aiModel: "claude-sonnet-5-5",
+        pageToken: tk,
       });
       assert.equal(sRes.status, 200);
       const sd = JSON.parse(sRes.body);
@@ -1453,7 +1875,7 @@ test("可视化设置持久化（ConfigStore）与 GET/POST ?format=settings 接
   }
 });
 
-test("导航写操作须带令牌；无法解析的路径返回 400 且服务继续响应", async () => {
+test("navigation write actions require the token; an unparseable path returns 400 and the service keeps responding", async () => {
   const s = await listenServer({ magpie: stubMagpie({ models: async () => [] }), ledger: ledgerOf([]) });
   try {
     assert.equal((await s.request("GET", "/?view=ai&run=1&ask=hi")).status, 403);
@@ -1464,7 +1886,7 @@ test("导航写操作须带令牌；无法解析的路径返回 400 且服务继
   }
 });
 
-test("同一待定操作被并发确认时只执行一次命令", async () => {
+test("concurrent approvals of the same pending action run the command once", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "magpie-action-test-"));
   try {
     const counter = path.join(dir, "calls");
@@ -1474,9 +1896,9 @@ test("同一待定操作被并发确认时只执行一次命令", async () => {
     const thread = store.create();
     thread.actions.set("a1", {
       actionId: "a1",
-      title: "停用 Key",
+      title: "Disable key",
       commandPreview: "magpie gateway-key off k1",
-      cliArgs: ["gateway-key", "off", "k1"],
+      steps: [{ cli: ["gateway-key", "off", "k1"] }],
       status: "pending",
     });
     thread.items.push({ role: "action", actionId: "a1", status: "pending" });
@@ -1492,7 +1914,7 @@ test("同一待定操作被并发确认时只执行一次命令", async () => {
   }
 });
 
-test("设置的连通测试换了地址时不发送已保存的管理 key，除非请求里显式给出", async () => {
+test("settings connection test against a different address does not send the saved admin key unless the request gives one", async () => {
   const saved = await fakeMagpie({ "usage/requests": { calls: 0, total: 0, rows: [] } });
   const other = await fakeMagpie({
     "usage/requests": { calls: 0, total: 0, rows: [] },
@@ -1509,8 +1931,8 @@ test("设置的连通测试换了地址时不发送已保存的管理 key，除�
     const s = await listenServer({ magpie: m, ledger: ledgerOf([]), configStore });
     try {
       const token = stateOf((await s.request("GET", "/?view=overview")).body).token;
-      const r = await s.request("POST", `/?format=settings&token=${token}`, {
-        body: { action: "test", url: `http://${other.addr}` },
+      const r = await s.request("POST", "/?format=settings", {
+        body: { action: "test", url: `http://${other.addr}`, pageToken: token },
       });
       assert.equal(r.status, 200);
       assert.equal(JSON.parse(r.body).ok, true);
@@ -1518,8 +1940,8 @@ test("设置的连通测试换了地址时不发送已保存的管理 key，除�
       assert.ok(other.seen.every((x) => x.headers.authorization === undefined));
 
       other.seen.length = 0;
-      const explicit = await s.request("POST", `/?format=settings&token=${token}`, {
-        body: { action: "test", url: `http://${other.addr}`, key: "mstats-explicit5678" },
+      const explicit = await s.request("POST", "/?format=settings", {
+        body: { action: "test", url: `http://${other.addr}`, key: "mstats-explicit5678", pageToken: token },
       });
       assert.equal(explicit.status, 200);
       assert.ok(other.seen.some((x) => x.headers.authorization === "Bearer mstats-explicit5678"));
@@ -1534,7 +1956,84 @@ test("设置的连通测试换了地址时不发送已保存的管理 key，除�
   }
 });
 
-test("设置保存了不同的地址且没有给新 key 时清除已保存的 key，不带到新地址", () => {
+test("a saved setting and magpie's plugin option: the later one wins, value by value, and the saved key goes with the saved address", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "magpie-cfg-later-test-"));
+  const file = path.join(dir, "config.json");
+  const options = { url: "http://a.example", key: "mstats-hostA1234", aiModel: "model-a" };
+  try {
+    // Saved after the options: the file wins over the same options at the next start.
+    new ConfigStore({ file, defaults: options }).save({ aiModel: "model-saved", key: "mstats-hostC5678" });
+    const same = new ConfigStore({ file, defaults: options });
+    assert.deepEqual(same.effective(), { url: "http://a.example", key: "mstats-hostC5678", aiModel: "model-saved" });
+    assert.ok(!fs.readFileSync(file, "utf8").includes("mstats-hostA1234"), "the options' key is not written down");
+
+    // The model option changed after the save: it wins, and the saved key still stands.
+    const newModel = { ...options, aiModel: "model-b" };
+    const later = new ConfigStore({ file, defaults: newModel });
+    assert.deepEqual(later.effective(), { url: "http://a.example", key: "mstats-hostC5678", aiModel: "model-b" });
+    assert.equal(later.sourceOf("aiModel"), "plugin-options");
+    // and stays the winner when the option goes back: the file no longer holds the old save
+    assert.equal(new ConfigStore({ file, defaults: options }).effective().aiModel, "model-a");
+
+    // The address option changed: the saved key belonged to the old address and goes with it.
+    const moved = new ConfigStore({ file, defaults: { ...newModel, url: "http://b.example", key: "" } });
+    assert.deepEqual([moved.effective().url, moved.effective().key], ["http://b.example", ""]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a save through magpie's window wins over the file for the address and the model, and for the key only when it set or cleared it", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "magpie-cfg-form-test-"));
+  const file = path.join(dir, "config.json");
+  const options = { url: "http://b.example", key: "", aiModel: "model-a" };
+  try {
+    // saved in the file: another address with its key, and a model
+    new ConfigStore({ file, defaults: options }).save({
+      url: "http://a.example",
+      key: "mstats-hostC5678",
+      aiModel: "model-saved",
+    });
+
+    // The form changed the model only: it writes the address in effect and leaves the key alone.
+    const modelOnly = { url: "http://a.example", key: "", aiModel: "model-c" };
+    const one = new ConfigStore({ file, defaults: modelOnly, formSaves: { all: "t1" } });
+    assert.deepEqual(one.effective(), { url: "http://a.example", key: "mstats-hostC5678", aiModel: "model-c" });
+
+    // The form cleared the key, though the key option was already empty.
+    const cleared = new ConfigStore({ file, defaults: modelOnly, formSaves: { all: "t2", key: "t2" } });
+    assert.deepEqual(cleared.effective(), { url: "http://a.example", key: "", aiModel: "model-c" });
+
+    // A start with the same options keeps what the last save made.
+    assert.deepEqual(new ConfigStore({ file, defaults: modelOnly, formSaves: { all: "t2", key: "t2" } }).effective(), {
+      url: "http://a.example",
+      key: "",
+      aiModel: "model-c",
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a settings file from before the options were noted keeps its values beside the options of its first start", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "magpie-cfg-legacy-test-"));
+  const file = path.join(dir, "config.json");
+  try {
+    fs.writeFileSync(file, JSON.stringify({ aiModel: "model-saved" }), { mode: 0o600 });
+    const options = { url: "", key: "", aiModel: "model-a" };
+    assert.equal(new ConfigStore({ file, defaults: options }).effective().aiModel, "model-saved");
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.equal(new ConfigStore({ file, defaults: options }).effective().aiModel, "model-saved");
+    assert.equal(
+      new ConfigStore({ file, defaults: { ...options, aiModel: "model-b" } }).effective().aiModel,
+      "model-b",
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("saving a different address without a new key clears the saved key instead of carrying it to the new address", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "magpie-cfg-url-test-"));
   try {
     const file = path.join(dir, "config.json");
@@ -1543,7 +2042,10 @@ test("设置保存了不同的地址且没有给新 key 时清除已保存的 ke
     assert.equal(store.effective().key, "mstats-hostA1234");
     store.save({ url: "http://b.example" });
     assert.deepEqual([store.effective().url, store.effective().key], ["http://b.example", ""]);
-    assert.equal(new ConfigStore({ file, defaults: { key: "mstats-hostA1234" } }).effective().key, "");
+    assert.equal(
+      new ConfigStore({ file, defaults: { url: "http://a.example", key: "mstats-hostA1234" } }).effective().key,
+      "",
+    );
     store.save({ url: "http://c.example", key: "mstats-hostC5678" });
     assert.equal(store.effective().key, "mstats-hostC5678");
   } finally {
@@ -1551,10 +2053,10 @@ test("设置保存了不同的地址且没有给新 key 时清除已保存的 ke
   }
 });
 
-test("ledger.stop() 后进行中的启动同步不再读取下一页，也不写副本", async () => {
+test("after ledger.stop(), an in-progress startup sync reads no further pages and writes no copy", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ledger-stop-test-"));
   try {
-    const file = path.join(dir, "requests.json.gz");
+    const store = path.join(dir, "requests");
     const asked = [];
     let release;
     const gate = new Promise((r) => {
@@ -1566,7 +2068,7 @@ test("ledger.stop() 后进行中的启动同步不再读取下一页，也不写
       await gate;
       return { rows: Array.from({ length: 500 }, (_, i) => req(at("2026-12-03", 9) + i * 1000)) };
     };
-    const l = new Ledger({ file, source: "local", page, now: () => at("2026-12-03", 20), keepDays: 3 });
+    const l = new Ledger({ dir: store, source: "local", page, now: () => at("2026-12-03", 20), keepDays: 3 });
     const run = l.initial();
     while (asked.length < 2) await new Promise((r) => setImmediate(r));
     l.stop();
@@ -1574,13 +2076,13 @@ test("ledger.stop() 后进行中的启动同步不再读取下一页，也不写
     await run;
     assert.deepEqual(asked, ["all@0", "2026-12-03..2026-12-03@0"]);
     assert.equal(l.status().rows, 0);
-    assert.equal(fs.existsSync(file), false);
+    assert.equal(fs.existsSync(store), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("SSR tokenCss 仅注入白名单主题变量并过滤恶意注入字符", () => {
+test("SSR tokenCss injects only allowlisted theme variables and filters injected characters", () => {
   const tk = Buffer.from(
     JSON.stringify({
       bg: "#161619",
@@ -1596,7 +2098,7 @@ test("SSR tokenCss 仅注入白名单主题变量并过滤恶意注入字符", (
   assert.doesNotMatch(css, /evil|url\(|<\/style|<script/);
 });
 
-test("CSP 允许 Cloudflare Web Analytics beacon，并按 Accept-Encoding 返回 gzip 压缩 HTML", async () => {
+test("CSP allows the Cloudflare Web Analytics beacon, and HTML is gzip-compressed per Accept-Encoding", async () => {
   const s = await listenServer({ magpie: stubMagpie({ models: async () => [] }), ledger: ledgerOf([]) });
   try {
     const tk = Buffer.from(JSON.stringify({ bg: "#161619", fg: "#f4f4f5" })).toString("base64");
@@ -1619,10 +2121,9 @@ test("CSP 允许 Cloudflare Web Analytics beacon，并按 Accept-Encoding 返回
     });
     assert.equal(rawRes.status, 200);
     assert.equal(rawRes.headers["content-encoding"], "gzip");
-    assert.match(
-      String(rawRes.headers["content-security-policy"]),
-      /script-src 'unsafe-inline' https:\/\/static\.cloudflareinsights\.com/,
-    );
+    const policy = String(rawRes.headers["content-security-policy"]);
+    assert.match(policy, /script-src 'unsafe-inline' https:\/\/static\.cloudflareinsights\.com/);
+    assert.doesNotMatch(policy, /connect-src[^;]* https:(;| |$)/, "the page may send to any https host");
     const html = zlib.gunzipSync(rawRes.buf).toString("utf8");
     assert.match(html, /--magpie-bg:#161619/);
     assert.match(html, /<\/html>/);
@@ -1631,26 +2132,26 @@ test("CSP 允许 Cloudflare Web Analytics beacon，并按 Accept-Encoding 返回
   }
 });
 
-test("副本重复载入（启动读取失败后重来）不会让记录重复", async () => {
+test("loading the copy again (retry after a failed startup read) does not duplicate records", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ledger-restore-test-"));
   try {
-    const file = path.join(dir, "requests.json.gz");
-    const src = new Ledger({ file, source: "local", page: async () => ({ rows: [] }) });
+    const store = path.join(dir, "requests");
+    const src = new Ledger({ dir: store, source: "local", page: async () => ({ rows: [] }) });
     src.merge([req(Date.now() - 2000), req(Date.now() - 1000)]);
     src.ready = true;
     await src.save();
-    const l = new Ledger({ file, source: "local", page: async () => ({ rows: [] }) });
+    const l = new Ledger({ dir: store, source: "local", page: async () => ({ rows: [] }) });
     assert.ok(await l.restore());
     assert.ok(await l.restore());
-    assert.deepEqual([l.all().length, l.status().rows], [2, 2]);
+    assert.deepEqual([l.records().length, l.status().rows], [2, 2]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("模型流式回复：最后一行没有换行也会解析；供应商重发完整工具名时不重复拼接", async () => {
+test("model stream: the last line parses without a trailing newline; a provider resending the full tool name is not appended twice", async () => {
   const events = [
-    { model: "m-x", choices: [{ delta: { content: "先查一下" } }] },
+    { model: "m-x", choices: [{ delta: { content: "Checking first" } }] },
     {
       choices: [
         {
@@ -1702,7 +2203,7 @@ test("模型流式回复：最后一行没有换行也会解析；供应商重�
   try {
     const m = new Magpie({ localAddr: `127.0.0.1:${server.address().port}` });
     const out = await m.chatStream({ model: "m", messages: [{ role: "user", content: "hi" }] });
-    assert.equal(out.text, "先查一下");
+    assert.equal(out.text, "Checking first");
     assert.deepEqual(
       out.toolCalls.map((x) => [x.function.name, x.function.arguments]),
       [
@@ -1717,14 +2218,14 @@ test("模型流式回复：最后一行没有换行也会解析；供应商重�
   }
 });
 
-test("ai-chat 的屏幕共视快照只作为脱敏后的 system 消息发给模型，不进入用户气泡", async () => {
+test("ai-chat sends the screen snapshot to the model only as a redacted system message, not in the user bubble", async () => {
   let sent = null;
   const magpie = stubMagpie({
     models: async () => ["claude-sonnet-5-5"],
     chatStream: async ({ model, messages }) => {
       sent = messages.map((m) => ({ ...m }));
       return {
-        text: "好的",
+        text: "OK",
         toolCalls: [],
         finishReason: "stop",
         model,
@@ -1737,30 +2238,34 @@ test("ai-chat 的屏幕共视快照只作为脱敏后的 system 消息发给模�
     const token = stateOf((await request("GET", "/?view=ai")).body).token;
     const sse = await request("POST", `/?format=ai-chat&token=${token}`, {
       headers: { Origin: "null" },
-      body: { ask: "这个为什么高？", am: "claude-sonnet-5-5", viewport: "视图：总览，报错含 sk-secret999999" },
+      body: {
+        ask: "Why is this high?",
+        am: "claude-sonnet-5-5",
+        viewport: "View: Overview, error contains sk-secret999999",
+      },
     });
     const done = JSON.parse(sse.body.match(/event: done\ndata: ([^\n]+)/)[1]);
-    const snapshot = sent.find((m) => m.role === "system" && m.content.startsWith("[当前用户屏幕共视快照]"));
+    const snapshot = sent.find((m) => m.role === "system" && m.content.startsWith("[User's current screen snapshot]"));
     assert.ok(snapshot?.content.includes("sk-***"));
     assert.ok(!JSON.stringify(sent).includes("sk-secret999999"));
-    assert.equal(sent[sent.indexOf(snapshot) + 1].content, "这个为什么高？");
+    assert.equal(sent[sent.indexOf(snapshot) + 1].content, "Why is this high?");
     assert.deepEqual(
       done.thread.items.filter((x) => x.role === "user").map((x) => x.text),
-      ["这个为什么高？"],
+      ["Why is this high?"],
     );
   } finally {
     await close();
   }
 });
 
-test("沙箱导航原地共视（coai=1&run=1）：留在当前视图并自动生成整页多维透视快照", async () => {
+test("sandbox navigation with in-place co-view (coai=1&run=1) stays on the current view and builds a full-page pivot snapshot", async () => {
   let sent = null;
   const magpie = stubMagpie({
     models: async () => ["claude-sonnet-5-5"],
     chatStream: async ({ model, messages }) => {
       sent = messages.map((m) => ({ ...m }));
       return {
-        text: "已看到多维分析矩阵",
+        text: "Saw the analysis matrix",
         toolCalls: [],
         finishReason: "stop",
         model,
@@ -1780,27 +2285,30 @@ test("沙箱导航原地共视（coai=1&run=1）：留在当前视图并自动�
 
     const nav = await request(
       "GET",
-      `/?view=analysis&coai=1&run=1&token=${first.token}&am=claude-sonnet-5-5&ask=${encodeURIComponent("你看到了啥")}`,
+      `/?view=analysis&lang=en&coai=1&run=1&token=${first.token}&am=claude-sonnet-5-5&ask=${encodeURIComponent("What do you see")}`,
     );
     assert.equal(nav.status, 303);
     const loc = nav.headers.location || "";
-    assert.ok(loc.includes("view=analysis"), `应留在 analysis 视图而非跳去 ai，实际：${loc}`);
+    assert.ok(
+      loc.includes("view=analysis"),
+      `should stay on the analysis view instead of switching to ai, got: ${loc}`,
+    );
     assert.ok(loc.includes("coai=1") && loc.includes("thread="));
 
     const landed = stateOf((await request("GET", `/${loc}`)).body);
     assert.equal(landed.view, "analysis");
     assert.ok(landed.coAiThread?.id);
-    const snapshot = sent?.find((m) => m.role === "system" && m.content.startsWith("[当前用户屏幕共视快照]"));
-    assert.ok(snapshot, "服务端应自动注入多维分析整页共视快照");
-    assert.ok(snapshot.content.includes("行维度：网关 Key"));
+    const snapshot = sent?.find((m) => m.role === "system" && m.content.startsWith("[User's current screen snapshot]"));
+    assert.ok(snapshot, "the server should inject a full-page analysis snapshot");
+    assert.ok(snapshot.content.includes("Row dimension: Gateway key"));
     assert.ok(snapshot.content.includes("team-a") && snapshot.content.includes("$12.50"));
-    assert.ok(!snapshot.content.includes("行合计 $0/—次"));
+    assert.ok(!snapshot.content.includes("row total $0,"));
   } finally {
     await close();
   }
 });
 
-test("沙箱 iframe（Origin: null）直连 JSON 接口返回允许凭证的 CORS 头，无 token 时拒绝且不回显 CORS", async () => {
+test("sandboxed iframe (Origin: null) calling the JSON endpoint gets CORS headers allowing credentials; without a token it gets a readable token_expired refusal", async () => {
   const { request, close } = await listenServer({
     magpie: stubMagpie({ models: async () => ["claude-sonnet-5-5"] }),
     ledger: ledgerOf([req(recentToday(2 * HOUR), { callerKeyName: "team-a", cost: 4.5 })]),
@@ -1817,8 +2325,31 @@ test("沙箱 iframe（Origin: null）直连 JSON 接口返回允许凭证的 COR
       headers: { Origin: "null" },
     });
     assert.equal(denied.status, 403);
-    assert.equal(denied.headers["access-control-allow-origin"], undefined);
+    assert.equal(denied.headers["access-control-allow-origin"], "null");
+    assert.equal(JSON.parse(denied.body).code, "token_expired");
   } finally {
     await close();
+  }
+});
+
+test("a page keeps working across a service restart when the token is carried over", async () => {
+  const apiToken = "0123456789abcdef0123456789abcdef";
+  const opts = () => ({
+    apiToken,
+    magpie: stubMagpie(),
+    ledger: ledgerOf([req(recentToday(2 * HOUR), { callerKeyName: "team-a", cost: 1 })]),
+  });
+  const first = await listenServer(opts());
+  const token = stateOf((await first.request("GET", "/?view=overview")).body).token;
+  await first.close();
+  assert.equal(token, apiToken);
+  const second = await listenServer(opts());
+  try {
+    const res = await second.request("GET", `/?view=overview&format=json&token=${token}`, {
+      headers: { Origin: "null" },
+    });
+    assert.equal(res.status, 200);
+  } finally {
+    await second.close();
   }
 });

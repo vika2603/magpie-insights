@@ -1,7 +1,7 @@
-// Interface text is written in Chinese in the source and looked up by that text, so a string the
-// English dictionary lacks still shows (in Chinese) instead of a key name. Keys must be string
+// Interface text is written in English in the source and looked up by that text, so a string the
+// Chinese dictionary lacks still shows (in English) instead of a key name. Keys must be string
 // literals passed to t() or msg(): tests/i18n.test.mjs collects them to check the dictionary.
-import { EN } from "./i18n-en.ts";
+import { ZH } from "./i18n-zh.ts";
 
 export type Lang = "zh" | "en";
 
@@ -42,7 +42,7 @@ function fill(text: string, params?: Params): string {
 
 /** Text in the current language; `{name}` placeholders are filled from `params`. */
 export function t(text: string, params?: Params): string {
-  const out = currentLang() === "en" && Object.hasOwn(EN, text) ? EN[text] : text;
+  const out = currentLang() === "zh" && Object.hasOwn(ZH, text) ? ZH[text] : text;
   return fill(out, params);
 }
 

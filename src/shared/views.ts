@@ -1,0 +1,785 @@
+// Data each view sends to the page (`PageState.data`) and the filter option lists. The service's view
+// builders return these shapes and the page reads them, so neither side imports the other's modules.
+import type {
+  AnomalyKind,
+  ApiDim,
+  DimensionId,
+  FilterKey,
+  Metric,
+  RecordKind,
+  RecordSort,
+  SessionSort,
+  ViewId,
+} from "./constants.ts";
+import type { AiQuickPrompt, AiThreadSummary, AiThreadView, Stat, TimeWindow } from "./types.ts";
+
+/* ------------------------------ Series and pivots ------------------------------ */
+
+export type Bucket = "hour" | "day";
+
+export interface SplitValue {
+  cost: number;
+  calls: number;
+  tokens: number;
+}
+
+/** One series bucket; each requested split adds a property `{ [splitId]: { [valueId]: SplitValue } }`. */
+export interface SeriesBucket {
+  time: string;
+  cost: number;
+  calls: number;
+  tokens: number;
+  errors: number;
+  canceled: number;
+  rejected: number;
+  [split: string]: string | number | Record<string, SplitValue>;
+}
+
+export interface PivotHeader {
+  id: string;
+  name: string;
+  extra: string;
+  stat: Stat;
+}
+
+/* ------------------------------ Filters ------------------------------ */
+
+/** Filter values only, without the time range. */
+export type FilterValues = Partial<Record<FilterKey, string>>;
+
+/** Filters offered as option lists; sessions are too many to list. */
+export type ListFilterKey = Exclude<FilterKey, "session">;
+
+export interface FilterOption {
+  id: string;
+  name: string;
+  extra: string;
+}
+
+export interface DayOption {
+  date: string;
+  cost: number;
+  calls: number;
+}
+
+/**
+ * The option lists, and their `version`, which changes only when a list does: the page sends it
+ * back as `ls` to have the lists left out of answers while they are the same.
+ */
+export type FilterOptions = Record<ListFilterKey, FilterOption[]> & { version: string };
+
+/* ------------------------------ Shared pieces ------------------------------ */
+
+export interface GatewayKeyLimitView {
+  period: string;
+  /** Start of the limit's current cycle; null when magpie does not say. */
+  start: string | null;
+  cost: number;
+  costLimit: number | null;
+  tokens: number;
+  tokenLimit: number | null;
+  reset: string | null;
+  spent: boolean;
+}
+
+export interface GatewayKeyView {
+  id: string;
+  name: string;
+  masked: string;
+  off: boolean;
+  admin: string;
+  models: string[] | null;
+  /** Account and group references in readable form. */
+  accounts: string[];
+  maxConcurrency: number | null;
+  spend: Record<string, { cost?: number } | undefined>;
+  limits: GatewayKeyLimitView[];
+}
+
+/** `keys` is null without an admin key or when the admin API failed (`error`). */
+export interface GatewayKeysResult {
+  keys: GatewayKeyView[] | null;
+  error: string;
+}
+
+export type PaceStatus = "ok" | "warn" | "danger";
+
+/** Consumption of one quota window; `curve` and `etaAt` are set from the window's history when it has one. */
+export interface QuotaPace {
+  name: string;
+  used: number;
+  resetsAt: string | null;
+  /** Start of the current cycle, when known. */
+  start: string | null;
+  elapsed: number | null;
+  status: PaceStatus;
+  note: string;
+  /** The window's lane or shared pool; empty for the account's own allowance. */
+  group: string;
+  aside: boolean;
+  unlimited: boolean;
+  /** The window is a vendor's text alone, without a used share. */
+  textOnly: boolean;
+  /** Count in the vendor's unit ("120 / 500 credits") or the vendor's own text; empty for a share only. */
+  figure: string;
+  /** When the soonest credits batch expires apart from the reset, and how much ("200 credits"). */
+  runsOutAt: string | null;
+  runsOut: string;
+  curve?: number[];
+  etaAt?: string | null;
+}
+
+/** A finished cycle of a quota window from its history. */
+export interface QuotaCycle {
+  start: string;
+  end: string;
+  /** Highest used % read in the cycle. */
+  peak: number;
+}
+
+export interface QuotaBurn {
+  /** Used % over the current cycle, at most about 24 points; empty without two readings. */
+  curve: number[];
+  /** Local time the window is projected to fill up before it resets, or null. */
+  etaAt: string | null;
+  /** Start of the current cycle, local time; null for a rolling window or without history. */
+  start: string | null;
+  /** Finished cycles with a known start, oldest first. */
+  past: QuotaCycle[];
+}
+
+/** A failed, rejected, canceled or retried record as listed on the page. */
+export interface EventRow {
+  t: string;
+  kind: RecordKind;
+  status: number;
+  keyId: string;
+  keyName: string;
+  model: string;
+  requested: string;
+  provider: string;
+  account: string;
+  agent: string;
+  ms: number;
+  endpoint: string;
+  message: string;
+}
+
+/* ------------------------------ Overview ------------------------------ */
+
+export type SeriesOrder = Record<ApiDim, string[]>;
+
+export interface AlertTarget {
+  view: ViewId;
+  period?: string;
+  hours?: number;
+  kind?: AnomalyKind;
+}
+
+export interface OverviewAlert {
+  level: "danger" | "warn";
+  text: string;
+  to: AlertTarget;
+}
+
+export interface PreviousWindow extends TimeWindow {
+  label: string;
+}
+
+/** A row of the overview's rankings: the figures its tables, the trend's ranking and the AI read. */
+export interface NamedStat {
+  id: string;
+  name: string;
+  cost: number;
+  calls: number;
+  tokens: number;
+  errors: number;
+}
+
+/** A ranking row whose name has a second part, such as an account's provider. */
+export type NamedExtraStat = NamedStat & { extra: string };
+
+export type OverviewKeyRow = NamedStat &
+  Pick<Stat, "avgCost" | "hitRate" | "rejected"> & {
+    prevCost: number | null;
+    deleted: boolean;
+    topModel: { model: string; share: number; count: number } | null;
+  };
+
+export type OverviewModelRow = NamedStat & Pick<Stat, "avgCost" | "hitRate"> & { prevCost: number | null };
+export type ExtraStat = Stat & { id: string; name: string; extra: string };
+export type ShareStat = ExtraStat & { share: number };
+
+export interface KeyBreakdown {
+  id: string;
+  bucket: Bucket;
+  first: string | null;
+  last: string | null;
+  models: ShareStat[];
+  providers: ShareStat[];
+  accounts: ShareStat[];
+  agents: ShareStat[];
+}
+
+/** The parts of a key's breakdown that its expanded row in the key table shows. */
+export interface KeyBreakdownBrief {
+  id: string;
+  bucket: Bucket;
+  first: string | null;
+  last: string | null;
+  models: {
+    id: string;
+    name: string;
+    cost: number;
+    share: number;
+    calls: number;
+    tokens: number;
+    hitRate: number | null;
+    errors: number;
+  }[];
+  providers: { id: string; name: string; cost: number; calls: number }[];
+  agents: { id: string; name: string; cost: number; share: number; calls: number }[];
+}
+
+export type KeyAccountRow = Stat & { id: string; account: string; providerName: string; accountCost: number };
+
+export interface KeyDetail {
+  accounts: KeyAccountRow[];
+  config: GatewayKeyView | null;
+  configError: string;
+  hasAdmin: boolean;
+  failed: EventRow[];
+  failedTotal: number;
+}
+
+export interface BigWrite {
+  tokens: number;
+  model: string;
+  keyName: string;
+  t: string;
+  cost: number;
+}
+
+/**
+ * Spend of magpie's current calendar month by its day clock, with the overview's filters but not its
+ * range: so far, and projected to the month's end (views/overview.ts monthProjection).
+ */
+export interface MonthProjection {
+  /** YYYY-MM. */
+  month: string;
+  /** Cost from the month's start to now. */
+  spent: number;
+  /** Cost per day over the last `rateDays` days, at which the rest of the month is projected. */
+  dailyRate: number;
+  rateDays: number;
+  /** Days from now to the month's end. */
+  daysLeft: number;
+  /** `spent` plus `dailyRate` for each day left. */
+  projected: number;
+}
+
+/** The trend chart's split by a dimension other than the five every overview has (`trend` parameter). */
+export interface TrendSplit {
+  dim: FilterKey;
+  /** The values `buckets` carry, with their totals in the range. */
+  items: NamedExtraStat[];
+  /** The other values: how many, and their totals. */
+  rest: { count: number; cost: number; calls: number; tokens: number };
+}
+
+export interface OverviewData {
+  kpi: Stat;
+  bucket: Bucket;
+  /**
+   * Splits by the five API dimensions and by `trend.dim`. They hold only the ids the trend chart can
+   * draw: the window's top 8 by cost, requests or tokens.
+   */
+  buckets: SeriesBucket[];
+  order: SeriesOrder;
+  /** Cost before and after midnight when `tonight` spans two dates. */
+  split: { evening: number; night: number } | null;
+  bigWrite: BigWrite | null;
+  alerts: OverviewAlert[];
+  compare: { label: string; kpi: Stat } | null;
+  keys: OverviewKeyRow[];
+  models: OverviewModelRow[];
+  providers: NamedStat[];
+  agents: NamedStat[];
+  accounts: NamedExtraStat[];
+  activeKeys: number;
+  totalKeys: number | null;
+  days: number | null;
+  month: MonthProjection;
+  trend?: TrendSplit;
+  open?: KeyBreakdown;
+  /** Every key's breakdown for expanding its row without a reload; floats are rounded to 6 significant digits. */
+  keyBreakdowns?: Record<string, KeyBreakdownBrief>;
+  key?: KeyDetail;
+}
+
+/* ------------------------------ Analysis ------------------------------ */
+
+export interface CellPart {
+  id: string;
+  name: string;
+  extra: string;
+  cost: number;
+  calls: number;
+}
+
+export type AnalysisCell = Stat & {
+  row: string;
+  col: string;
+  rowName: string;
+  colName: string;
+  bucket: Bucket;
+  series: SeriesBucket[];
+  /** Breakdown dimensions in the order asked for; `parts` has an entry for each. */
+  partDims: DimensionId[];
+  parts: Partial<Record<DimensionId, CellPart[]>>;
+};
+
+/**
+ * What Analysis compares with (URL `vs`): the previous period of the same length (""), the same period a week
+ * earlier ("week"), or the days `from` to `to` ("custom").
+ */
+export interface AnalysisBaseline {
+  vs: "" | "week" | "custom";
+  from?: string;
+  to?: string;
+}
+
+/** The baseline's metric values by the rows and cells shown; null where the metric has no value. */
+export interface AnalysisCompare extends AnalysisBaseline {
+  label: string;
+  total: number | null;
+  rows: Record<string, number | null>;
+  /** Keyed by row id, U+001F and column id; columns of absolute time never match the previous period. */
+  cells: Record<string, number | null>;
+}
+
+/**
+ * A pivot cell as the page gets it: the chosen metric and what the cell's tooltip shows. `unpriced`
+ * counts the cell's tries without a known price, whose cost is not in `cost`; absent when none.
+ */
+export type PivotCell = Pick<Stat, "calls" | "rejected" | "errors" | "cost" | "tokens" | "hitRate" | "avgTtft"> &
+  Partial<Record<Metric, number | null>> & { unpriced?: number };
+
+export type AnalysisRow = PivotHeader & { cells: Record<string, PivotCell> };
+
+export interface AnalysisData {
+  rows: AnalysisRow[];
+  columns: PivotHeader[];
+  total: Stat;
+  rowDim: DimensionId;
+  /** Column dimension shown; it can be coarser than the one asked for (`colFrom`) when time columns are many. */
+  colDim: DimensionId | "";
+  colFrom: DimensionId | "";
+  metric: Metric;
+  /** Whether every row and column was asked for instead of the top ones. */
+  all: boolean;
+  /** Row order the rows were picked and listed by (AnalysisOptions.sort); empty for the ranking. */
+  sort: string;
+  /** Rows merged into "Other" to keep the data under its size limit, beyond those the row limit merges; usually 0. */
+  rowsCut: number;
+  dims: Record<DimensionId, string>;
+  /** Null when the range has no previous period ("all"). */
+  compare: AnalysisCompare | null;
+  cell?: AnalysisCell;
+}
+
+/* ------------------------------ Requests ------------------------------ */
+
+export interface SessionRow {
+  id: string;
+  keyId: string;
+  keyName: string;
+  agent: string;
+  topModel: string;
+  modelsCount: number;
+  calls: number;
+  cost: number;
+  avgCost: number;
+  tokens: number;
+  maxContext: number;
+  hitRate: number | null;
+  errors: number;
+  overheadShare: number | null;
+  first: string;
+  last: string;
+  lastMs: number;
+  durationMs: number;
+  /** Project folder as magpie's trace named it, kept once seen; "" when unknown. */
+  folder: string;
+}
+
+export interface RecordRow {
+  t: string;
+  routeId: number;
+  kind: RecordKind;
+  status: number;
+  keyId: string;
+  keyName: string;
+  model: string;
+  requested: string;
+  provider: string;
+  account: string;
+  agent: string;
+  in: number;
+  out: number;
+  cr: number;
+  cw: number;
+  reasoning: number;
+  cost: number;
+  /** Set when magpie knew no price for the request's tokens, so its cost of 0 is unknown rather than free. */
+  unpriced?: true;
+  ms: number;
+  ttft: number;
+  stop: string;
+  session: string;
+  /** Tries made at the request when more than one; 0 otherwise. */
+  tries: number;
+  /** Share of the upstream body taken by system prompt and tools, 0..1. */
+  overhead: number | null;
+  /** The error, keys masked, up to RECORD_MESSAGE_CHARS; a list line shows its first MESSAGE_CHARS. */
+  message: string;
+}
+
+export interface LiveCooldown {
+  account: string;
+  until: string;
+}
+
+export interface LivePick {
+  account: string;
+  used: number | null;
+  pace: number | null;
+  window: string;
+  renews: string | null;
+}
+
+export interface LiveSkip {
+  account: string;
+  used: number | null;
+  pace: number | null;
+  held: boolean;
+  heldBy: string;
+}
+
+export interface LivePromptPart {
+  kind: string;
+  tokens: number;
+  topItems: { name: string; tokens: number }[];
+}
+
+export interface LiveRoute {
+  id: number;
+  time: string;
+  done: boolean;
+  status: number;
+  canceled: boolean;
+  ms: number;
+  keyId: string;
+  keyName: string;
+  agent: string;
+  model: string;
+  movedTo: string;
+  provider: string;
+  folder: string;
+  session: string;
+  estTok: number;
+  error: string;
+  tries: number;
+  picked: LivePick | null;
+  skipped: LiveSkip[];
+  prompt: { tokens: number; window: number; turns: number; parts: LivePromptPart[] } | null;
+}
+
+export interface LiveTrace {
+  now: string;
+  available: boolean;
+  cooldowns: LiveCooldown[];
+  inFlight: LiveRoute[];
+  routes: LiveRoute[];
+  totalRoutes: number;
+}
+
+interface RequestsBase {
+  search: string;
+  kpi: Stat;
+  totalRecords: number;
+  sessionCount: number;
+  page: number;
+  pages: number;
+  shownTotal: number;
+  /** Requests still running according to magpie's trace. */
+  liveCount: number;
+}
+
+export interface SessionsData extends RequestsBase {
+  mode: "sessions";
+  sort: SessionSort;
+  noSessionCalls: number;
+  noSessionCost: number;
+  sessions: SessionRow[];
+}
+
+export interface RecordsData extends RequestsBase {
+  mode: "records";
+  sort: RecordSort;
+  noSessionCalls: number;
+  noSessionCost: number;
+  records: RecordRow[];
+}
+
+export interface LiveData extends RequestsBase {
+  mode: "live";
+  sort: "";
+  live: LiveTrace;
+}
+
+export type RequestsData = SessionsData | RecordsData | LiveData;
+
+/* ------------------------------ Accounts ------------------------------ */
+
+export type AccountState = "active" | "disabled" | "removed" | "";
+
+export interface AccountResets {
+  count: number;
+  /** Expiry of the soonest reset credit. */
+  until: string | null;
+}
+
+export interface AccountQuota {
+  /**
+   * Headline window: the most used one that stops the account when used up (not aside, unlimited or
+   * text only), with its burn curve when history is available.
+   */
+  quota: QuotaPace | null;
+  /** The headline window first, then the account's own windows, then the others grouped by lane or pool. */
+  windows: QuotaPace[];
+  /** subscription, plan or balance; empty without a quota entry. */
+  kind: string;
+  plan: string;
+  balance: string;
+  /** Empty when magpie's account list is unavailable, the quota has no user or the account is a remote magpie's. */
+  state: AccountState;
+  alias: string;
+  pin: string;
+  cooldownUntil: string | null;
+  /** Remote magpie the account belongs to; empty for this computer's own. */
+  remote: string;
+  /** When the quota was read; `stale` when magpie returned a kept reading instead of a new one. */
+  readAt: string | null;
+  stale: boolean;
+  /** End of the plan's paid time; `renew` is "auto", "off" or empty. */
+  until: string | null;
+  renew: string;
+  resets: AccountResets | null;
+}
+
+export interface AccountKeyShare {
+  id: string;
+  name: string;
+  cost: number;
+  calls: number;
+  share: number;
+}
+
+/** List-price value of the headline window's current cycle, from ledger cost since the window start. */
+export interface CycleValue {
+  start: string;
+  cost: number;
+  /** Value of the whole allowance: magpie's reckoning, or cost ÷ used share once 5% is used. */
+  fullValue: number | null;
+  /** Value used by the reset if the pace so far holds, at most `fullValue`. */
+  atReset: number | null;
+}
+
+export type PastCycleValue = QuotaCycle & { cost: number };
+
+export interface LimitHits {
+  /**
+   * Separate episodes in the last 7 days: 429/529 or rate-limit failures, and readings at 0% left of a
+   * window that stops the account.
+   */
+  count: number;
+  last: string | null;
+}
+
+export type AccountRow = AccountQuota &
+  Stat & {
+    id: string;
+    provider: string;
+    providerName: string;
+    account: string;
+    /** Served through the provider's API key rather than a signed-in account. */
+    keyServed: boolean;
+    /** Filters that select this account's requests on the other views. */
+    drill: { account?: string; provider?: string };
+    /** Cost in the previous period under the same filters; null when the range has none. */
+    prevCost: number | null;
+    recentErrors: number;
+    recentCalls: number;
+    recentErr: string;
+    byKey: AccountKeyShare[];
+    moreKeys: number;
+    byAgent: AccountKeyShare[];
+    byModel: AccountKeyShare[];
+    /** Latest request in the ledger, or magpie's last-served time when the ledger has none. */
+    lastUsed: string | null;
+    limitHits: LimitHits;
+    cycle: CycleValue | null;
+    pastCycles: PastCycleValue[];
+  };
+
+export type KeyLimitForecast = GatewayKeyLimitView & {
+  /**
+   * Cost per hour over the cycle so far (at least an hour of it), or over the last 24 hours when the
+   * cycle's start is unknown (`fromCycle` false).
+   */
+  costPerHour: number;
+  /** Tokens per hour over the cycle so far; null when the cycle's start is unknown. */
+  tokensPerHour: number | null;
+  fromCycle: boolean;
+  /** When the cost limit runs out at `costPerHour`, if that is before the reset. */
+  runsOutAt: string | null;
+  /** When the token limit runs out at `tokensPerHour`, if that is before the reset. */
+  tokensRunOutAt: string | null;
+};
+
+export type AccountKeyRow = Omit<GatewayKeyView, "limits"> & {
+  limits: KeyLimitForecast[];
+  periodCost: number;
+  periodCalls: number;
+  /** Cost per hour over the last 24 hours. */
+  burnPerHour: number;
+};
+
+export interface IdleKey {
+  id: string;
+  name: string;
+  masked: string;
+  off: boolean;
+  last: string | null;
+  /** Latest local rejection, only when it is newer than the latest call. */
+  lastRejected: string | null;
+}
+
+export interface AccountsData {
+  accounts: AccountRow[];
+  keys: AccountKeyRow[] | null;
+  keysError: string;
+  hasAdmin: boolean;
+  idle: IdleKey[];
+}
+
+/* ------------------------------ Anomalies ------------------------------ */
+
+export interface AnomalyCounts {
+  problems: number;
+  error: number;
+  rejected: number;
+  canceled: number;
+  /** Requests that needed more than one try, and those of them that were answered. */
+  retried: number;
+  retriedOk: number;
+  /** Failed tries taken over by a later try of the same request. */
+  handedOn: number;
+}
+
+export interface Tally {
+  id: string;
+  name: string;
+  extra: string;
+  count: number;
+}
+
+export interface TopTally {
+  top: Tally[];
+  n: number;
+}
+
+export interface AnomalyGroupBrief {
+  id: string;
+  kind: RecordKind;
+  status: number;
+  provider: string;
+  message: string;
+  count: number;
+  first: string;
+  last: string;
+  active: boolean;
+  series: number[];
+  accounts: TopTally;
+  keys: TopTally;
+  models: TopTally;
+}
+
+/** What an expanded group shows beyond its row: who and what it hit, and its latest records. */
+export interface AnomalyGroupParts {
+  parts: Record<"account" | "callerKey" | "model" | "agent", Tally[]>;
+  samples: EventRow[];
+}
+
+export type AnomalyGroupDetail = AnomalyGroupBrief & AnomalyGroupParts;
+
+export interface AnomalyTrendPoint {
+  time: string;
+  error: number;
+  rejected: number;
+  canceled: number;
+  calls: number;
+}
+
+export interface AnomaliesData {
+  kind: AnomalyKind;
+  counts: AnomalyCounts;
+  requests: number;
+  /** Requests plus failed tries handed on. */
+  tries: number;
+  /** Failed requests / requests. */
+  failureRate: number | null;
+  bucket: Bucket;
+  trend: AnomalyTrendPoint[];
+  groups: AnomalyGroupBrief[];
+  groupTotal: number;
+  /** The group expanded in the URL; it also narrows `events` to its records. */
+  group: AnomalyGroupDetail | null;
+  /**
+   * Parts of the groups the page lists first, the top INITIAL_GROUPS by count and by last seen; the
+   * page asks for any other group's parts when it is expanded (`anomaly-group`).
+   */
+  groupParts: Record<string, AnomalyGroupParts>;
+  events: EventRow[];
+  shownTotal: number;
+  page: number;
+  pages: number;
+}
+
+/* ------------------------------ AI assistant ------------------------------ */
+
+export interface AiViewData {
+  models: string[];
+  modelsError: string;
+  model: string;
+  canWrite: boolean;
+  remote: boolean;
+  quickPrompts: readonly AiQuickPrompt[];
+  activeThread: AiThreadView | null;
+  threads: AiThreadSummary[];
+  packetText: string;
+}
+
+/* ------------------------------ By view ------------------------------ */
+
+export interface ViewDataMap {
+  overview: OverviewData;
+  analysis: AnalysisData;
+  requests: RequestsData;
+  accounts: AccountsData;
+  anomalies: AnomaliesData;
+  ai: AiViewData;
+}
+
+export type ViewData = ViewDataMap[ViewId];

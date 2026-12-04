@@ -1,0 +1,106 @@
+// The filter option lists: their content version, which lets the page keep them across polls, the
+// date picker's day totals sent with every view, and the lists worked out again only for the days
+// that changed.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { AiStore } from "../src/server/ai/index.ts";
+import { withLang } from "../src/server/lang.ts";
+import { Ledger } from "../src/server/ledger.ts";
+import { createOps } from "../src/server/ops.ts";
+import { dayOptions, filterOptions } from "../src/server/views/filter.ts";
+import { DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
+
+const opsOf = (ledger) =>
+  createOps({
+    magpie: stubMagpie(),
+    ledger,
+    source: "",
+    aiModel: "",
+    magpieBin: "",
+    aiStore: new AiStore(20),
+    configStore: null,
+    onUrlChanged: null,
+  });
+
+const view = async (ops, query) => (await ops.table.view({ q: new URLSearchParams(query) })).body;
+const callsOf = (days) => days.reduce((sum, d) => sum + d.calls, 0);
+
+test("lists: a poll that adds rows of values already listed leaves the lists out for a page that has them, and sends the day totals", async () => {
+  const now = Date.now();
+  const l = ledgerOf([req(now - 3 * HOUR, { cost: 2 }), req(now - 2 * HOUR, { model: "m2", cost: 1 })]);
+  const ops = opsOf(l);
+  const first = await view(ops, "view=overview&period=7d");
+  assert.deepEqual(
+    first.lists.model.map((m) => m.id),
+    ["m1", "m2"],
+  );
+  assert.equal(callsOf(first.days), 2);
+
+  const version = l.version;
+  l.merge([req(now - HOUR, { cost: 2 })]);
+  assert.ok(l.version > version, "the poll changed the ledger");
+  const again = await view(ops, `view=overview&period=7d&ls=${first.lists.version}`);
+  assert.equal(again.lists, undefined, "the lists are the same");
+  assert.equal(callsOf(again.days), 3, "the day totals count the new row");
+
+  l.merge([req(now - HOUR + 1000, { model: "m3", cost: 9 })]);
+  const changed = await view(ops, `view=overview&period=7d&ls=${first.lists.version}`);
+  assert.notEqual(changed.lists.version, first.lists.version);
+  assert.deepEqual(
+    changed.lists.model.map((m) => m.id),
+    ["m3", "m1", "m2"],
+  );
+});
+
+test("lists: subagents are listed newest first", () => {
+  const now = Date.now();
+  const l = ledgerOf([
+    req(now - 5 * HOUR, { subagent: "sub-old", cost: 9 }),
+    req(now - 4 * HOUR),
+    req(now - 3 * HOUR, { subagent: "sub-new", cost: 1 }),
+    req(now - 2 * HOUR, { subagent: "sub-old" }),
+  ]);
+  assert.deepEqual(
+    filterOptions(l).subagent.map((s) => [s.id, s.name]),
+    [
+      ["sub-new", "sub-new"],
+      ["sub-old", "sub-old"],
+    ],
+  );
+});
+
+/** A ledger without a past: the same rows read at once. */
+function fresh(l) {
+  const out = new Ledger({ page: async () => ({ rows: [] }) });
+  out.mergeRows(l.records().map(({ day, hour, upKeyLabel, ...r }) => r));
+  out.ready = true;
+  return out;
+}
+
+test("lists: worked out again for the days that changed, they equal the lists of all rows read at once", () => {
+  const now = Date.now();
+  const at = (days, hours = 0) => now - days * DAY - hours * HOUR;
+  const models = ["m1", "m2", "m3", "m4"];
+  const rows = [];
+  for (let d = 0; d < 100; d += 3)
+    for (let k = 0; k < 4; k++)
+      rows.push(
+        req(at(d, k * 5), { model: models[(d + k) % 4], subagent: k ? `sub-${d}-${k}` : "", cost: (d % 7) + k }),
+      );
+  const l = ledgerOf(rows);
+  const same = () => {
+    const ref = fresh(l);
+    assert.deepEqual(filterOptions(l, now), filterOptions(ref, now));
+    assert.deepEqual(dayOptions(l, now), dayOptions(ref, now));
+  };
+  same();
+  // Today, a day within the 90 days, the day they start in and a day before them.
+  l.merge([req(at(0, 0.5), { model: "m5", cost: 40 })]);
+  same();
+  l.merge([req(at(30, 1), { model: "m4", cost: 100 }), req(at(89.9), { model: "m6" }), req(at(95), { model: "m7" })]);
+  same();
+  l.drop(at(31), at(29));
+  same();
+  withLang("zh", same);
+  same();
+});

@@ -1,0 +1,617 @@
+// What the service can do, as plain functions. The fetch adapter (JSON and SSE) and the navigation
+// adapter (303 redirects) in server.ts both run these, so both transports behave the same.
+import { createHash } from "node:crypto";
+import type { ViewId } from "../shared/constants.ts";
+import { FILTERS, VIEW_IDS } from "../shared/constants.ts";
+import { fmtRangeName } from "../shared/format.ts";
+import { currentLang, localeTag, t } from "../shared/i18n.ts";
+import { viewDataKey } from "../shared/params.ts";
+import type {
+  ConfigPublicView,
+  ConfigValues,
+  FilterState,
+  PageState,
+  SettingsFetchResponse,
+  SettingsSaveResponse,
+  SettingsTestResponse,
+  TableExport,
+  TestChecks,
+  TimeWindow,
+  VersionResponse,
+} from "../shared/types.ts";
+import { buildViewportContext } from "../shared/viewport.ts";
+import type { DayOption } from "../shared/views.ts";
+import type { AiThread } from "./ai/index.ts";
+import { type AiStore, pickDefaultModel, resolveAction, resolveBatchActions, startAgentTurn } from "./ai/index.ts";
+import type { ViewState } from "./build.ts";
+import { build, ledgerSpans } from "./build.ts";
+import type { ConfigStore } from "./config.ts";
+import { normalizeUrl } from "./config.ts";
+import { exportTable } from "./export.ts";
+import type { Ledger } from "./ledger.ts";
+import type { MagpieSource } from "./magpie.ts";
+import { ApiError, Magpie, TextError } from "./magpie.ts";
+import { errorCode, localDate, safeErrorMessage } from "./util.ts";
+import {
+  anomalyGroup,
+  buildCopyPacket,
+  dayOptions,
+  filterOptions,
+  filtersOf,
+  parseFilter,
+  viewContext,
+} from "./views/index.ts";
+
+/** What replaces the ledger and AI threads after the settings point to another magpie. */
+export interface UrlChangeResult {
+  ledger?: Ledger;
+  aiStore?: AiStore;
+}
+
+export interface OpsOptions {
+  magpie: Magpie;
+  ledger: Ledger;
+  /** magpie address shown on the page as the data source; empty for the local magpie. */
+  source: string;
+  aiModel: string;
+  /** magpie CLI; empty disables write actions. */
+  magpieBin: string;
+  aiStore: AiStore;
+  configStore: ConfigStore | null;
+  /** Called after a settings save changed the magpie address. */
+  onUrlChanged: ((eff: ConfigValues) => UrlChangeResult | undefined) | null;
+}
+
+/** Query parameters plus, for POST, the JSON body; a body field wins over the parameter of the same name. */
+export interface OpInput {
+  q: URLSearchParams;
+  body?: Record<string, unknown>;
+}
+
+/** A JSON answer, or an AI thread whose turn the adapter follows until it ends. */
+export type OpResult = { status: number; body: unknown } | { follow: AiThread };
+
+export type OpName =
+  | "view"
+  | "sync"
+  | "ask"
+  | "stop"
+  | "delete"
+  | "action"
+  | "batch"
+  | "packet"
+  | "group"
+  | "export"
+  | "settings"
+  | "test-settings"
+  | "save-settings"
+  | "ping"
+  | "version";
+
+export type Operation = (input: OpInput) => Promise<OpResult>;
+
+const str = (v: unknown): string => (v === undefined || v === null ? "" : String(v));
+const arg = ({ q, body }: OpInput, name: string): string => str(body?.[name] ?? q.get(name));
+const ok = (body: unknown, status = 200): OpResult => ({ status, body });
+const isView = (v: string): v is ViewId => (VIEW_IDS as readonly string[]).includes(v);
+
+function hasScopeFilter(q: URLSearchParams, ui: FilterState): boolean {
+  return q.has("scoped") || FILTERS.some((k) => ui[k]);
+}
+
+/** The range and filters an AI turn is scoped to, as its prompt names them; a custom range keeps full dates. */
+function scopeText(ui: FilterState): string {
+  const at = (date?: string, time?: string): string => `${date || ""}${time ? ` ${time}` : ""}`;
+  const span =
+    ui.range === "custom"
+      ? t("{from} to {to}", { from: at(ui.from, ui.fromAt), to: at(ui.to, ui.toAt) })
+      : fmtRangeName(ui);
+  const extras = Object.entries(filtersOf(ui)).map(([k, v]) => `${k}=${v}`);
+  return extras.length ? t("{range} ({filters})", { range: span, filters: extras.join(" · ") }) : span;
+}
+
+/** A short hash of a part of an answer, which changes only with its content. */
+const versionOf = (value: unknown): string =>
+  createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
+
+/**
+ * The days' version and today's entry. Today's figures change with every request, so the version
+ * takes only its date, and the page keeps the days it has while requests arrive.
+ */
+function daysPart(days: readonly DayOption[], today: string): { daysVersion: string; today?: DayOption } {
+  const entry = days.find((d) => d.date === today);
+  return {
+    daysVersion: versionOf(days.map((d) => (d === entry ? d.date : d))),
+    ...(entry ? { today: entry } : {}),
+  };
+}
+
+/** Versions of the parts of a view's answer the page already has; the answer leaves out each part that is current. */
+interface Held {
+  lists: string | null;
+  days: string | null;
+  aiMeta: string | null;
+}
+
+const NOTHING_HELD: Held = { lists: null, days: null, aiMeta: null };
+
+/** Node's codes for a connection that could not be made or was cut. */
+const UNREACHABLE_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ETIMEDOUT",
+  "EPIPE",
+]);
+
+/**
+ * The HTTP status of a view that failed to build: 503 when magpie could not be reached or was busy,
+ * 502 when it answered with an error or something unreadable, 500 for the service's own failures.
+ */
+function failureStatus(e: unknown): number {
+  if (UNREACHABLE_CODES.has(errorCode(e))) return 503;
+  if (e instanceof ApiError) return e.status === 503 ? 503 : 502;
+  if (e instanceof TextError && e.status >= 500) return e.status;
+  return 500;
+}
+
+/** Optional magpie calls may be missing on test stubs. */
+async function listModels(magpie: Magpie): Promise<string[]> {
+  return typeof magpie.models === "function" ? magpie.models().catch((): string[] => []) : [];
+}
+
+/** The gateway key list (views/common.ts gatewayKeys) reads the account list too. */
+const KEY_SOURCES: readonly MagpieSource[] = ["admin/gateway-keys", "admin/account-groups", "accounts"];
+
+/** The answers of magpie each view reads besides the ledger (views/*.ts). */
+export const MAGPIE_SOURCES: Record<ViewId, readonly MagpieSource[]> = {
+  overview: ["quotas", ...KEY_SOURCES],
+  analysis: [],
+  requests: ["trace", "accounts"],
+  accounts: ["quotas", "quotas/history", "trace", ...KEY_SOURCES],
+  anomalies: [],
+  ai: [],
+};
+
+interface CachedView {
+  at: number;
+  ledger: Ledger;
+  /** The ledger's version before the build, so rows merged while it ran count as changed. */
+  version: number;
+  /** magpie's version before the build, against the view's MAGPIE_SOURCES. */
+  magpieVersion: number;
+  sources: readonly MagpieSource[];
+  /** ledgerSpans() with the ends moved on by the TTL, which covers a window that ends now for as long as the entry lasts. */
+  spans: TimeWindow[];
+  /** A view of the ledger alone over a window that has ended: it lasts beyond the TTL while its window stays the same. */
+  fixed: boolean;
+  built: ViewState;
+}
+
+// The page keeps its own cache of views it has shown, which saves the round trip. This one serves
+// the navigation transport, where every view change is a new document, and the snapshot build of a
+// navigation ask followed by the page its redirect loads.
+// An entry is dropped once rows in the spans it read change. Data from magpie besides the ledger
+// (quotas, trace, accounts) and details relative to now, such as the last hour's alerts, make the
+// other entries last for the TTL at most.
+const VIEW_CACHE_MAX = 24;
+const VIEW_CACHE_TTL_MS = 15000;
+const LEDGER_ONLY_VIEWS: ReadonlySet<ViewId> = new Set(["analysis"]);
+/** A view asked for when the last poll is older than this polls first, waiting this long at most. */
+const FRESH_MS = 3000;
+const FRESH_WAIT_MS = 1500;
+
+/** A view's state as the page gets it, and the HTTP status to send it with: 200, or 5xx when it failed to build. */
+export interface PageAnswer {
+  body: PageState;
+  status: number;
+}
+
+export interface Ops {
+  table: Record<OpName, Operation>;
+  /** The current threads; replaced when the settings switch to another magpie. */
+  store(): AiStore;
+  /** State of the page document; unlike the `view` operation it carries the API token. */
+  pageState(q: URLSearchParams, token: string): Promise<PageAnswer>;
+  /** The thread a page document should stream: the AI view's thread, or the dock's when it is open. */
+  streamedThread(state: PageState, q: URLSearchParams): AiThread | null;
+  /** Notes a view, AI or API request, which keeps the current ledger polling magpie. */
+  active(): void;
+  /** Whether the service works, for the plugin host's liveness check: not while the ledger's sync is stuck. */
+  health(): { ok: boolean; error?: string };
+}
+
+export function createOps(options: OpsOptions): Ops {
+  const { magpie, magpieBin, configStore, onUrlChanged } = options;
+  let ledger = options.ledger;
+  let aiStore = options.aiStore;
+  let source = options.source;
+  let aiModel = options.aiModel;
+  // Changes go through magpie's management API with the admin key; without one, only the local CLI can make them.
+  const canWrite = (): boolean => magpie.hasAdmin || (!magpie.remote && Boolean(magpieBin));
+  const sourceLabel = (): string => source || t("Local magpie");
+  const settingsView = (): ConfigPublicView =>
+    configStore
+      ? configStore.publicView()
+      : {
+          url: magpie.remote ? magpie.base : "",
+          aiModel,
+          hasKey: magpie.hasAdmin,
+          keyMasked: magpie.hasAdmin ? "••••" : "",
+          source: { url: "none", key: "none", aiModel: "none" },
+          configPath: "",
+        };
+
+  // Test stubs of magpie may lack these.
+  const magpieVersion = (): number => (typeof magpie.version === "number" ? magpie.version : 0);
+  const changedVersion = (paths: readonly MagpieSource[], refresh = false): number =>
+    typeof magpie.changedVersion === "function" ? magpie.changedVersion(paths, refresh) : 0;
+
+  const viewCache = new Map<string, CachedView>();
+  const cacheKey = (view: ViewId, q: URLSearchParams): string =>
+    `${currentLang()}|${canWrite() ? 1 : 0}|${viewDataKey(q, view)}`;
+
+  const isValid = (hit: CachedView, q: URLSearchParams): boolean => {
+    if (hit.ledger !== ledger || ledger.changedSince(hit.version, hit.spans)) return false;
+    if (changedVersion(hit.sources) > hit.magpieVersion) return false;
+    if (!hit.fixed) return Date.now() - hit.at < VIEW_CACHE_TTL_MS;
+    // "Yesterday" is another day after midnight.
+    const { win } = viewContext(magpie, ledger, q);
+    return win.start === hit.built.window.start && win.end === hit.built.window.end;
+  };
+
+  const loadView = async (
+    view: ViewId,
+    q: URLSearchParams,
+    omitLists: boolean,
+  ): Promise<ViewState & { magpieVersion: number }> => {
+    const cacheable = view !== "ai" && !(view === "requests" && q.get("mode") === "live");
+    const key = cacheable ? cacheKey(view, q) : "";
+    const hit = cacheable ? viewCache.get(key) : undefined;
+    if (hit && isValid(hit, q)) {
+      const { lists: _cached, ...rest } = hit.built;
+      const current = {
+        ...rest,
+        days: dayOptions(ledger),
+        ledger: ledger.status(),
+        ledgerVersion: ledger.version,
+        magpieVersion: magpieVersion(),
+      };
+      return omitLists ? current : { ...current, lists: filterOptions(ledger) };
+    }
+    const at = Date.now();
+    const read = ledger;
+    const version = read.version;
+    const mv = magpieVersion();
+    const sources = MAGPIE_SOURCES[view];
+    const built = await build(magpie, read, view, q, aiStore, { omitLists, canWrite: canWrite(), aiModel });
+    if (cacheable && read.ready) {
+      const { filter, window: win } = built;
+      const spans = ledgerSpans(view, filter, win, at, q, read.clock).map((s) => ({
+        start: s.start,
+        end: s.end + VIEW_CACHE_TTL_MS,
+      }));
+      const fixed = LEDGER_ONLY_VIEWS.has(view) && win.end < at;
+      viewCache.delete(key);
+      viewCache.set(key, { at, ledger: read, version, magpieVersion: mv, sources, spans, fixed, built });
+      if (viewCache.size > VIEW_CACHE_MAX) {
+        const oldest = viewCache.keys().next().value;
+        if (oldest !== undefined) viewCache.delete(oldest);
+      }
+    }
+    return { ...built, magpieVersion: mv };
+  };
+
+  /** A view's state and the HTTP status to send it with, leaving out the parts the page holds current. */
+  const state = async (q: URLSearchParams, held: Held): Promise<PageAnswer> => {
+    const requested = q.get("view") || "";
+    const view: ViewId = isView(requested) ? requested : "overview";
+    const base = {
+      view,
+      source: sourceLabel(),
+      hasAdmin: magpie.hasAdmin,
+      settings: settingsView(),
+      at: new Date().toLocaleTimeString(localeTag(), { hour12: false }),
+    };
+    try {
+      if (view !== "ai") await ledger.freshen(FRESH_MS, FRESH_WAIT_MS);
+      const omitLists = ledger.ready && held.lists === filterOptions(ledger).version;
+      const [{ days, ...built }, models] = await Promise.all([loadView(view, q, omitLists), listModels(magpie)]);
+      const threads = aiStore.list();
+      const aiMeta = { model: pickDefaultModel(models, aiModel), models, threads };
+      const aiVersion = versionOf(aiMeta);
+      const { daysVersion, today } = daysPart(days, localDate(0, Date.now(), ledger.clock));
+      const running = view !== "ai" ? threads.find((x) => x.running) : null;
+      const coAi =
+        view !== "ai"
+          ? (q.get("coai") === "1" ? aiStore.get(q.get("thread")) : null) || (running ? aiStore.get(running.id) : null)
+          : null;
+      // build() gives the data of the view it was asked for.
+      const body = {
+        ...base,
+        ...(held.aiMeta === aiVersion ? {} : { aiMeta: { ...aiMeta, version: aiVersion } }),
+        ...(coAi ? { coAiThread: aiStore.serialize(coAi) } : {}),
+        ...built,
+        daysVersion,
+        ...(today ? { today } : {}),
+        ...(held.days === daysVersion ? {} : { days }),
+      } as PageState;
+      return { body, status: 200 };
+    } catch (e) {
+      // `status` in the body is magpie's, which the page reads to tell a rejected key.
+      const status = e && typeof e === "object" && "status" in e && typeof e.status === "number" ? e.status : 0;
+      return { body: { ...base, error: safeErrorMessage(e), status }, status: failureStatus(e) };
+    }
+  };
+
+  /** The snapshot of a view the page did not send (navigation transport), as the AI sees it. */
+  const serverViewport = async (view: ViewId, q: URLSearchParams): Promise<string> => {
+    try {
+      return buildViewportContext({ view, ...(await loadView(view, q, false)) }).summary;
+    } catch {
+      return "";
+    }
+  };
+
+  /** The view's full table as CSV, every row for its filters, and the status to send it with. */
+  const exportOf = async (q: URLSearchParams): Promise<{ status: number; body: TableExport }> => {
+    const view = q.get("view") || "";
+    if (!isView(view) || view === "ai") return { status: 400, body: { error: t("This view has no table to copy.") } };
+    if (!ledger.ready) return { status: 503, body: { error: t("Local copy of request records is not ready yet") } };
+    try {
+      return { status: 200, body: await exportTable(magpie, ledger, view, q) };
+    } catch (e) {
+      return { status: 500, body: { error: safeErrorMessage(e) } };
+    }
+  };
+
+  const sync = async (): Promise<void> => {
+    magpie.clear();
+    viewCache.clear();
+    await Promise.race([ledger.poll(), new Promise((r) => setTimeout(r, 5000))]);
+  };
+
+  const table: Record<OpName, Operation> = {
+    // A sync asks for everything afresh, whatever the page holds.
+    view: async ({ q }) => {
+      const held = q.has("sync") ? NOTHING_HELD : { lists: q.get("ls"), days: q.get("dv"), aiMeta: q.get("av") };
+      const { body, status } = await state(q, held);
+      return ok(body, status);
+    },
+
+    // Drops magpie's response cache and reads the ledger's increment now.
+    sync: async () => {
+      await sync();
+      return ok({ ok: true });
+    },
+
+    // Without a question, follows the thread's running turn (or reports the finished thread).
+    ask: async (input) => {
+      const { q, body } = input;
+      const text = arg(input, "ask").trim();
+      const threadId = arg(input, "thread").trim();
+      if (!text) {
+        const thread = aiStore.get(threadId);
+        return thread
+          ? { follow: thread }
+          : ok({ error: t("This conversation has expired. Please start a new one."), code: "no_thread" }, 404);
+      }
+      const { ui } = parseFilter(q, ledger.clock);
+      const scoped = hasScopeFilter(q, ui);
+      let viewport = str(body?.viewport).trim();
+      const coView = arg(input, "coView").trim();
+      const shareVision = body?.shareVision !== false && q.get("shareVision") !== "0";
+      if (!viewport && shareVision && isView(coView) && coView !== "ai") viewport = await serverViewport(coView, q);
+      const thread = startAgentTurn({
+        magpie,
+        ledger,
+        store: aiStore,
+        threadId,
+        userText: text,
+        model: arg(input, "am").trim() || aiModel,
+        scope: scoped ? ui : null,
+        scopeLabel: scoped ? scopeText(ui) : "",
+        canWrite: canWrite(),
+        bin: magpieBin,
+        viewport,
+      });
+      return { follow: thread };
+    },
+
+    stop: async (input) => {
+      const thread = aiStore.get(arg(input, "thread"));
+      if (thread?.running) thread.ac?.abort();
+      return ok({ ok: true });
+    },
+
+    delete: async (input) => ok({ ok: aiStore.remove(arg(input, "thread")), threads: aiStore.list() }),
+
+    action: async (input) => {
+      try {
+        const result = await resolveAction({
+          magpie,
+          store: aiStore,
+          threadId: arg(input, "thread"),
+          actionId: arg(input, "actionId"),
+          approve: arg(input, "approve") === "1",
+          bin: magpieBin,
+        });
+        return ok({ ...result, threads: aiStore.list() });
+      } catch (e) {
+        return ok({ error: safeErrorMessage(e) }, 400);
+      }
+    },
+
+    batch: async (input) => {
+      try {
+        const result = await resolveBatchActions({
+          magpie,
+          store: aiStore,
+          threadId: arg(input, "thread"),
+          approve: arg(input, "approve") === "1",
+          bin: magpieBin,
+        });
+        return ok({ ...result, threads: aiStore.list() });
+      } catch (e) {
+        return ok({ error: safeErrorMessage(e) }, 400);
+      }
+    },
+
+    // Diagnostic packet for the copy button; calls no model.
+    packet: async ({ q }) => {
+      if (!ledger.ready) return ok({ error: t("Local copy of request records is not ready yet") }, 503);
+      try {
+        return ok({ prompt: await buildCopyPacket(viewContext(magpie, ledger, q)) });
+      } catch (e) {
+        return ok({ error: safeErrorMessage(e) }, 500);
+      }
+    },
+
+    // The parts of one issue group of the Failures view, which the view sends only for its first groups.
+    group: async ({ q }) => {
+      if (!ledger.ready) return ok({ error: t("Local copy of request records is not ready yet") }, 503);
+      const ctx = viewContext(magpie, ledger, q);
+      const parts = anomalyGroup(ctx, { kind: q.get("kind") || undefined, group: q.get("group") || "" });
+      return parts ? ok(parts) : ok({ error: t("This issue group is no longer in the range."), code: "no_group" }, 404);
+    },
+
+    export: async ({ q }) => exportOf(q),
+
+    settings: async () =>
+      ok({
+        config: settingsView(),
+        models: await listModels(magpie),
+        localAddr: magpie.localAddr,
+        canWrite: canWrite(),
+      } satisfies SettingsFetchResponse),
+
+    "test-settings": async ({ body = {} }) => {
+      try {
+        const eff = configStore
+          ? configStore.effective()
+          : { url: magpie.remote ? magpie.base : "", key: magpie.key || "" };
+        const testUrl = body.url !== undefined ? normalizeUrl(body.url) : eff.url;
+        // The stored key belongs to the stored address; never send it to a different one.
+        const sameTarget = testUrl === eff.url;
+        const explicitKey = typeof body.key === "string" ? body.key.trim() : "";
+        const testKey = body.clearKey ? "" : explicitKey || (sameTarget ? eff.key : "");
+        const probe = new Magpie({
+          url: testUrl,
+          key: testKey,
+          localAddr: magpie.localAddr,
+          get: magpie.httpGet,
+        });
+        const checks: TestChecks = {
+          reachable: false,
+          adminOk: false,
+          modelCount: 0,
+          target: testUrl || t("Local ({addr})", { addr: probe.localAddr }),
+          error: "",
+          adminError: "",
+        };
+        try {
+          await probe.fetchJson("usage/requests?period=today&limit=1", false);
+          checks.reachable = true;
+        } catch (e) {
+          checks.error = safeErrorMessage(e);
+        }
+        if (checks.reachable && testKey) {
+          try {
+            const gk = await probe.fetchJson<{ keys?: unknown }>("admin/gateway-keys", true);
+            checks.adminOk = Array.isArray(gk?.keys);
+          } catch (e) {
+            checks.adminError = safeErrorMessage(e);
+          }
+        }
+        if (checks.reachable) checks.modelCount = (await probe.models().catch((): string[] => [])).length;
+        return ok({ ok: checks.reachable, checks } satisfies SettingsTestResponse);
+      } catch (e) {
+        return ok({ ok: false, error: safeErrorMessage(e) } satisfies SettingsTestResponse, 400);
+      }
+    },
+
+    "save-settings": async ({ body = {} }) => {
+      try {
+        if (!configStore) throw new Error(t("Configuration persistence is not enabled in the current mode"));
+        const prevUrl = configStore.effective().url;
+        const eff = configStore.save({
+          url: body.url === undefined ? undefined : str(body.url),
+          key: typeof body.key === "string" ? body.key : undefined,
+          clearKey: body.clearKey === true,
+          aiModel: body.aiModel === undefined ? undefined : str(body.aiModel),
+        });
+        if (typeof magpie.configure === "function") magpie.configure({ url: eff.url, key: eff.key });
+        else magpie.clear?.();
+        viewCache.clear();
+        magpie.warm?.();
+        aiModel = eff.aiModel;
+        source = eff.url;
+        if (eff.url !== prevUrl) {
+          if (typeof onUrlChanged === "function") {
+            const swapped = onUrlChanged(eff);
+            if (swapped?.ledger) ledger = swapped.ledger;
+            if (swapped?.aiStore) aiStore = swapped.aiStore;
+          } else {
+            ledger.poll().catch(() => {});
+          }
+        }
+        return ok({
+          ok: true,
+          config: settingsView(),
+          hasAdmin: magpie.hasAdmin,
+          source: sourceLabel(),
+          canWrite: canWrite(),
+          models: await listModels(magpie),
+        } satisfies SettingsSaveResponse);
+      } catch (e) {
+        return ok({ ok: false, error: safeErrorMessage(e) } satisfies SettingsSaveResponse, 400);
+      }
+    },
+
+    // Lets a page under magpie web's proxy learn whether fetch reaches the service.
+    ping: async () => ok({ ok: true }),
+
+    // Whether the data of the view a page shows changed since it was built, by the state's
+    // ledgerVersion (`lv`) and magpieVersion (`mv`); a visible page asks every 15–20 s and loads the
+    // view again when it did. magpie's answers the view reads are asked for again once their TTL is
+    // over, so a change of them shows at a later ask.
+    version: async ({ q }) => {
+      const requested = q.get("view") || "";
+      const view: ViewId = isView(requested) ? requested : "overview";
+      const given = (name: string): number => Number(q.get(name) || Number.NaN);
+      const lv = given("lv");
+      const mv = given("mv");
+      let changed = false;
+      if (view !== "ai") {
+        const magpieChanged = changedVersion(MAGPIE_SOURCES[view], true) > mv;
+        const now = Date.now();
+        const { ui, win } = viewContext(magpie, ledger, q, now);
+        const ledgerChanged = ledger.changedSince(lv, ledgerSpans(view, ui, win, now, q, ledger.clock));
+        changed = !Number.isFinite(lv) || !Number.isFinite(mv) || magpieChanged || ledgerChanged;
+      }
+      return ok({ changed, ledgerVersion: ledger.version, magpieVersion: magpieVersion() } satisfies VersionResponse);
+    },
+  };
+
+  return {
+    table,
+    store: () => aiStore,
+    pageState: async (q, token) => {
+      const { body, status } = await state(q, NOTHING_HELD);
+      const page = { ...body, token };
+      if (q.get("export") !== "csv") return { body: page, status };
+      return { body: { ...page, exported: (await exportOf(q)).body }, status };
+    },
+    streamedThread: (st, q) => {
+      let shown: { id: string; running: boolean } | null | undefined = null;
+      if (st.view === "ai") shown = st.data?.activeThread;
+      else if (q.get("coai") === "1") shown = st.coAiThread;
+      return shown?.running ? aiStore.get(shown.id) : null;
+    },
+    active: () => ledger.sync.active(),
+    health: () => (ledger.sync.stuck() ? { ok: false, error: "the ledger's sync has stopped moving" } : { ok: true }),
+  };
+}

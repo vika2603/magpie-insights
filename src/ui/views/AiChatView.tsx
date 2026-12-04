@@ -1,120 +1,12 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
-import { ChartView } from "../components/ChartView";
+import { useLiveText } from "../aiLive";
+import { AiBatchBar, AiMessages } from "../components/AiThread";
+import { ArrowIcon, ChevronIcon } from "../components/Icons";
 import { MarkdownView } from "../components/MarkdownView";
-import { fmtCompact } from "../format";
-import type { AiActionItem, AiBridgeActions, AiBridgeSnapshot, AiToolItem } from "../types";
-
-function ChevronIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
-      <path
-        d="m5.5 6.8 2.5 2.5 2.5-2.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-function ToolRow({ item }: { item: AiToolItem }) {
-  const argsText =
-    item.args && Object.keys(item.args).length ? `${t("参数：{args}", { args: JSON.stringify(item.args) })}\n\n` : "";
-  const body = `${argsText}${item.detail || ""}`.trim();
-  if (!body) {
-    return (
-      <div className="ai-tool">
-        <summary>
-          <b>{item.label}</b>
-          <span>{item.summary}</span>
-          <span className="faint">{item.ms}ms</span>
-        </summary>
-      </div>
-    );
-  }
-  return (
-    <details className="ai-tool">
-      <summary>
-        <b>{item.label}</b>
-        <span>{item.summary}</span>
-        <span className="faint">{item.ms}ms</span>
-      </summary>
-      <pre className="ai-tool-body">{body}</pre>
-    </details>
-  );
-}
-
-function ActionCard({
-  action,
-  running,
-  busyActionId,
-  actions,
-}: {
-  action: AiActionItem;
-  running: boolean;
-  busyActionId: string;
-  actions: AiBridgeActions;
-}) {
-  const busyNow = busyActionId === action.actionId || busyActionId === "__batch__";
-  let badgeText = t("待确认");
-  let badgeKind = "warn";
-  switch (action.status) {
-    case "done":
-      badgeText = t("已执行");
-      badgeKind = "ctx";
-      break;
-    case "failed":
-      badgeText = t("执行失败");
-      badgeKind = "danger";
-      break;
-    case "canceled":
-      badgeText = t("已取消");
-      badgeKind = "off";
-      break;
-  }
-
-  return (
-    <div className={`ai-action ${action.status}`}>
-      <div className="ai-action-head">
-        <span className={`badge ${badgeKind}`}>{badgeText}</span>
-        <b>{action.title}</b>
-      </div>
-      {action.reason && <div className="ai-action-reason">{action.reason}</div>}
-      <div className="ai-action-cmd">{action.commandPreview}</div>
-      {action.status === "pending" && (
-        <div className="ai-action-btns">
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={busyNow}
-            onClick={() => actions.approveAction(action.actionId, true)}
-          >
-            {busyNow ? t("执行中…") : t("确认执行")}
-          </button>
-          <button
-            type="button"
-            className="text action"
-            disabled={busyNow}
-            onClick={() => actions.approveAction(action.actionId, false)}
-          >
-            {t("取消")}
-          </button>
-        </div>
-      )}
-      {action.status === "done" && !running && (
-        <div className="ai-action-btns">
-          <button type="button" className="text" onClick={() => actions.verifyAction(action.title)}>
-            {t("让 AI 复查结果")}
-          </button>
-        </div>
-      )}
-      {action.output && <div className="ai-action-out">{action.output}</div>}
-    </div>
-  );
-}
+import { imeKey } from "../components/Primitives";
+import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
 
 interface AiChatViewProps {
   snapshot: AiBridgeSnapshot;
@@ -129,13 +21,14 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
   const lastScrollTopRef = useRef(0);
   const lastForceSeqRef = useRef(snapshot.scrollForceSeq);
 
+  const { text: streamText, status: statusText } = useLiveText(snapshot.live);
   const items = snapshot.thread?.items || [];
   const running = snapshot.running;
   const pendingCount = items.filter((x) => x.role === "action" && x.status === "pending").length;
   const batchBusy = Boolean(snapshot.busyActionId);
   const lastUser = [...items].reverse().find((x) => x.role === "user");
 
-  // 自适应调整输入框高度
+  // Grow the input box to fit its content.
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
@@ -143,7 +36,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
     el.style.height = `${Math.min(140, Math.max(24, el.scrollHeight))}px`;
   }, [draft]);
 
-  // 发送新消息时强制贴底；流式增量到达时仅在用户未向上滚动时跟随贴底
+  // Sending a message always scrolls to the bottom; streamed deltas follow the bottom only while the user has not scrolled up.
   useEffect(() => {
     const box = scrollRef.current;
     if (!box) return;
@@ -155,7 +48,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
       box.scrollTop = box.scrollHeight;
       lastScrollTopRef.current = box.scrollTop;
     }
-  }, [items.length, snapshot.streamText, snapshot.statusText, snapshot.scrollForceSeq, snapshot.thread?.id]);
+  }, [items.length, streamText, statusText, snapshot.scrollForceSeq, snapshot.thread?.id]);
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (e.deltaY < 0) autoScrollRef.current = false;
@@ -197,17 +90,17 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
           {snapshot.packetText && (
             <section className="subscription-card">
               <div className="subscription-head">
-                <b>{t("诊断数据包")}</b>
+                <b>{t("Diagnostic packet")}</b>
                 <span className="grow" />
                 <button
                   type="button"
                   className="text"
-                  onClick={(e) => actions.copyText(snapshot.packetText, e.currentTarget, t("诊断数据包"))}
+                  onClick={(e) => actions.copyText(snapshot.packetText, e.currentTarget, t("Diagnostic packet"))}
                 >
-                  {t("复制")}
+                  {t("Copy")}
                 </button>
                 <button type="button" className="text" onClick={actions.closePacket}>
-                  {t("关闭")}
+                  {t("Close")}
                 </button>
               </div>
               <textarea
@@ -222,7 +115,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
 
           {!items.length && !running ? (
             <div className="ai-empty">
-              <div className="ai-empty-head">{t("快捷诊断")}</div>
+              <div className="ai-empty-head">{t("Quick diagnostics")}</div>
               <div className="ai-quick-list">
                 {snapshot.quickPrompts.map((q) => (
                   <button
@@ -239,8 +132,8 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
                       <b>{q.title}</b>
                       {q.desc && <span>{q.desc}</span>}
                     </div>
-                    <span className="ai-quick-row-arrow" aria-hidden="true">
-                      ↗
+                    <span className="ai-quick-row-arrow">
+                      <ArrowIcon dir="upRight" />
                     </span>
                   </button>
                 ))}
@@ -248,100 +141,20 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
             </div>
           ) : (
             <div className="ai-stream">
-              {items.map((item, idx) => {
-                if (item.role === "user") {
-                  return (
-                    <div key={idx} className="ai-msg-user">
-                      {item.text}
-                    </div>
-                  );
-                }
-                if (item.role === "tool") {
-                  return <ToolRow key={idx} item={item} />;
-                }
-                if (item.role === "visual") {
-                  return <ChartView key={idx} visual={item} />;
-                }
-                if (item.role === "action") {
-                  return (
-                    <ActionCard
-                      key={item.actionId || idx}
-                      action={item}
-                      running={running}
-                      busyActionId={snapshot.busyActionId}
-                      actions={actions}
-                    />
-                  );
-                }
-                if (item.role === "assistant") {
-                  const metaParts: React.ReactNode[] = [];
-                  if (item.model)
-                    metaParts.push(
-                      <span key="m" className="mono">
-                        {item.model}
-                      </span>,
-                    );
-                  if (item.ms) metaParts.push(`${(item.ms / 1000).toFixed(1)}s`);
-                  if (item.usage) {
-                    metaParts.push(
-                      `${fmtCompact(item.usage.prompt_tokens)}→${fmtCompact(item.usage.completion_tokens)} tok`,
-                    );
-                  }
-                  if (item.at) metaParts.push(item.at);
-                  return (
-                    <div key={idx} className="ai-msg-bot">
-                      <div className="ai-output">
-                        <MarkdownView text={item.text} />
-                      </div>
-                      <div className="ai-msg-meta">
-                        {metaParts.map((part, pi) => (
-                          <React.Fragment key={pi}>
-                            {pi > 0 && " · "}
-                            {part}
-                          </React.Fragment>
-                        ))}
-                        <span className="grow" />
-                        <button
-                          type="button"
-                          className="text"
-                          onClick={(e) => actions.copyText(item.text, e.currentTarget, t("内容"))}
-                        >
-                          {t("复制")}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                }
-                return null;
-              })}
+              <AiMessages
+                items={items}
+                running={running}
+                busyActionId={snapshot.busyActionId}
+                actions={actions}
+                fullMeta
+              />
 
-              {pendingCount >= 2 && !running && (
-                <div className="ai-batch-bar">
-                  <span>{t("当前有 {n} 项待确认操作", { n: pendingCount })}</span>
-                  <span className="grow" />
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={batchBusy}
-                    onClick={() => actions.batchAction(true)}
-                  >
-                    {batchBusy ? t("执行中…") : t("全部确认执行")}
-                  </button>
-                  <button
-                    type="button"
-                    className="text action"
-                    disabled={batchBusy}
-                    onClick={() => actions.batchAction(false)}
-                  >
-                    {t("全部取消")}
-                  </button>
-                </div>
-              )}
+              {pendingCount >= 2 && !running && <AiBatchBar count={pendingCount} busy={batchBusy} actions={actions} />}
 
-              {snapshot.streamText && (
+              {streamText && (
                 <div className="ai-msg-bot">
                   <div className="ai-output" id="ai-live-stream">
-                    <MarkdownView text={snapshot.streamText} streaming />
+                    <MarkdownView text={streamText} streaming />
                   </div>
                 </div>
               )}
@@ -350,20 +163,18 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
                 <div className="ai-status-bar">
                   <i className="ai-spinner" />
                   <span id="ai-live-status">
-                    {snapshot.statusText ||
-                      snapshot.thread?.statusText ||
-                      t("正在运行（{model}）…", { model: snapshot.model })}
+                    {statusText || snapshot.thread?.statusText || t("Running ({model})…", { model: snapshot.model })}
                   </span>
                 </div>
               )}
 
               {snapshot.thread?.error && (
                 <div className="notice bad ai-err-row">
-                  <span>{t("出错：{error}", { error: snapshot.thread.error })}</span>
+                  <span>{t("Error: {error}", { error: snapshot.thread.error })}</span>
                   <span className="grow" />
                   {lastUser && lastUser.role === "user" && !running && (
                     <button type="button" className="text action" onClick={() => actions.send(lastUser.text)}>
-                      {t("重试")}
+                      {t("Retry")}
                     </button>
                   )}
                 </div>
@@ -384,33 +195,33 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                if (e.key === "Enter" && !e.shiftKey && !imeKey(e.nativeEvent)) {
                   e.preventDefault();
                   if (!running) submitPrompt();
                 }
               }}
-              placeholder={t("问数据，或直接吩咐调整 magpie 配置")}
+              placeholder={t("Ask about your data, or request magpie config changes")}
             />
             <div className="ai-box-bar">
               <button
                 type="button"
                 className="text action"
                 id="ai-model-btn"
-                title={t("选择模型")}
+                title={t("Select model")}
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
                   actions.openModelPicker(e.currentTarget);
                 }}
               >
-                {snapshot.model || t("选择模型")}
+                {snapshot.model || t("Select model")}
                 <ChevronIcon />
               </button>
               <span id="ai-scope-wrap">
                 {snapshot.scopeLabel && (
                   <span className="chip">
                     {snapshot.scopeLabel}
-                    <button type="button" className="x" title={t("取消范围限定")} onClick={actions.clearScope}>
+                    <button type="button" className="x" title={t("Clear scope")} onClick={actions.clearScope}>
                       ×
                     </button>
                   </span>
@@ -425,7 +236,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
               <span id="ai-send-wrap">
                 {running ? (
                   <button type="button" className="btn-stop" data-ai-stop onClick={actions.stop}>
-                    {t("停止")}
+                    {t("Stop")}
                   </button>
                 ) : (
                   <button
@@ -435,7 +246,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
                     disabled={!snapshot.model}
                     onClick={submitPrompt}
                   >
-                    {t("发送")}
+                    {t("Send")}
                   </button>
                 )}
               </span>

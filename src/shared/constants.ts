@@ -2,9 +2,48 @@
 // import anything platform-specific.
 
 import { msg } from "./i18n.ts";
+import type { Stat } from "./types.ts";
+
+export const HOUR = 3600000;
+export const DAY = 86400000;
 
 /** Default port; must match `magpie.page.service.port` and `magpie.options.port` in package.json and DEFAULT_PORT in page/boot.js. */
 export const SERVICE_PORT = 4311;
+
+/** Address of the local magpie gateway when the plugin host gives none (MAGPIE_ADDR). */
+export const MAGPIE_LOCAL_ADDR = "127.0.0.1:3425";
+
+/**
+ * magpie's theme tokens the page takes from its `tk` parameter, each set as `--magpie-<name>`: by the
+ * service in the first paint's <head> (src/server/page.ts) and by the page when the theme changes
+ * (src/ui/theme.ts).
+ */
+export const THEME_TOKENS = [
+  "bg",
+  "card",
+  "fg",
+  "fg-2",
+  "muted",
+  "faint",
+  "line",
+  "accent",
+  "accent-soft",
+  "accent-fg",
+  "green",
+  "red",
+  "amber",
+  "font",
+  "code",
+] as const;
+
+/**
+ * Fetch operations (`format`) that change the configuration: sent as POST with the page token in the
+ * JSON body's TOKEN_FIELD, never in the URL, which a proxy may log. The body goes as text/plain and the
+ * request has no header of its own, so the browser sends no preflight: an authenticating proxy such as
+ * Cloudflare Access refuses a preflight, which never carries its cookie. A `settings` GET only reads.
+ */
+export const WRITE_FORMATS: readonly string[] = ["ai-action", "ai-batch-action", "settings"];
+export const TOKEN_FIELD = "pageToken";
 
 /** Filterable dimensions; parameter names match magpie's request API where the API supports them. */
 export const FILTERS = [
@@ -19,6 +58,14 @@ export const FILTERS = [
   "endpoint",
   "stop",
   "session",
+  "folder",
+  "requested",
+  "purpose",
+  "subagent",
+  "tier",
+  "upstreamKey",
+  "errorType",
+  "source",
 ] as const;
 export type FilterKey = (typeof FILTERS)[number];
 
@@ -30,33 +77,65 @@ export type ApiDim = (typeof API_DIMS)[number];
 export const SPLITS = API_DIMS;
 
 /** Time-only dimensions available for grouping and pivots in addition to the filters. */
-export const TIME_DIMS = ["day", "hour", "hourOfDay", "weekday"] as const;
+export const TIME_DIMS = ["day", "week", "hour", "hourOfDay", "weekday"] as const;
 export type DimensionId = FilterKey | (typeof TIME_DIMS)[number];
 
+/** Names of the dimensions as the page, the service and the AI snapshot show them; marked with msg(). */
+export const DIM_NAMES: Record<DimensionId, string> = {
+  callerKey: msg("Gateway key"),
+  model: msg("Model"),
+  provider: msg("Provider"),
+  account: msg("Upstream account"),
+  agent: msg("Agent"),
+  effort: msg("Reasoning effort"),
+  status: msg("Status code"),
+  access: msg("Access method"),
+  endpoint: msg("Endpoint"),
+  stop: msg("Stop reason"),
+  session: msg("Session"),
+  folder: msg("Project folder"),
+  requested: msg("Requested model"),
+  purpose: msg("Purpose"),
+  subagent: msg("Subagent"),
+  tier: msg("Served tier"),
+  upstreamKey: msg("Upstream key"),
+  errorType: msg("Error type"),
+  source: msg("Source"),
+  day: msg("Date"),
+  week: msg("Week"),
+  hour: msg("Hour"),
+  hourOfDay: msg("Time of day"),
+  weekday: msg("Day of week"),
+};
+
 export const PERIODS = [
-  ["tonight", msg("今晚")],
-  ["today", msg("今日")],
-  ["24h", msg("24 小时")],
-  ["yesterday", msg("昨天")],
-  ["7d", msg("7 天")],
-  ["30d", msg("30 天")],
-  ["all", msg("全部")],
+  ["tonight", msg("Tonight")],
+  ["today", msg("Today")],
+  ["24h", msg("24h")],
+  ["yesterday", msg("Yesterday")],
+  ["7d", msg("7d")],
+  ["30d", msg("30d")],
+  ["all", msg("All")],
 ] as const satisfies readonly (readonly [string, string])[];
 export type Period = (typeof PERIODS)[number][0];
+export const PERIOD_NAMES = Object.fromEntries(PERIODS) as Record<Period, string>;
 
 /** Periods passed to magpie's request API unchanged. */
 export const API_PERIODS = ["today", "7d", "30d", "all"] as const satisfies readonly Period[];
 
-/** `range` of a parsed filter: a preset period, the last N hours, or a custom date/time range. */
-export type RangeKind = Period | "hours" | "custom";
+/**
+ * `range` of a parsed filter: a preset period, the last N hours, N whole days ending today, or a custom
+ * date/time range. Only the AI tools ask for `days`; the page's address has no parameter for it.
+ */
+export type RangeKind = Period | "hours" | "days" | "custom";
 
 export const VIEWS = [
-  ["overview", msg("总览")],
-  ["analysis", msg("多维分析")],
-  ["requests", msg("明细与会话")],
-  ["accounts", msg("账号与限额")],
-  ["anomalies", msg("失败与重试")],
-  ["ai", msg("AI 助手")],
+  ["overview", msg("Overview")],
+  ["analysis", msg("Analysis")],
+  ["requests", msg("Requests & sessions")],
+  ["accounts", msg("Accounts & limits")],
+  ["anomalies", msg("Failures & retries")],
+  ["ai", msg("AI assistant")],
 ] as const satisfies readonly (readonly [string, string])[];
 export type ViewId = (typeof VIEWS)[number][0];
 export const VIEW_IDS: readonly ViewId[] = VIEWS.map(([id]) => id);
@@ -65,34 +144,114 @@ export const VIEW_IDS: readonly ViewId[] = VIEWS.map(([id]) => id);
 export const KINDS = ["problems", "error", "rejected", "canceled", "retried"] as const;
 export type AnomalyKind = (typeof KINDS)[number];
 
+/** Issue groups the Failures view lists until "Show all". */
+export const INITIAL_GROUPS = 15;
+
 /** Classification of a single ledger record (see views `kindOf`). */
 export type RecordKind = "rejected" | "error" | "canceled" | "retried" | "ok";
 export const KIND_LABELS: Record<RecordKind, string> = {
-  rejected: msg("本地拦截"),
-  error: msg("上游失败"),
-  canceled: msg("客户端中断"),
-  retried: msg("重试"),
-  ok: msg("成功"),
+  rejected: msg("Local rejection"),
+  error: msg("Upstream failure"),
+  canceled: msg("Client cancellation"),
+  retried: msg("Retry"),
+  ok: msg("Success"),
 };
 
 export const METRICS = [
   "cost",
   "calls",
   "tokens",
+  "input",
+  "output",
+  "cacheRead",
+  "cacheWrite",
+  "reasoning",
   "errors",
   "rejected",
+  "failureRate",
   "hitRate",
   "avgCost",
+  "costPerMTok",
+  "avgContext",
+  "avgQueue",
   "avgTtft",
+  "p50Ttft",
+  "p95Ttft",
   "avgMs",
+  "p50Ms",
+  "p95Ms",
   "tps",
 ] as const;
 export type Metric = (typeof METRICS)[number];
 
+/** Names of the metrics as the page's metric picker and the AI snapshot show them; marked with msg(). */
+export const METRIC_NAMES: Record<Metric, string> = {
+  cost: msg("Estimated cost"),
+  calls: msg("Requests"),
+  tokens: msg("Total tokens"),
+  input: msg("Input tokens"),
+  output: msg("Output tokens"),
+  cacheRead: msg("Cache read tokens"),
+  cacheWrite: msg("Cache write tokens"),
+  reasoning: msg("Reasoning tokens"),
+  errors: msg("Failed"),
+  rejected: msg("Local rejection"),
+  failureRate: msg("Failure rate"),
+  hitRate: msg("Cache hit rate"),
+  avgCost: msg("Avg cost per request"),
+  costPerMTok: msg("Cost per 1M tokens"),
+  avgContext: msg("Avg context"),
+  avgQueue: msg("Avg queue wait"),
+  avgTtft: msg("TTFT"),
+  p50Ttft: msg("TTFT p50"),
+  p95Ttft: msg("TTFT p95"),
+  avgMs: msg("Avg duration"),
+  p50Ms: msg("Duration p50"),
+  p95Ms: msg("Duration p95"),
+  tps: msg("Output speed"),
+};
+
+/** Characters of an error message a list line shows. */
+export const MESSAGE_CHARS = 300;
+/** Characters of a record's error message, which its details show whole. */
+export const RECORD_MESSAGE_CHARS = 1200;
+
+/** Metrics that are ratios, which do not add up across rows or columns. Pivots rank by cost under them: ranking by a ratio would surface tiny groups. */
+export const RATIO_METRICS: readonly Metric[] = [
+  "hitRate",
+  "avgCost",
+  "avgTtft",
+  "p50Ttft",
+  "p95Ttft",
+  "avgMs",
+  "p50Ms",
+  "p95Ms",
+  "tps",
+  "failureRate",
+  "costPerMTok",
+  "avgContext",
+  "avgQueue",
+];
+
+/** Columns of the analysis table without a column dimension. */
+export const EFFICIENCY: readonly [keyof Stat, string][] = [
+  ["cost", msg("Estimated cost")],
+  ["calls", msg("Requests")],
+  ["avgCost", msg("Avg cost per request")],
+  ["tokens", msg("Total tokens")],
+  ["hitRate", msg("Cache hit")],
+  ["readWrite", msg("Cache read/write ratio")],
+  ["avgOutput", msg("Avg output per request")],
+  ["avgTtft", msg("TTFT")],
+  ["p95Ttft", msg("TTFT p95")],
+  ["tps", msg("Output speed")],
+  ["errors", msg("Failed requests")],
+];
+
 export const RECORD_SORTS = ["recent", "cost", "ms", "ttft", "cw", "in"] as const;
 export type RecordSort = (typeof RECORD_SORTS)[number];
 
-export const SESSION_SORTS = ["cost", "calls", "recent", "maxContext"] as const;
+export const SESSION_SORTS = ["cost", "calls", "maxContext", "recent"] as const;
 export type SessionSort = (typeof SESSION_SORTS)[number];
 
 export const VISUAL_KINDS = ["kpis", "bar", "donut", "trend", "progress"] as const;

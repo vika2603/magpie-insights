@@ -1,9 +1,16 @@
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { currentLang, localeTag, t } from "../../shared/i18n";
-import { DIM_NAMES, FILTERS, METRICS, PERIODS, VIEW_FILTERS } from "../constants";
-import { dayKey, fmtCount, fmtMoney, fmtRangeName } from "../format";
-import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, ChevronIcon, ClockIcon, SearchIcon, SegGroup } from "./Primitives";
+import { API_DIMS, FILTERS } from "../../shared/constants";
+import { filterText, formatFilterValue, optionsOf, parseFilterValue } from "../../shared/filters";
+import { t } from "../../shared/i18n";
+import type { AiThreadSummary, PageState } from "../../shared/types";
+import { METRICS } from "../constants";
+import type { UrlChanges } from "../urlState";
+import { SegGroup } from "./Controls";
+import { dimLabel, filterParam, isFilter, useFilterSlots, valueName } from "./filterSlots";
+import { CheckIcon, SearchIcon } from "./Icons";
+import { imeKey } from "./Primitives";
+import "../styles/filter-picker.css";
 
 export interface PopAnchor {
   name: string;
@@ -18,11 +25,60 @@ export interface PickerItem {
   sub?: string;
 }
 
-function dimLabel(name: string): string {
-  return DIM_NAMES[name] ? t(DIM_NAMES[name]) : name;
+/** Focuses the search box of a picker that just opened, except on touch screens where it raises a keyboard. */
+function focusSearch(input: HTMLInputElement | null): void {
+  const coarse = window.matchMedia?.("(pointer: coarse)").matches || window.innerWidth <= 680;
+  if (coarse) return;
+  try {
+    input?.focus({ preventScroll: true });
+  } catch {
+    input?.focus();
+  }
 }
 
-function popStyle(rect: DOMRect, width: number, preferAbove = false): React.CSSProperties {
+/**
+ * Tab and Shift+Tab go round the controls of an open dialog or picker, so focus never sits behind it on the
+ * page. From anywhere else, Tab goes to its first control and Shift+Tab to its last.
+ */
+export function keepTabInside(box: HTMLElement, e: { key: string; shiftKey: boolean; preventDefault(): void }): void {
+  if (e.key !== "Tab") return;
+  const stops = [...box.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], [tabindex]")].filter(
+    (x) => x.tabIndex >= 0 && !x.matches(":disabled") && x.getClientRects().length > 0,
+  );
+  if (!stops.length) return;
+  const at = stops.indexOf(document.activeElement as HTMLElement);
+  if (e.shiftKey ? at <= 0 : at === -1 || at === stops.length - 1) {
+    e.preventDefault();
+    stops[e.shiftKey ? stops.length - 1 : 0].focus();
+  }
+}
+
+/** The items whose name or note holds `query`, in any case. */
+export function matchItems<T extends { name: string; sub?: string }>(items: T[], query: string): T[] {
+  const q = query.trim().toLowerCase();
+  return q ? items.filter((x) => x.name.toLowerCase().includes(q) || (x.sub || "").toLowerCase().includes(q)) : items;
+}
+
+/**
+ * The active row of a picker's list of `count` rows, which ArrowDown and ArrowUp move and keep in view.
+ * `listRef` goes on the list, whose rows carry their index as `data-i`.
+ */
+export function useActiveRow(count: number, initial: number) {
+  const [active, setActive] = useState(initial);
+  const listRef = useRef<HTMLUListElement | null>(null);
+  /** Moves the row on an arrow key; false for any other key. */
+  const onArrow = (e: React.KeyboardEvent): boolean => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return false;
+    e.preventDefault();
+    const next = e.key === "ArrowDown" ? Math.min(count - 1, active + 1) : Math.max(0, active - 1);
+    setActive(next);
+    listRef.current?.querySelector(`li[data-i="${next}"]`)?.scrollIntoView({ block: "nearest" });
+    return true;
+  };
+  return { active, setActive, listRef, onArrow };
+}
+
+export function popStyle(rect: DOMRect, width: number, preferAbove = false): React.CSSProperties {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const w = Math.min(width, Math.max(220, vw - 16));
@@ -48,9 +104,41 @@ function popStyle(rect: DOMRect, width: number, preferAbove = false): React.CSSP
   };
 }
 
-/* ------------------------------ 搜索下拉选择器 ------------------------------ */
+/* ------------------------------ Searchable dropdown picker ------------------------------ */
 
-export function PickerPop({
+type PickerPopProps = {
+  anchor: PopAnchor;
+  state: PageState;
+  aiModel: string;
+  aiModels?: string[];
+  aiThreads: AiThreadSummary[];
+  activeThreadId: string;
+  onClose: () => void;
+  onGo: (changes: UrlChanges) => void;
+  onPickAiModel: (model: string) => void;
+  onPickAiThread?: (tid: string) => void;
+  onDeleteThread: (tid: string) => void;
+  onSwitchPicker: (nextName: string) => void;
+};
+
+/** A filter dimension gets the multi-select picker; dimensions, metrics, models and threads pick one. */
+export function PickerPop(props: PickerPopProps) {
+  const { anchor } = props;
+  if (isFilter(anchor.name)) {
+    return (
+      <FilterPickerPop
+        key={anchor.name}
+        anchor={anchor}
+        state={props.state}
+        onClose={props.onClose}
+        onGo={props.onGo}
+      />
+    );
+  }
+  return <ListPickerPop {...props} />;
+}
+
+function ListPickerPop({
   anchor,
   state,
   aiModel,
@@ -63,125 +151,105 @@ export function PickerPop({
   onPickAiThread,
   onDeleteThread,
   onSwitchPicker,
-}: {
-  anchor: PopAnchor;
-  state: any;
-  aiModel: string;
-  aiModels?: string[];
-  aiThreads: any[];
-  activeThreadId: string;
-  onClose: () => void;
-  onGo: (changes: Record<string, any>) => void;
-  onPickAiModel: (model: string) => void;
-  onPickAiThread?: (tid: string) => void;
-  onDeleteThread: (tid: string) => void;
-  onSwitchPicker: (nextName: string) => void;
-}) {
+}: PickerPopProps) {
   const name = anchor.name;
-  const f = state.filter || {};
-  const d = state.data || {};
-  const lists = state.lists || {};
+  const f = state.filter;
+  const analysis = state.view === "analysis" ? state.data : undefined;
+  const overview = state.view === "overview" ? state.data : undefined;
+  const ai = state.view === "ai" ? state.data : undefined;
+  const slots = useFilterSlots(state.view, f);
 
   const spec = useMemo((): {
     placeholder: string;
     current: string;
     items: PickerItem[];
-    pick: ((v: string) => Record<string, any>) | null;
+    pick: ((v: string) => UrlChanges) | null;
   } => {
     if (name === "rows" || name === "cols") {
-      const cur = name === "rows" ? d.rowDim : d.colDim;
-      const other = name === "rows" ? d.colDim : d.rowDim;
-      const items: PickerItem[] = Object.entries(d.dims || {})
+      // An empty value would be dropped from the URL and bring back the default columns.
+      const cur = name === "rows" ? analysis?.rowDim : analysis?.colDim || "none";
+      const other = name === "rows" ? analysis?.colDim : analysis?.rowDim;
+      const items: PickerItem[] = Object.entries(analysis?.dims || {})
         .filter(([id]) => id !== other && id !== "session")
         .map(([id, label]) => ({ value: id, name: String(label) }));
-      if (name === "cols") items.unshift({ value: "", name: t("不拆分（单维度效率表）") });
+      if (name === "cols") items.unshift({ value: "none", name: t("No split (single-dimension efficiency table)") });
       return {
-        placeholder: t("搜索维度"),
+        placeholder: t("Search dimensions"),
         current: cur || "",
         items,
         pick: (v: string) => ({ [name]: v, cell: null }),
       };
     }
+    if (name === "trend") {
+      return {
+        placeholder: t("Search dimensions"),
+        current: overview?.trend?.dim || "",
+        items: FILTERS.filter((k) => !(API_DIMS as readonly string[]).includes(k)).map((k) => ({
+          value: k,
+          name: dimLabel(k),
+        })),
+        pick: (v: string) => ({ trend: v }),
+      };
+    }
     if (name === "metric") {
       return {
-        placeholder: t("搜索指标"),
-        current: d.metric || "cost",
+        placeholder: t("Search metrics"),
+        current: analysis?.metric || "cost",
         items: METRICS.map(([id, label]) => ({ value: id, name: t(label) })),
         pick: (v: string) => ({ metric: v }),
       };
     }
-    if (name === "aiModel") {
-      const models: string[] = aiModels?.length ? aiModels : d.models || state.aiMeta?.models || [];
+    if (name === "vs") {
+      const cmp = analysis?.compare;
       return {
-        placeholder: t("搜索 magpie 模型"),
-        current: aiModel || d.model || state.aiMeta?.model || "",
+        placeholder: t("Search baselines"),
+        current: cmp ? cmp.vs || "prev" : "",
+        items: [
+          { value: "prev", name: t("Previous period") },
+          { value: "week", name: t("Same period last week") },
+          { value: "custom", name: t("Custom range…"), sub: cmp?.vs === "custom" ? cmp.label : undefined },
+        ],
+        pick: (v: string) => ({ vs: v === "prev" ? null : v, vsFrom: null, vsTo: null }),
+      };
+    }
+    if (name === "aiModel") {
+      const models: string[] = aiModels?.length ? aiModels : state.aiMeta?.models || [];
+      return {
+        placeholder: t("Search magpie models"),
+        current: aiModel || ai?.model || state.aiMeta?.model || "",
         items: models.filter(Boolean).map((id) => ({ value: String(id), name: String(id) })),
         pick: null,
       };
     }
     if (name === "aiThreads") {
-      const list = Array.isArray(aiThreads) ? aiThreads : d.threads || [];
       return {
-        placeholder: t("搜索历史对话"),
+        placeholder: t("Search chat history"),
         current: activeThreadId || "",
-        items: list.map((x: any) => ({ value: x.id, name: `${x.running ? "⏳ " : ""}${x.title}`, sub: x.at || "" })),
+        items: aiThreads.map((x) => ({ value: x.id, name: `${x.running ? "⏳ " : ""}${x.title}`, sub: x.at || "" })),
         pick: (v: string) => ({ view: "ai", thread: v, showPacket: null }),
       };
     }
-    if (name === "more") {
-      const more = (VIEW_FILTERS[state.view] || VIEW_FILTERS.overview).more;
-      const items: PickerItem[] = more.map((k) => ({
-        value: k,
-        name: dimLabel(k),
-        sub: f[k] ? (lists[k] || []).find((x: any) => x.id === f[k])?.name || f[k] : "",
-      }));
-      return { placeholder: t("选择筛选维度"), current: "", items, pick: null };
-    }
-    const items: PickerItem[] = [
-      { value: "", name: t("全部{dim}", { dim: dimLabel(name) }) },
-      ...(lists[name] || []).map((x: any) => ({ value: x.id, name: x.name, sub: x.extra || "" })),
-    ];
-    return {
-      placeholder: t("搜索{dim}", { dim: dimLabel(name) }),
-      current: f[name] || "",
-      items,
-      pick: (v: string) => ({ [name]: v || null, open: null, cell: null, group: null }),
-    };
-  }, [name, state, aiModel, aiModels, aiThreads, activeThreadId]);
+    const items: PickerItem[] = slots.more.map((k) => ({
+      value: k,
+      name: dimLabel(k),
+      sub: filterText(filterParam(f, k), valueName(state.lists, k)),
+    }));
+    return { placeholder: t("Select filter dimension"), current: "", items, pick: null };
+  }, [name, state, slots, aiModel, aiModels, aiThreads, activeThreadId]);
 
   const [query, setQuery] = useState("");
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return q
-      ? spec.items.filter((x) => x.name.toLowerCase().includes(q) || (x.sub || "").toLowerCase().includes(q))
-      : spec.items;
-  }, [query, spec.items]);
-
-  const [active, setActive] = useState(() =>
-    Math.max(
-      0,
-      spec.items.findIndex((x) => x.value === spec.current),
-    ),
+  const shown = useMemo(() => matchItems(spec.items, query), [query, spec.items]);
+  const currentIndex = Math.max(
+    0,
+    spec.items.findIndex((x) => x.value === spec.current),
   );
+  const { active, setActive, listRef, onArrow } = useActiveRow(shown.length, currentIndex);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const listRef = useRef<HTMLUListElement | null>(null);
 
   useEffect(() => {
     setQuery("");
-    setActive(
-      Math.max(
-        0,
-        spec.items.findIndex((x) => x.value === spec.current),
-      ),
-    );
-    const coarse = window.matchMedia?.("(pointer: coarse)").matches || window.innerWidth <= 680;
-    if (!coarse) {
-      try {
-        inputRef.current?.focus({ preventScroll: true });
-      } catch {
-        inputRef.current?.focus();
-      }
-    }
+    setActive(currentIndex);
+    focusSearch(inputRef.current);
   }, [name]);
 
   const commit = (idx: number) => {
@@ -189,6 +257,10 @@ export function PickerPop({
     if (!item) return;
     if (name === "more") {
       onSwitchPicker(item.value);
+      return;
+    }
+    if (name === "vs" && item.value === "custom") {
+      onSwitchPicker("vsCalendar");
       return;
     }
     onClose();
@@ -207,7 +279,14 @@ export function PickerPop({
   const style = popStyle(anchor.rect, width, name === "aiModel");
 
   return (
-    <div className="pop" style={style} onMouseDown={(e) => e.stopPropagation()}>
+    <div
+      className="pop"
+      style={style}
+      role="dialog"
+      aria-label={spec.placeholder}
+      onMouseDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => keepTabInside(e.currentTarget, e)}
+    >
       <div className="search">
         <SearchIcon />
         <input
@@ -220,18 +299,9 @@ export function PickerPop({
             setActive(0);
           }}
           onKeyDown={(e) => {
+            if (imeKey(e.nativeEvent) || onArrow(e)) return;
             if (e.key === "Escape") {
               onClose();
-            } else if (e.key === "ArrowDown") {
-              e.preventDefault();
-              const next = Math.min(shown.length - 1, active + 1);
-              setActive(next);
-              listRef.current?.querySelector(`li[data-i="${next}"]`)?.scrollIntoView({ block: "nearest" });
-            } else if (e.key === "ArrowUp") {
-              e.preventDefault();
-              const next = Math.max(0, active - 1);
-              setActive(next);
-              listRef.current?.querySelector(`li[data-i="${next}"]`)?.scrollIntoView({ block: "nearest" });
             } else if (e.key === "Enter") {
               e.preventDefault();
               commit(active);
@@ -241,7 +311,7 @@ export function PickerPop({
       </div>
       <ul className="opts" role="listbox" ref={listRef}>
         {shown.length === 0 ? (
-          <li className="empty">{t("没有匹配项")}</li>
+          <li className="empty">{t("No matches")}</li>
         ) : (
           shown.map((x, i) => (
             <li
@@ -260,7 +330,7 @@ export function PickerPop({
                 <button
                   type="button"
                   className="pop-del"
-                  title={t("删除此对话")}
+                  title={t("Delete this conversation")}
                   onClick={(e) => {
                     e.stopPropagation();
                     onClose();
@@ -278,294 +348,158 @@ export function PickerPop({
   );
 }
 
-/* ------------------------------ 自定义日期范围日历 ------------------------------ */
+/* ------------------------------ Filter picker ------------------------------ */
 
-export function CalendarPop({
+/**
+ * Values of one filter dimension: any number of them, either the only ones shown or the ones left
+ * out. Choices are staged and take effect on Apply, since a new page closes the picker.
+ */
+function FilterPickerPop({
   anchor,
   state,
   onClose,
   onGo,
 }: {
   anchor: PopAnchor;
-  state: any;
+  state: PageState;
   onClose: () => void;
-  onGo: (changes: Record<string, any>) => void;
+  onGo: (changes: UrlChanges) => void;
 }) {
-  const f = state.filter || {};
-  const today = useMemo(() => dayKey(new Date()), []);
-  const costOf = useMemo(() => {
-    const m = new Map<string, any>();
-    for (const d of state.lists?.days || []) m.set(d.date, d);
-    return m;
-  }, [state.lists?.days]);
+  const name = anchor.name;
+  const lists = state.lists;
+  const current = filterParam(state.filter, name);
+  const initial = useMemo(() => parseFilterValue(current), [current]);
+  const [picked, setPicked] = useState<string[]>(() => initial?.values || []);
+  const [exclude, setExclude] = useState(Boolean(initial?.exclude));
+  const [query, setQuery] = useState("");
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const [start, setStart] = useState<string | null>(null);
-  const [shown, setShown] = useState<Date>(() => {
-    const base = new Date(`${f.range === "custom" && f.to ? f.to : today}T12:00:00`);
-    return new Date(base.getFullYear(), base.getMonth(), 1, 12);
-  });
-  const [hoursInput, setHoursInput] = useState(f.range === "hours" ? String(f.hours || "") : "");
-  const [hoursInvalid, setHoursInvalid] = useState(false);
-  const [fromAt, setFromAt] = useState(f.fromAt || "");
-  const [toAt, setToAt] = useState(f.toAt || "");
-  const [fromInvalid, setFromInvalid] = useState(false);
-  const [toInvalid, setToInvalid] = useState(false);
+  // Values in the filter but not among the options (older than the lists' 90 days, or typed into the
+  // URL) are listed first so that they can be taken out.
+  const items = useMemo((): PickerItem[] => {
+    const listed: PickerItem[] = optionsOf(lists, name).map((x) => ({
+      value: x.id,
+      name: x.name,
+      sub: x.extra || "",
+    }));
+    const known = new Set(listed.map((x) => x.value));
+    const nameOf = valueName(lists, name);
+    const extra = (initial?.values || []).filter((v) => !known.has(v)).map((v) => ({ value: v, name: nameOf(v) }));
+    return [...extra, ...listed];
+  }, [lists, name, initial]);
 
-  const now = useMemo(() => {
-    const d = new Date();
-    d.setHours(12, 0, 0, 0);
-    return d;
-  }, []);
-  const back = (n: number) => {
-    const d = new Date(now);
-    d.setDate(d.getDate() - n);
-    return dayKey(d);
-  };
-  const quicks: [string, string, string][] = [
-    [t("昨天"), back(1), back(1)],
-    [t("本月"), dayKey(new Date(now.getFullYear(), now.getMonth(), 1, 12)), today],
-    [
-      t("上月"),
-      dayKey(new Date(now.getFullYear(), now.getMonth() - 1, 1, 12)),
-      dayKey(new Date(now.getFullYear(), now.getMonth(), 0, 12)),
-    ],
-    [t("近 90 天"), back(89), today],
-  ];
+  const shown = useMemo(() => matchItems(items, query), [query, items]);
+  const { active, setActive, listRef, onArrow } = useActiveRow(shown.length, 0);
 
-  const parseTime = (raw: string, isEnd: boolean): string | null => {
-    const v = raw.trim();
-    if (!v || (isEnd && v === "24:00")) return "";
-    return /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null;
-  };
+  useEffect(() => focusSearch(inputRef.current), []);
 
-  const choose = (a: string, b: string, forceClearTimes = false) => {
-    const x = forceClearTimes ? "" : parseTime(fromAt, false);
-    const z = forceClearTimes ? "" : parseTime(toAt, true);
-    setFromInvalid(x === null);
-    setToInvalid(z === null);
-    if (x === null || z === null) return false;
-    if (a === b && x && z && x >= z) {
-      setToInvalid(true);
-      return false;
-    }
+  const toggle = (value: string) =>
+    setPicked((prev) => (prev.includes(value) ? prev.filter((x) => x !== value) : [...prev, value]));
+  const apply = () => {
+    const next = formatFilterValue(picked, exclude);
     onClose();
-    onGo({
-      period: "custom",
-      from: a,
-      to: b,
-      fromAt: x || null,
-      toAt: z || null,
-      hours: null,
-      day: null,
-      group: null,
-    });
-    return true;
+    if (next !== current) onGo({ [name]: next || null, open: null, cell: null, group: null });
   };
 
-  const en = currentLang() === "en";
-  const monthTitle = en
-    ? new Intl.DateTimeFormat(localeTag(), { year: "numeric", month: "long" }).format(shown)
-    : `${shown.getFullYear()} 年 ${shown.getMonth() + 1} 月`;
-  // 2024-01-01 is a Monday; the grid starts weeks on Monday.
-  const weekdays = en
-    ? Array.from({ length: 7 }, (_, i) =>
-        new Intl.DateTimeFormat(localeTag(), { weekday: "narrow" }).format(new Date(2024, 0, 1 + i)),
-      )
-    : "一二三四五六日".split("");
-  const [hoursBefore, hoursAfter] = t("最近{hours}小时").split("{hours}");
-
-  const nextMonthDisabled = dayKey(new Date(shown.getFullYear(), shown.getMonth() + 1, 1, 12)) > today;
-  const lo = start || (f.range === "custom" ? f.from : null);
-  const hi = !start && f.range === "custom" ? f.to : null;
-  const padCount = (shown.getDay() + 6) % 7;
-
-  const days: Date[] = [];
-  for (let d = new Date(shown); d.getMonth() === shown.getMonth(); d.setDate(d.getDate() + 1)) {
-    days.push(new Date(d));
+  const dim = dimLabel(name);
+  let count = t("All {dim}", { dim });
+  if (picked.length) {
+    count = exclude ? t("{n} left out", { n: picked.length }) : t("{n} selected", { n: picked.length });
   }
-
-  const style: React.CSSProperties = {
-    ...popStyle(anchor.rect, 252, false),
-    maxHeight: "none",
-  };
+  const listId = `fp-list-${name}`;
+  const optionId = (i: number) => `fp-opt-${name}-${i}`;
+  const width = name === "model" || name === "account" || name === "upstreamKey" ? 360 : 320;
 
   return (
     <div
-      className="pop proto-menu range-menu"
-      style={style}
+      className={`pop filter-pop${exclude ? " is-exclude" : ""}`}
+      style={popStyle(anchor.rect, width, false)}
+      role="dialog"
+      aria-label={t("Filter by {dim}", { dim })}
       onMouseDown={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
-      }}
+      onKeyDown={(e) => keepTabInside(e.currentTarget, e)}
     >
-      <div className="pm-head">{start ? t("再选结束日期") : t("先选开始日期，再选结束日期")}</div>
-      <label className="rm-times rm-hours">
-        <ClockIcon />
-        {hoursBefore}
+      <div className="search">
+        <SearchIcon />
         <input
-          className="rm-time"
-          inputMode="numeric"
-          maxLength={4}
-          placeholder="24"
-          aria-invalid={hoursInvalid || undefined}
-          value={hoursInput}
+          ref={inputRef}
+          role="combobox"
+          aria-expanded="true"
+          aria-controls={listId}
+          aria-activedescendant={shown.length ? optionId(active) : undefined}
+          aria-label={t("Search {dim}", { dim })}
+          placeholder={t("Search {dim}", { dim })}
+          autoComplete="off"
+          value={query}
           onChange={(e) => {
-            setHoursInput(e.target.value);
-            setHoursInvalid(false);
+            setQuery(e.target.value);
+            setActive(0);
           }}
           onKeyDown={(e) => {
-            if (e.key !== "Enter") return;
-            e.preventDefault();
-            const n = Number(hoursInput.trim());
-            if (!Number.isInteger(n) || n < 1 || n > 24 * 90) {
-              setHoursInvalid(true);
-              return;
+            if (imeKey(e.nativeEvent) || onArrow(e)) return;
+            if (e.key === "Escape") onClose();
+            else if (e.key === "Enter") {
+              e.preventDefault();
+              if (e.ctrlKey || e.metaKey) apply();
+              else if (shown[active]) toggle(shown[active].value);
             }
-            onClose();
-            onGo({
-              period: "hours",
-              hours: n,
-              from: null,
-              to: null,
-              fromAt: null,
-              toAt: null,
-              day: null,
-              group: null,
-            });
           }}
         />
-        {hoursAfter}
-        <span className="rm-dash">{t("回车确定")}</span>
-      </label>
-
-      <div className="rm-quick">
-        {quicks.map(([label, a, b]) => {
-          const isOn = f.range === "custom" && f.from === a && f.to === b && !f.fromAt && !f.toAt;
-          return (
-            <button
-              key={label}
-              type="button"
-              className={`rm-span${isOn ? " on" : ""}`}
-              onClick={() => {
-                setFromAt("");
-                setToAt("");
-                choose(a, b, true);
-              }}
-            >
-              {label}
-            </button>
-          );
-        })}
       </div>
-
-      <div className="rm-nav">
+      <div className="fp-mode">
+        <SegGroup
+          items={[
+            ["in", t("Only selected")],
+            ["out", t("All except selected")],
+          ]}
+          current={exclude ? "out" : "in"}
+          onSelect={(id) => setExclude(id === "out")}
+        />
+      </div>
+      <ul className="opts" role="listbox" id={listId} aria-multiselectable="true" ref={listRef}>
+        {shown.length === 0 ? (
+          <li className="empty">{t("No matches")}</li>
+        ) : (
+          shown.map((x, i) => {
+            const on = picked.includes(x.value);
+            return (
+              <li
+                key={x.value}
+                id={optionId(i)}
+                role="option"
+                aria-selected={on}
+                data-i={i}
+                className={`${i === active ? "sel" : ""}${on ? " on" : ""}`}
+                onMouseEnter={() => setActive(i)}
+                onClick={() => toggle(x.value)}
+              >
+                <span className="check fp-box">{on && <CheckIcon />}</span>
+                <span className="name">{x.name}</span>
+                {x.sub && <span className="n">{x.sub}</span>}
+              </li>
+            );
+          })
+        )}
+      </ul>
+      <div className="fp-foot">
+        <span className="fp-count">{count}</span>
+        <button type="button" className="text" disabled={!picked.length} onClick={() => setPicked([])}>
+          {t("Clear")}
+        </button>
         <button
           type="button"
-          className="rm-step"
-          aria-label={t("上个月")}
-          onClick={() => setShown(new Date(shown.getFullYear(), shown.getMonth() - 1, 1, 12))}
+          className="fp-apply"
+          title={t("Or press Ctrl+Enter (⌘+Enter) in the search box")}
+          onClick={apply}
         >
-          <ArrowLeftIcon />
+          {t("Apply")}
         </button>
-        <span className="rm-month">{monthTitle}</span>
-        <button
-          type="button"
-          className="rm-step"
-          aria-label={t("下个月")}
-          disabled={nextMonthDisabled}
-          onClick={() => setShown(new Date(shown.getFullYear(), shown.getMonth() + 1, 1, 12))}
-        >
-          <ArrowRightIcon />
-        </button>
-      </div>
-
-      <div className="rm-grid" role="grid">
-        {weekdays.map((w, i) => (
-          <span key={i} className="rm-wd">
-            {w}
-          </span>
-        ))}
-        {Array.from({ length: padCount }).map((_, idx) => (
-          <span key={`pad-${idx}`} className="rm-pad" />
-        ))}
-        {days.map((d) => {
-          const k = dayKey(d);
-          const c = costOf.get(k);
-          const cls = [
-            "rm-day",
-            k === today ? "today" : "",
-            lo && (k === lo || k === hi) ? "end" : "",
-            lo && hi && k > lo && k < hi ? "in" : "",
-          ]
-            .filter(Boolean)
-            .join(" ");
-          return (
-            <button
-              key={k}
-              type="button"
-              className={cls}
-              disabled={k > today}
-              title={c ? `${fmtMoney(c.cost)} · ${t("{n} 次", { n: fmtCount(c.calls) })}` : undefined}
-              onClick={() => {
-                if (!start) {
-                  setStart(k);
-                  return;
-                }
-                const [a, b] = start <= k ? [start, k] : [k, start];
-                if (!choose(a, b)) setStart(null);
-              }}
-            >
-              {d.getDate()}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="rm-times">
-        <ClockIcon />
-        <input
-          className="rm-time"
-          maxLength={5}
-          placeholder="00:00"
-          aria-label={t("开始时刻")}
-          aria-invalid={fromInvalid || undefined}
-          value={fromAt}
-          onChange={(e) => {
-            setFromAt(e.target.value);
-            setFromInvalid(false);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && f.range === "custom" && !start) {
-              e.preventDefault();
-              choose(f.from, f.to);
-            }
-          }}
-        />
-        <span className="rm-dash">–</span>
-        <input
-          className="rm-time"
-          maxLength={5}
-          placeholder="24:00"
-          aria-label={t("结束时刻")}
-          aria-invalid={toInvalid || undefined}
-          value={toAt}
-          onChange={(e) => {
-            setToAt(e.target.value);
-            setToInvalid(false);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && f.range === "custom" && !start) {
-              e.preventDefault();
-              choose(f.from, f.to);
-            }
-          }}
-        />
       </div>
     </div>
   );
 }
 
-/* ------------------------------ 剪贴板降级弹窗 ------------------------------ */
+/* ------------------------------ Clipboard fallback dialog ------------------------------ */
 
 export function CopyFallbackPop({ text, rect, onClose }: { text: string; rect: DOMRect; onClose: () => void }) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
@@ -583,169 +517,10 @@ export function CopyFallbackPop({ text, rect, onClose }: { text: string; rect: D
         if (e.key === "Escape") onClose();
       }}
     >
-      <div className="hint">{t("浏览器不允许插件页写剪贴板，全选下面的内容后复制")}</div>
+      <div className="hint">
+        {t("The browser does not allow this plugin page to write to the clipboard. Select all content below and copy.")}
+      </div>
       <textarea ref={ref} className="export" readOnly value={text} />
-    </div>
-  );
-}
-
-/* ------------------------------ 各视图独立筛选条 ------------------------------ */
-
-export function ViewBar({
-  view,
-  state,
-  hasPrevRange,
-  hideRange = false,
-  extra,
-  right,
-  onGo,
-  onOpenPicker,
-  onRangeBack,
-}: {
-  view: string;
-  state: any;
-  hasPrevRange: boolean;
-  hideRange?: boolean;
-  extra?: React.ReactNode;
-  right?: React.ReactNode;
-  onGo: (changes: Record<string, any>) => void;
-  onOpenPicker: (name: string, btn: HTMLElement) => void;
-  onRangeBack: () => void;
-}) {
-  const f = state.filter || {};
-  const lists = state.lists || {};
-  const own = VIEW_FILTERS[view] || VIEW_FILTERS.overview;
-  const nameOf = (name: string) => {
-    if (name === "session") {
-      return f.session ? String(f.session).slice(0, 8) : "";
-    }
-    return (lists[name] || []).find((x: any) => x.id === f[name])?.name || f[name];
-  };
-  const rest = FILTERS.filter((k) => !own.pick.includes(k));
-  const filtered = FILTERS.some((k) => f[k]);
-  const custom = ["custom", "hours"].includes(f.range);
-
-  return (
-    <div className="usage-head view-bar">
-      {!hideRange && (
-        <>
-          <SegGroup
-            items={PERIODS.map(([id, label]): [string, string] => [id, t(label)])}
-            current={custom ? "" : f.range || "today"}
-            onSelect={(id) =>
-              onGo({
-                period: id,
-                day: null,
-                from: null,
-                to: null,
-                fromAt: null,
-                toAt: null,
-                hours: null,
-                group: null,
-                page: null,
-              })
-            }
-          />
-          <button
-            type="button"
-            className={`filter-btn is-custom${custom ? " on" : ""}`}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => onOpenPicker("calendar", e.currentTarget)}
-          >
-            {custom ? fmtRangeName(f) : t("自定义")}
-            <ChevronIcon />
-          </button>
-          {hasPrevRange && (
-            <button type="button" className="filter-btn" onClick={onRangeBack}>
-              {t("← 返回上一范围")}
-            </button>
-          )}
-          <i className="sep" />
-        </>
-      )}
-      {extra}
-      {own.pick.map((name) => {
-        const active = Boolean(f[name]);
-        return (
-          <button
-            key={name}
-            type="button"
-            className={`filter-btn${active ? " on" : ""}`}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => onOpenPicker(name, e.currentTarget)}
-          >
-            {active ? (
-              <>
-                <span className="filter-k">{dimLabel(name)}</span>
-                <span>{nameOf(name)}</span>
-                <span
-                  role="button"
-                  tabIndex={0}
-                  className="filter-clear-x"
-                  title={t("清除{dim}筛选", { dim: dimLabel(name) })}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onGo({ [name]: null });
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onGo({ [name]: null });
-                    }
-                  }}
-                >
-                  ×
-                </span>
-              </>
-            ) : (
-              <>
-                {dimLabel(name)}
-                <ChevronIcon />
-              </>
-            )}
-          </button>
-        );
-      })}
-      {rest.map((name) =>
-        f[name] ? (
-          <span key={name} className="chip">
-            {t("{dim}：{value}", { dim: dimLabel(name), value: nameOf(name) })}
-            <button type="button" className="x" title={t("去掉此筛选")} onClick={() => onGo({ [name]: null })}>
-              ×
-            </button>
-          </span>
-        ) : null,
-      )}
-      {own.more.length > 0 && (
-        <button
-          type="button"
-          className="filter-btn"
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => onOpenPicker("more", e.currentTarget)}
-        >
-          {t("更多")}
-          <ChevronIcon />
-        </button>
-      )}
-      {filtered && (
-        <button
-          type="button"
-          className="filter-btn"
-          style={{ color: "var(--red)" }}
-          onClick={() =>
-            onGo({
-              ...Object.fromEntries(FILTERS.map((x) => [x, null])),
-              open: null,
-              cell: null,
-              group: null,
-            })
-          }
-        >
-          {t("重置")}
-        </button>
-      )}
-      {right && <div className="view-actions">{right}</div>}
     </div>
   );
 }

@@ -1,0 +1,208 @@
+// Icons drawn as magpie draws its own, coloured by the text around them.
+
+/* Action icons follow magpie's header icons: 14px, 1.5 stroke, round caps. */
+
+export function SparkleIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true">
+      <path
+        d="M8 1.8 9.6 6.4 14.2 8 9.6 9.6 8 14.2 6.4 9.6 1.8 8 6.4 6.4Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function RefreshIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <path
+        d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3h-3"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function SettingsIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <g fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M5.5 3.67A5 5 0 0 1 6.54 3.22L6.85 1.5A6.6 6.6 0 0 1 9.15 1.5L9.46 3.22A5 5 0 0 1 10.5 3.67A5 5 0 0 1 11.41 4.34L13.06 3.76A6.6 6.6 0 0 1 14.2 5.74L12.87 6.88A5 5 0 0 1 13 8A5 5 0 0 1 12.87 9.12L14.2 10.26A6.6 6.6 0 0 1 13.06 12.24L11.41 11.66A5 5 0 0 1 10.5 12.33A5 5 0 0 1 9.46 12.78L9.15 14.5A6.6 6.6 0 0 1 6.85 14.5L6.54 12.78A5 5 0 0 1 5.5 12.33A5 5 0 0 1 4.59 11.66L2.94 12.24A6.6 6.6 0 0 1 1.8 10.26L3.13 9.12A5 5 0 0 1 3 8A5 5 0 0 1 3.13 6.88L1.8 5.74A6.6 6.6 0 0 1 2.94 3.76L4.59 4.34A5 5 0 0 1 5.5 3.67Z" />
+        <circle cx="8" cy="8" r="2" />
+      </g>
+    </svg>
+  );
+}
+
+/** Arrows for links, jumps and sort order, drawn as the other action icons: 16 grid, 1.5 stroke, round caps. */
+const ARROWS = {
+  right: "M3.5 8h9M9 4.5 12.5 8 9 11.5",
+  down: "M8 3.5v9M4.5 9 8 12.5 11.5 9",
+  up: "M8 12.5v-9M4.5 7 8 3.5 11.5 7",
+  upRight: "M5 11 11 5M6 5h5v5",
+  left: "M12.5 8h-9M7 4.5 3.5 8 7 11.5",
+};
+
+export function ArrowIcon({ dir, size = 12 }: { dir: keyof typeof ARROWS; size?: number }) {
+  return (
+    <svg className="arrow-icon" viewBox="0 0 16 16" width={size} height={size} aria-hidden="true">
+      <path
+        d={ARROWS[dir]}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function CopyIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <g fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+        <path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5" />
+      </g>
+    </svg>
+  );
+}
+
+export function DownloadIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <path
+        d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function ChevronIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+      <path
+        d="m5.5 6.8 2.5 2.5 2.5-2.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function ExpandCaret({ open = false }: { open?: boolean }) {
+  return (
+    <span className={`caret${open ? " open" : ""}`} aria-hidden="true">
+      <svg viewBox="0 0 12 12" width="10" height="10" fill="none">
+        <path
+          d="M4.5 3 7.5 6 4.5 9"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </span>
+  );
+}
+
+export function CheckIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <path
+        d="m3.5 8.5 3 3 6-7"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function SearchIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="m10.5 10.5 3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function ArrowLeftIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+      <path
+        d="M10 4 6 8l4 4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function ArrowRightIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+      <path
+        d="m6 4 4 4-4 4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function CalendarIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+      <path
+        d="M4.5 3.5h7a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM2.5 7h11M5.5 2v2.5M10.5 2v2.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function ClockIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+      <path
+        d="M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM8 5v3.2l2 1.3"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}

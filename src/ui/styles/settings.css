@@ -1,19 +1,4 @@
-/* 插件可视化设置弹窗（React + TSX 模块） */
-.cfg-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.cfg-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--amber);
-  margin-left: 2px;
-}
-
+/* Plugin settings dialog (React + TSX module) */
 .cfg-backdrop {
   position: fixed;
   inset: 0;
@@ -26,6 +11,10 @@
   backdrop-filter: blur(4px);
 }
 
+/* the dialog takes the focus when it opens; its controls show their own rings */
+.cfg-modal:focus {
+  outline: none;
+}
 .cfg-modal {
   width: 100%;
   max-width: 520px;
@@ -84,9 +73,6 @@
   align-items: center;
   gap: 8px;
   padding: 0 0 11px;
-  border-radius: 0;
-  background: transparent;
-  border: 0;
   border-bottom: 1px solid var(--line-2);
   margin-bottom: 14px;
   font-size: 12px;
@@ -105,15 +91,15 @@
 }
 .cfg-pill.ok {
   background: var(--green-soft);
-  color: var(--green);
+  color: var(--green-ink);
 }
 .cfg-pill.warn {
   background: var(--amber-soft);
-  color: var(--amber);
+  color: var(--amber-ink);
 }
 .cfg-pill.bad {
   background: var(--red-soft);
-  color: var(--red);
+  color: var(--red-ink);
 }
 
 .cfg-field {
@@ -142,14 +128,14 @@
   gap: 6px;
 }
 
-.cfg-input,
-.cfg-select {
+.cfg-input {
   width: 100%;
   box-sizing: border-box;
   height: 34px;
   padding: 0 10px;
   border-radius: 8px;
-  border: 1px solid var(--line);
+  /* a text field's border, as .search-box's (app.css) */
+  border: 1px solid var(--muted);
   background: var(--bg);
   color: var(--fg);
   font: inherit;
@@ -159,8 +145,7 @@
     border-color 0.15s var(--ease),
     box-shadow 0.15s var(--ease);
 }
-.cfg-input:focus,
-.cfg-select:focus {
+.cfg-input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
@@ -186,7 +171,7 @@
   background: var(--pill-hover);
 }
 .cfg-mini-btn.danger {
-  color: var(--red);
+  color: var(--red-ink);
   border-color: color-mix(in srgb, var(--red) 35%, var(--line));
 }
 
@@ -204,9 +189,6 @@
   gap: 8px;
   margin-top: 6px;
   padding: 2px 0 0;
-  border-radius: 0;
-  background: transparent;
-  border: 0;
   font-size: 11.5px;
   color: var(--muted);
 }
@@ -223,17 +205,17 @@
 }
 .cfg-banner.ok {
   background: var(--green-soft);
-  color: var(--green);
+  color: var(--green-ink);
   border-left-color: var(--green);
 }
 .cfg-banner.warn {
   background: var(--amber-soft);
-  color: var(--amber);
+  color: var(--amber-ink);
   border-left-color: var(--amber);
 }
 .cfg-banner.bad {
   background: var(--red-soft);
-  color: var(--red);
+  color: var(--red-ink);
   border-left-color: var(--red);
 }
 
@@ -284,7 +266,7 @@
   cursor: not-allowed;
 }
 
-/* 自定义可搜索模型选择器（替代原生 <select>） */
+/* Custom searchable model picker (replaces the native <select>) */
 .cfg-picker-btn {
   width: 100%;
   box-sizing: border-box;
@@ -336,7 +318,7 @@
 }
 .cfg-picker-btn.open .cfg-picker-chev {
   transform: rotate(180deg);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .cfg-picker-menu {
@@ -345,6 +327,8 @@
   display: flex;
   flex-direction: column;
   background: var(--pop-bg);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
   border: 1px solid var(--line);
   border-radius: 11px;
   box-shadow: var(--shadow);
@@ -357,10 +341,14 @@
   gap: 7px;
   margin: 8px 8px 4px;
   padding: 0 10px;
-  border: 1px solid var(--line);
+  /* a text field's border, as .search-box's (app.css) */
+  border: 1px solid var(--muted);
   border-radius: 8px;
   background: var(--card-2);
   color: var(--faint);
+}
+.cfg-picker-search:focus-within {
+  border-color: var(--accent);
 }
 .cfg-picker-search input {
   flex: 1;
@@ -372,27 +360,12 @@
   font: inherit;
   font-size: 12.5px;
 }
-.cfg-picker-search input::placeholder {
-  color: var(--faint);
-}
 .cfg-picker-list {
   list-style: none;
   margin: 0;
   padding: 4px 6px 6px;
   max-height: 220px;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(127, 127, 136, 0.35) transparent;
-}
-.cfg-picker-list::-webkit-scrollbar {
-  width: 6px;
-}
-.cfg-picker-list::-webkit-scrollbar-track {
-  background: transparent;
-}
-.cfg-picker-list::-webkit-scrollbar-thumb {
-  background: rgba(127, 127, 136, 0.35);
-  border-radius: 999px;
 }
 .cfg-picker-opt {
   display: flex;
@@ -408,7 +381,8 @@
     background-color 0.1s,
     color 0.1s;
 }
-.cfg-picker-opt:hover {
+.cfg-picker-opt:hover,
+.cfg-picker-opt.sel {
   background: var(--pop-hover, var(--pill));
   color: var(--fg);
 }
@@ -431,13 +405,13 @@
 .cfg-picker-opt .chk {
   flex: none;
   display: inline-flex;
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .cfg-picker-empty {
   padding: 14px 10px;
   text-align: center;
   font-size: 12px;
-  color: var(--faint);
+  color: var(--muted);
 }
 
 @media (max-width: 720px) {
@@ -456,7 +430,6 @@
     padding: 16px 14px calc(14px + env(safe-area-inset-bottom, 0px));
   }
   .cfg-input,
-  .cfg-select,
   .cfg-picker-search input {
     font-size: 16px;
     height: 38px;

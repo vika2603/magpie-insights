@@ -1,30 +1,39 @@
 // The AI assistant's tool registry. Schemas, labels, tool sets and dispatch are all derived from
 // the specs in read.ts, chart.ts and write.ts, so a tool is defined in exactly one place.
 import { t } from "../../shared/i18n.ts";
+import type { AiDashboardItem, VisualPayload } from "../../shared/types.ts";
 import type { ToolDefinition } from "../magpie.ts";
-import { CHART_TOOL } from "./chart.ts";
-import { findMagpieBin } from "./cli.ts";
+import type { DayClock } from "../util.ts";
+import { modelStamp } from "../util.ts";
+import { CHART_TOOL, DASHBOARD_TOOL } from "./chart.ts";
 import { READ_TOOL_SPECS } from "./read.ts";
-import type { ToolArgs, ToolContext, ToolSpec } from "./types.ts";
+import type { ChartRendered, DashboardRendered, DrawToolSpec, ToolArgs, ToolContext, ToolSpec } from "./types.ts";
 import { WRITE_TOOL_SPECS } from "./write.ts";
 
-export { buildChartView } from "./chart.ts";
-export { findMagpieBin, fmtCmd, runMagpieCli } from "./cli.ts";
+export { buildChartView, buildDashboardView } from "./chart.ts";
+export { findMagpieBin } from "./cli.ts";
 export type * from "./types.ts";
 export { executePendingAction, planWriteAction } from "./write.ts";
 
-/** Read tools and the chart tool first, then write tools; the model sees them in this order. */
-export const TOOL_REGISTRY: readonly ToolSpec[] = [...READ_TOOL_SPECS, CHART_TOOL, ...WRITE_TOOL_SPECS];
+/** Read tools and the chart tools first, then write tools; the model sees them in this order. */
+export const TOOL_REGISTRY: readonly ToolSpec[] = [...READ_TOOL_SPECS, CHART_TOOL, DASHBOARD_TOOL, ...WRITE_TOOL_SPECS];
 
 const BY_NAME: ReadonlyMap<string, ToolSpec> = new Map(TOOL_REGISTRY.map((s) => [s.name, s]));
+
+type Drawn = VisualPayload | AiDashboardItem;
+type DrawnReply = ChartRendered | DashboardRendered;
+
+// `rendered` is declared as a method, so each spec can be stored here with the wider item type, as
+// in SUMMARIZERS below; drawChart hands it only the item its own `build` made.
+const DRAW_TOOLS: ReadonlyMap<string, DrawToolSpec<Drawn, DrawnReply>> = new Map(
+  TOOL_REGISTRY.flatMap((s) => (s.kind === "chart" ? [[s.name, s] as const] : [])),
+);
 
 // `summarize` is declared as a method, so each spec's typed summarizer can be stored here with an
 // unknown parameter. Results reach it straight from the same spec, so its own result type holds.
 const SUMMARIZERS: ReadonlyMap<string, { summarize(result: unknown): string }> = new Map(
   TOOL_REGISTRY.flatMap((s) => (s.kind === "write" ? [] : [[s.name, s] as const])),
 );
-
-export const TOOL_SCHEMAS: readonly ToolDefinition[] = TOOL_REGISTRY.map((s) => s.schema);
 
 export const TOOL_LABELS: Readonly<Record<string, string>> = Object.fromEntries(
   TOOL_REGISTRY.map((s) => [s.name, s.label]),
@@ -52,17 +61,48 @@ export function summarizeToolResult(name: string, result: unknown): string {
   const err = errorOf(result);
   if (err) return err;
   const spec = SUMMARIZERS.get(name);
-  if (!spec || !result || typeof result !== "object") return t("完成");
+  if (!spec || !result || typeof result !== "object") return t("Done");
   return spec.summarize(result);
 }
 
-/** Runs a read tool and returns compact JSON for the model, or `{ error }`. */
-export async function executeReadTool(
-  name: string,
-  args: ToolArgs = {},
-  { magpie, ledger, bin = findMagpieBin() }: Omit<ToolContext, "bin"> & { bin?: string },
-): Promise<unknown> {
+/**
+ * Builds the thread item a chart tool draws and what the model is told about it; throws with a
+ * readable message when the arguments are invalid.
+ */
+export function drawChart(name: string, args: ToolArgs = {}): { item: Drawn; reply: DrawnReply } {
+  const spec = DRAW_TOOLS.get(name);
+  if (!spec) throw new Error(`Unknown chart tool: ${name}`);
+  const item = spec.build(args);
+  return { item, reply: spec.rendered(item) };
+}
+
+/** A time with its zone, as magpie and the views write times. */
+const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** `v` with every zoned time in it written by modelStamp(); copies, as results may hold magpie's cached answers. */
+function withModelTimes(v: unknown, clock: DayClock): unknown {
+  if (typeof v === "string") {
+    const ms = ZONED_TIME.test(v) ? Date.parse(v) : Number.NaN;
+    return Number.isFinite(ms) ? modelStamp(ms, clock) : v;
+  }
+  if (Array.isArray(v)) return v.map((x) => withModelTimes(x, clock));
+  if (v && typeof v === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) out[k] = withModelTimes(x, clock);
+    return out;
+  }
+  return v;
+}
+
+/**
+ * Runs a read tool and returns compact JSON for the model, or `{ error }`. Times are wall-clock times
+ * of magpie's day clock with their offset, and `now` says when the answer was built.
+ */
+export async function executeReadTool(name: string, args: ToolArgs = {}, ctx: ToolContext): Promise<unknown> {
   const spec = BY_NAME.get(name);
-  if (spec?.kind !== "read") throw new Error(t("未知只读工具：{name}", { name }));
-  return spec.execute(args, { magpie, ledger, bin });
+  if (spec?.kind !== "read") throw new Error(t("Unknown read-only tool: {name}", { name }));
+  const { clock } = ctx.ledger;
+  const result = withModelTimes(await spec.execute(args, ctx), clock);
+  if (!result || typeof result !== "object" || Array.isArray(result) || errorOf(result)) return result;
+  return { now: modelStamp(Date.now(), clock), ...result };
 }

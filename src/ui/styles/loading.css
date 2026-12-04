@@ -1,0 +1,95 @@
+/* A view that is being replaced: shown dimmed and inert until the new one arrives (App.tsx). */
+.view-stage.loading {
+  opacity: 0.55;
+  pointer-events: none;
+  user-select: none;
+  transition: opacity 0.12s ease-out;
+}
+
+/* Placeholder of a view the page has not loaded yet, after magpie's .skeleton. */
+.skeleton {
+  display: block;
+  flex: none;
+  max-width: 100%;
+  border-radius: 5px;
+  background: linear-gradient(
+    90deg,
+    var(--skel, var(--pill)) 25%,
+    var(--skel-hi, var(--pill-hover)) 45%,
+    var(--skel, var(--pill)) 65%
+  );
+  background-size: 240% 100%;
+  animation: skeleton-shift 1.4s ease-in-out infinite;
+}
+
+@keyframes skeleton-shift {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+/* The view skeletons (components/ViewSkeleton.tsx) reuse the views' own grids and cards; these fill them in. */
+.sk-kpi {
+  gap: 7px;
+  min-height: 110px;
+}
+
+.sk-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sk-card > .subscription-head {
+  margin-bottom: 2px;
+}
+
+.sk-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sk-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.sk-rank {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sk-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+}
+
+.sk-stats > span {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sk-quick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+  .view-stage.loading {
+    transition: none;
+  }
+}

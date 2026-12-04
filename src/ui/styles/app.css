@@ -1,24 +1,30 @@
-/* 插件视觉样式系统：外翻圆角浏览器标签页、两层信息架构、语义与品牌色彩体系、4 级排版层次。
-   组件基础样式在 magpie.css，主题变量来自 magpie bridge。 */
+/* Plugin visual style system: magpie's header switch and icon buttons, two-layer information architecture,
+   semantic and brand color palette, 4-level type hierarchy.
+   Base component styles are in magpie.css; theme variables come from the magpie bridge. */
 :root {
-  --s1: #257de0;
-  --s2: #f47230;
-  --s3: #00b894;
-  --s4: #f2a600;
-  --s5: #ee7fac;
-  --s6: #008a17;
-  --s7: #6a4ce2;
-  --s8: #ec4647;
-  --other: #b9b9c2;
-  --seq: #257de0;
+  /* Series slots follow magpie's chart colors; slot 8 is the failure kind's slot (KIND_SLOT), so it stays red */
+  --s1: var(--c1);
+  --s2: var(--c2);
+  --s3: var(--c3);
+  --s4: var(--c4);
+  --s5: var(--c5);
+  --s6: var(--c6);
+  --s7: var(--c7);
+  --s8: var(--red);
+  --other: var(--faint);
+  --seq: var(--accent);
 
-  /* 顶部导航带与次级表面（与宿主底色浑然一体，选中标签由柔和微光承托） */
   --nav-bg: var(--bg);
-  --tab-on-top: rgba(255, 255, 255, 0.92);
-  --tab-on-rim: rgba(255, 255, 255, 0.8);
-  --tab-hover: rgba(24, 24, 27, 0.045);
 
-  /* 品牌 & 语义色板（浅色） */
+  /* Text in a semantic or accent colour. magpie's own (red #d64545, green #189a58, a chosen accent such as
+     #3b82f6) reaches only 3.2-4.4:1 on white or on its soft tint; mixed toward --fg it darkens in light and
+     lightens in dark to 4.5:1 or more. Fills (bars, dots, tracks) keep the colour itself. */
+  --red-ink: color-mix(in srgb, var(--red) 70%, var(--fg));
+  --green-ink: color-mix(in srgb, var(--green) 70%, var(--fg));
+  --amber-ink: color-mix(in srgb, var(--amber) 70%, var(--fg));
+  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--fg));
+
+  /* Brand and semantic palette (light); a brand's -ink is its text on its -soft tint */
   --brand-claude: #d97757;
   --brand-claude-soft: rgba(217, 119, 87, 0.13);
   --brand-openai: #0f9d7a;
@@ -32,26 +38,25 @@
   --brand-rose: #db2777;
   --brand-rose-soft: rgba(219, 39, 119, 0.12);
   --brand-amber: #d97706;
-  --brand-amber-soft: rgba(217, 119, 6, 0.13);
+  --brand-claude-ink: color-mix(in srgb, var(--brand-claude) 65%, var(--fg));
+  --brand-openai-ink: color-mix(in srgb, var(--brand-openai) 65%, var(--fg));
+  --brand-gemini-ink: color-mix(in srgb, var(--brand-gemini) 65%, var(--fg));
+  --brand-purple-ink: color-mix(in srgb, var(--brand-purple) 65%, var(--fg));
+  --brand-cyan-ink: color-mix(in srgb, var(--brand-cyan) 65%, var(--fg));
+  --brand-rose-ink: color-mix(in srgb, var(--brand-rose) 65%, var(--fg));
+}
+/* magpie's light --muted is 3.3:1 on the page ground; the page takes --ctl-fg, as magpie's .subscription-card does */
+:root:not([data-theme="dark"]) body {
+  --muted: var(--ctl-fg);
+}
+/* magpie gives every field's placeholder --faint, about 2:1 on its light card; the controls' --ctl-fg reaches 4.5:1
+   on a card or a pill in both themes. */
+::placeholder {
+  color: var(--ctl-fg);
+  opacity: 1;
 }
 :root[data-theme="dark"] {
-  --s1: #3b93f3;
-  --s2: #eb7336;
-  --s3: #10b981;
-  --s4: #e5a010;
-  --s5: #ec5d97;
-  --s6: #22c55e;
-  --s7: #a290f5;
-  --s8: #f26c6d;
-  --other: #5c5c66;
-  --seq: #3b93f3;
-
-  --nav-bg: var(--bg);
-  --tab-on-top: rgba(255, 255, 255, 0.075);
-  --tab-on-rim: rgba(255, 255, 255, 0.1);
-  --tab-hover: rgba(255, 255, 255, 0.048);
-
-  /* 品牌 & 语义色板（深色） */
+  /* Brand and semantic palette (dark) */
   --brand-claude: #eb8f6d;
   --brand-claude-soft: rgba(235, 143, 109, 0.15);
   --brand-openai: #34d399;
@@ -65,45 +70,36 @@
   --brand-rose: #f472b6;
   --brand-rose-soft: rgba(244, 114, 182, 0.14);
   --brand-amber: #fbbf24;
-  --brand-amber-soft: rgba(251, 191, 36, 0.15);
 }
 
-html:not(:has(body.is-ai)) {
-  scrollbar-gutter: stable;
+/* magpie's scroll bar (magpie.css) takes 8px beside the page rather than floating over it, so every view keeps
+   its track, the AI view and views shorter than the window too: the page then never moves sideways when the view
+   changes. Its track is transparent and shows no thumb while nothing scrolls. */
+html {
+  overflow-y: scroll;
 }
 body {
   max-width: 1440px;
   margin: 0 auto;
-  padding: 0 20px 64px;
-}
-.view-stage.ai-stage {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-[data-go] {
-  cursor: pointer;
+  padding: 0 16px 64px;
 }
 .grow {
   flex: 1;
 }
 .faint {
-  color: var(--faint);
+  color: var(--muted);
 }
 .bad {
-  color: var(--red);
+  color: var(--red-ink);
 }
 .good {
-  color: var(--green);
+  color: var(--green-ink);
 }
 .warn-text {
-  color: var(--amber);
+  color: var(--amber-ink);
 }
 .zero-muted {
-  color: var(--faint);
-  opacity: 0.65;
+  color: var(--muted);
   font-weight: 400;
 }
 .mono {
@@ -114,131 +110,147 @@ code {
   font-size: 11px;
 }
 
-/* ============================== Layer 1: 全局顶栏（外翻圆角 Folder Tabs） ============================== */
+/* ============================== Layer 1: global top bar (magpie's header view switch and icon buttons) ============================== */
 header.bar {
   position: sticky;
   top: 0;
   z-index: 30;
-  margin: 0 -20px 0;
-  padding: 9px 20px 0;
+  margin: 0 -16px;
+  padding: 0 16px;
   background: var(--nav-bg);
-  border-bottom: 1px solid var(--line);
 }
+/* The header's lines and the busy bar are as wide as the content under them, in every view */
 .page-head {
+  position: relative;
+  border-bottom: 1px solid var(--line);
   display: flex;
-  align-items: flex-end;
-  gap: 12px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 44px;
   margin: 0;
 }
 .head-global {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding-bottom: 6px;
-  flex: none;
-}
-.head-global .text {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 27px;
-  padding: 0 9px;
-  border-radius: 7px;
-  font-size: 12px;
-  color: var(--muted);
-  transition:
-    color 0.14s,
-    background-color 0.14s;
-}
-.head-global .text:hover {
-  color: var(--fg);
-  background: var(--tab-hover);
-}
-
-/* 浏览器 / 档案夹式外翻圆角标签页 */
-.ptabs {
-  position: relative;
-  display: inline-flex;
-  align-items: flex-end;
   gap: 2px;
-  margin: 0;
-  padding: 0 0 0 10px;
-}
-.ptabs > .thumb {
-  display: none;
-}
-.ptabs button {
-  position: relative;
-  z-index: 1;
   flex: none;
+}
+/* magpie's header actions (.icon): 26px icon-only buttons, the name in the tooltip */
+.head-global .text {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 16px;
-  border: 1px solid transparent;
-  border-bottom: 0;
-  border-radius: 10px 10px 0 0;
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: -0.005em;
-  color: var(--muted);
-  background: transparent;
-  cursor: pointer;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--ctl-fg);
   transition:
-    color 0.15s var(--ease),
-    background-color 0.15s var(--ease);
+    color 0.12s,
+    background-color 0.12s;
+}
+.head-global .text:hover,
+.head-global .text.on {
+  color: var(--fg);
+  background: var(--pill);
+}
+.head-global .btn-txt {
+  display: none;
+}
+.head-global .text:disabled {
+  color: var(--faint);
+  background: none;
+  cursor: default;
+}
+/* Back and Forward sit at the start of the bar, closer to each other than to the view switch */
+.head-steps {
+  gap: 0;
+  margin-left: -4px;
+}
+.head-global .cfg-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--amber);
+}
+
+/* The view switch, as magpie's header .seg: no track, only the open view's thumb */
+.ptabs {
+  position: relative;
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 0;
+  margin: 0;
+  padding: 2px;
+  border-radius: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.ptabs::-webkit-scrollbar {
+  display: none;
+}
+.ptabs > .thumb {
+  top: 2px;
+  bottom: 2px;
+  border-radius: 6px;
+  background: var(--mark-fill, var(--seg-thumb));
+  box-shadow: var(--seg-edge);
+  transition:
+    transform 0.2s var(--ease),
+    width 0.2s var(--ease),
+    opacity 0.15s;
+}
+.ptabs button {
+  flex: none;
+  gap: 5px;
+  height: 24px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--ctl-fg);
+  cursor: pointer;
+  transition: color 0.18s var(--ease);
+}
+/* magpie's steps for a header with less room (.top.cramped, .crowded, .packed); NavTabs picks one by measure */
+.ptabs.cramped button {
+  padding: 0 8px;
+}
+.ptabs.crowded button {
+  padding: 0 6px;
+  font-size: 12px;
+}
+.ptabs.packed button {
+  padding: 0 3px;
+  font-size: 11.5px;
 }
 .ptabs button:hover:not(.on) {
   color: var(--fg);
-  background: var(--tab-hover);
 }
 .ptabs button.on {
-  z-index: 3;
-  height: 35px;
-  margin-bottom: -1px;
-  padding-bottom: 1px;
-  color: var(--fg);
-  font-weight: 600;
-  background: var(--bg);
-  border-color: var(--line);
-}
-/* 左右 10px 外翻内凹圆角（精确 1px 描边衔接顶栏底线） */
-.ptabs button.on::before,
-.ptabs button.on::after {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  width: 10px;
-  height: 10px;
-  pointer-events: none;
-}
-.ptabs button.on::before {
-  left: -10px;
-  background: radial-gradient(circle at 0 0, transparent 8.9px, var(--line) 9.2px, var(--line) 10px, var(--bg) 10.3px);
-}
-.ptabs button.on::after {
-  right: -10px;
-  background: radial-gradient(
-    circle at 100% 0,
-    transparent 8.9px,
-    var(--line) 9.2px,
-    var(--line) 10px,
-    var(--bg) 10.3px
-  );
+  color: var(--mark);
+  font-weight: calc(550 + var(--ui-shift, 0));
 }
 .ptabs button svg {
   flex: none;
-  opacity: 0.72;
-  transition: opacity 0.15s var(--ease);
 }
-.ptabs button:hover svg,
-.ptabs button.on svg {
-  opacity: 1;
+/* A view whose label does not fit the header at the tightest step keeps only its icon (as magpie's range options do
+   when its usage head is tight), as a 24px square to click; NavTabs picks these by measure, and the switch scrolls
+   if even the icons do not fit */
+.ptabs.packed button.bare {
+  gap: 0;
+  padding: 0 4px;
+}
+.ptabs button.bare > span {
+  display: none;
 }
 
-/* ============================== Layer 2: 页内上下文工具栏（筛选 + 页内动作） ============================== */
+/* ============================== Layer 2: in-page context toolbar (filters + page actions) ============================== */
 .usage-head {
   display: flex;
   align-items: center;
@@ -259,27 +271,26 @@ header.bar {
   margin: 0 4px;
   flex: none;
 }
-.text.action svg,
-[data-pick] svg {
+.text.action svg {
   margin-left: 3px;
-  color: var(--faint);
+  color: var(--muted);
   transition: color 0.14s;
 }
 
-/* 轻量化幽灵筛选按钮（未选静默退居二线，选中瞬间点亮柔色胶囊） */
+/* Filter buttons are pop-up buttons drawn as magpie's pickers (.sess-pick): bordered, on the card. Their text takes
+   the controls' --ctl-fg, 4.5:1 where magpie's --muted is 3.3:1. Actions in the bar (.is-action) have no border. */
 .filter-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 27px;
-  padding: 0 9px;
+  height: 26px;
+  padding: 0 7px 0 9px;
   border-radius: 7px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted);
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ctl-fg);
   font: inherit;
   font-size: 12px;
-  font-weight: 450;
   cursor: pointer;
   white-space: nowrap;
   transition:
@@ -287,202 +298,92 @@ header.bar {
     border-color 0.14s,
     color 0.14s;
 }
+.filter-btn svg {
+  opacity: 0.7;
+}
 .filter-btn:hover {
   background: var(--pill);
-  border-color: var(--line-2);
-  color: var(--fg);
+}
+.filter-btn.is-action {
+  border-color: transparent;
+  background: transparent;
+  padding: 0 9px;
+}
+.filter-btn.is-action:hover {
+  background: var(--pill);
+}
+/* The periods' last option opens the calendar and names the range picked, as magpie's .range-opt does */
+.range-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.range-opt svg {
+  flex: none;
+}
+@media (max-width: 640px) {
+  .range-opt:not(.on) > span {
+    display: none;
+  }
 }
 .filter-btn:hover svg {
   color: var(--fg-2);
 }
-.filter-btn.is-custom {
-  border-color: var(--line-2);
-  background: var(--card-2);
-  color: var(--fg-2);
-}
-.filter-btn.is-custom:hover {
-  border-color: var(--line);
-  background: var(--pill);
-  color: var(--fg);
-}
+/* A filter in use is marked as magpie marks a picker that is set (.sess-pick.set), in ink on the pill */
 .filter-btn.on {
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
-  color: var(--accent);
+  background: var(--pill);
+  border-color: var(--line-2);
+  color: var(--fg);
   font-weight: 600;
 }
 .filter-btn.on .filter-k {
   font-weight: 400;
-  opacity: 0.75;
 }
-.filter-btn.on svg {
-  color: var(--accent);
+.filter-group {
+  position: relative;
+  display: inline-flex;
+}
+.filter-group > .filter-btn.on {
+  padding-right: 25px;
 }
 .filter-clear-x {
+  position: absolute;
+  top: 50%;
+  right: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 15px;
   height: 15px;
-  margin-left: 2px;
-  margin-right: -3px;
+  margin-top: -7.5px;
+  padding: 0;
   border-radius: 999px;
+  /* the ground of the filter button it sits on */
+  background: var(--pill);
   font-size: 12px;
   line-height: 1;
-  color: var(--accent);
-  opacity: 0.75;
+  color: var(--ctl-fg);
   transition:
     background-color 0.12s,
-    opacity 0.12s;
+    color 0.12s;
 }
 .filter-clear-x:hover {
-  opacity: 1;
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  background: var(--line);
+  color: var(--fg);
 }
 .usage-head .text.action.on {
   border-color: color-mix(in srgb, var(--accent) 42%, transparent);
-  color: var(--accent);
+  color: var(--accent-ink);
   background: var(--accent-soft);
 }
 
-/* 页内右侧上下文动作（问 AI + 导出） */
-.view-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-}
-.btn-ai-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 27px;
-  padding: 0 10px;
-  border-radius: 7px;
-  border: 1px solid var(--line);
-  background: var(--card);
-  color: var(--fg);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    border-color 0.14s,
-    background-color 0.14s,
-    color 0.14s;
-}
-.btn-ai-cta:hover {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.view-actions .text {
-  height: 27px;
-  padding: 0 8px;
-  border-radius: 6px;
-  font-size: 11.5px;
-  color: var(--muted);
-  transition:
-    color 0.14s,
-    background-color 0.14s;
-}
-.view-actions .text:hover {
-  color: var(--fg);
-  background: var(--pill);
-}
-
-/* 页内次级排序胶囊（明显轻于主分段器 .segs） */
-.sort-pills {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.sort-pills button {
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 6px;
-  border: 0;
-  background: transparent;
-  font: inherit;
-  font-size: 11.5px;
-  color: var(--muted);
-  cursor: pointer;
-  transition:
-    color 0.13s,
-    background-color 0.13s;
-}
-.sort-pills button:hover {
-  color: var(--fg);
-  background: var(--pill);
-}
-.sort-pills button.on {
-  color: var(--fg);
-  font-weight: 600;
-  background: var(--pill-hover);
-}
-
-/* AI 助手独立次级上下文工具栏 */
-.ai-subbar {
+/* magpie's sort switch */
+.segs.sortby {
+  align-self: center;
   flex: none;
-  background: var(--bg);
-  border-bottom: 1px solid var(--line-2);
-  padding: 7px 20px;
-}
-.ai-subbar-inner {
-  max-width: 1440px;
-  margin: 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.ai-subbar-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--fg);
-  max-width: 420px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ai-subbar-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-}
-.ai-subbar-actions .text {
-  height: 26px;
-  padding: 0 9px;
-  border-radius: 6px;
-  font-size: 12px;
-  color: var(--muted);
-  transition:
-    color 0.13s,
-    background-color 0.13s;
-}
-.ai-subbar-actions .text:hover {
-  color: var(--fg);
-  background: var(--pill);
-}
-.ai-subbar-actions .text.action {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: 7px;
-  border: 1px solid var(--line);
-  background: var(--card);
-  color: var(--fg-2);
-}
-.ai-subbar-actions .text.action:hover {
-  border-color: var(--accent);
-  color: var(--fg);
 }
 
-/* ============================== 品牌色点 & 语义着色组件 ============================== */
+/* ============================== Brand color dots and semantically colored components ============================== */
 .brand-dot {
   display: inline-block;
   width: 7px;
@@ -502,6 +403,12 @@ header.bar {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+td .brand-inline {
+  max-width: 200px;
+}
+.brand-inline > .faint {
+  flex: none;
+}
 .plan-pill {
   display: inline-flex;
   align-items: center;
@@ -517,7 +424,7 @@ header.bar {
 }
 
 .hit-good {
-  color: var(--green);
+  color: var(--green-ink);
   font-weight: 600;
 }
 .hit-mid {
@@ -525,7 +432,7 @@ header.bar {
   font-weight: 500;
 }
 .hit-low {
-  color: var(--amber);
+  color: var(--amber-ink);
   font-weight: 600;
 }
 
@@ -552,7 +459,7 @@ header.bar {
   }
 }
 
-/* ============================== 4 级文字层级 & 总览 KPI 卡片 ============================== */
+/* ============================== 4-level text hierarchy and Overview KPI cards ============================== */
 .section {
   display: flex;
   align-items: baseline;
@@ -566,6 +473,11 @@ header.bar {
   color: var(--fg-2);
   letter-spacing: 0;
   text-transform: none;
+  white-space: nowrap;
+}
+/* a section's switch keeps every option in view; its note gives way */
+.section > .segs {
+  flex: none;
 }
 .subscription-card {
   margin-top: 12px;
@@ -579,63 +491,142 @@ header.bar {
   color: var(--fg);
   letter-spacing: -0.01em;
 }
+/* a card's title keeps one line; its note gives way first */
+.subscription-head > b {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.accounts .subscription-head > b {
+  flex-shrink: 1;
+}
+/* the trend card's switches drop below its title and note when the card is narrow */
+.trend-card {
+  container-type: inline-size;
+}
+@container (max-width: 1080px) {
+  .trend-card > .subscription-head {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .trend-card .head-break {
+    flex-basis: 100%;
+  }
+}
 .subscription-head .plan {
   text-transform: none;
   color: var(--muted);
   font-size: 11px;
 }
 
+/* magpie's Usage tiles: one box split by 1px lines, every tile in one row of equal columns */
 .kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 12px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 1px;
+  margin-top: 4px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
 }
 .kpis .subscription-card {
-  margin-top: 4px;
-  padding: 13px 15px 12px;
+  margin: 0;
+  padding: 12px 14px 11px;
+  border: 0;
+  border-radius: 0;
   display: flex;
   flex-direction: column;
 }
+.kpis.empty {
+  display: block;
+  background: var(--card);
+}
+/* magpie's .stats .none */
+.kpis.empty .empty-state {
+  padding: 18px 16px;
+  line-height: 1.5;
+}
+/* magpie's .kpi: the number first, its small-capitals label below */
 .kpi-head {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 6px;
+  gap: 0 6px;
+  margin: 3px 0 4px;
 }
 .kpi-label {
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
   color: var(--muted);
 }
 .kpi-value {
-  font-size: 23px;
-  font-weight: 700;
-  line-height: 1.18;
-  letter-spacing: -0.03em;
-  margin: 6px 0 6px;
+  font-size: 20px;
+  font-weight: calc(600 + var(--ui-shift, 0));
+  line-height: 1.15;
+  letter-spacing: -0.01em;
   color: var(--fg);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .kpi-sub {
   font-size: 11px;
   line-height: 1.5;
   color: var(--muted);
 }
+/* a label and its figure move to the next line together; only a pair wider than the tile wraps within */
+.kpi-sub .kv {
+  display: inline-block;
+  max-width: 100%;
+}
 .kpi-sub strong {
   color: var(--fg-2);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+/* One line of fixed height, as magpie's .kpi small, with or without a comparison: a label that wrapped, or a tile
+   without a foot, would change the row's height, and move the page below, when another period's data lands */
 .kpi-foot {
   margin-top: auto;
   padding-top: 9px;
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  min-height: 16px;
+  line-height: 16px;
+  white-space: nowrap;
   font-size: 10.5px;
-  color: var(--faint);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+.kpi-foot .delta-pill {
+  flex: none;
+  line-height: 14px;
+}
+.kpi-vs {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A tile too narrow for the comparison's label names only the value it is compared with; the title says which. */
+.kpi-card {
+  container-type: inline-size;
+}
+.kpi-vs-short {
+  display: none;
+}
+@container (max-width: 250px) {
+  .kpi-vs-full {
+    display: none;
+  }
+  .kpi-vs-short {
+    display: inline;
+  }
 }
 .delta-pill {
   display: inline-flex;
@@ -648,25 +639,26 @@ header.bar {
 }
 .delta-pill.good {
   background: var(--green-soft);
-  color: var(--green);
+  color: var(--green-ink);
 }
 .delta-pill.warn {
   background: var(--amber-soft);
-  color: var(--amber);
+  color: var(--amber-ink);
 }
 .delta-pill.bad {
   background: var(--red-soft);
-  color: var(--red);
+  color: var(--red-ink);
 }
 .delta-pill.neutral {
   background: var(--pill);
   color: var(--fg-2);
 }
 
-/* ============================== 账号与限额卡片（色彩丰富 + 减文字 + 底对齐） ============================== */
+/* ============================== Account and quota cards (rich color, less text, bottom-aligned) ============================== */
 .cols {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+  /* side by side from about 1160px wide; below that each table gets the full width */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr));
   gap: 12px;
 }
 .accounts {
@@ -702,11 +694,6 @@ header.bar {
   gap: 1px;
   margin-left: auto;
   flex: none;
-  opacity: 0.52;
-  transition: opacity 0.15s;
-}
-.accounts .subscription-card:hover .acct-actions {
-  opacity: 1;
 }
 .acct-actions .text {
   font-size: 11px;
@@ -718,7 +705,7 @@ header.bar {
   color: var(--fg);
 }
 
-/* 账号身份行：突出别名，邮箱退居次级 */
+/* Account identity row: the alias stands out, the email is secondary */
 .acct-identity {
   display: flex;
   align-items: baseline;
@@ -738,7 +725,7 @@ header.bar {
 }
 .acct-email-sub {
   font-size: 11px;
-  color: var(--faint);
+  color: var(--muted);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -753,7 +740,7 @@ header.bar {
   padding-top: 8px;
   border-top: 1px solid var(--line-2);
   font-size: 10.5px;
-  color: var(--faint);
+  color: var(--muted);
 }
 .acct-stats.first {
   margin-top: 0;
@@ -783,7 +770,7 @@ header.bar {
   color: var(--fg);
 }
 
-/* 彩色堆叠 Key 归因条（替代 6 行冗长列表） */
+/* Colored stacked key attribution bar (replaces a long 6-row list) */
 .acct-share-box {
   margin: 11px 0 4px;
 }
@@ -843,7 +830,7 @@ header.bar {
   font-size: 10.5px;
 }
 .share-chip.cur .k {
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 .share-more {
@@ -851,63 +838,61 @@ header.bar {
   font-size: 10.5px;
   color: var(--muted);
 }
-.share-more summary {
-  cursor: pointer;
+/* <details> disclosures draw no marker; an AI tool call and an account's other windows draw a chevron that turns
+   down while open */
+:is(.share-more, .ai-tool, .acct-win-toggle) > summary {
   list-style: none;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  cursor: pointer;
 }
-.share-more summary::-webkit-details-marker {
+:is(.share-more, .ai-tool, .acct-win-toggle) > summary::-webkit-details-marker {
   display: none;
+}
+:is(.ai-tool, .acct-win-toggle) > summary::before {
+  content: "";
+  width: 4.5px;
+  height: 4.5px;
+  margin-left: 1px;
+  margin-right: 2px;
+  border-right: 1.4px solid currentColor;
+  border-bottom: 1.4px solid currentColor;
+  border-radius: 0.5px;
+  transform: rotate(-45deg);
+  transition: transform 0.14s var(--ease);
+  flex-shrink: 0;
+}
+:is(.ai-tool, .acct-win-toggle)[open] > summary::before {
+  transform: rotate(45deg);
+}
+.share-more summary {
+  gap: 3px;
 }
 .share-more summary:hover {
   color: var(--fg);
 }
 
-/* 额度进度条区：底部对齐 + 语义水位着色 */
+/* Quota progress bars: bottom-aligned, colored by usage level */
 .acct-quota {
   margin-top: auto;
   padding-top: 10px;
   border-top: 1px solid var(--line-2);
 }
-.acct-share-box + .acct-quota,
-.acct-stats + .acct-quota {
-  margin-top: auto;
-}
-.acct-card > .acct-quota {
-  margin-top: auto;
-}
 .acct-spacer {
   flex: 1 1 8px;
   min-height: 8px;
 }
-.quota-track {
-  height: 5px;
-  border-radius: 999px;
-  background: var(--pill);
-  overflow: hidden;
-}
-.quota-track.ok i {
-  background: var(--green);
-}
-.quota-track.warn i {
-  background: var(--amber);
-}
-.quota-track.danger i {
-  background: var(--red);
-}
 .quota-n.warn {
-  color: var(--amber) !important;
+  color: var(--amber-ink) !important;
 }
 .quota-n.danger {
-  color: var(--red) !important;
+  color: var(--red-ink) !important;
 }
 .quota-n.ok {
-  color: var(--green) !important;
+  color: var(--green-ink) !important;
 }
 
-/* ============================== 表格、占比微条与图表 ============================== */
+/* ============================== Tables, share micro-bars and charts ============================== */
 tbody tr.picked td {
   background: var(--sel);
 }
@@ -920,9 +905,11 @@ tbody tr.picked td {
   border-bottom-color: var(--line-2);
 }
 .subscription-card th {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-2);
 }
 .subscription-card th:first-child,
 .subscription-card td:first-child {
@@ -939,6 +926,8 @@ td.n,
 th.n {
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+td.n {
   white-space: nowrap;
 }
 td.cost-strong {
@@ -955,29 +944,273 @@ td.limit {
 td.limit .quota + .quota {
   margin-top: 6px;
 }
-tbody tr[data-go]:hover td,
-tbody tr[style*="pointer"]:hover td {
+tbody tr[tabindex] {
+  cursor: pointer;
+}
+tbody tr[tabindex]:hover td {
   background: var(--pill);
+}
+/* Rows and blocks made reachable with Tab (pressable): the ring sits inside, so a card or scroll box never cuts it */
+[tabindex="0"]:focus-visible {
+  outline: var(--ring-w) solid var(--accent);
+  outline-offset: calc(-1 * var(--ring-w));
+}
+.chart rect.bar-hit:focus-visible {
+  outline: none;
+  fill: color-mix(in srgb, var(--accent) 10%, transparent);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+/* A sortable column's header is a button that looks like the header text */
+.th-sort {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+/* ArrowIcon after a link's or a sort header's text */
+.arrow-icon {
+  flex: none;
+  margin-left: 3px;
+  vertical-align: -1px;
+}
+.alert-item .arrow-icon,
+.ai-quick-row-arrow .arrow-icon {
+  margin-left: 0;
+}
+.th-sort:hover,
+th[aria-sort] .th-sort {
+  color: var(--fg);
+}
+/* A link-like action inside running text */
+.inline-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.inline-link:hover {
+  text-decoration: underline;
+}
+/* A row's action as a 24px icon button, named by its tooltip and aria-label */
+.text.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  vertical-align: middle;
 }
 tfoot td {
   font-weight: 600;
   border-bottom: 0;
 }
-.scroll {
+/* magpie's .empty-state; a table's own cell padding and alignment would otherwise win over it */
+.empty-state {
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--muted);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.empty-state b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--fg);
+  font-weight: calc(500 + var(--ui-shift, 0));
+}
+.empty-row td.empty-state {
+  padding: 28px 16px;
+  text-align: center;
+  white-space: normal;
+  border-bottom: 0;
+}
+.chart-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+/* TableScroll (.tbl): the table's box, a copy of its header row and, for a table wider than its card, a bar of its
+   own. The copy shares the box's grid cell, over the table's own header row: it sticks under the page's header
+   (--bar-h) while the rows scroll by and leaves with the table's last row. Box, copy and bar scroll sideways
+   together. */
+.tbl {
+  /* how far the columns cut on the right fade out */
+  --fade-w: 32px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
+}
+.tbl > .scroll,
+.tbl > .tbl-head {
+  grid-area: 1 / 1;
+}
+.scroll,
+.tbl-head-view {
   overflow-x: auto;
 }
-.scroll th {
+/* Neither box shows a bar of its own, wide or not: WebKit keeps the scroll bar style a box had when its bar was
+   made, so hiding it once the table turns out wide would leave both bars. */
+.scroll::-webkit-scrollbar,
+.tbl-head-view::-webkit-scrollbar {
+  height: 0;
+}
+.tbl-head {
+  position: sticky;
+  top: var(--bar-h, 0px);
+  z-index: 2;
+  align-self: start;
+  background: var(--cell-bg, var(--card));
+}
+/* The keyboard works the table's own header row, so the copy steps aside while that row holds the focus, which
+   brings the row out from under the page's header. */
+.tbl:has(> .scroll > table > thead :focus-visible) > .tbl-head {
+  visibility: hidden;
+}
+.tbl > .scroll > table > thead th {
+  scroll-margin-top: var(--bar-h, 0px);
+}
+/* A wide table's bar, as magpie's .led-hscroll: under the table, or on the window's bottom edge while the table
+   runs past it. Its grid area spans the table, the room it may move in. */
+.tbl.wide {
+  grid-template-rows: auto 10px;
+}
+.hscroll {
+  grid-area: 1 / 1 / 3;
+  align-self: end;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* the bar alone, drawn by the shared scroll bar rule in magpie.css */
+  height: 8px;
+  background: var(--card);
+}
+.hscroll > div {
+  height: 1px;
+}
+/* Headers keep one line, as magpie's do. */
+.tbl th,
+.subscription-card th {
   white-space: nowrap;
+}
+/* While columns lie to its left, the first column stays in view, a rule on its edge, as the others scroll sideways.
+   It sticks only then, and TableScroll marks the box in the frame of the scroll that needs it: in WebKit, scrolling
+   a tall table whose every row holds a sticky cell stalls now and then for up to a second. Weighing no more than a
+   class, the rule lets a row's hover, pick or open shade reach this cell as the rest of the row. */
+:where(
+    .tbl.more-left > .scroll > table > * > tr:not(.sub, .empty-row),
+    .tbl.more-left > .tbl-head > .tbl-head-view > table > thead > tr
+  )
+  > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--cell-bg, var(--card));
+  box-shadow: inset -1px 0 0 var(--line);
+}
+/* Columns cut on the right fade into the card's shade under a band laid over the box's right edge, which stays as
+   the columns scroll. A mask on the box would fade them as well, but WebKit composites a mask as tall as the table,
+   and drawing it stalls scrolling now and then for hundreds of milliseconds. */
+.tbl.more-right::after {
+  content: "";
+  grid-area: 1 / 1;
+  justify-self: end;
+  width: var(--fade-w);
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--cell-bg, var(--card)));
+}
+/* Low-value columns leave a narrow table (.opt-col below 980px, .opt-col-sm below 800px); what they held moves
+   into a neighbouring cell as a .narrow-only line where it still matters. */
+/* a long model or key name keeps one line and ends in an ellipsis; its title holds it whole */
+.clip {
+  display: inline-block;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+div.clip {
+  display: block;
+}
+.narrow-only,
+.th-short {
+  display: none;
+}
+/* a long key name takes at most a share of the table's box, so the ranking fits its card at every width; its title
+   holds it whole (narrow tables cut it shorter below) */
+span.cell-name {
+  display: inline-block;
+  max-width: min(320px, 28cqw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+@container (max-width: 980px) {
+  .opt-col,
+  .th-full {
+    display: none;
+  }
+  .th-short {
+    display: inline;
+  }
+  .narrow-only {
+    display: block;
+  }
+  .clip,
+  td .brand-inline {
+    max-width: 170px;
+  }
+  .scroll .msg {
+    max-width: 280px;
+  }
+  span.cell-name {
+    max-width: 170px;
+  }
+}
+@container (max-width: 800px) {
+  .opt-col-sm {
+    display: none;
+  }
+  .scroll td.share-cell {
+    min-width: 0;
+  }
+  .scroll td.share-cell .quota-track {
+    display: none;
+  }
+  .clip,
+  td .brand-inline {
+    max-width: 130px;
+  }
+  .scroll .msg {
+    min-width: 130px;
+    max-width: 240px;
+  }
 }
 .msg {
   min-width: 180px;
   max-width: 420px;
   color: var(--fg-2);
+  /* a message wraps within its width, in a cell that keeps one line too: a long one would reach past the table */
+  white-space: normal;
   word-break: break-word;
 }
 .heat small {
   display: block;
-  color: var(--muted);
+  /* on a heat cell's accent tint, up to 30%, --fg-2 falls below 4.5:1 with a pale accent in dark; --fg keeps it */
+  color: var(--fg);
   font-size: 10.5px;
 }
 .pager {
@@ -992,10 +1225,10 @@ tfoot td {
 .foot {
   margin: 16px 0 0;
   font-size: 10.5px;
-  color: var(--faint);
+  color: var(--ctl-fg);
 }
 
-/* 费用列柔和占比微条 */
+/* Soft share micro-bar in the cost column */
 .cost-bar-wrap {
   position: relative;
   display: inline-flex;
@@ -1020,7 +1253,7 @@ tfoot td {
   opacity: 0.82;
 }
 
-.chart svg {
+.chart > svg {
   display: block;
   width: 100%;
 }
@@ -1034,6 +1267,52 @@ tfoot td {
 }
 .chart .axis {
   stroke: var(--line);
+}
+/* Copy and Save as an image (ChartImageTools) in a chart's top right corner, shown while the pointer or the focus
+   is on the chart, or a note of what they did is up */
+.chart,
+.ai-vis-donut,
+.ai-vis-trend {
+  position: relative;
+}
+.chart-tools {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--card);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+:is(.chart, .ai-vis-donut, .ai-vis-trend):hover > .chart-tools,
+.chart-tools:focus-within,
+.chart-tools.shown {
+  opacity: 1;
+}
+@media (hover: none) {
+  .chart-tools {
+    opacity: 1;
+  }
+}
+.chart-tools-note {
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.chart-tools-note:empty {
+  display: none;
+}
+.chart-tools-note.bad {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--red-ink);
 }
 .legend {
   display: flex;
@@ -1061,36 +1340,55 @@ tfoot td {
   z-index: 40;
 }
 
-/* 顶部细进度条（仅当请求真正超过 750ms 卡顿时才淡入显示，日常交互零闪烁） */
-@keyframes busy-bar {
+/* A view or part of one being loaded: magpie's indeterminate bar (.si-bar), a tinted track a sweep runs along, on
+   the header's lower edge, where the view stage begins and which stays in view however far the page is scrolled.
+   Drawn over the edge, it moves nothing. */
+body.busy .page-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background:
+    linear-gradient(90deg, transparent, var(--accent)) no-repeat,
+    color-mix(in srgb, var(--accent) 10%, transparent);
+  /* the sweep is 22% wide; -28% and 158% put it just past either end */
+  background-size:
+    22% 100%,
+    auto;
+  animation:
+    busy-sweep 2.2s cubic-bezier(0.5, 0, 0.3, 1) infinite,
+    busy-in 0.2s ease-out;
+  pointer-events: none;
+}
+@keyframes busy-sweep {
   from {
-    transform: translateX(-60%);
+    background-position:
+      -28% 0,
+      0 0;
   }
   to {
-    transform: translateX(220%);
+    background-position:
+      158% 0,
+      0 0;
   }
 }
-@keyframes busy-fade {
+@keyframes busy-in {
   from {
     opacity: 0;
   }
+}
+@keyframes busy-pulse {
   to {
-    opacity: 0.85;
+    opacity: 0.35;
   }
 }
-body.busy::before {
-  content: "";
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 45%;
-  height: 2px;
-  z-index: 999;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  animation:
-    busy-bar 0.95s ease-in-out infinite,
-    busy-fade 0.22s ease-out both;
-  pointer-events: none;
+@media (prefers-reduced-motion: reduce) {
+  body.busy .page-head::after {
+    background: var(--accent);
+    animation: busy-pulse 0.8s linear infinite alternate;
+  }
 }
 
 .trend-split {
@@ -1106,11 +1404,23 @@ body.busy::before {
 }
 .ranking {
   display: grid;
+  /* one column as wide as the card: an auto column takes the longest name's width and pushes the figures out */
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   align-content: start;
 }
-.ranking .quota,
-.key-shares .quota {
+.ranking .quota-labels {
+  flex-wrap: nowrap;
+}
+.ranking .quota-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ranking .quota-n {
+  flex: none;
+}
+.ranking .quota {
   cursor: pointer;
 }
 .ranking .dot {
@@ -1118,16 +1428,19 @@ body.busy::before {
   height: 7px;
   margin-right: 5px;
 }
+/* A text field is told apart from the page by its border alone, which needs 3:1 (WCAG 1.4.11); magpie's --line is
+   about 1.2:1. The popups' searches, the calendar's times, the settings fields and the AI composer take the same
+   border. */
 .search-box {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 27px;
   padding: 0 9px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--muted);
   border-radius: 7px;
   background: var(--card-2);
-  color: var(--faint);
+  color: var(--muted);
   transition: border-color 0.14s;
 }
 .search-box:focus-within {
@@ -1141,13 +1454,6 @@ body.busy::before {
   width: 196px;
   font-size: 12px;
   outline: none;
-  color: var(--fg);
-}
-th.sortable {
-  cursor: pointer;
-  user-select: none;
-}
-th.sortable:hover {
   color: var(--fg);
 }
 .caret {
@@ -1171,12 +1477,32 @@ th.sortable:hover {
 tr:hover .caret {
   color: var(--fg-2);
 }
+/* An open row and its details are one block of one neutral shade, with no rule or box of their own; a table in the
+   details takes the shade too (--cell-bg) */
+tbody tr[aria-expanded="true"] > td,
 tr.sub > td {
-  padding: 0 0 10px;
+  --cell-bg: var(--card-2);
   background: var(--card-2);
 }
+tr.sub > td {
+  padding: 0 0 10px;
+}
+/* A row's details take the width its table has and never set it: what they hold counts for nothing in the
+   columns' widths, so opening a row moves no column */
+tr.sub > td > * {
+  contain: inline-size;
+  overflow-wrap: anywhere;
+}
+/* In a table wider than its box, they stay in the box's view as the columns scroll by, clear of the fade on its
+   right */
+.tbl.wide > .scroll > table > tbody > tr.sub > td > * {
+  position: sticky;
+  left: 0;
+  max-width: calc(100cqw - var(--box-pad, 0px) - var(--fade-w));
+}
+/* details start at the row's own left edge, as its first cell does */
 .sub-panel {
-  padding: 8px 12px 0;
+  padding: 8px 0 0;
 }
 .sub-panel .chip {
   height: 22px;
@@ -1194,17 +1520,6 @@ td.share-cell .quota-track {
 td.picked-cell {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
-.pop .hint {
-  padding: 8px 12px 0;
-  font-size: 11px;
-  color: var(--muted);
-}
-.pop textarea.export {
-  margin: 8px 12px 12px;
-  height: 220px;
-  font: 11px / 1.45 var(--magpie-code, ui-monospace, monospace);
-  resize: vertical;
-}
 .toast {
   left: 50%;
   bottom: 24px;
@@ -1213,6 +1528,23 @@ td.picked-cell {
 }
 .section .segs {
   margin-right: 4px;
+}
+/* magpie's .opt is --muted, 3.3:1 on a light pill; the plugin's switches take the controls' --ctl-fg for 4.5:1 */
+.segs .opt:not(.on) {
+  color: var(--ctl-fg);
+}
+.segs .opt:hover:not(.on) {
+  color: var(--fg);
+}
+/* magpie's badges, chip hover, pace warning and today mark take the raw semantic colours, 3.7-4.5:1 in light */
+.badge {
+  color: var(--amber-ink);
+}
+.chip:hover {
+  color: var(--accent-ink);
+}
+.quota-reset .quota-pace.over {
+  color: var(--amber-ink);
 }
 .notice {
   margin: 8px 0 4px;
@@ -1225,11 +1557,15 @@ td.picked-cell {
 }
 .parts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 12px 24px;
   margin-top: 14px;
   padding-top: 10px;
   border-top: 1px solid var(--line-2);
+}
+/* a ranking row's hover shade reaches 7px past its text, which at a row's edges would pass the table's box */
+tr.sub .parts {
+  padding-inline: 7px;
 }
 .subscription-head .label + .text.action {
   margin-left: -4px;
@@ -1237,8 +1573,17 @@ td.picked-cell {
 .subscription-card > .segs {
   margin: 12px 0 4px;
 }
-td:first-child .mono {
+:where(tr:not(.sub)) > td:first-child .mono,
+.cell-name {
   white-space: nowrap;
+}
+/* a session keeps its id and its time on one line each, as magpie's tables keep cells; its folder takes a share of
+   the table's box, so from 1000px the table fits its card */
+td.sess-cell {
+  white-space: nowrap;
+}
+td.sess-cell .folder-tag {
+  max-width: min(180px, 14cqw);
 }
 table.problems td {
   vertical-align: middle;
@@ -1289,7 +1634,7 @@ table.problems td.when .badge {
   margin-top: 0;
 }
 
-/* 顶部异常/额度预警条 */
+/* Top anomaly / quota warning bar */
 .alerts {
   display: flex;
   flex-wrap: wrap;
@@ -1302,6 +1647,7 @@ table.problems td.when .badge {
   gap: 6px;
   padding: 5px 11px;
   border-radius: 8px;
+  font: inherit;
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
@@ -1313,32 +1659,29 @@ table.problems td.when .badge {
 }
 .alert-item.danger {
   background: var(--red-soft);
-  color: var(--red);
+  color: var(--red-ink);
   border-color: color-mix(in srgb, var(--red) 28%, transparent);
 }
 .alert-item.warn {
   background: var(--amber-soft);
-  color: var(--amber);
+  color: var(--amber-ink);
   border-color: color-mix(in srgb, var(--amber) 28%, transparent);
 }
 
-/* 较上周期变化 */
+/* Change from the previous period */
 .delta {
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
   margin-top: 1px;
 }
 .delta.up {
-  color: var(--amber);
+  color: var(--amber-ink);
 }
 .delta.down {
-  color: var(--green);
-}
-.delta.flat {
-  color: var(--faint);
+  color: var(--green-ink);
 }
 
-/* 趋势图联动与可点击柱子 */
+/* Linked trend chart and clickable bars */
 .chart rect.seg-bar {
   transition: opacity 0.12s;
 }
@@ -1369,22 +1712,22 @@ table.problems td.when .badge {
   background: none;
 }
 
-/* 徽章与消耗曲线 */
+/* Badges and usage curves */
 .badge {
   white-space: nowrap;
   flex-shrink: 0;
 }
 .badge.danger {
   background: var(--red-soft);
-  color: var(--red);
+  color: var(--red-ink);
 }
 .badge.warn {
   background: var(--amber-soft);
-  color: var(--amber);
+  color: var(--amber-ink);
 }
 .badge.ok {
   background: var(--green-soft);
-  color: var(--green);
+  color: var(--green-ink);
 }
 .burn-row {
   display: flex;
@@ -1412,7 +1755,7 @@ table.problems td.when .badge {
   stroke: var(--red);
 }
 
-/* 失败组内联样例 */
+/* Inline samples in failure groups */
 .sample-head {
   display: flex;
   align-items: center;
@@ -1428,7 +1771,7 @@ table.problems td.when .badge {
   font-size: 11.5px;
 }
 
-/* 明细与会话视图 */
+/* Request details and session views */
 .req-bar {
   display: flex;
   flex-wrap: wrap;
@@ -1453,66 +1796,63 @@ table.problems td.when .badge {
   font-size: 10.5px;
   font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
 }
-.ok-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--green);
-  margin-right: 4px;
-  vertical-align: 1px;
-}
-.err-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--red);
-  margin-right: 4px;
-  vertical-align: 1px;
-}
-.warn-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--amber);
-  margin-right: 4px;
-  vertical-align: 1px;
-}
+.ok-dot,
+.err-dot,
+.warn-dot,
 .muted-dot {
   display: inline-block;
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--faint);
   margin-right: 4px;
   vertical-align: 1px;
 }
+.ok-dot {
+  background: var(--green);
+}
+.err-dot {
+  background: var(--red);
+}
+.warn-dot {
+  background: var(--amber);
+}
+.muted-dot {
+  background: var(--faint);
+}
+/* a long session id ends in an ellipsis, so a cut one never reads as whole; its title holds it whole */
 .sess-id {
+  display: inline-block;
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
   font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
   font-size: 12px;
   font-weight: 550;
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
-/* 脱离 bridge 时的表格基础兜底 */
+/* Plain element rules, not wrapped in :where(): they outweigh the bridge's :where() base rules, so they apply with or
+   without the bridge, which supplies what they leave unset. */
 table {
   width: 100%;
   border-collapse: collapse;
   text-align: left;
 }
 th {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-2);
   border-bottom: 1px solid var(--line);
 }
 td {
   border-bottom: 1px solid var(--line-2);
 }
 a {
-  color: var(--accent);
+  color: var(--accent-ink);
   text-decoration: none;
   cursor: pointer;
 }
@@ -1524,405 +1864,7 @@ a:hover {
   scroll-margin-top: 64px;
 }
 
-/* ============================== AI 助手：全视口布局 + 居中迎宾区 ============================== */
-html:has(body.is-ai) {
-  height: 100%;
-  overflow: hidden;
-}
-body.is-ai {
-  height: 100%;
-  max-width: none;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  box-sizing: border-box;
-}
-body.is-ai #app {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-body.is-ai header.bar {
-  flex: none;
-  position: static;
-  margin: 0;
-  padding: 9px 20px 0;
-  border-bottom: 1px solid var(--line);
-}
-body.is-ai header.bar .page-head {
-  max-width: 1440px;
-  margin: 0 auto;
-  width: 100%;
-}
-
-.ai-main {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-}
-.ai-inner {
-  width: 100%;
-  max-width: 880px;
-  margin: 0 auto;
-  padding: 16px 20px 20px;
-  box-sizing: border-box;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-}
-
-.ai-empty {
-  margin: 48px 0 auto;
-  padding: 0 0 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.ai-empty-head {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--muted);
-  padding: 0 2px;
-}
-.ai-quick-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 4px 12px;
-}
-.ai-quick-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  text-align: left;
-  border: 1px solid transparent;
-  background: transparent;
-  cursor: pointer;
-  font: inherit;
-  transition:
-    background-color 0.13s,
-    border-color 0.13s;
-}
-.ai-quick-row:hover {
-  background: var(--card);
-  border-color: var(--line-2);
-}
-.ai-quick-row-body {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.ai-quick-row b {
-  font-size: 12.5px;
-  font-weight: 550;
-  color: var(--fg);
-}
-.ai-quick-row span {
-  font-size: 11.5px;
-  color: var(--muted);
-  line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ai-quick-row-arrow {
-  flex: none;
-  font-size: 12px;
-  color: var(--faint);
-  transition:
-    color 0.13s,
-    transform 0.13s;
-}
-.ai-quick-row:hover .ai-quick-row-arrow {
-  color: var(--fg-2);
-  transform: translate(1px, -1px);
-}
-
-.ai-stream {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.ai-msg-user {
-  align-self: flex-end;
-  max-width: 82%;
-  padding: 8px 12px;
-  border-radius: 10px 10px 3px 10px;
-  background: var(--accent-soft);
-  color: var(--fg);
-  font-size: 13px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.ai-tool {
-  align-self: flex-start;
-  max-width: 100%;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-.ai-tool summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 6px 2px 0;
-  border-radius: 5px;
-  cursor: pointer;
-  list-style: none;
-  user-select: none;
-  transition: color 0.12s;
-}
-.ai-tool summary:hover {
-  color: var(--fg-2);
-}
-.ai-tool summary::-webkit-details-marker {
-  display: none;
-}
-.ai-tool summary::before {
-  content: "";
-  width: 4.5px;
-  height: 4.5px;
-  margin-left: 1px;
-  margin-right: 2px;
-  border-right: 1.4px solid var(--muted);
-  border-bottom: 1.4px solid var(--muted);
-  border-radius: 0.5px;
-  transform: rotate(-45deg);
-  transition: transform 0.14s var(--ease);
-  flex-shrink: 0;
-}
-.ai-tool[open] summary::before {
-  transform: rotate(45deg);
-}
-.ai-tool summary b {
-  color: var(--fg-2);
-  font-weight: 500;
-}
-.ai-tool-body {
-  margin: 4px 0 2px;
-  padding: 4px 0 4px 10px;
-  border: 0;
-  border-left: 2px solid var(--line);
-  max-height: 240px;
-  overflow: auto;
-  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--fg-2);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.ai-msg-bot {
-  padding: 2px 0;
-  border-radius: 0;
-  background: transparent;
-  border: 0;
-}
-.ai-msg-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-  padding-top: 6px;
-  border-top: 1px solid var(--line-2);
-  font-size: 11px;
-  color: var(--faint);
-}
-.ai-status-bar {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  align-self: flex-start;
-  padding: 3px 0;
-  border: 0;
-  background: transparent;
-  font-size: 12px;
-  color: var(--muted);
-}
-.ai-err-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.ai-spinner {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--line);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* 待确认 magpie 操作（左竖线强调，不多层套边框） */
-.ai-action {
-  padding: 10px 13px;
-  border-radius: 6px;
-  background: var(--card-2);
-  border: 0;
-  border-left: 3px solid var(--accent);
-}
-.ai-action.done {
-  border-left-color: var(--green);
-}
-.ai-action.failed {
-  border-left-color: var(--red);
-}
-.ai-action.canceled {
-  opacity: 0.68;
-  border-left-color: var(--line);
-}
-.ai-action-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.ai-action-head b {
-  font-size: 13px;
-  color: var(--fg);
-}
-.ai-action-reason {
-  margin: 5px 0 8px;
-  font-size: 12px;
-  color: var(--fg-2);
-}
-.ai-action-cmd {
-  padding: 6px 10px;
-  border-radius: 5px;
-  background: var(--bg);
-  border: 0;
-  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
-  font-size: 11.5px;
-  color: var(--fg);
-  overflow-x: auto;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-.ai-action-btns {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 9px;
-}
-.ai-action-out {
-  margin-top: 8px;
-  padding: 6px 10px;
-  border-radius: 5px;
-  background: var(--green-soft);
-  color: var(--green);
-  font-size: 12px;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.ai-action.failed .ai-action-out {
-  background: var(--red-soft);
-  color: var(--red);
-}
-.ai-action.canceled .ai-action-out {
-  background: var(--pill);
-  color: var(--muted);
-}
-.ai-batch-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--card-2);
-  border: 0;
-  font-size: 12px;
-  color: var(--fg-2);
-}
-
-/* 弹出选择列表（层级高于共视 AI 悬浮窗 620，保证浮窗内点选历史/模型永不遮挡） */
-.pop {
-  z-index: 660;
-}
-.pop ul.opts li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 8px;
-  border-radius: 7px;
-  cursor: pointer;
-}
-.pop ul.opts li .check {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  flex: none;
-  margin-left: 0;
-  color: var(--accent);
-}
-.pop ul.opts li .name {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--fg);
-}
-.pop ul.opts li .n {
-  flex: none;
-  margin-left: 4px;
-  font-size: 11px;
-  color: var(--faint);
-  font-variant-numeric: tabular-nums;
-}
-.pop ul.opts li .pop-del {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  margin-left: 2px;
-  border-radius: 5px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--faint);
-  font-size: 13px;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0;
-  transition:
-    opacity 0.12s,
-    background 0.12s,
-    color 0.12s;
-}
-.pop ul.opts li:hover .pop-del,
-.pop ul.opts li.sel .pop-del {
-  opacity: 1;
-}
-.pop ul.opts li .pop-del:hover {
-  color: var(--red);
-  background: var(--red-soft);
-}
-.pop ul.opts li.empty {
-  justify-content: center;
-  color: var(--faint);
-  cursor: default;
-}
-
-/* 实时流量（trace 路由决策与 Prompt Token 构成） */
+/* Live traffic (trace routing decisions and prompt token breakdown) */
 .folder-tag {
   display: inline-block;
   max-width: 180px;
@@ -1936,6 +1878,50 @@ body.is-ai header.bar .page-head {
   color: var(--fg-2);
   font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
   font-size: 10.5px;
+}
+/* The model and routing cells take a share of the table's box, so beside magpie's sidebar the table keeps to its
+   card and the duration stays in view; 16cqw is within their caps at every width. */
+.live-table td.live-shrink :is(.clip, .folder-tag) {
+  max-width: min(200px, 16cqw);
+}
+.live-table td.live-shrink .folder-tag {
+  max-width: min(180px, 16cqw);
+}
+/* An account cooling down, drawn as magpie draws an account (.ag-acc): its address as written, cut short rather
+   than widening the row. */
+.cooldowns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.acct-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--fg-2);
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.acct-chip .v {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.acct-chip .when {
+  flex: none;
+  color: var(--amber-ink);
 }
 .prompt-bar {
   display: flex;
@@ -1965,15 +1951,12 @@ body.is-ai header.bar .page-head {
 }
 .live-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 16px;
   margin-top: 8px;
 }
 .live-box {
   padding: 4px 0;
-  border-radius: 0;
-  background: transparent;
-  border: 0;
   font-size: 11.5px;
 }
 .live-box > b {
@@ -2013,31 +1996,8 @@ body.is-ai header.bar .page-head {
   color: var(--muted);
 }
 .acct-win-toggle summary {
-  cursor: pointer;
   user-select: none;
-  list-style: none;
-  display: inline-flex;
-  align-items: center;
   gap: 4px;
-}
-.acct-win-toggle summary::-webkit-details-marker {
-  display: none;
-}
-.acct-win-toggle summary::before {
-  content: "";
-  width: 4.5px;
-  height: 4.5px;
-  margin-left: 1px;
-  margin-right: 2px;
-  border-right: 1.4px solid currentColor;
-  border-bottom: 1.4px solid currentColor;
-  border-radius: 0.5px;
-  transform: rotate(-45deg);
-  transition: transform 0.14s var(--ease);
-  flex-shrink: 0;
-}
-.acct-win-toggle[open] summary::before {
-  transform: rotate(45deg);
 }
 .acct-win-toggle summary:hover {
   color: var(--fg);
@@ -2053,11 +2013,13 @@ body.is-ai header.bar .page-head {
 .req-row {
   cursor: pointer;
 }
+/* A request's time is as wide as it is written in records and live traffic alike; the room a table has to spare
+   goes to its names. */
+.time-col {
+  width: 1%;
+}
 .req-detail {
-  padding: 6px 0 6px 12px;
-  background: transparent;
-  border-left: 2px solid var(--line);
-  border-radius: 0;
+  padding: 2px 0 4px;
   font-size: 12px;
   display: flex;
   flex-direction: column;
@@ -2067,71 +2029,11 @@ body.is-ai header.bar .page-head {
   padding: 7px 10px;
   border-radius: 6px;
   background: var(--red-soft);
-  color: var(--red);
+  color: var(--red-ink);
   font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
   font-size: 11.5px;
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-/* 固定底部输入栏（全屏 AI 页单层输入盒；工具栏按钮无边框平铺，不再套小盒） */
-.ai-dock {
-  flex: none;
-  padding: 6px 20px 14px;
-  background: var(--bg);
-  border-top: 0;
-}
-.ai-dock-inner {
-  max-width: 880px;
-  margin: 0 auto;
-}
-.ai-box {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 9px 11px 8px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--card);
-  transition: border-color 0.14s;
-}
-.ai-box:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 70%, var(--line));
-}
-.ai-textarea {
-  width: 100%;
-  min-height: 24px;
-  max-height: 140px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--fg);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  resize: none;
-  outline: none;
-  box-sizing: border-box;
-}
-.ai-box-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.ai-box-bar .text.action {
-  height: 26px;
-  font-size: 12px;
-  padding: 0 7px;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--muted);
-}
-.ai-box-bar .text.action:hover {
-  border-color: transparent;
-  background: var(--pill);
-  color: var(--fg);
 }
 
 .btn-primary {
@@ -2140,7 +2042,7 @@ body.is-ai header.bar .page-head {
   border: 0;
   border-radius: 6px;
   background: var(--accent);
-  color: var(--accent-fg, #fff);
+  color: var(--accent-fg);
   font: inherit;
   font-size: 12px;
   font-weight: 500;
@@ -2155,294 +2057,25 @@ body.is-ai header.bar .page-head {
   opacity: 0.5;
   cursor: not-allowed;
 }
-.btn-stop {
-  height: 28px;
-  padding: 0 11px;
-  border: 1px solid var(--red);
-  border-radius: 6px;
-  background: var(--red-soft);
-  color: var(--red);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-}
 
-.ai-output {
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--fg);
-}
-.ai-output h1,
-.ai-output h2,
-.ai-output h3,
-.ai-output h4,
-.ai-output h5,
-.ai-output h6 {
-  margin: 12px 0 5px;
-  font-weight: 600;
-  color: var(--fg);
-  line-height: 1.35;
-}
-.ai-output h1:first-child,
-.ai-output h2:first-child,
-.ai-output h3:first-child {
-  margin-top: 0;
-}
-.ai-output h2 {
-  font-size: 15px;
-}
-.ai-output h3 {
-  font-size: 13.5px;
-}
-.ai-output p {
-  margin: 6px 0;
-}
-.ai-output ul,
-.ai-output ol {
-  margin: 6px 0;
-  padding-left: 20px;
-}
-.ai-output li {
-  margin: 3px 0;
-}
-.ai-output code {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--pill);
-  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
-  font-size: 11.5px;
-}
-.ai-output pre {
-  margin: 8px 0;
-  padding: 9px 12px;
-  border-radius: 6px;
-  background: var(--card-2);
-  border: 0;
-  overflow-x: auto;
-}
-.ai-output pre code {
-  padding: 0;
-  background: none;
-}
-.ai-output hr {
-  border: 0;
-  border-top: 1px solid var(--line-2);
-  margin: 12px 0;
-}
-.ai-output table {
-  margin: 8px 0;
-  font-size: 12px;
-}
-.ai-output th,
-.ai-output td {
-  padding: 5px 8px;
-}
-.ai-cursor {
-  display: inline-block;
-  width: 7px;
-  height: 14px;
-  margin-left: 3px;
-  vertical-align: -2px;
-  background: var(--accent);
-  border-radius: 1px;
-  animation: blink 1s steps(2, start) infinite;
-}
-@keyframes blink {
-  to {
-    opacity: 0;
+/* In a narrow AI dashboard panel the card's note goes under its title. Kept here rather than in ai.css so that the
+   phone rule below, of equal specificity, still sets the gap under the title. */
+@container ai-panel (max-width: 300px) {
+  .subscription-head {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .subscription-head > .plan {
+    flex: 1 1 100%;
+    margin-left: 0;
   }
 }
 
-/* AI 生成的可视化图表（细分割线平铺呈现，取消外框与内部小卡片双重套框） */
-.ai-vis {
-  padding: 11px 0;
-  border-radius: 0;
-  background: transparent;
-  border: 0;
-  border-top: 1px solid var(--line-2);
-  border-bottom: 1px solid var(--line-2);
-}
-.ai-vis-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-.ai-vis-head b {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--fg);
-}
-.ai-vis-head span {
-  font-size: 11px;
-  color: var(--muted);
-}
-.ai-vis-kpis {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 10px 14px;
-}
-.ai-vis-kpi {
-  padding: 2px 0;
-  border-radius: 0;
-  background: transparent;
-  border: 0;
-}
-.ai-vis-kpi .k {
-  font-size: 11px;
-  color: var(--muted);
-}
-.ai-vis-kpi .v {
-  font-size: 17px;
-  font-weight: 600;
-  margin-top: 2px;
-  font-variant-numeric: tabular-nums;
-  color: var(--fg);
-}
-.ai-vis-kpi.ok .v {
-  color: var(--green);
-}
-.ai-vis-kpi.warn .v {
-  color: var(--amber);
-}
-.ai-vis-kpi.danger .v {
-  color: var(--red);
-}
-.ai-vis-kpi .s {
-  font-size: 10.5px;
-  color: var(--muted);
-  margin-top: 2px;
-}
-.ai-vis-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.ai-vis-bar-row {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.ai-vis-bar-top {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 12px;
-}
-.ai-vis-bar-top .k {
-  color: var(--fg);
-  font-weight: 500;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ai-vis-bar-top .s {
-  color: var(--muted);
-  font-size: 11px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ai-vis-bar-top .v {
-  margin-left: auto;
-  flex: none;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--fg);
-}
-.ai-vis-track {
-  position: relative;
-  height: 7px;
-  border-radius: 4px;
-  background: var(--pill);
-  overflow: hidden;
-}
-.ai-vis-track.has-tick {
-  overflow: visible;
-}
-.ai-vis-track i {
-  display: block;
-  height: 100%;
-  border-radius: 4px;
-  background: var(--accent);
-}
-.ai-vis-track.ok i {
-  background: var(--green);
-}
-.ai-vis-track.warn i {
-  background: var(--amber);
-}
-.ai-vis-track.danger i {
-  background: var(--red);
-}
-.ai-vis-donut {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 18px;
-}
-.ai-vis-donut svg {
-  flex: none;
-}
-.ai-vis-legend {
-  flex: 1;
-  min-width: 200px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.ai-vis-leg-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 12px;
-}
-.ai-vis-leg-row .k {
-  color: var(--fg);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ai-vis-leg-row .s {
-  color: var(--muted);
-  font-size: 11px;
-}
-.ai-vis-leg-row .v {
-  margin-left: auto;
-  flex: none;
-  font-variant-numeric: tabular-nums;
-  color: var(--fg-2);
-  font-weight: 500;
-}
-.ai-vis-trend {
-  width: 100%;
-  overflow-x: auto;
-}
-.ai-vis-trend svg {
-  display: block;
-  width: 100%;
-}
-.ai-vis-trend text {
-  font-size: 10.5px;
-  fill: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-.ai-vis-trend line {
-  stroke: var(--line-2);
-}
-
-/* ============================== 触屏与移动端（≤ 720px）全面适配 ============================== */
+/* ============================== Touch and mobile (≤ 720px) layout ============================== */
 @media (hover: none), (pointer: coarse) {
-  .acct-actions {
-    opacity: 1;
-  }
-  .pop ul.opts li .pop-del {
-    opacity: 0.75;
+  /* an account card's buttons, tapped with a finger, are at least 28px tall */
+  .acct-actions .text {
+    padding: 6px 7px;
   }
   .chip .x {
     opacity: 0.75;
@@ -2450,6 +2083,15 @@ body.is-ai header.bar .page-head {
 }
 
 @media (max-width: 720px) {
+  /* a section's note takes a line of its own under its title and switch */
+  .section {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .section > .faint {
+    order: 1;
+    flex-basis: 100%;
+  }
   html {
     max-width: 100%;
     overflow-x: clip;
@@ -2461,80 +2103,12 @@ body.is-ai header.bar .page-head {
     box-sizing: border-box;
   }
 
-  /* 顶栏：左侧可横滑导航栏 + 右侧固定纯图标操作，绝不撑宽页面 */
   header.bar {
-    margin: 0 -12px 0;
-    padding: 6px 10px 0;
-    max-width: 100vw;
-    box-sizing: border-box;
-  }
-  body.is-ai header.bar {
-    padding: 6px 10px 0;
-  }
-  .page-head {
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .page-head > .grow {
-    display: none;
-  }
-  .ptabs {
-    flex: 1 1 auto;
-    min-width: 0;
-    padding: 0;
-    gap: 2px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-  }
-  .ptabs::-webkit-scrollbar {
-    display: none;
-  }
-  .ptabs button {
-    height: 36px;
-    padding: 0 11px;
-    gap: 5px;
-    font-size: 12.5px;
-    border: 0;
-    border-bottom: 2px solid transparent;
-    border-radius: 7px 7px 0 0;
-  }
-  .ptabs button.on {
-    height: 36px;
-    margin-bottom: 0;
-    padding-bottom: 0;
-    background: transparent;
-    color: var(--fg);
-    border-bottom-color: var(--accent);
-  }
-  .ptabs button.on::before,
-  .ptabs button.on::after {
-    display: none;
-  }
-  .head-global {
-    padding-bottom: 2px;
-    gap: 2px;
-    flex: none;
-  }
-  .head-global .text {
-    width: 34px;
-    height: 34px;
-    padding: 0;
-    justify-content: center;
-  }
-  .head-global .btn-txt {
-    display: none;
-  }
-  .head-global .cfg-dot {
-    position: absolute;
-    top: 6px;
-    right: 6px;
-    margin: 0;
+    margin: 0 -12px;
+    padding: 0 12px;
   }
 
-  /* 筛选工具栏：分段器独立横滑，筛选胶囊紧凑换行 */
+  /* Filter toolbar: segmented controls scroll horizontally on their own, filter pills wrap compactly */
   .view-bar {
     margin: 8px 0 6px;
     padding-bottom: 8px;
@@ -2543,12 +2117,11 @@ body.is-ai header.bar .page-head {
   .usage-head .sep {
     display: none;
   }
-  /* 全站所有分段器统一可横向顺滑滑动，绝不切半截 */
+  /* Every segmented control scrolls smoothly horizontally instead of being cut off */
   .segs {
     max-width: 100%;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
     box-sizing: border-box;
   }
   .segs::-webkit-scrollbar {
@@ -2565,18 +2138,8 @@ body.is-ai header.bar .page-head {
     padding: 0 9px;
     font-size: 12px;
   }
-  .view-actions {
-    width: 100%;
-    margin-left: 0;
-    justify-content: flex-end;
-    padding-top: 2px;
-  }
-  .btn-ai-cta,
-  .view-actions .text {
-    height: 30px;
-  }
 
-  /* 卡片头自动折行：彻底避免「用量趋势与分布」标题被挤成竖排单字 */
+  /* Card headers wrap, so a title such as "Usage trend & breakdown" is never squeezed to one character per line */
   .subscription-card {
     padding: 11px 12px;
   }
@@ -2584,9 +2147,6 @@ body.is-ai header.bar .page-head {
     flex-wrap: wrap;
     row-gap: 7px;
     column-gap: 8px;
-  }
-  .subscription-head > b {
-    white-space: nowrap;
   }
   .subscription-head > .grow {
     display: none;
@@ -2599,7 +2159,6 @@ body.is-ai header.bar .page-head {
   }
   .subscription-head > .segs,
   .subscription-head > .search-box,
-  .subscription-head > .sort-pills,
   .subscription-head > .text.action {
     order: 3;
   }
@@ -2614,20 +2173,16 @@ body.is-ai header.bar .page-head {
     font-size: 16px;
   }
 
-  /* 总览 5 张 KPI：2 列紧凑排布，第 5 张自动跨满两列 */
+  /* Overview's 5 KPI tiles: two per row, the 5th stretched across */
   .kpis {
+    grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+  }
+  .kpis > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
   .kpis .subscription-card {
     padding: 10px 11px;
-  }
-  .kpis .subscription-card:last-child:nth-child(odd) {
-    grid-column: 1 / -1;
-  }
-  .kpi-value {
-    font-size: 19px;
-    margin: 4px 0 4px;
   }
   .kpi-sub {
     font-size: 10.5px;
@@ -2638,49 +2193,46 @@ body.is-ai header.bar .page-head {
     font-size: 10px;
   }
 
-  /* 账号卡片、双栏区域、实时流量、矩阵表：强制不超出手机屏 */
+  /* Account cards, two-column areas, live traffic and matrix tables: never wider than the phone screen */
   .cols,
   .accounts,
   .live-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
-  .accounts .subscription-head {
-    flex-wrap: nowrap;
-  }
-  .accounts .subscription-head > b {
-    white-space: nowrap;
-  }
   .acct-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px 10px;
   }
-  .acct-actions {
-    opacity: 1;
+  .tbl {
+    --box-pad: 4px;
+    margin: 0 calc(-1 * var(--box-pad));
   }
   .scroll {
     -webkit-overflow-scrolling: touch;
-    margin: 0 -4px;
-    padding: 0 4px;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(127, 127, 136, 0.35) transparent;
   }
-  .scroll::-webkit-scrollbar {
-    height: 5px;
+  .scroll,
+  .tbl-head-view {
+    padding: 0 var(--box-pad);
   }
-  .scroll::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .scroll::-webkit-scrollbar-thumb {
-    background: rgba(127, 127, 136, 0.35);
-    border-radius: 999px;
+  /* A stuck first column holds the box's content edge, so its shade reaches over the padding left of it, where
+     the scrolled columns would show */
+  :where(
+      .tbl.more-left > .scroll > table > * > tr:not(.sub, .empty-row),
+      .tbl.more-left > .tbl-head > .tbl-head-view > table > thead > tr
+    )
+    > :first-child::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 100%;
+    width: var(--box-pad);
+    background: inherit;
   }
 
-  /* 全站表格移动端防挤压：表头永不折成竖排单字，常规列单行横向滚动，长文本列保底 220px 宽 */
-  .scroll table th,
-  .sample-table th {
-    white-space: nowrap;
-  }
+  /* Tables on mobile: regular columns stay on one line and scroll horizontally, long text columns are at least
+     220px wide */
   .scroll table td,
   .sample-table td {
     white-space: nowrap;
@@ -2701,69 +2253,8 @@ body.is-ai header.bar .page-head {
   .subscription-card td {
     padding: 8px 8px;
   }
-  .ai-output table {
-    display: block;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    white-space: nowrap;
-  }
   .pager {
     flex-wrap: wrap;
     justify-content: center;
-  }
-
-  /* 弹层与下拉列表：触控友好高度 + 16px 搜索输入防 iOS 自动放大 */
-  .pop {
-    max-width: calc(100vw - 16px);
-  }
-  .pop input {
-    font-size: 16px;
-    height: 36px;
-  }
-  .pop ul.opts li {
-    height: 38px;
-    font-size: 13.5px;
-  }
-  .pop ul.opts li .pop-del {
-    width: 28px;
-    height: 28px;
-    font-size: 15px;
-  }
-
-  /* 全屏 AI 助手页移动端留白与安全区 */
-  .ai-subbar {
-    padding: 7px 12px;
-  }
-  .ai-subbar-title {
-    max-width: 160px;
-  }
-  .ai-inner {
-    padding: 12px 12px 16px;
-  }
-  .ai-empty {
-    margin-top: 16px;
-  }
-  .ai-quick-list {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .ai-msg-user {
-    max-width: 90%;
-  }
-  .ai-msg-bot {
-    padding: 11px 12px;
-  }
-  .ai-dock {
-    padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px));
-  }
-  .ai-textarea {
-    font-size: 16px;
-  }
-  .ai-vis-donut {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-  .ai-vis-legend {
-    min-width: 0;
-    width: 100%;
   }
 }

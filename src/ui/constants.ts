@@ -1,153 +1,178 @@
+// The page's label tables and layout lists. Ids, their order, and the lists and names the service or the
+// AI snapshot share are in src/shared/constants.ts; tables here are typed by them.
+import type { ApiDim, FilterKey, Metric, RecordSort, SessionSort, ViewId } from "../shared/constants";
+import { METRIC_NAMES, RECORD_SORTS, SESSION_SORTS } from "../shared/constants";
 import { msg } from "../shared/i18n";
+import type { Stat } from "../shared/types";
 
-export const PERIODS: readonly [string, string][] = [
-  ["tonight", msg("今晚")],
-  ["today", msg("今日")],
-  ["24h", msg("24 小时")],
-  ["yesterday", msg("昨天")],
-  ["7d", msg("7 天")],
-  ["30d", msg("30 天")],
-  ["all", msg("全部")],
-];
-
-export const VIEWS: readonly [string, string][] = [
-  ["overview", msg("总览")],
-  ["analysis", msg("多维分析")],
-  ["requests", msg("明细与会话")],
-  ["accounts", msg("账号与限额")],
-  ["anomalies", msg("失败与重试")],
-  ["ai", msg("AI 助手")],
-];
-
-export const KINDS: Record<string, string> = {
-  rejected: msg("本地拦截"),
-  error: msg("上游失败"),
-  canceled: msg("客户端中断"),
-  retried: msg("重试"),
-  ok: msg("成功"),
-};
-
-export const FILTERS = [
-  "callerKey",
-  "model",
-  "provider",
-  "agent",
-  "account",
-  "effort",
-  "access",
-  "status",
-  "endpoint",
-  "stop",
-  "session",
-] as const;
-
-export type FilterKey = (typeof FILTERS)[number];
-
-export const VIEW_FILTERS: Record<string, { pick: string[]; more: string[] }> = {
+/**
+ * Each view's filter buttons (`pick`) and the dimensions under "More". In a narrow window only the first
+ * `narrow` buttons stay; the rest join "More" while unset.
+ */
+export const VIEW_FILTERS: Record<Exclude<ViewId, "ai">, { pick: FilterKey[]; more: FilterKey[]; narrow?: number }> = {
   overview: {
     pick: ["callerKey", "model", "provider", "agent"],
-    more: ["account", "effort", "access", "status", "endpoint", "stop"],
+    more: [
+      "account",
+      "upstreamKey",
+      "requested",
+      "purpose",
+      "effort",
+      "tier",
+      "access",
+      "source",
+      "status",
+      "errorType",
+      "endpoint",
+      "stop",
+    ],
   },
   analysis: {
     pick: ["callerKey", "model", "provider", "agent"],
-    more: ["account", "effort", "access", "status", "endpoint", "stop"],
+    more: [
+      "account",
+      "upstreamKey",
+      "requested",
+      "purpose",
+      "effort",
+      "tier",
+      "access",
+      "source",
+      "status",
+      "errorType",
+      "endpoint",
+      "stop",
+    ],
   },
   requests: {
     pick: ["callerKey", "model", "provider", "agent"],
-    more: ["account", "status", "stop", "effort", "access", "endpoint"],
+    more: [
+      "account",
+      "upstreamKey",
+      "requested",
+      "purpose",
+      "status",
+      "errorType",
+      "stop",
+      "effort",
+      "tier",
+      "access",
+      "source",
+      "endpoint",
+    ],
   },
   accounts: {
-    pick: ["callerKey", "provider"],
-    more: [],
+    pick: ["callerKey", "provider", "account"],
+    more: ["model", "agent", "access"],
+    // Beside the account status switch, three buttons and "More" wrap to a third row below 880px.
+    narrow: 2,
   },
   anomalies: {
     pick: ["callerKey", "model", "provider", "status"],
-    more: ["agent", "account", "endpoint", "stop", "effort", "access"],
+    more: [
+      "errorType",
+      "agent",
+      "account",
+      "upstreamKey",
+      "requested",
+      "purpose",
+      "endpoint",
+      "stop",
+      "effort",
+      "access",
+      "source",
+    ],
   },
 };
 
-export const DIM_NAMES: Record<string, string> = {
-  callerKey: msg("网关 Key"),
-  model: msg("模型"),
-  provider: msg("供应商"),
-  account: msg("上游账号"),
-  agent: msg("Agent"),
-  effort: msg("推理强度"),
-  access: msg("接入方式"),
-  status: msg("状态码"),
-  endpoint: msg("接口"),
-  stop: msg("结束原因"),
-  session: msg("会话"),
-};
+export { DIM_NAMES } from "../shared/constants";
 
-export const METRICS: readonly [string, string][] = [
-  ["cost", msg("估算费用")],
-  ["calls", msg("请求")],
-  ["tokens", msg("总 Token")],
-  ["avgCost", msg("单次均价")],
-  ["hitRate", msg("缓存命中率")],
-  ["errors", msg("失败")],
-  ["rejected", msg("本地拦截")],
-  ["avgTtft", msg("首字延迟")],
-  ["avgMs", msg("平均耗时")],
-  ["tps", msg("输出速度")],
+/** The metric picker's order. */
+const METRIC_ORDER: readonly Metric[] = [
+  "cost",
+  "calls",
+  "tokens",
+  "input",
+  "output",
+  "cacheRead",
+  "cacheWrite",
+  "reasoning",
+  "avgCost",
+  "costPerMTok",
+  "hitRate",
+  "errors",
+  "failureRate",
+  "rejected",
+  "avgContext",
+  "avgQueue",
+  "avgTtft",
+  "p50Ttft",
+  "p95Ttft",
+  "avgMs",
+  "p50Ms",
+  "p95Ms",
+  "tps",
 ];
+
+export const METRICS: readonly [Metric, string][] = METRIC_ORDER.map((id) => [id, METRIC_NAMES[id]]);
 
 export const PRESETS: readonly [string, string, string][] = [
-  ["callerKey", "model", msg("Key × 模型")],
-  ["model", "day", msg("模型 × 日期")],
-  ["account", "callerKey", msg("账号 × Key")],
-  ["agent", "provider", msg("Agent × 供应商")],
-  ["model", "hourOfDay", msg("模型 × 时段")],
-  ["callerKey", "weekday", msg("Key × 星期")],
+  ["callerKey", "model", msg("Key × model")],
+  ["model", "day", msg("Model × date")],
+  ["account", "callerKey", msg("Account × Key")],
+  ["agent", "provider", msg("Agent × provider")],
+  ["model", "hourOfDay", msg("Model × time of day")],
+  ["callerKey", "weekday", msg("Key × day of week")],
 ];
 
-export const TREND_DIMS: readonly [string, string][] = [
+export const TREND_DIMS: readonly [ApiDim, string][] = [
   ["callerKey", msg("Key")],
-  ["model", msg("模型")],
-  ["provider", msg("供应商")],
-  ["account", msg("账号")],
+  ["model", msg("Model")],
+  ["provider", msg("Provider")],
+  ["account", msg("Account")],
   ["agent", msg("Agent")],
 ];
 
-export const RECORD_SORTS: readonly [string, string][] = [
-  ["recent", msg("最新")],
-  ["cost", msg("最贵")],
-  ["ms", msg("最慢")],
-  ["ttft", msg("首字最慢")],
-  ["cw", msg("缓存写最大")],
-  ["in", msg("输入最大")],
-];
+const RECORD_SORT_NAMES: Record<RecordSort, string> = {
+  recent: msg("Newest"),
+  cost: msg("Highest cost"),
+  ms: msg("Slowest"),
+  ttft: msg("Slowest TTFT"),
+  cw: msg("Largest cache write"),
+  in: msg("Largest input"),
+};
 
-export const SESSION_SORTS: readonly [string, string][] = [
-  ["cost", msg("按费用")],
-  ["calls", msg("按轮次")],
-  ["maxContext", msg("按峰值上下文")],
-  ["recent", msg("按最近活跃")],
-];
+const SESSION_SORT_NAMES: Record<SessionSort, string> = {
+  cost: msg("By cost"),
+  calls: msg("By turns"),
+  maxContext: msg("By peak context"),
+  recent: msg("By recent activity"),
+};
+
+/** Sort choices of the request log and the session ranking, in the service's order. */
+export const RECORD_SORT_ITEMS = RECORD_SORTS.map((id): [RecordSort, string] => [id, RECORD_SORT_NAMES[id]]);
+export const SESSION_SORT_ITEMS = SESSION_SORTS.map((id): [SessionSort, string] => [id, SESSION_SORT_NAMES[id]]);
 
 export const ACCT_STATES: readonly [string, string][] = [
-  ["all", msg("全部账号")],
-  ["alert", msg("预警或报错")],
-  ["cooldown", msg("冷却中")],
-  ["inactive", msg("已停用/移除")],
+  ["all", msg("All accounts")],
+  ["alert", msg("Warning or error")],
+  ["cooldown", msg("Cooling down")],
+  ["inactive", msg("Disabled/removed")],
 ];
 
-export const ADDITIVE = ["cost", "calls", "tokens", "errors", "rejected"];
 export const MONO_DIMS = ["model", "endpoint", "status"];
 
-export const EFFICIENCY: readonly [string, string][] = [
-  ["cost", msg("估算费用")],
-  ["calls", msg("请求")],
-  ["avgCost", msg("单次均价")],
-  ["tokens", msg("总 Token")],
-  ["hitRate", msg("缓存命中")],
-  ["readWrite", msg("缓存读/写比")],
-  ["avgOutput", msg("平均单次输出")],
-  ["avgTtft", msg("首字延迟")],
-  ["tps", msg("输出速度")],
-  ["errors", msg("失败尝试")],
-];
+/** One-line header names of the efficiency columns; their full names (EFFICIENCY) are the headers' titles. */
+export const EFFICIENCY_SHORT: Partial<Record<keyof Stat, string>> = {
+  cost: msg("Cost"),
+  avgCost: msg("Cost/req"),
+  tokens: msg("Tokens"),
+  readWrite: msg("Read/write"),
+  avgOutput: msg("Output/req"),
+  tps: msg("Speed"),
+  p95Ttft: msg("p95"),
+  errors: msg("Failed"),
+};
 
 export const PROMPT_PART_COLORS: Record<string, string> = {
   chat: "var(--s1)",
@@ -161,39 +186,19 @@ export const PROMPT_PART_COLORS: Record<string, string> = {
 
 export const KIND_SLOT: Record<string, number> = {
   error: 7,
-  rejected: 3,
+  rejected: 1,
   canceled: -1,
   retried: 0,
 };
 
 export const KIND_NOTE: Record<string, string> = {
-  problems: msg("上游失败和本地拦截；客户端中断多为调用方主动停止，单独列出"),
-  error: msg("上游返回错误（按单次尝试计）"),
-  rejected: msg("网关本地校验或限流拦截的请求，不计入用量和费用"),
-  canceled: msg("调用方提前断开（499）或连接中断"),
-  retried: msg("magpie 换账号或供应商重试过的请求，按最终结果归并"),
+  problems: msg(
+    "Upstream failures and local rejections; client cancellations are usually stopped by the caller and listed separately",
+  ),
+  error: msg("Requests that ended with an error returned by upstream; failed tries a retry took over are not counted"),
+  rejected: msg("Requests rejected locally by gateway validation or rate limiting, excluded from usage and cost"),
+  canceled: msg("Caller disconnected early (499) or connection interrupted"),
+  retried: msg("Requests retried by magpie across accounts or providers, grouped by final outcome"),
 };
 
-export const INITIAL_PROBLEMS = 15;
-export const OTHER = "\u0000other";
-
-export const TOKENS = [
-  "bg",
-  "card",
-  "fg",
-  "fg-2",
-  "muted",
-  "faint",
-  "line",
-  "accent",
-  "accent-soft",
-  "accent-fg",
-  "green",
-  "red",
-  "amber",
-  "font",
-  "code",
-];
-
-export const PAGE_PARAMS = ["theme", "tk", "bc", "view", "m", "nf", "lang"];
 export const RANGE_PARAMS = ["period", "from", "to", "fromAt", "toAt", "hours"];

@@ -1,29 +1,24 @@
-// Page state of one view: the parsed filters, the view's data, the ledger's status and, unless the
-// page already has them for this ledger version, the filter option lists.
+// Page state of one view: the parsed filters, the view's data, the ledger's status, each day's totals
+// for the date picker and, unless the page already has their version, the filter option lists.
 import type { FilterState, LedgerStatus, TimeWindow } from "../shared/types.ts";
-import type { AiStore, AiViewData } from "./ai/index.ts";
+import type { AiStore } from "./ai/index.ts";
 import { aiView } from "./ai/index.ts";
 import type { Ledger } from "./ledger.ts";
 import type { Magpie } from "./magpie.ts";
-import { windowOf } from "./stats.ts";
-import type {
-  AccountsData,
-  AnalysisData,
-  AnomaliesData,
-  FilterOptions,
-  OverviewData,
-  RequestsData,
-  ViewContext,
+import type { DayClock } from "./util.ts";
+import { baselineOf, baselineWindow } from "./views/baseline.ts";
+import type { DayOption, FilterOptions, ViewContext, ViewData } from "./views/index.ts";
+import {
+  accounts,
+  analysis,
+  anomalies,
+  dayOptions,
+  filterOptions,
+  overview,
+  requestsView,
+  viewContext,
 } from "./views/index.ts";
-import { accounts, analysis, anomalies, filterOptions, overview, parseFilter, requestsView } from "./views/index.ts";
-
-export type ViewData = OverviewData | AnalysisData | RequestsData | AccountsData | AnomaliesData | AiViewData;
-
-/** While the ledger is still loading only its progress is returned. */
-export interface SyncingState {
-  filter: FilterState;
-  syncing: LedgerStatus;
-}
+import { overviewSpans } from "./views/overview.ts";
 
 export interface ViewState {
   filter: FilterState;
@@ -31,16 +26,42 @@ export interface ViewState {
   ledger: LedgerStatus;
   ledgerVersion: number;
   window: TimeWindow;
+  days: DayOption[];
   lists?: FilterOptions;
 }
 
 export interface BuildOptions {
-  /** Leaves out `lists` when the page already has them for the current ledger version. */
+  /** Leaves out `lists` when the page already has their current version. */
   omitLists?: boolean;
   /** Whether this connection may run the AI assistant's write actions. */
   canWrite?: boolean;
   /** AI model from the settings. */
   aiModel?: string;
+  /** Every row of the analysis and requests tables, without their ceilings and pages (`export`). */
+  whole?: boolean;
+}
+
+/**
+ * Time spans of the ledger a view's data come from, end exclusive; the filter option lists are not
+ * included. Overview reads the spans overviewSpans() names and accounts every row; analysis compares
+ * with the baseline its query `q` asks for, by `clock`.
+ */
+export function ledgerSpans(
+  view: string,
+  ui: FilterState,
+  win: TimeWindow,
+  now: number,
+  q: URLSearchParams,
+  clock: DayClock,
+): TimeWindow[] {
+  if (view === "accounts") return [{ start: -Infinity, end: Infinity }];
+  if (view === "overview") return overviewSpans(ui, win, clock, now);
+  const spans: TimeWindow[] = [{ start: win.start, end: win.end }];
+  if (view === "analysis") {
+    const prev = baselineWindow(baselineOf(q, clock, now), ui, win, clock, now);
+    if (prev) spans.push({ start: prev.start, end: prev.end });
+  }
+  return spans;
 }
 
 export async function build(
@@ -49,11 +70,10 @@ export async function build(
   view: string,
   q: URLSearchParams,
   aiStore: AiStore | null = null,
-  { omitLists = false, canWrite = false, aiModel = "" }: BuildOptions = {},
+  { omitLists = false, canWrite = false, aiModel = "", whole = false }: BuildOptions = {},
 ): Promise<ViewState> {
-  const { api, ui } = parseFilter(q);
-  const win = windowOf(ui);
-  const ctx: ViewContext = { magpie, ledger, api, ui, win };
+  const ctx: ViewContext = viewContext(magpie, ledger, q);
+  const { ui, win } = ctx;
   const page = Number(q.get("page")) || 1;
   let data: ViewData;
   switch (view) {
@@ -63,14 +83,20 @@ export async function build(
         col: q.has("cols") ? (q.get("cols") ?? undefined) : undefined,
         metric: q.get("metric") || undefined,
         cell: q.get("cell") || "",
+        all: q.get("all") === "1",
+        parts: q.get("parts")?.split(",") || undefined,
+        sort: q.get("sort") || "",
+        whole,
+        baseline: baselineWindow(baselineOf(q, ctx.clock), ui, win, ctx.clock),
       });
       break;
     case "requests":
       data = await requestsView(ctx, {
-        mode: q.get("mode") || "sessions",
+        mode: q.get("mode") || "",
         sort: q.get("sort") || "",
         q: q.get("q") || "",
         page,
+        whole,
       });
       break;
     case "accounts":
@@ -89,7 +115,7 @@ export async function build(
       });
       break;
     default:
-      data = await overview(ctx, { open: q.get("open") || "" });
+      data = await overview(ctx, { open: q.get("open") || "", trend: q.get("trend") || "" });
       break;
   }
   const out: ViewState = {
@@ -98,6 +124,7 @@ export async function build(
     ledger: ledger.status(),
     ledgerVersion: ledger.version,
     window: { start: win.start, end: win.end },
+    days: dayOptions(ledger),
   };
   if (!omitLists) out.lists = filterOptions(ledger);
   return out;

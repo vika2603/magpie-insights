@@ -1,8 +1,13 @@
-import React from "react";
+import React, { memo } from "react";
+
+// A code span binds before bold, as in CommonMark: a bold run may hold one, and `**` inside one is text. Inside a
+// bold run each character matches one way only, a backtick as a code span's start or else (by the lookahead) as
+// text, so a run still missing its closing `**`, as while a reply streams, fails in linear time.
+const INLINE = /`[^`\n]+`|\*\*(?:`[^`\n]+`|`(?![^`\n]+`)|[^*`\n])+?\*\*/g;
 
 function renderInline(text: string): React.ReactNode[] {
   const out: React.ReactNode[] = [];
-  const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
+  const re = new RegExp(INLINE);
   let last = 0;
   let match: RegExpExecArray | null;
   let k = 0;
@@ -11,8 +16,8 @@ function renderInline(text: string): React.ReactNode[] {
     const tok = match[0];
     if (tok.startsWith("`")) {
       out.push(<code key={k++}>{tok.slice(1, -1)}</code>);
-    } else if (tok.startsWith("**")) {
-      out.push(<strong key={k++}>{tok.slice(2, -2)}</strong>);
+    } else {
+      out.push(<strong key={k++}>{renderInline(tok.slice(2, -2))}</strong>);
     }
     last = match.index + tok.length;
   }
@@ -31,8 +36,9 @@ interface MarkdownViewProps {
   streaming?: boolean;
 }
 
-/** 安全、无 dangerouslySetInnerHTML、防死循环且兼容流式半截行的 React Markdown 渲染器。 */
-export function MarkdownView({ text, streaming = false }: MarkdownViewProps) {
+/** Safe React Markdown renderer: no dangerouslySetInnerHTML, guarded against infinite loops, tolerates half-streamed lines.
+ *  Memoized: a streamed chunk parses only the message it extends, not every finished one before it. */
+export const MarkdownView = memo(function MarkdownView({ text, streaming = false }: MarkdownViewProps) {
   if (!text) return streaming ? <span className="ai-cursor" /> : null;
   const lines = String(text).replace(/\r\n/g, "\n").split("\n");
   const blocks: React.ReactNode[] = [];
@@ -191,4 +197,4 @@ export function MarkdownView({ text, streaming = false }: MarkdownViewProps) {
       {streaming && <span className="ai-cursor" />}
     </>
   );
-}
+});

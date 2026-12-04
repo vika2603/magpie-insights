@@ -1,58 +1,61 @@
 // The page's time range and filters, and the option lists for the filter and date pickers.
+import crypto from "node:crypto";
 
-import type { ApiDim, FilterKey, RangeKind } from "../../shared/constants.ts";
-import { API_DIMS, API_PERIODS, FILTERS } from "../../shared/constants.ts";
+import type { RangeKind } from "../../shared/constants.ts";
+import { API_PERIODS, DAY, FILTERS } from "../../shared/constants.ts";
+import { addDays, dayMinutes } from "../../shared/days.ts";
+import { formatFilterValue, parseFilterValue } from "../../shared/filters.ts";
 import type { Lang } from "../../shared/i18n.ts";
 import { currentLang } from "../../shared/i18n.ts";
-import type { ApiFilter, FilterState, TimeWindow } from "../../shared/types.ts";
-import type { Ledger } from "../ledger.ts";
+import type { FilterState } from "../../shared/types.ts";
+import { addParts, CostSum, costInto } from "../cost.ts";
+import type { LedgerReader, RowTable } from "../ledger.ts";
 import type { Magpie } from "../magpie.ts";
-import { DIMENSIONS, isRejected } from "../stats.ts";
-import { localDate } from "../util.ts";
-import type { FilterOptions, FilterValues, ListFilterKey, ParsedFilter } from "./types.ts";
+import { DIMENSIONS, isRequest, isUsage, windowOf } from "../stats.ts";
+import type { DayClock } from "../util.ts";
+import { localDate, wallDate, wallTime } from "../util.ts";
+import type {
+  DayOption,
+  FilterOption,
+  FilterOptions,
+  FilterValues,
+  ListFilterKey,
+  ParsedFilter,
+  ViewContext,
+} from "./types.ts";
 
-const DAY = 86400000;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const LIST_FILTERS = FILTERS.filter((d): d is ListFilterKey => d !== "session");
 
-const isApiDim = (k: FilterKey): k is ApiDim => (API_DIMS as readonly string[]).includes(k);
 const isPreset = (s: string): s is (typeof API_PERIODS)[number] => (API_PERIODS as readonly string[]).includes(s);
 
-/**
- * Parses the page's query. `api` is for magpie's request API (presets today, 7d, 30d, all; the last
- * N hours as last:Nh; a date range a..b whose ends may carry a time); `ui` is for the page and the
- * local statistics.
- */
-export function parseFilter(q: URLSearchParams, now = Date.now()): ParsedFilter {
-  const today = localDate(0, now);
+/** Parses the page's time range and filters, for the page and the local statistics; days by `clock`. */
+export function parseFilter(q: URLSearchParams, clock: DayClock, now = Date.now()): ParsedFilter {
+  const today = localDate(0, now, clock);
   const requested = q.get("period") || "today";
   const extra: Omit<FilterState, "range"> = {};
   let range: RangeKind = "today";
-  let period = "";
   if (requested === "yesterday") {
-    const y = localDate(-1, now);
+    const y = addDays(today, -1);
     range = "yesterday";
-    period = `${y}..${y}`;
     extra.from = extra.to = y;
   } else if (requested === "24h") {
     range = "24h";
-    period = "last:24h";
   } else if (requested === "hours") {
     const n = Number(q.get("hours"));
     if (Number.isInteger(n) && n >= 1 && n <= 24 * 366) {
       range = "hours";
-      period = `last:${n}h`;
       extra.hours = n;
     }
   } else if (requested === "tonight") {
     // From the latest 18:00 until now; before 18:00 it starts yesterday at 18:00, and the cost is
-    // split at midnight.
-    const six = new Date(now).setHours(18, 0, 0, 0);
-    const start = now >= six ? six : six - DAY;
-    const midnight = new Date(now).setHours(0, 0, 0, 0);
+    // split at midnight. Both are magpie's wall clock, as the hour buckets are.
+    const date = wallDate(now, clock);
+    const six = wallTime(date, 18 * 60, clock);
+    const start = now >= six ? six : wallTime(addDays(date, -1), 18 * 60, clock);
+    const midnight = wallTime(date, 0, clock);
     range = "tonight";
-    period = `${localDate(0, start)}T18:00..${today}`;
     extra.start = start;
     if (start < midnight) extra.split = midnight;
   } else if (requested === "custom" || requested === "day") {
@@ -60,27 +63,33 @@ export function parseFilter(q: URLSearchParams, now = Date.now()): ParsedFilter 
     const to = (requested === "day" ? q.get("day") : q.get("to")) || "";
     const fromAt = TIME.test(q.get("fromAt") || "") ? q.get("fromAt") || "" : "";
     const toAt = TIME.test(q.get("toAt") || "") ? q.get("toAt") || "" : "";
+    const { shift } = clock;
     const ok =
-      DATE.test(from) && DATE.test(to) && from <= to && to <= today && (from < to || !fromAt || !toAt || fromAt < toAt);
+      DATE.test(from) &&
+      DATE.test(to) &&
+      from <= to &&
+      to <= today &&
+      (from < to || !fromAt || !toAt || dayMinutes(fromAt, shift) < dayMinutes(toAt, shift));
     if (ok) {
       range = "custom";
-      period = `${from}${fromAt ? `T${fromAt}` : ""}..${to}${toAt ? `T${toAt}` : ""}`;
       Object.assign(extra, { from, to, fromAt, toAt });
     }
   } else if (isPreset(requested)) {
     range = requested;
   }
-  if (!period) period = range;
   const ui: FilterState = { ...extra, range };
-  const api: ApiFilter = { period };
   for (const k of FILTERS) {
-    const v = (q.get(k) || "").trim();
-    if (!v) continue;
-    ui[k] = v;
-    // magpie's request API takes the bare account name; the page's account id is provider/name.
-    if (isApiDim(k)) api[k] = k === "account" ? v.slice(v.indexOf("/") + 1) : v;
+    const spec = parseFilterValue(q.get(k));
+    if (spec) ui[k] = formatFilterValue(spec.values, spec.exclude);
   }
-  return { api, ui };
+  return { ui };
+}
+
+/** The context to build a view of query `q` in: its filters and window by the ledger's clock. */
+export function viewContext(magpie: Magpie, ledger: LedgerReader, q: URLSearchParams, now = Date.now()): ViewContext {
+  const clock = ledger.clock;
+  const { ui } = parseFilter(q, clock, now);
+  return { magpie, ledger, ui, clock, win: windowOf(ui, clock, now) };
 }
 
 /** The filter values of `ui`, in FILTERS order. */
@@ -90,87 +99,155 @@ export function filtersOf(ui: FilterState): FilterValues {
   return out;
 }
 
-/** magpie's per-request counts can only be asked for when every filter is one its API knows. */
-export const apiCompatible = (ui: FilterState): boolean => FILTERS.every((k) => !ui[k] || isApiDim(k));
+/** Days of rows the option lists are taken from, back from now. */
+const LIST_DAYS = 90;
+/** Subagents listed: the newest first, as each runs a short while and their ids are many. */
+const SUBAGENT_OPTIONS = 200;
 
-let optionsCache: { ledger: Ledger | null; version: number; lang: Lang; value: FilterOptions | null } = {
-  ledger: null,
-  version: -1,
-  lang: "zh",
-  value: null,
-};
+/** A value of an option list while its rows are read. */
+interface OptionSum {
+  id: string;
+  name: string;
+  extra: string;
+  cost: CostSum;
+  calls: number;
+}
 
-/**
- * Options for the filters and the date picker: values of each dimension seen in the last 90 days
- * (by cost), and cost and record count per day. Cached per ledger version and language, since some
- * names are interface text. Only `ledger` is used; the other parameters keep the call shape of the
- * view builders.
- */
-export function filterOptions(
-  ledger: Ledger,
-  _magpie?: Magpie,
-  _win?: TimeWindow,
-  _ui?: FilterState,
-  now = Date.now(),
-): FilterOptions {
-  const lang = currentLang();
-  if (
-    optionsCache.ledger === ledger &&
-    optionsCache.version === ledger.version &&
-    optionsCache.lang === lang &&
-    optionsCache.value
-  )
-    return optionsCache.value;
-  const rows = ledger.all();
-  const cutoff = now - 90 * DAY;
-  const end = now + 1;
-  // Single pass over all rows: builds daily calendar totals and 90-day option lists together.
-  const dimSpecs = LIST_FILTERS.map((d) => ({
-    key: d,
-    dim: DIMENSIONS[d],
-    map: new Map<string, { id: string; name: string; extra: string; cost: number; calls: number }>(),
-  }));
-  const days = new Map<string, { date: string; cost: number; calls: number }>();
+/** Values of each list (LIST_FILTERS order) in order of their first row. */
+type ValueSums = Map<string, OptionSum>[];
 
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i];
-    const rejected = isRejected(r);
-    const cost = rejected ? 0 : r.cost;
-    const call = rejected ? 0 : 1;
+/** Totals of one UTC day's rows by magpie date, and its values when the day lies wholly in the lists' window. */
+interface DaySums {
+  dates: Map<string, { cost: CostSum; calls: number }>;
+  values: ValueSums | null;
+}
 
-    let dayEntry = days.get(r.day);
-    if (!dayEntry) {
-      dayEntry = { date: r.day, cost: 0, calls: 0 };
-      days.set(r.day, dayEntry);
-    }
-    dayEntry.cost += cost;
-    dayEntry.calls += call;
+/** The option lists and day totals of a ledger version, and each UTC day's sums they were added from. */
+interface OptionsMemo {
+  tb: RowTable;
+  version: number;
+  lang: Lang;
+  days: Map<number, DaySums>;
+  lists: FilterOptions;
+  dayList: DayOption[];
+}
 
-    if (r.t < cutoff || r.t >= end) continue;
-    for (let j = 0; j < dimSpecs.length; j++) {
-      const spec = dimSpecs[j];
-      const id = spec.dim.id(r);
+const MEMO = "filter.options";
+
+const emptyValues = (): ValueSums => LIST_FILTERS.map(() => new Map());
+
+/** Adds the rows lo ≤ i < hi of `tb` with start ≤ t < end to `values`. */
+function addValues(tb: RowTable, lo: number, hi: number, start: number, end: number, values: ValueSums): void {
+  for (let i = lo; i < hi; i++) {
+    if (tb.t[i] < start || tb.t[i] >= end) continue;
+    const usage = isUsage(tb, i);
+    const call = isRequest(tb, i) ? tb.weight(i) : 0;
+    for (let j = 0; j < LIST_FILTERS.length; j++) {
+      const dim = DIMENSIONS[LIST_FILTERS[j]];
+      const id = dim.id(tb, i);
       if (!id) continue;
-      let entry = spec.map.get(id);
+      let entry = values[j].get(id);
       if (!entry) {
-        entry = { id, name: spec.dim.name(r), extra: spec.dim.extra?.(r) || "", cost: 0, calls: 0 };
-        spec.map.set(id, entry);
+        entry = { id, name: dim.name(tb, i), extra: dim.extra?.(tb, i) || "", cost: new CostSum(), calls: 0 };
+        values[j].set(id, entry);
       }
-      entry.cost += cost;
+      if (usage) costInto(entry.cost, tb, i);
       entry.calls += call;
     }
   }
+}
 
-  const lists: Record<string, { id: string; name: string; extra: string }[]> = {};
-  for (const spec of dimSpecs) {
-    lists[spec.key] = [...spec.map.values()]
-      .sort((a, b) => b.cost - a.cost || b.calls - a.calls)
-      .map(({ id, name, extra }) => ({ id, name, extra }));
+/** Sums of UTC day d's rows, lo ≤ i < hi, with its values when `whole`, the day lying wholly in the window. */
+function sumDay(tb: RowTable, lo: number, hi: number, whole: boolean): DaySums {
+  const dates: DaySums["dates"] = new Map();
+  for (let i = lo; i < hi; i++) {
+    const date = tb.day.at(i);
+    let total = dates.get(date);
+    if (!total) dates.set(date, (total = { cost: new CostSum(), calls: 0 }));
+    if (isUsage(tb, i)) costInto(total.cost, tb, i);
+    if (isRequest(tb, i)) total.calls += tb.weight(i);
   }
-  const value = {
-    ...lists,
-    days: [...days.values()].sort((a, b) => (a.date < b.date ? 1 : -1)),
-  } as FilterOptions;
-  optionsCache = { ledger, version: ledger.version, lang, value };
-  return value;
+  const values = whole ? emptyValues() : null;
+  if (values) addValues(tb, lo, hi, -Infinity, Infinity, values);
+  return { dates, values };
+}
+
+/**
+ * The option lists and day totals, worked out again only for the UTC days whose rows changed since
+ * the ledger version they were last worked out at. A day lying wholly in the lists' window keeps
+ * its values; the days the window starts and ends in are read anew each time.
+ */
+function optionsMemo(ledger: LedgerReader, now: number): OptionsMemo {
+  const lang = currentLang();
+  const memo = ledger.memos.get(MEMO) as OptionsMemo | undefined;
+  // Rows are readied only when the lists are worked out again: that may roll up days other views put back.
+  if (memo && memo.tb === ledger.rowsFor([]) && memo.version === ledger.version && memo.lang === lang) return memo;
+  const start = now - LIST_DAYS * DAY;
+  const end = now + 1;
+  const tb = ledger.rowsFor([{ start, end }]);
+  const changed = memo?.tb === tb ? ledger.changedDays(memo.version) : null;
+  const kept = changed && memo ? memo.days : new Map<number, DaySums>();
+  for (const d of changed || []) kept.delete(d);
+  const days = new Map<number, DaySums>();
+  const values = emptyValues();
+  const dates = new Map<string, { cost: CostSum; calls: number }>();
+  for (let lo = 0; lo < tb.n; ) {
+    const d = Math.floor(tb.t[lo] / DAY);
+    const hi = tb.lowerBound((d + 1) * DAY);
+    const whole = d * DAY >= start && (d + 1) * DAY <= end;
+    let sums = kept.get(d);
+    // Names of some values are interface text.
+    if (!sums || (whole && (!sums.values || memo?.lang !== lang))) sums = sumDay(tb, lo, hi, whole);
+    else if (!whole) sums.values = null;
+    days.set(d, sums);
+    for (const [date, x] of sums.dates) {
+      let total = dates.get(date);
+      if (!total) dates.set(date, (total = { cost: new CostSum(), calls: 0 }));
+      addParts(total.cost, x.cost.costHi, x.cost.costMid, x.cost.costLo);
+      total.calls += x.calls;
+    }
+    if (sums.values) {
+      for (let j = 0; j < values.length; j++) {
+        for (const [id, x] of sums.values[j]) {
+          let entry = values[j].get(id);
+          if (!entry) values[j].set(id, (entry = { ...x, cost: new CostSum(), calls: 0 }));
+          addParts(entry.cost, x.cost.costHi, x.cost.costMid, x.cost.costLo);
+          entry.calls += x.calls;
+        }
+      }
+    } else if ((d + 1) * DAY > start && d * DAY < end) addValues(tb, lo, hi, start, end, values);
+    lo = hi;
+  }
+
+  const lists: Record<string, FilterOption[]> = {};
+  LIST_FILTERS.forEach((key, j) => {
+    const all = [...values[j].values()];
+    const ordered =
+      key === "subagent"
+        ? all.reverse().slice(0, SUBAGENT_OPTIONS)
+        : all.map((x) => ({ ...x, value: x.cost.value() })).sort((a, b) => b.value - a.value || b.calls - a.calls);
+    lists[key] = ordered.map(({ id, name, extra }) => ({ id, name, extra }));
+  });
+  const version = crypto.createHash("sha256").update(JSON.stringify(lists)).digest("hex").slice(0, 16);
+  const dayList = [...dates]
+    .map(([date, x]) => ({ date, cost: x.cost.value(), calls: x.calls }))
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+  const value = { ...lists, version } as FilterOptions;
+  const next: OptionsMemo = { tb, version: ledger.version, lang, days, lists: value, dayList };
+  ledger.memos.set(MEMO, next);
+  return next;
+}
+
+/**
+ * Options for the filters: values of each dimension seen in the last LIST_DAYS days, by cost, but
+ * subagents newest first. Their `version` changes only with their content, so the page can send it
+ * back to have them left out while they are the same.
+ */
+export function filterOptions(ledger: LedgerReader, now = Date.now()): FilterOptions {
+  return optionsMemo(ledger, now).lists;
+}
+
+/** Cost and request count of each of magpie's days, newest first, for the date picker. */
+export function dayOptions(ledger: LedgerReader, now = Date.now()): DayOption[] {
+  return optionsMemo(ledger, now).dayList;
 }

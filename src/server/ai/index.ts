@@ -1,26 +1,9 @@
-// The AI assistant: prompts and model choice (prompt.ts), threads and the agent loop (store.ts).
-export { buildSystemPrompt, pickDefaultModel, quickPrompts } from "./prompt.ts";
-export type {
-  AgentTurnOptions,
-  AiAction,
-  AiEventName,
-  AiListener,
-  AiThread,
-  AiThreadSummary,
-  AiThreadView,
-  AiViewData,
-  AiViewOptions,
-  ResolveActionOptions,
-  ResolveActionResult,
-  ResolveBatchResult,
-} from "./store.ts";
-export {
-  AiStore,
-  aiView,
-  ensurePairedMessages,
-  resolveAction,
-  resolveBatchActions,
-  safeThreadId,
-  startAgentTurn,
-  trimMessages,
-} from "./store.ts";
+// The AI assistant: prompts and model choice (prompt.ts), the thread store (store.ts), the agent loop
+// (turn.ts), confirming its write actions (actions.ts) and the AI view's data (view.ts).
+export { resolveAction, resolveBatchActions } from "./actions.ts";
+export { pickDefaultModel } from "./prompt.ts";
+export type { AiListener, AiThread } from "./store.ts";
+export { AiStore, trimMessages } from "./store.ts";
+export { startAgentTurn } from "./turn.ts";
+export type { AiViewData } from "./view.ts";
+export { aiView } from "./view.ts";

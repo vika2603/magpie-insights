@@ -1,0 +1,683 @@
+// The AI assistant's state and actions, shared by the full AI view and the dock on data views.
+// A running turn reaches the page one way per transport: SSE in fetch mode (re-attached after a cut
+// connection), or <script> chunks of the streamed page document in navigation mode. Both feed
+// `applyEvent`.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { t } from "../shared/i18n";
+import type {
+  AiActionItem,
+  AiDashboardItem,
+  AiEventName,
+  AiThreadSummary,
+  AiThreadView,
+  AiToolItem,
+  PageOf,
+  PageState,
+  VisualPayload,
+} from "../shared/types";
+import { createLiveStream } from "./aiLive";
+import { call, failureMessage, HttpError, mode, pageToken, stream } from "./transport";
+import type { AiBridgeActions, AiThread } from "./types";
+import type { UrlChanges } from "./urlState";
+
+declare global {
+  interface Window {
+    __aiEv?: (name: string, data: unknown) => void;
+  }
+}
+
+/** Payloads of a turn's events as the service sends them (src/server/ai/turn.ts, src/server/follow.ts). */
+interface AiEventData {
+  thread: { thread: AiThreadView | null };
+  status: { text: string; model?: string };
+  delta: { text: string };
+  assistant_done: { text: string };
+  tool: AiToolItem;
+  visual: VisualPayload | AiDashboardItem;
+  action: AiActionItem;
+  error: { message: string };
+  done: { thread: AiThreadView | null; threads: AiThreadSummary[] };
+}
+
+type AiEvent = { [K in AiEventName]: { name: K; data: AiEventData[K] } }[AiEventName];
+
+// Kept from module load, so chunks that run before React mounts are not lost.
+const earlyEvents: [string, unknown][] = [];
+let eventSink: ((name: string, data: unknown) => void) | null = null;
+window.__aiEv = (name, data) => {
+  if (eventSink) eventSink(name, data);
+  else earlyEvents.push([name, data]);
+};
+
+/** A question sent by navigation travels in the URL. */
+const NAV_ASK_MAX = 1500;
+const REATTACH_TRIES = 5;
+/** A streamed page that ended without `done` loads again to follow the turn, at most this often. */
+const RELOAD_FOLLOW_MS = 3000;
+
+const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+
+export interface AiHost {
+  /** Current page view; "ai" is the full assistant page. */
+  view: string;
+  /** The page's address with changes, as a navigation target. */
+  hrefFor(changes: UrlChanges): string;
+  /** A navigation-mode page load; it replaces the current history entry unless it is a `newStep`. */
+  navigate(href: string, newStep?: boolean): void;
+  setUiParam(name: string, value: string): void;
+  toast(text: string): void;
+  /** Reloads the shown data after an action changed magpie's configuration. */
+  refreshData(): void;
+  /** Range and filter parameters an ask is scoped to. */
+  scopeParams(): URLSearchParams;
+  /** The "in view" snapshot sent with a question. */
+  viewport(): string;
+  /** Version of the filter lists the page has, so loading the AI view data can leave them out. */
+  listsVersion(): string | undefined;
+  copyText(text: string, btn: HTMLElement | null, what: string): void;
+  closePacket(): void;
+  clearScope(): void;
+  openModelPicker(btn: HTMLElement): void;
+}
+
+/**
+ * The AI model, model list and threads a page state gives, and the version of its AI meta. The model is the
+ * one the address names (`am`), else the AI view's, else the default one.
+ */
+function aiFromPage(state: PageState, query: URLSearchParams) {
+  const meta = state.aiMeta;
+  return {
+    model: query.get("am") || (state.view === "ai" ? state.data?.model : "") || meta?.model || "",
+    models: meta?.models || [],
+    threads: meta?.threads,
+    version: meta?.version,
+  };
+}
+
+function initialThreadOf(state: PageState): AiThread | null {
+  return ((state.view === "ai" ? state.data?.activeThread : state.coAiThread) as AiThread | undefined) || null;
+}
+
+export function useAiController(initial: PageState, initialQuery: URLSearchParams, host: AiHost) {
+  const hostRef = useRef(host);
+  hostRef.current = host;
+  const view = host.view;
+
+  const [dockOpen, setDockOpen] = useState(() => initial.view !== "ai" && initialQuery.get("coai") === "1");
+  const dockOpenRef = useRef(dockOpen);
+  dockOpenRef.current = dockOpen;
+  const [shareVision, setShareVision] = useState(true);
+  const shareVisionRef = useRef(shareVision);
+  shareVisionRef.current = shareVision;
+  const [unreadDone, setUnreadDone] = useState(false);
+
+  const [model, setModelState] = useState(() => aiFromPage(initial, initialQuery).model);
+  const modelRef = useRef(model);
+  const setModel = useCallback((m: string) => {
+    modelRef.current = m;
+    setModelState(m);
+  }, []);
+  const [models, setModelsState] = useState(() => aiFromPage(initial, initialQuery).models);
+  const modelsRef = useRef(models);
+  const setModels = useCallback((list: string[]) => {
+    modelsRef.current = list;
+    setModelsState(list);
+  }, []);
+
+  const [thread, setThreadState] = useState<AiThread | null>(() => initialThreadOf(initial));
+  const threadRef = useRef(thread);
+  const setThread = useCallback((next: AiThread | null | ((prev: AiThread | null) => AiThread | null)) => {
+    const value = typeof next === "function" ? next(threadRef.current) : next;
+    threadRef.current = value;
+    setThreadState(value);
+  }, []);
+  const [threads, setThreads] = useState<AiThreadSummary[]>(() => aiFromPage(initial, initialQuery).threads || []);
+  /** The version of the AI meta the threads were last taken from; an answer leaves the meta out while it is current. */
+  const metaVersionRef = useRef(initial.aiMeta?.version);
+  const [live] = useState(() => {
+    const shown = initialThreadOf(initial);
+    return createLiveStream({ text: shown?.streamingText || "", status: shown?.statusText || "" });
+  });
+  const [busyActionId, setBusyActionId] = useState("");
+  const [scrollForceSeq, setScrollForceSeq] = useState(0);
+  /** An SSE stream of this page is open (a sent question, or a re-attached turn). */
+  const [following, setFollowing] = useState(false);
+  const streamAcRef = useRef<AbortController | null>(null);
+  /** This document itself carries the running turn as <script> chunks until it finishes loading. */
+  const [htmlStreaming, setHtmlStreaming] = useState(Boolean(initial.aiStreaming));
+  const loadedAt = useRef(Date.now());
+
+  const visible = (): boolean => hostRef.current.view === "ai" || dockOpenRef.current;
+
+  const applyEvent = useCallback(
+    (name: string, raw: unknown) => {
+      if (!raw) return;
+      const ev = { name, data: raw } as AiEvent;
+      if (ev.name === "thread" && ev.data.thread) {
+        setThread(ev.data.thread);
+        hostRef.current.setUiParam("thread", ev.data.thread.id);
+      } else if (ev.name === "status") {
+        live.status(ev.data.text || "");
+      } else if (ev.name === "delta" && ev.data.text) {
+        live.append(ev.data.text);
+      } else if (ev.name === "tool" || ev.name === "visual" || ev.name === "action") {
+        const item = ev.data;
+        setThread((prev) => ({ id: "", ...prev, items: [...(prev?.items || []), item] }));
+      } else if (ev.name === "assistant_done") {
+        const m = modelRef.current;
+        const text = ev.data.text;
+        // The finished message takes the live text's place in one paint.
+        live.set({ text: "" });
+        flushSync(() =>
+          setThread((prev) => ({
+            id: "",
+            ...prev,
+            items: [...(prev?.items || []), { role: "assistant", text, model: m, at: "" }],
+          })),
+        );
+      } else if (ev.name === "error" && ev.data.message) {
+        const message = ev.data.message;
+        setThread((prev) => ({ id: "", items: [], ...prev, error: message }));
+      } else if (ev.name === "done") {
+        const { thread: shown, threads: list } = ev.data;
+        live.set({ text: "", status: "" });
+        flushSync(() => {
+          if (shown) setThread(shown);
+          if (list) setThreads(list);
+          setHtmlStreaming(false);
+          if (!visible()) setUnreadDone(true);
+        });
+        if (shown) hostRef.current.setUiParam("thread", shown.id);
+      }
+    },
+    [live, setThread],
+  );
+
+  useLayoutEffect(() => {
+    eventSink = applyEvent;
+    for (const [name, data] of earlyEvents.splice(0)) applyEvent(name, data);
+    return () => {
+      if (eventSink === applyEvent) eventSink = null;
+    };
+  }, [applyEvent]);
+
+  // A streamed document stops loading when its turn ends or its connection is cut.
+  useEffect(() => {
+    if (!htmlStreaming) return;
+    const ended = () => setHtmlStreaming(false);
+    if (document.readyState === "complete") ended();
+    window.addEventListener("load", ended);
+    return () => window.removeEventListener("load", ended);
+  }, [htmlStreaming]);
+
+  const markStopped = useCallback(() => {
+    setThread((prev) => (prev ? { ...prev, running: false } : prev));
+    live.set({ text: "", status: "" });
+  }, [live, setThread]);
+
+  const dropStream = useCallback(() => {
+    streamAcRef.current?.abort();
+    streamAcRef.current = null;
+    setFollowing(false);
+  }, []);
+
+  /** Runs `first` and, while the turn goes on after a cut connection, re-attaches to it. */
+  const runStream = useCallback(
+    async (first: (signal: AbortSignal) => Promise<boolean>) => {
+      streamAcRef.current?.abort();
+      const ac = new AbortController();
+      streamAcRef.current = ac;
+      setFollowing(true);
+      try {
+        let done = await first(ac.signal);
+        for (let attempt = 1; !done && !ac.signal.aborted && attempt <= REATTACH_TRIES; attempt++) {
+          const id = threadRef.current?.id;
+          if (!id) break;
+          await sleep(Math.min(800 * attempt, 4000));
+          if (ac.signal.aborted) break;
+          try {
+            done = await stream("ai-chat", { thread: id }, { signal: ac.signal }, applyEvent);
+          } catch (e) {
+            if (e instanceof HttpError) {
+              if (e.status === 404) markStopped();
+              break;
+            }
+            if ((e as { name?: string }).name === "AbortError") break;
+          }
+        }
+        if (!done && !ac.signal.aborted && threadRef.current?.running) {
+          hostRef.current.toast(
+            t("Lost the connection to the service; the reply goes on there. Reopen the chat to see it."),
+          );
+        }
+      } finally {
+        if (streamAcRef.current === ac) {
+          streamAcRef.current = null;
+          setFollowing(false);
+        }
+      }
+    },
+    [applyEvent, markStopped],
+  );
+
+  /** Loads models, threads and, with an id, that thread (fetch mode; the page state has them otherwise). */
+  const load = useCallback(
+    async (threadId?: string): Promise<string> => {
+      if ((await mode()) !== "fetch") return modelRef.current;
+      if (!threadId && modelRef.current && modelsRef.current.length) return modelRef.current;
+      try {
+        const ls = hostRef.current.listsVersion();
+        const av = metaVersionRef.current;
+        const next = await call<PageOf<"ai">>("json", { view: "ai", thread: threadId, ls, av });
+        const d = next.data;
+        if (!d) return modelRef.current;
+        const meta = next.aiMeta;
+        const list = meta ? meta.models : modelsRef.current;
+        if (meta) {
+          if (list.length) setModels(list);
+          setThreads(meta.threads);
+          metaVersionRef.current = meta.version;
+        }
+        if (threadId && d.activeThread) {
+          setThread(d.activeThread);
+          live.set({ text: d.activeThread.streamingText || "", status: d.activeThread.statusText || "" });
+        }
+        const current = modelRef.current;
+        const picked = current && (!list.length || list.includes(current)) ? current : d.model || list[0] || "";
+        if (picked && picked !== current) setModel(picked);
+        return picked;
+      } catch (e) {
+        const text = failureMessage(e);
+        if (text) hostRef.current.toast(text);
+        return modelRef.current;
+      }
+    },
+    [live, setModel, setModels, setThread],
+  );
+
+  /**
+   * Navigation-mode address of the page with `changes`, the dock staying open on a data view. It carries no
+   * token, which would stay in the address; an operation for the service to run goes through navOp.
+   */
+  const navTarget = useCallback((changes: UrlChanges): string => {
+    const h = hostRef.current;
+    return h.hrefFor({ ...(h.view !== "ai" ? { coai: 1 } : {}), ...changes });
+  }, []);
+
+  /** Navigation target of an operation the service runs from the address, which it runs only with the page's token. */
+  const navOp = useCallback(
+    (changes: UrlChanges): string => navTarget({ ...changes, token: pageToken() }),
+    [navTarget],
+  );
+
+  /** `fresh` starts a new thread instead of continuing the shown one. */
+  const send = useCallback(
+    async (raw: string, fresh = false) => {
+      const text = String(raw || "").trim();
+      if (!text) return;
+      const h = hostRef.current;
+      const transport = await mode();
+      let m = modelRef.current;
+      if (!m && transport === "fetch") m = await load();
+      if (!m) {
+        h.toast(t("Please select a model first"));
+        return;
+      }
+      const onDataView = h.view !== "ai";
+      const vision = onDataView && shareVisionRef.current;
+      if (transport === "navigate") {
+        if (text.length > NAV_ASK_MAX)
+          h.toast(
+            t("Messages in remote mode are limited to {n} characters; truncated automatically", { n: NAV_ASK_MAX }),
+          );
+        h.navigate(
+          navOp({
+            run: 1,
+            ask: text.slice(0, NAV_ASK_MAX),
+            am: m,
+            thread: fresh ? null : threadRef.current?.id || null,
+            shareVision: onDataView && !vision ? "0" : null,
+            showPacket: null,
+          }),
+        );
+        return;
+      }
+      const before = fresh ? null : threadRef.current;
+      setThread(
+        before
+          ? { ...before, running: true, error: "", items: [...(before.items || []), { role: "user", text, at: "" }] }
+          : {
+              id: "",
+              title: text.slice(0, 24),
+              model: m,
+              running: true,
+              error: "",
+              items: [{ role: "user", text, at: "" }],
+            },
+      );
+      live.set({ text: "", status: t("Connecting to {model}…", { model: m }) });
+      setScrollForceSeq((n) => n + 1);
+      const viewport = vision ? h.viewport() : "";
+      try {
+        await runStream((signal) =>
+          stream(
+            "ai-chat",
+            h.scopeParams(),
+            {
+              signal,
+              body: {
+                thread: before?.id || "",
+                am: m,
+                ask: text,
+                coView: h.view,
+                shareVision: vision,
+                ...(viewport ? { viewport } : {}),
+              },
+            },
+            applyEvent,
+          ),
+        );
+      } catch (e) {
+        setThread(before);
+        live.set({ status: "" });
+        const message = failureMessage(e);
+        if (message) h.toast(t("Failed to send: {message}", { message }));
+      }
+    },
+    [applyEvent, live, load, navOp, runStream, setThread],
+  );
+
+  const stop = useCallback(async () => {
+    const id = threadRef.current?.id || "";
+    if ((await mode()) === "navigate") {
+      hostRef.current.navigate(navOp({ stop: 1, thread: id || null }));
+      return;
+    }
+    if (!id) {
+      dropStream();
+      markStopped();
+      return;
+    }
+    live.set({ status: t("Stopping…") });
+    // The turn's own `done` ends the stream; drop it anyway if that does not come soon.
+    const ac = streamAcRef.current;
+    window.setTimeout(() => {
+      if (ac && streamAcRef.current === ac) {
+        dropStream();
+        markStopped();
+      }
+    }, 3000);
+    try {
+      await call("ai-stop", { thread: id });
+    } catch (e) {
+      const message = failureMessage(e);
+      if (message) hostRef.current.toast(message);
+    }
+  }, [dropStream, live, markStopped, navOp]);
+
+  const clearThread = useCallback(() => {
+    dropStream();
+    setThread(null);
+    live.set({ text: "", status: "" });
+    hostRef.current.setUiParam("thread", "");
+  }, [dropStream, live, setThread]);
+
+  const remove = useCallback(
+    async (id: string) => {
+      if (!id) return;
+      if ((await mode()) === "navigate") {
+        const current = threadRef.current?.id;
+        hostRef.current.navigate(navOp({ delThread: id, thread: current === id ? null : current || null }));
+        return;
+      }
+      try {
+        const out = await call<{ threads?: AiThreadSummary[] }>("ai-delete", { thread: id });
+        if (Array.isArray(out.threads)) setThreads(out.threads);
+        if (threadRef.current?.id === id) clearThread();
+        hostRef.current.toast(t("Chat deleted"));
+      } catch (e) {
+        const message = failureMessage(e);
+        if (message) hostRef.current.toast(t("Failed to delete: {message}", { message }));
+      }
+    },
+    [clearThread, navOp],
+  );
+
+  const applyResult = useCallback(
+    (out: { thread?: AiThread | null; threads?: AiThreadSummary[] }) => {
+      if (out.thread) setThread(out.thread);
+      if (Array.isArray(out.threads)) setThreads(out.threads);
+    },
+    [setThread],
+  );
+
+  const resolveAction = useCallback(
+    async (actionId: string, approve: boolean) => {
+      const id = threadRef.current?.id || "";
+      if (!id || !actionId) return;
+      if ((await mode()) === "navigate") {
+        hostRef.current.navigate(navOp({ doAction: actionId, approve: approve ? 1 : 0, thread: id }));
+        return;
+      }
+      setBusyActionId(actionId);
+      try {
+        const out = await call<{ thread?: AiThread; threads?: AiThreadSummary[]; item?: { status?: string } }>(
+          "ai-action",
+          {},
+          { body: { thread: id, actionId, approve: approve ? "1" : "0" } },
+        );
+        applyResult(out);
+        const applied = approve && out.item?.status === "done";
+        let note = t("Action canceled");
+        if (approve) note = applied ? t("Action executed and applied") : t("Action execution failed");
+        hostRef.current.toast(note);
+        if (applied && hostRef.current.view !== "ai") hostRef.current.refreshData();
+      } catch (e) {
+        const message = failureMessage(e);
+        if (message) hostRef.current.toast(t("Execution failed: {message}", { message }));
+      } finally {
+        setBusyActionId("");
+      }
+    },
+    [applyResult, navTarget],
+  );
+
+  const resolveBatch = useCallback(
+    async (approve: boolean) => {
+      const id = threadRef.current?.id || "";
+      if (!id) return;
+      if ((await mode()) === "navigate") {
+        hostRef.current.navigate(navOp({ batchAction: approve ? "approve" : "reject", thread: id }));
+        return;
+      }
+      setBusyActionId("__batch__");
+      try {
+        const out = await call<{
+          thread?: AiThread;
+          threads?: AiThreadSummary[];
+          ok: number;
+          failed: number;
+          count: number;
+        }>("ai-batch-action", {}, { body: { thread: id, approve: approve ? "1" : "0" } });
+        applyResult(out);
+        if (!approve) hostRef.current.toast(t("Actions canceled: {n}", { n: out.count }));
+        else if (out.failed)
+          hostRef.current.toast(t("Executed: {ok}, failed: {failed}", { ok: out.ok, failed: out.failed }));
+        else hostRef.current.toast(t("Executed: {ok}", { ok: out.ok }));
+        if (approve && out.ok > 0 && hostRef.current.view !== "ai") hostRef.current.refreshData();
+      } catch (e) {
+        const message = failureMessage(e);
+        if (message) hostRef.current.toast(t("Batch action failed: {message}", { message }));
+      } finally {
+        setBusyActionId("");
+      }
+    },
+    [applyResult, navTarget],
+  );
+
+  // Follows the shown thread while its turn runs, unless this page already receives it.
+  useEffect(() => {
+    const id = thread?.id;
+    if (!id || !thread?.running || following || htmlStreaming) return;
+    if (view !== "ai" && !dockOpen) return;
+    let cancelled = false;
+    let timer = 0;
+    void mode().then((transport) => {
+      if (cancelled) return;
+      if (transport === "fetch") {
+        void runStream((signal) => stream("ai-chat", { thread: id }, { signal }, applyEvent)).catch((e) => {
+          if (e instanceof HttpError && e.status === 404) markStopped();
+        });
+        return;
+      }
+      timer = window.setTimeout(
+        () => hostRef.current.navigate(navTarget({ thread: id })),
+        Math.max(0, RELOAD_FOLLOW_MS - (Date.now() - loadedAt.current)),
+      );
+    });
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    thread?.id,
+    thread?.running,
+    following,
+    htmlStreaming,
+    view,
+    dockOpen,
+    applyEvent,
+    markStopped,
+    navTarget,
+    runStream,
+  ]);
+
+  useEffect(() => () => streamAcRef.current?.abort(), []);
+
+  /** Takes models, threads and the AI view's thread from a newly shown page state. */
+  const syncFromPage = useCallback(
+    (next: PageState, nextQuery: URLSearchParams) => {
+      const ai = aiFromPage(next, nextQuery);
+      const list = ai.models;
+      if (list.length) setModels(list);
+      if (ai.model && (!modelRef.current || (list.length && !list.includes(modelRef.current)))) setModel(ai.model);
+      const takeThreads = (): void => {
+        if (!ai.threads) return;
+        setThreads(ai.threads);
+        metaVersionRef.current = ai.version;
+      };
+      if (next.view !== "ai" || !next.data) {
+        if (!streamAcRef.current) takeThreads();
+        return;
+      }
+      const shown: AiThread | null = next.data.activeThread || null;
+      const switching = Boolean(shown?.id && threadRef.current?.id && shown.id !== threadRef.current.id);
+      // The old thread's turn keeps running on the service; this page just stops following it.
+      if (switching) dropStream();
+      if (!streamAcRef.current || switching) {
+        setThread(shown);
+        takeThreads();
+        live.set({ text: shown?.streamingText || "", status: shown?.statusText || "" });
+      }
+    },
+    [dropStream, live, setModel, setModels, setThread],
+  );
+
+  const openDock = useCallback(() => {
+    setDockOpen(true);
+    setUnreadDone(false);
+    void load();
+  }, [load]);
+
+  const closeDock = useCallback(() => {
+    setDockOpen(false);
+    hostRef.current.setUiParam("coai", "");
+  }, []);
+
+  const newThread = useCallback(() => {
+    setUnreadDone(false);
+    clearThread();
+  }, [clearThread]);
+
+  /** Switches the dock to another thread. */
+  const pickThread = useCallback(
+    async (id: string) => {
+      if ((await mode()) === "navigate") {
+        hostRef.current.navigate(hostRef.current.hrefFor({ coai: 1, thread: id }), true);
+        return;
+      }
+      dropStream();
+      await load(id);
+    },
+    [dropStream, load],
+  );
+
+  const pickModel = useCallback(
+    (m: string) => {
+      setModel(m);
+      hostRef.current.setUiParam("am", m);
+    },
+    [setModel],
+  );
+
+  /** A question about something on a data view: a new thread in the dock, with the view shared. */
+  const askAbout = useCallback(
+    async (prompt: string) => {
+      const text = String(prompt || "").trim();
+      if (!text) return;
+      if ((await mode()) === "fetch") {
+        clearThread();
+        setDockOpen(true);
+        setShareVision(true);
+        shareVisionRef.current = true;
+        await load();
+      }
+      await send(text, true);
+    },
+    [clearThread, load, send],
+  );
+
+  const actions: AiBridgeActions = useMemo(
+    () => ({
+      send: (text) => void send(text),
+      stop: () => void stop(),
+      approveAction: (id, approve) => void resolveAction(id, approve),
+      batchAction: (approve) => void resolveBatch(approve),
+      verifyAction: (title) =>
+        void send(t('Please verify whether "{title}", which was just executed, took effect as expected.', { title })),
+      copyText: (text, btn, what) => hostRef.current.copyText(text, btn, what),
+      closePacket: () => hostRef.current.closePacket(),
+      clearScope: () => hostRef.current.clearScope(),
+      openModelPicker: (btn) => hostRef.current.openModelPicker(btn),
+    }),
+    [send, stop, resolveAction, resolveBatch],
+  );
+
+  return {
+    dockOpen,
+    setDockOpen,
+    openDock,
+    closeDock,
+    shareVision,
+    toggleVision: useCallback(() => setShareVision((v) => !v), []),
+    unreadDone,
+    model,
+    models,
+    pickModel,
+    thread,
+    threads,
+    live,
+    busyActionId,
+    scrollForceSeq,
+    running: Boolean(thread?.running || following),
+    actions,
+    load,
+    newThread,
+    clearThread,
+    pickThread,
+    remove,
+    askAbout,
+    syncFromPage,
+  };
+}

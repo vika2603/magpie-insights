@@ -1,5 +1,7 @@
 // Data shapes exchanged between the service and the page.
-import type { ApiDim, FilterKey, RangeKind, VisualKind, VisualTone } from "./constants.ts";
+import type { FilterKey, RangeKind, ViewId, VisualKind, VisualTone } from "./constants.ts";
+import type { PageClock } from "./days.ts";
+import type { DayOption, FilterOptions, ViewDataMap } from "./views.ts";
 
 /* ------------------------------ Settings ------------------------------ */
 
@@ -30,6 +32,42 @@ export interface ConfigPublicView {
   configPath: string;
 }
 
+/** Answer of the `settings` operation. */
+export interface SettingsFetchResponse {
+  config: ConfigPublicView;
+  models: string[];
+  localAddr: string;
+  canWrite: boolean;
+}
+
+/** What a settings test found at the address and with the key it was given. */
+export interface TestChecks {
+  reachable: boolean;
+  adminOk: boolean;
+  modelCount: number;
+  target: string;
+  error: string;
+  adminError: string;
+}
+
+/** Answer of a settings test. */
+export interface SettingsTestResponse {
+  ok: boolean;
+  checks?: TestChecks;
+  error?: string;
+}
+
+/** Answer of a settings save. */
+export interface SettingsSaveResponse {
+  ok: boolean;
+  config?: ConfigPublicView;
+  hasAdmin?: boolean;
+  source?: string;
+  canWrite?: boolean;
+  models?: string[];
+  error?: string;
+}
+
 /* ------------------------------ Filters and windows ------------------------------ */
 
 /** Page-side time range and filters (views `parseFilter` → `ui`). */
@@ -43,14 +81,13 @@ export type FilterState = Partial<Record<FilterKey, string>> & {
   toAt?: string;
   /** For `hours`. */
   hours?: number;
+  /** For `days`. */
+  days?: number;
   /** Window start in ms, for `tonight`. */
   start?: number;
   /** Local midnight in ms when `tonight` spans two dates. */
   split?: number;
 };
-
-/** Query for magpie's request API (views `parseFilter` → `api`). `account` is the bare account name. */
-export type ApiFilter = Partial<Record<ApiDim, string>> & { period: string };
 
 /** Local time window in ms, start inclusive, end exclusive. */
 export interface TimeWindow {
@@ -60,15 +97,28 @@ export interface TimeWindow {
 
 /* ------------------------------ Statistics ------------------------------ */
 
-/** Aggregated statistics of a set of ledger records (stats `finish`). `calls` counts records. */
+/**
+ * Aggregated statistics of a set of ledger records (stats `finish`). `calls` counts requests; a try
+ * that failed and handed its request on is counted in `tries` and `handedOn` only, but its tokens and
+ * cost are in the sums.
+ */
 export interface Stat {
   calls: number;
   cost: number;
+  /** Requests that failed. */
   errors: number;
   canceled: number;
   rejected: number;
-  /** Only magpie's request counts know about retries; always null for ledger statistics. */
-  retried: number | null;
+  /** Requests that took more than one try, however they ended, as magpie counts them. */
+  retried: number;
+  /** Retried requests that were answered. */
+  retriedOk: number;
+  /** Tries sent upstream: requests plus failed tries handed on. */
+  tries: number;
+  /** Failed tries taken over by a later try of the same request. */
+  handedOn: number;
+  /** errors / calls. */
+  failureRate: number | null;
   input: number;
   output: number;
   cacheRead: number;
@@ -78,12 +128,29 @@ export interface Stat {
   upBytes: number;
   overheadShare: number | null;
   hitRate: number | null;
+  /** Cost per priced request: requests with tokens but no known price are left out. */
   avgCost: number;
+  /** Cost per million tokens of tries with a known price. */
+  costPerMTok: number | null;
+  /** Prompt tokens (input plus cache read and write) per request that sent any. */
+  avgContext: number | null;
+  /** Queue wait in ms per request relayed by the gateway. */
+  avgQueue: number | null;
   avgOutput: number | null;
   readWrite: number | null;
   avgMs: number | null;
   avgTtft: number | null;
+  /**
+   * Median and 95th percentile of duration and time to first token in ms, over the requests the
+   * averages count; within 4.5% of the exact values (see server/latency.ts). Present only where
+   * the server collected them (key figures, and pivots by one of these metrics).
+   */
+  p50Ms?: number | null;
+  p95Ms?: number | null;
+  p50Ttft?: number | null;
+  p95Ttft?: number | null;
   tps: number | null;
+  /** Tries with tokens but no known price; their cost is not in `cost`. */
   unpriced: number;
   first: number | null;
   last: number | null;
@@ -99,9 +166,13 @@ export interface LedgerStatus {
   rows: number;
   oldest: string;
   keepDays: number;
+  /** Rows before `oldest` are left out by keepDays; otherwise magpie has none before it. */
+  cut: boolean;
   syncedAt: number;
   error: string;
   progress: LedgerProgress;
+  /** magpie's day clock, by which the page names and cuts days and hours. */
+  clock: PageClock;
 }
 
 /* ------------------------------ AI assistant ------------------------------ */
@@ -116,14 +187,31 @@ export interface VisualDataPoint {
   tone: VisualTone;
 }
 
-/** Declarative chart produced by the `render_chart` tool; plain data, never HTML or script. */
-export interface VisualPayload {
-  role: "visual";
+/** Declarative chart; plain data, never HTML or script. */
+export interface VisualChart {
   kind: VisualKind;
   title: string;
   subtitle: string;
   unit: string;
   items: VisualDataPoint[];
+}
+
+/** A chart produced by the `render_chart` tool. */
+export interface VisualPayload extends VisualChart {
+  role: "visual";
+}
+
+/** A chart in a dashboard, with the columns it takes of a wide dashboard's 4; a narrower dashboard caps it at its own. */
+export interface DashboardPanel extends VisualChart {
+  span: 1 | 2 | 3 | 4;
+}
+
+/** Related charts laid out as one dashboard, produced by the `render_dashboard` tool. */
+export interface AiDashboardItem {
+  role: "dashboard";
+  title: string;
+  subtitle: string;
+  panels: DashboardPanel[];
 }
 
 export interface AiUserItem {
@@ -172,7 +260,7 @@ export interface AiAssistantItem {
   usage?: AiUsage | null;
 }
 
-export type AiItem = AiUserItem | AiToolItem | VisualPayload | AiActionItem | AiAssistantItem;
+export type AiItem = AiUserItem | AiToolItem | VisualPayload | AiDashboardItem | AiActionItem | AiAssistantItem;
 
 export interface AiQuickPrompt {
   id: string;
@@ -180,3 +268,102 @@ export interface AiQuickPrompt {
   desc: string;
   prompt: string;
 }
+
+/** A thread as the service sends it to the page. */
+export interface AiThreadView {
+  id: string;
+  title: string;
+  model: string;
+  scope: FilterState | null;
+  scopeLabel: string;
+  running: boolean;
+  statusText: string;
+  streamingText: string;
+  error: string;
+  items: AiItem[];
+  updatedAt: string;
+}
+
+export interface AiThreadSummary {
+  id: string;
+  title: string;
+  model: string;
+  running: boolean;
+  turns: number;
+  at: string;
+}
+
+/** Events of a running turn, sent as SSE or as `window.__aiEv` calls in a streamed page. */
+export type AiEventName =
+  | "thread"
+  | "status"
+  | "delta"
+  | "assistant_done"
+  | "tool"
+  | "visual"
+  | "action"
+  | "error"
+  | "done";
+
+/* ------------------------------ Page state ------------------------------ */
+
+/**
+ * Answer of the `version` operation (`format=version`, the view's own parameters, and `lv` and `mv`
+ * as the page's state gives ledgerVersion and magpieVersion).
+ */
+export interface VersionResponse {
+  /** Whether rows of the ledger in the spans the view reads, or magpie's answers it reads, changed since. */
+  changed: boolean;
+  ledgerVersion: number;
+  magpieVersion: number;
+}
+
+/** A view's full table as CSV for copying (the `export` operation), or why it could not be written. */
+export type TableExport = { text: string; rows: number } | { error: string };
+
+/** Parts of a page state that every view has. */
+interface PageBase {
+  source: string;
+  hasAdmin: boolean;
+  settings?: ConfigPublicView;
+  at?: string;
+  /** API token of the page document; JSON answers leave it out. */
+  token?: string;
+  /** The AI models and threads; `version` changes only with them, and JSON answers leave them out while the page has it. */
+  aiMeta?: { model: string; models: string[]; threads: AiThreadSummary[]; version: string };
+  /** The dock's thread on a data view: the one in the URL, else a running one. */
+  coAiThread?: AiThreadView;
+  /** The view's full table a page document was asked for with `export=csv` (navigation transport). */
+  exported?: TableExport;
+  filter?: FilterState;
+  ledger?: LedgerStatus;
+  ledgerVersion?: number;
+  /** The version of magpie's answers the view's data was built from; see VersionResponse. */
+  magpieVersion?: number;
+  window?: TimeWindow;
+  /** Each of magpie's days with its cost and requests, newest first, for the date picker. */
+  days?: DayOption[];
+  /**
+   * Changes when a past day's figures change or a day comes or goes, but not with today's running
+   * figures; JSON answers leave `days` out while the page has this version.
+   */
+  daysVersion?: string;
+  /** Today's entry of `days` as it stands now, in every answer while today has requests. */
+  today?: DayOption;
+  lists?: FilterOptions;
+  error?: string;
+  status?: number;
+  /** The document goes on to stream the running turn of the shown thread. */
+  aiStreaming?: boolean;
+}
+
+/**
+ * State of one page: inlined in the page document (with `token`) or answered by `format=json`.
+ * `data` is the view's own data; a failed read sets `error` instead.
+ */
+export type PageState = { [V in ViewId]: PageBase & { view: V; data?: ViewDataMap[V] } }[ViewId];
+
+export type PageOf<V extends ViewId> = Extract<PageState, { view: V }>;
+
+/** The state of a page of view `V` that has its data. */
+export type LoadedPage<V extends ViewId = ViewId> = PageOf<V> & { data: ViewDataMap[V] };

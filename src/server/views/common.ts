@@ -1,27 +1,36 @@
 // Helpers shared by several views: magpie calls that tolerate missing endpoints, gateway-key
-// settings, quota pacing, and the record classification used by event lists.
+// settings, quota entries by account and their pacing, and the record fields and classification used
+// by event lists.
 
 import type { RecordKind } from "../../shared/constants.ts";
+import { HOUR, MESSAGE_CHARS, NONE_KEY } from "../../shared/constants.ts";
 import { t } from "../../shared/i18n.ts";
-import type { ApiFilter, FilterState } from "../../shared/types.ts";
-import type { LedgerRow } from "../ledger.ts";
+import type { LedgerReader, RowTable } from "../ledger.ts";
 import { buildAccountLookup } from "../lookup.ts";
 import type {
   AccountRecord,
   Magpie,
+  QuotaEntry,
   QuotaHistoryEntry,
   QuotaHistoryPoint,
   QuotaWindow,
   TraceResponse,
+  TraceRoute,
 } from "../magpie.ts";
-import { DIMENSIONS, isFailed, isRejected } from "../stats.ts";
+import { DIMENSIONS, gatewayKeyName, isFailed, isProbe, isRejected, upKeyLabel } from "../stats.ts";
+import type { DayClock } from "../util.ts";
 import { localStamp, maskKeys, safeErrorMessage } from "../util.ts";
-import { apiCompatible } from "./filter.ts";
-import type { EventRow, GatewayKeysResult, MagpieCounts, QuotaBurn, QuotaPace } from "./types.ts";
+import { filterOptions } from "./filter.ts";
+import type { EventRow, GatewayKeysResult, QuotaBurn, QuotaPace } from "./types.ts";
 
-export const DAY = 86400000;
-export const HOUR = 3600000;
 export const PAGE_SIZE = 50;
+
+/** `v` to six significant digits: more than the page shows, and short in the JSON. */
+export function sig(v: number): number;
+export function sig(v: number | null): number | null;
+export function sig(v: number | null): number | null {
+  return v ? Number(v.toPrecision(6)) : v;
+}
 
 /** Narrows `v` to one of the literals in `list`. */
 export function oneOf<T extends string>(list: readonly T[], v: string): v is T {
@@ -39,32 +48,38 @@ export async function fetchAccounts(magpie: Magpie): Promise<AccountRecord[] | n
   return Array.isArray(res?.data) ? res.data : null;
 }
 
-export async function fetchTrace(magpie: Magpie): Promise<TraceResponse | null> {
+/** magpie's live trace, or null when it is unavailable; the ledger keeps the project folders of its sessions. */
+export async function fetchTrace(magpie: Magpie, ledger: LedgerReader): Promise<TraceResponse | null> {
   if (typeof magpie.trace !== "function") return null;
-  return magpie.trace().catch(() => null);
+  const tr = await magpie.trace().catch(() => null);
+  if (tr?.routes) ledger.noteFolders(tr.routes);
+  return tr;
+}
+
+/** How records name a trace route's gateway key and agent. */
+export interface TraceNames {
+  keyId(r: TraceRoute): string;
+  keyName(r: TraceRoute): string;
+  agent(r: TraceRoute): string;
+}
+
+/**
+ * Names as records give them. magpie's trace has an agent's id only, so its name is the one the
+ * ledger's records carry; without a ledger, the id.
+ */
+export function traceNames(ledger: LedgerReader | null): TraceNames {
+  const agents = new Map(ledger ? filterOptions(ledger).agent.map((o) => [o.id, o.name]) : []);
+  return {
+    keyId: (r) => r.callerKey || NONE_KEY,
+    keyName: (r) => gatewayKeyName(r.callerKey || "", r.callerKeyName || ""),
+    agent: (r) => (r.agent ? agents.get(r.agent) || r.agent : ""),
+  };
 }
 
 export async function fetchQuotaHistory(magpie: Magpie): Promise<QuotaHistoryEntry[]> {
   if (typeof magpie.quotasHistory !== "function") return [];
   const res = await magpie.quotasHistory().catch(() => null);
   return res?.data || [];
-}
-
-/** magpie's per-request counts (requests, failures, cancels, retries); null for filters its API does not know. */
-export async function magpieCounts(magpie: Magpie, api: ApiFilter, ui: FilterState): Promise<MagpieCounts | null> {
-  if (!apiCompatible(ui)) return null;
-  try {
-    const r = await magpie.requests(api);
-    return {
-      calls: r.calls || 0,
-      errors: r.errors || 0,
-      canceled: r.canceled || 0,
-      retried: r.retried || 0,
-      unpriced: r.unpriced || 0,
-    };
-  } catch {
-    return null;
-  }
 }
 
 /** Gateway-key settings and limits from the admin API, with account references made readable. */
@@ -95,6 +110,8 @@ export async function gatewayKeys(magpie: Magpie, accList: AccountRecord[] | nul
         spend: k.spend || {},
         limits: rawLimits.map((l) => ({
           period: l.period,
+          // magpie's budget status sends the cycle's start; this client's type predates it.
+          start: (l as typeof l & { start?: string }).start || null,
           cost: l.cost || 0,
           costLimit: l.costLimit ?? null,
           tokens: l.tokens || 0,
@@ -112,108 +129,286 @@ export async function gatewayKeys(magpie: Magpie, accList: AccountRecord[] | nul
 
 /* ------------------------------ Quotas ------------------------------ */
 
-/** Progress of a quota window: ≤ 15% left is danger; ≤ 30% left, or use well ahead of elapsed time, is a warning. */
-export function pace(w: QuotaWindow, now = Date.now()): QuotaPace {
-  const used = Math.round((Number(w.used) || 0) * 10) / 10;
-  const left = Math.round((100 - used) * 10) / 10;
-  const start = Date.parse(w.holds?.since || w.startsAt || "");
-  const end = Date.parse(w.resetsAt || "");
+/** Accounts are matched across magpie's endpoints by provider and user (email or label), case-insensitively. */
+export const accountKey = (provider: string | undefined, user: string | undefined): string =>
+  `${provider}/${String(user || "")}`.toLowerCase();
+
+const windowId = (w: QuotaWindow): string => `${w.name}\u0001${w.lane || ""}\u0001${w.pool || ""}`;
+
+/**
+ * magpie marks a window `modelsOff` when it counts only models the account was set not to serve
+ * (provider.WithModelsOff); its Usage page leaves such windows out (withoutModelsOff, modelsAllOff).
+ * As of December 2026 magpie sets the mark only on its GUI's quota reply, not on the gateway's
+ * /v1/magpie/quotas this plugin reads, and the rule needs window bindings the API does not expose, so
+ * windows are left out only once the gateway sends the mark.
+ */
+type MarkedEntry = Omit<QuotaEntry, "windows"> & {
+  error?: unknown;
+  windows?: (QuotaWindow & { modelsOff?: boolean })[];
+};
+
+/**
+ * Quota entries by account, without the windows magpie marks modelsOff. One account may appear in
+ * several entries (a plan and a balance, or this computer's and a remote magpie's reading); their
+ * windows are merged, a window named the same kept once.
+ */
+export function mergeQuotas(
+  list: readonly QuotaEntry[] | undefined,
+): Map<string, QuotaEntry & { windows: QuotaWindow[] }> {
+  const quotas = new Map<string, QuotaEntry & { windows: QuotaWindow[] }>();
+  for (const raw of (list || []) as MarkedEntry[]) {
+    const shown = (raw.windows || []).filter((w) => !w.modelsOff);
+    // An entry whose every window is off, without a balance or an error, is left out whole.
+    if (!shown.length && raw.windows?.length && !raw.balance && !raw.error) continue;
+    const x = { ...raw, windows: shown };
+    const k = accountKey(x.provider, x.user);
+    const prev = quotas.get(k);
+    if (prev) {
+      const have = new Set(prev.windows.map(windowId));
+      prev.windows.push(...(x.windows || []).filter((w) => !have.has(windowId(w))));
+      prev.balance ||= x.balance;
+      prev.plan ||= x.plan;
+      continue;
+    }
+    quotas.set(k, { ...x, windows: [...(x.windows || [])] });
+  }
+  return quotas;
+}
+
+const roundPct = (v: number): number => Math.round(v * 10) / 10;
+const msOf = (iso: string | null | undefined): number | null => {
+  const v = Date.parse(iso || "");
+  return Number.isFinite(v) ? v : null;
+};
+
+/** Count of a window in its unit, without trailing zeros: "1,250 credits". */
+const countText = (n: number, unit = ""): string =>
+  `${(Math.round(n * 100) / 100).toLocaleString("en-US")}${unit ? ` ${unit}` : ""}`;
+
+/**
+ * Progress of a quota window: ≤ 15% left is danger; ≤ 30% left, or use well ahead of elapsed time, is a
+ * warning. The window start comes from magpie's reckoning (`holds.since`) or else from the quota
+ * history (`start`, see quotaBurn); without one the elapsed share is unknown.
+ */
+export function pace(w: QuotaWindow, now = Date.now(), start: string | null = null): QuotaPace {
+  const textOnly = Boolean(w.text);
+  const used = textOnly || w.unlimited ? 0 : roundPct(Number(w.used) || 0);
+  const left = roundPct(100 - used);
+  const since = w.holds?.since || start || null;
+  const startMs = msOf(since);
+  const endMs = msOf(w.resetsAt);
   const elapsed =
-    Number.isFinite(start) && Number.isFinite(end) && end > start
-      ? Math.min(1, Math.max(0, (now - start) / (end - start)))
+    startMs !== null && endMs !== null && endMs > startMs
+      ? Math.min(1, Math.max(0, (now - startMs) / (endMs - startMs)))
       : null;
+  let figure = w.display || "";
+  if (w.limit && w.amount !== undefined) figure = `${countText(w.amount)} / ${countText(w.limit, w.unit)}`;
   let status: QuotaPace["status"] = "ok";
   let note =
     elapsed === null
-      ? t("已用 {used}%", { used })
-      : t("已用 {used}%，时间过去 {elapsed}%", { used, elapsed: Math.round(elapsed * 100) });
-  if (left <= 15) {
+      ? t("{used}% used", { used })
+      : t("{used}% used, {elapsed}% time elapsed", { used, elapsed: Math.round(elapsed * 100) });
+  if (w.unlimited) note = t("Unlimited");
+  else if (textOnly) note = figure;
+  else if (left <= 15) {
     status = "danger";
-    note = t("仅剩 {left}%", { left });
+    note = t("Only {left}% remaining", { left });
   } else if (left <= 30) {
     status = "warn";
-    note = t("剩余 {left}%，接近上限", { left });
+    note = t("{left}% remaining, nearing limit", { left });
   } else if (elapsed !== null && used >= 40 && used > elapsed * 100 + 18) {
     status = "warn";
-    note = t("已用 {used}%，快于时间进度 {elapsed}%", { used, elapsed: Math.round(elapsed * 100) });
+    note = t("{used}% used, outpacing {elapsed}% time elapsed", { used, elapsed: Math.round(elapsed * 100) });
   }
-  return { name: w.name || "", used, resetsAt: w.resetsAt || null, elapsed, status, note };
+  return {
+    name: w.name || "",
+    used,
+    resetsAt: w.resetsAt || null,
+    start: startMs !== null ? since : null,
+    elapsed,
+    status,
+    note,
+    group: w.lane || w.pool || "",
+    aside: Boolean(w.aside),
+    unlimited: Boolean(w.unlimited),
+    textOnly,
+    figure,
+    runsOutAt: w.runsOut && w.runsOutAt ? w.runsOutAt : null,
+    runsOut: w.runsOut && w.runsOutAt ? countText(w.runsOut, w.unit) : "",
+  };
 }
 
+/** Whether a window can stand for the account: it stops the account when used up and has a reading. */
+const countsForAccount = (p: QuotaPace): boolean => !p.aside && !p.unlimited && !p.textOnly;
+
 /**
- * Used-% curve of the current quota window from its history points, and when it fills up at the
- * current rate if that is before the reset.
+ * The windows that stop an account when they run out. A lane's or pool's window stops only part of the
+ * account, so it counts only when the account has no window of its own.
+ */
+export function stoppingWindows<T>(items: readonly T[], paceOf: (x: T) => QuotaPace): T[] {
+  const candidates = items.filter((x) => countsForAccount(paceOf(x)));
+  const own = candidates.filter((x) => !paceOf(x).group);
+  return own.length ? own : candidates;
+}
+
+/** The window that heads an account: the most used of its stopping windows. */
+export function headWindow<T>(items: readonly T[], paceOf: (x: T) => QuotaPace): T | null {
+  let top: T | null = null;
+  for (const x of stoppingWindows(items, paceOf)) if (!top || paceOf(x).used > paceOf(top).used) top = x;
+  return top;
+}
+
+interface CyclePoint {
+  at: number;
+  left: number;
+  start: number | null;
+  resetsAt: number | null;
+}
+
+const parsedPoints = new WeakMap<QuotaHistoryPoint[], readonly CyclePoint[]>();
+
+/**
+ * A window's history readings with their times as numbers, in the order they were read, leaving out
+ * those without a time or a share left. Worked out once per answer of magpie's: views read the same
+ * answer from its cache until the cache runs out, and a busy magpie keeps thousands of readings.
+ */
+export function cyclePoints(points: QuotaHistoryPoint[] | null | undefined): readonly CyclePoint[] {
+  if (!points) return [];
+  let out = parsedPoints.get(points);
+  if (!out) {
+    out = points
+      .map((p) => ({
+        at: msOf(p.at) ?? Number.NaN,
+        left: Number(p.left),
+        start: msOf(p.start),
+        resetsAt: msOf(p.resetsAt),
+      }))
+      .filter((p) => Number.isFinite(p.at) && Number.isFinite(p.left))
+      .sort((a, b) => a.at - b.at);
+    parsedPoints.set(points, out);
+  }
+  return out;
+}
+
+/** A reset read a little differently is the same cycle; one moved further is a window started again. */
+const CYCLE_SLACK = 5 * 60000;
+
+/** Whether `b`, read after `a`, belongs to a window started again; magpie's rule (provider/quota_history.go). */
+function newCycle(a: CyclePoint, b: CyclePoint): boolean {
+  if (a.resetsAt === null && b.resetsAt === null) return b.left > a.left + 5;
+  if (a.resetsAt === null || b.resetsAt === null) return true;
+  if (a.resetsAt <= b.at) return true;
+  const moved = b.resetsAt - a.resetsAt;
+  const gap = b.at - a.at;
+  // A rolling window's reset moves with the reading; a fixed window refilled by hand keeps its reset.
+  const rolling = moved > 0 && Math.abs(moved - gap) <= CYCLE_SLACK;
+  if (!rolling && Math.abs(moved) <= CYCLE_SLACK && b.left > a.left + 5) return true;
+  return moved > gap + CYCLE_SLACK || moved < -CYCLE_SLACK;
+}
+
+const usedOf = (p: CyclePoint): number => Math.max(0, Math.min(100, roundPct(100 - p.left)));
+
+/**
+ * The current cycle's used-% curve of a quota window from its history points, its start, when it
+ * fills up at the recent rate if that is before the reset, and the cycles before it. Points are split
+ * into cycles as magpie splits them, so a reset time read a few seconds differently stays one cycle.
  */
 export function quotaBurn(
   points: QuotaHistoryPoint[] | null | undefined,
   resetsAt: string | null | undefined,
-  now = Date.now(),
+  now: number,
+  clock: DayClock,
 ): QuotaBurn | null {
-  if (!points?.length) return null;
-  const resetMs = Date.parse(resetsAt || "");
-  const sameWindow = points
-    .filter((p) => {
-      const at = Date.parse(p.at);
-      if (!Number.isFinite(at)) return false;
-      if (resetsAt && p.resetsAt) return p.resetsAt === resetsAt;
-      return at >= now - 7 * DAY;
-    })
-    .map((p) => ({
-      t: Date.parse(p.at),
-      used: Math.max(0, Math.min(100, Math.round((100 - Number(p.left)) * 10) / 10)),
-    }))
-    .sort((a, b) => a.t - b.t);
-  if (sameWindow.length < 2) return null;
-  // Downsampled to about 24 points for a sparkline, always ending at the latest point.
-  const step = Math.max(1, Math.ceil(sameWindow.length / 24));
-  const curve: number[] = [];
-  for (let i = 0; i < sameWindow.length; i += step) curve.push(sameWindow[i].used);
-  const latest = sameWindow[sameWindow.length - 1];
-  if (curve[curve.length - 1] !== latest.used) curve.push(latest.used);
-  // Rate from the earliest point within the last 6 hours to the latest; an ETA needs at least 15
-  // minutes and 2% of consumption and must fall before the reset.
-  const cutoff = latest.t - 6 * HOUR;
-  const base = sameWindow.find((p) => p.t >= cutoff) || sameWindow[0];
-  let etaAt: string | null = null;
-  const dt = latest.t - base.t;
-  const du = latest.used - base.used;
-  if (latest.used < 100 && dt >= 15 * 60000 && du >= 2) {
-    const etaMs = latest.t + ((100 - latest.used) / du) * dt;
-    if (etaMs > now && (!Number.isFinite(resetMs) || etaMs < resetMs)) etaAt = localStamp(etaMs);
+  const sorted = cyclePoints(points);
+  if (!sorted.length) return null;
+  const cycles: CyclePoint[][] = [[sorted[0]]];
+  for (let i = 1; i < sorted.length; i++) {
+    if (newCycle(sorted[i - 1], sorted[i])) cycles.push([]);
+    cycles[cycles.length - 1].push(sorted[i]);
   }
-  return { curve, etaAt };
+  const tail = sorted[sorted.length - 1];
+  const resetMs = msOf(resetsAt);
+  // The live window continues the last cycle unless it has started again since the last reading.
+  const live: CyclePoint = { at: now, left: tail.left, start: null, resetsAt: resetMs };
+  const current = newCycle(tail, live) ? [] : (cycles.pop() as CyclePoint[]);
+  const past = cycles
+    .filter((c) => c[0].start !== null)
+    .map((c) => {
+      const last = c[c.length - 1];
+      return {
+        start: localStamp(c[0].start as number, clock),
+        end: localStamp(last.resetsAt ?? last.at, clock),
+        peak: Math.max(...c.map(usedOf)),
+      };
+    });
+  // Only a fixed window has a start: a rolling one's moves with every reading.
+  const first = current[0];
+  const fixed =
+    current.length > 0 &&
+    first.resetsAt !== null &&
+    tail.resetsAt !== null &&
+    Math.abs(tail.resetsAt - first.resetsAt) <= CYCLE_SLACK;
+  const start =
+    fixed && current[current.length - 1].start !== null
+      ? localStamp(current[current.length - 1].start as number, clock)
+      : null;
+  const series = current.map((p) => ({ t: p.at, used: usedOf(p) }));
+  const curve: number[] = [];
+  let etaAt: string | null = null;
+  if (series.length >= 2) {
+    // Downsampled to about 24 points for a sparkline, always ending at the latest point.
+    const step = Math.max(1, Math.ceil(series.length / 24));
+    for (let i = 0; i < series.length; i += step) curve.push(series[i].used);
+    const latest = series[series.length - 1];
+    if (curve[curve.length - 1] !== latest.used) curve.push(latest.used);
+    // Rate from the earliest point within the last 6 hours to the latest; an ETA needs at least 15
+    // minutes and 2% of consumption and must fall before the reset.
+    const base = series.find((p) => p.t >= latest.t - 6 * HOUR) || series[0];
+    const dt = latest.t - base.t;
+    const du = latest.used - base.used;
+    if (latest.used < 100 && dt >= 15 * 60000 && du >= 2) {
+      const etaMs = latest.t + ((100 - latest.used) / du) * dt;
+      if (etaMs > now && (resetMs === null || etaMs < resetMs)) etaAt = localStamp(etaMs, clock);
+    }
+  }
+  return { curve, etaAt, start, past };
 }
 
 /* ------------------------------ Records ------------------------------ */
 
 /** Error messages may carry keys returned by the upstream; masked and shortened for display. */
 export function cleanMessage(s: unknown): string {
-  return maskKeys(s).slice(0, 300);
+  return maskKeys(s).slice(0, MESSAGE_CHARS);
 }
 
-export function kindOf(r: LedgerRow): "rejected" | "canceled" | "error" {
-  if (isRejected(r)) return "rejected";
-  if (r.canceled) return "canceled";
+export function kindOf(tb: RowTable, i: number): "rejected" | "canceled" | "error" {
+  if (isRejected(tb, i)) return "rejected";
+  if (tb.canceled[i]) return "canceled";
   return "error";
 }
 
-export function eventOf(r: LedgerRow, kind: RecordKind = kindOf(r)): EventRow {
+/** The fields every listed row has, failure or record: when, how it ended, and who sent it where. */
+export function rowBase(tb: RowTable, i: number, kind: RecordKind): Omit<EventRow, "ms" | "endpoint" | "message"> {
+  const model = tb.model.at(i);
+  const req = tb.req.at(i);
   return {
-    t: localStamp(r.t),
+    t: localStamp(tb.t[i], tb.clock),
     kind,
-    status: r.status,
-    keyId: DIMENSIONS.callerKey.id(r),
-    keyName: DIMENSIONS.callerKey.name(r),
-    model: r.model,
-    requested: r.req && r.req !== r.model ? r.req : "",
-    provider: r.providerName || r.provider,
-    account: r.account,
-    agent: r.agentName || r.agent,
-    ms: r.ms,
-    endpoint: r.ep,
-    message: cleanMessage(r.err),
+    status: tb.status[i],
+    keyId: DIMENSIONS.callerKey.id(tb, i),
+    keyName: DIMENSIONS.callerKey.name(tb, i),
+    model,
+    requested: req && req !== model ? req : "",
+    provider: tb.providerName.at(i) || tb.provider.at(i),
+    account: tb.account.at(i) || upKeyLabel(tb, i),
+    agent: tb.agentName.at(i) || tb.agent.at(i),
   };
 }
 
-/** Records listed under failures: local rejections, client cancels and upstream failures. */
-export const isAnomaly = (r: LedgerRow): boolean => isRejected(r) || r.canceled || isFailed(r);
+export function eventOf(tb: RowTable, i: number, kind: RecordKind = kindOf(tb, i)): EventRow {
+  return { ...rowBase(tb, i, kind), ms: tb.ms[i], endpoint: tb.ep.at(i), message: cleanMessage(tb.err.at(i)) };
+}
+
+/** Records listed under failures: local rejections, client cancels and failed requests; neither a try handed on nor magpie's own call is one. */
+export const isAnomaly = (tb: RowTable, i: number): boolean =>
+  !tb.handedOn[i] && !isProbe(tb, i) && (isRejected(tb, i) || tb.canceled[i] === 1 || isFailed(tb, i));

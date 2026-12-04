@@ -1,119 +1,265 @@
 // Statistics over the local ledger: cut a time window, filter and group by any dimension, and build
 // hourly or daily series.
 // Rules match magpie's internal/usage: requests rejected locally (no provider and status ≥ 400) are
-// not usage and are only counted; canceled is what magpie marks as canceled; failed is status ≥ 400
+// not usage and are only counted; magpie's own calls (tests, MCP tool calls, search API asks) are
+// listed but counted nowhere; canceled is what magpie marks as canceled; failed is status ≥ 400
 // or an error message, excluding canceled.
-// Each ledger row is one attempt: when magpie retries on another account, the handed-over attempt is
-// a row too, so with retries the record count is slightly higher than magpie's request count.
+// When magpie retries a request on another account or provider, the failed try is a row of its own
+// marked handed on: it counts as a try, and its tokens and cost count, but it is neither a request
+// nor a failed request. The row that ends the request carries the number of tries.
 
 import type { DimensionId } from "../shared/constants.ts";
-import { OTHER } from "../shared/constants.ts";
-import { currentLang, localeTag, msg, t } from "../shared/i18n.ts";
+import { DIM_NAMES, HOUR, OTHER } from "../shared/constants.ts";
+import { filterMatcher } from "../shared/filters.ts";
+import { localeTag, msg, t } from "../shared/i18n.ts";
 import type { FilterState, Stat, TimeWindow } from "../shared/types.ts";
-import type { LedgerRow } from "./ledger.ts";
-import { localDate, pad2 as pad } from "./util.ts";
+import type { Bucket, PivotHeader, SeriesBucket, SplitValue } from "../shared/views.ts";
+import type { CostParts } from "./cost.ts";
+import { addParts, carryCost, costInto, costOf, partHi, partLo, partMid, splitCost } from "./cost.ts";
+import { Latency, NO_VALUE } from "./latency.ts";
+import { entryLatency } from "./ledger/rollup.ts";
+import type { RowTable } from "./ledger.ts";
+import { CANCELED, FAILED, HANDED_ON, PROBE, REJECTED, UNPRICED } from "./ledger.ts";
+import type { DayClock } from "./util.ts";
+import {
+  addDays,
+  dayTime,
+  hourKey,
+  hourStart,
+  localDate,
+  dayStart as midnight,
+  pad2 as pad,
+  weekdayOf,
+} from "./util.ts";
 
-export { FILTERS, OTHER } from "../shared/constants.ts";
+export { OTHER } from "../shared/constants.ts";
+export type { Bucket, SplitValue };
 
-const HOUR = 3600000;
-const DAY = 86400000;
+/** Items of a table picked by index, in time order: rows, and rollup entries that stand for theirs. */
+export interface Rows {
+  readonly tb: RowTable;
+  readonly idx: ArrayLike<number>;
+}
 
-export const isRejected = (r: LedgerRow): boolean => r.rejected || (!r.provider && r.status >= 400);
-export const isFailed = (r: LedgerRow): boolean => (r.status >= 400 || r.err !== "") && !r.canceled;
+/** Every row of `tb`. */
+export function allRows(tb: RowTable): Rows {
+  const idx = new Uint32Array(tb.n);
+  for (let i = 0; i < idx.length; i++) idx[i] = i;
+  return { tb, idx };
+}
 
-const midnight = (day: string): number => new Date(`${day}T00:00:00`).getTime();
-const minutes = (hhmm: string | undefined): number =>
-  hhmm ? Number(hhmm.slice(0, 2)) * HOUR + Number(hhmm.slice(3)) * 60000 : 0;
-const hourKey = (t: number): string => {
-  const d = new Date(t);
-  return `${localDate(0, t)}T${pad(d.getHours())}:00`;
+/** The rows of `rows` for which `keep` holds. */
+export function filterRows(rows: Rows, keep: (tb: RowTable, i: number) => boolean): Rows {
+  const { tb, idx } = rows;
+  const out: number[] = [];
+  for (let k = 0; k < idx.length; k++) if (keep(tb, idx[k])) out.push(idx[k]);
+  return { tb, idx: out };
+}
+
+// Row classes are worked out once per row (RowTable.flags).
+export const isRejected = (tb: RowTable, i: number): boolean => (tb.flags[i] & REJECTED) !== 0;
+/** Whether the row failed; for a try handed on, the try failed but its request did not (yet). */
+export const isFailed = (tb: RowTable, i: number): boolean => (tb.flags[i] & FAILED) !== 0;
+/** magpie's own call: a provider test or model list, an MCP tool call, or a search API ask. */
+export const isProbe = (tb: RowTable, i: number): boolean => (tb.flags[i] & PROBE) !== 0;
+/** Whether the row's tokens and cost count: neither a local rejection nor magpie's own call. */
+export const isUsage = (tb: RowTable, i: number): boolean => (tb.flags[i] & (REJECTED | PROBE)) === 0;
+/** Whether the row ends a request: usage, and not a try handed on to the next. */
+export const isRequest = (tb: RowTable, i: number): boolean => (tb.flags[i] & (REJECTED | PROBE | HANDED_ON)) === 0;
+
+const endpointOf = (ep: string): string => ep.split(" → ")[0];
+const weekdayText = (day: string): string => String(weekdayOf(day));
+// Monday of the week of a date, for the week dimension.
+const mondayOf = (day: string): string => addDays(day, -weekdayOf(day));
+const HOURS = Array.from({ length: 24 }, (_, h) => pad(h));
+
+const ACCESS: Record<string, string> = {
+  subscription: msg("Subscription account"),
+  api: msg("API key"),
+  "": msg("(local rejection)"),
 };
-// Ledger rows carry their local date and hour (ledger.compact); grouping uses them directly.
-const rowHour = (r: LedgerRow): string => `${r.day}T${pad(r.hour)}:00`;
-const ACCESS: Record<string, string> = { subscription: msg("订阅账号"), api: msg("API key"), "": msg("（本地拦截）") };
-const WEEK = "日一二三四五六";
+// magpie's Record.Source values.
+const SOURCES: Record<string, string> = {
+  "": msg("Gateway"),
+  log: msg("Agent session file"),
+  reported: msg("Reported by client"),
+  probe: msg("magpie test"),
+  mcp: msg("MCP tool call"),
+  search: msg("Search API"),
+};
+
+/** Name of the upstream API key that served the row: its current name in magpie, the name the row carries, or the fingerprint. */
+export const upKeyLabel = (tb: RowTable, i: number): string => tb.keyLabel(i);
+/** Whether an upstream API key, not a subscription account, served the row. */
+export const keyServed = (tb: RowTable, i: number): boolean => tb.account.ids[i] === 0 && tb.upKey.ids[i] !== 0;
 
 export interface Dimension {
   /** Marked with msg(); pass through t() where shown. */
   label: string;
   /** Value used for grouping and filtering. */
-  id: (r: LedgerRow) => string;
+  id: (tb: RowTable, i: number) => string;
   /** Display name for the page. */
-  name: (r: LedgerRow) => string;
-  extra?: (r: LedgerRow) => string;
+  name: (tb: RowTable, i: number) => string;
+  extra?: (tb: RowTable, i: number) => string;
   /** Time dimensions sort pivot columns by time instead of rank. */
   time?: boolean;
 }
 
+const providerOf = (tb: RowTable, i: number): string => tb.providerName.at(i) || tb.provider.at(i);
+
+/** A gateway key's display name: its name, else the start of its id; requests without a key get a label. */
+export const gatewayKeyName = (id: string, name: string): string =>
+  id ? name || id.slice(0, 8) : t("(no gateway key)");
+
 export const DIMENSIONS: Record<DimensionId, Dimension> = {
   callerKey: {
-    label: msg("网关 Key"),
-    id: (r) => r.key || "none",
-    name: (r) => (r.key ? r.keyName || r.key.slice(0, 8) : t("（未使用网关 Key）")),
+    label: DIM_NAMES.callerKey,
+    id: (tb, i) => tb.key.at(i) || "none",
+    name: (tb, i) => gatewayKeyName(tb.key.at(i), tb.keyName.at(i)),
   },
-  model: { label: msg("模型"), id: (r) => r.model, name: (r) => r.model || t("（无）") },
+  model: { label: DIM_NAMES.model, id: (tb, i) => tb.model.at(i), name: (tb, i) => tb.model.at(i) || t("(none)") },
   provider: {
-    label: msg("供应商"),
-    id: (r) => r.provider,
-    name: (r) => r.providerName || r.provider || t("（本地拦截）"),
+    label: DIM_NAMES.provider,
+    id: (tb, i) => tb.provider.at(i),
+    name: (tb, i) => providerOf(tb, i) || t("(local rejection)"),
   },
-  // One email can be an account of several providers (ChatGPT and Antigravity), so the id includes the provider.
+  // One email can be an account of several providers (ChatGPT and Antigravity), so the id includes
+  // the provider. A row an upstream API key served has no account; the key stands in for it.
   account: {
-    label: msg("上游账号"),
-    id: (r) => (r.account ? `${r.provider}/${r.account}` : ""),
-    name: (r) => r.account || t("（无账号）"),
-    extra: (r) => r.providerName || r.provider,
+    label: DIM_NAMES.account,
+    id: (tb, i) => {
+      if (tb.account.ids[i] !== 0) return tb.account.pair(tb.provider, i);
+      // The fingerprint, not the name, so filters and links survive a rename or a name not yet loaded.
+      return tb.upKey.ids[i] !== 0 ? tb.upKey.pair(tb.provider, i) : "";
+    },
+    name: (tb, i) => tb.account.at(i) || upKeyLabel(tb, i) || t("(no account)"),
+    extra: providerOf,
   },
-  agent: { label: msg("Agent"), id: (r) => r.agent, name: (r) => r.agentName || r.agent || t("（未知）") },
-  effort: { label: msg("推理强度"), id: (r) => r.effort, name: (r) => r.effort || t("（默认）") },
+  agent: {
+    label: DIM_NAMES.agent,
+    id: (tb, i) => tb.agent.at(i),
+    name: (tb, i) => tb.agentName.at(i) || tb.agent.at(i) || t("(unknown)"),
+  },
+  effort: {
+    label: DIM_NAMES.effort,
+    id: (tb, i) => tb.effort.at(i),
+    name: (tb, i) => tb.effort.at(i) || t("(default)"),
+  },
   status: {
-    label: msg("状态码"),
-    id: (r) => String(r.status),
-    name: (r) => (r.canceled ? t("{status} 中断", { status: r.status }) : String(r.status || "—")),
+    label: DIM_NAMES.status,
+    id: (tb, i) => tb.statusId(i),
+    name: (tb, i) => {
+      const status = tb.status[i];
+      return tb.canceled[i] ? t("{status} interrupted", { status }) : String(status || "—");
+    },
   },
   access: {
-    label: msg("接入方式"),
-    id: (r) => r.access,
-    name: (r) => (Object.hasOwn(ACCESS, r.access) ? t(ACCESS[r.access]) : r.access || t("（无）")),
+    label: DIM_NAMES.access,
+    id: (tb, i) => tb.access.at(i),
+    name: (tb, i) => {
+      const access = tb.access.at(i);
+      return Object.hasOwn(ACCESS, access) ? t(ACCESS[access]) : access || t("(none)");
+    },
   },
   endpoint: {
-    label: msg("接口"),
-    id: (r) => r.ep.split(" → ")[0],
-    name: (r) => r.ep.split(" → ")[0] || t("（无）"),
+    label: DIM_NAMES.endpoint,
+    id: (tb, i) => tb.ep.derived(endpointOf, i),
+    name: (tb, i) => tb.ep.derived(endpointOf, i) || t("(none)"),
   },
-  stop: { label: msg("结束原因"), id: (r) => r.stop || "", name: (r) => r.stop || t("（无）") },
+  stop: { label: DIM_NAMES.stop, id: (tb, i) => tb.stop.at(i), name: (tb, i) => tb.stop.at(i) || t("(none)") },
   session: {
-    label: msg("会话"),
-    id: (r) => r.session || "",
-    name: (r) => (r.session ? r.session.slice(0, 8) : t("（无会话）")),
+    label: DIM_NAMES.session,
+    id: (tb, i) => tb.session.at(i),
+    name: (tb, i) => {
+      const session = tb.session.at(i);
+      return session ? session.slice(0, 8) : t("(no session)");
+    },
   },
-  day: { label: msg("日期"), id: (r) => r.day, name: (r) => r.day, time: true },
-  hour: { label: msg("小时"), id: rowHour, name: (r) => rowHour(r).slice(5).replace("T", " "), time: true },
+  // Known for the sessions magpie's trace named; see Ledger.noteFolders.
+  folder: {
+    label: DIM_NAMES.folder,
+    id: (tb, i) => tb.folder(i),
+    name: (tb, i) => tb.folder(i) || t("(no folder)"),
+  },
+  requested: {
+    label: DIM_NAMES.requested,
+    id: (tb, i) => tb.req.at(i),
+    name: (tb, i) => tb.req.at(i) || t("(not recorded)"),
+  },
+  purpose: {
+    label: DIM_NAMES.purpose,
+    id: (tb, i) => tb.purpose.at(i),
+    name: (tb, i) => tb.purpose.at(i) || t("(unmarked)"),
+  },
+  subagent: {
+    label: DIM_NAMES.subagent,
+    id: (tb, i) => tb.subagent.at(i),
+    name: (tb, i) => {
+      const subagent = tb.subagent.at(i);
+      return subagent ? subagent.slice(0, 8) : t("(main agent)");
+    },
+  },
+  tier: {
+    label: DIM_NAMES.tier,
+    id: (tb, i) => tb.tier.at(i),
+    name: (tb, i) => tb.tier.at(i) || t("(not reported)"),
+  },
+  upstreamKey: {
+    label: DIM_NAMES.upstreamKey,
+    id: (tb, i) => (tb.upKey.ids[i] !== 0 ? tb.upKey.pair(tb.provider, i) : ""),
+    name: (tb, i) => upKeyLabel(tb, i) || t("(no upstream key)"),
+    extra: providerOf,
+  },
+  errorType: {
+    label: DIM_NAMES.errorType,
+    id: (tb, i) => tb.errType.at(i),
+    name: (tb, i) => tb.errType.at(i) || t("(none)"),
+  },
+  source: {
+    label: DIM_NAMES.source,
+    id: (tb, i) => tb.source.at(i),
+    name: (tb, i) => {
+      const source = tb.source.at(i);
+      return Object.hasOwn(SOURCES, source) ? t(SOURCES[source]) : source;
+    },
+  },
+  day: { label: DIM_NAMES.day, id: (tb, i) => tb.day.at(i), name: (tb, i) => tb.day.at(i), time: true },
+  week: {
+    label: DIM_NAMES.week,
+    id: (tb, i) => tb.day.derived(mondayOf, i),
+    name: (tb, i) => t("Week of {date}", { date: tb.day.derived(mondayOf, i).slice(5) }),
+    time: true,
+  },
+  hour: {
+    label: DIM_NAMES.hour,
+    id: (tb, i) => tb.hourKey(i),
+    name: (tb, i) => tb.hourKey(i).slice(5).replace("T", " "),
+    time: true,
+  },
   hourOfDay: {
-    label: msg("一天中的时段"),
-    id: (r) => pad(r.hour),
-    name: (r) => t("{hour} 时", { hour: pad(r.hour) }),
+    label: DIM_NAMES.hourOfDay,
+    id: (tb, i) => HOURS[tb.hour[i]] ?? pad(tb.hour[i]),
+    name: (tb, i) => t("{hour}:00", { hour: pad(tb.hour[i]) }),
     time: true,
   },
   weekday: {
-    label: msg("星期"),
-    id: (r) => String((new Date(r.t).getDay() + 6) % 7),
-    name: (r) =>
-      currentLang() === "en"
-        ? new Date(r.t).toLocaleDateString(localeTag(), { weekday: "short" })
-        : `周${WEEK[new Date(r.t).getDay()]}`,
+    label: DIM_NAMES.weekday,
+    id: (tb, i) => tb.day.derived(weekdayText, i),
+    name: (tb, i) =>
+      new Date(`${tb.day.at(i)}T12:00:00Z`).toLocaleDateString(localeTag(), { weekday: "short", timeZone: "UTC" }),
     time: true,
   },
 };
 
 export const isDimension = (k: string): k is DimensionId => Object.hasOwn(DIMENSIONS, k);
 
-/** Converts the page's time range (views.parseFilter → ui) to local start/end ms, end exclusive. */
-export function windowOf(ui: FilterState, now = Date.now()): TimeWindow {
-  const today = midnight(localDate(0, now));
+/** Converts the page's time range (views.parseFilter → ui) to start/end ms by `clock`, end exclusive. */
+export function windowOf(ui: FilterState, clock: DayClock, now = Date.now()): TimeWindow {
+  const day = localDate(0, now, clock);
+  const today = midnight(day, clock);
   switch (ui.range) {
     case "yesterday":
-      return { start: today - DAY, end: today };
+      return { start: midnight(addDays(day, -1), clock), end: today };
     case "24h":
       return { start: now - 24 * HOUR, end: now };
     case "hours":
@@ -121,16 +267,18 @@ export function windowOf(ui: FilterState, now = Date.now()): TimeWindow {
     case "tonight":
       return { start: ui.start ?? 0, end: now };
     case "7d":
-      return { start: midnight(localDate(-6, now)), end: now };
+      return { start: midnight(addDays(day, -6), clock), end: now };
     case "30d":
-      return { start: midnight(localDate(-29, now)), end: now };
+      return { start: midnight(addDays(day, -29), clock), end: now };
+    case "days":
+      return { start: midnight(addDays(day, 1 - (ui.days ?? 1)), clock), end: now };
     case "all":
       return { start: 0, end: now };
     case "custom": {
       const from = ui.from ?? "";
       const to = ui.to ?? "";
-      const start = midnight(from) + minutes(ui.fromAt);
-      const end = ui.toAt ? midnight(to) + minutes(ui.toAt) : midnight(to) + DAY;
+      const start = ui.fromAt ? dayTime(from, ui.fromAt, clock) : midnight(from, clock);
+      const end = ui.toAt ? dayTime(to, ui.toAt, clock) : midnight(addDays(to, 1), clock);
       return { start, end: Math.min(end, now) };
     }
     default:
@@ -138,44 +286,67 @@ export function windowOf(ui: FilterState, now = Date.now()): TimeWindow {
   }
 }
 
-/** Index of the first row with t ≥ start. */
-function lowerBound(rows: readonly LedgerRow[], start: number): number {
-  let lo = 0;
-  let hi = rows.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (rows[mid].t < start) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-/** Filter values compared with `DIMENSIONS[dim].id`; unknown keys and empty values are ignored. */
+/**
+ * Filter parameters (shared/filters.ts: one value, any of several, or all but some) compared with
+ * `DIMENSIONS[dim].id`; unknown keys and empty values are ignored.
+ */
 export type Filters = Readonly<Record<string, string | number | undefined>>;
 
-/** Rows inside the window that match the filters. `rows` must be in ascending time order. */
-export function select(rows: readonly LedgerRow[], { start, end }: TimeWindow, filters: Filters = {}): LedgerRow[] {
-  const tests: [(r: LedgerRow) => string, string][] = [];
-  for (const [k, v] of Object.entries(filters)) {
-    if (v !== undefined && v !== "" && isDimension(k)) tests.push([DIMENSIONS[k].id, String(v)]);
+/** Rows of the table inside the window that match the filters. */
+export function select(tb: RowTable, { start, end }: TimeWindow, filters: Filters = {}): Rows {
+  const ids: ((tb: RowTable, i: number) => string)[] = [];
+  const passes: ((id: string) => boolean)[] = [];
+  for (const k in filters) {
+    if (!isDimension(k)) continue;
+    const pass = filterMatcher(filters[k]);
+    if (!pass) continue;
+    ids.push(DIMENSIONS[k].id);
+    passes.push(pass);
   }
-  const out: LedgerRow[] = [];
-  for (let i = lowerBound(rows, start); i < rows.length && rows[i].t < end; i++) {
-    const r = rows[i];
-    if (tests.every(([id, v]) => id(r) === v)) out.push(r);
+  const lo = tb.lowerBound(start);
+  const hi = Math.max(lo, tb.lowerBound(end));
+  const idx = new Uint32Array(hi - lo);
+  if (!ids.length) {
+    for (let k = 0; k < idx.length; k++) idx[k] = lo + k;
+    return { tb, idx };
   }
-  return out;
+  let n = 0;
+  next: for (let i = lo; i < hi; i++) {
+    for (let j = 0; j < ids.length; j++) if (!passes[j](ids[j](tb, i))) continue next;
+    idx[n++] = i;
+  }
+  return { tb, idx: idx.subarray(0, n) };
 }
 
-/** Running totals; `finish` turns them into a Stat. */
-export interface Acc {
-  records: number;
-  cost: number;
+/** Running totals; `finish` turns them into a Stat. Costs are summed exactly (cost.ts). */
+export interface Acc extends CostParts {
+  /** Requests (isRequest). */
+  calls: number;
+  /** Rows other than local rejections: requests and tries handed on. */
+  tries: number;
+  handedOn: number;
+  /** Requests that took more than one try, however they ended. */
+  retried: number;
+  /**
+   * Retried requests that were answered. magpie's own `retried` count (Totals.Retried) is this one; a
+   * request that failed after retries is only an error there.
+   */
+  retriedOk: number;
+  /** Requests with tokens but no known price, left out of the cost per request. */
+  unpricedCalls: number;
   input: number;
   output: number;
   cr: number;
   cw: number;
   reasoning: number;
+  /** Tokens of tries with a known price, the base of the cost per token. */
+  pricedTokens: number;
+  /** Prompt tokens (input plus cache read and write) of requests that sent any. */
+  context: number;
+  contextN: number;
+  /** Queue wait of requests relayed by the gateway; magpie leaves out a wait of 0. */
+  queued: number;
+  queuedN: number;
   upBytes: number;
   upSys: number;
   upTools: number;
@@ -187,6 +358,8 @@ export interface Acc {
   msN: number;
   ttft: number;
   ttftN: number;
+  /** Durations and times to first token for their percentiles; null when not collected. */
+  latency: Latency | null;
   decOut: number;
   decMs: number;
   unpriced: number;
@@ -194,15 +367,31 @@ export interface Acc {
   last: number;
 }
 
-export function emptyAcc(): Acc {
+/**
+ * Empty totals. With `latency` they also hold the percentiles of duration and time to first token,
+ * which addLatency() collects only where they are shown: they cost a histogram update per row.
+ */
+export function emptyAcc(latency = false): Acc {
   return {
-    records: 0,
-    cost: 0,
+    calls: 0,
+    tries: 0,
+    handedOn: 0,
+    retried: 0,
+    retriedOk: 0,
+    unpricedCalls: 0,
+    costHi: 0,
+    costMid: 0,
+    costLo: 0,
     input: 0,
     output: 0,
     cr: 0,
     cw: 0,
     reasoning: 0,
+    pricedTokens: 0,
+    context: 0,
+    contextN: 0,
+    queued: 0,
+    queuedN: 0,
     upBytes: 0,
     upSys: 0,
     upTools: 0,
@@ -214,6 +403,7 @@ export function emptyAcc(): Acc {
     msN: 0,
     ttft: 0,
     ttftN: 0,
+    latency: latency ? new Latency() : null,
     decOut: 0,
     decMs: 0,
     unpriced: 0,
@@ -222,64 +412,223 @@ export function emptyAcc(): Acc {
   };
 }
 
-export function add(a: Acc, r: LedgerRow): void {
-  if (isRejected(r)) {
-    a.rejected++;
+/**
+ * Adds row i of the table to the first `n` of `accs`. A row often goes into several totals at once
+ * (a group, its column and its cell), so its columns are read once for all of them.
+ */
+export function add(accs: readonly Acc[], tb: RowTable, i: number, n = accs.length): void {
+  const flags = tb.flags[i];
+  if (flags & PROBE) return;
+  if (tb.entry[i] !== 0) {
+    addEntry(accs, tb, i, n);
     return;
   }
-  a.records++;
-  a.cost += r.cost;
-  a.input += r.in;
-  a.output += r.out;
-  a.cr += r.cr;
-  a.cw += r.cw;
-  a.reasoning += r.reasoning;
-  if (r.upBytes > 0) {
-    a.upBytes += r.upBytes;
-    if (r.upSys > 0 || r.upTools > 0) {
-      a.upSys += r.upSys || 0;
-      a.upTools += r.upTools || 0;
-      a.upMeasured += r.upBytes;
-    }
-  }
-  if (!r.priced && r.in + r.out > 0) a.unpriced++;
-  if (!a.first || r.t < a.first) a.first = r.t;
-  if (r.t > a.last) a.last = r.t;
-  if (r.canceled) {
-    a.canceled++;
+  if (flags & REJECTED) {
+    for (let j = 0; j < n; j++) accs[j].rejected++;
     return;
   }
-  if (isFailed(r)) {
-    a.failed++;
-    return;
-  }
-  // Timings count successful attempts only: time to first token, total time, and output speed
+  const input = tb.in[i];
+  const output = tb.out[i];
+  const cr = tb.cr[i];
+  const cw = tb.cw[i];
+  splitCost(tb.cost[i]);
+  const costHi = partHi;
+  const costMid = partMid;
+  const costLo = partLo;
+  const reasoning = tb.reasoning[i];
+  const upBytes = tb.upBytes[i];
+  const upSys = upBytes > 0 ? tb.upSys[i] : 0;
+  const upTools = upBytes > 0 ? tb.upTools[i] : 0;
+  const measured = upSys > 0 || upTools > 0;
+  const unpriced = (flags & UNPRICED) !== 0;
+  const t = tb.t[i];
+  const handedOn = (flags & HANDED_ON) !== 0;
+  const context = input + cr + cw;
+  // Rows read from agent session files or reported by clients never passed magpie's queue.
+  const relayed = tb.source.ids[i] === 0;
+  const queued = relayed ? tb.queued[i] : 0;
+  const retried = tb.tries[i] > 1;
+  // Timings count answered requests only: time to first token, total time, and output speed
   // (tokens per second) after the first token.
-  if (r.ms > 0) {
-    a.ms += r.ms;
-    a.msN++;
-  }
-  if (r.ttft > 0) {
-    a.ttft += r.ttft;
-    a.ttftN++;
-    if (r.ms > r.ttft && r.out > 0) {
-      a.decOut += r.out;
-      a.decMs += r.ms - r.ttft;
+  const answered = (flags & (CANCELED | FAILED)) === 0;
+  const ms = tb.ms[i];
+  const ttft = tb.ttft[i];
+  const decoding = ms > ttft && output > 0;
+  for (let j = 0; j < n; j++) {
+    const a = accs[j];
+    a.tries++;
+    addParts(a, costHi, costMid, costLo);
+    a.input += input;
+    a.output += output;
+    a.cr += cr;
+    a.cw += cw;
+    a.reasoning += reasoning;
+    if (upBytes > 0) {
+      a.upBytes += upBytes;
+      if (measured) {
+        a.upSys += upSys;
+        a.upTools += upTools;
+        a.upMeasured += upBytes;
+      }
+    }
+    if (unpriced) a.unpriced++;
+    else a.pricedTokens += input + output + cr + cw;
+    if (!a.first || t < a.first) a.first = t;
+    if (t > a.last) a.last = t;
+    if (handedOn) {
+      a.handedOn++;
+      continue;
+    }
+    a.calls++;
+    if (unpriced) a.unpricedCalls++;
+    if (context > 0) {
+      a.context += context;
+      a.contextN++;
+    }
+    if (relayed) {
+      a.queued += queued;
+      a.queuedN++;
+    }
+    if (retried) a.retried++;
+    if (!answered) {
+      if (flags & CANCELED) a.canceled++;
+      else a.failed++;
+      continue;
+    }
+    if (retried) a.retriedOk++;
+    if (ms > 0) {
+      a.ms += ms;
+      a.msN++;
+    }
+    if (ttft > 0) {
+      a.ttft += ttft;
+      a.ttftN++;
+      if (decoding) {
+        a.decOut += output;
+        a.decMs += ms - ttft;
+      }
     }
   }
 }
 
-/** Statistics for the page, with the same field names as magpie's summaries. `calls` counts records. */
+/**
+ * add() of a rollup entry: its rows are answered requests of one class (rollup.ts rowLevel), and its
+ * columns hold their sums.
+ */
+function addEntry(accs: readonly Acc[], tb: RowTable, i: number, n: number): void {
+  const r = tb.rollups;
+  const e = tb.entry[i];
+  const count = r.count.a[e];
+  const input = tb.in[i];
+  const output = tb.out[i];
+  const cr = tb.cr[i];
+  const cw = tb.cw[i];
+  const costHi = r.costHi[e];
+  const costMid = r.costMid[e];
+  const costLo = r.costLo[e];
+  const reasoning = tb.reasoning[i];
+  const upBytes = tb.upBytes[i];
+  const upSys = tb.upSys[i];
+  const upTools = tb.upTools[i];
+  const upMeasured = r.upMeasured.a[e];
+  const unpriced = (tb.flags[i] & UNPRICED) !== 0;
+  const first = tb.t[i];
+  const last = first + r.span.a[e];
+  const relayed = tb.source.ids[i] === 0;
+  const queued = relayed ? tb.queued[i] : 0;
+  const contextN = r.contextN.a[e];
+  const ms = tb.ms[i];
+  const msN = r.msN.a[e];
+  const ttft = tb.ttft[i];
+  const ttftN = r.ttftN.a[e];
+  const decOut = r.decOut.a[e];
+  const decMs = r.decMs.a[e];
+  for (let j = 0; j < n; j++) {
+    const a = accs[j];
+    a.tries += count;
+    a.calls += count;
+    addParts(a, costHi, costMid, costLo);
+    a.input += input;
+    a.output += output;
+    a.cr += cr;
+    a.cw += cw;
+    a.reasoning += reasoning;
+    a.upBytes += upBytes;
+    a.upSys += upSys;
+    a.upTools += upTools;
+    a.upMeasured += upMeasured;
+    if (unpriced) {
+      a.unpriced += count;
+      a.unpricedCalls += count;
+    } else a.pricedTokens += input + output + cr + cw;
+    if (!a.first || first < a.first) a.first = first;
+    if (last > a.last) a.last = last;
+    a.context += input + cr + cw;
+    a.contextN += contextN;
+    if (relayed) {
+      a.queued += queued;
+      a.queuedN += count;
+    }
+    a.ms += ms;
+    a.msN += msN;
+    a.ttft += ttft;
+    a.ttftN += ttftN;
+    a.decOut += decOut;
+    a.decMs += decMs;
+  }
+}
+
+/** Rows whose timings add() leaves out of its averages. */
+const UNTIMED = PROBE | REJECTED | HANDED_ON | CANCELED | FAILED;
+
+/**
+ * Adds row i's duration and time to first token to `l` when add() counts them in its averages. Kept
+ * out of add(): even an untaken branch there slows every total, and few totals collect these.
+ */
+export function addLatency(l: Latency, tb: RowTable, i: number): void {
+  if (tb.flags[i] & UNTIMED) return;
+  const e = tb.entry[i];
+  if (e !== 0) {
+    entryLatency(tb, e, l.ms, l.ttft);
+    return;
+  }
+  const ms = tb.msBucket[i];
+  if (ms !== NO_VALUE) l.ms.add(ms);
+  const ttft = tb.ttftBucket[i];
+  if (ttft !== NO_VALUE) l.ttft.add(ttft);
+}
+
+/** Collects into `a` the latency of `rows`, whose other totals add() put in it. */
+export function collectLatency(a: Acc, { tb, idx }: Rows): void {
+  const l = (a.latency ??= new Latency());
+  for (let k = 0; k < idx.length; k++) addLatency(l, tb, idx[k]);
+}
+
+/** addLatency for the first `n` of `accs` that collect latency. */
+function addLatencies(accs: readonly Acc[], tb: RowTable, i: number, n = accs.length): void {
+  for (let j = 0; j < n; j++) {
+    const l = accs[j].latency;
+    if (l) addLatency(l, tb, i);
+  }
+}
+
+/** Statistics for the page, with the same field names as magpie's summaries. `calls` counts requests. */
 export function finish(a: Acc): Stat {
   const tokens = a.input + a.output + a.cr + a.cw;
   const den = a.input + a.cr + a.cw;
+  const priced = a.calls - a.unpricedCalls;
+  const cost = costOf(a);
   return {
-    calls: a.records,
-    cost: a.cost,
+    calls: a.calls,
+    cost,
     errors: a.failed,
     canceled: a.canceled,
     rejected: a.rejected,
-    retried: null,
+    retried: a.retried,
+    retriedOk: a.retriedOk,
+    tries: a.tries,
+    handedOn: a.handedOn,
+    failureRate: a.calls ? a.failed / a.calls : null,
     input: a.input,
     output: a.output,
     cacheRead: a.cr,
@@ -289,11 +638,18 @@ export function finish(a: Acc): Stat {
     upBytes: a.upBytes,
     overheadShare: a.upMeasured > 0 ? Math.min(1, (a.upSys + a.upTools) / a.upMeasured) : null,
     hitRate: den > 0 ? a.cr / den : null,
-    avgCost: a.records ? a.cost / a.records : 0,
-    avgOutput: a.records ? a.output / a.records : null,
+    avgCost: priced > 0 ? cost / priced : 0,
+    costPerMTok: a.pricedTokens > 0 ? (cost / a.pricedTokens) * 1e6 : null,
+    avgContext: a.contextN ? a.context / a.contextN : null,
+    avgQueue: a.queuedN ? a.queued / a.queuedN : null,
+    avgOutput: a.calls ? a.output / a.calls : null,
     readWrite: a.cw ? a.cr / a.cw : null,
     avgMs: a.msN ? a.ms / a.msN : null,
     avgTtft: a.ttftN ? a.ttft / a.ttftN : null,
+    p50Ms: a.latency?.ms.at(0.5),
+    p95Ms: a.latency?.ms.at(0.95),
+    p50Ttft: a.latency?.ttft.at(0.5),
+    p95Ttft: a.latency?.ttft.at(0.95),
     tps: a.decMs ? a.decOut / (a.decMs / 1000) : null,
     unpriced: a.unpriced,
     first: a.first || null,
@@ -301,9 +657,12 @@ export function finish(a: Acc): Stat {
   };
 }
 
-export function total(rows: readonly LedgerRow[]): Stat {
+export function total(rows: Rows, latency = false): Stat {
+  const { tb, idx } = rows;
   const a = emptyAcc();
-  for (const r of rows) add(a, r);
+  const to = [a];
+  for (let k = 0; k < idx.length; k++) add(to, tb, idx[k]);
+  if (latency) collectLatency(a, rows);
   return finish(a);
 }
 
@@ -325,27 +684,37 @@ interface GroupAcc {
 }
 
 /** Groups by one or two dimensions, sorted by cost descending; with `sub` each group carries `sub`. */
-export function group(rows: readonly LedgerRow[], dim: DimensionId, sub: DimensionId | "" = ""): Group[] {
+export function group({ tb, idx }: Rows, dim: DimensionId, sub: DimensionId | "" = "", latency = false): Group[] {
   const d = DIMENSIONS[dim];
   const s = sub ? DIMENSIONS[sub] : null;
   const groups = new Map<string, GroupAcc>();
-  for (const r of rows) {
-    const id = d.id(r);
+  const to: Acc[] = [];
+  for (let k = 0; k < idx.length; k++) {
+    const i = idx[k];
+    const id = d.id(tb, i);
     let g = groups.get(id);
     if (!g) {
-      g = { id, name: d.name(r), extra: d.extra?.(r) || "", acc: emptyAcc(), subs: s ? new Map() : null };
+      g = {
+        id,
+        name: d.name(tb, i),
+        extra: d.extra?.(tb, i) || "",
+        acc: emptyAcc(latency),
+        subs: s ? new Map() : null,
+      };
       groups.set(id, g);
     }
-    add(g.acc, r);
+    to[0] = g.acc;
     if (s && g.subs) {
-      const sid = s.id(r);
+      const sid = s.id(tb, i);
       let x = g.subs.get(sid);
       if (!x) {
-        x = { id: sid, name: s.name(r), extra: s.extra?.(r) || "", acc: emptyAcc(), subs: null };
+        x = { id: sid, name: s.name(tb, i), extra: s.extra?.(tb, i) || "", acc: emptyAcc(latency), subs: null };
         g.subs.set(sid, x);
       }
-      add(x.acc, r);
+      to[1] = x.acc;
     }
+    add(to, tb, i);
+    if (latency) addLatencies(to, tb, i);
   }
   const out = (m: Map<string, GroupAcc>): Group[] =>
     [...m.values()]
@@ -360,27 +729,13 @@ export function group(rows: readonly LedgerRow[], dim: DimensionId, sub: Dimensi
   return out(groups);
 }
 
-export type Bucket = "hour" | "day";
-
 /** Hourly buckets for windows up to 48 hours, daily beyond. */
 export const bucketOf = ({ start, end }: TimeWindow): Bucket => (end - start <= 48 * HOUR ? "hour" : "day");
 
-export interface SplitValue {
-  cost: number;
+/** A split value's totals while they are summed. */
+interface SplitAcc extends CostParts {
   calls: number;
   tokens: number;
-}
-
-/** One series bucket; each requested split adds a property `{ [splitId]: { [valueId]: SplitValue } }`. */
-export interface SeriesBucket {
-  time: string;
-  cost: number;
-  calls: number;
-  tokens: number;
-  errors: number;
-  canceled: number;
-  rejected: number;
-  [split: string]: string | number | Record<string, SplitValue>;
 }
 
 export interface Series {
@@ -390,47 +745,51 @@ export interface Series {
 
 /**
  * One bucket per hour or day of the window, including empty ones, each with totals and a breakdown
- * (cost, records, tokens) by each split dimension.
+ * (cost, requests, tokens) by each split dimension.
  */
-export function series(rows: readonly LedgerRow[], win: TimeWindow, splits: readonly DimensionId[] = []): Series {
+export function series({ tb, idx }: Rows, win: TimeWindow, splits: readonly DimensionId[] = []): Series {
   const bucket = bucketOf(win);
-  const keyOf = bucket === "hour" ? hourKey : (t: number) => localDate(0, t);
+  // Days and hours by the table's clock, as its rows are dated.
+  const clock = tb.clock;
+  const keyOf = bucket === "hour" ? (t: number) => hourKey(t, clock) : (t: number) => localDate(0, t, clock);
   const isHour = bucket === "hour";
   const splitFns = splits.map((s) => DIMENSIONS[s].id);
   const splitCount = splitFns.length;
-  const buckets = new Map<string, { time: string; acc: Acc; maps: Map<string, SplitValue>[] }>();
+  const buckets = new Map<string, { time: string; acc: Acc; maps: Map<string, SplitAcc>[] }>();
   // Lay out every bucket first, starting at the local hour or midnight.
-  const first = rows.length ? Math.min(win.start || rows[0].t, rows[0].t) : win.start;
+  const first = idx.length ? Math.min(win.start || tb.t[idx[0]], tb.t[idx[0]]) : win.start;
   let t = isHour
-    ? new Date(Math.max(win.start, first)).setMinutes(0, 0, 0)
-    : midnight(localDate(0, Math.max(win.start, first)));
-  for (; t < win.end; t = isHour ? t + HOUR : midnight(localDate(1, t + 12 * HOUR))) {
+    ? hourStart(Math.max(win.start, first), clock)
+    : midnight(localDate(0, Math.max(win.start, first), clock), clock);
+  for (; t < win.end; t = isHour ? t + HOUR : midnight(localDate(1, t + 12 * HOUR, clock), clock)) {
     const k = keyOf(t);
     buckets.set(k, {
       time: k,
       acc: emptyAcc(),
-      maps: splitFns.map(() => new Map<string, SplitValue>()),
+      maps: splitFns.map(() => new Map<string, SplitAcc>()),
     });
     if (buckets.size > 2000) break;
   }
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i];
-    const b = buckets.get(isHour ? rowHour(r) : r.day);
+  const to: Acc[] = [];
+  for (let k = 0; k < idx.length; k++) {
+    const i = idx[k];
+    const b = buckets.get(isHour ? tb.hourKey(i) : tb.day.at(i));
     if (!b) continue;
-    add(b.acc, r);
-    if (splitCount === 0 || isRejected(r)) continue;
-    const tok = r.in + r.out + r.cr + r.cw;
-    const cost = r.cost;
+    to[0] = b.acc;
+    add(to, tb, i);
+    if (splitCount === 0 || !isUsage(tb, i)) continue;
+    const tok = tb.in[i] + tb.out[i] + tb.cr[i] + tb.cw[i];
+    const call = tb.handedOn[i] ? 0 : tb.weight(i);
     for (let j = 0; j < splitCount; j++) {
-      const id = splitFns[j](r);
+      const id = splitFns[j](tb, i);
       const m = b.maps[j];
       let x = m.get(id);
       if (!x) {
-        x = { cost: 0, calls: 0, tokens: 0 };
+        x = { costHi: 0, costMid: 0, costLo: 0, calls: 0, tokens: 0 };
         m.set(id, x);
       }
-      x.cost += cost;
-      x.calls++;
+      costInto(x, tb, i);
+      x.calls += call;
       x.tokens += tok;
     }
   }
@@ -448,7 +807,12 @@ export function series(rows: readonly LedgerRow[], win: TimeWindow, splits: read
         rejected: st.rejected,
       };
       for (let j = 0; j < splitCount; j++) {
-        out[splits[j]] = Object.fromEntries(b.maps[j]);
+        out[splits[j]] = Object.fromEntries(
+          [...b.maps[j]].map(([id, x]): [string, SplitValue] => [
+            id,
+            { cost: costOf(x), calls: x.calls, tokens: x.tokens },
+          ]),
+        );
       }
       return out;
     }),
@@ -457,18 +821,17 @@ export function series(rows: readonly LedgerRow[], win: TimeWindow, splits: read
 
 /** Adds accumulator b into a. */
 function mergeAcc(a: Acc, b: Acc): void {
+  // Both carried first, so the middle and low sums cannot round when added.
+  carryCost(a);
+  carryCost(b);
   for (const k of Object.keys(a) as (keyof Acc)[]) {
     if (k === "first") a.first = a.first && b.first ? Math.min(a.first, b.first) : a.first || b.first;
     else if (k === "last") a.last = Math.max(a.last, b.last);
-    else a[k] += b[k];
+    else if (k === "latency") {
+      if (b.latency) (a.latency ??= new Latency()).merge(b.latency);
+    } else a[k] += b[k];
   }
-}
-
-export interface PivotHeader {
-  id: string;
-  name: string;
-  extra: string;
-  stat: Stat;
+  carryCost(a);
 }
 
 export interface PivotRow extends PivotHeader {
@@ -482,11 +845,29 @@ export interface Pivot {
   total: Stat;
 }
 
+/** A row as an order sees it; `cells` are the row's cells by the shown columns, "Other" included. */
+export interface PivotRowView {
+  id: string;
+  name: string;
+  stat: Stat;
+  cells: () => Record<string, Stat>;
+}
+
+export interface PivotOrder {
+  /** Sort value of a row; rows without one go last in either direction. */
+  key: (row: PivotRowView) => number | string | null;
+  desc: boolean;
+}
+
 export interface PivotOptions {
   maxRows?: number;
   maxCols?: number;
   /** Ranking metric for choosing the shown rows and columns. */
   rank?: (s: Stat) => number;
+  /** Order of every row before the first `maxRows` are kept; ties keep the rank order. */
+  order?: PivotOrder | null;
+  /** Collect latency percentiles; see emptyAcc. */
+  latency?: boolean;
 }
 
 interface PivotAcc {
@@ -502,39 +883,50 @@ interface PivotAcc {
  * such as cache hit rate and time to first token stay correct after merging.
  */
 export function pivot(
-  rows: readonly LedgerRow[],
+  rows: Rows,
   rowDim: DimensionId,
   colDim: DimensionId | "" | null,
-  { maxRows = 40, maxCols = 8, rank = (s) => s.cost }: PivotOptions = {},
+  { maxRows = 40, maxCols = 8, rank = (s) => s.cost, order = null, latency = false }: PivotOptions = {},
 ): Pivot {
   const R = DIMENSIONS[rowDim];
   const C = colDim ? DIMENSIONS[colDim] : null;
   const rowAcc = new Map<string, PivotAcc>();
   const colAcc = new Map<string, PivotAcc>();
-  const cell = new Map<string, Acc>();
-  for (const r of rows) {
-    const rid = R.id(r);
+  // Row id → column id → the cell's totals.
+  const cell = new Map<string, Map<string, Acc>>();
+  const { tb, idx } = rows;
+  const to: Acc[] = [];
+  for (let k = 0; k < idx.length; k++) {
+    const i = idx[k];
+    const rid = R.id(tb, i);
     let ra = rowAcc.get(rid);
     if (!ra) {
-      ra = { id: rid, name: R.name(r), extra: R.extra?.(r) || "", acc: emptyAcc() };
+      ra = { id: rid, name: R.name(tb, i), extra: R.extra?.(tb, i) || "", acc: emptyAcc(latency) };
       rowAcc.set(rid, ra);
     }
-    add(ra.acc, r);
-    if (!C) continue;
-    const cid = C.id(r);
+    to[0] = ra.acc;
+    if (!C) {
+      add(to, tb, i);
+      if (latency) addLatencies(to, tb, i);
+      continue;
+    }
+    const cid = C.id(tb, i);
     let ca = colAcc.get(cid);
     if (!ca) {
-      ca = { id: cid, name: C.name(r), extra: C.extra?.(r) || "", acc: emptyAcc() };
+      ca = { id: cid, name: C.name(tb, i), extra: C.extra?.(tb, i) || "", acc: emptyAcc(latency) };
       colAcc.set(cid, ca);
     }
-    add(ca.acc, r);
-    const k = `${rid}\u0001${cid}`;
-    let x = cell.get(k);
+    to[1] = ca.acc;
+    let cells = cell.get(rid);
+    if (!cells) cell.set(rid, (cells = new Map()));
+    let x = cells.get(cid);
     if (!x) {
-      x = emptyAcc();
-      cell.set(k, x);
+      x = emptyAcc(latency);
+      cells.set(cid, x);
     }
-    add(x, r);
+    to[2] = x;
+    add(to, tb, i);
+    if (latency) addLatencies(to, tb, i);
   }
   const byRank = (m: Map<string, PivotAcc>) =>
     [...m.values()]
@@ -547,20 +939,38 @@ export function pivot(
   const cols = C?.time ? allCols : allCols.slice(0, maxCols);
   const colIds = new Set(cols.map((c) => c.id));
   const hasOtherCol = allCols.length > cols.length;
-  const shownRows = allRows.slice(0, maxRows);
-  const restRows = allRows.slice(maxRows);
+  const cellMemo = new Map<string, Record<string, Stat>>();
   const cellsOf = (rid: string): Record<string, Stat> => {
+    const memo = cellMemo.get(rid);
+    if (memo) return memo;
     const out: Record<string, Stat> = {};
+    cellMemo.set(rid, out);
     const rest = emptyAcc();
+    const cells = cell.get(rid);
     for (const c of allCols) {
-      const x = cell.get(`${rid}\u0001${c.id}`);
+      const x = cells?.get(c.id);
       if (!x) continue;
       if (colIds.has(c.id)) out[c.id] = finish(x);
       else mergeAcc(rest, x);
     }
-    if (hasOtherCol && rest.records + rest.rejected) out[OTHER] = finish(rest);
+    if (hasOtherCol && rest.tries + rest.rejected) out[OTHER] = finish(rest);
     return out;
   };
+  let ordered = allRows;
+  if (order) {
+    const dir = order.desc ? -1 : 1;
+    ordered = allRows
+      .map((x, i) => ({ x, i, k: order.key({ id: x.id, name: x.name, stat: x.stat, cells: () => cellsOf(x.id) }) }))
+      .sort((a, b) => {
+        if (a.k === b.k) return a.i - b.i;
+        if (a.k === null) return 1;
+        if (b.k === null) return -1;
+        return (a.k < b.k ? -1 : 1) * dir;
+      })
+      .map((y) => y.x);
+  }
+  const shownRows = ordered.slice(0, maxRows);
+  const restRows = ordered.slice(maxRows);
   const outRows: PivotRow[] = shownRows.map((x) => ({
     id: x.id,
     name: x.name,
@@ -579,18 +989,18 @@ export function pivot(
           if (c.id === OTHER) {
             for (const cc of allCols)
               if (!colIds.has(cc.id)) {
-                const y = cell.get(`${x.id}\u0001${cc.id}`);
+                const y = cell.get(x.id)?.get(cc.id);
                 if (y) mergeAcc(a, y);
               }
           } else {
-            const y = cell.get(`${x.id}\u0001${c.id}`);
+            const y = cell.get(x.id)?.get(c.id);
             if (y) mergeAcc(a, y);
           }
         }
-        if (a.records + a.rejected) cells[c.id] = finish(a);
+        if (a.tries + a.rejected) cells[c.id] = finish(a);
       }
     }
-    outRows.push({ id: OTHER, name: t("其他 {n} 项", { n: restRows.length }), extra: "", stat: finish(acc), cells });
+    outRows.push({ id: OTHER, name: t("Other ({n})", { n: restRows.length }), extra: "", stat: finish(acc), cells });
   }
   const columns: PivotHeader[] = cols.map((c) => ({ id: c.id, name: c.name, extra: c.extra, stat: c.stat }));
   if (hasOtherCol) {
@@ -598,10 +1008,13 @@ export function pivot(
     for (const c of allCols) if (!colIds.has(c.id)) mergeAcc(acc, c.acc);
     columns.push({
       id: OTHER,
-      name: t("其他 {n} 项", { n: allCols.length - cols.length }),
+      name: t("Other ({n})", { n: allCols.length - cols.length }),
       extra: "",
       stat: finish(acc),
     });
   }
-  return { rows: outRows, columns, total: total(rows) };
+  // Every selected row is in one row's totals, so theirs add up to the table's.
+  const sum = emptyAcc(latency);
+  for (const x of rowAcc.values()) mergeAcc(sum, x.acc);
+  return { rows: outRows, columns, total: finish(sum) };
 }

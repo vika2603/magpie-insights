@@ -1,6 +1,41 @@
 // Small helpers shared by the service modules. No imports from other service modules, so every
 // module can depend on this one without creating a cycle.
 
+// magpie's day clock lives in shared/days.ts, which the page uses too.
+import type { DayClock } from "../shared/days.ts";
+import { localStamp } from "../shared/days.ts";
+
+export type { ClockEra, DayClock } from "../shared/days.ts";
+export {
+  addDays,
+  dayStart,
+  dayTime,
+  hourKey,
+  hourStart,
+  LOCAL_CLOCK,
+  localDate,
+  localStamp,
+  minutesOf,
+  offsetAt,
+  pad2,
+  pageClock,
+  rowHourKey,
+  sameClock,
+  wallDate,
+  wallHour,
+  wallTime,
+  weekdayOf,
+} from "../shared/days.ts";
+
+/**
+ * A time as the AI assistant is given it: "YYYY-MM-DD HH:MM:SS ±HH:MM", the wall clock of `c`, which
+ * the views use. A model reads this more reliably than an ISO time or one in UTC.
+ */
+export function modelStamp(ms: number, c: DayClock): string {
+  const s = localStamp(ms, c);
+  return `${s.slice(0, 10)} ${s.slice(11, 19)} ${s.slice(19)}`;
+}
+
 /** Masks fragments of upstream error messages that look like keys. */
 export function maskKeys(s: unknown): string {
   return String(s || "").replace(/\b(sk|mstats|key)-[A-Za-z0-9_\-…]{6,}/g, "$1-***");
@@ -12,24 +47,14 @@ export function round(v: unknown, digits = 2): number | null {
   return Number(Number(v).toFixed(digits));
 }
 
-/** A 0..1 ratio as a percentage with one decimal; null stays null. */
+/**
+ * A 0..1 ratio as a percentage with two decimals, as the failures view shows a failure rate, and below
+ * 0.1% with two significant digits, so a small rate keeps its size; null stays null.
+ */
 export function pctNum(v: number | null | undefined): number | null {
-  return v === null || v === undefined ? null : round(v * 100, 1);
-}
-
-/** The value as a finite number, or null when it is missing or not numeric. */
-export function finiteOrNull(v: unknown): number | null {
-  return v !== undefined && v !== null && Number.isFinite(Number(v)) ? Number(v) : null;
-}
-
-export function clamp(v: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, v));
-}
-
-/** Parses an integer and clamps it into [min, max]; `fallback` when the input is not numeric. */
-export function clampInt(v: unknown, min: number, max: number, fallback: number): number {
-  const n = Math.trunc(Number(v));
-  return Number.isFinite(n) ? clamp(n, min, max) : fallback;
+  if (v === null || v === undefined || !Number.isFinite(v)) return null;
+  const pct = v * 100;
+  return Math.abs(pct) >= 0.1 || pct === 0 ? round(pct, 2) : Number(pct.toPrecision(2));
 }
 
 /** Message of a caught value, which is not necessarily an Error. */
@@ -42,20 +67,6 @@ export function safeErrorMessage(e: unknown, fallback = ""): string {
 /** `code` of a Node system error such as ENOENT; empty when absent. */
 export function errorCode(e: unknown): string {
   return e && typeof e === "object" && "code" in e && typeof e.code === "string" ? e.code : "";
-}
-
-export const pad2 = (n: number): string => String(n).padStart(2, "0");
-
-/** Local date of this machine, YYYY-MM-DD; `offset` is in days relative to `now`. */
-export function localDate(offset = 0, now = Date.now()): string {
-  const d = new Date(now + offset * 86400000);
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-}
-
-/** Local "YYYY-MM-DDTHH:MM:SS"; the page slices it the same way as timestamps from magpie. */
-export function localStamp(ms: number): string {
-  const d = new Date(ms);
-  return `${localDate(0, ms)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 
 /** Cooldowns from magpie's trace (`lifted`: account → ISO time) that have not expired yet. */

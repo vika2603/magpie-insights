@@ -5,8 +5,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { promisify } from "node:util";
 import { t } from "../../shared/i18n.ts";
-import type { LedgerRow } from "../ledger.ts";
-import type { LookupSource } from "../lookup.ts";
+import { maskKeys } from "../util.ts";
 import type { CliResult } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
@@ -43,9 +42,10 @@ export const SAFE_AGENTS: ReadonlySet<string> = new Set([
 
 const APP_BIN = "/Applications/magpie.app/Contents/MacOS/magpie";
 
-/** The local magpie executable: MAGPIE_BIN, then the app bundle; empty when neither exists. */
+/** The local magpie executable: the one magpie's plugin host names in MAGPIE_EXE, else the app bundle; empty when
+ * neither exists. */
 export function findMagpieBin(): string {
-  const fromEnv = process.env.MAGPIE_BIN;
+  const fromEnv = process.env.MAGPIE_EXE;
   if (fromEnv && fs.existsSync(fromEnv)) return fromEnv;
   if (fs.existsSync(APP_BIN)) return APP_BIN;
   return "";
@@ -64,24 +64,31 @@ function fieldOf(e: unknown, key: "stdout" | "stderr" | "message"): unknown {
   return e && typeof e === "object" && key in e ? (e as Record<typeof key, unknown>)[key] : undefined;
 }
 
-/** Runs one magpie command through execFile (no shell). Never throws. */
+/** CLI output as callers get it: keys masked, so none reaches the page or the model. */
+const cleanOutput = (v: unknown): string => maskKeys(v).trim();
+
+/**
+ * Runs one magpie command through execFile (no shell) with the executable the service was given; its
+ * output is trimmed and masked. Never throws.
+ */
 export async function runMagpieCli(
   args: readonly string[],
-  { bin = findMagpieBin(), timeoutMs = 20000 }: { bin?: string; timeoutMs?: number } = {},
+  { bin, timeoutMs = 20000 }: { bin: string; timeoutMs?: number },
 ): Promise<CliResult> {
-  if (!bin) return { ok: false, stdout: "", stderr: t("未找到本机 magpie 可执行文件（{path}）", { path: APP_BIN }) };
+  if (!bin)
+    return { ok: false, stdout: "", stderr: t("Local magpie executable not found ({path})", { path: APP_BIN }) };
   try {
     const { stdout, stderr } = await execFileAsync(bin, args, {
       timeout: timeoutMs,
       env: cleanEnv(),
       maxBuffer: 1024 * 1024,
     });
-    return { ok: true, stdout: String(stdout || "").trim(), stderr: String(stderr || "").trim() };
+    return { ok: true, stdout: cleanOutput(stdout), stderr: cleanOutput(stderr) };
   } catch (e) {
     return {
       ok: false,
-      stdout: String(fieldOf(e, "stdout") || "").trim(),
-      stderr: String(fieldOf(e, "stderr") || fieldOf(e, "message") || t("执行失败")).trim(),
+      stdout: cleanOutput(fieldOf(e, "stdout")),
+      stderr: cleanOutput(fieldOf(e, "stderr") || fieldOf(e, "message") || t("Execution failed")),
     };
   }
 }
@@ -94,44 +101,7 @@ export function fmtCmd(args: readonly string[]): string {
 /** A non-empty positional CLI argument that cannot be parsed as an option or split a line. */
 export function assertPositional(v: unknown, label: string): string {
   const s = String(v ?? "").trim();
-  if (!s) throw new Error(`${label} 不能为空`);
-  if (s.startsWith("-") || /[\0\r\n]/.test(s)) throw new Error(`${label} 格式无效（不能以 "-" 开头）`);
+  if (!s) throw new Error(`${label} must not be empty`);
+  if (s.startsWith("-") || /[\0\r\n]/.test(s)) throw new Error(`${label} is invalid (must not start with "-")`);
   return s;
-}
-
-export interface ResolvedKey {
-  id: string;
-  name: string;
-}
-
-/**
- * Resolves a gateway key id or name to its id and name: the admin key list first, then the newest
- * ledger row with that key. Unknown references are returned unchanged.
- */
-export async function resolveKey(
-  keyRef: unknown,
-  magpie: LookupSource | null | undefined,
-  ledger: { all(): LedgerRow[] } | null = null,
-): Promise<ResolvedKey> {
-  const ref = String(keyRef || "").trim();
-  if (!ref) throw new Error("缺少网关 Key ID");
-  const lower = ref.toLowerCase();
-  if (magpie?.hasAdmin && magpie.gatewayKeys) {
-    const gk = await magpie.gatewayKeys().catch(() => null);
-    const hit = (gk?.keys || []).find(
-      (k) => k.id === ref || k.name === ref || String(k.name || "").toLowerCase() === lower,
-    );
-    if (hit) return { id: hit.id, name: hit.name || hit.id };
-  }
-  if (ledger) {
-    const rows = ledger.all();
-    for (let i = rows.length - 1; i >= 0; i--) {
-      const r = rows[i];
-      if (!r.key) continue;
-      if (r.key === ref || (r.keyName && (r.keyName === ref || r.keyName.toLowerCase() === lower))) {
-        return { id: r.key, name: r.keyName || r.key };
-      }
-    }
-  }
-  return { id: ref, name: ref };
 }

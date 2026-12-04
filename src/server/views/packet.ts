@@ -15,19 +15,19 @@ export async function buildCopyPacket(ctx: ViewContext): Promise<string> {
     accounts(ctx),
     anomalies(ctx, { kind: "problems" }),
     requestsView(ctx, { mode: "sessions", sort: "cost" }),
-    fetchTrace(ctx.magpie),
+    fetchTrace(ctx.magpie, ctx.ledger),
   ]);
-  // With a session filter the view lists records instead of sessions.
   const sessions = sess.mode === "sessions" ? sess.sessions : [];
   const pkt = {
     scope: ctx.ui,
     kpi: {
       costUsd: round(ov.kpi.cost, 2),
-      requests: ov.counts ? ov.counts.calls : ov.kpi.calls,
-      finalErrors: ov.counts ? ov.counts.errors : null,
-      attemptErrors: ov.kpi.errors,
+      requests: ov.kpi.calls,
+      failedRequests: ov.kpi.errors,
+      retriedRequests: ov.kpi.retried,
+      retriedRequestsAnswered: ov.kpi.retriedOk,
+      failedTriesRetried: ov.kpi.handedOn,
       rejected: ov.kpi.rejected,
-      retried: ov.counts ? ov.counts.retried : an.counts.retried,
       hitRatePct: pctNum(ov.kpi.hitRate),
       avgCostUsd: round(ov.kpi.avgCost, 4),
     },
@@ -70,6 +70,8 @@ export async function buildCopyPacket(ctx: ViewContext): Promise<string> {
     })),
     cooldownAccounts: activeCooldowns(tr?.lifted),
   };
-  const intro = t("以下是 magpie 网关的聚合统计摘要（JSON），请分析异常、降本空间、账号调度和需要处理的故障：");
+  const intro = t(
+    "Here is the aggregated stats summary (JSON) from the magpie gateway. Please analyze anomalies, cost-saving opportunities, account scheduling, and failures that need attention:",
+  );
   return `${intro}\n\n\`\`\`json\n${JSON.stringify(pkt, null, 2)}\n\`\`\``;
 }

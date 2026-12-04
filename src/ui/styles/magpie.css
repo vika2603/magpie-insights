@@ -1,72 +1,85 @@
-/* magpie 窗口自己的组件样式，原样取自 magpie 源码 internal/gui/assets/app.css。magpie 只把基础样式（bridge）
-   和 15 个主题变量提供给插件页，这些组件不在其中，因此照搬。规则里用的变量名与 magpie 相同：主题给出的
-   由 --magpie-* 对应过来，其余（--pill、--sel、--pop-bg 等）取 magpie app.css 中浅色和深色两套原值。
-   magpie 改动这些组件时，按同一文件更新这里。 */
+/* Component styles of the magpie window itself, copied verbatim from magpie's source internal/gui/assets/app.css.
+   magpie gives plugin pages only the base styles (bridge) and 15 theme variables; these components are not among
+   them, so they are copied. Rules use the same variable names as magpie: those the theme provides are mapped from
+   --magpie-*; the surfaces, tints and control ink it does not send (--pill, --card-2, --pop-bg, --red-soft, etc.)
+   are mixed from the theme's own colours, so a custom theme gets matching ones.
+   When magpie changes these components, update this file from the same source file. */
 
 :root {
-  --bg: var(--magpie-bg, #f7f7f9);
+  /* the keyboard's focus ring, drawn outside its box */
+  --ring-w: 2px;
+  --ring-off: 1px;
+  --bg: var(--magpie-bg, #f4f4f6);
   --card: var(--magpie-card, #ffffff);
-  --fg: var(--magpie-fg, #18181b);
-  --fg-2: var(--magpie-fg-2, #3f3f46);
-  --muted: var(--magpie-muted, #71717a);
-  --faint: var(--magpie-faint, #a1a1aa);
-  --line: var(--magpie-line, #e4e4e7);
-  --accent: var(--magpie-accent, #257de0);
-  --accent-soft: var(--magpie-accent-soft, rgba(37, 125, 224, 0.12));
+  --fg: var(--magpie-fg, #1c1c21);
+  --fg-2: var(--magpie-fg-2, #4b4b53);
+  --muted: var(--magpie-muted, #85858d);
+  --faint: var(--magpie-faint, #b9b9c2);
+  --line: var(--magpie-line, #e3e3e8);
+  --accent: var(--magpie-accent, #4f46e5);
+  /* derived from the accent when the theme leaves it out, so a chosen accent never sits on magpie's indigo tint */
+  --accent-soft: var(--magpie-accent-soft, color-mix(in srgb, var(--accent) 12%, var(--card)));
   --accent-fg: var(--magpie-accent-fg, #ffffff);
-  --green: var(--magpie-green, #16a34a);
-  --red: var(--magpie-red, #dc2626);
-  --amber: var(--magpie-amber, #d97706);
+  --green: var(--magpie-green, #189a58);
+  --red: var(--magpie-red, #d64545);
+  --amber: var(--magpie-amber, #b45309);
   --mark: var(--fg);
   --ui-shift: 0;
   --px4: 4px;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --pill: #f1f1f4;
-  --pill-hover: #e9e9ee;
-  --line-2: #ececf0;
-  --sel: #ecebfb;
-  --card-2: #f9f9fb;
-  --ctl-fg: #63636b;
-  --amber-soft: #fbf0df;
-  --green-soft: #e4f6ec;
-  --red-soft: #fbe9e9;
+  /* The mixes give magpie's own values with its default colours, light and dark, within a few levels. */
+  --pill: color-mix(in srgb, var(--fg) 6%, var(--card));
+  --pill-hover: color-mix(in srgb, var(--fg) 10%, var(--card));
+  --line-2: color-mix(in srgb, var(--line) 60%, var(--card));
+  /* magpie derives the selection tint from the accent (appearance.go accentVars); a page only gets the accent */
+  --sel: color-mix(in srgb, var(--accent) 14%, var(--card));
+  --card-2: color-mix(in srgb, var(--bg) 50%, var(--card));
+  /* control text at 4.5:1 or more on --pill */
+  --ctl-fg: color-mix(in srgb, var(--fg) 68%, var(--card));
+  --amber-soft: color-mix(in srgb, var(--amber) 14%, var(--card));
+  --green-soft: color-mix(in srgb, var(--green) 14%, var(--card));
+  --red-soft: color-mix(in srgb, var(--red) 14%, var(--card));
   --seg-thumb: var(--card);
   --seg-edge: 0 1px 2px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
   --card-edge: 0 0 0 1px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.04);
-  --pop-bg: #ffffff;
-  --pop-hover: #f0f0f4;
+  --pop-bg: color-mix(in srgb, var(--card) 95%, transparent);
+  --pop-hover: var(--pill);
   --shadow: 0 16px 44px rgba(20, 22, 30, 0.16), 0 2px 8px rgba(20, 22, 30, 0.06), 0 0 0 0.5px rgba(20, 22, 30, 0.1);
+  /* what a chart tells apart: providers, agents, models */
+  --c1: #2563eb;
+  --c2: #d97706;
+  --c3: #059669;
+  --c4: #db2777;
+  --c5: #0891b2;
+  --c6: #7c3aed;
+  --c7: #64748b;
 }
 :root[data-theme="dark"] {
-  --bg: var(--magpie-bg, #161619);
-  --card: var(--magpie-card, #1e1e22);
-  --fg: var(--magpie-fg, #f4f4f5);
-  --fg-2: var(--magpie-fg-2, #d4d4d8);
-  --muted: var(--magpie-muted, #a1a1aa);
-  --faint: var(--magpie-faint, #71717a);
-  --line: var(--magpie-line, #32323a);
-  --accent: var(--magpie-accent, #3b82f6);
-  --accent-soft: var(--magpie-accent-soft, rgba(59, 130, 246, 0.18));
-  --accent-fg: var(--magpie-accent-fg, #ffffff);
-  --green: var(--magpie-green, #22c55e);
-  --red: var(--magpie-red, #f87171);
-  --amber: var(--magpie-amber, #f59e0b);
-  --pill: #2d2d33;
-  --pill-hover: #36363d;
-  --line-2: #2c2c32;
-  --sel: #33345a;
-  --card-2: #1f1f23;
-  --ctl-fg: #a1a1aa;
-  --amber-soft: #3f3220;
-  --green-soft: #1e3a2b;
-  --red-soft: #45272a;
+  --bg: var(--magpie-bg, #1a1a1e);
+  --card: var(--magpie-card, #232327);
+  --fg: var(--magpie-fg, #ededf1);
+  --fg-2: var(--magpie-fg-2, #b9b9c1);
+  --muted: var(--magpie-muted, #9c9ca6);
+  --faint: var(--magpie-faint, #90909a);
+  --line: var(--magpie-line, #333339);
+  --accent: var(--magpie-accent, #a5b4fc);
+  --accent-soft: var(--magpie-accent-soft, color-mix(in srgb, var(--accent) 18%, var(--card)));
+  --accent-fg: var(--magpie-accent-fg, #14142a);
+  --green: var(--magpie-green, #6fd99b);
+  --red: var(--magpie-red, #f28b82);
+  --amber: var(--magpie-amber, #f2b544);
   --seg-thumb: rgba(255, 255, 255, 0.15);
   --seg-edge: inset 0 0.5px 0 rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.3);
   --card-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
-  --pop-bg: #222226;
-  --pop-hover: #2e2e34;
   --shadow: 0 18px 48px rgba(0, 0, 0, 0.62), 0 4px 12px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --c1: #60a5fa;
+  --c2: #fbbf24;
+  --c3: #34d399;
+  --c4: #f472b6;
+  --c5: #22d3ee;
+  --c6: #a78bfa;
+  --c7: #94a3b8;
 }
 html {
   background: var(--bg);
@@ -78,8 +91,35 @@ body {
   font: 13px / 1.5 var(--magpie-font, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
 }
 
-/* 按钮在 magpie 中没有自带边框和底色，由各组件自己给；bridge 的基础样式给了，这里先去掉。
-   用 :where() 不加权重：排在 bridge 之后能覆盖它，又不压过下面各组件自己的规则 */
+/* ---- Scrollbars ----
+   magpie draws the same thin thumb in the theme's colours on everything that scrolls instead of the system bar.
+   Its sizes for the Mac are used everywhere (elsewhere it uses a 10px bar with a 3px border, the same 4px thumb):
+   WebKit picks the document's scrollbar style at the first layout, before any script could mark the platform.
+   No box may show its bar with scrollbar-width or scrollbar-color: Chromium then ignores every
+   ::-webkit-scrollbar rule for that box and draws the system bar. */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--faint);
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--muted);
+}
+::-webkit-scrollbar-button,
+::-webkit-scrollbar-corner {
+  display: none;
+  background: transparent;
+}
+
+/* In magpie, buttons have no border or background of their own; each component sets them. The bridge base
+   styles add them, so they are removed here. :where() adds no specificity: placed after the bridge it overrides
+   it, without beating the component rules below. */
 :where(.segs, .ptabs, .pop, .chip) :where(button),
 :where(button.text, button.quota-n, .range-menu button) {
   border: 0;
@@ -89,7 +129,13 @@ body {
   color: inherit;
 }
 
-/* ---- 分段切换 ---- */
+button:focus-visible,
+input:focus-visible {
+  outline: var(--ring-w) solid var(--accent);
+  outline-offset: var(--ring-off);
+}
+
+/* ---- Segmented control ---- */
 .segs {
   position: relative;
   display: inline-flex;
@@ -137,7 +183,7 @@ body {
   box-shadow: var(--seg-edge);
 }
 
-/* ---- 页面标签（菜单栏面板顶部的 Agent、用量、配置） ---- */
+/* ---- Page tabs (Agent, Usage, Config at the top of the menu bar panel) ---- */
 .ptabs {
   position: relative;
   display: flex;
@@ -177,7 +223,7 @@ body {
   font-weight: calc(550 + var(--ui-shift, 0));
 }
 
-/* ---- 文字按钮 ---- */
+/* ---- Text buttons ---- */
 .text {
   font-size: 12px;
   color: var(--ctl-fg);
@@ -209,7 +255,7 @@ body {
   color: var(--fg);
 }
 
-/* ---- 标签 ---- */
+/* ---- Chips ---- */
 .chip {
   display: inline-flex;
   align-items: center;
@@ -284,15 +330,20 @@ body {
   color: var(--muted);
 }
 
-/* ---- 弹出选择（与 magpie 原生一致的实色不透明浮层、内嵌圆角搜索框与中性微亮选中态） ---- */
+/* ---- Popup picker (as in magpie: solid opaque overlay, inset rounded search box, neutral subtle highlight for
+   the selected item) ---- */
 .pop {
   position: fixed;
   z-index: 30;
+  /* magpie sizes every box by its border; a picker's placement keeps this width on the screen */
+  box-sizing: border-box;
   width: 320px;
   max-height: 360px;
   display: flex;
   flex-direction: column;
   background: var(--pop-bg);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
   border: 1px solid var(--line);
   border-radius: 12px;
   box-shadow: var(--shadow);
@@ -340,9 +391,6 @@ body {
   color: var(--fg);
   padding: 0;
 }
-.pop input::placeholder {
-  color: var(--faint);
-}
 .pop ul {
   list-style: none;
   overflow-y: auto;
@@ -350,21 +398,6 @@ body {
   margin: 0;
   min-width: 0;
   flex: 1 1 auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(127, 127, 136, 0.35) transparent;
-}
-.pop ul::-webkit-scrollbar {
-  width: 6px;
-}
-.pop ul::-webkit-scrollbar-track {
-  background: transparent;
-}
-.pop ul::-webkit-scrollbar-thumb {
-  background: rgba(127, 127, 136, 0.35);
-  border-radius: 999px;
-}
-.pop ul::-webkit-scrollbar-thumb:hover {
-  background: rgba(127, 127, 136, 0.55);
 }
 .pop li {
   display: flex;
@@ -404,7 +437,7 @@ body {
   display: inline-flex;
 }
 
-/* ---- 订阅卡片与额度窗口 ---- */
+/* ---- Subscription cards and quota windows ---- */
 .subscription-card {
   padding: 10px 12px 11px;
   border: 1px solid var(--line);
@@ -546,7 +579,7 @@ body {
   color: var(--amber);
 }
 
-/* ---- 用量页顶部与提示框 ---- */
+/* ---- Usage page header and notice boxes ---- */
 .usage-head {
   display: flex;
   align-items: center;
@@ -599,7 +632,7 @@ body {
   color: var(--muted);
 }
 
-/* ---- 日期区间日历（用量页的「自定义」，openRangeMenu） ---- */
+/* ---- Date range calendar ("Custom" on the Usage page, openRangeMenu) ---- */
 .pop.proto-menu {
   width: 262px;
   max-height: min(360px, 70vh);

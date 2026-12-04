@@ -1,5 +1,8 @@
-// Readable names for upstream accounts: maps internal pins, emails and aliases from
-// /v1/magpie/accounts (and the admin key list's accountNames) to display names.
+// Readable names for upstream accounts and gateway keys: maps internal pins, emails and aliases from
+// /v1/magpie/accounts (and the admin key list's accountNames) to display names, and a gateway key's
+// id or name to both.
+import { t } from "../shared/i18n.ts";
+import type { RowTable } from "./ledger.ts";
 import type { AccountRecord, AccountsResponse, GatewayKeysResponse } from "./magpie.ts";
 
 export interface AccountInfo {
@@ -126,4 +129,41 @@ export async function loadLookup(magpie: LookupSource | null | undefined): Promi
     magpie?.hasAdmin && magpie.gatewayKeys ? magpie.gatewayKeys().catch(() => null) : Promise.resolve(null),
   ]);
   return buildAccountLookup(accRes?.data || [], gk?.accountNames || {});
+}
+
+export interface ResolvedKey {
+  id: string;
+  name: string;
+}
+
+/**
+ * Resolves a gateway key id or name to its id and name: the admin key list first, then the newest
+ * ledger row with that key. Unknown references are returned unchanged.
+ */
+export async function resolveKey(
+  keyRef: unknown,
+  magpie: LookupSource | null | undefined,
+  ledger: { rows: RowTable } | null = null,
+): Promise<ResolvedKey> {
+  const ref = String(keyRef || "").trim();
+  if (!ref) throw new Error(t("Missing gateway key ID"));
+  const lower = ref.toLowerCase();
+  if (magpie?.hasAdmin && magpie.gatewayKeys) {
+    const gk = await magpie.gatewayKeys().catch(() => null);
+    const hit = (gk?.keys || []).find(
+      (k) => k.id === ref || k.name === ref || String(k.name || "").toLowerCase() === lower,
+    );
+    if (hit) return { id: hit.id, name: hit.name || hit.id };
+  }
+  if (ledger) {
+    const tb = ledger.rows;
+    for (let i = tb.n - 1; i >= 0; i--) {
+      const key = tb.key.at(i);
+      if (!key) continue;
+      const name = tb.keyName.at(i);
+      if (key === ref || (name && (name === ref || name.toLowerCase() === lower)))
+        return { id: key, name: name || key };
+    }
+  }
+  return { id: ref, name: ref };
 }

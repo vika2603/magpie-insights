@@ -1,61 +1,32 @@
-// The AI assistant's agent loop and thread store. A turn runs in the background: the model may call
-// read tools on its own, draw charts, and plan write actions, which only run after the user
-// confirms them. Every step is pushed to the thread's listeners, which the SSE endpoint and the
-// streamed HTML page both consume.
+// The AI assistant's threads: in memory, at most `max`, least recently updated evicted first, and
+// optionally saved to a 0600 file so they survive a restart. A turn (turn.ts) writes to its thread and
+// pushes each step to the thread's listeners, which the SSE endpoint and the streamed HTML page both
+// consume.
 import crypto from "node:crypto";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
 import { localeTag, msg, t } from "../../shared/i18n.ts";
 import type {
-  AiActionItem,
   AiActionStatus,
+  AiEventName,
   AiItem,
-  AiQuickPrompt,
-  AiToolItem,
-  AiUsage,
+  AiThreadSummary,
+  AiThreadView,
   FilterState,
 } from "../../shared/types.ts";
-import type { Ledger } from "../ledger.ts";
-import type { ChatMessage, ChatResult, Magpie, ToolDefinition } from "../magpie.ts";
-import type { ChartRendered, PendingActionPlan, ToolArgs } from "../tools/index.ts";
-import {
-  buildChartView,
-  executePendingAction,
-  executeReadTool,
-  findMagpieBin,
-  getToolSchemas,
-  planWriteAction,
-  READ_TOOLS,
-  summarizeToolResult,
-  TOOL_LABELS,
-  UI_TOOLS,
-  WRITE_TOOLS,
-} from "../tools/index.ts";
-import { maskKeys, safeErrorMessage } from "../util.ts";
-import type { ViewContext } from "../views/index.ts";
-import { buildCopyPacket } from "../views/index.ts";
-import { buildSystemPrompt, pickDefaultModel, quickPrompts } from "./prompt.ts";
+import type { ChatMessage } from "../magpie.ts";
+import type { PendingActionPlan } from "../tools/index.ts";
+import type { ActionStep } from "../tools/steps.ts";
 
 /** Messages kept in a thread's model history; trimming always starts at a user message. */
 const MAX_MESSAGES = 40;
 /** Items kept per thread when saved to disk. */
 const MAX_SAVED_ITEMS = 80;
-/** Model calls per turn before a forced tool-free summary. */
-const MAX_STEPS = 6;
 
 /** A planned write action. `running` while its commands execute, so a second confirmation is a no-op. */
 export type AiAction = Omit<PendingActionPlan, "status"> & { status: AiActionStatus | "running" };
 
-export type AiEventName =
-  | "thread"
-  | "status"
-  | "delta"
-  | "assistant_done"
-  | "tool"
-  | "visual"
-  | "action"
-  | "error"
-  | "done";
 export type AiListener = (event: AiEventName, data: unknown) => void;
 
 export interface AiThread {
@@ -83,28 +54,16 @@ export interface AiThread {
   listeners: Set<AiListener>;
 }
 
-/** A thread as sent to the page. */
-export interface AiThreadView {
-  id: string;
-  title: string;
-  model: string;
-  scope: FilterState | null;
-  scopeLabel: string;
-  running: boolean;
-  statusText: string;
-  streamingText: string;
-  error: string;
-  items: AiItem[];
-  updatedAt: string;
-}
+/**
+ * An action as the threads file keeps it. Actions planned before `steps` existed name their magpie CLI
+ * commands in `cliArgs` (one command) or `cliCommands` (all of them), and become CLI steps when loaded.
+ */
+type SavedAction = Omit<AiAction, "steps"> & { steps?: ActionStep[]; cliArgs?: string[]; cliCommands?: string[][] };
 
-export interface AiThreadSummary {
-  id: string;
-  title: string;
-  model: string;
-  running: boolean;
-  turns: number;
-  at: string;
+function fromSaved({ cliArgs, cliCommands, steps, ...action }: SavedAction): AiAction {
+  if (steps?.length) return { ...action, steps };
+  if (cliCommands?.length) return { ...action, steps: cliCommands.map((cli) => ({ cli })) };
+  return { ...action, steps: cliArgs ? [{ cli: cliArgs }] : [] };
 }
 
 interface SavedThread {
@@ -119,15 +78,13 @@ interface SavedThread {
   error?: string;
   messages?: ChatMessage[];
   items?: AiItem[];
-  actions?: AiAction[];
+  actions?: SavedAction[];
 }
 
-const clock = (): string => new Date().toLocaleTimeString(localeTag(), { hour12: false });
-
-// Kept in Chinese on the thread, which is saved and loaded at startup outside any request, and
+// Kept untranslated on the thread, which is saved and loaded at startup outside any request, and
 // translated when the thread is sent to the page.
-const NEW_TITLE = msg("新对话");
-const INTERRUPTED = msg("服务曾重启，该轮回复已中断，可继续追问");
+const NEW_TITLE = msg("New chat");
+const INTERRUPTED = msg("The service restarted and interrupted this reply. You can send a follow-up to continue.");
 const shown = (text: string): string => (text === NEW_TITLE || text === INTERRUPTED ? t(text) : text);
 
 /** Thread ids are 8 hex digits (see `AiStore.create`); anything else from a request is ignored. */
@@ -157,33 +114,7 @@ export function trimMessages<T extends { role: string }>(messages: T[], max = MA
   return [...head, ...body.slice(idx)];
 }
 
-/**
- * Answers the trailing assistant message's unanswered tool_calls in place. Upstream APIs reject a
- * history with unanswered tool calls with 400, which would break every follow-up question.
- */
-export function ensurePairedMessages(messages: ChatMessage[]): void {
-  if (!Array.isArray(messages) || !messages.length) return;
-  const answered = new Set(messages.flatMap((m) => (m.role === "tool" && m.tool_call_id ? [m.tool_call_id] : [])));
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (m.role !== "assistant" || !Array.isArray(m.tool_calls) || !m.tool_calls.length) continue;
-    const missing = m.tool_calls.filter((tc) => tc?.id && !answered.has(tc.id));
-    if (missing.length) {
-      messages.splice(
-        i + 1,
-        0,
-        ...missing.map(
-          (tc): ChatMessage => ({
-            role: "tool",
-            tool_call_id: tc.id,
-            content: JSON.stringify({ error: "本轮已中止" }),
-          }),
-        ),
-      );
-    }
-    return;
-  }
-}
+let tmpSeq = 0;
 
 /** Threads in memory, at most `max`, least recently updated evicted first; optionally saved to a 0600 file. */
 export class AiStore {
@@ -191,6 +122,11 @@ export class AiStore {
   filePath: string | null;
   threads = new Map<string, AiThread>();
   private saveTimer: NodeJS.Timeout | null = null;
+  /** The file's content as last read or written; the same content is not written again. */
+  private written = "";
+  /** The running write; a save asked for meanwhile sets `again` and is written after it. */
+  private writing: Promise<void> | null = null;
+  private again = false;
 
   constructor(max = 20, filePath: string | null = null) {
     this.max = max;
@@ -201,12 +137,14 @@ export class AiStore {
   load(): void {
     try {
       if (!this.filePath || !fs.existsSync(this.filePath)) return;
-      const raw = JSON.parse(fs.readFileSync(this.filePath, "utf8")) as { threads?: unknown };
+      const text = fs.readFileSync(this.filePath, "utf8");
+      this.written = text;
+      const raw = JSON.parse(text) as { threads?: unknown };
       if (!Array.isArray(raw?.threads)) return;
       for (const s of raw.threads.slice(-this.max) as SavedThread[]) {
         if (!s?.id) continue;
         const actions = new Map<string, AiAction>();
-        for (const a of s.actions || []) if (a?.actionId) actions.set(a.actionId, a);
+        for (const a of s.actions || []) if (a?.actionId) actions.set(a.actionId, fromSaved(a));
         this.threads.set(s.id, {
           id: s.id,
           title: s.title || NEW_TITLE,
@@ -233,49 +171,82 @@ export class AiStore {
     }
   }
 
-  /** Writes the threads to disk, debounced by 300 ms unless `immediate`. */
+  /** Writes the threads to disk in the background, debounced by 300 ms unless `immediate`. */
   save(immediate = false): void {
     if (!this.filePath) return;
-    const file = this.filePath;
-    const writeNow = (): void => {
-      this.saveTimer = null;
-      try {
-        const list = [...this.threads.values()]
-          .filter((t) => t.items.length > 0 || t.running)
-          .sort((a, b) => a.updatedAt - b.updatedAt)
-          .slice(-this.max)
-          .map(
-            (t): SavedThread => ({
-              id: t.id,
-              title: t.title,
-              model: t.model,
-              scope: t.scope,
-              scopeLabel: t.scopeLabel,
-              createdAt: t.createdAt,
-              updatedAt: t.updatedAt,
-              running: t.running,
-              error: t.error,
-              messages: trimMessages(t.messages),
-              items: t.items.slice(-MAX_SAVED_ITEMS),
-              actions: [...t.actions.values()],
-            }),
-          );
-        fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-        const tmp = `${file}.${process.pid}.tmp`;
-        fs.writeFileSync(tmp, JSON.stringify({ version: 1, threads: list }), { mode: 0o600 });
-        fs.renameSync(tmp, file);
-      } catch {
-        /* the threads stay usable in memory */
-      }
-    };
     if (immediate) {
-      if (this.saveTimer) clearTimeout(this.saveTimer);
-      writeNow();
+      void this.flush();
       return;
     }
     if (this.saveTimer) return;
-    this.saveTimer = setTimeout(writeNow, 300);
+    this.saveTimer = setTimeout(() => void this.flush(), 300);
     this.saveTimer.unref?.();
+  }
+
+  /**
+   * Writes the threads now, unless the file already holds them, and resolves once they are on
+   * disk. One write runs at a time; saves asked for during it are written once after it, with the
+   * threads as they are then.
+   */
+  flush(): Promise<void> {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (!this.filePath) return Promise.resolve();
+    if (this.writing) {
+      this.again = true;
+      return this.writing;
+    }
+    const file = this.filePath;
+    const run = async (): Promise<void> => {
+      do {
+        this.again = false;
+        const body = this.serializeAll();
+        if (body === this.written) continue;
+        // Each write has its own temporary file, so a store of the same file from before a settings
+        // change cannot rename another's half-written one.
+        const tmp = `${file}.${process.pid}.${++tmpSeq}.tmp`;
+        try {
+          await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+          await fsp.writeFile(tmp, body, { mode: 0o600 });
+          await fsp.rename(tmp, file);
+          this.written = body;
+        } catch {
+          // The threads stay usable in memory.
+          await fsp.rm(tmp, { force: true }).catch(() => {});
+        }
+      } while (this.again);
+    };
+    this.writing = run().finally(() => {
+      this.writing = null;
+    });
+    return this.writing;
+  }
+
+  /** The file's content for the threads as they are. */
+  private serializeAll(): string {
+    const list = [...this.threads.values()]
+      .filter((t) => t.items.length > 0 || t.running)
+      .sort((a, b) => a.updatedAt - b.updatedAt)
+      .slice(-this.max)
+      .map(
+        (t): SavedThread => ({
+          id: t.id,
+          title: t.title,
+          model: t.model,
+          scope: t.scope,
+          scopeLabel: t.scopeLabel,
+          createdAt: t.createdAt,
+          updatedAt: t.updatedAt,
+          running: t.running,
+          error: t.error,
+          messages: trimMessages(t.messages),
+          items: t.items.slice(-MAX_SAVED_ITEMS),
+          actions: [...t.actions.values()],
+        }),
+      );
+    return JSON.stringify({ version: 1, threads: list });
   }
 
   get(id: unknown): AiThread | null {
@@ -374,435 +345,4 @@ export class AiStore {
         at: new Date(t.updatedAt).toLocaleTimeString(localeTag(), { hour12: false }),
       }));
   }
-}
-
-function formatToolDetail(res: unknown): string {
-  try {
-    const text = JSON.stringify(res, null, 2) ?? "";
-    return text.length > 2400 ? `${text.slice(0, 2400)}\n${t("…（已截断）")}` : text;
-  } catch {
-    return "";
-  }
-}
-
-function parseArgs(raw: string | undefined): ToolArgs {
-  try {
-    const v: unknown = JSON.parse(raw || "{}");
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as ToolArgs) : {};
-  } catch {
-    return {};
-  }
-}
-
-export interface AgentTurnOptions {
-  magpie: Magpie;
-  ledger: Ledger;
-  store: AiStore;
-  threadId?: string;
-  userText: unknown;
-  model?: string;
-  scope?: FilterState | null;
-  scopeLabel?: string;
-  canWrite?: boolean;
-  bin?: string;
-  /** Text snapshot of what the user sees right now; sent to the model only, never shown as a chat item. */
-  viewport?: string;
-}
-
-/**
- * Starts a turn in the background and returns its thread at once. A new turn on a running thread
- * aborts the old one; the old turn then stops touching the thread (see `isCurrent`).
- */
-export function startAgentTurn({
-  magpie,
-  ledger,
-  store,
-  threadId = "",
-  userText,
-  model = "",
-  scope = null,
-  scopeLabel = "",
-  canWrite = false,
-  bin = findMagpieBin(),
-  viewport = "",
-}: AgentTurnOptions): AiThread {
-  const text = String(userText || "")
-    .trim()
-    .slice(0, 12000);
-  let thread = threadId ? store.get(threadId) : null;
-  if (!text) return thread || store.create({ model, scope, scopeLabel });
-  if (!thread) thread = store.create({ model, scope, scopeLabel });
-  if (thread.running) thread.ac?.abort();
-  const th = thread;
-
-  if (model) th.model = model;
-  if (th.items.length === 0) th.title = text.slice(0, 24) + (text.length > 24 ? "…" : "");
-
-  th.running = true;
-  th.error = "";
-  th.streamingText = "";
-  th.statusText = t("正在启动…");
-  th.updatedAt = Date.now();
-  th.items.push({ role: "user", text, at: clock() });
-
-  if (th.messages.length === 0) {
-    th.messages.push({ role: "system", content: buildSystemPrompt(canWrite, th.scopeLabel) });
-  }
-  ensurePairedMessages(th.messages);
-  const cleanViewport = viewport ? maskKeys(String(viewport)).trim().slice(0, 8000) : "";
-  if (cleanViewport) th.messages.push({ role: "system", content: `[当前用户屏幕共视快照]\n${cleanViewport}` });
-  th.messages.push({ role: "user", content: text });
-  th.messages = trimMessages(th.messages);
-
-  const ac = new AbortController();
-  th.ac = ac;
-  const tools = getToolSchemas(canWrite);
-  store.save();
-
-  void (async () => {
-    const t0 = Date.now();
-    const totalUsage = { prompt_tokens: 0, completion_tokens: 0 };
-    let usedModel = th.model;
-    let lastHadToolCalls = false;
-    let lastHadText = false;
-    const isCurrent = (): boolean => th.ac === ac;
-    const stopped = (): boolean => !isCurrent() || ac.signal.aborted;
-    const idle: Pick<ChatResult, "text" | "toolCalls"> = { text: "", toolCalls: [] };
-    try {
-      if (!usedModel) {
-        const list = typeof magpie.models === "function" ? await magpie.models().catch((): string[] => []) : [];
-        usedModel = pickDefaultModel(list);
-        if (isCurrent()) th.model = usedModel;
-      }
-      if (!usedModel) throw new Error(t("magpie 没有可用的模型，请先在 magpie 中启用至少一个供应商或模型"));
-
-      const runModelStep = async (
-        stepTools: ToolDefinition[] | null,
-        statusLabel: string,
-      ): Promise<Pick<ChatResult, "text" | "toolCalls">> => {
-        if (stopped()) return idle;
-        th.statusText = statusLabel;
-        th.streamingText = "";
-        store.emit(th, "status", { text: th.statusText, model: usedModel });
-        th.messages = trimMessages(th.messages);
-        const res = await magpie.chatStream({
-          model: usedModel,
-          messages: th.messages,
-          tools: stepTools,
-          signal: ac.signal,
-          onDelta: (delta) => {
-            if (!isCurrent()) return;
-            th.statusText = "";
-            th.streamingText += delta;
-            store.emit(th, "delta", { text: delta });
-          },
-        });
-        if (stopped()) return idle;
-        if (res.model) usedModel = res.model;
-        if (res.usage) {
-          totalUsage.prompt_tokens += res.usage.prompt_tokens || 0;
-          totalUsage.completion_tokens += res.usage.completion_tokens || 0;
-        }
-        th.messages.push(
-          res.toolCalls?.length
-            ? { role: "assistant", content: res.text || "", tool_calls: res.toolCalls }
-            : { role: "assistant", content: res.text || "" },
-        );
-        if (res.text) {
-          const usage: AiUsage | null = totalUsage.prompt_tokens ? { ...totalUsage } : null;
-          th.items.push({
-            role: "assistant",
-            text: res.text,
-            model: usedModel,
-            ms: Date.now() - t0,
-            usage,
-            at: clock(),
-          });
-          th.streamingText = "";
-          store.emit(th, "assistant_done", { text: res.text });
-        }
-        return res;
-      };
-
-      for (let step = 0; step < MAX_STEPS; step++) {
-        if (stopped()) break;
-        const label =
-          step === 0
-            ? t("正在等待 {model} 响应…", { model: usedModel })
-            : t("正在根据工具结果继续分析（第 {step} 步）…", { step: step + 1 });
-        const res = await runModelStep(tools, label);
-        if (stopped()) break;
-        lastHadToolCalls = Boolean(res.toolCalls?.length);
-        lastHadText = Boolean(res.text);
-        if (!lastHadToolCalls) break;
-
-        for (const tc of res.toolCalls) {
-          if (!isCurrent()) break;
-          if (ac.signal.aborted) {
-            // Still answered so the assistant message's tool_calls stay paired.
-            th.messages.push({
-              role: "tool",
-              tool_call_id: tc.id,
-              content: JSON.stringify({ error: "用户已中止本轮对话" }),
-            });
-            continue;
-          }
-          const fnName = tc.function.name;
-          const fnArgs = parseArgs(tc.function.arguments);
-          const tLabel = TOOL_LABELS[fnName] ? t(TOOL_LABELS[fnName]) : fnName;
-          const st0 = Date.now();
-
-          if (READ_TOOLS.has(fnName)) {
-            th.statusText = t("正在{label}…", { label: tLabel });
-            store.emit(th, "status", { text: th.statusText });
-            let result: unknown;
-            try {
-              result = await executeReadTool(fnName, fnArgs, { magpie, ledger, bin });
-            } catch (e) {
-              result = { error: safeErrorMessage(e) };
-            }
-            if (!isCurrent()) break;
-            const item: AiToolItem = {
-              role: "tool",
-              name: fnName,
-              label: tLabel,
-              args: fnArgs,
-              ms: Date.now() - st0,
-              summary: summarizeToolResult(fnName, result),
-              detail: formatToolDetail(result),
-            };
-            th.items.push(item);
-            store.emit(th, "tool", item);
-            th.messages.push({
-              role: "tool",
-              tool_call_id: tc.id,
-              content: (JSON.stringify(result) ?? "").slice(0, 24000),
-            });
-          } else if (UI_TOOLS.has(fnName)) {
-            let toolResp: ChartRendered | { error: string };
-            try {
-              const visual = buildChartView(fnArgs);
-              th.items.push(visual);
-              store.emit(th, "visual", visual);
-              toolResp = {
-                status: "rendered",
-                kind: visual.kind,
-                title: visual.title,
-                note: "数据图表已绘制到界面，正文聚焦简短结论与动作建议，不要重复罗列图表中的明细数字。",
-              };
-            } catch (e) {
-              toolResp = { error: safeErrorMessage(e) };
-            }
-            th.messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify(toolResp) });
-          } else if (WRITE_TOOLS.has(fnName)) {
-            let toolResp: Record<string, unknown>;
-            try {
-              if (!canWrite) throw new Error("当前连接不支持直接修改 magpie 配置");
-              const action = await planWriteAction(fnName, fnArgs, { magpie });
-              if (!isCurrent()) break;
-              th.actions.set(action.actionId, action);
-              const cardItem: AiActionItem = {
-                role: "action",
-                actionId: action.actionId,
-                tool: action.tool,
-                title: action.title,
-                reason: action.reason,
-                commandPreview: action.commandPreview,
-                status: "pending",
-                output: "",
-              };
-              th.items.push(cardItem);
-              store.emit(th, "action", cardItem);
-              toolResp = {
-                status: "pending_user_confirmation",
-                actionId: action.actionId,
-                command: action.commandPreview,
-                note: "操作卡片已展示给用户，请简洁告知用户确认即可执行，不要重复输出大段命令。",
-              };
-            } catch (e) {
-              toolResp = { error: safeErrorMessage(e) };
-            }
-            th.messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify(toolResp) });
-          } else {
-            th.messages.push({
-              role: "tool",
-              tool_call_id: tc.id,
-              content: JSON.stringify({ error: `未知工具：${fnName}` }),
-            });
-          }
-        }
-      }
-
-      // The last step only called tools without concluding; ask once more without tools.
-      if (!stopped() && lastHadToolCalls && !lastHadText) {
-        await runModelStep(null, t("正在整理最终结论…"));
-      }
-    } catch (e) {
-      if (!stopped()) {
-        th.error = safeErrorMessage(e, t("AI 处理失败"));
-        store.emit(th, "error", { message: th.error });
-      }
-    } finally {
-      // A newer turn owns the thread now; leave it alone.
-      if (isCurrent()) {
-        ensurePairedMessages(th.messages);
-        for (const note of th.pendingSystemNotes) th.messages.push({ role: "user", content: note });
-        th.pendingSystemNotes = [];
-        th.running = false;
-        th.statusText = "";
-        th.streamingText = "";
-        th.updatedAt = Date.now();
-        th.ac = null;
-        store.save(true);
-        store.emit(th, "done", { thread: store.serialize(th), threads: store.list() });
-      }
-    }
-  })();
-
-  return th;
-}
-
-export interface ResolveActionOptions {
-  magpie: Pick<Magpie, "clear">;
-  store: AiStore;
-  threadId: string;
-  actionId: string;
-  approve: boolean;
-  bin?: string;
-}
-
-export interface ResolveActionResult {
-  thread: AiThreadView | null;
-  item: AiActionItem | undefined;
-}
-
-/** The user confirmed or canceled a pending action card. */
-export async function resolveAction({
-  magpie,
-  store,
-  threadId,
-  actionId,
-  approve,
-  bin = findMagpieBin(),
-}: ResolveActionOptions): Promise<ResolveActionResult> {
-  const thread = store.get(threadId);
-  if (!thread) throw new Error(t("对话已过期，请重新发起"));
-  const action = thread.actions.get(actionId);
-  if (!action) throw new Error(t("未找到对应的操作"));
-  const item = thread.items.find((x): x is AiActionItem => x.role === "action" && x.actionId === actionId);
-  if (action.status !== "pending") return { thread: store.serialize(thread), item };
-
-  // During a turn the model's history is being written; the note waits until the turn ends.
-  const recordNote = (note: string): void => {
-    if (thread.running) thread.pendingSystemNotes.push(note);
-    else thread.messages.push({ role: "user", content: note });
-  };
-
-  if (!approve) {
-    action.status = "canceled";
-    if (item) {
-      item.status = "canceled";
-      item.output = t("已取消");
-    }
-    recordNote(`[系统通知] 用户取消了操作：${action.title}`);
-    thread.updatedAt = Date.now();
-    store.save(true);
-    return { thread: store.serialize(thread), item };
-  }
-
-  // Set before the first await so concurrent confirmations (double clicks, batch plus single) see it.
-  action.status = "running";
-  const res = await executePendingAction(action, { magpie, bin });
-  const status = res.ok ? "done" : "failed";
-  action.status = status;
-  // CLI output can contain keys (gateway-key issue prints the new key); never pass them on.
-  const outText = maskKeys(res.ok ? res.output || t("已执行并生效") : res.error || t("执行失败"));
-  if (item) {
-    item.status = status;
-    item.output = outText;
-  }
-  recordNote(
-    `[系统通知] 用户确认执行了「${action.title}」（${action.commandPreview}），结果：${res.ok ? "成功" : "失败"} — ${outText}`,
-  );
-  thread.updatedAt = Date.now();
-  store.save(true);
-  return { thread: store.serialize(thread), item };
-}
-
-export interface ResolveBatchResult {
-  thread: AiThreadView | null;
-  count: number;
-  ok: number;
-  failed: number;
-}
-
-/** Confirms or cancels every pending action card of a thread, one after another. */
-export async function resolveBatchActions({
-  magpie,
-  store,
-  threadId,
-  approve,
-  bin = findMagpieBin(),
-}: Omit<ResolveActionOptions, "actionId">): Promise<ResolveBatchResult> {
-  const thread = store.get(threadId);
-  if (!thread) throw new Error(t("对话已过期，请重新发起"));
-  const pending = [...thread.actions.values()].filter((a) => a.status === "pending");
-  let ok = 0;
-  let failed = 0;
-  for (const a of pending) {
-    const r = await resolveAction({ magpie, store, threadId, actionId: a.actionId, approve, bin });
-    if (r.item?.status === "failed") failed++;
-    else ok++;
-  }
-  return { thread: store.serialize(thread), count: pending.length, ok, failed };
-}
-
-export interface AiViewOptions {
-  threadId?: string;
-  /** Model picked on the page. */
-  model?: string;
-  /** Model from the settings. */
-  configuredModel?: string;
-  /** Whether this connection may run write actions. */
-  canWrite?: boolean;
-  includePacket?: boolean;
-}
-
-export interface AiViewData {
-  models: string[];
-  modelsError: string;
-  model: string;
-  canWrite: boolean;
-  remote: boolean;
-  quickPrompts: readonly AiQuickPrompt[];
-  activeThread: AiThreadView | null;
-  threads: AiThreadSummary[];
-  packetText: string;
-}
-
-/** Data of the AI view; calls no model. */
-export async function aiView(
-  ctx: ViewContext,
-  store: AiStore | null,
-  { threadId = "", model = "", configuredModel = "", canWrite = false, includePacket = false }: AiViewOptions = {},
-): Promise<AiViewData> {
-  let models: string[] = [];
-  let modelsError = "";
-  try {
-    models = typeof ctx.magpie.models === "function" ? await ctx.magpie.models() : [];
-  } catch (e) {
-    modelsError = safeErrorMessage(e);
-  }
-  const active = threadId && store ? store.get(threadId) : null;
-  return {
-    models,
-    modelsError,
-    model: active?.model || pickDefaultModel(models, model || configuredModel),
-    canWrite,
-    remote: Boolean(ctx.magpie.remote),
-    quickPrompts: quickPrompts(),
-    activeThread: store ? store.serialize(active) : null,
-    threads: store ? store.list() : [],
-    packetText: includePacket ? await buildCopyPacket(ctx) : "",
-  };
 }
