@@ -8,11 +8,9 @@ import {
   PERIOD_NAMES,
   type Period,
 } from "../../shared/constants.ts";
-import { currentLang, msg, t } from "../../shared/i18n.ts";
+import { msg, t } from "../../shared/i18n.ts";
+import { inSentence } from "./change.ts";
 import type { ToolArgs } from "./types.ts";
-
-/** A dimension or metric name inside an English sentence starts in lower case; Chinese has no case. */
-const lower = (s: string): string => (currentLang() === "en" ? s.charAt(0).toLowerCase() + s.slice(1) : s);
 
 const str = (v: unknown): string => (v === undefined || v === null ? "" : String(v).trim());
 
@@ -38,9 +36,10 @@ function scope(args: ToolArgs): string {
 }
 
 const dim = (v: unknown, fallback: DimensionId): string =>
-  lower(t(DIM_NAMES[(str(v) in DIM_NAMES ? str(v) : fallback) as DimensionId]));
+  inSentence(t(DIM_NAMES[(str(v) in DIM_NAMES ? str(v) : fallback) as DimensionId]));
 
-const metric = (v: unknown): string => lower(t(METRIC_NAMES[(str(v) in METRIC_NAMES ? str(v) : "cost") as Metric]));
+const metric = (v: unknown): string =>
+  inSentence(t(METRIC_NAMES[(str(v) in METRIC_NAMES ? str(v) : "cost") as Metric]));
 
 const SECTIONS: Record<string, string> = {
   keys: msg("Read the gateway keys' settings"),

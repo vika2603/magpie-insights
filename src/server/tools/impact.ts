@@ -2,12 +2,12 @@
 // a new limit, its peak of requests at once against a new cap, and the requests a change would leave out. Reads only
 // the last 7 or 30 days through the ledger's view reader.
 import { DAY, HOUR } from "../../shared/constants.ts";
-import { fmtCompact, fmtCount, fmtMoney } from "../../shared/format.ts";
-import { currentLang, t } from "../../shared/i18n.ts";
+import { fmtCount, fmtMoney } from "../../shared/format.ts";
+import { t } from "../../shared/i18n.ts";
 import type { ActionImpactLine, ActionTone } from "../../shared/types.ts";
 import type { LedgerReader, RowTable } from "../ledger.ts";
 import { isRequest, isUsage } from "../stats.ts";
-import { usd } from "./change.ts";
+import { joinNames, tokensText, usd } from "./change.ts";
 
 /** What to measure for a change. Account names are lowercased "provider/account", as the usage records name them. */
 export type ImpactQuery =
@@ -81,10 +81,7 @@ const noTraffic = (days: number): ActionImpactLine =>
 /** "a (12), b (3) and 2 more", most first. */
 function topList(counts: Map<string, number>, max = 3): string {
   const top = [...counts].sort((a, b) => b[1] - a[1]);
-  const shown = top
-    .slice(0, max)
-    .map(([name, n]) => `${name} (${fmtCount(n)})`)
-    .join(currentLang() === "en" ? ", " : "、");
+  const shown = joinNames(top.slice(0, max).map(([name, n]) => `${name} (${fmtCount(n)})`));
   return top.length > max ? t("{list} and {n} more", { list: shown, n: top.length - max }) : shown;
 }
 
@@ -162,9 +159,8 @@ function limitImpact(q: Extract<ImpactQuery, { kind: "limit" }>, ledger: Reader,
     tokens[b] += limitTokens(tb, i);
   }
   const out: ActionImpactLine[] = [];
-  const tok = (v: number) => t("{n} tokens", { n: fmtCompact(v) });
   if (q.cost) out.push(limitLine(cost, q.cost, fmtMoney, usd, p));
-  if (q.tokens) out.push(limitLine(tokens, q.tokens, tok, tok, p));
+  if (q.tokens) out.push(limitLine(tokens, q.tokens, tokensText, tokensText, p));
   // A key without traffic says so once, not once per cap.
   return out.length === 2 && out[0].text === out[1].text ? [out[0]] : out;
 }

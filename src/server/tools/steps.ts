@@ -4,7 +4,13 @@
 // that has to know magpie's state when it runs (a key's limits, a group's members) reads it then, not when the
 // action was planned.
 import { t } from "../../shared/i18n.ts";
-import type { AccountGroupsResponse, GatewayKeyRecord, GatewayKeysResponse, Magpie } from "../magpie.ts";
+import type {
+  AccountGroupsResponse,
+  GatewayKeyRecord,
+  GatewayKeyStoredLimit,
+  GatewayKeysResponse,
+  Magpie,
+} from "../magpie.ts";
 import { fmtCmd, runMagpieCli } from "./cli.ts";
 
 export type ActionStep =
@@ -55,15 +61,24 @@ export function stepPreview(s: ActionStep): string {
 /** Whether a step runs the local CLI rather than calling magpie's API. */
 export const usesCli = (s: ActionStep): boolean => "cli" in s;
 
-/** Limits that cap something: magpie counts only those, and numbers a new one after them. */
-function limitCount(k: GatewayKeyRecord): number {
-  const caps = (l: { tokens?: number; cost?: number; usedPct?: number } | null | undefined) =>
-    Boolean(l && ((l.tokens ?? 0) > 0 || (l.cost ?? 0) > 0 || (l.usedPct ?? 0) > 0));
-  return (caps(k.limit) ? 1 : 0) + (k.moreLimits || []).filter(caps).length;
+/**
+ * Whether a key's limit caps something: magpie counts only those, and numbers a new one after them. The card numbers a
+ * key's limits by it too (keyLimits in change.ts), so its numbers are the ones the steps use.
+ */
+export function capsSomething<L extends GatewayKeyStoredLimit>(l: L | null | undefined): l is L {
+  return Boolean(l && ((l.tokens ?? 0) > 0 || (l.cost ?? 0) > 0 || (l.usedPct ?? 0) > 0));
 }
 
-async function findGroup(ctx: StepContext, ref: string) {
-  const { groups = [] } = await ctx.magpie.adminRead<AccountGroupsResponse>("account-groups");
+/** The number of a key's limits, after which magpie numbers a new one. */
+function limitCount(k: GatewayKeyRecord): number {
+  return (capsSomething(k.limit) ? 1 : 0) + (k.moreLimits || []).filter(capsSomething).length;
+}
+
+/**
+ * An account group by its id or name. The card of a change finds the group this way too (change.ts), so it describes
+ * the group the step changes.
+ */
+export function findGroup<G extends { id: string; name: string }>(groups: readonly G[], ref: string): G | null {
   const lower = ref.toLowerCase();
   return groups.find((g) => g.id === ref) || groups.find((g) => g.name.toLowerCase() === lower) || null;
 }
@@ -83,7 +98,8 @@ async function runStep(s: ActionStep, ctx: StepContext): Promise<string> {
   }
   if ("accountGroup" in s) {
     const { action, ref, name, accounts } = s.accountGroup;
-    const g = await findGroup(ctx, ref);
+    const { groups = [] } = await ctx.magpie.adminRead<AccountGroupsResponse>("account-groups");
+    const g = findGroup(groups, ref);
     if (action === "add") {
       if (g) throw new Error(t('Account group "{name}" already exists', { name: g.name }));
       await ctx.magpie.admin("account-groups/save", { name: ref, accounts: accounts || [] });

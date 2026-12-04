@@ -20,7 +20,7 @@ import { t } from "../../shared/i18n";
 import type { LoadedPage, Stat } from "../../shared/types";
 import type { AnalysisCell, AnalysisData, AnalysisRow, PivotCell, PivotHeader } from "../../shared/views";
 import { type BarStackBucket, BarStackChart } from "../components/Charts";
-import { ArrowIcon, ChevronIcon, ExpandCaret } from "../components/Icons";
+import { ArrowIcon, ChevronIcon, ExpandCaret, MoreIcon } from "../components/Icons";
 import { keepTabInside, popStyle } from "../components/Popovers";
 import { Card, type HideTipFn, pressable, type ShowTipFn } from "../components/Primitives";
 import { EmptyRow, SortTh, TableScroll } from "../components/Table";
@@ -78,18 +78,6 @@ const isPhone = () => window.matchMedia(PHONE).matches;
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const shortName = (m: Metric) => t(METRIC_SHORT[m] ?? METRIC_NAMES[m]);
-
-function MoreIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-      <g fill="currentColor">
-        <circle cx="3.5" cy="8" r="1.3" />
-        <circle cx="8" cy="8" r="1.3" />
-        <circle cx="12.5" cy="8" r="1.3" />
-      </g>
-    </svg>
-  );
-}
 
 function CloseIcon() {
   return (

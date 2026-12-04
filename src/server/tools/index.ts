@@ -1,5 +1,5 @@
 // The AI assistant's tool registry. Schemas, labels, tool sets and dispatch are all derived from
-// the specs in read.ts, chart.ts and write.ts, so a tool is defined in exactly one place.
+// the specs in read.ts, chart.ts and write/, so a tool is defined in exactly one place.
 import { t } from "../../shared/i18n.ts";
 import type { AiDashboardItem, VisualPayload } from "../../shared/types.ts";
 import type { ToolDefinition } from "../magpie.ts";
@@ -8,13 +8,13 @@ import { modelStamp } from "../util.ts";
 import { CHART_TOOL, DASHBOARD_TOOL } from "./chart.ts";
 import { READ_TOOL_SPECS } from "./read.ts";
 import type { ChartRendered, DashboardRendered, DrawToolSpec, ToolArgs, ToolContext, ToolSpec } from "./types.ts";
-import { WRITE_TOOL_SPECS } from "./write.ts";
+import { WRITE_TOOL_SPECS } from "./write/index.ts";
 
 export { buildChartView, buildDashboardView } from "./chart.ts";
 export { findMagpieBin } from "./cli.ts";
 export { describeToolCall } from "./plain.ts";
 export type * from "./types.ts";
-export { executePendingAction, planWriteAction } from "./write.ts";
+export { executePendingAction, planWriteAction } from "./write/index.ts";
 
 /** Read tools and the chart tools first, then write tools; the model sees them in this order. */
 export const TOOL_REGISTRY: readonly ToolSpec[] = [...READ_TOOL_SPECS, CHART_TOOL, DASHBOARD_TOOL, ...WRITE_TOOL_SPECS];

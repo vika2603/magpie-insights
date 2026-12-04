@@ -58,7 +58,6 @@ import {
 } from "../format";
 import { useTicking } from "../ticker";
 import type { LocalUi, UrlChanges } from "../urlState";
-import "../styles/accounts-analysis.css";
 
 export interface AccountsViewProps {
   state: LoadedPage<"accounts">;

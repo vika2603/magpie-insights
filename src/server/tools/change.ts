@@ -24,6 +24,8 @@ import type {
   Magpie,
 } from "../magpie.ts";
 import { runMagpieCli } from "./cli.ts";
+import { capsSomething, findGroup } from "./steps.ts";
+import { writeRoute } from "./write/route.ts";
 
 /** A limit as magpie stores it on a key (gateway-keys/limit-key takes the same shape). */
 export interface StoredLimit {
@@ -149,8 +151,8 @@ export interface ReadContext {
   bin?: string;
 }
 
-/** Whether `ctx` reads through the CLI: without an admin key, when the CLI runs here (the rule of the write routes). */
-const readsCli = (ctx: ReadContext): boolean => !ctx.magpie.hasAdmin && ctx.cli && Boolean(ctx.bin);
+/** Whether `ctx` reads through the CLI: on the CLI route of the change (write/route.ts), with the CLI's executable. */
+export const readsCli = (ctx: ReadContext): boolean => writeRoute(ctx) === "cli" && Boolean(ctx.bin);
 
 type AccountGroupRecord = NonNullable<AccountGroupsResponse["groups"]>[number];
 
@@ -327,12 +329,6 @@ export function keyFromRecords(ref: string, ledger: Pick<LedgerReader, "rowsFor"
   return null;
 }
 
-/** An account group by its id or name, as the step that changes it finds it (steps.ts). */
-export function findGroup<G extends { id: string; name: string }>(groups: readonly G[], ref: string): G | null {
-  const lower = ref.toLowerCase();
-  return groups.find((g) => g.id === ref) || groups.find((g) => g.name.toLowerCase() === lower) || null;
-}
-
 /** The trimmed output of a magpie CLI read, or null when it cannot run or fails. */
 export async function cliRead(bin: string | undefined, args: string[]): Promise<string | null> {
   if (!bin) return null;
@@ -346,6 +342,9 @@ export const joinNames = (names: readonly string[]): string => names.join(curren
 /** Sentences of a card's text, one after another. */
 export const sentences = (parts: readonly string[]): string =>
   parts.filter(Boolean).join(currentLang() === "en" ? " " : "");
+
+/** A list in a card's text, or None when it is empty. */
+export const listText = (list: readonly string[]): string => (list.length ? joinNames(list) : t("None"));
 
 /** A row for a field whose value changes; none when it stays the same. */
 export function rowIf(label: string, before: string | null, after: string): ActionChangeRow[] {
@@ -383,9 +382,7 @@ export function accountsText(
 
 /** A key's limits that cap something, in magpie's order: the numbers limit remove and reset take, from 1. */
 export function keyLimits(k: KeyRecord): StoredLimit[] {
-  const caps = (l: StoredLimit | null | undefined): l is StoredLimit =>
-    Boolean(l && ((l.tokens ?? 0) > 0 || (l.cost ?? 0) > 0 || (l.usedPct ?? 0) > 0));
-  return [k.limit, ...(k.moreLimits || [])].filter(caps);
+  return [k.limit, ...(k.moreLimits || [])].filter(capsSomething);
 }
 
 /** A stored limit's period as the CLI names it: day, week, month, account, or 7d and 24h. */
@@ -492,8 +489,7 @@ export function limitRows(before: readonly StoredLimit[] | null, after: readonly
   };
   if (before) add(before, "before");
   add(after, "after");
-  const text = (values: string[]) => (values.length ? joinNames(values) : t("None"));
-  return [...fields.values()].flatMap((f) => rowIf(f.label, before ? text(f.before) : null, text(f.after)));
+  return [...fields.values()].flatMap((f) => rowIf(f.label, before ? listText(f.before) : null, listText(f.after)));
 }
 
 /**

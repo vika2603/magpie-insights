@@ -10,15 +10,9 @@ import { test } from "node:test";
 import { AiStore } from "../src/server/ai/index.ts";
 import { ConfigStore } from "../src/server/config.ts";
 import { createOps } from "../src/server/ops.ts";
+import { RecordingIndex } from "../src/server/recordings.ts";
 import { createServer } from "../src/server/server.ts";
-import {
-  capPage,
-  createSessionReader,
-  FULL_CHARS,
-  MAX_ANSWER_BYTES,
-  PART_CHARS,
-  RecordingIndex,
-} from "../src/server/sessions.ts";
+import { capPage, createSessionReader, FULL_CHARS, MAX_ANSWER_BYTES, PART_CHARS } from "../src/server/sessions.ts";
 import { HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 import { conversation, recordLine, writeFakeMagpie, writeMagpieSettings } from "./session-fixture.ts";
 
