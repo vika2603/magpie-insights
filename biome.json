@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!!**/dist", "!!**/node_modules", "!!package-lock.json", "!!src/ui/index.html"]
+    "includes": ["**", "!!**/dist", "!!**/node_modules", "!!pnpm-lock.yaml", "!!src/ui/index.html"]
   },
   "formatter": {
     "enabled": true,

@@ -176,7 +176,7 @@ async function stubMagpie() {
 
 function skipReason() {
   if (!BUN) return "no Bun: set BUN, or let magpie download its Bun to ~/.cache/magpie/bun";
-  if (!fs.existsSync(SERVER)) return "run npm run build first";
+  if (!fs.existsSync(SERVER)) return "run pnpm run build first";
   return false;
 }
 

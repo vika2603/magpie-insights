@@ -15,6 +15,9 @@ import { createServer, sameToken } from "../src/server/server.ts";
 import { ZH } from "../src/shared/i18n-zh.ts";
 import { viewDataKey } from "../src/shared/params.ts";
 import { buildViewportContext } from "../src/shared/viewport.ts";
+import { requireBuild } from "./fixtures.mjs";
+
+requireBuild();
 
 let seq = 0;
 const row = (o = {}) => ({

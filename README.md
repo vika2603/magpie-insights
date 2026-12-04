@@ -16,13 +16,13 @@ magpie plugin add magpie-insights
 
 Installing directly from the GitHub repository (`magpie plugin add github:vika2603/magpie-insights`) does not work because magpie loads a repository as committed, the built `dist/` directory is not committed, and magpie does not run install scripts.
 
-To install from a local checkout (Node.js 22.18 or later is needed only for building and testing):
+To install from a local checkout (Node.js 26 or later and pnpm are needed only for building and testing):
 
 ```sh
 git clone https://github.com/vika2603/magpie-insights
 cd magpie-insights
-npm ci
-npm run build
+pnpm install
+pnpm run build
 cd ..
 magpie plugin add ./magpie-insights
 ```
@@ -115,19 +115,19 @@ Repository layout:
 - `page/`: the launch page magpie shows first.
 - `tests/`: unit tests and a browser end-to-end suite.
 
-Commands (Node.js 22.18 or later):
+Commands (Node.js 26 or later, pnpm):
 
-- `npm ci`
-- `npm run dev`: rebuilds on change.
-- `npm run build`: builds `dist/` with esbuild.
-- `npm run check`: runs Biome (lint and format), the TypeScript typecheck, the build, and the unit tests. Two of them run the built service under Bun: `$BUN`, else the Bun magpie downloaded, else `bun` on `PATH`; without one they are skipped. One of the two, `tests/budget.test.mjs`, loads 1.1 million synthetic records over 365 days and checks the load time, each view's build time and size, the size of the filter option lists, the resident memory at ready and at its peak, and the JS heap against the budgets at the top of the file.
-- `npm run test:e2e`: runs the end-to-end suite in a local headless Chrome (set `CHROME_PATH` if Chrome is not in a standard location).
+- `pnpm install`
+- `pnpm run dev`: rebuilds on change.
+- `pnpm run build`: builds `dist/` with esbuild.
+- `pnpm run check`: runs Biome (lint and format), the TypeScript typecheck, the build, and the unit tests. Two of them run the built service under Bun: `$BUN`, else the Bun magpie downloaded, else `bun` on `PATH`; without one they are skipped. One of the two, `tests/budget.test.mjs`, loads 1.1 million synthetic records over 365 days and checks the load time, each view's build time and size, the size of the filter option lists, the resident memory at ready and at its peak, and the JS heap against the budgets at the top of the file.
+- `pnpm run test:e2e`: runs the end-to-end suite in a local headless Chrome (set `CHROME_PATH` if Chrome is not in a standard location).
 
-magpie loads `dist/index.mjs`, which starts `dist/server.mjs`; run `npm run build` after changing `src/`. When you add a plugin folder by path, magpie restarts its plugin host whenever files in that folder change.
+magpie loads `dist/index.mjs`, which starts `dist/server.mjs`; run `pnpm run build` after changing `src/`. When you add a plugin folder by path, magpie restarts its plugin host whenever files in that folder change.
 
 For interface text, the English text is the key passed to `t()` from `src/shared/i18n.ts`, and Chinese translations live in `src/shared/i18n-zh.ts`. `tests/i18n.test.mjs` fails when a string lacks a Chinese translation, when the dictionary has unused entries, or when Chinese appears in `src/` outside the dictionary.
 
-CI runs `npm run check` with Bun 1.4.5 and `npm run test:e2e` on every push to `main` and every pull request.
+On every push to `main` and every pull request, CI runs `pnpm run check` with Bun 1.4.5 on Linux, and `pnpm run test:e2e` on macOS, where magpie's desktop window draws the page.
 
 To create a release, push a tag `vX.Y.Z` equal to the version in `package.json`. CI runs the checks, attaches the packed tarball to a GitHub Release, and publishes to npm when the `NPM_TOKEN` secret is set.
 

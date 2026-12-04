@@ -12,51 +12,69 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
-          cache: npm
-      - run: npm ci
+          node-version-file: mise.toml
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       # magpie's plugin host runs the service under its own Bun; keep this version close to that one.
       - uses: oven-sh/setup-bun@v2
         id: bun
         with:
           bun-version: "1.4.5"
       # Lint and format, typecheck, build, unit tests, and the built service under Bun (tests/runtime.test.mjs).
-      - run: npm run check
+      - run: pnpm run check
         env:
           BUN: ${{ steps.bun.outputs.bun-path }}
-      # The browser end-to-end suite, in the Google Chrome of the runner image (CHROME_BIN).
-      - run: npm run test:e2e
       - name: List the package contents
-        run: npm pack --dry-run
+        run: pnpm pack --dry-run
+
+  # magpie is a macOS desktop app, so the page is drawn in macOS's fonts, which the layout tests measure text in.
+  e2e:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: mise.toml
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      # The browser end-to-end suite, in the runner image's Google Chrome (/Applications/Google Chrome.app).
+      - run: pnpm run test:e2e
 
   release:
-    needs: check
+    needs: [check, e2e]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
       id-token: write
     env:
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      # No dependency cache in this job: it can write releases and mint npm tokens.
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: mise.toml
           registry-url: "https://registry.npmjs.org"
-          cache: npm
-      - run: npm ci
+      - run: pnpm install --frozen-lockfile
       - name: Check that the tag matches package.json
         run: test "${GITHUB_REF_NAME#v}" = "$(node -p 'require("./package.json").version')"
-      - run: npm run build
+      - run: pnpm run build
       - name: Pack
         id: pack
-        run: echo "tgz=$(npm pack | tail -n 1)" >> "$GITHUB_OUTPUT"
-      - uses: softprops/action-gh-release@v2
+        run: echo "tgz=$(pnpm pack | tail -n 1)" >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
           files: ${{ steps.pack.outputs.tgz }}
@@ -65,4 +83,5 @@ jobs:
         if: ${{ env.NPM_TOKEN != '' }}
         env:
           NODE_AUTH_TOKEN: ${{ env.NPM_TOKEN }}
-        run: npm publish --provenance --access public
+        # A tag checkout is a detached HEAD, which pnpm's publish-branch check accepts only when it detects CI.
+        run: pnpm publish --no-git-checks --provenance --access public

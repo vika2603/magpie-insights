@@ -3,7 +3,9 @@ import http from "node:http";
 import { test } from "node:test";
 import { build } from "../src/server/build.ts";
 import { createServer } from "../src/server/server.ts";
-import { HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
+import { HOUR, ledgerOf, req, requireBuild, stubMagpie } from "./fixtures.mjs";
+
+requireBuild();
 
 /**
  * 40 issue groups, one per status: group i has 40 - i failures and the later groups are the newer, so the

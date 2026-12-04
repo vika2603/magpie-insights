@@ -1,9 +1,18 @@
 // Ledger rows, a loaded ledger and a stub magpie shared by the view tests.
+import fs from "node:fs";
 import { Ledger } from "../src/server/ledger.ts";
 import { localDate as dateBy, LOCAL_CLOCK } from "../src/server/util.ts";
 
 /** magpie's date `offset` days after `now` by this process's clock, which a ledger keeps until it reads magpie's. */
 const localDate = (offset = 0, now = Date.now()) => dateBy(offset, now, LOCAL_CLOCK);
+
+/** Throws unless dist/ holds the page build, which the service renders every page from. A test file that
+ *  renders pages calls it as it loads, so without a build it fails at once instead of test by test. */
+export function requireBuild() {
+  for (const file of ["index.html", "ui.js"]) {
+    if (!fs.existsSync(new URL(`../dist/${file}`, import.meta.url))) throw new Error("run pnpm run build first");
+  }
+}
 
 export const HOUR = 3600000;
 export const DAY = 24 * HOUR;

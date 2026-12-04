@@ -23,6 +23,7 @@ const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
   // Set by GitHub's Ubuntu runner image.
   process.env.CHROME_BIN,
+  // Where GitHub's macOS runner image installs Chrome; it sets no variable for it.
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Chromium.app/Contents/MacOS/Chromium",
   "/usr/bin/google-chrome",
@@ -540,6 +541,11 @@ async function launchChrome(chromePath: string, userDataDir: string): Promise<{ 
       "--disable-background-networking",
       "--remote-debugging-port=0",
       `--user-data-dir=${userDataDir}`,
+      // A mouse, as magpie's desktop window has (hover type 2 is hover, pointer type 4 is fine): on a machine without
+      // input devices, such as a CI runner, Chrome reports no hover and no pointer, and hover-only controls never
+      // show. Emulation.setEmulatedMedia ignores these features; touch emulation, which the phone tests turn on,
+      // still makes the pointer coarse.
+      "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
       "about:blank",
     ],
     { stdio: ["ignore", "pipe", "pipe"] },
@@ -774,6 +780,10 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
 
   before(async () => {
     assert.ok(chromePath, "Chrome/Chromium binary not found; set CHROME_PATH to run E2E tests");
+    assert.ok(
+      ["index.html", "ui.js"].every((f) => fs.existsSync(new URL(`../../dist/${f}`, import.meta.url))),
+      "run pnpm run build first",
+    );
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "magpie-plugin-e2e-"));
     const rows = makeMockRows();
     ledger = new Ledger({
@@ -2134,10 +2144,13 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       const tile = await evalIn<{ text: string; title: string; lines: number; head: number; others: number }>(`(() => {
         const [head, ...rest] = [...document.querySelectorAll(".kpi-card .kpi-head")];
         const note = head.querySelector(".faint");
+        // a flex item is one box however many lines its text takes; the text's own boxes give the lines
+        const text = document.createRange();
+        text.selectNodeContents(note);
         return {
           text: note.textContent,
           title: note.title,
-          lines: note.getClientRects().length,
+          lines: new Set([...text.getClientRects()].map((r) => Math.round(r.top))).size,
           head: head.offsetHeight,
           others: Math.max(...rest.map((h) => h.offsetHeight)),
         };
@@ -3217,7 +3230,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
             const vs = foot.querySelector(".kpi-vs");
             if (!vs) return foot.childElementCount ? "foot without text" : foot.getAttribute("aria-hidden");
             const full = vs.querySelector(".kpi-vs-full");
-            return full?.textContent === vs.title && vs.getClientRects().length === 1 ? "one line" : "wraps: " + vs.textContent;
+            // a flex item is one box however many lines its text takes; the text's own boxes give the lines
+            const text = document.createRange();
+            text.selectNodeContents(vs);
+            const lines = new Set([...text.getClientRects()].map((r) => Math.round(r.top))).size;
+            return full?.textContent === vs.title && lines === 1 ? "one line" : "wraps: " + vs.textContent;
           }),
         })`);
         const want = period === "all" ? "true" : "one line";

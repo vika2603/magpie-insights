@@ -6,7 +6,9 @@ import http from "node:http";
 import { test } from "node:test";
 import zlib from "node:zlib";
 import { createServer, pickEncoding } from "../src/server/server.ts";
-import { HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
+import { HOUR, ledgerOf, req, requireBuild, stubMagpie } from "./fixtures.mjs";
+
+requireBuild();
 
 const BUNDLE = fs.readFileSync(new URL("../dist/ui.js", import.meta.url), "utf8");
 

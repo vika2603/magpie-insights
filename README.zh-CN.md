@@ -16,13 +16,13 @@ magpie plugin add magpie-insights
 
 不能直接从 GitHub 仓库安装（`magpie plugin add github:vika2603/magpie-insights`），因为 magpie 按仓库提交内容直接加载，构建后的 `dist/` 目录未提交到仓库，且 magpie 不会运行安装脚本。
 
-从本地检出目录安装（仅构建和测试需要 Node.js 22.18 或更高版本）：
+从本地检出目录安装（仅构建和测试需要 Node.js 26 或更高版本及 pnpm）：
 
 ```sh
 git clone https://github.com/vika2603/magpie-insights
 cd magpie-insights
-npm ci
-npm run build
+pnpm install
+pnpm run build
 cd ..
 magpie plugin add ./magpie-insights
 ```
@@ -115,19 +115,19 @@ AI 助手仅在你发送消息时运行。它调用 magpie 的 `/v1/chat/complet
 - `page/`：magpie 首先显示的启动页。
 - `tests/`：单元测试与浏览器端到端测试套件。
 
-命令（Node.js 22.18 或更高版本）：
+命令（Node.js 26 或更高版本，pnpm）：
 
-- `npm ci`
-- `npm run dev`：文件改动时重新构建。
-- `npm run build`：使用 esbuild 构建 `dist/`。
-- `npm run check`：运行 Biome（代码检查与格式化）、TypeScript 类型检查、构建和单元测试。其中两项测试在 Bun 下运行构建后的服务：依次使用 `$BUN`、magpie 下载的 Bun、`PATH` 中的 `bun`；都没有时跳过这两项测试。其中 `tests/budget.test.mjs` 载入 110 万条覆盖 365 天的合成记录，按文件开头的预算检查载入时间、各视图的构建时间与数据大小、筛选选项列表的大小、就绪时与峰值的常驻内存，以及 JS 堆内存。
-- `npm run test:e2e`：在本地无头 Chrome 中运行端到端测试套件（若 Chrome 不在标准位置，请设置 `CHROME_PATH`）。
+- `pnpm install`
+- `pnpm run dev`：文件改动时重新构建。
+- `pnpm run build`：使用 esbuild 构建 `dist/`。
+- `pnpm run check`：运行 Biome（代码检查与格式化）、TypeScript 类型检查、构建和单元测试。其中两项测试在 Bun 下运行构建后的服务：依次使用 `$BUN`、magpie 下载的 Bun、`PATH` 中的 `bun`；都没有时跳过这两项测试。其中 `tests/budget.test.mjs` 载入 110 万条覆盖 365 天的合成记录，按文件开头的预算检查载入时间、各视图的构建时间与数据大小、筛选选项列表的大小、就绪时与峰值的常驻内存，以及 JS 堆内存。
+- `pnpm run test:e2e`：在本地无头 Chrome 中运行端到端测试套件（若 Chrome 不在标准位置，请设置 `CHROME_PATH`）。
 
-magpie 加载 `dist/index.mjs`，后者启动 `dist/server.mjs`；修改 `src/` 后需运行 `npm run build`。按路径添加插件目录时，只要该目录内的文件发生变动，magpie 就会重启插件宿主。
+magpie 加载 `dist/index.mjs`，后者启动 `dist/server.mjs`；修改 `src/` 后需运行 `pnpm run build`。按路径添加插件目录时，只要该目录内的文件发生变动，magpie 就会重启插件宿主。
 
 界面文案以英文原文作为键传入 `src/shared/i18n.ts` 的 `t()`，中文翻译存放在 `src/shared/i18n-zh.ts`。当字符串缺少中文翻译、词典存在未使用的条目，或 `src/` 中词典以外出现中文时，`tests/i18n.test.mjs` 会失败。
 
-每次推送到 `main` 和每个 pull request 都会由 CI 使用 Bun 1.4.5 运行 `npm run check`，并运行 `npm run test:e2e`。
+每次推送到 `main` 和每个 pull request 时，CI 在 Linux 上使用 Bun 1.4.5 运行 `pnpm run check`，并在 macOS（magpie 桌面窗口绘制页面的系统）上运行 `pnpm run test:e2e`。
 
 创建发布版本时，推送与 `package.json` 中版本号一致的 `vX.Y.Z` 标签。CI 会运行检查，将打包好的 tarball 附加到 GitHub Release，并在配置了 `NPM_TOKEN` 密钥时发布到 npm。
 

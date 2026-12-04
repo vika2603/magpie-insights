@@ -1,0 +1,5 @@
+[tools]
+# CI's actions/setup-node reads this version too (node-version-file).
+node = "26"
+# Any pnpm will do: it switches to the version pinned in package.json's packageManager.
+pnpm = "latest"

@@ -33,7 +33,9 @@ import {
   quotaBurn,
 } from "../src/server/views/index.ts";
 import { t } from "../src/shared/i18n.ts";
-import { daySeries } from "./fixtures.mjs";
+import { daySeries, requireBuild } from "./fixtures.mjs";
+
+requireBuild();
 
 /** magpie's date `offset` days after `now` by this process's clock, which a ledger keeps until it reads magpie's. */
 const localDate = (offset = 0, now = Date.now()) => dateBy(offset, now, LOCAL_CLOCK);
@@ -2340,8 +2342,12 @@ test("a page keeps working across a service restart when the token is carried ov
     ledger: ledgerOf([req(recentToday(2 * HOUR), { callerKeyName: "team-a", cost: 1 })]),
   });
   const first = await listenServer(opts());
-  const token = stateOf((await first.request("GET", "/?view=overview")).body).token;
-  await first.close();
+  let token;
+  try {
+    token = stateOf((await first.request("GET", "/?view=overview")).body).token;
+  } finally {
+    await first.close();
+  }
   assert.equal(token, apiToken);
   const second = await listenServer(opts());
   try {

@@ -5,7 +5,9 @@ import http from "node:http";
 import { test } from "node:test";
 import { ApiError, TextError } from "../src/server/magpie.ts";
 import { createServer } from "../src/server/server.ts";
-import { ledgerOf, stubMagpie } from "./fixtures.mjs";
+import { ledgerOf, requireBuild, stubMagpie } from "./fixtures.mjs";
+
+requireBuild();
 
 const TOKEN = "service-test-token";
 

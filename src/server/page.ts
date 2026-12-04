@@ -148,7 +148,7 @@ export function renderPage(state: unknown, base = "", theme = "", tokens = "", e
       .join("");
   } catch (e) {
     const hint = t("Run {command} in the plugin directory first, then refresh the page. ({error})", {
-      command: "<code>npm run build</code>",
+      command: "<code>pnpm run build</code>",
       error: safeErrorMessage(e).replace(/</g, "&lt;"),
     });
     return `<!doctype html><html${htmlAttrs}><head><meta charset="utf-8"><title>${t("Insights")}</title></head><body style="font:14px/1.6 system-ui;padding:24px"><h3>${t("Frontend build artifacts missing")}</h3><p>${hint}</p></body></html>`;
