@@ -537,7 +537,9 @@ class CdpClient {
     const socket = this.ws;
     await new Promise<void>((resolve, reject) => {
       socket.addEventListener("open", () => resolve(), { once: true });
-      socket.addEventListener("error", (ev) => reject(new Error(String(ev))), { once: true });
+      socket.addEventListener("error", () => reject(new Error(`could not open the CDP WebSocket ${this.wsUrl}`)), {
+        once: true,
+      });
     });
     socket.addEventListener("message", (ev) => {
       const msg = JSON.parse(String(ev.data)) as CdpMessage;
@@ -589,45 +591,76 @@ class CdpClient {
   }
 }
 
-async function launchChrome(chromePath: string, userDataDir: string): Promise<{ proc: ChildProcess; wsUrl: string }> {
-  const proc = spawn(
-    chromePath,
-    [
-      "--headless=new",
-      "--disable-gpu",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-background-networking",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${userDataDir}`,
-      // A mouse, as magpie's desktop window has (hover type 2 is hover, pointer type 4 is fine): on a machine without
-      // input devices, such as a CI runner, Chrome reports no hover and no pointer, and hover-only controls never
-      // show. Emulation.setEmulatedMedia ignores these features; touch emulation, which the phone tests turn on,
-      // still makes the pointer coarse.
-      "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
-      "about:blank",
-    ],
-    { stdio: ["ignore", "pipe", "pipe"] },
-  );
+/** Chrome started for the suite, and the end of what it has written to stderr so far. */
+interface LaunchedChrome {
+  proc: ChildProcess;
+  wsUrl: string;
+  stderr: () => string;
+}
 
-  const wsUrl = await new Promise<string>((resolve, reject) => {
-    let stderr = "";
-    const timer = setTimeout(() => reject(new Error(`Chrome startup timeout: ${stderr.slice(0, 400)}`)), 15000);
-    proc.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-      const m = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) {
-        clearTimeout(timer);
-        resolve(m[1]);
-      }
-    });
-    proc.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Chrome exited early (${code}): ${stderr.slice(0, 400)}`));
-    });
+async function launchChrome(chromePath: string, userDataDir: string): Promise<LaunchedChrome> {
+  const args = [
+    "--headless=new",
+    "--disable-gpu",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-background-networking",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${userDataDir}`,
+    // A mouse, as magpie's desktop window has (hover type 2 is hover, pointer type 4 is fine): on a machine without
+    // input devices, such as a CI runner, Chrome reports no hover and no pointer, and hover-only controls never
+    // show. Emulation.setEmulatedMedia ignores these features; touch emulation, which the phone tests turn on,
+    // still makes the pointer coarse.
+    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+    "about:blank",
+  ];
+  const proc = spawn(chromePath, args, { stdio: ["ignore", "pipe", "pipe"] });
+  let stderr = "";
+  proc.stderr?.on("data", (chunk: Buffer) => {
+    stderr = (stderr + chunk.toString("utf8")).slice(-16_000);
   });
 
-  return { proc, wsUrl };
+  try {
+    const wsUrl = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("no DevTools address after 15s")), 15_000);
+      proc.stderr?.on("data", () => {
+        const m = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) {
+          clearTimeout(timer);
+          resolve(m[1]);
+        }
+      });
+      proc.once("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      proc.once("exit", (code, signal) => {
+        clearTimeout(timer);
+        reject(new Error(`exited early (${signal || code})`));
+      });
+    });
+    return { proc, wsUrl, stderr: () => stderr };
+  } catch (err) {
+    await stopChrome(proc);
+    throw new Error(
+      `Chrome did not start: ${err instanceof Error ? err.message : err}\n${chromePath} ${args.join(" ")}\n` +
+        `Chrome's stderr:\n${stderr || "(empty)"}`,
+    );
+  }
+}
+
+/** Ends Chrome and lets go of its output pipes, which its helper processes can hold a while after it; while either
+ *  is open, this process cannot exit. Chrome stays in this process's group, so an interrupted run ends it too. */
+async function stopChrome(proc: ChildProcess): Promise<void> {
+  if (proc.pid !== undefined && proc.exitCode === null && proc.signalCode === null) {
+    await new Promise<void>((resolve) => {
+      proc.once("exit", () => resolve());
+      proc.kill("SIGKILL");
+      setTimeout(resolve, 2000).unref();
+    });
+  }
+  proc.stdout?.destroy();
+  proc.stderr?.destroy();
 }
 
 async function waitFor<T>(fn: () => Promise<T>, timeoutMs = 6000, stepMs = 80): Promise<NonNullable<T>> {
@@ -796,6 +829,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   };
   let magpieStub: MagpieStub | null = null;
   let chromeProc: ChildProcess | null = null;
+  let chromeStderr: (() => string) | null = null;
   let cdp: CdpClient | null = null;
   let pageSession = "";
   let userAgent = "";
@@ -848,7 +882,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await new Promise((r) => setTimeout(r, 250));
   };
 
-  before(async () => {
+  const setUp = async (): Promise<void> => {
     assert.ok(chromePath, "Chrome/Chromium binary not found; set CHROME_PATH to run E2E tests");
     assert.ok(
       ["index.html", "ui.js"].every((f) => fs.existsSync(new URL(`../../dist/${f}`, import.meta.url))),
@@ -1001,6 +1035,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
 
     const launched = await launchChrome(chromePath, path.join(tmpDir, "chrome-profile"));
     chromeProc = launched.proc;
+    chromeStderr = launched.stderr;
     cdp = new CdpClient(launched.wsUrl);
     await cdp.connect();
 
@@ -1062,22 +1097,28 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         consoleErrors.push(`[log] ${entry.text || ""}`);
       }
     });
+  };
+
+  let setUpDone = false;
+  before(async () => {
+    try {
+      await setUp();
+      setUpDone = true;
+    } catch (err) {
+      // node:test prints a hook's error only in its closing summary, which a run stopped from outside never reaches
+      process.stderr.write(`\nThe suite's setup failed: ${err instanceof Error ? err.stack : err}\n`);
+      throw err;
+    }
   });
 
+  // It runs after a failed setup as well, and ends what that setup started, whatever it got to: anything left open,
+  // such as Chrome's output pipes or a connection to a server, keeps this process from exiting.
   after(async () => {
-    cdp?.close();
-    if (chromeProc && chromeProc.exitCode === null) {
-      await new Promise<void>((resolve) => {
-        const done = () => resolve();
-        chromeProc?.once("exit", done);
-        chromeProc?.kill("SIGKILL");
-        setTimeout(done, 2000).unref();
-      });
+    if (!setUpDone && chromeStderr) {
+      process.stderr.write(`\nChrome's stderr during the suite's setup:\n${chromeStderr() || "(empty)"}\n`);
     }
-    // Chrome's helper processes can outlive it a while, holding its output pipes and connections to the servers;
-    // either keeps this process from exiting.
-    chromeProc?.stdout?.destroy();
-    chromeProc?.stderr?.destroy();
+    cdp?.close();
+    if (chromeProc) await stopChrome(chromeProc);
     ledger?.stop();
     proxySrv?.closeAllConnections();
     pluginSrv?.closeAllConnections();
