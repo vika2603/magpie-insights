@@ -10583,9 +10583,28 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       clearErrors();
       await planChange();
       assert.deepEqual(await title(), ["Lower key team-alpha's cap on requests at once from 4 to 2"]);
+      // The thread's own update can bring the stale card before the answer to Confirm, whose toast and button state
+      // come with that answer. The page handles the answer in the microtasks after reading its body; the timer counts
+      // it after them.
+      await evalIn(`(() => {
+        window.__confirmed = 0;
+        const fetch = window.fetch;
+        window.fetch = (url, init) => {
+          if (new URL(String(url), location.href).searchParams.get("format") !== "ai-action") return fetch(url, init);
+          return fetch(url, init).then((res) => {
+            const json = res.json.bind(res);
+            res.json = () => json().then((body) => {
+              setTimeout(() => window.__confirmed++);
+              return body;
+            });
+            return res;
+          });
+        };
+      })()`);
       // Someone changes the cap before the user confirms
       keys[0].maxConcurrency = 3;
       await evalIn(`document.querySelector(".ai-action.pending .ai-action-btns .btn-primary").click()`);
+      await waitFor(() => evalIn<boolean>(`window.__confirmed === 1`));
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-stream .ac.pending .ac-notice"))`));
       assert.deepEqual(
         await evalIn(`(() => {
