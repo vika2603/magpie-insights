@@ -1018,6 +1018,8 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   let proxyPort = 0;
   let blockCrossOriginFetch = false;
   let blockedFetchCount = 0;
+  /** The requests counted in blockedFetchCount, for a failure to name: when, their Sec-Fetch-Dest and their URL. */
+  const blockedRequests: { at: number; dest: string; url: string }[] = [];
   /** Page documents the proxy served to the frame (HTML 200), to count reloads and pings per load. */
   let frameDocLoads = 0;
   let startPlugin: (apiToken: string) => Promise<void> = async () => {};
@@ -1265,6 +1267,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         // navigations: the frame's fetches and the scripts it loads come without one.
         if (blockCrossOriginFetch && req.headers["sec-fetch-dest"] !== "iframe") {
           blockedFetchCount += 1;
+          blockedRequests.push({ at: Date.now(), dest: String(req.headers["sec-fetch-dest"] || ""), url: u });
           res.writeHead(302, { Location: "https://example.invalid/cdn-cgi/access/login" });
           res.end();
           return;
@@ -7562,14 +7565,26 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   test("cookie proxy and a page with ext=1: the turned-away script loads the page once more with the bundle inline", async () => {
     blockCrossOriginFetch = true;
     blockedFetchCount = 0;
+    blockedRequests.length = 0;
     frameDocLoads = 0;
     clearErrors();
+    const start = Date.now();
+    const seen = () =>
+      `turned away:\n${blockedRequests.map((r) => `  +${r.at - start}ms ${r.dest} ${r.url}`).join("\n")}\npage documents: ${frameDocLoads}`;
+    const kind = (r: { dest: string; url: string }) => {
+      if (/\/ui\.[0-9a-f]{16}\.js$/.test(r.url)) return `${r.dest} bundle`;
+      if (/[?&]format=ping(&|$)/.test(r.url)) return `${r.dest} ping`;
+      return r.url;
+    };
     await goto(`http://127.0.0.1:${proxyPort}/host?ext=1`);
     const sid = await waitFor(() => frameWhere(`${tabOn("Overview")} && !document.querySelector("script[src]")`), 8000);
     assert.doesNotMatch(await evalIn<string>(`location.search`, sid), /ext=/);
     // The script request, then the inline page's startup ping.
-    await waitFor(async () => blockedFetchCount === 2);
-    assert.equal(frameDocLoads, 2, "expected the page with ext=1 and one inline page");
+    await waitFor(async () => blockedFetchCount === 2).catch((e: Error) => {
+      throw new Error(`${e.message}\n${seen()}`);
+    });
+    assert.deepEqual(blockedRequests.map(kind), ["script bundle", "empty ping"], seen());
+    assert.equal(frameDocLoads, 2, `expected the page with ext=1 and one inline page\n${seen()}`);
     assert.deepEqual(pageErrors, []);
   });
 
