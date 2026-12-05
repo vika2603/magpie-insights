@@ -1,7 +1,7 @@
 // What a failure means for the reader: each failed, blocked or cancelled request, and each failed try magpie handed
 // on to another account, is put under one cause, and each cause says whether the reader has to act. The service
 // classifies rows (views/attention.ts); the page names and explains the causes.
-import { fmtCount } from "./format.ts";
+import { fmtClock, fmtCount } from "./format.ts";
 import { currentLang, msg, t } from "./i18n.ts";
 
 export const CAUSE_IDS = [
@@ -249,27 +249,74 @@ export function failingText(items: readonly Parameters<typeof attentionWho>[0][]
   return t("Account keeps failing: {who}", { who });
 }
 
-/** What an item did to requests: those that failed, and those another account finished, or those a key blocked. */
+/**
+ * Tries handed on to another account, named as tries: one request may hand several on, and "Succeeded on retry"
+ * counts the requests.
+ */
+export const triesText = (n: number): string =>
+  n === 1 ? t("1 try finished on another account") : t("{n} tries finished on another account", { n: fmtCount(n) });
+
+/** What an item did: the requests that failed and the tries another account finished, or the requests a key blocked. */
 export function impactText(a: { scope: { kind: "account" | "key" }; failed: number; rescued: number }): string {
   if (a.scope.kind === "key") {
     const n = a.failed + a.rescued;
     return n === 1 ? t("1 request blocked") : t("{n} requests blocked", { n: fmtCount(n) });
   }
-  const rescued = fmtCount(a.rescued);
   if (a.failed && a.rescued) {
+    const tries = triesText(a.rescued);
     return a.failed === 1
-      ? t("1 request failed, {rescued} finished on another account", { rescued })
-      : t("{failed} requests failed, {rescued} finished on another account", { failed: fmtCount(a.failed), rescued });
+      ? t("1 request failed, {tries}", { tries })
+      : t("{failed} requests failed, {tries}", { failed: fmtCount(a.failed), tries });
   }
-  if (a.rescued)
-    return a.rescued === 1
-      ? t("1 request finished on another account")
-      : t("{n} requests finished on another account", { n: rescued });
+  if (a.rescued) return triesText(a.rescued);
   return a.failed === 1 ? t("1 request failed") : t("{n} requests failed", { n: fmtCount(a.failed) });
 }
 
 /** How many requests the range had. */
 export const requestsText = (n: number): string => (n === 1 ? t("1 request") : t("{n} requests", { n: fmtCount(n) }));
+
+/** A key of the local day a time falls on. */
+const localDay = (ms: number): string => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+};
+
+/**
+ * The Overall line's word on the open items when the range shows no failure: how many there are, and the day of
+ * their last failure unless that is today or differs between them, as in "1 open issue from yesterday".
+ */
+export function openIssuesText(open: readonly { last: string }[], now = Date.now()): string {
+  const n = open.length;
+  if (!n) return "";
+  const days = new Set(open.map((a) => localDay(Date.parse(a.last))));
+  const [day] = days;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (days.size > 1 || day === localDay(now)) return n === 1 ? t("1 open issue") : t("{n} open issues", { n });
+  if (day === localDay(yesterday.getTime()))
+    return n === 1 ? t("1 open issue from yesterday") : t("{n} open issues from yesterday", { n });
+  const date = fmtClock(open[0].last).slice(0, 5);
+  return n === 1 ? t("1 open issue from {date}", { date }) : t("{n} open issues from {date}", { n, date });
+}
+
+/**
+ * When an item happened: since its first failure while it goes on, else from its first failure to its last. A time
+ * of today is written without its date unless `dateToday`, and a last failure on the first's day without a second
+ * date: "From 12-04 20:53 to 21:16", "From 12-04 20:53 to 12-05 01:10", "From 00:53 to 01:10".
+ */
+export function itemWhenText(
+  a: { ongoing: boolean; first: string; last: string },
+  { now = Date.now(), dateToday = false }: { now?: number; dateToday?: boolean } = {},
+): string {
+  const firstFull = fmtClock(a.first);
+  const lastFull = fmtClock(a.last);
+  const today = fmtClock(new Date(now).toISOString()).slice(0, 6);
+  const first = !dateToday && firstFull.startsWith(today) ? firstFull.slice(6) : firstFull;
+  if (a.ongoing) return t("Since {time}", { time: first });
+  if (lastFull === firstFull) return t("At {time}", { time: first });
+  const last = lastFull.slice(0, 6) === firstFull.slice(0, 6) ? lastFull.slice(6) : lastFull;
+  return t("From {first} to {last}", { first, last });
+}
 
 /**
  * How a resolved item closed. A quiet one names its last failure, `last` as the caller writes times: a later failure
@@ -284,13 +331,19 @@ export function closedText(a: { closed: string; scope: { kind: "account" | "key"
     : t("No failure for 24 h after {time}", { time: last });
 }
 
-/** A cause's counts in the range, those that are not zero: failed, blocked, cancelled, then rescued tries. */
+/** Tries another account finished, in the short form a list of counts takes beside "{n} blocked". */
+export const doneElsewhereText = (n: number): string => t("{n} done on another account", { n: fmtCount(n) });
+
+/**
+ * A cause's counts in the range, those that are not zero: failed, blocked and cancelled requests, then the tries
+ * another account finished.
+ */
 export function countsText(g: { failed: number; blocked: number; canceled: number; rescued: number }): string {
   return [
     g.failed ? t("{n} failed", { n: fmtCount(g.failed) }) : "",
     g.blocked ? t("{n} blocked", { n: fmtCount(g.blocked) }) : "",
     g.canceled ? t("{n} cancelled", { n: fmtCount(g.canceled) }) : "",
-    g.rescued ? t("{n} OK on retry", { n: fmtCount(g.rescued) }) : "",
+    g.rescued ? doneElsewhereText(g.rescued) : "",
   ]
     .filter(Boolean)
     .join(" · ");

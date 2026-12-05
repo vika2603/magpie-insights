@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { build } from "../src/server/build.ts";
 import { withLang } from "../src/server/lang.ts";
 import { classify } from "../src/server/views/attention.ts";
-import { CAUSES, searchPhrase } from "../src/shared/causes.ts";
+import { CAUSES, itemWhenText, openIssuesText, searchPhrase } from "../src/shared/causes.ts";
 import { fmtClock } from "../src/shared/format.ts";
 import { t } from "../src/shared/i18n.ts";
 import { buildViewportContext } from "../src/shared/viewport.ts";
@@ -489,6 +489,59 @@ test("an open failing account is found among the causes: those of its failed tri
   const summary = withLang("en", () => buildViewportContext({ view: "anomalies", data: d }).summary);
   assert.match(summary, /- Connection dropped \[Fix\] · Account keeps failing: Claude Code · g@a · /);
 });
+
+test("a range without failures names the open item from yesterday, which says when it began and last failed", async () => {
+  const now = Date.now();
+  const evening = new Date(now);
+  evening.setDate(evening.getDate() - 1);
+  const began = evening.setHours(20, 53, 0, 0);
+  const held = (at) => req(at, cc("x@a", { status: 403, err: ON_HOLD, cost: 0 }));
+  // Today the caller cancelled a request, and nothing failed.
+  const rows = [
+    held(began),
+    held(began + 23 * 60_000),
+    req(now - 1000, cc("y@a", { status: 499, err: "the agent canceled the request", canceled: true })),
+  ];
+  const d = await view(ledgerOf(rows), "period=today", accountsMagpie(["x@a", "y@a"]));
+  assert.deepEqual(
+    d.now.open.map((a) => [a.cause, a.failed, a.ongoing]),
+    [["blocked", 2, false]],
+  );
+  assert.deepEqual([d.health.failed, d.health.blocked, d.health.canceled], [0, 0, 1]);
+  const day = fmtClock(new Date(began).toISOString()).slice(0, 5);
+  const en = withLang("en", () => buildViewportContext({ view: "anomalies", data: d }).summary);
+  assert.match(en, /^- 1 request · No failures · 1 open issue from yesterday · Cancelled by the caller 1$/m);
+  assert.ok(en.includes(`x@a · Account suspended · From ${day} 20:53 to 21:16 · 2 requests failed · Switch`), en);
+  const zh = withLang("zh", () => buildViewportContext({ view: "anomalies", data: d }).summary);
+  assert.ok(zh.includes("没有失败 · 昨天的 1 件事仍需处理 · 调用方取消 1"), zh);
+  assert.ok(zh.includes(`${day} 20:53 至 21:16`), zh);
+});
+
+test("an item's time reads since when while it goes on, else from its first failure to its last, each day's date once and today's none", () =>
+  withLang("en", () => {
+    const now = new Date(2026, 11, 5, 6, 16).getTime();
+    const at = (day, hour, minute) => new Date(2026, 11, day, hour, minute).toISOString();
+    const when = (first, last, ongoing = false, dateToday = false) =>
+      itemWhenText({ ongoing, first, last }, { now, dateToday });
+    assert.equal(when(at(4, 20, 53), at(5, 6, 10), true), "Since 12-04 20:53");
+    assert.equal(when(at(4, 20, 53), at(4, 21, 16)), "From 12-04 20:53 to 21:16");
+    assert.equal(when(at(4, 20, 53), at(5, 1, 10)), "From 12-04 20:53 to 12-05 01:10");
+    assert.equal(when(at(5, 0, 53), at(5, 1, 10)), "From 00:53 to 01:10");
+    assert.equal(when(at(5, 0, 53), at(5, 0, 53)), "At 00:53");
+    assert.equal(when(at(5, 0, 53), at(5, 1, 10), false, true), "From 12-05 00:53 to 01:10");
+  }));
+
+test("the open items a range without failures names carry the day of their last failure unless it is today or differs", () =>
+  withLang("en", () => {
+    const now = new Date(2026, 11, 5, 6, 16).getTime();
+    const at = (day, hour) => ({ last: new Date(2026, 11, day, hour).toISOString() });
+    assert.equal(openIssuesText([at(4, 21)], now), "1 open issue from yesterday");
+    assert.equal(openIssuesText([at(4, 21), at(4, 23)], now), "2 open issues from yesterday");
+    assert.equal(openIssuesText([at(5, 1)], now), "1 open issue");
+    assert.equal(openIssuesText([at(2, 21), at(2, 22)], now), "2 open issues from 12-02");
+    assert.equal(openIssuesText([at(4, 21), at(5, 1)], now), "2 open issues");
+    assert.equal(openIssuesText([], now), "");
+  }));
 
 /** A request gateway key H was blocked from model claude-fable-5-2 at `at`. */
 const keyBlock = (at) =>

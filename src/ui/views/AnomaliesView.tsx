@@ -8,8 +8,11 @@ import {
   CAUSES,
   closedText,
   countsText,
+  doneElsewhereText,
   failingText,
   impactText,
+  itemWhenText,
+  openIssuesText,
   requestsText,
   searchPhrase,
 } from "../../shared/causes";
@@ -55,7 +58,13 @@ export function AnomaliesView({
   return (
     <>
       <NowBox data={d} showResolved={showResolved} onUi={onUi} onGo={onGo} />
-      <HealthCard health={d.health} filter={state.filter} onShowTip={onShowTip} onHideTip={onHideTip} />
+      <HealthCard
+        health={d.health}
+        open={d.now.open}
+        filter={state.filter}
+        onShowTip={onShowTip}
+        onHideTip={onHideTip}
+      />
       <CauseList causes={d.causes} open={d.now.open} openCause={openCause} onUi={onUi} onGo={onGo} onAskAi={onAskAi} />
       <FailureLog data={d} onGo={onGo} />
     </>
@@ -271,7 +280,7 @@ function NowItem({ a, onGo }: { a: Attention; onGo: (changes: UrlChanges) => voi
       {(!narrow || open) && <div className="fi-action">{action}</div>}
       <div className="fi-foot">
         <span className="fi-impact">
-          {t("Since {time}", { time: shortStamp(a.first) })} · {impactText(a)}
+          {itemWhenText(a)} · {impactText(a)}
           {a.appeal && (
             <>
               {" · "}
@@ -302,11 +311,14 @@ const SERIES_SLOT = { failed: 7, blocked: 8 } as const;
 
 function HealthCard({
   health: h,
+  open,
   filter,
   onShowTip,
   onHideTip,
 }: {
   health: FailuresHealth;
+  /** The open needs-you items, which a range without failures names so as not to read as all clear. */
+  open: Attention[];
   filter: FilterState | undefined;
   onShowTip: ShowTipFn;
   onHideTip: HideTipFn;
@@ -356,10 +368,18 @@ function HealthCard({
             </span>
           )
         ) : (
-          <span className="fig ok">
-            <CheckIcon />
-            {t("No failures")}
-          </span>
+          <>
+            <span className="fig ok">
+              <CheckIcon />
+              {t("No failures")}
+            </span>
+            {open.length > 0 && (
+              <span className="fig open-issues">
+                <AlertIcon />
+                {openIssuesText(open)}
+              </span>
+            )}
+          </>
         )}
         {h.blocked > 0 && (
           <span className="fig">
@@ -584,7 +604,7 @@ function CausePanel({
             <span className="fc-n">
               {[
                 m.count > m.rescued ? fmtCount(m.count - m.rescued) : "",
-                m.rescued > 0 ? t("{n} OK on retry", { n: fmtCount(m.rescued) }) : "",
+                m.rescued > 0 ? doneElsewhereText(m.rescued) : "",
               ]
                 .filter(Boolean)
                 .join(" · ")}
@@ -627,6 +647,23 @@ function CausePanel({
 
 /* ------------------------------ Log ------------------------------ */
 
+/**
+ * The log's count, and while it lists every cause, what its rows are in the cause rows' words: failed, blocked and
+ * cancelled requests, and tries another account finished. A range without failures shows no failure here either.
+ */
+function logCounts(d: FailuresData): string {
+  const total = fmtCount(d.shownTotal);
+  if (d.msg || d.cause || !d.shownTotal) return total;
+  const sum = { failed: 0, blocked: 0, canceled: 0, rescued: 0 };
+  for (const g of d.causes) {
+    sum.failed += g.failed;
+    sum.blocked += g.blocked;
+    sum.canceled += g.canceled;
+    sum.rescued += g.rescued;
+  }
+  return `${total} · ${countsText(sum)}`;
+}
+
 function FailureLog({ data: d, onGo }: { data: FailuresData; onGo: (changes: UrlChanges) => void }) {
   // An address that names a message, a cause or a later page brings the log into view.
   const focus = d.records && (Boolean(d.msg) || Boolean(d.cause) || d.page > 1);
@@ -643,7 +680,10 @@ function FailureLog({ data: d, onGo }: { data: FailuresData; onGo: (changes: Url
             onClick={() => onGo({ records: d.records ? null : 1, page: null })}
           >
             <ExpandCaret open={d.records} />
-            <b>{t("All failed requests")}</b> <span className="faint">{fmtCount(d.shownTotal)}</span>
+            {/* One inline box: a flex container would drop the space between the title and its count. */}
+            <span>
+              <b>{t("Full log")}</b> <span className="faint">{logCounts(d)}</span>
+            </span>
           </button>
           {d.records && (
             <select

@@ -1722,6 +1722,9 @@ td.sess-cell .folder-tag {
 .fail-figures .fig.ok svg {
   color: var(--green-ink);
 }
+.fail-figures .fig.open-issues svg {
+  color: var(--red-ink);
+}
 .fail-health #fail-trend {
   margin-top: 8px;
 }

@@ -77,10 +77,14 @@ test("accounts: the most expensive account ranks below one that runs out in 16 h
   const { orderAccounts } = await pageModule();
   const now = Date.now();
   const reset = iso(now + 3 * DAY);
-  const hist = (from, left) => [
-    { at: iso(now - 5 * HOUR), left: from, start: iso(now - 4 * DAY), resetsAt: reset },
-    { at: iso(now - 10 * 60000), left, start: iso(now - 4 * DAY), resetsAt: reset },
-  ];
+  // Readings every 29 minutes from 5 hours ago to 10 minutes ago, the share left falling evenly.
+  const hist = (from, left) =>
+    Array.from({ length: 11 }, (_, i) => ({
+      at: iso(now - 5 * HOUR + i * 29 * 60000),
+      left: from + ((left - from) * i) / 10,
+      start: iso(now - 4 * DAY),
+      resetsAt: reset,
+    }));
   const magpie = stubMagpie({
     quotas: async () => ({
       data: [
@@ -110,6 +114,179 @@ test("accounts: the most expensive account ranks below one that runs out in 16 h
     ["normal", [rich.id]],
     ["off", []],
   ]);
+});
+
+test("accounts: a 7-day forecast stands only while the 5-hour window shows use; an idle account is not urgent", async () => {
+  const { needsAttention, runOutWindow } = await pageModule();
+  const now = Date.now();
+  const weekReset = iso(now + 6 * DAY);
+  const shortStart = now - 90 * 60000;
+  const shortReset = iso(shortStart + 5 * HOUR);
+  // The 7-day share rose 4 points in the last 3 hours, the last of them 20 minutes ago: at that pace a run-out in
+  // about 57 hours, before its reset in 6 days.
+  const week = [20, 21, 22, 23, 24].map((used, i) => ({
+    at: iso(now - 3 * HOUR + i * 40 * 60000),
+    left: 100 - used,
+    start: iso(now - DAY),
+    resetsAt: weekReset,
+  }));
+  week.push({ ...week[week.length - 1], at: iso(now) });
+  // A 5-hour window started 90 minutes ago, read as the account served requests since.
+  const fiveHours = (readings) =>
+    readings.map(([ago, used]) => ({
+      at: iso(now - ago * 60000),
+      left: 100 - used,
+      start: iso(shortStart),
+      resetsAt: shortReset,
+    }));
+  const windows = (shortUsed) => [
+    { name: "5 hours", used: shortUsed, resetsAt: shortReset },
+    { name: "7 days", used: 24, resetsAt: weekReset },
+  ];
+  const magpie = stubMagpie({
+    quotas: async () => ({
+      data: [
+        { provider: "claude", user: "idle@a", windows: windows(1) },
+        { provider: "claude", user: "busy@a", windows: windows(10) },
+      ],
+    }),
+    quotasHistory: async () => ({
+      data: [
+        {
+          provider: "claude",
+          user: "idle@a",
+          lines: [
+            { name: "7 days", points: week },
+            {
+              name: "5 hours",
+              points: fiveHours([
+                [88, 0],
+                [70, 1],
+                [0, 1],
+              ]),
+            },
+          ],
+        },
+        {
+          provider: "claude",
+          user: "busy@a",
+          lines: [
+            { name: "7 days", points: week },
+            {
+              name: "5 hours",
+              points: fiveHours([
+                [88, 0],
+                [50, 4],
+                [20, 7],
+                [0, 10],
+              ]),
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  const d = (await build(magpie, ledgerOf([]), "accounts", new URLSearchParams("period=7d"))).data;
+  const idle = d.accounts.find((a) => a.account === "idle@a");
+  const busy = d.accounts.find((a) => a.account === "busy@a");
+  assert.equal(idle.windows.find((w) => w.name === "7 days").etaAt, null);
+  assert.equal(needsAttention(idle, now), false, "an account its 5-hour window shows idle is not urgent");
+  const out = runOutWindow(busy, now);
+  assert.deepEqual([out?.name, out?.etaBasis], ["7 days", 3]);
+  assert.ok(Math.abs((Date.parse(out.etaAt) - now) / HOUR - 76 / 1.33) < 0.1, out.etaAt);
+  assert.equal(needsAttention(busy, now), true);
+});
+
+test("accounts: an observed account forecasts its week while its 5-hour window rises, and is not urgent once both stopped", async (t) => {
+  const { needsAttention, runOutWindow } = await pageModule();
+  const z = (hms) => Date.parse(`2026-12-04T${hms}Z`);
+  // magpie keeps each line's changes and, last, the account's latest reading; it read nothing from 16:30 to 18:16.
+  const week = [
+    ["06:00:00", 0],
+    ["15:54:42", 1],
+    ["16:12:26", 2],
+    ["18:16:29", 20],
+    ["18:23:33", 21],
+    ["18:43:12", 22],
+    ["19:08:22", 23],
+    ["19:47:25", 24],
+  ];
+  const five = [
+    ["15:54:42", 2],
+    ["15:59:26", 3],
+    ["16:12:26", 5],
+    ["16:17:20", 6],
+    ["16:30:18", 8],
+    ["18:16:29", 75],
+    ["18:23:33", 76],
+    ["18:31:58", 78],
+    ["18:43:12", 80],
+    ["18:49:47", 81],
+    ["19:08:22", 84],
+    ["19:13:31", 85],
+    ["19:27:32", 86],
+    ["19:34:06", 87],
+    ["19:49:44", 88],
+    ["20:20:33", 89],
+    ["20:50:59", 0],
+    ["21:12:28", 1],
+  ];
+  const reads = [...week, ...five]
+    .map(([hms]) => hms)
+    .concat(["20:46:18", "22:05:59"])
+    .sort();
+  const weekStart = "2026-12-03T12:00:00Z";
+  const weekReset = "2026-12-10T12:00:00Z";
+  // The 5-hour window started again at 20:50.
+  const fiveCycle = (hms) => (hms >= "20:50:00" ? z("20:50:00") : z("15:50:00"));
+  const lineAt = (changes, cycle, hm) => {
+    const shown = changes.filter(([hms]) => hms <= hm);
+    const read = reads.filter((hms) => hms <= hm).at(-1);
+    if (read > shown.at(-1)[0]) shown.push([read, shown.at(-1)[1]]);
+    return shown.map(([hms, used]) => ({ at: iso(z(hms)), left: 100 - used, ...cycle(hms) }));
+  };
+  const at = async (hm) => {
+    t.mock.timers.enable({ apis: ["Date"], now: z(hm) });
+    try {
+      const weekLine = lineAt(week, () => ({ start: weekStart, resetsAt: weekReset }), hm);
+      const fiveLine = lineAt(
+        five,
+        (hms) => ({ start: iso(fiveCycle(hms)), resetsAt: iso(fiveCycle(hms) + 5 * HOUR) }),
+        hm,
+      );
+      const windows = [
+        { name: "5 hours", used: 100 - fiveLine.at(-1).left, resetsAt: fiveLine.at(-1).resetsAt },
+        { name: "7 days", used: 100 - weekLine.at(-1).left, resetsAt: weekReset },
+      ];
+      const magpie = stubMagpie({
+        quotas: async () => ({ data: [{ provider: "claude", kind: "subscription", user: "five@a", windows }] }),
+        quotasHistory: async () => ({
+          data: [
+            {
+              provider: "claude",
+              user: "five@a",
+              lines: [
+                { name: "7 days", points: weekLine },
+                { name: "5 hours", points: fiveLine },
+              ],
+            },
+          ],
+        }),
+      });
+      const [a] = (await build(magpie, ledgerOf([]), "accounts", new URLSearchParams("period=7d"))).data.accounts;
+      const weekEta = Boolean(a.windows.find((w) => w.name === "7 days").etaAt);
+      return { weekEta, runsOut: runOutWindow(a, z(hm)) !== null, urgent: needsAttention(a, z(hm)) };
+    } finally {
+      t.mock.timers.reset();
+    }
+  };
+  // While use goes on the week forecasts, though the 5-hour window runs out sooner.
+  assert.deepEqual(await at("18:45:00"), { weekEta: true, runsOut: true, urgent: true });
+  // From an hour after the week last rose nothing runs out; at 20:47 the 5-hour window, at 89%, is urgent on its own.
+  assert.deepEqual(await at("20:47:00"), { weekEta: false, runsOut: false, urgent: true });
+  for (const hm of ["20:52:00", "21:15:00", "22:06:30"]) {
+    assert.deepEqual([hm, await at(hm)], [hm, { weekEta: false, runsOut: false, urgent: false }]);
+  }
 });
 
 test("accounts: an account Failures says needs the reader is urgent and pressing, its badge names the cause, whatever its quota", async () => {
@@ -215,6 +392,30 @@ test("accounts: the view's clock next moves at the soonest reset, run-out or coo
   ];
   assert.equal(nextChangeAt(list, NOW), NOW + 2 * HOUR);
   assert.equal(nextChangeAt([account("c", { windows: [] })], NOW), null);
+});
+
+test("accounts: a run-out time passed while the window is in use is now, until the forecast lapses", async () => {
+  const { runOutAt, needsAttention, nextChangeAt } = await pageModule();
+  const lapse = NOW + 30 * 60000;
+  const a = account("near", {
+    windows: [
+      win("5 hours", 60, { resetsAt: iso(NOW + 2 * HOUR), etaAt: iso(NOW - 10 * 60000), etaUntil: iso(lapse) }),
+    ],
+  });
+  assert.deepEqual([runOutAt(a, NOW), needsAttention(a, NOW)], [NOW, true]);
+  assert.equal(nextChangeAt([a], NOW), lapse);
+  assert.deepEqual([runOutAt(a, lapse), needsAttention(a, lapse)], [null, false]);
+});
+
+test("accounts: a window read as used up runs out no more, though its forecast has not lapsed", async () => {
+  const { runOutAt, windowRunOut } = await pageModule();
+  const w = win("5 hours", 100, {
+    resetsAt: iso(NOW + 2 * HOUR),
+    etaAt: iso(NOW + 30 * 60000),
+    etaUntil: iso(NOW + HOUR),
+  });
+  assert.equal(windowRunOut(w, NOW), null);
+  assert.equal(runOutAt(account("full", { windows: [w] }), NOW), null);
 });
 
 test("accounts: forecasts of 24 hours or more round to the half day, shorter ones to the hour", async () => {

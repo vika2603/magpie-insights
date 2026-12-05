@@ -3,7 +3,9 @@ import { test } from "node:test";
 import { build } from "../src/server/build.ts";
 import { REJECTED } from "../src/server/ledger.ts";
 import { LOCAL_CLOCK } from "../src/server/util.ts";
+import { viewContext } from "../src/server/views/filter.ts";
 import { pace, quotaBurn } from "../src/server/views/index.ts";
+import { buildCopyPacket } from "../src/server/views/packet.ts";
 import { t } from "../src/shared/i18n.ts";
 import { atNoon, DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 
@@ -43,6 +45,346 @@ test("a window started again since the last reading has no current curve", () =>
   assert.equal(burn.etaAt, null);
 });
 
+const MIN = 60000;
+const WEEK_START = "2026-12-03T12:00:00Z";
+const WEEK_RESET = "2026-12-10T12:00:00Z";
+
+/** A 7-day window's readings: [time on 2026-12-04 (UTC), used %]. */
+const weekLine = (readings) =>
+  readings.map(([hm, used]) => ({
+    at: `2026-12-04T${hm}Z`,
+    left: 100 - used,
+    start: WEEK_START,
+    resetsAt: WEEK_RESET,
+  }));
+
+/** A window's readings [ms, used %] in one cycle from `start` to `reset`. */
+const lineOf = (readings, start, reset) =>
+  readings.map(([t, used]) => ({
+    at: iso(t),
+    left: 100 - used,
+    start: start === null ? undefined : iso(start),
+    resetsAt: iso(reset),
+  }));
+
+/** Hours from `now` to a burn's forecast, or null without one. */
+const hoursLeft = (burn, now) => (burn?.etaAt ? (Date.parse(burn.etaAt) - now) / HOUR : null);
+
+/** Whether `got` hours is within `share` of `want`. */
+const near = (got, want, share) => got !== null && Math.abs(got / want - 1) <= share;
+
+/** Readings every `every` ms from `from` to `to`, rounded to whole points as magpie reads them. */
+const readEvery = (from, to, every, usedAt) => {
+  const out = [];
+  for (let t = from; t <= to; t += every) out.push([t, Math.min(100, Math.round(usedAt(t)))]);
+  return out;
+};
+
+// On a real gateway, magpie read nothing while an account's 7-day share went from 2% to 20% (its 5-hour window from 8% to 75%),
+// then the share reached 24% at 19:47 and stayed there. magpie keeps a line's changes and, last, the latest reading.
+const OBSERVED_WEEK = [
+  ["06:00:00", 0],
+  ["15:54:42", 1],
+  ["16:12:26", 2],
+  ["18:16:29", 20],
+  ["18:23:33", 21],
+  ["18:43:12", 22],
+  ["19:08:22", 23],
+  ["19:47:25", 24],
+];
+/** The account's readings, each a point of its 5-hour line, up to 22:05:59. */
+const OBSERVED_READS = [
+  "18:16:29",
+  "18:23:33",
+  "18:31:58",
+  "18:43:12",
+  "18:49:47",
+  "19:08:22",
+  "19:13:31",
+  "19:22:41",
+  "19:27:32",
+  "19:34:06",
+  "19:47:25",
+  "19:49:44",
+  "20:20:33",
+  "20:46:18",
+  "20:50:59",
+  "21:12:28",
+  "22:05:59",
+];
+/** The 7-day line as the plugin reads it at `hm`: its changes so far, then the latest reading. */
+const observedWeekAt = (hm) => {
+  const shown = OBSERVED_WEEK.filter(([t]) => t <= hm);
+  const read = OBSERVED_READS.filter((t) => t <= hm).at(-1);
+  if (read > shown.at(-1)[0]) shown.push([read, shown.at(-1)[1]]);
+  return weekLine(shown);
+};
+const observedNow = (hm) => Date.parse(`2026-12-04T${hm}Z`);
+
+test("quota burn on an observed week: a jump magpie read late forecasts while use goes on, and nothing once it stopped", () => {
+  const burnAt = (hm) => quotaBurn(observedWeekAt(hm), WEEK_RESET, observedNow(hm), LOCAL_CLOCK);
+  // 25 minutes after the jump was read, the share keeps rising.
+  assert.ok(burnAt("18:45:00").etaAt, "a forecast while use goes on");
+  // The share last rose at 19:47:25; from an hour later on, with readings or without, nothing runs out.
+  for (const hm of ["20:48:00", "20:52:00", "21:15:00", "21:50:00", "22:06:30"]) {
+    assert.deepEqual([hm, burnAt(hm).etaAt, burnAt(hm).inUse], [hm, null, false]);
+  }
+});
+
+test("quota burn: a share flat for two hours after one jump forecasts nothing", () => {
+  const flatJumpFlat = weekLine([
+    ["12:00:00", 2],
+    ["14:00:00", 2],
+    ["16:00:00", 2],
+    ["17:00:00", 20],
+    ["19:00:00", 20],
+  ]);
+  assert.equal(quotaBurn(flatJumpFlat, WEEK_RESET, Date.parse("2026-12-04T19:00:00Z"), LOCAL_CLOCK).etaAt, null);
+});
+
+/** Readings every 15 minutes from 09:00 to 12:00, the share rising a point each: 40% to 52%. */
+const steadyMorning = () =>
+  weekLine(
+    Array.from({ length: 13 }, (_, i) => [
+      `${String(9 + Math.floor(i / 4)).padStart(2, "0")}:${String((i % 4) * 15).padStart(2, "0")}:00`,
+      40 + i,
+    ]),
+  );
+
+test("quota burn: a steady burn forecasts at the pace of the last 3 hours and says so", () => {
+  const burn = quotaBurn(steadyMorning(), WEEK_RESET, Date.parse("2026-12-04T12:00:00Z"), LOCAL_CLOCK);
+  assert.equal(burn.etaBasis, 3);
+  // 4 points an hour leave 48 points for 12 hours.
+  assert.equal(hoursLeft(burn, Date.parse("2026-12-04T12:00:00Z")), 12);
+});
+
+/** A burn of `reads` as the plugin reads it at `now`: the readings so far, in one cycle from `start` to `reset`. */
+const burnAt = (reads, now, start, reset) =>
+  quotaBurn(
+    lineOf(
+      reads.filter(([t]) => t <= now),
+      start,
+      reset,
+    ),
+    iso(reset),
+    now,
+    LOCAL_CLOCK,
+  );
+
+test("quota burn: a burn whose readings stop with its use forecasts nothing from an hour after its last rise", () => {
+  // Read every 15 minutes to 12:00, a point each: the forecast lasts to 13:00.
+  const morningAt = (hms) => quotaBurn(steadyMorning(), WEEK_RESET, Date.parse(`2026-12-04T${hms}Z`), LOCAL_CLOCK);
+  assert.ok(morningAt("12:59:00").etaAt);
+  for (const hms of ["13:01:00", "13:29:00", "13:31:00", "15:00:00"]) {
+    assert.deepEqual([hms, morningAt(hms).etaAt, morningAt(hms).inUse], [hms, null, false]);
+  }
+  // Read every 5 minutes, 4% an hour for 3 hours, then no more readings.
+  const t0 = Date.parse("2026-12-04T08:00:00Z");
+  const stop = t0 + 3 * HOUR;
+  const reads = readEvery(t0 - HOUR, stop, 5 * MIN, (t) => 30 + (4 * (Math.max(t, t0) - t0)) / HOUR);
+  assert.ok(burnAt(reads, stop, t0 - 2 * DAY, t0 + 5 * DAY).etaAt);
+  for (let m = 60; m <= 240; m += 5) {
+    assert.deepEqual([m, burnAt(reads, stop + m * MIN, t0 - 2 * DAY, t0 + 5 * DAY).etaAt], [m, null]);
+  }
+});
+
+test("quota burn: a burst that stopped forecasts nothing from an hour after the share last rose", () => {
+  // A 7-day window alone at 40%, read every 5 minutes, rising `b` points over `d` minutes, then flat.
+  const t0 = Date.parse("2026-12-04T08:00:00Z");
+  for (const [b, d] of [
+    [3, 30],
+    [5, 60],
+    [8, 90],
+    [3, 90],
+  ]) {
+    const reads = readEvery(
+      t0 - 3 * HOUR,
+      t0 + d * MIN + 5 * HOUR,
+      5 * MIN,
+      (t) => 40 + (b * Math.min(Math.max(t - t0, 0), d * MIN)) / (d * MIN),
+    );
+    const lastRise = reads.findLast(([, used], k) => k > 0 && used > reads[k - 1][1])[0];
+    for (let m = 60; m <= 240; m += 5) {
+      const burn = burnAt(reads, lastRise + m * MIN, t0 - 2 * DAY, t0 + 4 * DAY);
+      assert.equal(burn.etaAt, null, `${b} points in ${d} minutes, ${m} minutes after the last rise`);
+    }
+  }
+});
+
+test("quota burn: a burst in slow use forecasts while it lasts, and nothing from an hour after it began", () => {
+  // A 7-day window read every 5 minutes to 0.1 point, rising 0.3 points an hour, then 3 points over 30 minutes from
+  // t0, then 0.3 an hour again: at that pace it would run out days after its reset.
+  const t0 = Date.parse("2026-12-04T08:00:00Z");
+  const from = t0 - 4 * HOUR;
+  for (const first of [61.8, 88]) {
+    const reads = [];
+    for (let t = from; t <= t0 + 5 * HOUR; t += 5 * MIN) {
+      const burst = (3 * Math.min(Math.max(t - t0, 0), 30 * MIN)) / (30 * MIN);
+      reads.push([t, Math.round((first + (0.3 * (t - from)) / HOUR + burst) * 10) / 10]);
+    }
+    assert.ok(burnAt(reads, t0 + 30 * MIN, t0 - 4 * DAY, t0 + 3 * DAY).etaAt, `${first}%: the burst forecasts`);
+    for (let m = 60; m <= 300; m += 5) {
+      const burn = burnAt(reads, t0 + m * MIN, t0 - 4 * DAY, t0 + 3 * DAY);
+      assert.equal(burn.etaAt, null, `${first}%, ${m} minutes after the burst began`);
+    }
+  }
+});
+
+test("quota burn: a run-out time passed while the window is in use and not full is now, for an hour after its last rise", () => {
+  // A 5-hour window rising 3 points every 5 minutes to 96% at `last`, its last reading: at that pace full 7 minutes on.
+  const start = Date.parse("2026-12-04T08:00:00Z");
+  const last = start + 3 * HOUR;
+  const reads = readEvery(last - HOUR, last, 5 * MIN, (t) => 96 - (36 * (last - t)) / HOUR);
+  for (const m of [10, 30, 59]) {
+    const now = last + m * MIN;
+    const burn = burnAt(reads, now, start, start + 5 * HOUR);
+    assert.deepEqual([m, hoursLeft(burn, now), Date.parse(burn.etaUntil)], [m, 0, last + HOUR]);
+  }
+  assert.equal(burnAt(reads, last + 61 * MIN, start, start + 5 * HOUR).etaAt, null);
+});
+
+test("quota burn: from 95% a rise of one point counts, so a slow burn near the top forecasts until it is full", () => {
+  // A 7-day window read every 5 minutes, a point every 150 minutes: 98% from t0 + 75 minutes, full at t0 + 375.
+  const t0 = Date.parse("2026-12-04T08:00:00Z");
+  const reads = readEvery(t0 - 3 * HOUR, t0 + 375 * MIN, 5 * MIN, (t) => 97 + (t - t0) / (150 * MIN));
+  for (let m = 75; m < 375; m += 5) {
+    const now = t0 + m * MIN;
+    assert.ok(
+      burnAt(reads, now, t0 - 5 * DAY, t0 + 2 * DAY).etaAt,
+      `${m} minutes on, at ${reads.findLast(([t]) => t <= now)[1]}%`,
+    );
+  }
+});
+
+test("quota burn: heavy use that began lately forecasts within 30 minutes, within a quarter of the truth", () => {
+  // A 5-hour window at 5% for an hour, then 30% an hour, read every 5 minutes: it runs out 190 minutes in.
+  const t0 = Date.parse("2026-12-04T08:00:00Z");
+  const fiveStart = t0 - HOUR;
+  const five = [
+    ...readEvery(fiveStart + 10 * MIN, t0 - MIN, 15 * MIN, () => 5),
+    ...readEvery(t0, t0 + 190 * MIN, 5 * MIN, (t) => 5 + (30 * (t - t0)) / HOUR),
+  ];
+  // A 7-day window alone at 30%, read every 5 minutes, then 4% an hour: it runs out 17.5 hours in.
+  const week = readEvery(t0 - 3 * HOUR, t0 + 3 * HOUR, 5 * MIN, (t) => (t < t0 ? 30 : 30 + (4 * (t - t0)) / HOUR));
+  for (const [line, start, reset, out] of [
+    [five, fiveStart, fiveStart + 5 * HOUR, 190],
+    [week, t0 - 2 * DAY, t0 + 5 * DAY, 17.5 * 60],
+  ]) {
+    for (const m of [30, 45, 60, 90, 120]) {
+      const now = t0 + m * MIN;
+      const got = hoursLeft(
+        quotaBurn(
+          lineOf(
+            line.filter(([t]) => t <= now),
+            start,
+            reset,
+          ),
+          iso(reset),
+          now,
+          LOCAL_CLOCK,
+        ),
+        now,
+      );
+      assert.ok(near(got, (out - m) / 60, 0.25), `${m} minutes in: ${got} h, not ${(out - m) / 60} h`);
+    }
+  }
+});
+
+test("quota burn: a burn from a fixed window's start forecasts within 30 minutes, the start read as 0%", () => {
+  // A 5-hour window burning 40% an hour from its start, read every 5 minutes from 2 minutes in: out at 150 minutes.
+  const start = Date.parse("2026-12-04T08:00:00Z");
+  const reset = start + 5 * HOUR;
+  const line = readEvery(start + 2 * MIN, start + 150 * MIN, 5 * MIN, (t) => (40 * (t - start)) / HOUR);
+  for (const m of [20, 30, 45]) {
+    const now = start + m * MIN;
+    const got = hoursLeft(
+      quotaBurn(
+        lineOf(
+          line.filter(([t]) => t <= now),
+          start,
+          reset,
+        ),
+        iso(reset),
+        now,
+        LOCAL_CLOCK,
+      ),
+      now,
+    );
+    assert.ok(near(got, (150 - m) / 60, 0.25), `${m} minutes in: ${got} h, not ${(150 - m) / 60} h`);
+  }
+});
+
+test("quota burn: readings 50 to 70 minutes apart in steady use forecast at every minute, within 30% of the truth", () => {
+  // A 7-day window alone burning 1.5% an hour from 40%: it runs out 40 hours after `from`.
+  const t0 = Date.parse("2026-12-04T08:00:00Z");
+  const from = t0 - 6 * HOUR;
+  const gaps = [50, 70, 60, 55, 65];
+  const reads = [];
+  for (let t = from, k = 0; t <= t0 + 6 * HOUR; t += gaps[k++ % gaps.length] * MIN)
+    reads.push([t, Math.round(40 + (1.5 * (t - from)) / HOUR)]);
+  const reset = t0 + 4 * DAY;
+  for (let m = 0; m <= 360; m += 10) {
+    const now = t0 + m * MIN;
+    const got = hoursLeft(
+      quotaBurn(
+        lineOf(
+          reads.filter(([t]) => t <= now),
+          t0 - 3 * DAY,
+          reset,
+        ),
+        iso(reset),
+        now,
+        LOCAL_CLOCK,
+      ),
+      now,
+    );
+    const truth = (from + 40 * HOUR - now) / HOUR;
+    assert.ok(near(got, truth, 0.3), `${m} minutes on: ${got} h, not ${truth} h`);
+  }
+});
+
+test("quota burn: a window alone, read on a timer, forecasts nothing from 45 minutes after its use stops", () => {
+  // A 7-day window read every 5 minutes, 4% an hour for 3 hours, then flat.
+  const t0 = Date.parse("2026-12-04T08:00:00Z");
+  const stop = t0 + 3 * HOUR;
+  const reads = readEvery(
+    t0 - HOUR,
+    stop + 4 * HOUR,
+    5 * MIN,
+    (t) => 30 + (4 * (Math.min(Math.max(t, t0), stop) - t0)) / HOUR,
+  );
+  const reset = t0 + 5 * DAY;
+  const at = (m) => {
+    const now = stop + m * MIN;
+    return quotaBurn(
+      lineOf(
+        reads.filter(([t]) => t <= now),
+        t0 - 2 * DAY,
+        reset,
+      ),
+      iso(reset),
+      now,
+      LOCAL_CLOCK,
+    );
+  };
+  assert.ok(at(0).etaAt);
+  for (const m of [45, 60, 120, 240]) assert.deepEqual([m, at(m).etaAt], [m, null]);
+});
+
+test("quota burn: a rise of 2 points read as 1.3% then 3.3% counts as 2, whatever float error says", () => {
+  // 100 - 98.7 and 100 - 96.7 are 1.3 and 3.3, but their difference is 1.9999999999999998.
+  const now = Date.parse("2026-12-04T12:00:00Z");
+  const reset = now + 4 * DAY;
+  const points = [
+    { at: iso(now - HOUR), left: 98.7, resetsAt: iso(reset) },
+    { at: iso(now - 30 * MIN), left: 97.7, resetsAt: iso(reset) },
+    { at: iso(now), left: 96.7, resetsAt: iso(reset) },
+  ];
+  const burn = quotaBurn(points, iso(reset), now, LOCAL_CLOCK);
+  assert.equal(hoursLeft(burn, now), 96.7 / 2);
+  assert.equal(burn.inUse, true);
+});
+
 test("pace takes the window start from history when magpie sends none, so outpacing warns", () => {
   const now = Date.parse("2026-12-03T00:00:00Z");
   const w = { name: "7 days", used: 60, resetsAt: "2026-12-08T00:00:00Z" };
@@ -59,6 +401,199 @@ test("unlimited and text-only windows never warn; a count window shows its figur
     pace({ name: "Credits", used: 24, amount: 120, limit: 500, unit: "credits" }).figure,
     "120 / 500 credits",
   );
+});
+
+test("accounts: of two windows magpie names alike, only the one whose reset the history line reads takes the line", async () => {
+  // magpie keeps one history line per window name: of a plan's 5-hour and weekly windows both named "Window", it holds
+  // the 5-hour one's readings. Here its cycle ends 3 minutes before the week does.
+  const now = Date.now();
+  const fiveStart = now - 2 * HOUR;
+  const fiveReset = fiveStart + 5 * HOUR;
+  const points = readEvery(fiveStart + 5 * MIN, now, 5 * MIN, (t) => (30 * (t - fiveStart)) / HOUR).map(
+    ([t, used]) => ({ at: iso(t), left: 100 - used, resetsAt: iso(fiveReset) }),
+  );
+  const magpie = stubMagpie({
+    quotas: async () => ({
+      data: [
+        {
+          provider: "claude",
+          kind: "subscription",
+          user: "twin@a",
+          windows: [
+            { name: "Window", used: 60, resetsAt: iso(fiveReset) },
+            { name: "Window", used: 10, resetsAt: iso(fiveReset + 3 * MIN) },
+          ],
+        },
+      ],
+    }),
+    quotasHistory: async () => ({
+      data: [{ provider: "claude", user: "twin@a", lines: [{ name: "Window", points }] }],
+    }),
+  });
+  const { windows } = (await accountsOf(magpie, [])).accounts[0];
+  const five = windows.find((w) => w.used === 60);
+  const week = windows.find((w) => w.used === 10);
+  assert.ok(five.etaAt && five.curve.length > 1, "the 5-hour window keeps its line");
+  assert.deepEqual([week.etaAt ?? null, week.curve?.length ?? 0], [null, 0]);
+});
+
+test("accounts: of two windows magpie names alike, one without a reset never takes the line from the one whose reset it reads", async () => {
+  const now = Date.now();
+  const fiveStart = now - 2 * HOUR;
+  const fiveReset = fiveStart + 5 * HOUR;
+  const points = readEvery(fiveStart + 5 * MIN, now, 5 * MIN, (t) => (30 * (t - fiveStart)) / HOUR).map(
+    ([t, used]) => ({ at: iso(t), left: 100 - used, resetsAt: iso(fiveReset) }),
+  );
+  const magpie = stubMagpie({
+    quotas: async () => ({
+      data: [
+        {
+          provider: "claude",
+          kind: "subscription",
+          user: "twin@a",
+          windows: [
+            { name: "Window", used: 10 },
+            { name: "Window", used: 60, resetsAt: iso(fiveReset) },
+          ],
+        },
+      ],
+    }),
+    quotasHistory: async () => ({
+      data: [{ provider: "claude", user: "twin@a", lines: [{ name: "Window", points }] }],
+    }),
+  });
+  const { windows } = (await accountsOf(magpie, [])).accounts[0];
+  const five = windows.find((w) => w.used === 60);
+  const other = windows.find((w) => w.used === 10);
+  assert.ok(five.etaAt && five.curve.length > 1, "the window whose reset the line reads keeps it");
+  assert.deepEqual([other.etaAt ?? null, other.curve?.length ?? 0], [null, 0]);
+});
+
+/**
+ * A 5-hour window's line in a cycle from 3 hours ago, read every 5 minutes, rising 3 points each to 96% 10 minutes
+ * ago: at that pace it was full 3 minutes ago.
+ */
+const fullByNow = (now) => {
+  const start = now - 3 * HOUR;
+  const reset = start + 5 * HOUR;
+  const last = now - 10 * MIN;
+  const points = readEvery(last - 50 * MIN, last, 5 * MIN, (t) => 96 - (36 * (last - t)) / HOUR).map(([t, used]) => ({
+    at: iso(t),
+    left: 100 - used,
+    start: iso(start),
+    resetsAt: iso(reset),
+  }));
+  return { points, resetsAt: iso(reset) };
+};
+
+/** A 7-day window's line read every 30 minutes, rising a point each to 26% 5 minutes ago. */
+const risingWeek = (now) => {
+  const reset = now + 3 * DAY;
+  const last = now - 5 * MIN;
+  const points = readEvery(last - 3 * HOUR, last, 30 * MIN, (t) => 26 - (2 * (last - t)) / HOUR).map(([t, used]) => ({
+    at: iso(t),
+    left: 100 - used,
+    start: iso(reset - 7 * DAY),
+    resetsAt: iso(reset),
+  }));
+  return { points, resetsAt: iso(reset) };
+};
+
+test("accounts: a window magpie now reads as used up forecasts nothing, though its history, cached longer, still rises", async () => {
+  const now = Date.now();
+  const line = fullByNow(now);
+  const windowAt = async (used) => {
+    const magpie = stubMagpie({
+      quotas: async () => ({
+        data: [
+          {
+            provider: "claude",
+            kind: "subscription",
+            user: "full@a",
+            windows: [{ name: "5 hours", used, resetsAt: line.resetsAt }],
+          },
+        ],
+      }),
+      quotasHistory: async () => ({
+        data: [{ provider: "claude", user: "full@a", lines: [{ name: "5 hours", points: line.points }] }],
+      }),
+    });
+    return (await accountsOf(magpie, [])).accounts[0].windows[0];
+  };
+  assert.ok((await windowAt(96)).etaAt, "at 96% it runs out now");
+  const full = await windowAt(100);
+  assert.deepEqual([full.etaAt ?? null, full.etaBasis ?? null, full.etaUntil ?? null], [null, null, null]);
+});
+
+test("accounts: a disabled or removed account forecasts no run-out, though its window rises", async () => {
+  const now = Date.now();
+  const line = risingWeek(now);
+  const users = ["on@a", "off@a", "gone@a"];
+  const magpie = stubMagpie({
+    quotas: async () => ({
+      data: users.map((user) => ({
+        provider: "claude",
+        kind: "subscription",
+        user,
+        windows: [{ name: "7 days", used: 26, resetsAt: line.resetsAt }],
+      })),
+    }),
+    accounts: async () => ({
+      data: [
+        { provider: "claude", user: "on@a", on: true },
+        { provider: "claude", user: "off@a", on: false },
+      ],
+    }),
+    quotasHistory: async () => ({
+      data: users.map((user) => ({ provider: "claude", user, lines: [{ name: "7 days", points: line.points }] })),
+    }),
+  });
+  const d = await accountsOf(magpie, []);
+  const of = (user) => {
+    const a = d.accounts.find((x) => x.account === user);
+    return [a.state, Boolean(a.windows[0].etaAt), Boolean(a.quota?.etaAt), Boolean(a.windows[0].etaUntil)];
+  };
+  assert.deepEqual(of("on@a"), ["active", true, true, true]);
+  assert.deepEqual(of("off@a"), ["disabled", false, false, false]);
+  assert.deepEqual(of("gone@a"), ["removed", false, false, false]);
+});
+
+test("the AI packet says a run-out whose time has passed is due now, and until when each forecast stands", async () => {
+  const now = Date.now();
+  const five = fullByNow(now);
+  const week = risingWeek(now);
+  const magpie = stubMagpie({
+    quotas: async () => ({
+      data: [
+        {
+          provider: "claude",
+          kind: "subscription",
+          user: "soon@a",
+          windows: [{ name: "5 hours", used: 96, resetsAt: five.resetsAt }],
+        },
+        {
+          provider: "claude",
+          kind: "subscription",
+          user: "later@a",
+          windows: [{ name: "7 days", used: 26, resetsAt: week.resetsAt }],
+        },
+      ],
+    }),
+    quotasHistory: async () => ({
+      data: [
+        { provider: "claude", user: "soon@a", lines: [{ name: "5 hours", points: five.points }] },
+        { provider: "claude", user: "later@a", lines: [{ name: "7 days", points: week.points }] },
+      ],
+    }),
+  });
+  const packet = await buildCopyPacket(viewContext(magpie, ledgerOf([]), new URLSearchParams("period=7d")));
+  const json = JSON.parse(packet.slice(packet.indexOf("```json") + 7, packet.lastIndexOf("```")));
+  const quotaOf = (user) => {
+    const q = json.accounts.find((a) => a.account === user).quota;
+    return [q.runsOutNow, Date.parse(q.etaAt) > now + MIN, Date.parse(q.etaUntil) > now];
+  };
+  assert.deepEqual(quotaOf("soon@a"), [true, false, true]);
+  assert.deepEqual(quotaOf("later@a"), [false, true, true]);
 });
 
 test("accounts: the headline window skips aside and unlimited windows; windows carry elapsed share, expiry and groups", async () => {

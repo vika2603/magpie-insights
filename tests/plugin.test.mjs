@@ -886,6 +886,9 @@ test("quota burn history: fast burn before reset gives an exhaustion forecast; s
   const fast = quotaBurn(
     [
       { at: "2026-12-03T10:00:00+08:00", left: 50, resetsAt: reset },
+      { at: "2026-12-03T10:30:00+08:00", left: 42, resetsAt: reset },
+      { at: "2026-12-03T11:00:00+08:00", left: 35, resetsAt: reset },
+      { at: "2026-12-03T11:30:00+08:00", left: 27, resetsAt: reset },
       { at: "2026-12-03T12:00:00+08:00", left: 20, resetsAt: reset },
     ],
     reset,
@@ -893,7 +896,7 @@ test("quota burn history: fast burn before reset gives an exhaustion forecast; s
     LOCAL_CLOCK,
   );
   assert.ok(fast.etaAt);
-  assert.deepEqual(fast.curve, [50, 80]);
+  assert.deepEqual(fast.curve, [50, 58, 65, 73, 80]);
   const slow = quotaBurn(
     [
       { at: "2026-12-03T10:00:00+08:00", left: 90, resetsAt: reset },
@@ -928,10 +931,11 @@ test("accounts view marks disabled/removed state, errors in the last hour and th
           lines: [
             {
               name: "7 days",
-              points: [
-                { at: new Date(now - 2 * HOUR).toISOString(), left: 60, resetsAt: reset },
-                { at: new Date(now).toISOString(), left: 30, resetsAt: reset },
-              ],
+              points: [60, 52, 45, 37, 30].map((left, i) => ({
+                at: new Date(now - 2 * HOUR + i * 30 * 60000).toISOString(),
+                left,
+                resetsAt: reset,
+              })),
             },
           ],
         },
@@ -944,7 +948,7 @@ test("accounts view marks disabled/removed state, errors in the last hour and th
   assert.equal(live.state, "active");
   assert.equal(live.alias, "Main account");
   assert.equal(live.recentErrors, 3);
-  assert.deepEqual(live.quota.curve, [40, 70]);
+  assert.deepEqual(live.quota.curve, [40, 48, 55, 63, 70]);
   assert.ok(live.quota.etaAt);
   assert.equal(gone.state, "removed");
 });

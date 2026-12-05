@@ -8,7 +8,7 @@ import { filterMatcher } from "../../shared/filters.ts";
 import type { TimeWindow } from "../../shared/types.ts";
 import { CostSum, costInto } from "../cost.ts";
 import type { LedgerReader, RowTable } from "../ledger.ts";
-import type { AccountRecord, QuotaEntry, QuotaHistoryPoint } from "../magpie.ts";
+import type { AccountRecord, QuotaEntry, QuotaHistoryPoint, QuotaWindow } from "../magpie.ts";
 import type { Rows } from "../stats.ts";
 import {
   DIMENSIONS,
@@ -68,6 +68,10 @@ const MAX_PAST_CYCLES = 6;
 interface PacedWindow {
   p: QuotaPace;
   past: QuotaCycle[];
+  /** Whether its readings show use; null without a reading. */
+  inUse: boolean | null;
+  /** Until when it counts as in use; null without a rise. */
+  inUseUntil: string | null;
 }
 /** Limit hits closer together than this are one episode. */
 const HIT_GAP = 30 * 60000;
@@ -209,6 +213,44 @@ function cycleWindow(paced: readonly PacedWindow[]): PacedWindow | null {
   return best;
 }
 
+/**
+ * Holds the fill-up forecasts of an account's longer windows to its shortest own window, which shows use in finer
+ * steps, unless that is used up: they stand only while it is in use (see quotaBurn), and lapse when it stops being.
+ */
+function gateByShortWindow(paced: readonly PacedWindow[]): void {
+  let short: PacedWindow | null = null;
+  for (const x of paced) {
+    const own = !x.p.group && !x.p.aside && !x.p.unlimited && !x.p.textOnly && cycleLength(x) > 0;
+    if (own && x.inUse !== null && (!short || cycleLength(x) < cycleLength(short))) short = x;
+  }
+  if (!short || short.p.used >= 100) return;
+  const shortLength = cycleLength(short);
+  const shortUntil = Date.parse(short.inUseUntil || "");
+  for (const x of paced) {
+    if (!x.p.etaAt || cycleLength(x) <= shortLength) continue;
+    if (!short.inUse) {
+      x.p.etaAt = null;
+      x.p.etaBasis = null;
+      x.p.etaUntil = null;
+    } else if (shortUntil < Date.parse(x.p.etaUntil || "")) x.p.etaUntil = short.inUseUntil;
+  }
+}
+
+/**
+ * A window's history line. magpie keeps one line per window name, so of an account's windows that share a name, only
+ * the one whose reset is nearest the reset the line's latest reading names takes it.
+ */
+function historyOf(w: QuotaWindow, windows: readonly QuotaWindow[], points: QuotaHistoryPoint[] | undefined) {
+  const twins = windows.filter((x) => x.name === w.name);
+  if (!points?.length || twins.length < 2) return points;
+  const lineReset = Date.parse(points[points.length - 1].resetsAt || "");
+  const gap = (x: QuotaWindow) => {
+    const d = Math.abs(Date.parse(x.resetsAt || "") - lineReset);
+    return Number.isNaN(d) ? Infinity : d;
+  };
+  return twins.reduce((a, b) => (gap(b) < gap(a) ? b : a)) === w ? points : undefined;
+}
+
 /** A cycle younger than this is paced over this long, so one call at its start does not read as a burst. */
 const MIN_PACE_SPAN = HOUR;
 
@@ -299,15 +341,23 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
     const known = pacings.get(k);
     if (known && known.qt === qt) return known.paced;
     const lines = history.get(k);
-    const paced = (qt?.windows || []).map((w) => {
-      const burn = w.name && !w.unlimited && !w.text ? quotaBurn(lines?.get(w.name), w.resetsAt, now, clock) : null;
+    const windows = qt?.windows || [];
+    const paced = windows.map((w): PacedWindow => {
+      const points = w.name ? historyOf(w, windows, lines?.get(w.name)) : undefined;
+      const burn = w.name && !w.unlimited && !w.text ? quotaBurn(points, w.resetsAt, now, clock) : null;
       const p = pace(w, now, burn?.start ?? null);
       if (burn && (burn.curve.length || burn.etaAt)) {
         p.curve = burn.curve;
-        p.etaAt = burn.etaAt;
+        // History is cached longer than the window's reading, so a window read as used up forecasts nothing.
+        if (p.used < 100) {
+          p.etaAt = burn.etaAt;
+          p.etaBasis = burn.etaBasis;
+          p.etaUntil = burn.etaUntil;
+        }
       }
-      return { p, past: burn?.past || [] };
+      return { p, past: burn?.past || [], inUse: burn?.inUse ?? null, inUseUntil: burn?.inUseUntil ?? null };
     });
+    gateByShortWindow(paced);
     pacings.set(k, { qt, paced });
     return paced;
   };
@@ -400,15 +450,20 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
     // the account is left out.
     const stops = new Set(heads.map((x) => x.p.name));
     for (const x of paced) if (!heads.includes(x)) stops.delete(x.p.name);
-    const windows = paced.map((x) => x.p);
     const remote = qt?.from || "";
     const signedIn = !qt?.kind || qt.kind === "subscription";
     const state: AccountQuota["state"] = accountState(listed, meta, remote, mayBeRemoved && signedIn);
+    // magpie serves no request from a disabled or removed account, so none of its windows runs out.
+    const served = (p: QuotaPace): QuotaPace =>
+      (state === "disabled" || state === "removed") && p.etaAt
+        ? { ...p, etaAt: null, etaBasis: null, etaUntil: null }
+        : p;
+    const windows = paced.map((x) => served(x.p));
     const alias = qt?.alias || (meta?.label && meta.label !== meta.user ? meta.label : "");
     const pin = meta?.pin || (meta?.provider && meta?.id ? `${meta.provider}/${meta.id}` : "");
     const resetCount = qt?.resets ? (qt.resets.count ?? qt.resets.each?.length ?? 0) : 0;
     const quota: AccountQuota = {
-      quota: top?.p || null,
+      quota: top ? served(top.p) : null,
       windows,
       kind: qt?.kind || "",
       plan: qt?.plan || meta?.plan || "",

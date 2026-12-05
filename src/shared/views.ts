@@ -129,6 +129,10 @@ export interface QuotaPace {
   runsOut: string;
   curve?: number[];
   etaAt?: string | null;
+  /** Hours before the latest reading whose pace `etaAt` follows: 3, 1 or 0.5, or less in a young cycle. */
+  etaBasis?: number | null;
+  /** When `etaAt` lapses unless the window rises again: it counts as in use until then (see quotaBurn). */
+  etaUntil?: string | null;
 }
 
 /** A finished cycle of a quota window from its history. */
@@ -144,10 +148,18 @@ export interface QuotaBurn {
   curve: number[];
   /** Local time the window is projected to fill up before it resets, or null. */
   etaAt: string | null;
+  /** Hours before the latest reading whose pace `etaAt` follows; null without a forecast. */
+  etaBasis: number | null;
+  /** When the forecast lapses unless the window rises again; null without a forecast. */
+  etaUntil: string | null;
   /** Start of the current cycle, local time; null for a rolling window or without history. */
   start: string | null;
   /** Finished cycles with a known start, oldest first. */
   past: QuotaCycle[];
+  /** Whether the window counts as in use now, by its last rises (see quotaBurn); null without a reading. */
+  inUse: boolean | null;
+  /** Until when the window counts as in use after its last rise; null without a rise. */
+  inUseUntil: string | null;
 }
 
 /** A failed, rejected, canceled or retried record as listed on the page. */

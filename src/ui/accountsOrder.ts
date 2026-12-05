@@ -47,14 +47,34 @@ export const slotWindows = (a: AccountRow): QuotaPace[] => a.windows.filter((w) 
 /** Stopping windows read since their last reset. */
 const liveStops = (a: AccountRow, now: number): QuotaPace[] => a.windows.filter((w) => w.stops && !resetPassed(w, now));
 
+/**
+ * When a window's forecast says it runs out, while the forecast stands: until it lapses (`etaUntil`), the window
+ * having stopped rising, and while it is not used up. A time that has passed meanwhile is now.
+ */
+export function windowRunOut(w: QuotaPace, now: number): number | null {
+  const at = msOf(w.etaAt);
+  if (at === null || w.used >= 100 || now >= (msOf(w.etaUntil) ?? Infinity)) return null;
+  return Math.max(at, now);
+}
+
+/** The stopping window forecast to run out first before its reset. */
+export function runOutWindow(a: AccountRow, now: number): QuotaPace | null {
+  let first: QuotaPace | null = null;
+  let firstAt = Infinity;
+  for (const w of liveStops(a, now)) {
+    const at = windowRunOut(w, now);
+    if (at !== null && at < firstAt) {
+      first = w;
+      firstAt = at;
+    }
+  }
+  return first;
+}
+
 /** When the account is forecast to run out: the soonest run-out of a stopping window before its reset. */
 export function runOutAt(a: AccountRow, now: number): number | null {
-  let soonest: number | null = null;
-  for (const w of liveStops(a, now)) {
-    const at = msOf(w.etaAt);
-    if (at !== null && at > now && (soonest === null || at < soonest)) soonest = at;
-  }
-  return soonest;
+  const w = runOutWindow(a, now);
+  return w ? windowRunOut(w, now) : null;
 }
 
 /** The next reset of a window that stops the account. */
@@ -67,7 +87,10 @@ export function nextReset(a: AccountRow, now: number): number | null {
   return soonest;
 }
 
-/** The first time after `now` at which a row's state changes without new data: a reset, a run-out or a cooldown end. */
+/**
+ * The first time after `now` at which a row's state changes without new data: a reset, a run-out, a forecast lapsing
+ * or a cooldown end.
+ */
 export function nextChangeAt(list: readonly AccountRow[], now: number): number | null {
   let soonest: number | null = null;
   const consider = (at: number | null) => {
@@ -78,6 +101,7 @@ export function nextChangeAt(list: readonly AccountRow[], now: number): number |
     for (const w of a.windows) {
       consider(msOf(w.resetsAt));
       consider(msOf(w.etaAt));
+      consider(msOf(w.etaUntil));
     }
   }
   return soonest;

@@ -20,6 +20,8 @@ import {
   countsText,
   failingText,
   impactText,
+  itemWhenText,
+  openIssuesText,
   requestsText,
 } from "./causes.ts";
 import { DIM_NAMES, FILTERS, METRIC_NAMES, type Metric, RATIO_METRICS, VIEWS, type ViewId } from "./constants.ts";
@@ -816,8 +818,8 @@ function anomaliesSnapshot(d: FailuresData, { filter }: ViewportInput): ViewSnap
   lines.push(`\n[${t("Now")}] ${head}`);
   for (const a of open) {
     lines.push(
-      `- ${attentionWho(a)} · ${t(CAUSES[a.cause].label)} · ${t("Since {time}", { time: fmtClock(a.first) })} · ${impactText(a)} · ${
-        a.ongoing ? t("Still happening") : t("Last {ago}", { ago: fmtClock(a.last) })
+      `- ${attentionWho(a)} · ${t(CAUSES[a.cause].label)} · ${itemWhenText(a, { dateToday: true })} · ${impactText(a)}${
+        a.ongoing ? ` · ${t("Still happening")}` : ""
       } · ${t(CAUSES[a.cause].action)}`,
     );
   }
@@ -830,7 +832,7 @@ function anomaliesSnapshot(d: FailuresData, { filter }: ViewportInput): ViewSnap
   const figures = [requestsText(h.requests)];
   if (h.failed) figures.push(t("Failed {n} ({rate})", { n: fmtCount(h.failed), rate: fmtPct(h.failureRate, 2) }));
   if (h.blocked) figures.push(t("Blocked by magpie {n}", { n: fmtCount(h.blocked) }));
-  if (!h.failed && !h.blocked) figures.push(t("No failures"));
+  if (!h.failed && !h.blocked) figures.push(t("No failures"), ...(open.length ? [openIssuesText(open)] : []));
   if (h.retriedOk) figures.push(t("Succeeded on retry {n}", { n: fmtCount(h.retriedOk) }));
   if (h.canceled) figures.push(t("Cancelled by the caller {n}", { n: fmtCount(h.canceled) }));
   lines.push(`\n[${t("Overall · {range}", { range: fmtRangeName(filter) })}]`, `- ${figures.join(" · ")}`);

@@ -37,6 +37,7 @@ import {
   runOutAt,
   slotWindows,
   tightestLimit,
+  windowRunOut,
 } from "../accountsOrder";
 import { SegGroup } from "../components/Controls";
 import { ArrowIcon, ExpandCaret } from "../components/Icons";
@@ -115,6 +116,22 @@ function fmtForecast(at: number, now: number): string {
   const h = forecastHours(at, now);
   if (h < 1) return t("under 1 h");
   return h >= 24 ? t("≈ {n} d", { n: h / 24 }) : t("≈ {n} h", { n: h });
+}
+
+/** The span of quota readings a run-out forecast's pace rests on: "3h", or "30m" under an hour. */
+const paceSpan = (hours: number): string => {
+  const minutes = Math.round(hours * 60);
+  return minutes >= 60 ? t("{n}h", { n: Math.round(minutes / 6) / 10 }) : t("{n}m", { n: minutes });
+};
+
+/** A window's run-out forecast at `at` (see windowRunOut), with the span its pace rests on: due now, or in how long. */
+function windowRunOutText(at: number, now: number, basis?: number | null): string {
+  const span = basis ? paceSpan(basis) : "";
+  if (at <= now) return span ? t("Runs out now at the pace of the last {span}", { span }) : t("Runs out now");
+  const when = fmtForecast(at, now);
+  return span
+    ? t("Runs out in {when} at the pace of the last {span}", { when, span })
+    : t("Runs out in {when}", { when });
 }
 
 /** Seconds as h:mm:ss, or m:ss under an hour. */
@@ -202,7 +219,7 @@ function rowModel(a: AccountRow, now: number): RowModel {
   const out = runOutAt(a, now);
   const reset = nextReset(a, now);
   let when = balance ? "" : "—";
-  if (out !== null) when = t("Runs out in {when}", { when: fmtForecast(out, now) });
+  if (out !== null) when = windowRunOutText(out, now);
   else if (reset !== null) when = t("Resets {date}", { date: shortTime(new Date(reset).toISOString(), now) });
   return {
     key: rowKeyOf("a", a.id),
@@ -408,14 +425,14 @@ function cycleSpan(start: string, end: string): string {
 
 function WindowLine({ w, now }: { w: QuotaPace; now: number }) {
   const passed = resetPassed(w, now);
-  const eta = passed ? null : msOf(w.etaAt);
+  const eta = passed ? null : windowRunOut(w, now);
   const notes: React.ReactNode[] = [];
   if (passed) notes.push(t("Reset · awaiting reading"));
   else if (w.resetsAt) notes.push(t("Resets {date}", { date: fmtClock(w.resetsAt) }), fmtUntil(w.resetsAt));
-  if (eta !== null && eta > now) {
+  if (eta !== null) {
     notes.push(
       <span key="eta" className="warn-text">
-        {t("Runs out in {when}", { when: fmtForecast(eta, now) })}
+        {windowRunOutText(eta, now, w.etaBasis)}
       </span>,
     );
   }
@@ -1146,9 +1163,15 @@ export function AccountsView({
   }
   if (first) {
     summary.push(
-      <span key="first">
-        {t("Runs out first")} {nameButton(first.a)} {fmtForecast(first.at, now)}
-      </span>,
+      first.at <= now ? (
+        <span key="first">
+          {t("Runs out now")} {nameButton(first.a)}
+        </span>
+      ) : (
+        <span key="first">
+          {t("Runs out first")} {nameButton(first.a)} {fmtForecast(first.at, now)}
+        </span>
+      ),
     );
   }
   if (nearKeys) summary.push(<span key="keys">{t("Keys near budget {n}", { n: nearKeys })}</span>);

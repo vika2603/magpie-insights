@@ -2330,6 +2330,57 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     });
   });
 
+  test("accounts: a run-out time that has passed reads as now in the row, the panel and the summary, in English and Chinese", async () => {
+    clearErrors();
+    await setViewport(1316, 820, false);
+    await withAccounts(async (fx) => {
+      // g1's 5-hour window rose 3 points every 5 minutes to 96% 10 minutes ago: at that pace it was full 3 minutes ago.
+      const g1 = fx.quotas.find((q) => q.user === "g1@example.com");
+      const five = g1?.windows?.[0];
+      assert.ok(five?.resetsAt);
+      five.used = 96;
+      const reset = Date.parse(five.resetsAt);
+      const last = Date.now() - 10 * 60_000;
+      fx.history.push({
+        provider: "gemini",
+        user: "g1@example.com",
+        lines: [
+          {
+            name: "5 hours",
+            points: Array.from({ length: 11 }, (_, i) => ({
+              at: new Date(last - (10 - i) * 5 * 60_000).toISOString(),
+              left: 100 - (66 + 3 * i),
+              start: new Date(reset - 5 * 3600_000).toISOString(),
+              resetsAt: new Date(reset).toISOString(),
+            })),
+          },
+        ],
+      });
+      const key = "a:gemini/g1@example.com";
+      const texts = () =>
+        evalIn<{ row: string; panel: string[]; summary: string[] }>(`(() => ({
+          row: document.querySelector('[data-row="${key}"] [data-slot="when"]')?.textContent || "",
+          panel: [...document.querySelectorAll(".acct-wline .wl-notes .warn-text")]
+            .map((el) => el.textContent)
+            .filter((x) => /Runs out|用尽/.test(x)),
+          summary: [...document.querySelectorAll(".acct-summary > span")].map((el) => el.textContent),
+        }))()`);
+      for (const [lang, row, panel, summary] of [
+        ["en", "Runs out now", /^Runs out now at the pace of the last \d+m$/, "Runs out now g1@example.com"],
+        ["zh", "即将用尽", /^按最近 \d+ 分钟的速度，即将用尽$/, "即将用尽 g1@example.com"],
+      ] as const) {
+        await goto(accountsUrl(`period=today&row=${encodeURIComponent(key)}`).replace("lang=en", `lang=${lang}`));
+        await waitFor(() => expanded(key));
+        const got = await texts();
+        assert.equal(got.row, row, lang);
+        assert.equal(got.panel.length, 1, `${lang}: ${JSON.stringify(got.panel)}`);
+        assert.match(got.panel[0], panel);
+        assert.ok(got.summary.includes(summary), `${lang}: ${JSON.stringify(got.summary)}`);
+      }
+      assert.deepEqual(pageErrors, []);
+    });
+  });
+
   test("accounts: Back from a drill-down comes back to the same scroll position, the row still open and the focus on the link used", async () => {
     clearErrors();
     await setViewport(1316, 700, false);
@@ -9577,6 +9628,108 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(consoleErrors, []);
   });
 
+  test("failures: a range with only a cancellation and a retry reads no failures and names yesterday's open item, which says when it began and last failed, and the log's title names its rows as they are, wide and on a phone, light and dark, in Chinese and English", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    const evening = new Date(now);
+    evening.setDate(evening.getDate() - 1);
+    const began = evening.setHours(20, 53, 0, 0);
+    const day = `${String(evening.getMonth() + 1).padStart(2, "0")}-${String(evening.getDate()).padStart(2, "0")}`;
+    const empty = { in: 0, out: 0, cache_read: 0, cache_write: 0, cost: 0 };
+    const held = (t: number, route: number) =>
+      ccRow(t, { route_id: route, providerAccount: HELD, status: 403, err: ON_HOLD, ...empty });
+    const at = now - 5 * 60_000;
+    const rows = [
+      // Yesterday evening the held account failed two requests, and nothing has answered on it since.
+      held(began, 61400),
+      held(began + 23 * 60_000, 61401),
+      // In the last hour: a request the caller cancelled, and one another account answered after two accounts'
+      // tries hit a rate limit.
+      ccRow(at, { route_id: 61402, status: 499, err: "the agent canceled the request", canceled: true }),
+      ccRow(at + 1000, { route_id: 61403, providerAccount: "acct-y@example.com", tries: 3 }),
+      ...["acct-z@example.com", "acct-w@example.com"].map((account, k) =>
+        ccRow(at + 1010 + k * 10, {
+          route_id: 61403,
+          providerAccount: account,
+          status: 429,
+          err: "rate limit exceeded",
+          handed_on: true,
+          ...empty,
+        }),
+      ),
+    ];
+    try {
+      ledger.merge(rows);
+      for (const [width, height, mobile] of [
+        [1316, 900, false],
+        [390, 844, true],
+      ] as const) {
+        await setViewport(width, height, mobile);
+        for (const [theme, tk] of themes) {
+          for (const lang of ["zh", "en"]) {
+            const where = `${width} ${theme} ${lang}`;
+            await goto(
+              `http://127.0.0.1:${pluginPort}/?view=anomalies&period=hours&hours=1&fo=limitHit&lang=${lang}&${tk}`,
+            );
+            await waitFor(() =>
+              evalIn<boolean>(
+                `Boolean(document.querySelector(".fail-item") && document.querySelector(".fail-cause.open .fc-n"))`,
+              ),
+            );
+            const page = await evalIn<{
+              item: string;
+              health: string;
+              log: string;
+              counts: string;
+              countsCut: boolean;
+              message: string;
+              view: string;
+              wide: boolean;
+            }>(`(() => {
+              const counts = document.querySelector('.fail-cause[data-cause="limitHit"] .fc-counts');
+              return {
+                item: document.querySelector(".fail-item").innerText,
+                health: document.querySelector(".fail-figures").innerText,
+                log: document.querySelector(".fail-log .fail-fold").innerText,
+                counts: counts.innerText,
+                countsCut: counts.scrollWidth > counts.clientWidth + 1,
+                message: document.querySelector(".fail-cause.open .fc-n").innerText,
+                view: document.querySelector(".view-stage").innerText,
+                wide: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+              };
+            })()`);
+            const span = lang === "zh" ? `${day} 20:53 至 21:16` : `From ${day} 20:53 to 21:16`;
+            assert.ok(page.item.includes(span), `${where}: ${page.item}`);
+            const retried = say(lang, "Succeeded on retry {n}").replace("{n}", "1");
+            for (const want of [say(lang, "No failures"), say(lang, "1 open issue from yesterday"), retried]) {
+              assert.ok(page.health.includes(want), `${where}: ${want} in ${page.health}`);
+            }
+            // The one request retried is 1 in request terms and its two tries other accounts finished are 2 wherever
+            // tries are counted: the cause's row, its message and the log; no other count says retry.
+            assert.match(page.log, new RegExp(`^${say(lang, "Full log")} \\d+ · `), where);
+            const tries = say(lang, "{n} done on another account").replace("{n}", "2");
+            for (const want of [say(lang, "{n} cancelled").replace("{n}", "1"), tries]) {
+              assert.ok(page.log.includes(want), `${where}: ${want} in ${page.log}`);
+            }
+            assert.ok(page.counts.endsWith(tries), `${where}: ${page.counts}`);
+            assert.equal(page.countsCut, false, `${where}: the cause's counts are cut: ${page.counts}`);
+            assert.equal(page.message, tries, where);
+            const retryWord = say(lang, "Succeeded on retry {n}").replace(" {n}", "").replace("{n}", "");
+            assert.equal(page.view.split(retryWord).length - 1, 1, `${where}: ${retryWord} once in ${page.view}`);
+            assert.equal(/fail/i.test(page.log) || page.log.includes("失败"), false, `${where}: ${page.log}`);
+            assert.equal(page.wide, false, where);
+            await shot(`failures-yesterday-${width}-${theme}-${lang}`);
+          }
+        }
+      }
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      ledger.drop(began - 60_000, now + 60_000, routeIn(...FAIL_ROUTES));
+    }
+  });
+
   test("failures: the page uses none of the old internal words, in Chinese or English, with a cause panel, the calm causes, the resolved items and the log open", async () => {
     assert.ok(ledger);
     clearErrors();
@@ -9600,7 +9753,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
               .map((el) => (el.getAttribute("title") || "") + " " + (el.getAttribute("aria-label") || ""));
             return [...parts.map((p) => p.innerText), ...titles].join("\\n");
           })()`);
-          assert.ok(text.includes(say(lang, "All failed requests")), `${lang} ${fo}`);
+          assert.ok(text.includes(say(lang, "Full log")), `${lang} ${fo}`);
           for (const word of banned[lang]) {
             const hit = typeof word === "string" ? text.includes(word) : word.test(text);
             assert.equal(hit, false, `${lang} ${fo}: ${word}`);
@@ -9701,7 +9854,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       const heldCount = await waitFor(() =>
         evalIn<string | null>(`document.querySelector(".fail-cause.open .fc-n")?.textContent ?? null`),
       );
-      assert.equal(heldCount, "1 OK on retry");
+      assert.equal(heldCount, "1 done on another account");
 
       await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&fo=connection&lang=en&theme=light`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".fail-cause.open .fc-go"))`));

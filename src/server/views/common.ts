@@ -364,10 +364,91 @@ function newCycle(a: CyclePoint, b: CyclePoint): boolean {
 
 const usedOf = (p: CyclePoint): number => Math.max(0, Math.min(100, roundPct(100 - p.left)));
 
+/** A used share read at a time, as a number. */
+interface Reading {
+  t: number;
+  used: number;
+}
+
+const HALF_HOUR = 30 * 60000;
 /**
- * The current cycle's used-% curve of a quota window from its history points, its start, when it
- * fills up at the recent rate if that is before the reset, and the cycles before it. Points are split
- * into cycles as magpie splits them, so a reset time read a few seconds differently stays one cycle.
+ * Spans before the latest reading a window's pace is read over, longest first; the fastest that holds counts, so a
+ * burn that began lately shows within half an hour.
+ */
+const BURN_SPANS = [3 * HOUR, HOUR, HALF_HOUR];
+/** The last stretches before the latest reading a longer span's pace must still hold over (see burnPace). */
+const BURN_CHECKS = [HALF_HOUR, HOUR];
+/** The least span a pace is read over, cut short by the cycle's first reading: one call alone is no pace. */
+const MIN_BURN_SPAN = 15 * 60000;
+/** Points a span must rise by, shares being read in whole points; from TOP_SHARE on, one point near the top. */
+const BURN_RISE = 2;
+const TOP_SHARE = 95;
+/** Rises whose gaps set how long a window counts as in use after its last rise, and its bounds. */
+const RISE_GAPS = 3;
+const MIN_IN_USE = HOUR;
+const MAX_IN_USE = 3 * HOUR;
+
+/** The share at `at`, use taken as steady between readings in time order; before the first reading, the first's. */
+function shareAt(rs: readonly Reading[], at: number): number {
+  if (at <= rs[0].t) return rs[0].used;
+  for (let k = 1; k < rs.length; k++) {
+    const b = rs[k];
+    if (b.t < at) continue;
+    const a = rs[k - 1];
+    return b.t === a.t ? b.used : a.used + ((b.used - a.used) * (at - a.t)) / (b.t - a.t);
+  }
+  return rs[rs.length - 1].used;
+}
+
+/** Points a share rose from `at` to the latest reading, to 0.1 so that float error never decides a threshold. */
+const riseSince = (rs: readonly Reading[], at: number): number => roundPct(rs[rs.length - 1].used - shareAt(rs, at));
+
+/**
+ * The fastest pace, in points an hour, of the spans of BURN_SPANS that rose `minRise`, with its span; else null. A
+ * longer span's pace counts only while its last half hour and its last hour each rose at least half what the pace
+ * predicts there, each stretched to the time one step of the readings takes at that pace when that is longer: a burst
+ * it holds that has stopped is no pace now, a share read to 0.1 point may round half an hour's rise up, and one read
+ * in whole points may go half an hour without a step.
+ */
+function burnPace(rs: readonly Reading[], minRise: number): { perHour: number; span: number } | null {
+  const latest = rs[rs.length - 1].t;
+  const step = rs.every((r) => Number.isInteger(r.used)) ? 1 : 0.1;
+  let best: { perHour: number; span: number } | null = null;
+  for (const want of BURN_SPANS) {
+    const span = Math.min(want, latest - rs[0].t);
+    const rise = span >= MIN_BURN_SPAN ? riseSince(rs, latest - span) : 0;
+    if (rise < minRise) continue;
+    const perHour = Math.round((rise / (span / HOUR)) * 100) / 100;
+    const slowed = BURN_CHECKS.some((check) => {
+      const recent = Math.max(check, (step / perHour) * HOUR);
+      return recent < span && riseSince(rs, latest - recent) < (perHour * recent) / HOUR / 2;
+    });
+    if (slowed) continue;
+    if (!best || perHour > best.perHour) best = { perHour, span };
+  }
+  return best;
+}
+
+/**
+ * Until when a window counts as in use by its readings `use`, which run on across its last reset: an hour after its
+ * last rise, a reading above the one before it, or 1.5 times the mean gap between its last few rises when that is
+ * longer, at most 3 hours. magpie reads an account as it serves it, so the time runs from the rise, not from a later
+ * reading. Null without a rise.
+ */
+function inUseUntil(use: readonly Reading[]): number | null {
+  const rises: number[] = [];
+  for (let k = 1; k < use.length; k++) if (roundPct(use[k].used - use[k - 1].used) > 0) rises.push(use[k].t);
+  if (!rises.length) return null;
+  const recent = rises.slice(-(RISE_GAPS + 1));
+  const gap = (recent[recent.length - 1] - recent[0]) / Math.max(1, recent.length - 1);
+  return rises[rises.length - 1] + Math.min(MAX_IN_USE, Math.max(MIN_IN_USE, 1.5 * gap));
+}
+
+/**
+ * The current cycle's used-% curve of a quota window from its history points, its start, the cycles before it,
+ * until when it counts as in use (inUseUntil), and while it does, when it fills up at its recent pace (burnPace) if
+ * that is before the reset, a time already past being now. Points are split into cycles as magpie splits them, so
+ * a reset time read a few seconds differently stays one cycle.
  */
 export function quotaBurn(
   points: QuotaHistoryPoint[] | null | undefined,
@@ -408,26 +489,47 @@ export function quotaBurn(
     fixed && current[current.length - 1].start !== null
       ? localStamp(current[current.length - 1].start as number, clock)
       : null;
-  const series = current.map((p) => ({ t: p.at, used: usedOf(p) }));
+  const series: Reading[] = current.map((p) => ({ t: p.at, used: usedOf(p) }));
   const curve: number[] = [];
-  let etaAt: string | null = null;
   if (series.length >= 2) {
     // Downsampled to about 24 points for a sparkline, always ending at the latest point.
     const step = Math.max(1, Math.ceil(series.length / 24));
     for (let i = 0; i < series.length; i += step) curve.push(series[i].used);
     const latest = series[series.length - 1];
     if (curve[curve.length - 1] !== latest.used) curve.push(latest.used);
-    // Rate from the earliest point within the last 6 hours to the latest; an ETA needs at least 15
-    // minutes and 2% of consumption and must fall before the reset.
-    const base = series.find((p) => p.t >= latest.t - 6 * HOUR) || series[0];
-    const dt = latest.t - base.t;
-    const du = latest.used - base.used;
-    if (latest.used < 100 && dt >= 15 * 60000 && du >= 2) {
-      const etaMs = latest.t + ((100 - latest.used) / du) * dt;
-      if (etaMs > now && (resetMs === null || etaMs < resetMs)) etaAt = localStamp(etaMs, clock);
+  }
+  // A fixed window's start is a reading of 0%, so a burn from the start paces at once.
+  const begun = fixed ? current[current.length - 1].start : null;
+  const readings = begun !== null && series.length && begun < series[0].t ? [{ t: begun, used: 0 }, ...series] : series;
+  // Use that goes on across a reset: the cycle before, then this one's readings on top of its last share.
+  const before = cycles.length ? cycles[cycles.length - 1].map((p) => ({ t: p.at, used: usedOf(p) })) : [];
+  const carried = before.length ? before[before.length - 1].used : 0;
+  const use = [...before, ...readings.map((r) => ({ t: r.t, used: carried + r.used }))];
+  const until = inUseUntil(use);
+  const inUse = use.length ? until !== null && until > now : null;
+  let etaAt: string | null = null;
+  let etaBasis: number | null = null;
+  const latest = readings[readings.length - 1];
+  const pace =
+    latest && latest.used < 100 && inUse ? burnPace(readings, latest.used >= TOP_SHARE ? 1 : BURN_RISE) : null;
+  if (pace) {
+    const etaMs = latest.t + ((100 - latest.used) / pace.perHour) * HOUR;
+    // A time already past while the window is in use and not full is a run-out now.
+    if (resetMs === null || etaMs < resetMs) {
+      etaAt = localStamp(Math.max(etaMs, now), clock);
+      etaBasis = pace.span / HOUR;
     }
   }
-  return { curve, etaAt, start, past };
+  return {
+    curve,
+    etaAt,
+    etaBasis,
+    etaUntil: etaAt && until !== null ? localStamp(until, clock) : null,
+    start,
+    past,
+    inUse,
+    inUseUntil: until === null ? null : localStamp(until, clock),
+  };
 }
 
 /* ------------------------------ Records ------------------------------ */

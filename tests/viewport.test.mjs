@@ -254,15 +254,43 @@ test("the AI snapshot of the failures view says what needs the user now, the ran
   assert.match(summary, /^\[Now\] 1 thing needs you$/m);
   assert.match(
     summary,
-    /^- Claude · x@a · Account suspended · Since .+ · 1 request finished on another account · Still happening · Switch this account off/m,
+    /^- Claude · x@a · Account suspended · Since .+ · 1 try finished on another account · Still happening · Switch this account off/m,
   );
   assert.match(
     summary,
-    /^\[Overall · 7d\]\n- 2 requests · No failures · Succeeded on retry 1 · Cancelled by the caller 1$/m,
+    /^\[Overall · 7d\]\n- 2 requests · No failures · 1 open issue · Succeeded on retry 1 · Cancelled by the caller 1$/m,
   );
-  assert.match(summary, /^- Account suspended \[Fix\] · 1 OK on retry · /m);
+  assert.match(summary, /^- Account suspended \[Fix\] · 1 done on another account · /m);
   assert.match(summary, /^- Cancelled by the caller \[No action\] · 1 cancelled · /m);
 
   const quiet = await snapshotOf(stubMagpie(), rows.slice(2), "anomalies", "period=7d");
   assert.match(quiet, /^\[Now\] Nothing needs you right now$/m);
+});
+
+test("the AI snapshot of the failures view counts a request handed on twice as 1 succeeded on retry and 2 tries", async () => {
+  const now = Date.now();
+  const rows = [
+    req(now - 10 * 60_000, { providerAccount: "y@a", tries: 3, route_id: 78 }),
+    ...["z@a", "w@a"].map((account, k) =>
+      req(now - 10 * 60_000 + 5 + k, {
+        providerAccount: account,
+        status: 429,
+        err: "rate limit exceeded",
+        handed_on: true,
+        route_id: 78,
+      }),
+    ),
+  ];
+  for (const [lang, retried, tries] of [
+    ["en", "Succeeded on retry", "Usage limit reached [Watch] · 2 done on another account"],
+    ["zh", "重试后成功", "额度用到上限 [留意] · 换号后完成 2"],
+  ]) {
+    const summary = await withLang(lang, async () => {
+      const state = await build(stubMagpie(), ledgerOf(rows), "anomalies", new URLSearchParams("period=7d"));
+      return buildViewportContext({ view: "anomalies", ...state }).summary;
+    });
+    assert.ok(summary.includes(`${retried} 1`), summary);
+    assert.ok(summary.includes(tries), summary);
+    assert.equal(summary.split(retried).length - 1, 1, summary);
+  }
 });

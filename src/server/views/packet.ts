@@ -19,6 +19,7 @@ export async function buildCopyPacket(ctx: ViewContext): Promise<string> {
     fetchTrace(ctx.magpie, ctx.ledger),
   ]);
   const sessions = sess.mode === "sessions" ? sess.sessions : [];
+  const now = Date.now();
   const pkt = {
     scope: ctx.ui,
     kpi: {
@@ -59,7 +60,17 @@ export async function buildCopyPacket(ctx: ViewContext): Promise<string> {
       state: a.state,
       cooldownUntil: a.cooldownUntil || null,
       costUsd: round(a.cost, 2),
-      quota: a.quota ? { name: a.quota.name, used: a.quota.used, etaAt: a.quota.etaAt || null } : null,
+      quota: a.quota
+        ? {
+            name: a.quota.name,
+            used: a.quota.used,
+            etaAt: a.quota.etaAt || null,
+            // A run-out time that passed while the window still rose is given as the build's time: due now.
+            runsOutNow: Boolean(a.quota.etaAt) && Date.parse(a.quota.etaAt || "") <= now,
+            etaUntil: a.quota.etaUntil || null,
+            etaPaceHours: a.quota.etaAt && a.quota.etaBasis ? Math.round(a.quota.etaBasis * 100) / 100 : null,
+          }
+        : null,
     })),
     needsYou: an.now.open.map(attentionForAi),
     failureCauses: an.causes.slice(0, 10).map((g) => causeForAi(g, an.now.open)),
