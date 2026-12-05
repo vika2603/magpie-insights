@@ -557,7 +557,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
           head={
             <>
               <b>{t("High-cost session ranking")}</b>
-              <CardNote text={t("Grouped by session; click a row to read its conversation")} />
+              <CardNote text={t("In this range, by session; click a row to read its conversation")} />
             </>
           }
         >

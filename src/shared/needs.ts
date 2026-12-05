@@ -3,11 +3,11 @@
 // thread, at its most urgent reason. The service merges the first three for the hub (views/hub.ts); the page and the
 // AI snapshot add the threads they hold (threadNeeds).
 import {
+  blockingWindow,
   isCooling,
   isFailing,
   isInactive,
   keyRunOut,
-  liveStops,
   NEAR_LIMIT_PCT,
   ownName,
   runOutWindow,
@@ -78,14 +78,11 @@ function accountReasons(a: NeedAccount, now: number): NeedItem[] {
   if (isInactive(a)) return [];
   const scope = accountScope(a);
   const out: NeedItem[] = [];
-  let usedUp: NeedItem | null = null;
-  for (const w of liveStops(a, now)) {
-    if (w.used < 100) continue;
-    const reset = msOf(w.resetsAt) ?? Infinity;
-    if (!usedUp || reset < (msOf(usedUp.at) ?? Infinity))
-      usedUp = item("usedUp", 2, scope, { window: w.name, at: w.resetsAt, reset: w.resetsAt, pct: w.used });
+  const blocked = blockingWindow(a, now);
+  if (blocked) {
+    const { name, resetsAt, used } = blocked;
+    out.push(item("usedUp", 2, scope, { window: name, at: resetsAt, reset: resetsAt, pct: used }));
   }
-  if (usedUp) out.push(usedUp);
   const w = runOutWindow(a, now);
   const at = w ? windowRunOut(w, now) : null;
   if (w && runsOutSoon(at, now))

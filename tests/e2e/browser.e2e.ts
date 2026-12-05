@@ -5957,6 +5957,49 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     return { range, back };
   };
 
+  test("a session panel's totals say they are the whole session's, and the sessions card says its rows are this range's", async () => {
+    clearErrors();
+    await openSessionPanel(1316, "light");
+    const got = await evalIn<{ scope: string; facts: string; note: string }>(`(() => {
+      const sp = document.querySelector(".sp");
+      return {
+        scope: sp.querySelector(".sp-facts .sp-scope")?.textContent || "",
+        facts: sp.querySelector(".sp-facts")?.textContent || "",
+        note: sp.closest(".subscription-card").querySelector(".subscription-head .plan")?.textContent || "",
+      };
+    })()`);
+    assert.equal(got.scope, "Whole session");
+    assert.match(got.facts, /Whole session \$[\d,.]+ · [^·]+ · [\d,]+ requests?$/);
+    assert.equal(got.note, "In this range, by session; click a row to read its conversation");
+    assert.deepEqual(pageErrors, []);
+  });
+
+  test("a session panel writes its counts with thousands separators, as the rest of the page does", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    ledger.merge(
+      Array.from({ length: 1200 }, (_, i) => ({
+        ...makeMockRows()[0],
+        t: new Date(now - (i + 1) * 60_000).toISOString(),
+        route_id: 74000 + i,
+        session: "sess-many-01",
+      })),
+    );
+    try {
+      await openSessionPanel(1316, "light", "sess-many-01");
+      const got = await evalIn<{ facts: string; range: string }>(`({
+        facts: document.querySelector(".sp .sp-facts")?.textContent || "",
+        range: document.querySelector(".sp .sp-range")?.textContent || "",
+      })`);
+      assert.match(got.facts, /· 1,200 requests$/);
+      assert.match(got.range, / of 1,200$/);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 21 * 3600_000, now, routeIn(74000, 75200));
+    }
+  });
+
   test("Back from a session's requests shows its panel with every page it had loaded, where it was scrolled", async () => {
     assert.ok(ledger);
     clearErrors();
@@ -13983,6 +14026,81 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     } finally {
       dropPrefixed(now);
     }
+  });
+
+  test("accounts: by urgency the group header alone counts the accounts needing attention; by name the summary counts them", async () => {
+    clearErrors();
+    await setViewport(1316, 900, false);
+    await withAccounts(async () => {
+      const read = () =>
+        evalIn<{ summary: string[]; heads: string[] }>(`({
+          summary: [...document.querySelectorAll(".acct-summary > span")].map((el) => el.textContent),
+          heads: [...document.querySelectorAll(".acct-group-head")].map((el) => el.textContent),
+        })`);
+      await goto(accountsUrl("period=7d"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".acct-group-head"))`));
+      const urgent = await read();
+      const n = Number(/^Needs attention \((\d+)\)$/.exec(urgent.heads[0])?.[1]);
+      assert.ok(n > 0, JSON.stringify(urgent.heads));
+      assert.ok(!urgent.summary.some((x) => x.startsWith("Needs attention")), JSON.stringify(urgent.summary));
+      await goto(accountsUrl("period=7d&asort=name"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .acct-row[data-row]"))`));
+      const byName = await read();
+      assert.deepEqual(byName.heads, []);
+      assert.ok(byName.summary.includes(`Needs attention ${n}`), JSON.stringify(byName.summary));
+      assert.deepEqual(pageErrors, []);
+    });
+  });
+
+  test("accounts: a note says the rows show the state now and the range sets the In range figures, whole at 1316px and on a phone", async () => {
+    clearErrors();
+    await withAccounts(async () => {
+      for (const [width, phone] of [
+        [1316, false],
+        [390, true],
+      ] as const) {
+        await setViewport(width, 844, phone);
+        for (const lang of ["en", "zh"]) {
+          await goto(accountsUrl("period=7d").replace("lang=en", `lang=${lang}`));
+          await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .acct-row[data-row]"))`));
+          const note = await evalIn<{ text: string; right: number } | null>(`(() => {
+            const el = document.querySelector(".acct-summary .acct-scope");
+            return el && { text: el.textContent, right: el.getBoundingClientRect().right };
+          })()`);
+          assert.equal(note?.text, say(lang, "Rows show the state now; the range sets the In range figures"));
+          assert.ok(note.right <= width, `${lang} ${width}: ${note.right}`);
+        }
+      }
+      assert.deepEqual(pageErrors, []);
+    });
+  });
+
+  test("accounts: two upstream keys of one name read apart by the ends of their fingerprints; other rows keep their names", async () => {
+    clearErrors();
+    await setViewport(1316, 900, false);
+    await withAccounts(async (fx) => {
+      assert.ok(ledger);
+      ledger.merge(
+        ["fp7c41aa90", "fp2b51aa90"].map((fp, i) => ({
+          ...fx.rows[0],
+          route_id: ROUTE_BASE + 950 + i,
+          provider: "anthropic",
+          providerName: "Anthropic",
+          providerAccount: "",
+          providerKeyId: fp,
+          providerKeyName: "Team key",
+        })),
+      );
+      await goto(accountsUrl("period=7d&asort=name"));
+      const names = `Object.fromEntries([...document.querySelectorAll(".view-stage .acct-row[data-row^='a:']")]
+        .map((r) => [r.dataset.row, r.querySelector(".acct-name b").textContent]))`;
+      await waitFor(async () => Object.keys(await evalIn<Record<string, string>>(names)).some((k) => k.includes("fp")));
+      const got = await evalIn<Record<string, string>>(names);
+      const twins = Object.entries(got).filter(([k]) => k.startsWith("a:anthropic/"));
+      assert.deepEqual(twins.map(([, name]) => name).sort(), ["Team key · …41aa90", "Team key · …51aa90"]);
+      assert.equal(got["a:gemini/g1@example.com"], "g1@example.com");
+      assert.deepEqual(pageErrors, []);
+    });
   });
 
   test("accounts: the filter bar keeps one row at 1316px and the list's states sit beside its sort, each whole on a phone, in English and Chinese", async () => {

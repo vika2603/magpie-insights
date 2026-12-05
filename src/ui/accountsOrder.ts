@@ -2,6 +2,7 @@
 // sends, by the rules the page shares with the service (shared/accountState.ts). Cost never decides the order, and a
 // refresh keeps the order the rows were shown in.
 import {
+  blockingWindow,
   capped,
   isCooling,
   isFailing,
@@ -39,11 +40,40 @@ export const accountName = (a: AccountRow, beside = false): string => namedAccou
 
 const nameKey = (a: AccountRow): string => `${accountName(a, true)}\u0001${a.providerName}\u0001${a.id}`;
 
+/**
+ * Tags for accounts whose rows would read the same, by name, provider and plan, such as two upstream keys of one
+ * name: the shortest end of each one's id, from four characters on, that no other account of its group ends with.
+ * Accounts whose rows read otherwise have none.
+ */
+export function twinTags(list: readonly AccountRow[]): Map<string, string> {
+  const groups = new Map<string, AccountRow[]>();
+  for (const a of list) {
+    const k = `${accountName(a, true)}\u0001${a.providerName}\u0001${a.plan}`.toLowerCase();
+    groups.set(k, [...(groups.get(k) || []), a]);
+  }
+  const out = new Map<string, string>();
+  for (const twins of groups.values()) {
+    if (twins.length < 2) continue;
+    const ids = twins.map((a) => a.id.toLowerCase());
+    twins.forEach(({ id }, i) => {
+      let n = Math.min(4, id.length);
+      while (n < id.length && ids.some((o, j) => j !== i && o.endsWith(ids[i].slice(-n)))) n++;
+      out.set(id, n < id.length ? `…${id.slice(-n)}` : id);
+    });
+  }
+  return out;
+}
+
 /** The row's two window slots: the first two windows that stop the account, in magpie's order. */
 export const slotWindows = (a: AccountRow): QuotaPace[] => a.windows.filter((w) => w.stops).slice(0, 2);
 
-/** The next reset of a window that stops the account. */
+/**
+ * When the account's row says it resets: for a used-up account, when it serves again (blockingWindow, as the hub
+ * says); otherwise the next reset of a window that stops it.
+ */
 export function nextReset(a: AccountRow, now: number): number | null {
+  const blocked = blockingWindow(a, now);
+  if (blocked) return msOf(blocked.resetsAt);
   let soonest: number | null = null;
   for (const w of a.windows) {
     const at = w.stops ? msOf(w.resetsAt) : null;

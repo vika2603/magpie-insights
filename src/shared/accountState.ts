@@ -58,6 +58,19 @@ export const liveStops = (a: Pick<AccountRow, "windows">, now: number): QuotaPac
   a.windows.filter((w) => w.stops && !resetPassed(w, now));
 
 /**
+ * The used-up stopping window that resets last, whose reset frees the account: it serves again only once every
+ * used-up window has reset. A window without a known reset counts as the last. Null while none is used up.
+ */
+export function blockingWindow(a: Pick<AccountRow, "windows">, now: number): QuotaPace | null {
+  let last: QuotaPace | null = null;
+  for (const w of liveStops(a, now)) {
+    if (w.used < 100) continue;
+    if (!last || (msOf(w.resetsAt) ?? Infinity) > (msOf(last.resetsAt) ?? Infinity)) last = w;
+  }
+  return last;
+}
+
+/**
  * When a window's forecast says it runs out, while the forecast stands: until it lapses (`etaUntil`), the window
  * having stopped rising, and while it is not used up. A time that has passed meanwhile is now.
  */

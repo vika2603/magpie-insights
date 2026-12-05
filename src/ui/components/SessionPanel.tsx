@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { requestsText } from "../../shared/causes";
 import { t } from "../../shared/i18n";
 import type {
   NoTextReason,
@@ -25,7 +26,7 @@ import type {
   SessionSubagent,
   SessionTurn,
 } from "../../shared/session";
-import { fmtCompact, fmtDuration, fmtMoney, fmtMs } from "../format";
+import { fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtMs } from "../format";
 import { useRestoreHold } from "../scrollRestore";
 import { forgetFor, keepFor, restoredFor } from "../stepMemory";
 import { call, failureMessage, mode } from "../transport";
@@ -349,7 +350,7 @@ function turnLine(x: SessionTurn): string {
 /** A subagent in a line: its requests, models, cost and the times of its first and last request. */
 function subagentLine(x: SessionSubagent): string {
   return [
-    t("{n} requests", { n: x.requests }),
+    requestsText(x.requests),
     x.models.slice(0, 2).join(", "),
     fmtMoney(x.cost),
     `${x.first.slice(11, 19)}–${x.last.slice(11, 19)}`,
@@ -374,10 +375,10 @@ function MoreParts({ part, onLoad }: { part: SessionPart; onLoad: (ref: string) 
             onLoad(part.ref as string);
           }}
         >
-          {busy ? t("Loading…") : t("Show {n} more parts", { n: part.hidden ?? 0 })}
+          {busy ? t("Loading…") : t("Show {n} more parts", { n: fmtCount(part.hidden ?? 0) })}
         </button>
       ) : (
-        <span>{t("{n} more parts not shown", { n: part.hidden ?? 0 })}</span>
+        <span>{t("{n} more parts not shown", { n: fmtCount(part.hidden ?? 0) })}</span>
       )}
     </div>
   );
@@ -840,10 +841,11 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
   if (view) shown = view.source === "timeline" ? view.timeline : view.parts;
   let range = "";
   if (view && shown.length) {
-    const span = { from: view.start + 1, to: shown[shown.length - 1].at + 1 };
+    const span = { from: fmtCount(view.start + 1), to: fmtCount(shown[shown.length - 1].at + 1) };
     if (view.source === "cli") range = t("Parts {from}–{to}", span);
-    else if (view.source === "timeline") range = t("Requests {from}–{to} of {n}", { ...span, n: view.total ?? 0 });
-    else range = t("Recorded requests {from}–{to} of {n}", { ...span, n: view.total ?? 0 });
+    else if (view.source === "timeline")
+      range = t("Requests {from}–{to} of {n}", { ...span, n: fmtCount(view.total ?? 0) });
+    else range = t("Recorded requests {from}–{to} of {n}", { ...span, n: fmtCount(view.total ?? 0) });
   }
   const collapse = onClose && (
     <button type="button" className="text" onClick={() => onClose(rowKey)}>
@@ -886,12 +888,12 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
                   {[
                     head.agent,
                     head.models.slice(0, 2).join(", ") + (head.models.length > 2 ? ` +${head.models.length - 2}` : ""),
-                    fmtMoney(head.cost),
-                    fmtDuration(head.durationMs),
-                    t("{n} requests", { n: head.calls }),
                   ]
                     .filter(Boolean)
-                    .join(" · ")}
+                    .map((x) => `${x} · `)
+                    .join("")}
+                  <span className="sp-scope">{t("Whole session")}</span>{" "}
+                  {[fmtMoney(head.cost), fmtDuration(head.durationMs), requestsText(head.calls)].join(" · ")}
                 </span>
               )}
               {head?.folder && (

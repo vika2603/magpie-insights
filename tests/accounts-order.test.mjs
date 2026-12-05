@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { build } from "../src/server/build.ts";
+import { mergeNeeds } from "../src/shared/needs.ts";
 import { DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 
 async function pageModule() {
@@ -423,6 +424,47 @@ test("accounts: a window read as used up runs out no more, though its forecast h
   });
   assert.equal(windowRunOut(w, NOW), null);
   assert.equal(runOutAt(account("full", { windows: [w] }), NOW), null);
+});
+
+test("accounts: a used-up account's row resets when its last used-up window does, the time Overview names", async () => {
+  const { nextReset } = await pageModule();
+  const fiveReset = NOW + 2 * HOUR;
+  const weekReset = NOW + 2 * DAY + 15 * HOUR;
+  const windows = (five, week) => [
+    win("5 hours", five, { resetsAt: iso(fiveReset) }),
+    win("7 days", week, { resetsAt: iso(weekReset) }),
+  ];
+  const usedUp = (a) => {
+    const [x] = mergeNeeds({ open: [], accounts: [a], keys: null, now: NOW });
+    return [x.kind, x.window, Date.parse(x.reset)];
+  };
+  const week = account("week", { windows: windows(40, 100) });
+  assert.equal(nextReset(week, NOW), weekReset);
+  assert.deepEqual(usedUp(week), ["usedUp", "7 days", weekReset]);
+  // Both used up: it serves again only once the later one resets.
+  const both = account("both", { windows: windows(100, 100) });
+  assert.equal(nextReset(both, NOW), weekReset);
+  assert.deepEqual(usedUp(both), ["usedUp", "7 days", weekReset]);
+  // Nothing used up: the next reset.
+  assert.equal(nextReset(account("calm", { windows: windows(40, 60) }), NOW), fiveReset);
+});
+
+test("accounts: rows that would read the same get the shortest end of their ids that tells them apart; the others none", async () => {
+  const { twinTags } = await pageModule();
+  const key = (id, o = {}) =>
+    account(id, { provider: "anthropic", providerName: "Anthropic", account: "Team key", keyServed: true, ...o });
+  const tags = twinTags([
+    key("anthropic/fp9a1c2b7d"),
+    key("anthropic/fp4d1c2b7d"),
+    key("anthropic/fp00ff11"),
+    key("anthropic/fp22ee33", { plan: "Scale" }),
+    account("claude/solo@a"),
+  ]);
+  assert.deepEqual(Object.fromEntries(tags), {
+    "anthropic/fp9a1c2b7d": "…a1c2b7d",
+    "anthropic/fp4d1c2b7d": "…d1c2b7d",
+    "anthropic/fp00ff11": "…ff11",
+  });
 });
 
 test("accounts: forecasts of 24 hours or more round to the half day, shorter ones to the hour", async () => {

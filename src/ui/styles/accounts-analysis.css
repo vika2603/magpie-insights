@@ -44,6 +44,9 @@ td[tabindex] {
 .acct-summary .sep {
   color: var(--muted);
 }
+.acct-summary .acct-scope {
+  margin-left: auto;
+}
 .acct-summary .acct-jump {
   margin: 0 -3px;
   padding: 2px 5px;

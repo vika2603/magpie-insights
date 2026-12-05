@@ -51,6 +51,9 @@ td.sess-cell .cut {
   color: var(--fg-2);
   font-weight: 600;
 }
+.sp-scope {
+  color: var(--fg-2);
+}
 .sp-title {
   min-width: 0;
   max-width: 100%;

@@ -43,6 +43,7 @@ import {
   orderAccounts,
   orderKeys,
   slotWindows,
+  twinTags,
 } from "../accountsOrder";
 import { SegGroup } from "../components/Controls";
 import { ArrowIcon, ExpandCaret } from "../components/Icons";
@@ -203,9 +204,15 @@ interface RowModel {
   whenTone: "" | "warn-text";
 }
 
-function rowModel(a: AccountRow, now: number): RowModel {
+/** The account's name on its row, with its twinTags tag where another row would read the same. */
+const rowName = (a: AccountRow, tag = "", beside = true): string => {
+  const name = accountName(a, beside);
+  return tag ? `${name} · ${tag}` : name;
+};
+
+function rowModel(a: AccountRow, now: number, tag: string): RowModel {
   // The provider shows under the name.
-  const name = accountName(a, true);
+  const name = rowName(a, tag);
   const sub = [a.providerName, a.plan].filter(Boolean).join(" ");
   const slots: (SlotModel | null)[] = slotWindows(a).map((w) => ({
     name: quotaWindowName(w.name),
@@ -1155,8 +1162,9 @@ export function AccountsView({
     if (at !== null && (!first || at < first.at)) first = { a, at };
   }
   const nearKeys = keys.filter((k) => nearBudget(k, now)).length;
+  const tags = twinTags(d.accounts);
   const nameButton = (a: AccountRow) => {
-    const name = accountName(a);
+    const name = rowName(a, tags.get(a.id), false);
     return (
       <button
         key={a.id}
@@ -1170,7 +1178,9 @@ export function AccountsView({
     );
   };
   const summary: React.ReactNode[] = [];
-  if (urgentNow.length) summary.push(<span key="n">{t("Needs attention {n}", { n: urgentNow.length })}</span>);
+  // By urgency, the list's own group header counts them.
+  if (urgentNow.length && acctSort !== "urgent")
+    summary.push(<span key="n">{t("Needs attention {n}", { n: urgentNow.length })}</span>);
   if (newlyUrgent.length) {
     summary.push(
       <span key="new">
@@ -1203,7 +1213,13 @@ export function AccountsView({
       const key = rowKeyOf("a", id);
       const isOpen = open === key;
       return (
-        <AccountItem key={id} m={rowModel(a, now)} open={isOpen} onToggle={onToggle} onClose={onClose}>
+        <AccountItem
+          key={id}
+          m={rowModel(a, now, tags.get(id) || "")}
+          open={isOpen}
+          onToggle={onToggle}
+          onClose={onClose}
+        >
           {isOpen ? panelOf(a) : null}
         </AccountItem>
       );
@@ -1322,16 +1338,15 @@ export function AccountsView({
   return (
     <>
       <div className="acct-summary" aria-live="polite">
-        {summary.length ? (
-          summary.map((x, i) => (
-            <React.Fragment key={i}>
-              {i > 0 && <span className="sep">·</span>}
-              {x}
-            </React.Fragment>
-          ))
-        ) : (
-          <span className="faint">{t("No account needs attention")}</span>
-        )}
+        {summary.length
+          ? summary.map((x, i) => (
+              <React.Fragment key={i}>
+                {i > 0 && <span className="sep">·</span>}
+                {x}
+              </React.Fragment>
+            ))
+          : !urgentNow.length && <span className="faint">{t("No account needs attention")}</span>}
+        <span className="acct-scope faint">{t("Rows show the state now; the range sets the In range figures")}</span>
       </div>
       <div className="section">
         <span className="label">{t("Upstream accounts")}</span>
