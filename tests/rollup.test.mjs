@@ -167,7 +167,7 @@ test("rollup: a rolled-up day whose segment cannot be read is fetched again", as
   assert.equal(logged.length, 1);
 });
 
-test("rollup: rowsFor puts back as rows a rolled-up day a window starts within an entry of, and keeps at most four such days", async () => {
+test("rollup: rowsFor puts back as rows a rolled-up day a window starts within an entry of, and a save keeps at most four such days", async () => {
   const l = await restored();
   const ref = inMemory(l);
   const frozen = [...l.frozen].sort((a, b) => a - b);
@@ -188,7 +188,9 @@ test("rollup: rowsFor puts back as rows a rolled-up day a window starts within a
     const readied = l.rowsFor([{ start, end: NOW }]);
     assert.ok(!l.frozen.has(d));
     assert.equal(rowsFrom(readied, start), rowsFrom(ref.rows, start));
-    // OPEN_DAYS in ledger.ts.
+    // Rolled up again only by a save, which has nothing to write here; OPEN_DAYS in ledger.ts.
+    await l.save();
+    assert.ok(!l.frozen.has(d), "the day needed last stays rows");
     assert.ok(frozen.filter((x) => !l.frozen.has(x)).length <= 4, "days put back before the last four are rolled up");
   }
 });
@@ -275,4 +277,15 @@ test("rollup: the accounts view readies its rows once, quota cycles included, so
   const again = await build(withCycles, l, "accounts", q());
   assert.equal(reads, 0, "days read back from disk");
   assert.equal(JSON.stringify(again.data), JSON.stringify(first.data));
+
+  // Polls bring rows: each time the states and then the filter lists are worked out again. The lists' read puts back
+  // no day, so the days the states put back stay rows for the next build.
+  for (const [k, t] of [NOW - 120000, NOW - 60000].entries()) {
+    const row = { t: new Date(t).toISOString(), route_id: k + 1, provider: "claude", model: "m", status: 200 };
+    l.merge([row]);
+    ref.merge([row]);
+    const merged = await build(withCycles, l, "accounts", q());
+    assert.equal(reads, 0, `days read back from disk after poll ${k + 1}`);
+    assert.equal(JSON.stringify(merged.data), JSON.stringify((await build(withCycles, ref, "accounts", q())).data));
+  }
 });

@@ -91,6 +91,25 @@ test("folders: a folder the trace names later reaches views built before it", as
   assert.equal(l.version, version, "a folder already known changes nothing");
 });
 
+test("folders: a session whose routes name several folders takes the last, and the same trace read again changes nothing", () => {
+  const l = ledgerOf([req(Date.now() - HOUR, { session: "s1" })]);
+  const routes = [
+    { session: "s1", folder: "work/app" },
+    { session: "s1", folder: "work/lib" },
+    { session: "s1", folder: "work/app" },
+    { session: "s1", folder: "tools/cli" },
+  ];
+  l.noteFolders(routes);
+  assert.equal(l.folders.get("s1"), "tools/cli");
+  const version = l.version;
+  l.noteFolders(routes);
+  l.noteFolders(routes);
+  assert.equal(l.version, version, "a trace read again moves no version, which every cached view and memo is keyed on");
+  l.noteFolders([...routes, { session: "s1", folder: "work/app" }]);
+  assert.equal(l.folders.get("s1"), "work/app");
+  assert.equal(l.version, version + 1);
+});
+
 test("folders: a session's folder in the live trace the assistant reads is noted in the ledger", async () => {
   const l = ledgerOf([req(Date.now() - HOUR, { session: "s1" })]);
   const magpie = traceOf([{ session: "s1", folder: "work/app", done: true }]);

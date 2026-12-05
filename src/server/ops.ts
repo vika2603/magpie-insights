@@ -374,7 +374,9 @@ export function createOps(options: OpsOptions): Ops {
     };
     try {
       if (view !== "ai") await ledger.freshen(FRESH_MS, FRESH_WAIT_MS);
-      const omitLists = ledger.ready && held.lists === filterOptions(ledger).version;
+      // The hub has no filters, so it sends no option lists: a page that has none asks for them with the next view
+      // that has filters, and the lists are not worked out again after each poll only for the hub.
+      const omitLists = view === "hub" || (ledger.ready && held.lists === filterOptions(ledger).version);
       const names = await currentNames(magpie);
       const [{ days, ...built }, models, imageModels] = await Promise.all([
         loadView(view, q, omitLists, names),

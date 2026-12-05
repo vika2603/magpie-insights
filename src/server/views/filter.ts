@@ -134,6 +134,16 @@ interface OptionsMemo {
 
 const MEMO = "filter.options";
 
+/** The day totals alone of a ledger version, and each UTC day's totals by magpie date they were added from. */
+interface DaysMemo {
+  tb: RowTable;
+  version: number;
+  days: Map<number, DaySums["dates"]>;
+  dayList: DayOption[];
+}
+
+const DAYS_MEMO = "filter.days";
+
 const emptyValues = (): ValueSums => LIST_FILTERS.map(() => new Map());
 
 /** Adds the rows lo ≤ i < hi of `tb` with start ≤ t < end to `values`. */
@@ -159,6 +169,13 @@ function addValues(tb: RowTable, lo: number, hi: number, start: number, end: num
 
 /** Sums of UTC day d's rows, lo ≤ i < hi, with its values when `whole`, the day lying wholly in the window. */
 function sumDay(tb: RowTable, lo: number, hi: number, whole: boolean): DaySums {
+  const values = whole ? emptyValues() : null;
+  if (values) addValues(tb, lo, hi, -Infinity, Infinity, values);
+  return { dates: sumDates(tb, lo, hi), values };
+}
+
+/** Totals of the rows lo ≤ i < hi of `tb` by magpie date. */
+function sumDates(tb: RowTable, lo: number, hi: number): DaySums["dates"] {
   const dates: DaySums["dates"] = new Map();
   for (let i = lo; i < hi; i++) {
     const date = tb.day.at(i);
@@ -167,10 +184,24 @@ function sumDay(tb: RowTable, lo: number, hi: number, whole: boolean): DaySums {
     if (isUsage(tb, i)) costInto(total.cost, tb, i);
     if (isRequest(tb, i)) total.calls += tb.weight(i);
   }
-  const values = whole ? emptyValues() : null;
-  if (values) addValues(tb, lo, hi, -Infinity, Infinity, values);
-  return { dates, values };
+  return dates;
 }
+
+/** Adds a UTC day's totals by magpie date to `into`. */
+function addDates(into: DaySums["dates"], from: DaySums["dates"]): void {
+  for (const [date, x] of from) {
+    let total = into.get(date);
+    if (!total) into.set(date, (total = { cost: new CostSum(), calls: 0 }));
+    addParts(total.cost, x.cost.costHi, x.cost.costMid, x.cost.costLo);
+    total.calls += x.calls;
+  }
+}
+
+/** The date picker's days, newest first. */
+const dayListOf = (dates: DaySums["dates"]): DayOption[] =>
+  [...dates]
+    .map(([date, x]) => ({ date, cost: x.cost.value(), calls: x.calls }))
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
 
 /**
  * The option lists and day totals, worked out again only for the UTC days whose rows changed since
@@ -200,12 +231,7 @@ function optionsMemo(ledger: LedgerReader, now: number): OptionsMemo {
     if (!sums || (whole && (!sums.values || memo?.lang !== lang))) sums = sumDay(tb, lo, hi, whole);
     else if (!whole) sums.values = null;
     days.set(d, sums);
-    for (const [date, x] of sums.dates) {
-      let total = dates.get(date);
-      if (!total) dates.set(date, (total = { cost: new CostSum(), calls: 0 }));
-      addParts(total.cost, x.cost.costHi, x.cost.costMid, x.cost.costLo);
-      total.calls += x.calls;
-    }
+    addDates(dates, sums.dates);
     if (sums.values) {
       for (let j = 0; j < values.length; j++) {
         for (const [id, x] of sums.values[j]) {
@@ -229,9 +255,7 @@ function optionsMemo(ledger: LedgerReader, now: number): OptionsMemo {
     lists[key] = ordered.map(({ id, name, extra }) => ({ id, name, extra }));
   });
   const version = crypto.createHash("sha256").update(JSON.stringify(lists)).digest("hex").slice(0, 16);
-  const dayList = [...dates]
-    .map(([date, x]) => ({ date, cost: x.cost.value(), calls: x.calls }))
-    .sort((a, b) => (a.date < b.date ? 1 : -1));
+  const dayList = dayListOf(dates);
   const value = { ...lists, version } as FilterOptions;
   const next: OptionsMemo = { tb, version: ledger.version, lang, days, lists: value, dayList };
   ledger.memos.set(MEMO, next);
@@ -247,7 +271,29 @@ export function filterOptions(ledger: LedgerReader, now = Date.now()): FilterOpt
   return optionsMemo(ledger, now).lists;
 }
 
-/** Cost and request count of each of magpie's days, newest first, for the date picker. */
-export function dayOptions(ledger: LedgerReader, now = Date.now()): DayOption[] {
-  return optionsMemo(ledger, now).dayList;
+/**
+ * Cost and request count of each of magpie's days, newest first, for the date picker. They come with the option
+ * lists while those are current; else they are worked out alone, again only for the UTC days whose rows changed, so
+ * a view that sends no lists, as the hub, does not work out the lists after each poll.
+ */
+export function dayOptions(ledger: LedgerReader): DayOption[] {
+  const tb = ledger.rowsFor([]);
+  const lists = ledger.memos.get(MEMO) as OptionsMemo | undefined;
+  if (lists?.tb === tb && lists.version === ledger.version) return lists.dayList;
+  const memo = ledger.memos.get(DAYS_MEMO) as DaysMemo | undefined;
+  if (memo?.tb === tb && memo.version === ledger.version) return memo.dayList;
+  const changed = memo?.tb === tb ? ledger.changedDays(memo.version) : null;
+  const days = new Map<number, DaySums["dates"]>();
+  const dates: DaySums["dates"] = new Map();
+  for (let lo = 0; lo < tb.n; ) {
+    const d = Math.floor(tb.t[lo] / DAY);
+    const hi = tb.lowerBound((d + 1) * DAY);
+    const sums = (changed && !changed.has(d) && memo?.days.get(d)) || sumDates(tb, lo, hi);
+    days.set(d, sums);
+    addDates(dates, sums);
+    lo = hi;
+  }
+  const dayList = dayListOf(dates);
+  ledger.memos.set(DAYS_MEMO, { tb, version: ledger.version, days, dayList });
+  return dayList;
 }

@@ -96,7 +96,7 @@ export const KEEP_DAYS = 366;
 /** How long close() may take by default. */
 const CLOSE_MS = 2000;
 
-/** Rolled-up days a view had read back from their segments that stay rows: see Ledger.rowsFor. */
+/** Rolled-up days a view had read back from their segments that stay rows after a save: see Ledger.rowsFor. */
 const OPEN_DAYS = 4;
 /**
  * Ledger.rowsFor puts back the entries within this much of a window's ends, as views take the time
@@ -481,11 +481,16 @@ export class Ledger implements LedgerReader {
   /**
    * Takes the project folders of the sessions of magpie's trace routes. A change bumps the version,
    * so cached views, pivots and option lists by folder follow it.
+   * Each route names the folder its own request said, so a session's routes may name several; the
+   * last route's stands, as magpie keeps the one said last. Taking them route by route would set such
+   * a session's folder back and forth, and bump the version, at every read of the same trace.
    */
   noteFolders(routes: readonly Pick<TraceRoute, "session" | "folder">[]): void {
+    const last = new Map<string, string>();
+    for (const { session, folder } of routes) if (session && folder) last.set(session, folder);
     let changed = false;
-    for (const { session, folder } of routes) {
-      if (!session || !folder || this.folders.get(session) === folder) continue;
+    for (const [session, folder] of last) {
+      if (this.folders.get(session) === folder) continue;
       this.folders.set(session, folder);
       changed = true;
     }
@@ -506,8 +511,8 @@ export class Ledger implements LedgerReader {
   }
 
   /**
-   * Writes the days that changed and then the index, and rolls up the old days saved; skipped when
-   * nothing changed or once stopped.
+   * Writes the days that changed and then the index, and rolls up the old days saved; with nothing
+   * changed, only rolls them up. Skipped once stopped.
    */
   async save(): Promise<void> {
     if (!this.stopped) await this.write(() => this.stopped);
@@ -541,7 +546,12 @@ export class Ledger implements LedgerReader {
 
   private async writeNow(abort: () => boolean): Promise<void> {
     const store = this.store;
-    if (!store || !this.ready || !this.unsaved()) return;
+    if (!store || !this.ready) return;
+    // Days views put back are rolled up again even when nothing is to be written.
+    if (!this.unsaved()) {
+      if (!this.stopped) this.freezeOld();
+      return;
+    }
     const meta = this.metaState();
     const dirty = this.dirty;
     const days = [...dirty.keys()].sort((a, b) => a - b);
@@ -588,7 +598,10 @@ export class Ledger implements LedgerReader {
     this.frozen.add(d);
   }
 
-  /** Rolls up the days older than ROW_DAYS that are saved whole and unchanged since, but those views put back. */
+  /**
+   * Rolls up the days older than ROW_DAYS that are saved whole and unchanged since, but the OPEN_DAYS
+   * views put back and needed last.
+   */
   freezeOld(now = this.now()): void {
     const store = this.store;
     if (!store) return;
@@ -665,9 +678,9 @@ export class Ledger implements LedgerReader {
   /**
    * The rows readied for views of `windows`: rolled-up days that a window starts or ends within an
    * entry of are put back as rows first, so every entry lies within each window or outside it. The
-   * days put back stay rows while they are among the OPEN_DAYS needed last. Without windows the
-   * rows are left as they are, for reads that cut no entry. The table is valid only synchronously:
-   * a later rowsFor with windows, a merge or a thaw may move its rows.
+   * next save rolls up again the days put back that are not among the OPEN_DAYS needed last. Without
+   * windows the rows are left as they are, for reads that cut no entry. The table is valid only
+   * synchronously: a later rowsFor with windows, a merge or a thaw may move its rows.
    */
   rowsFor(windows: readonly TimeWindow[]): RowTable {
     if (windows.length) this.prepare(windows);
@@ -685,14 +698,12 @@ export class Ledger implements LedgerReader {
     }
     for (const d of need) this.thaw(d);
     for (const d of need) this.opened.set(d, ++this.openSeq);
+    // The days are rolled up again at the next save (freezeOld), not here: views that cut different days would each
+    // roll up the others' days and read them back from disk at their next build. The account states cut the days of
+    // every quota cycle, more than OPEN_DAYS on a gateway with many accounts.
     if (this.opened.size <= OPEN_DAYS) return;
     const old = [...this.opened].sort((a, b) => a[1] - b[1]);
-    for (const [d] of old.slice(0, this.opened.size - OPEN_DAYS)) {
-      if (need.has(d)) continue;
-      this.opened.delete(d);
-      if (!this.dirty.has(d) && this.store?.whole(d) && d < this.rowFrom()) this.freeze(d);
-    }
-    this.rows.compactEntries();
+    for (const [d] of old.slice(0, this.opened.size - OPEN_DAYS)) if (!need.has(d)) this.opened.delete(d);
   }
 
   /**

@@ -52,6 +52,23 @@ test("lists: a poll that adds rows of values already listed leaves the lists out
   );
 });
 
+test("lists: the hub, which has no filters, sends no lists, and the next view a page without them opens sends them", async () => {
+  const now = Date.now();
+  const l = ledgerOf([req(now - 2 * HOUR, { cost: 2 }), req(now - HOUR, { model: "m2", cost: 1 })]);
+  const ops = opsOf(l);
+  const hub = await view(ops, "view=hub&period=7d");
+  assert.equal(hub.error, undefined);
+  assert.equal(hub.lists, undefined);
+  assert.equal((await ops.pageState(new URLSearchParams("view=hub&period=7d"), "token")).body.lists, undefined);
+  // From the cache too.
+  assert.equal((await view(ops, "view=hub&period=7d")).lists, undefined);
+  const usage = await view(ops, "view=usage&period=7d");
+  assert.deepEqual(
+    usage.lists.model.map((m) => m.id),
+    ["m1", "m2"],
+  );
+});
+
 test("lists: subagents are listed newest first", () => {
   const now = Date.now();
   const l = ledgerOf([
@@ -91,7 +108,7 @@ test("lists: worked out again for the days that changed, they equal the lists of
   const same = () => {
     const ref = fresh(l);
     assert.deepEqual(filterOptions(l, now), filterOptions(ref, now));
-    assert.deepEqual(dayOptions(l, now), dayOptions(ref, now));
+    assert.deepEqual(dayOptions(l), dayOptions(ref));
   };
   same();
   // Today, a day within the 90 days, the day they start in and a day before them.
@@ -103,4 +120,28 @@ test("lists: worked out again for the days that changed, they equal the lists of
   same();
   withLang("zh", same);
   same();
+});
+
+test("lists: the day totals worked out alone, again for the days that changed, equal those of the lists", () => {
+  const now = Date.now();
+  const at = (days, hours = 0) => now - days * DAY - hours * HOUR;
+  const rows = [];
+  for (let d = 0; d < 40; d += 2) for (let k = 0; k < 3; k++) rows.push(req(at(d, k * 5), { cost: (d % 5) + k }));
+  const l = ledgerOf(rows);
+  // Asked first, before any lists of the same version, as the hub asks.
+  const alone = () => {
+    const days = dayOptions(l);
+    assert.deepEqual(days, dayOptions(fresh(l)));
+    return days;
+  };
+  const first = alone();
+  assert.equal(callsOf(first), rows.length);
+  l.merge([req(at(0, 0.5), { cost: 7 }), req(at(10, 1), { cost: 3 })]);
+  assert.equal(callsOf(alone()), rows.length + 2);
+  l.drop(at(21), at(19));
+  alone();
+  // Once the lists are worked out for the version, the days come with them.
+  const days = dayOptions(l);
+  filterOptions(l);
+  assert.deepEqual(dayOptions(l), days);
 });

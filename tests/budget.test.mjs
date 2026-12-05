@@ -42,11 +42,20 @@ const REF_CALIBRATION_MS = 20;
 const LOAD_BUDGET = 105;
 /**
  * Each view measured: the query that builds it, the references a build may take (the median over
- * the rounds), and the KiB of its answer to a page that has the option lists.
+ * the rounds), the KiB of its answer to a page that has the option lists, and for some, the references
+ * the same answer may take when asked again at the end of the round. The hub has no filters and sends
+ * no lists, so its KiB are those of its answer to a page that has none, as when the page opens on it.
+ *
+ * An answer asked again comes from the service's view cache, as nothing it reads changed: the stub's
+ * trace changes at every read, as a busy gateway's does, but the views that read it in between must
+ * leave the other views' cache entries and the ledger's version alone. On the Mac below, an answer
+ * from the cache took 0.05 to 0.08 references (Accounts' 297 KiB took 0.22), a build of these views
+ * 0.34 to 1.3, and one built anew because the ledger's version moved in between, which also works out
+ * the memos over every row again, 0.7 to 2.4.
  */
 const VIEW_BUDGETS = {
   "usage, all days": ["view=usage&period=all", 3.7, 400],
-  "usage, 30 days": ["view=usage&period=30d", 1, 90],
+  "usage, 30 days": ["view=usage&period=30d", 1, 90, 0.25],
   "usage, a range cut within days": [
     `view=usage&period=custom&from=${dateBefore(200)}&to=${dateBefore(100)}&fromAt=13:07&toAt=09:41`,
     1.4,
@@ -69,15 +78,15 @@ const VIEW_BUDGETS = {
   "records, 30 days": ["view=requests&period=30d&mode=records", 1, 65],
   // With every account paced against its quota history (stubMagpie). The account states that Accounts and the hub
   // read are worked out once per data version, minute, language and answer of magpie's (views/accountState.ts); on a
-  // busy gateway each poll brings rows, so a view built after one works them out anew. Here nothing changes, so the
+  // busy gateway each poll brings rows, so a view built after one works them out anew. Here no rows come, so the
   // views that read them alternate between the default language and English, round after round, and each build
   // works them out (budget-harness.mjs keeps the option lists of each language out of the timings).
-  "accounts, all days": ["view=accounts&period=all", 2, 410],
+  "accounts, all days": ["view=accounts&period=all", 2, 410, 0.6],
   "anomalies, all days": ["view=anomalies&period=all", 1.6, 75],
   "anomalies, all days, records open": ["view=anomalies&period=all&records=1", 1.6, 95],
   // The hub, built under its own id until it takes over `overview`; without an admin key, so with no gateway keys.
-  "hub, 30 days": ["view=hub&period=30d&lang=en", 1, 40],
-  "hub, all days": ["view=hub&period=all", 1.8, 40],
+  "hub, 30 days": ["view=hub&period=30d&lang=en", 1, 40, 0.2],
+  "hub, all days": ["view=hub&period=all", 1.8, 40, 0.2],
   // The saved copy ends yesterday, so the last 24 hours have rows today has not; its previous period is of days kept as
   // rows, so it reads back no rolled-up day that the views after it in a round would have to roll up again.
   "hub, 24 hours": ["view=hub&period=24h&lang=en", 1, 40],
@@ -138,7 +147,47 @@ async function freePort() {
   return port;
 }
 
-/** A magpie with no new records, accounts of the synthetic records with quota windows, and one model. */
+/**
+ * magpie's trace as a busy gateway's reads: another answer at every read, as requests start and end, with 60 routes
+ * of which about half still run, and one account cooling down for the next hour. Most routes are of one session,
+ * whose requests say different working folders now and then, as an agent's do: magpie's trace names each request's
+ * own folder, so the session's routes name several, the newest its usual one. The other sessions name one each.
+ */
+function busyTrace(cooling) {
+  const ROUTES = 60;
+  const until = new Date(Date.now() + 3600000).toISOString();
+  /** The session and folder of the route at position k, oldest first: they stay as the routes move on. */
+  const place = (k) => {
+    if (k % 10 === 9) {
+      const s = 1 + ((k / 10) | 0);
+      return { session: `trace-session-${s}`, folder: `work/project-${s}` };
+    }
+    const odd = { 7: "work/lib", 8: "tools/cli", 10: "docs/site" };
+    return { session: "trace-session-0", folder: odd[k] || "work/app" };
+  };
+  let seq = 0;
+  return () => {
+    seq++;
+    const running = 28 + (seq % 5);
+    const now = Date.now();
+    const routes = Array.from({ length: ROUTES }, (_, k) => {
+      const done = k < ROUTES - running;
+      return {
+        id: seq + k,
+        time: new Date(now - (ROUTES - k) * 2000).toISOString(),
+        done,
+        ...(done ? { status: 200, ms: 1800 } : {}),
+        agent: "agent-0",
+        model: "model-1",
+        provider: cooling.provider,
+        ...place(k),
+      };
+    });
+    return { object: "trace", now: new Date(now).toISOString(), seq, lifted: { [cooling.key]: until }, routes };
+  };
+}
+
+/** A magpie with no new records, accounts of the synthetic records with quota windows, a busy trace, and one model. */
 async function stubMagpie() {
   const accounts = Array.from({ length: 12 }, (_, i) => ({
     provider: `provider-${i}`,
@@ -187,6 +236,7 @@ async function stubMagpie() {
       { name: "week", points: cycles(7 * DAY, Date.parse(q.windows[1].resetsAt), 2.5 * HOUR, 30 + i * 6) },
     ],
   }));
+  const trace = busyTrace({ provider: accounts[0].provider, key: `${accounts[0].provider}@${accounts[0].user}` });
   const srv = http.createServer((req, res) => {
     const url = new URL(req.url, "http://stub");
     const json = (body) => {
@@ -197,7 +247,7 @@ async function stubMagpie() {
     if (url.pathname === "/v1/magpie/quotas") return json({ data: quotas });
     if (url.pathname === "/v1/magpie/quotas/history") return json({ data: history });
     if (url.pathname === "/v1/magpie/accounts") return json({ data: accounts });
-    if (url.pathname === "/v1/magpie/trace") return json({});
+    if (url.pathname === "/v1/magpie/trace") return json(trace());
     if (url.pathname.startsWith("/v1/magpie/")) return json({ data: [] });
     if (url.pathname === "/v1/models") return json({ data: [{ id: "model-1" }] });
     res.writeHead(404, { "Content-Type": "application/json" });
@@ -228,7 +278,11 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
 
   const magpie = await stubMagpie();
   t.after(magpie.close);
-  const views = Object.entries(VIEW_BUDGETS).map(([name, [query]]) => [name, query]);
+  const views = Object.entries(VIEW_BUDGETS).map(([name, [query, , , again]]) => [
+    name,
+    query,
+    { again: again !== undefined, bare: new URLSearchParams(query).get("view") === "hub" },
+  ]);
   const child = spawn(BUN, [HARNESS, SERVER, JSON.stringify(views)], {
     stdio: ["pipe", "pipe", "pipe"],
     env: {
@@ -266,8 +320,12 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
       `peak ${mib(got.peakMB, rss?.peak)}; heap ${mib(got.heapMB, HEAP_BUDGET_MB)}; ` +
       Object.entries(got.views)
         .map(([name, { ms, refs }]) => {
-          const multiple = VIEW_BUDGETS[name][1];
-          return `${name} ${refs.toFixed(2)} of ${multiple} references, ${Math.round(ms)} ms, ${Math.round(got.kb[name])} KiB`;
+          const [, multiple, , againMultiple] = VIEW_BUDGETS[name];
+          const again = got.again[name];
+          const asked = again
+            ? `, again ${again.refs.toFixed(2)} of ${againMultiple} references, ${again.ms.toFixed(1)} ms`
+            : "";
+          return `${name} ${refs.toFixed(2)} of ${multiple} references, ${Math.round(ms)} ms, ${Math.round(got.kb[name])} KiB${asked}`;
         })
         .join("; ") +
       `; ${SESSION_BUDGET.name} ${Math.round(got.session.coldMs)} ms of ${Math.round(SESSION_BUDGET.multiple * got.refMs)} ` +
@@ -285,9 +343,16 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
     else if (!ok) over.push(message);
   };
   within(got.loadMs <= loadBudget, `load took ${Math.round(got.loadMs)} ms, budget ${Math.round(loadBudget)}`);
-  for (const [name, [, multiple, kb]] of Object.entries(VIEW_BUDGETS)) {
+  for (const [name, [, multiple, kb, againMultiple]] of Object.entries(VIEW_BUDGETS)) {
     const { ms, refs } = got.views[name];
     within(refs <= multiple, `${name} took ${refs.toFixed(2)} references (${Math.round(ms)} ms), budget ${multiple}`);
+    if (againMultiple !== undefined) {
+      const again = got.again[name];
+      within(
+        again.refs <= againMultiple,
+        `${name} asked again took ${again.refs.toFixed(2)} references (${again.ms.toFixed(1)} ms), budget ${againMultiple}`,
+      );
+    }
     assert.ok(got.kb[name] <= kb, `${name} sent ${Math.round(got.kb[name])} KiB, budget ${kb}`);
   }
   const sessionBudget = SESSION_BUDGET.multiple * got.refMs;

@@ -1,13 +1,15 @@
 // Run by tests/budget.test.mjs under Bun: times a reference workload, starts the built service in
 // this process (with the environment the test sets), waits for its ledger to load the saved copy,
-// builds each view in argv[3] (a JSON list of [name, query], each in the language its `lang` names)
-// once, reads a session's conversation from
+// builds each view in argv[3] (a JSON list of [name, query, {again, bare}], each in the language its `lang`
+// names) once, reads a session's conversation from
 // magpie's recordings (readSession), then builds MIXED_BUILDS views in turn, then every view in each of
-// ROUNDS rounds, each build right after a run of the reference. Prints one JSON line with the reference's
-// time before the load and over the rounds, the load time, the option lists' size, each view's payload
-// once the page has the lists, its median time over the rounds and the median of its times over the
-// reference's, the session read's times and payload, the number of records listed over all days, the
-// resident memory at ready and its peak, and the JS heap after a full collection.
+// ROUNDS rounds, each build right after a run of the reference, and at the end of each round asks the views
+// marked `again` once more, unchanged. Prints one JSON line with the reference's time before the load and over
+// the rounds, the load time, the option lists' size, each view's payload once the page has the lists (to a page
+// that has none for those marked `bare`), its median time over the rounds and the median of its times over the
+// reference's, the same of the answers asked again,
+// the session read's times and payload, the number of records listed over all days, the resident memory at
+// ready and its peak, and the JS heap after a full collection.
 const server = process.argv[2];
 const views = JSON.parse(process.argv[3]);
 const port = Number(process.env.MAGPIE_INSIGHTS_PORT);
@@ -109,23 +111,24 @@ const langOf = (query) => new URLSearchParams(query).get("lang") || "";
 /** A view that reads neither the account states nor much else: built before a timed build in another language. */
 const primer = (lang) => `view=analysis&period=30d&rows=agent${lang ? `&lang=${lang}` : ""}`;
 /**
- * A view's JSON, built anew (`bust` keeps the service from answering from its cache), without the
- * option lists once their version in the query's language is known, and the ms until its text arrived:
- * the service's work, without this harness's parse of it.
+ * A view's JSON, built anew (a new `bust` keeps the service from answering from its cache) or asked again with the
+ * `bust` of an earlier answer, without the option lists once their version in the query's language is known unless
+ * `held` is false, and the ms until its text arrived: the service's work, without this harness's parse of it.
  */
-const get = async (query) => {
+const get = async (query, { again = 0, held = true } = {}) => {
   const token = fs.readFileSync(tokenFile, "utf8");
   const lang = langOf(query);
+  const b = again || ++bust;
   const at = performance.now();
   const res = await fetch(
-    `http://127.0.0.1:${port}/?format=json&${query}&bust=${++bust}&ls=${ls.get(lang) || ""}&token=${token}`,
+    `http://127.0.0.1:${port}/?format=json&${query}&bust=${b}&ls=${held ? ls.get(lang) || "" : ""}&token=${token}`,
   );
   const text = await res.text();
   const ms = performance.now() - at;
   const body = JSON.parse(text);
   if (res.status !== 200 || body.error) throw new Error(`${query}: ${res.status} ${body.error || ""}`);
   if (body.lists) ls.set(lang, body.lists.version);
-  return { body, bytes: Buffer.byteLength(text), ms };
+  return { body, bytes: Buffer.byteLength(text), ms, bust: b };
 };
 
 /** A format=session answer, which the service does not cache. */
@@ -236,11 +239,12 @@ for (;;) {
       loadMs,
       readyMB: process.memoryUsage().rss / MB,
       views: {},
+      again: {},
       kb: {},
     };
     out.listsKB = Buffer.byteLength(JSON.stringify(state.body.lists)) / 1024;
     for (const lang of new Set(views.map(([, query]) => langOf(query)))) if (!ls.has(lang)) await get(primer(lang));
-    for (const [name, query] of views) out.kb[name] = (await get(query)).bytes / 1024;
+    for (const [name, query, { bare }] of views) out.kb[name] = (await get(query, { held: !bare })).bytes / 1024;
     out.session = await readSession();
     for (let k = 0; k < MIXED_BUILDS; k++) await get(views[k % views.length][1]);
     // Every record of the saved days is read by a view, not an empty copy.
@@ -258,24 +262,41 @@ for (;;) {
     // slower, so it is not paired.
     checksum += reference();
     const pairs = Object.fromEntries(views.map(([name]) => [name, []]));
+    const againPairs = Object.fromEntries(views.filter(([, , { again }]) => again).map(([name]) => [name, []]));
     // The service keeps the option lists of one language, so a build in another would work them out again: an
     // untimed build in its language goes first.
     let lang = null;
+    /** Runs the reference, then `ask`, and gives both times. */
+    const paired = async (query, ask) => {
+      if (langOf(query) !== lang) await get(primer(langOf(query)));
+      lang = langOf(query);
+      Bun.gc(true);
+      const at = performance.now();
+      checksum += reference();
+      const ref = performance.now() - at;
+      const res = await ask();
+      return { ref, res };
+    };
     for (let round = 0; round < ROUNDS; round++) {
-      for (const [name, query] of views) {
-        if (langOf(query) !== lang) await get(primer(langOf(query)));
-        lang = langOf(query);
-        Bun.gc(true);
-        const at = performance.now();
-        checksum += reference();
-        const ref = performance.now() - at;
-        pairs[name].push([ref, (await get(query)).ms]);
+      const built = [];
+      for (const [name, query, { again }] of views) {
+        const { ref, res } = await paired(query, () => get(query));
+        pairs[name].push([ref, res.ms]);
+        if (again) built.push([name, query, res.bust]);
+      }
+      // Once every view of the round was built after it, each asked again finds nothing it reads changed.
+      for (const [name, query, b] of built) {
+        const { ref, res } = await paired(query, () => get(query, { again: b }));
+        againPairs[name].push([ref, res.ms]);
       }
     }
     out.roundRefMs = median(Object.values(pairs).flatMap((list) => list.map(([ref]) => ref)));
-    for (const [name, list] of Object.entries(pairs)) {
-      out.views[name] = { ms: median(list.map(([, ms]) => ms)), refs: median(list.map(([ref, ms]) => ms / ref)) };
-    }
+    const medians = (list) => ({
+      ms: median(list.map(([, ms]) => ms)),
+      refs: median(list.map(([ref, ms]) => ms / ref)),
+    });
+    for (const [name, list] of Object.entries(pairs)) out.views[name] = medians(list);
+    for (const [name, list] of Object.entries(againPairs)) out.again[name] = medians(list);
     if (!Number.isFinite(checksum)) throw new Error("the reference workload gave no checksum");
     console.log(JSON.stringify(out));
     process.exit(0);
