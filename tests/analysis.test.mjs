@@ -10,7 +10,7 @@ import { executeReadTool, summarizeToolResult } from "../src/server/tools/index.
 import { rowChange } from "../src/shared/analysisTable.ts";
 import { setLangSource } from "../src/shared/i18n.ts";
 import { tableCsv } from "../src/shared/tableExport.ts";
-import { DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
+import { atNoon, DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 
 const pivotOf = async (rows, query) =>
   (await build(stubMagpie(), ledgerOf(rows), "analysis", new URLSearchParams(query))).data;
@@ -448,7 +448,8 @@ test("analysis: a table without columns collects latency percentiles only for a 
   assert.ok(ttft.rows[0].stat.p95Ttft > 0);
 });
 
-test("analysis: a one-day cell's trend is by hour over that day, and a cell of no time over the range", async () => {
+test("analysis: a one-day cell's trend is by hour over that day, and a cell of no time over the range", async (ctx) => {
+  atNoon(ctx);
   const at = Date.now() - 2 * DAY - HOUR;
   const rows = [req(at), req(at - HOUR)];
   const day = dateOf(at);

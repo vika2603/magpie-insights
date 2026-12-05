@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { build } from "../src/server/build.ts";
 import { withLang } from "../src/server/lang.ts";
 import { buildViewportContext } from "../src/shared/viewport.ts";
-import { DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
+import { atNoon, DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 
 const iso = (ms) => new Date(ms).toISOString();
 
@@ -241,7 +241,8 @@ test("the AI snapshot of the failures view lists its newest failures, as not on 
   assert.deepEqual(open, folded);
 });
 
-test("the AI snapshot of the failures view says what needs the user now, the range's figures and each cause with its advice", async () => {
+test("the AI snapshot of the failures view says what needs the user now, the range's figures and each cause with its advice", async (ctx) => {
+  atNoon(ctx);
   const now = Date.now();
   const onHold =
     "Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai/restricted";
