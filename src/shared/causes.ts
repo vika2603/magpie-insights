@@ -1,6 +1,7 @@
 // What a failure means for the reader: each failed, blocked or cancelled request, and each failed try magpie handed
 // on to another account, is put under one cause, and each cause says whether the reader has to act. The service
 // classifies rows (views/attention.ts); the page names and explains the causes.
+import { type AccountNames, accountName } from "./accountNames.ts";
 import { fmtClock, fmtCount } from "./format.ts";
 import { currentLang, msg, t } from "./i18n.ts";
 
@@ -232,20 +233,26 @@ export function failedByStatus(status: number): CauseId {
   return "other";
 }
 
-/** Who an item is about: an account with its provider, or a gateway key with the model it was asked for. */
-export function attentionWho(a: {
-  scope: { kind: "account" | "key"; name: string; provider: string };
-  model: string;
-}): string {
+/**
+ * Who an item is about: an account with its provider, by its alias where it has one, or a gateway key with the model it
+ * was asked for.
+ */
+export function attentionWho(
+  a: { scope: { kind: "account" | "key"; id: string; name: string; provider: string }; model: string },
+  names: AccountNames | null | undefined,
+): string {
   if (a.scope.kind === "key")
     return [t("Gateway key {name}", { name: a.scope.name }), a.model].filter(Boolean).join(" · ");
-  return [a.scope.provider, a.scope.name].filter(Boolean).join(" · ");
+  return [a.scope.provider, accountName(names, a.scope.id, a.scope.name, true)].filter(Boolean).join(" · ");
 }
 
 /** A cause row's note naming the open failing accounts whose failed tries it holds; "" without any. */
-export function failingText(items: readonly Parameters<typeof attentionWho>[0][]): string {
+export function failingText(
+  items: readonly Parameters<typeof attentionWho>[0][],
+  names: AccountNames | null | undefined,
+): string {
   if (!items.length) return "";
-  const who = items.map(attentionWho).join(currentLang() === "en" ? ", " : "、");
+  const who = items.map((a) => attentionWho(a, names)).join(currentLang() === "en" ? ", " : "、");
   return t("Account keeps failing: {who}", { who });
 }
 

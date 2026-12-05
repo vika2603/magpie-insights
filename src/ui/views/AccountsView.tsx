@@ -1,6 +1,7 @@
 // Accounts & limits: the upstream accounts and the gateway keys as lists of one-line rows. A row opens its details in
 // a panel right under it; one panel is open on the page at a time, and which one is kept in the URL.
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { accountForAi } from "../../shared/accountNames";
 import { pad2 } from "../../shared/days";
 import { filterMatcher, filterValueOf, onlyFilterValue } from "../../shared/filters";
 import { t } from "../../shared/i18n";
@@ -13,6 +14,7 @@ import type {
   KeyLimitForecast,
   QuotaPace,
 } from "../../shared/views";
+import { pageNames, scopeTip } from "../accountNames";
 import {
   type AccountBadge,
   type AccountSort,
@@ -206,7 +208,8 @@ interface RowModel {
 }
 
 function rowModel(a: AccountRow, now: number): RowModel {
-  const name = accountName(a);
+  // The provider shows under the name.
+  const name = accountName(a, true);
   const sub = [a.providerName, a.plan].filter(Boolean).join(" ");
   const slots: (SlotModel | null)[] = slotWindows(a).map((w) => ({
     name: quotaWindowName(w.name),
@@ -226,7 +229,7 @@ function rowModel(a: AccountRow, now: number): RowModel {
     key: rowKeyOf("a", a.id),
     name,
     sub,
-    title: [`${name} ${sub}`.trim(), a.alias ? a.account : ""].filter(Boolean).join(" · "),
+    title: [`${name} ${sub}`.trim(), name !== a.account ? a.account : ""].filter(Boolean).join(" · "),
     risk: riskOf(a, now),
     badge: badgeOf(a, now),
     attention: a.attention?.short || "",
@@ -558,8 +561,10 @@ function AccountPanel({
             diff: `${a.cost >= a.prevCost ? "+" : "−"}${fmtMoney(Math.abs(a.cost - a.prevCost))}`,
           });
   }
+  const named = accountForAi(pageNames(), a.id, a.account);
+  const own = a.alias ? t("{id} ({alias})", { id: a.id, alias: a.alias }) : a.id;
   const prompt = t("Check the remaining quota, usage breakdown and errors of upstream account {account}.", {
-    account: a.alias ? t("{id} ({alias})", { id: a.id, alias: a.alias }) : a.id,
+    account: named !== a.account ? named : own,
   });
 
   return (
@@ -956,7 +961,7 @@ function KeyPanel({
             <h4>{t("Scope")}</h4>
             {k && (
               <>
-                <div>
+                <div title={scopeTip(k)}>
                   <span className="acct-k">{t("Upstream account")}</span>{" "}
                   {k.accounts.length ? k.accounts.join(t(", ")) : t("All accounts")}
                 </div>
@@ -1148,11 +1153,20 @@ export function AccountsView({
     if (at !== null && (!first || at < first.at)) first = { a, at };
   }
   const nearKeys = keys.filter(nearBudget).length;
-  const nameButton = (a: AccountRow) => (
-    <button key={a.id} type="button" className="text acct-jump" onClick={() => reveal(rowKeyOf("a", a.id))}>
-      {accountName(a)}
-    </button>
-  );
+  const nameButton = (a: AccountRow) => {
+    const name = accountName(a);
+    return (
+      <button
+        key={a.id}
+        type="button"
+        className="text acct-jump"
+        title={a.account && name !== a.account ? `${name} · ${a.account}` : undefined}
+        onClick={() => reveal(rowKeyOf("a", a.id))}
+      >
+        {name}
+      </button>
+    );
+  };
   const summary: React.ReactNode[] = [];
   if (urgentNow.length) summary.push(<span key="n">{t("Needs attention {n}", { n: urgentNow.length })}</span>);
   if (newlyUrgent.length) {

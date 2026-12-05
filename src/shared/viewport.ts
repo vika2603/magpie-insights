@@ -2,6 +2,7 @@
 // - the page's floating AI dock shows it live as the "In view" preview and sends it with POST ai-chat;
 // - the server calls it directly on the sandboxed-iframe navigation fallback (coai=1&run=1) or when the
 //   client sent no snapshot, so every access path (desktop, web proxy, Cloudflare Access) gets the full context.
+import { type AccountNames, accountForAi, listedForAi } from "./accountNames.ts";
 import {
   flatColumns,
   fmtChangeOf,
@@ -62,6 +63,8 @@ export interface ViewportInput {
   view: string;
   filter?: FilterState;
   lists?: FilterOptions;
+  /** Names of magpie's accounts, which name accounts by their alias. */
+  names?: AccountNames;
   data?: ViewData;
   /** How the analysis page shows its cells: values, or shares of their row or column (its page-only `share` key). */
   share?: string | null;
@@ -122,6 +125,12 @@ function costAndCalls(x: { name: string; cost: number; calls: number }): string 
   });
 }
 
+/** Breakdown items of accounts, each named by its alias and a reference the AI can act on. */
+const accountItems = <T extends { id: string; name: string }>(
+  list: readonly T[],
+  names: AccountNames | undefined,
+): T[] => list.map((x) => ({ ...x, name: accountForAi(names, x.id, x.name) }));
+
 function headOf(state: ViewportInput) {
   const view = state.view || "overview";
   const viewName = t(VIEW_NAMES[view] || msg("Overview"));
@@ -135,8 +144,11 @@ function headOf(state: ViewportInput) {
   for (const k of FILTERS) {
     const value = f?.[k];
     if (!value) continue;
-    const nameOf = filterValueName(state.lists, k);
-    activeFilters.push(filterCondition(t(DIM_NAMES[k]), value, nameOf));
+    const nameOf = filterValueName(state.lists, k, state.names);
+    // The AI acts on an account by a reference, which its alias alone may not give.
+    const ownName = filterValueName(state.lists, k, null);
+    const condition = k === "account" ? (id: string) => accountForAi(state.names, id, ownName(id)) : nameOf;
+    activeFilters.push(filterCondition(t(DIM_NAMES[k]), value, condition));
     if (pills.length < 5) pills.push(filterText(value, nameOf));
   }
   return { view, viewName, rangeText, pills, activeFilters };
@@ -154,7 +166,7 @@ interface ViewSnapshot {
   suggestions: ViewportSuggestion[];
 }
 
-function overviewSnapshot(d: OverviewData): ViewSnapshot {
+function overviewSnapshot(d: OverviewData, { names }: ViewportInput): ViewSnapshot {
   const lines: string[] = [];
   const k = d.kpi;
   const unpriced = k.unpriced ? t(", {n} unpriced requests not included", { n: fmtCount(k.unpriced) }) : "";
@@ -308,7 +320,9 @@ function overviewSnapshot(d: OverviewData): ViewSnapshot {
     }
     if (open.accounts.length) {
       lines.push(
-        `- ${t("Accounts used: {items}", { items: open.accounts.slice(0, 6).map(costAndCalls).join(t("; ")) })}`,
+        `- ${t("Accounts used: {items}", {
+          items: accountItems(open.accounts.slice(0, 6), names).map(costAndCalls).join(t("; ")),
+        })}`,
       );
     }
   }
@@ -363,8 +377,10 @@ function listedNote(d: AnalysisData, list: ReturnType<typeof listedRows>): strin
   return t("rows: {n}, top {k} by {metric} listed", { n, k, metric });
 }
 
-function analysisSnapshot(d: AnalysisData, { share }: ViewportInput): ViewSnapshot {
+function analysisSnapshot(d: AnalysisData, { share, names }: ViewportInput): ViewSnapshot {
   const lines: string[] = [];
+  const named = (dim: string, x: { id: string; name: string }): string =>
+    dim === "account" ? accountForAi(names, x.id, x.name) : x.name;
   const metric = d.metric || "cost";
   const rowLabel = dimLabel(d, d.rowDim);
   const colLabel = dimLabel(d, d.colDim);
@@ -424,7 +440,7 @@ function analysisSnapshot(d: AnalysisData, { share }: ViewportInput): ViewSnapsh
     const list = listedRows(d, 16);
     lines.push(
       `\n${t("[Pivot matrix (columns: {columns}; {rows})]", {
-        columns: cols.map((c) => c.name).join(" | "),
+        columns: cols.map((c) => named(d.colDim, c)).join(" | "),
         rows: listedNote(d, list),
       })}`,
     );
@@ -446,11 +462,11 @@ function analysisSnapshot(d: AnalysisData, { share }: ViewportInput): ViewSnapsh
         const val = mode === "value" ? fmtMetric(metric, v) : fmtPct(v);
         const extra =
           metric === "cost" && mode === "value" && st.calls ? t(" (requests: {n})", { n: fmtCount(st.calls) }) : "";
-        cellPairs.push(`${c.name}=${val}${extra}`);
+        cellPairs.push(`${named(d.colDim, c)}=${val}${extra}`);
       }
       lines.push(
         `- ${t("{name} [total {total}{change}]: {cells}", {
-          name: r.name,
+          name: named(d.rowDim, r),
           total: fmtMetric(metric, r.stat[metric]),
           change: changeText(r),
           cells: cellPairs.slice(0, 8).join(", ") || t("no requests"),
@@ -459,7 +475,7 @@ function analysisSnapshot(d: AnalysisData, { share }: ViewportInput): ViewSnapsh
     }
     const colTotals = cols
       .filter((c) => c.stat.cost || c.stat.calls)
-      .map((c) => `${c.name}=${fmtMetric(metric, c.stat[metric])}`);
+      .map((c) => `${named(d.colDim, c)}=${fmtMetric(metric, c.stat[metric])}`);
     if (colTotals.length) {
       lines.push(`- ${t("Column totals: {items}", { items: colTotals.join(" · ") })}`);
     }
@@ -471,7 +487,7 @@ function analysisSnapshot(d: AnalysisData, { share }: ViewportInput): ViewSnapsh
     for (const r of list.rows) {
       lines.push(
         `- ${t("{name}: {first}{change} · {rest}", {
-          name: r.name,
+          name: named(d.rowDim, r),
           first: fig(r, first),
           change: changeText(r),
           rest: rest.map((k) => fig(r, k)).join(" · "),
@@ -481,8 +497,10 @@ function analysisSnapshot(d: AnalysisData, { share }: ViewportInput): ViewSnapsh
   }
   if (d.cell) {
     const c = d.cell;
+    const rowName = named(d.rowDim, { id: c.row, name: c.rowName || c.row });
+    const colName = c.colName ? named(d.colDim, { id: c.col, name: c.colName }) : "";
     lines.push(
-      `\n${t("[Selected pivot cell: {cell}]", { cell: `${c.rowName || c.row}${c.colName ? ` × ${c.colName}` : ""}` })}`,
+      `\n${t("[Selected pivot cell: {cell}]", { cell: `${rowName}${colName ? ` × ${colName}` : ""}` })}`,
       `- ${t("Cost {cost} · requests {calls} · tokens {tokens} · hit {hitRate} · TTFT {ttft} · failed {errors}", {
         cost: fmtMoney(c.cost),
         calls: fmtCount(c.calls),
@@ -495,7 +513,9 @@ function analysisSnapshot(d: AnalysisData, { share }: ViewportInput): ViewSnapsh
     const accountParts = c.parts.account;
     if (accountParts?.length) {
       lines.push(
-        `- ${t("Accounts involved: {items}", { items: accountParts.slice(0, 6).map(costAndCalls).join(t("; ")) })}`,
+        `- ${t("Accounts involved: {items}", {
+          items: accountItems(accountParts.slice(0, 6), names).map(costAndCalls).join(t("; ")),
+        })}`,
       );
     }
   }
@@ -522,8 +542,10 @@ function analysisSnapshot(d: AnalysisData, { share }: ViewportInput): ViewSnapsh
   return { lines, suggestions };
 }
 
-function requestsSnapshot(d: RequestsData): ViewSnapshot {
+function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapshot {
   const lines: string[] = [];
+  const account = (x: { account: string; accountId: string } | null | undefined): string =>
+    x?.account ? accountForAi(names, x.accountId, x.account) : "";
   let suggestions: ViewportSuggestion[];
   const mode = d.mode;
   let modeLabel: string;
@@ -568,7 +590,7 @@ function requestsSnapshot(d: RequestsData): ViewSnapshot {
       lines.push(`- ${t("In-flight requests:")}`);
       for (const r of inF.slice(0, 10)) {
         lines.push(
-          `  · ${r.keyName || "-"} · ${r.model || "-"} · ${r.provider || ""}/${r.picked?.account || ""} · ${r.folder || ""} · ${t("elapsed {time}", { time: fmtMs(r.ms) })}`,
+          `  · ${r.keyName || "-"} · ${r.model || "-"} · ${r.provider || ""}/${account(r.picked)} · ${r.folder || ""} · ${t("elapsed {time}", { time: fmtMs(r.ms) })}`,
         );
       }
     }
@@ -576,7 +598,7 @@ function requestsSnapshot(d: RequestsData): ViewSnapshot {
       const items = cds
         .map((c) =>
           t("{account} (until {time} · {until})", {
-            account: c.account,
+            account: account(c),
             time: fmtClock(c.until),
             until: fmtUntil(c.until),
           }),
@@ -588,7 +610,7 @@ function requestsSnapshot(d: RequestsData): ViewSnapshot {
       lines.push(`- ${t("Recent routing samples (first 10):")}`);
       for (const r of routes.slice(0, 10)) {
         lines.push(
-          `  · ${fmtClock(r.time)} ${r.keyName || "-"} · ${r.model || "-"} → ${r.picked?.account || "-"} · status=${r.status || "-"} · prompt=${fmtCompact(r.prompt?.tokens)} ${r.folder ? `(${r.folder})` : ""}`,
+          `  · ${fmtClock(r.time)} ${r.keyName || "-"} · ${r.model || "-"} → ${account(r.picked) || "-"} · status=${r.status || "-"} · prompt=${fmtCompact(r.prompt?.tokens)} ${r.folder ? `(${r.folder})` : ""}`,
         );
       }
     }
@@ -674,7 +696,7 @@ function requestsSnapshot(d: RequestsData): ViewSnapshot {
         },
       );
       lines.push(
-        `- ${fmtClock(r.t)} | Key=${r.keyName} | ${r.model} | ${r.provider}${r.account ? `/${r.account}` : ""} | ${r.unpriced ? t("no price known") : fmtMoney(r.cost)} · ${usage}${r.message ? ` (${String(r.message).slice(0, 60)})` : ""}`,
+        `- ${fmtClock(r.t)} | Key=${r.keyName} | ${r.model} | ${r.provider}${r.account ? `/${account(r)}` : ""} | ${r.unpriced ? t("no price known") : fmtMoney(r.cost)} · ${usage}${r.message ? ` (${String(r.message).slice(0, 60)})` : ""}`,
       );
     }
     suggestions = [
@@ -699,7 +721,7 @@ function requestsSnapshot(d: RequestsData): ViewSnapshot {
   return { lines, suggestions };
 }
 
-function accountsSnapshot(d: AccountsData): ViewSnapshot {
+function accountsSnapshot(d: AccountsData, { names }: ViewportInput): ViewSnapshot {
   const lines: string[] = [];
   const accs = d.accounts;
   const tight = accs.filter((a) => (a.quota?.used ?? 0) >= 65 || a.cooldownUntil || a.recentErrors >= 3);
@@ -742,7 +764,7 @@ function accountsSnapshot(d: AccountsData): ViewSnapshot {
             .join(","),
         })
       : "";
-    const name = `${a.alias || a.account}${a.alias && a.account && a.alias !== a.account ? `(${a.account})` : ""} [${a.providerName}${a.plan ? `/${a.plan}` : ""}]${stateTag}`;
+    const name = `${listedForAi(names, a)} [${a.providerName}${a.plan ? `/${a.plan}` : ""}]${stateTag}`;
     lines.push(
       `- ${t(
         "{account}: cost {cost} · requests {calls} · hit {hitRate} · failed {errors} · {quota}{cooldown}{recentErrors}{keyShares}",
@@ -809,8 +831,13 @@ function accountsSnapshot(d: AccountsData): ViewSnapshot {
   return { lines, suggestions };
 }
 
-function anomaliesSnapshot(d: FailuresData, { filter }: ViewportInput): ViewSnapshot {
+function anomaliesSnapshot(d: FailuresData, { filter, names }: ViewportInput): ViewSnapshot {
   const lines: string[] = [];
+  // An account with a reference the AI can act on.
+  const who = (a: FailuresData["now"]["open"][number]): string =>
+    a.scope.kind === "account"
+      ? [a.scope.provider, accountForAi(names, a.scope.id, a.scope.name)].filter(Boolean).join(" · ")
+      : attentionWho(a, names);
   const { open, resolved } = d.now;
   const n = open.length;
   let head = t("Nothing needs you right now");
@@ -818,7 +845,7 @@ function anomaliesSnapshot(d: FailuresData, { filter }: ViewportInput): ViewSnap
   lines.push(`\n[${t("Now")}] ${head}`);
   for (const a of open) {
     lines.push(
-      `- ${attentionWho(a)} · ${t(CAUSES[a.cause].label)} · ${itemWhenText(a, { dateToday: true })} · ${impactText(a)}${
+      `- ${who(a)} · ${t(CAUSES[a.cause].label)} · ${itemWhenText(a, { dateToday: true })} · ${impactText(a)}${
         a.ongoing ? ` · ${t("Still happening")}` : ""
       } · ${t(CAUSES[a.cause].action)}`,
     );
@@ -826,7 +853,7 @@ function anomaliesSnapshot(d: FailuresData, { filter }: ViewportInput): ViewSnap
   if (resolved.length) {
     lines.push(`- ${t("Resolved recently: {n}", { n: resolved.length })}`);
     for (const a of resolved)
-      lines.push(`  · ${attentionWho(a)} ${t(CAUSES[a.cause].label)} · ${closedText(a, fmtClock(a.last))}`);
+      lines.push(`  · ${who(a)} ${t(CAUSES[a.cause].label)} · ${closedText(a, fmtClock(a.last))}`);
   }
   const h = d.health;
   const figures = [requestsText(h.requests)];
@@ -840,7 +867,10 @@ function anomaliesSnapshot(d: FailuresData, { filter }: ViewportInput): ViewSnap
     lines.push(`\n[${t("By cause")}]`);
     for (const g of d.causes) {
       const top = g.messages[0]?.message || "";
-      const failing = failingText(open.filter((a) => g.failing.includes(a.id)));
+      const failing = failingText(
+        open.filter((a) => g.failing.includes(a.id)),
+        names,
+      );
       lines.push(
         `- ${t(CAUSES[g.cause].label)} [${adviceText(g.advice, g.openItems)}]${failing ? ` · ${failing}` : ""} · ${countsText(g)} · ${fmtClock(g.last)}${
           top ? ` · ${top.slice(0, 100)}` : ""
@@ -859,7 +889,7 @@ function anomaliesSnapshot(d: FailuresData, { filter }: ViewportInput): ViewSnap
     for (const ev of d.events.slice(0, 8)) {
       const cause = ev.cause ? t(CAUSES[ev.cause].label) : "";
       lines.push(
-        `- ${fmtClock(ev.t)} [${cause}/${ev.status || "-"}] Key=${ev.keyName} · ${ev.model} · ${ev.provider}${ev.account ? `/${ev.account}` : ""} · ${String(ev.message || "").slice(0, 90)}`,
+        `- ${fmtClock(ev.t)} [${cause}/${ev.status || "-"}] Key=${ev.keyName} · ${ev.model} · ${ev.provider}${ev.account ? `/${accountForAi(names, ev.accountId, ev.account)}` : ""} · ${String(ev.message || "").slice(0, 90)}`,
       );
     }
   }

@@ -95,6 +95,8 @@ export async function gatewayKeys(magpie: Magpie, accList: AccountRecord[] | nul
     const lookup = buildAccountLookup(accounts || [], gk.accountNames || {});
     const scope = (list: string[] | null | undefined): string[] =>
       list?.length ? list.map((a) => lookup.formatRef(a, groupName)) : [];
+    const refs = (list: string[] | null | undefined): string[] =>
+      list?.length ? list.map((a) => lookup.cliRef(a, groupName)) : [];
     const keys = (gk.keys || []).map((k) => {
       let rawLimits = k.usedAll?.length ? k.usedAll : [];
       if (!rawLimits.length && k.used) rawLimits = [k.used];
@@ -106,6 +108,7 @@ export async function gatewayKeys(magpie: Magpie, accList: AccountRecord[] | nul
         admin: k.admin || "",
         models: k.models || null,
         accounts: scope(k.accounts),
+        accountRefs: refs(k.accounts),
         maxConcurrency: k.maxConcurrency ?? null,
         spend: k.spend || {},
         limits: rawLimits.map((l) => ({
@@ -559,6 +562,7 @@ export function rowBase(tb: RowTable, i: number, kind: RecordKind): Omit<EventRo
     requested: req && req !== model ? req : "",
     provider: tb.providerName.at(i) || tb.provider.at(i),
     account: tb.account.at(i) || upKeyLabel(tb, i),
+    accountId: DIMENSIONS.account.id(tb, i),
     agent: tb.agentName.at(i) || tb.agent.at(i),
   };
 }

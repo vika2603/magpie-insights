@@ -26,7 +26,7 @@ import type { Ledger, RowTable } from "./ledger.ts";
 import { UNPRICED } from "./ledger.ts";
 import { type PartShape, type RawPart, type RawRecord, type ReadOptions, readRecord } from "./recorded.ts";
 import { type LineRef, RecordingIndex, recordingOn } from "./recordings.ts";
-import { isProbe, select } from "./stats.ts";
+import { DIMENSIONS, isProbe, select, upKeyLabel } from "./stats.ts";
 import { runMagpieCli } from "./tools/cli.ts";
 import { localStamp, maskKeys, safeErrorMessage } from "./util.ts";
 import { recordKind } from "./views/requests.ts";
@@ -91,7 +91,8 @@ function turnOf(tb: RowTable, i: number): LedgerTurn {
     status: tb.status[i],
     requested: tb.req.at(i),
     model: tb.model.at(i),
-    account: tb.account.at(i) || tb.upKeyName.at(i) || tb.providerName.at(i) || tb.provider.at(i),
+    account: tb.account.at(i) || upKeyLabel(tb, i) || tb.providerName.at(i) || tb.provider.at(i),
+    accountId: DIMENSIONS.account.id(tb, i),
     in: tb.in[i],
     out: tb.out[i],
     cr: tb.cr[i],

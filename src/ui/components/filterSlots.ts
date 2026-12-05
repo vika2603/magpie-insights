@@ -2,10 +2,11 @@
 // get a button of their own at the window's width.
 import { useSyncExternalStore } from "react";
 import { FILTERS, type FilterKey } from "../../shared/constants";
-import { optionsOf } from "../../shared/filters";
+import { filterValueName } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { FilterState } from "../../shared/types";
 import type { FilterOptions } from "../../shared/views";
+import { pageNames } from "../accountNames";
 import { DIM_NAMES, VIEW_FILTERS } from "../constants";
 
 export const isFilter = (name: string): name is FilterKey => (FILTERS as readonly string[]).includes(name);
@@ -15,11 +16,9 @@ export const dimLabel = (name: string): string => (isFilter(name) ? t(DIM_NAMES[
 /** The parameter of filter `name` in the page's filters; "" when it is unset or not a filter. */
 export const filterParam = (f: FilterState | undefined, name: string): string => (isFilter(name) && f?.[name]) || "";
 
-/** Display name of one value of a filter: from the option lists, a session by its id's start. */
+/** Display name of one value of a filter: from the option lists, a session by its id's start, an account by its alias. */
 export function valueName(lists: FilterOptions | undefined, dim: string): (id: string) => string {
-  if (dim === "session") return (id) => id.slice(0, 8);
-  const list = optionsOf(lists, dim);
-  return (id) => list.find((x) => x.id === id)?.name || id;
+  return filterValueName(lists, dim, pageNames());
 }
 
 const NARROW_BAR = "(max-width: 880px)";

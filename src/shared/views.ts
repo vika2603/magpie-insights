@@ -89,8 +89,10 @@ export interface GatewayKeyView {
   off: boolean;
   admin: string;
   models: string[] | null;
-  /** Account and group references in readable form. */
+  /** Account and group references, named as the page names accounts. */
   accounts: string[];
+  /** The same references as magpie's CLI takes them, in the same order. */
+  accountRefs: string[];
   maxConcurrency: number | null;
   spend: Record<string, { cost?: number } | undefined>;
   limits: GatewayKeyLimitView[];
@@ -173,6 +175,8 @@ export interface EventRow {
   requested: string;
   provider: string;
   account: string;
+  /** The account's id, which the page names it by (shared/accountNames.ts); "" without an account. */
+  accountId: string;
   agent: string;
   ms: number;
   endpoint: string;
@@ -452,6 +456,8 @@ export interface RecordRow {
   requested: string;
   provider: string;
   account: string;
+  /** The account's id, which the page names it by (shared/accountNames.ts); "" without an account. */
+  accountId: string;
   agent: string;
   in: number;
   out: number;
@@ -473,21 +479,24 @@ export interface RecordRow {
   message: string;
 }
 
-export interface LiveCooldown {
+/** An account of magpie's trace: its own name, and its id, which the page names it by (shared/accountNames.ts). */
+interface LiveAccount {
   account: string;
+  accountId: string;
+}
+
+export interface LiveCooldown extends LiveAccount {
   until: string;
 }
 
-export interface LivePick {
-  account: string;
+export interface LivePick extends LiveAccount {
   used: number | null;
   pace: number | null;
   window: string;
   renews: string | null;
 }
 
-export interface LiveSkip {
-  account: string;
+export interface LiveSkip extends LiveAccount {
   used: number | null;
   pace: number | null;
   held: boolean;

@@ -21,6 +21,8 @@ import { filterValueOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { FilterState, LoadedPage } from "../../shared/types";
 import type { Attention, CauseGroup, FailuresData, FailuresHealth, Tally, TopTally } from "../../shared/views";
+import { accountTip, pageNames } from "../accountNames";
+import { AccountName } from "../components/AccountName";
 import { type BarStackBucket, BarStackChart } from "../components/Charts";
 import { AlertIcon, CheckIcon, ExpandCaret, EyeIcon, FigureIcon, SparkleIcon } from "../components/Icons";
 import { Badge, Card, CardNote, type HideTipFn, pressable, type ShowTipFn } from "../components/Primitives";
@@ -115,6 +117,10 @@ const onlyFilter = (dim: string, id: string): UrlChanges => ({
   [dim]: filterValueOf(id),
 });
 
+/** An item's tooltip: an account's names, its own name too where an alias shows. */
+const whoTip = (a: Attention): string | undefined =>
+  a.scope.kind === "account" ? accountTip(a.scope.id, a.scope.name, true) : undefined;
+
 /** Requests: the newest of the item's scope over the last 7 days, found by its newest message's words. */
 function requestsOf(a: Attention): UrlChanges {
   const phrase = searchPhrase(a.message);
@@ -202,7 +208,10 @@ function NowBox({
             <ul className="fail-resolved-list">
               {resolved.map((a) => (
                 <li key={a.id}>
-                  <span className="who">{attentionWho(a)}</span> {t(CAUSES[a.cause].label)}
+                  <span className="who" title={whoTip(a)}>
+                    {attentionWho(a, pageNames())}
+                  </span>{" "}
+                  {t(CAUSES[a.cause].label)}
                   <span className="faint">
                     {" · "}
                     {shortStamp(a.first)}
@@ -223,7 +232,7 @@ function NowItem({ a, onGo }: { a: Attention; onGo: (changes: UrlChanges) => voi
   const narrow = useSyncExternalStore(watchNarrow, isNarrow, () => false);
   const [open, setOpen] = useState(false);
   const cause = CAUSES[a.cause];
-  const who = attentionWho(a);
+  const who = attentionWho(a, pageNames());
   const action = t(cause.action);
   const explain = a.cause === "failing" ? t(cause.explain, { n: a.streak }) : t(cause.explain);
   const accountLink = (label: string) => (
@@ -265,7 +274,9 @@ function NowItem({ a, onGo }: { a: Attention; onGo: (changes: UrlChanges) => voi
           <AlertIcon />
         </span>
         <b className="fi-label">{t(cause.label)}</b>
-        <span className="fi-who">{who}</span>
+        <span className="fi-who" title={whoTip(a)}>
+          {who}
+        </span>
         <span className="grow" />
         {a.ongoing ? (
           <span className="fi-live">
@@ -276,7 +287,9 @@ function NowItem({ a, onGo }: { a: Attention; onGo: (changes: UrlChanges) => voi
           <span className="faint fi-last">{t("Last {ago}", { ago: fmtAgo(a.last) })}</span>
         )}
       </div>
-      <div className="fi-who-narrow">{who}</div>
+      <div className="fi-who-narrow" title={whoTip(a)}>
+        {who}
+      </div>
       {(!narrow || open) && <div className="fi-action">{action}</div>}
       <div className="fi-foot">
         <span className="fi-impact">
@@ -508,7 +521,7 @@ function CauseRow({
 }) {
   const cause = CAUSES[g.cause];
   // The accounts that keep failing with this cause, named where the row explains the cause otherwise.
-  const who = failingText(failing);
+  const who = failingText(failing, pageNames());
   let chip = "off";
   if (g.openItems > 0) chip = "danger";
   else if (g.advice === "watch") chip = "warn";
@@ -559,7 +572,12 @@ function Involved({
       title={t("Filter by this item")}
       onClick={() => onGo({ [dim]: filterValueOf(v.id), page: null })}
     >
-      <span className={dim === "model" ? "mono" : ""}>{v.name}</span> <span className="faint">{fmtCount(v.count)}</span>
+      {dim === "account" ? (
+        <AccountName id={v.id} raw={v.name} />
+      ) : (
+        <span className={dim === "model" ? "mono" : ""}>{v.name}</span>
+      )}{" "}
+      <span className="faint">{fmtCount(v.count)}</span>
     </button>
   );
   return (
@@ -775,16 +793,24 @@ function LogTable({ data: d, onGo }: { data: FailuresData; onGo: (changes: UrlCh
                       )}
                       {(e.provider || e.account) && (
                         <div className="narrow-only">
-                          <span className="faint clip" title={e.account || e.provider}>
-                            {e.account || e.provider}
-                          </span>
+                          {e.account ? (
+                            <AccountName className="faint clip" id={e.accountId} raw={e.account} />
+                          ) : (
+                            <span className="faint clip" title={e.provider}>
+                              {e.provider}
+                            </span>
+                          )}
                         </div>
                       )}
                     </td>
                     <td className="opt-col">
-                      <span className="clip" title={e.account || e.provider}>
-                        {e.account || e.provider || "—"}
-                      </span>
+                      {e.account ? (
+                        <AccountName className="clip" id={e.accountId} raw={e.account} beside={Boolean(e.provider)} />
+                      ) : (
+                        <span className="clip" title={e.provider}>
+                          {e.provider || "—"}
+                        </span>
+                      )}
                       {e.account && e.provider && <div className="faint clip">{e.provider}</div>}
                     </td>
                     <td>

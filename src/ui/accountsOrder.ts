@@ -3,6 +3,7 @@
 import { HOUR } from "../shared/constants";
 import { t } from "../shared/i18n";
 import type { AccountKeyRow, AccountRow, IdleKey, KeyLimitForecast, QuotaPace } from "../shared/views";
+import { accountLabel } from "./accountNames";
 
 export const ACCOUNT_SORTS = ["urgent", "reset", "name"] as const;
 export type AccountSort = (typeof ACCOUNT_SORTS)[number];
@@ -28,12 +29,15 @@ export const isInactive = (a: AccountRow): boolean => a.state === "disabled" || 
 export const isCooling = (a: AccountRow, now: number): boolean => (msOf(a.cooldownUntil) ?? 0) > now;
 export const isFailing = (a: AccountRow): boolean => a.recentErrors >= FAILING_ERRORS;
 
-/** The account's name as its row shows it: its alias, else its account, else what serves it. */
-export function accountName(a: AccountRow): string {
-  return a.alias || a.account || (a.keyServed ? t("Provider API key") : t("(default)"));
+/**
+ * The account's name by the page's rule (ui/accountNames.ts), which tells apart two accounts with one alias: its alias,
+ * else its account, else what serves it. `beside` where its provider shows next to it, as on its row.
+ */
+export function accountName(a: AccountRow, beside = false): string {
+  return accountLabel(a.id, a.alias || a.account || (a.keyServed ? t("Provider API key") : t("(default)")), beside);
 }
 
-const nameKey = (a: AccountRow): string => `${accountName(a)}\u0001${a.providerName}\u0001${a.id}`;
+const nameKey = (a: AccountRow): string => `${accountName(a, true)}\u0001${a.providerName}\u0001${a.id}`;
 
 /** A window whose reset has passed since it was read: its share belongs to the cycle before. */
 export function resetPassed(w: QuotaPace, now: number): boolean {

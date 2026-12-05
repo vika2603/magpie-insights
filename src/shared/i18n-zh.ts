@@ -543,6 +543,7 @@ export const ZH: Record<string, string> = {
   "Primary model": "主力模型",
   "Just now": "刚刚",
   Alias: "别名",
+  "Account (raw name)": "账号（原名）",
   "Avg cost per turn": "单轮均价",
   "Cost/turn": "单轮均价",
   Context: "上下文",

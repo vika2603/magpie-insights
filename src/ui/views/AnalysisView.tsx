@@ -19,6 +19,7 @@ import { EFFICIENCY, METRIC_NAMES, OTHER, RATIO_METRICS, tableColumns } from "..
 import { t } from "../../shared/i18n";
 import type { LoadedPage, Stat } from "../../shared/types";
 import type { AnalysisCell, AnalysisData, AnalysisRow, PivotCell, PivotHeader } from "../../shared/views";
+import { dimName, dimTip } from "../accountNames";
 import { type BarStackBucket, BarStackChart } from "../components/Charts";
 import { ArrowIcon, ChevronIcon, ExpandCaret, MoreIcon } from "../components/Icons";
 import { keepTabInside, popStyle } from "../components/Popovers";
@@ -376,8 +377,10 @@ export function AnalysisView({
   };
 
   const rowName = (r: AnalysisRow) => (
-    <span className="aa-link" title={r.extra ? `${r.name} · ${r.extra}` : r.name}>
-      <span className={MONO_DIMS.includes(d.rowDim) && r.id !== OTHER ? "mono" : undefined}>{r.name}</span>
+    <span className="aa-link" title={r.extra ? `${dimTip(d.rowDim, r, true)} · ${r.extra}` : dimTip(d.rowDim, r)}>
+      <span className={MONO_DIMS.includes(d.rowDim) && r.id !== OTHER ? "mono" : undefined}>
+        {dimName(d.rowDim, r, Boolean(r.extra))}
+      </span>
       {r.extra && (
         <>
           {" "}
@@ -547,7 +550,7 @@ export function AnalysisView({
     return (
       <>
         <b>
-          {r.name} · {c.name}
+          {dimName(d.rowDim, r)} · {dimName(d.colDim, c)}
         </b>
         <div>
           <span>{t("Cost")}</span> {fmtMoney(x.cost)}
@@ -602,8 +605,8 @@ export function AnalysisView({
           <CellDetail
             d={d}
             cell={cell}
-            rowName={r.name}
-            colName={col?.name || (openCol ? openCol : "")}
+            rowName={dimName(d.rowDim, r)}
+            colName={col ? dimName(d.colDim, col) : openCol}
             prev={prevOf(d, openCol ? openId : openRow, Boolean(openCol))}
             deltaText={deltaText}
             phone={phone}
@@ -655,7 +658,7 @@ export function AnalysisView({
               className={`n heat aa-cell${step ? ` aa-h${step}` : ""}${id === openId ? " picked-cell" : ""}`}
               role="button"
               aria-pressed={id === openId}
-              aria-label={`${r.name} · ${c.name}: ${label}`}
+              aria-label={`${dimName(d.rowDim, r)} · ${dimName(d.colDim, c)}: ${label}`}
               onMouseMove={(e) => onShowTip(tipFor(r, c, x, id), e)}
               onMouseLeave={onHideTip}
               {...pressable(() => toggle(id))}
@@ -745,12 +748,12 @@ export function AnalysisView({
         sortHead(
           colSort(c.id),
           <span>
-            <span className="th-name">{c.name}</span>
+            <span className="th-name">{dimName(d.colDim, c, Boolean(c.extra))}</span>
             {c.extra && <span className="faint"> {c.extra}</span>}
           </span>,
           `n${MONO_DIMS.includes(d.colDim) && c.id !== OTHER ? " mono" : ""}`,
           undefined,
-          c.extra ? `${c.name} · ${c.extra}` : c.name,
+          c.extra ? `${dimTip(d.colDim, c, true)} · ${c.extra}` : dimTip(d.colDim, c),
         ),
       )}
     </tr>
@@ -1077,8 +1080,11 @@ function CellDetail({
                       disabled={!filter}
                       onClick={() => filter && onGo({ ...filter, cell: null })}
                     >
-                      <span className={`aa-part-name${MONO_DIMS.includes(partDim) ? " mono" : ""}`}>
-                        {p.name}
+                      <span
+                        className={`aa-part-name${MONO_DIMS.includes(partDim) ? " mono" : ""}`}
+                        title={partDim === "account" ? dimTip(partDim, p, Boolean(p.extra)) : undefined}
+                      >
+                        {dimName(partDim, p, Boolean(p.extra))}
                         {p.extra && <span className="faint"> {p.extra}</span>}
                       </span>
                       <span className="aa-part-n">{fmtMoney(p.cost)}</span>

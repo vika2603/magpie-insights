@@ -3,6 +3,7 @@ import type { ViewId } from "../shared/constants";
 import { currentLang, t } from "../shared/i18n";
 import type { LedgerStatus, LoadedPage, PageState, VersionResponse } from "../shared/types";
 import type { DayOption } from "../shared/views";
+import { setAccountNames } from "./accountNames";
 import { RANGE_PARAMS } from "./constants";
 import type { AnyLoadedPage } from "./format";
 import { setPageClock } from "./format";
@@ -60,7 +61,7 @@ const pageSearch = (q: URLSearchParams): string => {
 };
 
 /** Parts of a page state that JSON answers leave out while the page has their current version. */
-type HeldParts = Pick<PageState, "lists" | "days" | "daysVersion" | "aiMeta">;
+type HeldParts = Pick<PageState, "lists" | "days" | "daysVersion" | "aiMeta" | "names">;
 
 /** `days` with today's entry as an answer sends it in place of theirs, or first, as the newest, if they lack one. */
 function withToday(days: DayOption[] | undefined, today: DayOption | undefined): DayOption[] | undefined {
@@ -81,6 +82,8 @@ function adopt(held: HeldParts, next: PageState): void {
   }
   if (next.aiMeta) held.aiMeta = next.aiMeta;
   else next.aiMeta = held.aiMeta;
+  if (next.names) held.names = next.names;
+  else next.names = held.names;
 }
 
 function readInitialState(): PageState {
@@ -117,6 +120,7 @@ export function usePageNav(hooks: PageNavHooks) {
   stateRef.current = state;
   const clock = state.ledger?.clock;
   if (clock) setPageClock(clock);
+  setAccountNames(state.names);
   const queryRef = useRef(new URLSearchParams(window.location.search));
   const [navPos] = useState(() => takePosition(queryRef.current));
   // The position the page opens at: its entry's, else its address's. The page's own address then leaves it out, so
@@ -149,6 +153,7 @@ export function usePageNav(hooks: PageNavHooks) {
     days: state.days,
     daysVersion: state.daysVersion,
     aiMeta: state.aiMeta,
+    names: state.names,
   });
   const loadedAtRef = useRef(Date.now());
   const inflightRef = useRef<AbortController | null>(null);
@@ -333,7 +338,7 @@ export function usePageNav(hooks: PageNavHooks) {
   /** The versions of the parts the page has; answers leave each out while it is current. */
   const held = (): HeldVersions => {
     const h = heldRef.current;
-    return { ls: h.lists?.version, dv: h.daysVersion, av: h.aiMeta?.version };
+    return { ls: h.lists?.version, dv: h.daysVersion, av: h.aiMeta?.version, nv: h.names?.version };
   };
   const listsVersion = (): string | undefined => held().ls;
 
@@ -503,6 +508,9 @@ export function usePageNav(hooks: PageNavHooks) {
     const q = jsonParams(`?${queryRef.current}`);
     q.set("lv", String(shown.ledgerVersion));
     q.set("mv", String(shown.magpieVersion));
+    // Aliases changed in magpie reach the page with the next answer.
+    const nv = heldRef.current.names?.version;
+    if (nv !== undefined) q.set("nv", nv);
     const { changed } = await call<VersionResponse>("version", q);
     // While the startup read goes on, its progress shows even when the days it reads lie outside the view.
     if (changed || (shown.ledger && ledgerLoading(shown.ledger))) await refreshShown();

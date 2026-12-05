@@ -1,5 +1,6 @@
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { accountName } from "../../shared/accountNames";
 import { rowsMatched, type Share, sortFits } from "../../shared/analysisTable";
 import type { Metric } from "../../shared/constants";
 import { API_DIMS, FILTERS, METRIC_GROUPS, METRIC_NAMES, RATIO_METRICS } from "../../shared/constants";
@@ -24,6 +25,8 @@ export interface PickerItem {
   value: string;
   name: string;
   sub?: string;
+  /** Another name the search finds the item by, shown in its tooltip: an account's own name beside its alias. */
+  also?: string;
   /** The heading the item is listed under. */
   group?: string;
 }
@@ -57,9 +60,9 @@ export function keepTabInside(box: HTMLElement, e: { key: string; shiftKey: bool
 }
 
 /** The items whose name or note holds `query`, in any case. */
-export function matchItems<T extends { name: string; sub?: string }>(items: T[], query: string): T[] {
+export function matchItems<T extends { name: string; sub?: string; also?: string }>(items: T[], query: string): T[] {
   const q = query.trim().toLowerCase();
-  return q ? items.filter((x) => x.name.toLowerCase().includes(q) || (x.sub || "").toLowerCase().includes(q)) : items;
+  return q ? items.filter((x) => [x.name, x.sub, x.also].some((v) => (v || "").toLowerCase().includes(q))) : items;
 }
 
 /**
@@ -460,18 +463,25 @@ function FilterPickerPop({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   // Values in the filter but not among the options (older than the lists' 90 days, or typed into the
-  // URL) are listed first so that they can be taken out.
+  // URL) are listed first so that they can be taken out. An account is listed by its alias and found
+  // by its own name too.
+  const names = state.names;
   const items = useMemo((): PickerItem[] => {
-    const listed: PickerItem[] = optionsOf(lists, name).map((x) => ({
-      value: x.id,
-      name: x.name,
-      sub: x.extra || "",
-    }));
+    const named = (x: PickerItem): PickerItem => {
+      const shown = name === "account" ? accountName(names, x.value, x.name, Boolean(x.sub)) : x.name;
+      return shown === x.name ? x : { ...x, name: shown, also: x.name };
+    };
+    const listed: PickerItem[] = optionsOf(lists, name).map((x) =>
+      named({ value: x.id, name: x.name, sub: x.extra || "" }),
+    );
     const known = new Set(listed.map((x) => x.value));
     const nameOf = valueName(lists, name);
-    const extra = (initial?.values || []).filter((v) => !known.has(v)).map((v) => ({ value: v, name: nameOf(v) }));
+    // Not listed, an account has no name but its id.
+    const extra = (initial?.values || [])
+      .filter((v) => !known.has(v))
+      .map((v) => named({ value: v, name: name === "account" ? v : nameOf(v) }));
     return [...extra, ...listed];
-  }, [lists, name, initial]);
+  }, [lists, name, initial, names]);
 
   const shown = useMemo(() => matchItems(items, query), [query, items]);
   const { active, setActive, listRef, onArrow } = useActiveRow(shown.length, 0);
@@ -561,7 +571,9 @@ function FilterPickerPop({
                 onClick={() => toggle(x.value)}
               >
                 <span className="check fp-box">{on && <CheckIcon />}</span>
-                <span className="name">{x.name}</span>
+                <span className="name" title={x.also ? `${x.name} · ${x.also}` : undefined}>
+                  {x.name}
+                </span>
                 {x.sub && <span className="n">{x.sub}</span>}
               </li>
             );

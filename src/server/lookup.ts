@@ -1,9 +1,145 @@
 // Readable names for upstream accounts and gateway keys: maps internal pins, emails and aliases from
 // /v1/magpie/accounts (and the admin key list's accountNames) to display names, and a gateway key's
 // id or name to both.
+import crypto from "node:crypto";
+
+import { type AccountAlias, type AccountNames, accountName } from "../shared/accountNames.ts";
 import { t } from "../shared/i18n.ts";
 import type { RowTable } from "./ledger.ts";
 import type { AccountRecord, AccountsResponse, GatewayKeysResponse } from "./magpie.ts";
+
+/** An account's alias: its label where that is set, not blank, and differs from its user. */
+const aliasIn = (a: AccountRecord): string => {
+  const label = (a.label || "").trim();
+  return label && label !== (a.user || "") ? label : "";
+};
+
+const refsMemo = new WeakMap<readonly AccountRecord[], Map<string, string>>();
+
+/**
+ * The reference magpie's CLI takes for each signed-in account of the list, by `provider/user` in lower case:
+ * `provider/alias` where no other account of the provider goes by that alias or has it as its user; else
+ * `provider/id` for an account with an alias, so that the reference does not write its email, or one whose user
+ * another account goes by; else `provider/user`.
+ */
+function cliRefs(list: readonly AccountRecord[]): Map<string, string> {
+  const memo = refsMemo.get(list);
+  if (memo) return memo;
+  const uses = new Map<string, number>();
+  for (const a of list) {
+    for (const x of new Set([a.user || "", aliasIn(a)])) {
+      const k = `${a.provider || ""}/${x}`.toLowerCase();
+      if (x) uses.set(k, (uses.get(k) || 0) + 1);
+    }
+  }
+  const out = new Map<string, string>();
+  for (const a of list) {
+    const provider = a.provider || "";
+    const user = a.user || "";
+    if (a.kind === "key" || !provider || !user) continue;
+    const alias = aliasIn(a);
+    const sole = (x: string) => Boolean(x) && uses.get(`${provider}/${x}`.toLowerCase()) === 1;
+    let ref = `${provider}/${user}`;
+    if (sole(alias)) ref = `${provider}/${alias}`;
+    else if (a.id && (alias || !sole(user))) ref = `${provider}/${a.id}`;
+    out.set(`${provider}/${user}`.toLowerCase(), ref);
+  }
+  refsMemo.set(list, out);
+  return out;
+}
+
+/**
+ * Tags that tell apart accounts of one provider that would show the same name, without writing an email whole: the
+ * shortest start of each user's local part, 3 characters or more and shorter than that part, that no other begins
+ * with; else the first part of each domain, where they all differ; else each account's place in the list.
+ */
+function twinTags(users: readonly string[]): string[] {
+  const locals = users.map((u) => u.split("@")[0]);
+  const starts = locals.map((local, i) => {
+    for (let n = 3; n < local.length; n++) {
+      const start = local.slice(0, n).toLowerCase();
+      if (!locals.some((o, j) => j !== i && o.toLowerCase().startsWith(start))) return `${local.slice(0, n)}…`;
+    }
+    return "";
+  });
+  if (starts.every(Boolean)) return starts;
+  const domains = users.map((u) => (u.includes("@") ? u.slice(u.indexOf("@") + 1).split(".")[0] : ""));
+  if (domains.every(Boolean) && new Set(domains.map((d) => d.toLowerCase())).size === domains.length)
+    return domains.map((d) => `@${d}`);
+  return users.map((_, i) => String(i + 1));
+}
+
+/** A signed-in account of magpie's list as accountNames() reads it. */
+interface Named {
+  provider: string;
+  providerName: string;
+  user: string;
+  alias: string;
+  /** The alias, else the user. */
+  shown: string;
+}
+
+const namesMemo = new WeakMap<readonly AccountRecord[], AccountNames>();
+
+/**
+ * The names the page shows for magpie's accounts (src/shared/accountNames.ts): a signed-in account's alias, which is
+ * its label where that differs from its user. Two accounts that would show the same name are told apart: by a tag
+ * (twinTags) where they share a provider, and where nothing else shows beside them, by their provider. Upstream API
+ * keys are named by their label already (RowTable.keyLabel) and are left out.
+ */
+export function accountNames(list: readonly AccountRecord[] | null | undefined): AccountNames {
+  const memo = list ? namesMemo.get(list) : undefined;
+  if (memo) return memo;
+  const refs = cliRefs(list || []);
+  const groups = new Map<string, Named[]>();
+  for (const a of list || []) {
+    const provider = a.provider || "";
+    const user = a.user || "";
+    if (a.kind === "key" || !provider || !user) continue;
+    const alias = aliasIn(a);
+    const named = { provider, providerName: a.providerName || provider, user, alias, shown: alias || user };
+    const k = named.shown.toLowerCase();
+    const group = groups.get(k);
+    if (group) group.push(named);
+    else groups.set(k, [named]);
+  }
+  const byId: Record<string, AccountAlias> = {};
+  for (const group of groups.values()) {
+    if (group.length === 1 && !group[0].alias) continue;
+    const byProvider = new Map<string, Named[]>();
+    for (const a of group) byProvider.set(a.provider, [...(byProvider.get(a.provider) || []), a]);
+    for (const twins of byProvider.values()) {
+      const tags = twins.length > 1 ? twinTags(twins.map((b) => b.user)) : [];
+      twins.forEach((a, i) => {
+        const id = `${a.provider}/${a.user}`.toLowerCase();
+        const name = tags[i] ? `${a.shown} · ${tags[i]}` : a.shown;
+        const entry: AccountAlias = { name, ref: refs.get(id) || `${a.provider}/${a.user}` };
+        if (twins.length < group.length) entry.alone = `${name} · ${a.providerName}`;
+        byId[id] = entry;
+      });
+    }
+  }
+  const version = crypto.createHash("sha256").update(JSON.stringify(byId)).digest("hex").slice(0, 16);
+  const out = { version, byId };
+  if (list) namesMemo.set(list, out);
+  return out;
+}
+
+/** The parts of the magpie client account names are read through; tests may pass a stub without `latest`. */
+export interface NamesSource {
+  accounts?: () => Promise<AccountsResponse>;
+  latest?: <T>(source: "accounts") => T | undefined;
+}
+
+/**
+ * The names of magpie's accounts by its account list as last read, without waiting for magpie once it has answered:
+ * until then, and while it cannot be reached, accounts keep their own names, and a later call has the aliases.
+ */
+export async function currentNames(magpie: NamesSource | null | undefined): Promise<AccountNames> {
+  if (typeof magpie?.latest === "function") return accountNames(magpie.latest<AccountsResponse>("accounts")?.data);
+  const res = magpie?.accounts ? await magpie.accounts().catch(() => null) : null;
+  return accountNames(res?.data);
+}
 
 export interface AccountInfo {
   /** `provider/id`, or a pin from accountNames. */
@@ -13,8 +149,10 @@ export interface AccountInfo {
   /** User-set label when it differs from the email. */
   alias: string;
   email: string;
-  /** Reference accepted by the magpie CLI: `provider/alias`, `provider/email` or `provider/id`. */
+  /** Reference accepted by the magpie CLI: `provider/alias`, `provider/email` or `provider/id` (cliRefs). */
   cliName: string;
+  /** The name the page shows for the account, as beside its provider (shared/accountNames.ts). */
+  name: string;
   /** `alias (email)`, or whichever of them exists. */
   human: string;
   /** Display name from accountNames; empty for accounts from /v1/magpie/accounts. */
@@ -27,10 +165,13 @@ export interface AccountLookup {
   /** Keyed by lowercased `provider/email`, `provider/alias` or email. */
   byUser: Map<string, AccountInfo>;
   /**
-   * Rewrites an account reference from a key or group setting into its readable form. Handles
-   * `@group`, `!@group` (group id → name via `groupName`), `provider/!account` and plain pins.
+   * Rewrites an account reference from a key or group setting into its readable form: an account by the name the page
+   * shows (`provider/name`). Handles `@group`, `!@group` (group id → name via `groupName`), `provider/!account` and
+   * plain pins.
    */
   formatRef: (ref: unknown, groupName?: Map<string, string> | null) => string;
+  /** The reference magpie's CLI takes for an account of a key or group setting; a group as formatRef names it. */
+  cliRef: (ref: unknown, groupName?: Map<string, string> | null) => string;
   /**
    * `alias (email)` for an account; `labelFor(ref)` also accepts `provider@user` as used by trace
    * cooldowns. Returns the input when the account is unknown.
@@ -53,25 +194,34 @@ export function buildAccountLookup(
         alias: "",
         email: "",
         cliName: "",
+        name: "",
         human: "",
         display: v,
       });
   }
+  const names = accountNames(accList);
+  const refs = cliRefs(accList || []);
+  const aliases: [string, AccountInfo][] = [];
   for (const a of accList || []) {
     const provider = a.provider || "";
     const user = a.user || "";
-    const label = a.label || "";
-    const alias = label && label !== user ? label : "";
+    const alias = aliasIn(a);
     const pin = a.pin || (provider && a.id ? `${provider}/${a.id}` : "");
-    const cliName = provider ? `${provider}/${alias || user || a.id || ""}` : alias || user || a.id || "";
-    const human = alias && user ? `${alias} (${user})` : alias || user || a.id || "";
-    const info: AccountInfo = { pin, provider, id: a.id || "", alias, email: user, cliName, human, display: "" };
+    const id = `${provider}/${user}`.toLowerCase();
+    const signedIn = a.kind !== "key" && Boolean(provider && user);
+    const own = alias || user || a.id || "";
+    const cliName = (signedIn && refs.get(id)) || (provider ? `${provider}/${own}` : own);
+    const name = signedIn ? accountName(names, id, own, true) : own;
+    const human = alias && user ? `${alias} (${user})` : own;
+    const info: AccountInfo = { pin, provider, id: a.id || "", alias, email: user, cliName, name, human, display: "" };
     if (pin) byPin.set(pin.toLowerCase(), info);
     if (provider && a.id) byPin.set(`${provider}/${a.id}`.toLowerCase(), info);
-    if (provider && user) byUser.set(`${provider}/${user}`.toLowerCase(), info);
-    if (provider && alias) byUser.set(`${provider}/${alias}`.toLowerCase(), info);
+    if (provider && user) byUser.set(id, info);
+    if (provider && alias) aliases.push([`${provider}/${alias}`.toLowerCase(), info]);
     if (user) byUser.set(user.toLowerCase(), info);
   }
+  // An alias names an account only where no account has it as its user.
+  for (const [k, info] of aliases) if (!byUser.has(k)) byUser.set(k, info);
   const formatRef = (ref: unknown, groupName: Map<string, string> | null = null): string => {
     const raw = String(ref || "").trim();
     if (!raw) return "";
@@ -87,11 +237,20 @@ export function buildAccountLookup(
     if (negMatch) {
       const key = `${negMatch[1]}/${negMatch[2]}`.toLowerCase();
       const info = byPin.get(key) || byUser.get(key);
-      return info ? `${negMatch[1]}/!${info.alias || info.email || negMatch[2]}` : raw;
+      return info ? `${negMatch[1]}/!${info.name || negMatch[2]}` : raw;
     }
     const info = byPin.get(raw.toLowerCase()) || byUser.get(raw.toLowerCase());
-    if (info) return info.cliName || info.display || raw;
+    if (info) return info.provider ? `${info.provider}/${info.name}` : info.display || raw;
     return raw;
+  };
+  const cliRef = (ref: unknown, groupName: Map<string, string> | null = null): string => {
+    const raw = String(ref || "").trim();
+    if (raw.startsWith("@") || raw.startsWith("!@")) return formatRef(raw, groupName);
+    const negMatch = raw.match(/^([^/]+)\/!(.+)$/);
+    const key = (negMatch ? `${negMatch[1]}/${negMatch[2]}` : raw).toLowerCase();
+    const info = byPin.get(key) || byUser.get(key);
+    if (!info?.cliName) return raw;
+    return negMatch ? info.cliName.replace("/", "/!") : info.cliName;
   };
   const labelFor = (provider: unknown, userOrPin?: unknown): string => {
     const u = String(userOrPin === undefined ? provider || "" : userOrPin || "").trim();
@@ -110,7 +269,26 @@ export function buildAccountLookup(
     }
     return u;
   };
-  return { byPin, byUser, formatRef, labelFor };
+  return { byPin, byUser, formatRef, cliRef, labelFor };
+}
+
+/**
+ * An account of magpie's trace, named by `ref` (its user, its id or its upstream key's fingerprint), as the page and
+ * the AI name it: its own name, which is its user, an upstream key's label or, for an account magpie's list lacks, the
+ * reference as the trace writes it (`written`); and its id, as the account dimension gives it.
+ */
+export function traceAccount(
+  lookup: AccountLookup | null,
+  provider: string,
+  ref: string,
+  written = ref,
+): { account: string; accountId: string } {
+  const key = `${provider}/${ref}`.toLowerCase();
+  const info = lookup?.byPin.get(key) || lookup?.byUser.get(key);
+  return {
+    account: info ? info.email || info.alias || ref : written,
+    accountId: ref ? `${provider}/${info?.email || ref}` : "",
+  };
 }
 
 /** The parts of the magpie client the lookup needs; tests may pass a stub without some methods. */

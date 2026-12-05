@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from "react";
+import { accountForAi } from "../../shared/accountNames";
 import { MESSAGE_CHARS } from "../../shared/constants";
 import { filterValueName, filterValueOf, optionsOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { LoadedPage } from "../../shared/types";
 import type { LiveRoute } from "../../shared/views";
+import { accountLabel, accountTip, pageNames } from "../accountNames";
+import { AccountName } from "../components/AccountName";
 import { SegGroup } from "../components/Controls";
 import { CopyIcon, ExpandCaret, SearchIcon, SparkleIcon } from "../components/Icons";
 import { Badge, BrandDot, Card, CardNote, ErrCount, HitRate, imeKey, pressable } from "../components/Primitives";
@@ -162,7 +165,7 @@ function LiveRouteDetail({
           <div className="live-list">
             {r.picked ? (
               <div className="live-item">
-                <span className="k">{r.picked.account}</span>
+                <AccountName className="k" id={r.picked.accountId} raw={r.picked.account} />
                 <span className="v">
                   {r.picked.used !== null ? t("{pct}% used", { pct: r.picked.used }) : ""}
                   {r.picked.pace !== null ? ` · ${t("Speed {pace}", { pace: r.picked.pace })}` : ""}
@@ -183,7 +186,7 @@ function LiveRouteDetail({
             {r.skipped.length ? (
               r.skipped.map((l, idx) => (
                 <div key={idx} className="live-item">
-                  <span className="k">{l.account}</span>
+                  <AccountName className="k" id={l.accountId} raw={l.account} />
                   <span className="v">
                     {l.held ? t("In use") : ""}
                     {l.used !== null ? `${l.held ? " · " : ""}${t("{pct}% used", { pct: l.used })}` : ""}
@@ -320,7 +323,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
 
     // Named as the records name them. The trace sends an agent's id only, the same id the agent filter lists by
     // name, and leaves a request without a gateway key unnamed.
-    const agentName = filterValueName(state.lists, "agent");
+    const agentName = filterValueName(state.lists, "agent", null);
     const keyName = (r: LiveRoute): string => {
       if (r.keyName) return r.keyName;
       if (!r.keyId) return t("(no gateway key)");
@@ -379,9 +382,9 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                   <span
                     key={idx}
                     className="acct-chip"
-                    title={`${c.account} · ${fmtUntil(c.until)} · ${t("Cooldown until {time}", { time: fmtClock(c.until) })}`}
+                    title={`${accountTip(c.accountId, c.account)} · ${fmtUntil(c.until)} · ${t("Cooldown until {time}", { time: fmtClock(c.until) })}`}
                   >
-                    <span className="v">{c.account}</span>
+                    <span className="v">{accountLabel(c.accountId, c.account)}</span>
                     <span className="when">· {fmtUntil(c.until)}</span>
                   </span>
                 ))
@@ -456,9 +459,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                           <td className="live-shrink">
                             {r.picked ? (
                               <>
-                                <div className="clip" title={r.picked.account}>
-                                  {r.picked.account}
-                                </div>
+                                <AccountName className="clip" id={r.picked.accountId} raw={r.picked.account} block />
                                 <div className="faint clip" title={pickedNote}>
                                   {pickedNote}
                                 </div>
@@ -809,7 +810,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                       status: r.status,
                       key: r.keyName,
                       model: r.model,
-                      account: r.account || r.provider,
+                      account: r.account ? accountForAi(pageNames(), r.accountId, r.account) : r.provider,
                       cost: r.unpriced ? t("no price known") : fmtMoney(r.cost),
                       session: r.session ? t(", session={session}", { session: r.session }) : "",
                       error: r.message ? t(", error={error}", { error: r.message.slice(0, MESSAGE_CHARS) }) : "",
@@ -850,9 +851,13 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                           )}
                           {(r.provider || r.account) && (
                             <div className="narrow-only">
-                              <span className="faint clip" title={r.account || r.provider}>
-                                {r.account || r.provider}
-                              </span>
+                              {r.account ? (
+                                <AccountName className="faint clip" id={r.accountId} raw={r.account} />
+                              ) : (
+                                <span className="faint clip" title={r.provider}>
+                                  {r.provider}
+                                </span>
+                              )}
                             </div>
                           )}
                           {r.message && <div className="msg bad">{r.message.slice(0, MESSAGE_CHARS)}</div>}
@@ -861,9 +866,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                           <div className="provider-account">
                             {r.provider || <span className="faint">—</span>}
                             {r.account && (
-                              <div className="faint clip" title={r.account}>
-                                {r.account}
-                              </div>
+                              <AccountName className="faint clip" id={r.accountId} raw={r.account} beside block />
                             )}
                           </div>
                         </td>
@@ -923,7 +926,15 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                                     [
                                       "provider",
                                       t("Provider & account"),
-                                      [r.provider, r.account].filter(Boolean).join(" · ") || "—",
+                                      r.provider || r.account ? (
+                                        <>
+                                          {r.provider}
+                                          {r.provider && r.account && " · "}
+                                          {r.account && <AccountName id={r.accountId} raw={r.account} beside />}
+                                        </>
+                                      ) : (
+                                        "—"
+                                      ),
                                       true,
                                     ],
                                     [
@@ -935,7 +946,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                                     ["cost", t("Cost"), r.unpriced ? "—" : fmtMoney(r.cost)],
                                     ["ms", t("TTFT / duration"), `${fmtMs(r.ttft)} / ${fmtMs(r.ms)}`],
                                     ["stop", t("Ended"), r.stop || "—"],
-                                  ] as [string, string, string, boolean?][]
+                                  ] as [string, string, React.ReactNode, boolean?][]
                                 )
                                   .filter(([col]) => col !== ranked)
                                   .map(([, name, value, wide]) => [name, value, wide])}
@@ -964,6 +975,12 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                                 <span>
                                   <b>{t("Agent")}</b> {r.agent || "—"}
                                 </span>
+                                {r.account && accountLabel(r.accountId, r.account) !== r.account && (
+                                  <span>
+                                    <b>{t("Account")}</b> {accountLabel(r.accountId, r.account)}{" "}
+                                    <span className="faint">{r.account}</span>
+                                  </span>
+                                )}
                                 {r.requested && (
                                   <span>
                                     <b>{t("Original requested model")}</b> <code className="mono">{r.requested}</code>

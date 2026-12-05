@@ -5,6 +5,7 @@
 // never hides an account that is refused now. They count the failed tries magpie handed on to another account,
 // since an account refused behind failover still fails every request sent to it.
 
+import { type AccountNames, accountForAi } from "../../shared/accountNames.ts";
 import type { CauseId } from "../../shared/causes.ts";
 import {
   ACCOUNT_CAUSES,
@@ -380,11 +381,17 @@ function work(
   };
 }
 
+/** How the AI reads who an item is about: a key with its model, or an account with its provider and a reference to it. */
+const whoForAi = (a: Attention, names: AccountNames | null): string =>
+  a.scope.kind === "key"
+    ? `gateway key ${a.scope.name} · ${a.model}`
+    : `${a.scope.provider} · ${accountForAi(names, a.scope.id, a.scope.name)}`;
+
 /** An item as the AI tools and the copied packet describe it: in English, as only a model reads it. */
-export function attentionForAi(a: Attention) {
+export function attentionForAi(a: Attention, names: AccountNames | null) {
   return {
     cause: CAUSES[a.cause].label,
-    who: a.scope.kind === "key" ? `gateway key ${a.scope.name} · ${a.model}` : `${a.scope.provider} · ${a.scope.name}`,
+    who: whoForAi(a, names),
     since: a.first,
     last: a.last,
     stillHappening: a.ongoing,
@@ -396,20 +403,20 @@ export function attentionForAi(a: Attention) {
 }
 
 /** A cause of the range as the AI tools and the copied packet describe it, with the open items `open`. */
-export function causeForAi(g: CauseGroup, open: readonly Attention[]) {
+export function causeForAi(g: CauseGroup, open: readonly Attention[], names: AccountNames | null) {
   const failing = open.filter((a) => g.failing.includes(a.id));
   return {
     cause: CAUSES[g.cause].label,
     advice: g.advice,
     openItems: g.openItems,
-    ...(failing.length ? { accountsKeepFailing: failing.map((a) => `${a.scope.provider} · ${a.scope.name}`) } : {}),
+    ...(failing.length ? { accountsKeepFailing: failing.map((a) => whoForAi(a, names)) } : {}),
     failedRequests: g.failed,
     blockedRequests: g.blocked,
     cancelledRequests: g.canceled,
     triesHandedOn: g.rescued,
     last: g.last,
     topMessages: g.messages.slice(0, 3).map((m) => ({ message: m.message.slice(0, 140), count: m.count })),
-    accounts: g.accounts.top.map((x) => `${x.name}(${x.count})`),
+    accounts: g.accounts.top.map((x) => `${accountForAi(names, x.id, x.name)}(${x.count})`),
     keys: g.keys.top.map((x) => `${x.name}(${x.count})`),
   };
 }

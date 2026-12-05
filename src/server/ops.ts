@@ -1,6 +1,7 @@
 // What the service can do, as plain functions. The fetch adapter (JSON and SSE) and the navigation
 // adapter (303 redirects) in server.ts both run these, so both transports behave the same.
 import { createHash } from "node:crypto";
+import type { AccountNames } from "../shared/accountNames.ts";
 import type { ViewId } from "../shared/constants.ts";
 import { FILTERS, VIEW_IDS } from "../shared/constants.ts";
 import { fmtRangeName } from "../shared/format.ts";
@@ -42,6 +43,7 @@ import type { ConfigStore } from "./config.ts";
 import { normalizeUrl } from "./config.ts";
 import { exportTable } from "./export.ts";
 import type { Ledger } from "./ledger.ts";
+import { currentNames } from "./lookup.ts";
 import type { MagpieSource } from "./magpie.ts";
 import { ApiError, Magpie, TextError } from "./magpie.ts";
 import { createSessionReader, defaultSessionSources, type SessionSources } from "./sessions.ts";
@@ -141,9 +143,13 @@ interface Held {
   lists: string | null;
   days: string | null;
   aiMeta: string | null;
+  names: string | null;
 }
 
-const NOTHING_HELD: Held = { lists: null, days: null, aiMeta: null };
+const NOTHING_HELD: Held = { lists: null, days: null, aiMeta: null, names: null };
+
+const heldOf = (q: URLSearchParams): Held =>
+  q.has("sync") ? NOTHING_HELD : { lists: q.get("ls"), days: q.get("dv"), aiMeta: q.get("av"), names: q.get("nv") };
 
 /** Node's codes for a connection that could not be made or was cut. */
 const UNREACHABLE_CODES = new Set([
@@ -280,8 +286,9 @@ export function createOps(options: OpsOptions): Ops {
   });
 
   const viewCache = new Map<string, CachedView>();
-  const cacheKey = (view: ViewId, q: URLSearchParams): string =>
-    `${currentLang()}|${canWrite() ? 1 : 0}|${viewDataKey(q, view)}`;
+  // A view built with other account names may order its rows by them (an analysis sorted by name).
+  const cacheKey = (view: ViewId, q: URLSearchParams, names: AccountNames): string =>
+    `${currentLang()}|${canWrite() ? 1 : 0}|${names.version}|${viewDataKey(q, view)}`;
 
   const isValid = (hit: CachedView, q: URLSearchParams): boolean => {
     if (hit.ledger !== ledger || ledger.changedSince(hit.version, hit.spans)) return false;
@@ -296,9 +303,10 @@ export function createOps(options: OpsOptions): Ops {
     view: ViewId,
     q: URLSearchParams,
     omitLists: boolean,
+    names: AccountNames,
   ): Promise<ViewState & { magpieVersion: number }> => {
     const cacheable = view !== "ai" && !(view === "requests" && q.get("mode") === "live");
-    const key = cacheable ? cacheKey(view, q) : "";
+    const key = cacheable ? cacheKey(view, q, names) : "";
     const hit = cacheable ? viewCache.get(key) : undefined;
     if (hit && isValid(hit, q)) {
       const { lists: _cached, ...rest } = hit.built;
@@ -316,7 +324,7 @@ export function createOps(options: OpsOptions): Ops {
     const version = read.version;
     const mv = magpieVersion();
     const sources = MAGPIE_SOURCES[view];
-    const built = await build(magpie, read, view, q, aiStore, { omitLists, canWrite: canWrite(), aiModel });
+    const built = await build(magpie, read, view, q, aiStore, { omitLists, canWrite: canWrite(), aiModel, names });
     if (cacheable && read.ready) {
       const { filter, window: win } = built;
       // A span moves with now when it ends now or is reckoned from a window that does, as the
@@ -351,8 +359,9 @@ export function createOps(options: OpsOptions): Ops {
     try {
       if (view !== "ai") await ledger.freshen(FRESH_MS, FRESH_WAIT_MS);
       const omitLists = ledger.ready && held.lists === filterOptions(ledger).version;
+      const names = await currentNames(magpie);
       const [{ days, ...built }, models, imageModels] = await Promise.all([
-        loadView(view, q, omitLists),
+        loadView(view, q, omitLists, names),
         listModels(magpie),
         listImageModels(magpie),
       ]);
@@ -374,6 +383,7 @@ export function createOps(options: OpsOptions): Ops {
         daysVersion,
         ...(today ? { today } : {}),
         ...(held.days === daysVersion ? {} : { days }),
+        ...(held.names === names.version ? {} : { names }),
       } as PageState;
       return { body, status: 200 };
     } catch (e) {
@@ -386,7 +396,9 @@ export function createOps(options: OpsOptions): Ops {
   /** The snapshot of a view the page did not send (navigation transport), as the AI sees it. */
   const serverViewport = async (view: ViewId, q: URLSearchParams): Promise<string> => {
     try {
-      return buildViewportContext({ view, ...(await loadView(view, q, false)), share: q.get("share") }).summary;
+      const names = await currentNames(magpie);
+      return buildViewportContext({ view, ...(await loadView(view, q, false, names)), names, share: q.get("share") })
+        .summary;
     } catch {
       return "";
     }
@@ -421,8 +433,7 @@ export function createOps(options: OpsOptions): Ops {
   const table: Record<OpName, Operation> = {
     // A sync asks for everything afresh, whatever the page holds.
     view: async ({ q }) => {
-      const held = q.has("sync") ? NOTHING_HELD : { lists: q.get("ls"), days: q.get("dv"), aiMeta: q.get("av") };
-      const { body, status } = await state(q, held);
+      const { body, status } = await state(q, heldOf(q));
       return ok(body, status);
     },
 
@@ -722,7 +733,9 @@ export function createOps(options: OpsOptions): Ops {
         const now = Date.now();
         const { ui, win } = viewContext(magpie, ledger, q, now);
         const ledgerChanged = ledger.changedSince(lv, ledgerSpans(view, ui, win, now, q, ledger.clock));
-        changed = !Number.isFinite(lv) || !Number.isFinite(mv) || magpieChanged || ledgerChanged;
+        // The page names accounts by aliases it was sent with any view (`nv`).
+        const namesChanged = q.has("nv") && q.get("nv") !== (await currentNames(magpie)).version;
+        changed = !Number.isFinite(lv) || !Number.isFinite(mv) || magpieChanged || ledgerChanged || namesChanged;
       }
       return ok({ changed, ledgerVersion: ledger.version, magpieVersion: magpieVersion() } satisfies VersionResponse);
     },

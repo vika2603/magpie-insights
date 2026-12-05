@@ -2,13 +2,14 @@
 // magpie's configuration, its log and local agent sessions. Results are compact JSON for the model;
 // magpie CLI output arrives with its keys masked (runMagpieCli).
 
+import { accountForAi } from "../../shared/accountNames.ts";
 import type { Metric } from "../../shared/constants.ts";
 import { FILTERS, MESSAGE_CHARS, METRICS, OTHER, PERIODS, TIME_DIMS } from "../../shared/constants.ts";
 import type { FilterSpec } from "../../shared/filters.ts";
 import { formatFilterValue, onlyFilterValue, parseFilterValue } from "../../shared/filters.ts";
 import { msg, t } from "../../shared/i18n.ts";
 import type { FilterState } from "../../shared/types.ts";
-import { loadLookup, resolveKey } from "../lookup.ts";
+import { currentNames, loadLookup, resolveKey, traceAccount } from "../lookup.ts";
 import { DIMENSIONS, isDimension, windowOf } from "../stats.ts";
 import { activeCooldowns, localDate, maskDeep, modelStamp, pctNum, round, safeErrorMessage } from "../util.ts";
 import { attentionForAi, causeForAi } from "../views/attention.ts";
@@ -154,7 +155,7 @@ const queryUsage = defineReadTool({
   ),
   async execute(args, toolCtx) {
     const ctx = await viewContext(args, toolCtx);
-    const [ov, an, lookup] = await Promise.all([overview(ctx), anomalies(ctx), loadLookup(toolCtx.magpie)]);
+    const [ov, an, names] = await Promise.all([overview(ctx), anomalies(ctx), currentNames(toolCtx.magpie)]);
     const k = ov.kpi;
     return {
       scope: scopeOf(ctx),
@@ -215,11 +216,8 @@ const queryUsage = defineReadTool({
           failedRequests: x.errors,
         })),
       // What needs the user now, whatever the range and filters, then the range's failures by cause.
-      needsYou: an.now.open.map(attentionForAi),
-      failureCauses: an.causes.slice(0, 12).map((g) => ({
-        ...causeForAi(g, an.now.open),
-        accounts: g.accounts.top.map((a) => `${lookup.labelFor(a.extra, a.name)}(${a.count})`),
-      })),
+      needsYou: an.now.open.map((a) => attentionForAi(a, names)),
+      failureCauses: an.causes.slice(0, 12).map((g) => causeForAi(g, an.now.open, names)),
     };
   },
   summarize: (res) =>
@@ -291,12 +289,18 @@ const pivotUsage = defineReadTool({
       return { error: t("Unknown metric: {name}", { name: metric }) };
     if (col === row) return { error: t("Rows and columns need different dimensions") };
     const ctx = await viewContext(args, toolCtx);
-    const d = analysis(ctx, { row, col, metric, sort: typeof args.sort === "string" ? args.sort : "" });
+    const names = await currentNames(toolCtx.magpie);
+    const d = analysis(ctx, { row, col, metric, sort: typeof args.sort === "string" ? args.sort : "", names });
     const m = d.metric;
-    const head = (x: { id: string; name: string; extra: string }) =>
+    // An account is named by its alias, with a reference the other tools take; `id` is what filters take.
+    const head = (dim: string) => (x: { id: string; name: string; extra: string }) =>
       x.id === OTHER
         ? { other: true, name: "Other" }
-        : { id: x.id, name: x.name, ...(x.extra ? { extra: x.extra } : {}) };
+        : {
+            id: x.id,
+            name: dim === "account" ? accountForAi(names, x.id, x.name) : x.name,
+            ...(x.extra ? { extra: x.extra } : {}),
+          };
     return {
       scope: scopeOf(ctx),
       row: d.rowDim,
@@ -307,10 +311,10 @@ const pivotUsage = defineReadTool({
       unit: METRIC_UNITS[m] || "",
       total: metricOut(m, d.total[m]),
       previous: d.compare ? { label: d.compare.label, total: metricOut(m, d.compare.total) } : null,
-      columns: d.columns.map((c) => ({ ...head(c), value: metricOut(m, c.stat[m]) })),
+      columns: d.columns.map((c) => ({ ...head(d.colDim)(c), value: metricOut(m, c.stat[m]) })),
       // `values` follow `columns`; null marks a cell without requests or without a value.
       rows: d.rows.map((r) => ({
-        ...head(r),
+        ...head(d.rowDim)(r),
         value: metricOut(m, r.stat[m]),
         requests: r.stat.calls,
         previous: d.compare ? metricOut(m, d.compare.rows[r.id]) : null,
@@ -359,9 +363,9 @@ const inspectSessions = defineReadTool({
     const lim = Math.min(25, Math.max(1, Number(args.limit) || 10));
     const session = onlyFilterValue(ctx.ui.session);
     if (session) {
-      const [r, lookup] = await Promise.all([
+      const [r, names] = await Promise.all([
         requestsView(ctx, { mode: "records", sort: "recent" }),
-        loadLookup(toolCtx.magpie),
+        currentNames(toolCtx.magpie),
       ]);
       const records = r.mode === "records" ? r.records : [];
       return {
@@ -377,7 +381,7 @@ const inspectSessions = defineReadTool({
           status: x.status,
           key: x.keyName,
           model: x.model,
-          account: x.account ? lookup.labelFor(x.provider, x.account) : "",
+          account: x.account ? accountForAi(names, x.accountId, x.account) : "",
           in: x.in,
           out: x.out,
           cr: x.cr,
@@ -433,10 +437,18 @@ const getLiveTrace = defineReadTool({
     },
   ),
   async execute(args, { magpie, ledger }) {
-    const [tr, lookup] = await Promise.all([fetchTrace(magpie, ledger), loadLookup(magpie)]);
+    const [tr, lookup, aliases] = await Promise.all([
+      fetchTrace(magpie, ledger),
+      loadLookup(magpie),
+      currentNames(magpie),
+    ]);
     if (!tr) return { error: t("Unable to read /v1/magpie/trace") };
     const routes = tr.routes || [];
     const names = traceNames(ledger);
+    const accountOf = (provider: string | undefined, ref: string | undefined, written = ref || ""): string => {
+      const { account, accountId } = traceAccount(lookup, provider || "", ref || "", written);
+      return accountForAi(aliases, accountId, account);
+    };
     const inFlight = routes
       .filter((r) => r.done === false)
       .map((r) => ({
@@ -446,10 +458,7 @@ const getLiveTrace = defineReadTool({
         agent: names.agent(r),
         model: r.model,
         folder: r.folder || "",
-        account: lookup.labelFor(
-          r.provider,
-          r.tries?.[r.tries.length - 1]?.id || r.order?.[0]?.who || r.order?.[0]?.id || "",
-        ),
+        account: accountOf(r.provider, r.tries?.[r.tries.length - 1]?.id || r.order?.[0]?.who || r.order?.[0]?.id),
         estTok: r.estTok || 0,
       }));
     const recentRoutes = routes
@@ -466,14 +475,14 @@ const getLiveTrace = defineReadTool({
           group: r.group?.name || null,
           picked: top
             ? {
-                account: lookup.labelFor(top.provider || r.provider, top.who || top.id),
+                account: accountOf(top.provider || r.provider, top.who || top.id),
                 usedPct: top.used,
                 pace: round(top.pace, 2),
                 renews: top.usedRenews,
               }
             : null,
           skipped: (r.left || []).slice(0, 4).map((l) => ({
-            account: lookup.labelFor(l.provider || r.provider, l.who || l.id),
+            account: accountOf(l.provider || r.provider, l.who || l.id),
             usedPct: l.used,
             pace: round(l.pace, 2),
             heldBy: l.heldBy || null,
@@ -509,7 +518,9 @@ const getLiveTrace = defineReadTool({
             }));
     const cooldowns: Record<string, string> = {};
     for (const [k, until] of Object.entries(activeCooldowns(tr.lifted))) {
-      cooldowns[lookup.labelFor("", k)] = until;
+      // magpie names a cooling account provider@user.
+      const at = k.indexOf("@");
+      cooldowns[at > 0 ? accountOf(k.slice(0, at), k.slice(at + 1), k) : k] = until;
     }
     return {
       now: tr.now,
@@ -598,7 +609,10 @@ const listMagpieConfig = defineReadTool({
           todayCostUsd: round(k.spend?.today?.cost, 2),
           monthCostUsd: round(k.spend?.month?.cost, 2),
           limits: k.limits,
-          accounts: k.accounts,
+          accounts: k.accounts.map((name, i) => {
+            const ref = k.accountRefs[i];
+            return ref && ref !== name ? `${name} (${ref})` : name;
+          }),
           models: k.models,
           maxConcurrency: k.maxConcurrency,
         }));
@@ -619,29 +633,32 @@ const listMagpieConfig = defineReadTool({
                       email: info.email || undefined,
                       pin: info.pin || raw,
                     }
-                  : { cliRef: lookup.formatRef(raw), pin: raw };
+                  : { cliRef: lookup.cliRef(raw), pin: raw };
               }),
             };
           });
         }
       }
       if (sec === "all" || sec === "accounts") {
-        out.accounts = ac.accounts.map((a) => ({
-          displayName: a.alias ? `${a.alias} (${a.account})` : a.account,
-          cliRef: `${a.provider}/${a.alias || a.account}`,
-          alias: a.alias || undefined,
-          email: a.account,
-          pin: a.pin || undefined,
-          provider: a.providerName,
-          plan: a.plan,
-          state: a.state,
-          cooldownUntil: a.cooldownUntil || null,
-          recentErrors1h: a.recentErrors,
-          todayCostUsd: round(a.cost, 2),
-          hitRatePct: pctNum(a.hitRate),
-          quota: a.quota,
-          windows: a.windows,
-        }));
+        out.accounts = ac.accounts.map((a) => {
+          const info = lookup.byUser.get(a.id.toLowerCase()) || (a.pin ? lookup.byPin.get(a.pin.toLowerCase()) : null);
+          return {
+            displayName: info?.name || a.alias || a.account,
+            cliRef: info?.cliName || `${a.provider}/${a.alias || a.account}`,
+            alias: a.alias || undefined,
+            email: a.account,
+            pin: a.pin || undefined,
+            provider: a.providerName,
+            plan: a.plan,
+            state: a.state,
+            cooldownUntil: a.cooldownUntil || null,
+            recentErrors1h: a.recentErrors,
+            todayCostUsd: round(a.cost, 2),
+            hitRatePct: pctNum(a.hitRate),
+            quota: a.quota,
+            windows: a.windows,
+          };
+        });
       }
     }
     // Providers and routing groups come from magpie's management API, the fields an assistant needs only:

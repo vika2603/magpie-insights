@@ -29,6 +29,7 @@ import { fmtCompact, fmtDuration, fmtMoney, fmtMs } from "../format";
 import { useRestoreHold } from "../scrollRestore";
 import { forgetFor, keepFor, restoredFor } from "../stepMemory";
 import { call, failureMessage, mode } from "../transport";
+import { AccountName } from "./AccountName";
 import { ExpandCaret, SearchIcon } from "./Icons";
 import { MarkdownView } from "./MarkdownView";
 import { imeKey, kindLabel } from "./Primitives";
@@ -521,6 +522,9 @@ const TurnRow = memo(function TurnRow({ x }: { x: SessionTurn }) {
           tools: fmtCompact(x.upTools),
         })
       : "";
+  const rest = [x.stop, x.subagent ? t("subagent {id}", { id: x.subagent.slice(0, 12) }) : "", up]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <li className={`sp-turn ${x.kind}`}>
       <span className="sp-t mono">{x.t.slice(11, 19)}</span>
@@ -539,9 +543,9 @@ const TurnRow = memo(function TurnRow({ x }: { x: SessionTurn }) {
         {fmtMs(x.ttft)} / {fmtMs(x.ms)}
       </span>
       <span className="sp-x">
-        {[x.account, x.stop, x.subagent ? t("subagent {id}", { id: x.subagent.slice(0, 12) }) : "", up]
-          .filter(Boolean)
-          .join(" · ")}
+        {x.account && <AccountName id={x.accountId} raw={x.account} />}
+        {x.account && rest && " · "}
+        {rest}
       </span>
       {x.error && <span className="sp-err">{x.error}</span>}
     </li>

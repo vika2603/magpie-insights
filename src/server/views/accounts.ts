@@ -459,7 +459,9 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
         ? { ...p, etaAt: null, etaBasis: null, etaUntil: null }
         : p;
     const windows = paced.map((x) => served(x.p));
-    const alias = qt?.alias || (meta?.label && meta.label !== meta.user ? meta.label : "");
+    // A blank label names nothing.
+    const label = meta?.label?.trim() || "";
+    const alias = qt?.alias?.trim() || (label && label !== meta?.user ? label : "");
     const pin = meta?.pin || (meta?.provider && meta?.id ? `${meta.provider}/${meta.id}` : "");
     const resetCount = qt?.resets ? (qt.resets.count ?? qt.resets.each?.length ?? 0) : 0;
     const quota: AccountQuota = {

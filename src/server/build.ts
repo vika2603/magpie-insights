@@ -1,5 +1,6 @@
 // Page state of one view: the parsed filters, the view's data, the ledger's status, each day's totals
 // for the date picker and, unless the page already has their version, the filter option lists.
+import type { AccountNames } from "../shared/accountNames.ts";
 import type { FilterState, LedgerStatus, TimeWindow } from "../shared/types.ts";
 import type { AiStore } from "./ai/index.ts";
 import { aiView } from "./ai/index.ts";
@@ -40,6 +41,8 @@ export interface BuildOptions {
   aiModel?: string;
   /** Every row of the analysis and requests tables, without their ceilings and pages (`export`). */
   whole?: boolean;
+  /** Names of magpie's accounts, which an analysis sorted by name orders account rows by and a search matches. */
+  names?: AccountNames | null;
 }
 
 /**
@@ -77,7 +80,7 @@ export async function build(
   view: string,
   q: URLSearchParams,
   aiStore: AiStore | null = null,
-  { omitLists = false, canWrite = false, aiModel = "", whole = false }: BuildOptions = {},
+  { omitLists = false, canWrite = false, aiModel = "", whole = false, names = null }: BuildOptions = {},
 ): Promise<ViewState> {
   const ctx: ViewContext = viewContext(magpie, ledger, q);
   const { ui, win } = ctx;
@@ -96,6 +99,7 @@ export async function build(
         whole,
         baseline: baselineWindow(baselineOf(q, ctx.clock), ui, win, ctx.clock),
         tableSorts: true,
+        names,
       });
       break;
     case "requests":
@@ -105,6 +109,7 @@ export async function build(
         q: q.get("q") || "",
         page,
         whole,
+        names,
       });
       break;
     case "accounts":

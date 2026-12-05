@@ -1,6 +1,9 @@
 // Plain-text diagnostic packet for the "copy diagnostics" button: aggregated statistics as JSON
 // for pasting into any AI chat. Built locally without calling a model.
+
+import { accountForAi, listedForAi } from "../../shared/accountNames.ts";
 import { t } from "../../shared/i18n.ts";
+import { currentNames } from "../lookup.ts";
 import { activeCooldowns, pctNum, round } from "../util.ts";
 import { accounts } from "./accounts.ts";
 import { anomalies } from "./anomalies.ts";
@@ -11,12 +14,13 @@ import { requestsView } from "./requests.ts";
 import type { ViewContext } from "./types.ts";
 
 export async function buildCopyPacket(ctx: ViewContext): Promise<string> {
-  const [ov, ac, an, sess, tr] = await Promise.all([
+  const [ov, ac, an, sess, tr, names] = await Promise.all([
     overview(ctx),
     accounts(ctx),
     anomalies(ctx),
     requestsView(ctx, { mode: "sessions", sort: "cost" }),
     fetchTrace(ctx.magpie, ctx.ledger),
+    currentNames(ctx.magpie),
   ]);
   const sessions = sess.mode === "sessions" ? sess.sessions : [];
   const now = Date.now();
@@ -56,7 +60,7 @@ export async function buildCopyPacket(ctx: ViewContext): Promise<string> {
     })),
     accounts: ac.accounts.slice(0, 14).map((a) => ({
       provider: a.providerName,
-      account: a.alias ? `${a.alias} (${a.account})` : a.account,
+      account: listedForAi(names, a),
       state: a.state,
       cooldownUntil: a.cooldownUntil || null,
       costUsd: round(a.cost, 2),
@@ -72,9 +76,15 @@ export async function buildCopyPacket(ctx: ViewContext): Promise<string> {
           }
         : null,
     })),
-    needsYou: an.now.open.map(attentionForAi),
-    failureCauses: an.causes.slice(0, 10).map((g) => causeForAi(g, an.now.open)),
-    cooldownAccounts: activeCooldowns(tr?.lifted),
+    needsYou: an.now.open.map((a) => attentionForAi(a, names)),
+    failureCauses: an.causes.slice(0, 10).map((g) => causeForAi(g, an.now.open, names)),
+    cooldownAccounts: Object.fromEntries(
+      Object.entries(activeCooldowns(tr?.lifted)).map(([k, until]) => {
+        // magpie names a cooling account provider@user.
+        const at = k.indexOf("@");
+        return [at > 0 ? accountForAi(names, `${k.slice(0, at)}/${k.slice(at + 1)}`, k) : k, until];
+      }),
+    ),
   };
   const intro = t(
     "Here is the aggregated stats summary (JSON) from the magpie gateway. Please analyze anomalies, cost-saving opportunities, account scheduling, and failures that need attention:",

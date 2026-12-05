@@ -2366,8 +2366,8 @@ a:hover {
 .live-table td.live-shrink .folder-tag {
   max-width: min(180px, 16cqw);
 }
-/* An account cooling down, drawn as magpie draws an account (.ag-acc): its address as written, cut short rather
-   than widening the row. */
+/* An account cooling down, drawn as magpie draws an account (.ag-acc): its alias or address, cut short rather than
+   widening the row. */
 .cooldowns {
   display: flex;
   align-items: center;

@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Share } from "../shared/analysisTable";
 import { FILTERS } from "../shared/constants";
-import { filterCondition, filterValueOf, optionsOf } from "../shared/filters";
+import { filterCondition, filterValueOf } from "../shared/filters";
 import { currentLang, resolveLang, t } from "../shared/i18n";
 import type { AiAssistantItem, AiUserItem, SettingsSaveResponse, TableExport } from "../shared/types";
 import { buildViewportContext, viewportLabel } from "../shared/viewport";
@@ -9,6 +9,7 @@ import { useFileDropGuard } from "./components/AiAttach";
 import { CalendarPop } from "./components/CalendarPop";
 import { tabIdOf } from "./components/Controls";
 import { FloatingAiDock } from "./components/FloatingAiDock";
+import { valueName } from "./components/filterSlots";
 import { ChevronIcon } from "./components/Icons";
 import { DataNotices, PAGE_MENU, PageFooter, PageHeader, PageMenu, VIEW_PANEL_ID } from "./components/PageChrome";
 import { CopyFallbackPop, PickerPop, type PopAnchor } from "./components/Popovers";
@@ -433,9 +434,7 @@ export function App() {
     const parts = [fmtRangeName(f)];
     for (const k of FILTERS) {
       if (!f?.[k]) continue;
-      const nameOf = (id: string) =>
-        k === "session" ? id.slice(0, 8) : optionsOf(state.lists, k).find((x) => x.id === id)?.name || id;
-      parts.push(filterCondition(t(DIM_NAMES[k]), f[k], nameOf));
+      parts.push(filterCondition(t(DIM_NAMES[k]), f[k], valueName(state.lists, k)));
     }
     return parts.join(" · ");
   }, [state]);

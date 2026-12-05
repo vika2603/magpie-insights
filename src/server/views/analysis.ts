@@ -2,6 +2,7 @@
 // a baseline period's values by the same rows and cells (see baseline.ts). A selected cell adds its trend over its
 // own span and its breakdown by one dimension.
 
+import { type AccountNames, accountName } from "../../shared/accountNames.ts";
 import { sortFits } from "../../shared/analysisTable.ts";
 import type { DimensionId, Metric } from "../../shared/constants.ts";
 import { DAY, HOUR, METRIC_GROUPS, METRICS, RATIO_METRICS } from "../../shared/constants.ts";
@@ -81,6 +82,8 @@ export interface AnalysisOptions {
    * other gives the ranking. The pivot tool sorts by any metric.
    */
   tableSorts?: boolean;
+  /** Names of magpie's accounts: a sort by name orders account rows as the page names them. */
+  names?: AccountNames | null;
 }
 
 /** The metric's value of a stat; null when it has none (a ratio without data). */
@@ -106,9 +109,14 @@ function cellOut(s: Stat, m: Metric): PivotCell {
 
 /**
  * The order named by `sort` (see AnalysisOptions), or null for the ranking. `prev` holds each row's
- * metric in the previous period; a delta needs it.
+ * metric in the previous period; a delta needs it. `nameOf` is a row's name as the page shows it.
  */
-function orderOf(sort: string, m: Metric, prev: Map<string, number | null> | null): PivotOrder | null {
+function orderOf(
+  sort: string,
+  m: Metric,
+  prev: Map<string, number | null> | null,
+  nameOf: (r: PivotRowView) => string = (r) => r.name,
+): PivotOrder | null {
   const desc = sort.startsWith("-");
   const by = desc ? sort.slice(1) : sort;
   const additive = !RATIO_METRICS.includes(m);
@@ -116,7 +124,7 @@ function orderOf(sort: string, m: Metric, prev: Map<string, number | null> | nul
   const kind = colon < 0 ? by : by.slice(0, colon);
   const arg = colon < 0 ? "" : by.slice(colon + 1);
   let key: ((r: PivotRowView) => number | string | null) | null = null;
-  if (by === "name") key = (r) => r.name.toLowerCase();
+  if (by === "name") key = (r) => nameOf(r).toLowerCase();
   else if (by === "total") key = (r) => metricOf(r.stat, m);
   else if (by === "delta" && prev) {
     key = (r) => {
@@ -293,6 +301,7 @@ export function analysis(
     sort = "",
     baseline,
     tableSorts = false,
+    names = null,
   }: AnalysisOptions = {},
 ): AnalysisData {
   const { ledger, ui, win } = ctx;
@@ -321,7 +330,9 @@ export function analysis(
           }),
         )
       : null;
-  let order = fits ? orderOf(sort, m, prevByRow) : null;
+  const nameOf =
+    rowDim === "account" && names ? (r: PivotRowView) => accountName(names, r.id, r.name, true) : undefined;
+  let order = fits ? orderOf(sort, m, prevByRow, nameOf) : null;
   let limits = all ? { maxRows: ALL_ROWS, maxCols: ALL_COLS } : { maxRows: TOP_ROWS, maxCols: TOP_COLS };
   let maxTimeCols = all ? ALL_COLS : MAX_TIME_COLS;
   if (whole) {

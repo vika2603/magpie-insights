@@ -1,6 +1,7 @@
 // Overview: totals, the time series, rankings by key, model, provider, agent and account, and
 // risk alerts.
 
+import { type AccountNames, accountName } from "../../shared/accountNames.ts";
 import { attentionWho, CAUSES } from "../../shared/causes.ts";
 import type { DimensionId, FilterKey } from "../../shared/constants.ts";
 import { DAY, FILTERS, HOUR, NONE_KEY, SPLITS } from "../../shared/constants.ts";
@@ -10,6 +11,7 @@ import type { FilterState, Stat, TimeWindow } from "../../shared/types.ts";
 import { CostSum, costInto } from "../cost.ts";
 import { BIG_WRITE } from "../ledger/rollup.ts";
 import type { LedgerReader, RowTable } from "../ledger.ts";
+import { accountNames } from "../lookup.ts";
 import type { QuotasResponse } from "../magpie.ts";
 import type { Acc, Bucket, Rows, SplitValue } from "../stats.ts";
 import {
@@ -181,12 +183,13 @@ function overviewAlerts(
   quotas: QuotasResponse,
   gk: GatewayKeysResult,
   needs: NowData,
+  names: AccountNames,
   now = Date.now(),
 ): OverviewAlert[] {
   const alerts: OverviewAlert[] = [];
   const worst = needs.open[0];
   if (worst) {
-    const item = `${attentionWho(worst)} ${t(CAUSES[worst.cause].short)}`;
+    const item = `${attentionWho(worst, names)} ${t(CAUSES[worst.cause].short)}`;
     const n = needs.open.length;
     alerts.push({
       level: "danger",
@@ -215,7 +218,10 @@ function overviewAlerts(
       (p) => p,
     );
     if (top?.status === "danger")
-      lowQuotas.push({ name: x.alias || x.user || x.provider, left: Math.round((100 - top.used) * 10) / 10 });
+      lowQuotas.push({
+        name: accountName(names, `${x.provider}/${x.user || ""}`, x.alias?.trim() || x.user || x.provider),
+        left: Math.round((100 - top.used) * 10) / 10,
+      });
   }
   if (lowQuotas.length) {
     lowQuotas.sort((a, b) => a.left - b.left);
@@ -530,7 +536,15 @@ export async function overview(
     order: seriesOrder(ledger, tb, now),
     split,
     bigWrite,
-    alerts: overviewAlerts(tb, filters, quotas, gk, needsYou(ledger, tb, accList, quotas.data ?? null, now), now),
+    alerts: overviewAlerts(
+      tb,
+      filters,
+      quotas,
+      gk,
+      needsYou(ledger, tb, accList, quotas.data ?? null, now),
+      accountNames(accList),
+      now,
+    ),
     compare,
     keys: finishedKeys,
     models: finishBuckets(modelsMap)

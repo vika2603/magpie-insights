@@ -1,7 +1,8 @@
 import { FILTERS, PERIODS } from "../../shared/constants";
-import { filterText, parseFilterValue } from "../../shared/filters";
+import { filterText, filterValueName, parseFilterValue } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { FilterState, PageState } from "../../shared/types";
+import { accountTip } from "../accountNames";
 import { fmtRangeName } from "../format";
 import type { UrlChanges } from "../urlState";
 import { SegGroup } from "./Controls";
@@ -34,6 +35,12 @@ export function ViewBar({
   const f = filter;
   const own = useFilterSlots(view, f);
   const nameOf = (name: string) => filterText(filterParam(f, name), valueName(state.lists, name));
+  // Accounts show by alias; the tooltip also gives each one's own name.
+  const tipOf = (name: string): string | undefined => {
+    if (name !== "account") return undefined;
+    const own = filterValueName(state.lists, name, null);
+    return filterText(filterParam(f, name), (id) => accountTip(id, own(id)), Infinity);
+  };
   const rest = FILTERS.filter((k) => !own.pick.includes(k));
   const filtered = FILTERS.some((k) => f?.[k]);
   const custom = f?.range === "custom" || f?.range === "hours";
@@ -100,7 +107,7 @@ export function ViewBar({
               {active ? (
                 <>
                   <span className="filter-k">{dimLabel(name)}</span>
-                  <span>{nameOf(name)}</span>
+                  <span title={tipOf(name)}>{nameOf(name)}</span>
                 </>
               ) : (
                 <>
@@ -126,7 +133,7 @@ export function ViewBar({
       })}
       {rest.map((name) =>
         filterParam(f, name) ? (
-          <span key={name} className="chip">
+          <span key={name} className="chip" title={tipOf(name)}>
             {t("{dim}: {value}", { dim: dimLabel(name), value: nameOf(name) })}
             <button type="button" className="x" title={t("Remove this filter")} onClick={() => onGo({ [name]: null })}>
               ×

@@ -1,5 +1,6 @@
 // Records and sessions: sessions ranked by cost (to find expensive long conversations), single
 // records sorted by cost, time, cache writes or recency, and live routing from magpie's trace.
+import type { AccountNames } from "../../shared/accountNames.ts";
 import { DAY, RECORD_MESSAGE_CHARS, RECORD_SORTS, SESSION_SORTS } from "../../shared/constants.ts";
 import { filterMatcher, onlyFilterValue } from "../../shared/filters.ts";
 import type { FilterState, TimeWindow } from "../../shared/types.ts";
@@ -9,7 +10,7 @@ import type { RecordValue } from "../ledger/rollup.ts";
 import { KEEP_TOP, maxOf, RECORD_VALUES, topBy } from "../ledger/rollup.ts";
 import { type LedgerReader, type RowTable, UNPRICED } from "../ledger.ts";
 import type { AccountLookup } from "../lookup.ts";
-import { buildAccountLookup } from "../lookup.ts";
+import { buildAccountLookup, traceAccount } from "../lookup.ts";
 import type { TraceResponse, TraceRoute } from "../magpie.ts";
 import type { Acc, Filters, Rows } from "../stats.ts";
 import {
@@ -53,17 +54,28 @@ export interface RequestsOptions {
   q?: string;
   /** Every session or record on one page, for a copy of the whole list. */
   whole?: boolean;
+  /** Names of magpie's accounts: the search finds an account by its alias too. */
+  names?: AccountNames | null;
 }
 
 const lower = (s: string): string => s.toLowerCase();
 
-function matchSearch(tb: RowTable, i: number, q: string): boolean {
+/** Ids of the accounts whose alias, as the page shows it, contains `q`. */
+const aliasMatches = (names: AccountNames | null | undefined, q: string): Set<string> =>
+  new Set(
+    Object.entries(names?.byId || {})
+      .filter(([, a]) => (a.alone || a.name).toLowerCase().includes(q))
+      .map(([id]) => id),
+  );
+
+function matchSearch(tb: RowTable, i: number, q: string, aliased: ReadonlySet<string>): boolean {
   const routeId = tb.routeId[i];
   return Boolean(
     tb.model.derived(lower, i).includes(q) ||
       tb.req.derived(lower, i).includes(q) ||
       tb.keyName.derived(lower, i).includes(q) ||
       tb.account.derived(lower, i).includes(q) ||
+      (aliased.size > 0 && aliased.has(DIMENSIONS.account.id(tb, i).toLowerCase())) ||
       upKeyLabel(tb, i).toLowerCase().includes(q) ||
       tb.providerName.derived(lower, i).includes(q) ||
       tb.agentName.derived(lower, i).includes(q) ||
@@ -128,10 +140,13 @@ export function buildLiveTrace(
 ): LiveTrace {
   const fmtAcc = (provider: string, raw: string | undefined): string =>
     lookup ? lookup.labelFor(provider, raw) : raw || "";
-  const cooldowns = Object.entries(activeCooldowns(tr?.lifted)).map(([k, until]) => ({
-    account: fmtAcc("", k),
-    until,
-  }));
+  // The page shows an account by its alias, from its id.
+  const accountOf = (provider: string, ref: string, written = ref) => traceAccount(lookup, provider, ref, written);
+  const cooldowns = Object.entries(activeCooldowns(tr?.lifted)).map(([k, until]) => {
+    // magpie names a cooling account provider@user.
+    const at = k.indexOf("@");
+    return { ...(at > 0 ? accountOf(k.slice(0, at), k.slice(at + 1), k) : { account: k, accountId: "" }), until };
+  });
   const q = search.trim().toLowerCase();
   const allRoutes = (tr?.routes || []).slice().reverse();
   const passes = (["callerKey", "model", "provider", "agent", "session"] as const).flatMap((k) => {
@@ -184,7 +199,7 @@ export function buildLiveTrace(
       tries: (r.tries || []).length,
       picked: first
         ? {
-            account: fmtAcc(first.provider || r.provider || "", first.who || first.id || ""),
+            ...accountOf(first.provider || r.provider || "", first.who || first.id || ""),
             used: usedPct(first.used),
             pace: round2(first.pace),
             window: first.usedWindow || "",
@@ -192,7 +207,7 @@ export function buildLiveTrace(
           }
         : null,
       skipped: (r.left || []).slice(0, 8).map((l) => ({
-        account: fmtAcc(l.provider || r.provider || "", l.who || l.id || ""),
+        ...accountOf(l.provider || r.provider || "", l.who || l.id || ""),
         used: usedPct(l.used),
         pace: round2(l.pace),
         held: Boolean(l.held || l.heldBy),
@@ -282,11 +297,17 @@ interface Matched {
  * day is read from its segment when a search by route id needs its rows; the records of other
  * rolled-up days are read only for the page shown.
  */
-function matchedBlocks(ctx: ViewContext, q: string, valueKey: RecordValue | null): Matched {
+function matchedBlocks(
+  ctx: ViewContext,
+  q: string,
+  valueKey: RecordValue | null,
+  names: AccountNames | null | undefined,
+): Matched {
   const { ledger, ui, win } = ctx;
   const filters = filtersOf(ui);
   const { tb, idx } = select(ledger.rowsFor([win]), win, filters);
-  const match = q ? (t: RowTable, i: number) => matchSearch(t, i, q) : null;
+  const aliased = q ? aliasMatches(names, q) : new Set<string>();
+  const match = q ? (t: RowTable, i: number) => matchSearch(t, i, q, aliased) : null;
   const rowSearch = q !== "" && byRouteId(q);
   const blocks: DayBlock[] = [];
   for (let k = 0; k < idx.length; k++) {
@@ -343,12 +364,13 @@ function takeMatched(
 function liveFigures(
   ctx: ViewContext,
   search: string,
+  names: AccountNames | null | undefined,
 ): { kpi: SessionsData["kpi"]; totalRecords: number; sessionCount: number } {
   const kpiAcc = emptyAcc(true);
   const latency = kpiAcc.latency as Latency;
   const toKpi = [kpiAcc];
   const sessions = new Set<string>();
-  const matched = matchedBlocks(ctx, search.trim().toLowerCase(), null);
+  const matched = matchedBlocks(ctx, search.trim().toLowerCase(), null, names);
   const totalRecords = takeMatched(ctx, matched, null, (t, i) => {
     addLatency(latency, t, i);
     add(toKpi, t, i);
@@ -366,13 +388,14 @@ function fromLedger(
   search: string,
   page: number,
   whole = false,
+  names: AccountNames | null = null,
 ): LedgerPage {
   const { ledger, win } = ctx;
   const q = search.trim().toLowerCase();
   const listing = mode === "records";
   const rSort = oneOf(RECORD_SORTS, sort) ? sort : "recent";
   const valueKey = listing && rSort !== "recent" ? (rSort as RecordValue) : null;
-  const matched = matchedBlocks(ctx, q, valueKey);
+  const matched = matchedBlocks(ctx, q, valueKey, names);
   const { tb, blocks, filters, match } = matched;
 
   // One pass takes each row into the key figures and its session's totals, which feed both the
@@ -554,7 +577,7 @@ function diskRows(
 /** Sessions, records or live routing; sessions get the project folder magpie's trace named for them. */
 export async function requestsView(
   ctx: ViewContext,
-  { mode: asked = "", sort = "", page = 1, q = "", whole = false }: RequestsOptions = {},
+  { mode: asked = "", sort = "", page = 1, q = "", whole = false, names = null }: RequestsOptions = {},
 ): Promise<RequestsData> {
   const search = q || "";
   // A mode the reader picked is kept whatever the filters; live traffic applies them to the trace too.
@@ -571,7 +594,7 @@ export async function requestsView(
       mode: "live",
       sort: "",
       search,
-      ...liveFigures(ctx, search),
+      ...liveFigures(ctx, search, names),
       liveCount,
       live: buildLiveTrace(tr, ctx.ui, search, buildAccountLookup(accList || []), traceNames(ctx.ledger)),
       page: 1,
@@ -579,7 +602,7 @@ export async function requestsView(
       shownTotal: 0,
     };
   }
-  const res = fromLedger(ctx, mode, sort, search, page, whole);
+  const res = fromLedger(ctx, mode, sort, search, page, whole, names);
   if (res.mode === "sessions") for (const s of res.sessions) s.folder = ctx.ledger.folders.get(s.id) || "";
   return { ...res, liveCount };
 }

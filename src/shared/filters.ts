@@ -3,6 +3,7 @@
 // out. A backslash keeps a comma, a backslash or a leading "!" literal. A single plain value reads as
 // before: `model=m1` is m1 alone, `model=m1,m2` either, `model=!m1,m2` neither.
 
+import { type AccountNames, accountName } from "./accountNames.ts";
 import { t } from "./i18n.ts";
 import type { FilterOption, FilterOptions } from "./views.ts";
 
@@ -86,10 +87,15 @@ export function optionsOf(lists: FilterOptions | null | undefined, dim: string):
 
 /**
  * Display name of one value of filter `dim`: its option's name, else the id; a session by the first 8
- * characters of its id, as the session dimension names it.
+ * characters of its id, as the session dimension names it; an account by its alias, which `names` holds.
  */
-export function filterValueName(lists: FilterOptions | null | undefined, dim: string): (id: string) => string {
+export function filterValueName(
+  lists: FilterOptions | null | undefined,
+  dim: string,
+  names: AccountNames | null | undefined,
+): (id: string) => string {
   if (dim === "session") return (id) => id.slice(0, 8);
   const list = optionsOf(lists, dim);
-  return (id) => list.find((x) => x.id === id)?.name || id;
+  const nameOf = (id: string) => list.find((x) => x.id === id)?.name || id;
+  return dim === "account" ? (id) => accountName(names, id, nameOf(id)) : nameOf;
 }

@@ -1637,7 +1637,10 @@ test("account alias mapping, the render_chart tool and front-end bundle assembly
   assert.equal(cfg.accountGroups[0].accounts[0].cliRef, "claude/1 · 12-07");
   assert.equal(cfg.accountGroups[0].accounts[0].email, "a1@example.com");
   assert.equal(cfg.accountGroups[0].accounts[0].pin, "claude/436b3a0d41982422");
-  assert.equal(cfg.accounts[0].displayName, "5 · 12-30 (a5@example.com)");
+  assert.deepEqual(
+    [cfg.accounts[0].displayName, cfg.accounts[0].cliRef, cfg.accounts[0].email],
+    ["5 · 12-30", "claude/5 · 12-30", "a5@example.com"],
+  );
   assert.deepEqual(cfg.keys[0].accounts, ["@team-core", "!@team-core", "claude/!5 · 12-30"]);
   assert.deepEqual(cfg.providers, [{ id: "or", name: "OpenRouter", fallback: ["claude/x"], models: ["a/b"] }]);
   // as the model is sent them, without the fields that are not set

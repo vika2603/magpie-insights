@@ -14,7 +14,7 @@ import zlib from "node:zlib";
 import { ConfigStore } from "../../src/server/config.ts";
 import { withLang } from "../../src/server/lang.ts";
 import { Ledger } from "../../src/server/ledger.ts";
-import type { Magpie, RawRequestRow } from "../../src/server/magpie.ts";
+import type { AccountRecord, Magpie, RawRequestRow } from "../../src/server/magpie.ts";
 import { createServer } from "../../src/server/server.ts";
 import { planWriteAction } from "../../src/server/tools/index.ts";
 import { dayStart, LOCAL_CLOCK } from "../../src/server/util.ts";
@@ -386,6 +386,8 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     lastMessages: [] as { role?: string; content?: unknown }[],
     /** A test sets this to read magpie's quotas, their history, its accounts and gateway keys from the fixture. */
     fixture: null as AccountsFixture | null,
+    /** A test sets this to give magpie's account list, without the rest of the fixture. */
+    accountList: null as AccountRecord[] | null,
     /** Requests sent to the AI model so far. */
     chatCalls: 0,
     /** Reads of the live trace so far, the most at once, and how long each takes. */
@@ -425,6 +427,7 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     },
     async accounts() {
       if (stub.fixture) return { data: stub.fixture.accounts };
+      if (stub.accountList) return { data: stub.accountList };
       return {
         accounts: [
           { provider: "anthropic", user: "acct-alpha@example.com", alias: "Alpha main", enabled: true },
@@ -1022,6 +1025,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     hasAdmin: boolean;
     totalLimit: boolean;
     fixture: AccountsFixture | null;
+    accountList: AccountRecord[] | null;
     chatCalls: number;
     lifted: Record<string, string>;
     routes: Record<string, unknown>[];
@@ -12395,6 +12399,159 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       assert.deepEqual(pageErrors, []);
     } finally {
       dropPrefixed(now);
+    }
+  });
+
+  /* ------------------------------ Account aliases ------------------------------ */
+
+  test("an account with an alias shows by it on Requests, Analysis, Failures and Overview with its own name in the tooltip, at 1316 and 390px in English and Chinese, is picked as a filter by its alias, and the filter outlasts an alias change", async () => {
+    assert.ok(ledger && magpieStub);
+    const stub = magpieStub;
+    clearErrors();
+    const now = Date.now();
+    const RAW = "e2e-ann@example.com";
+    const ID = `anthropic/${RAW}`;
+    const named = (label: string): AccountRecord[] => [
+      { provider: "anthropic", kind: "account", id: "ann1", pin: "anthropic/ann1", user: RAW, label, on: true },
+    ];
+    const rows: RawRequestRow[] = Array.from({ length: 6 }, (_, i) => ({
+      ...makeMockRows()[0],
+      t: new Date(now - (15 + i * 10) * 60_000).toISOString(),
+      route_id: 72000 + i,
+      providerAccount: RAW,
+      session: "",
+      cost: 3,
+    }));
+    rows.push({
+      ...makeMockRows()[0],
+      t: new Date(now - 5 * 60_000).toISOString(),
+      route_id: 72010,
+      providerAccount: RAW,
+      session: "",
+      status: 401,
+      err: "Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator.",
+      in: 0,
+      out: 0,
+      cache_read: 0,
+      cache_write: 0,
+      cost: 0,
+    });
+    /** Page expression: the visible elements showing `name` whole, with their tooltips. */
+    const shownAs = (sel: string, name: string) =>
+      evalIn<{ text: string; title: string }[]>(`[...document.querySelectorAll(${JSON.stringify(sel)})]
+        .filter((el) => el.getClientRects().length && el.textContent.includes(${JSON.stringify(name)}))
+        .map((el) => ({ text: el.textContent.trim(), title: el.getAttribute("title") || "" }))`);
+    const rawOnScreen = () => evalIn<boolean>(`document.body.innerText.includes(${JSON.stringify(RAW)})`);
+    const setValue = (sel: string, value: string) =>
+      evalIn(`(() => {
+        const el = document.querySelector(${JSON.stringify(sel)});
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, ${JSON.stringify(value)});
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+    const options = () =>
+      evalIn<{ name: string; title: string }[]>(
+        `[...document.querySelectorAll(".filter-pop li[role=option] .name")].map((x) => ({ name: x.textContent, title: x.getAttribute("title") || "" }))`,
+      );
+    try {
+      ledger.merge(rows);
+      for (const [width, mobile] of [
+        [1316, false],
+        [390, true],
+      ] as const) {
+        await setViewport(width, 844, mobile);
+        for (const lang of ["en", "zh"]) {
+          stub.accountList = named("Ann desk");
+          const at = `${width} ${lang}`;
+          const page = (q: string) => `http://127.0.0.1:${pluginPort}/?${q}&period=today&lang=${lang}&theme=light`;
+          const check = async (where: string, sel: string, name: string) => {
+            const seen = await waitFor(async () => {
+              const list = await shownAs(sel, name);
+              return list.length ? list : null;
+            });
+            for (const x of seen) assert.ok(x.title.includes(RAW), `${at} ${where}: ${JSON.stringify(x)}`);
+            assert.equal(await rawOnScreen(), false, `${at} ${where}: the email shows beside its alias`);
+          };
+
+          if (mobile) {
+            // A phone leaves the account out of a record's row; the opened row gives it among the figures it hides.
+            await goto(page(`view=requests&mode=records&account=${encodeURIComponent(ID)}`));
+            await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".req-row"))`));
+            await evalIn(`document.querySelector(".req-row").click()`);
+            const fig = await waitFor(async () => {
+              const list = await shownAs(".phone-figs dd", "Ann desk");
+              return list.length ? list : null;
+            });
+            assert.deepEqual(
+              fig.map((x) => x.text),
+              ["Anthropic · Ann desk"],
+              `${at} the opened record's figures`,
+            );
+            const tips = await shownAs(".phone-figs dd [title]", "Ann desk");
+            assert.ok(tips.length && tips.every((x) => x.title.includes(RAW)), `${at} ${JSON.stringify(tips)}`);
+          } else {
+            await goto(page("view=requests&mode=records"));
+            await check("records", ".req-row [title]", "Ann desk");
+          }
+          await goto(page("view=analysis&rows=account&cols=none"));
+          await check("analysis rows", ".aa-name .aa-link", "Ann desk");
+          await goto(page("view=anomalies"));
+          await check("needs-you item", ".fail-item .fi-who, .fail-item .fi-who-narrow", "Anthropic · Ann desk");
+          await goto(page("view=overview&td=account"));
+          await check("trend ranking", ".ranking .quota-name", "Ann desk");
+
+          // Picked from Analysis's filters by its alias, and found by its own name too.
+          await goto(page("view=analysis&rows=account&cols=none"));
+          await waitFor(() =>
+            evalIn<boolean>(
+              `Boolean(document.querySelector('.view-bar .filter-btn[aria-haspopup="dialog"]:not([data-filter])'))`,
+            ),
+          );
+          await evalIn(
+            `document.querySelector('.view-bar .filter-btn[aria-haspopup="dialog"]:not([data-filter])').click()`,
+          );
+          const dim = say(lang, "Upstream account");
+          await waitFor(() =>
+            evalIn<boolean>(
+              `[...document.querySelectorAll(".pop li[role=option]")].some((li) => li.querySelector(".name")?.textContent === ${JSON.stringify(dim)})`,
+            ),
+          );
+          await evalIn(
+            `[...document.querySelectorAll(".pop li[role=option]")].find((li) => li.querySelector(".name")?.textContent === ${JSON.stringify(dim)}).click()`,
+          );
+          await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".filter-pop input"))`));
+          const only = [{ name: "Ann desk", title: `Ann desk · ${RAW}` }];
+          const listed = async (query: string) => {
+            await setValue(".filter-pop input", query);
+            return waitFor(async () => {
+              const list = await options();
+              return list.length === 1 ? list : null;
+            });
+          };
+          assert.deepEqual(await listed("e2e-ann"), only, `${at} by its own name`);
+          assert.deepEqual(await listed("ann d"), only, `${at} by its alias`);
+          await evalIn(`document.querySelector(".filter-pop li[role=option]").click()`);
+          await evalIn(`document.querySelector(".filter-pop .fp-apply").click()`);
+          await waitFor(() =>
+            evalIn<boolean>(`new URLSearchParams(location.search).get("account") === ${JSON.stringify(ID)}`),
+          );
+          await check("filter chip", ".view-bar .chip", "Ann desk");
+
+          // A saved address of the filter, opened after the alias changed in magpie.
+          stub.accountList = named("Ann laptop");
+          await goto(await evalIn<string>("location.href"));
+          await check("filter chip after the alias changed", ".view-bar .chip", "Ann laptop");
+          const after = await evalIn<{ account: string | null; rows: string[] }>(`({
+            account: new URLSearchParams(location.search).get("account"),
+            rows: [...document.querySelectorAll(".aa-table tbody .aa-name")].map((td) => td.textContent.trim()),
+          })`);
+          assert.deepEqual(after, { account: ID, rows: ["Ann laptop Anthropic"] }, at);
+        }
+      }
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      stub.accountList = null;
+      ledger.drop(now - 3 * 3600_000, now + 60_000, routeIn(72000, 72100));
     }
   });
 });

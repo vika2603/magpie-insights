@@ -192,6 +192,8 @@ export interface AccountRecord {
   pin?: string;
   on?: boolean;
   plan?: string;
+  /** The provider's display name. */
+  providerName?: string;
 }
 
 export interface AccountsResponse {
@@ -515,6 +517,8 @@ interface CacheEntry {
   at: number;
   value: Promise<unknown>;
   ok: boolean;
+  /** What `value` settled to, once it is `ok`. */
+  data?: unknown;
   refreshing: boolean;
 }
 
@@ -598,8 +602,9 @@ export class Magpie {
     if (hit) hit.refreshing = true;
     else this.cache.set(key, entry);
     value.then(
-      () => {
+      (data) => {
         entry.ok = true;
+        entry.data = data;
         entry.at = Date.now();
         this.cache.set(key, entry);
         this.prune();
@@ -619,6 +624,18 @@ export class Magpie {
       this.noteAnswer(path, text);
       return body;
     });
+  }
+
+  /**
+   * A source's answer as last read, without waiting for magpie: undefined until it first answers. Asks again once the
+   * TTL is over, as get() does, so a later call has the new answer.
+   */
+  latest<T>(source: MagpieSource): T | undefined {
+    const { admin = false, ttlMs } = SOURCES[source];
+    if (admin && !this.hasAdmin) return undefined;
+    this.get<T>(source, { admin, ttlMs }).catch(() => {});
+    const entry = this.cache.get(source);
+    return entry?.ok ? (entry.data as T) : undefined;
   }
 
   async fetchJson<T>(path: string, admin: boolean): Promise<T> {

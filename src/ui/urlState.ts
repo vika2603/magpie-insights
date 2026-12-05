@@ -181,11 +181,12 @@ export function nextHref(current: URLSearchParams, ctx: HrefContext, changes: Ur
   return `?${q}`;
 }
 
-/** Versions of the filter lists (`ls`), days (`dv`) and AI meta (`av`) the page has; see TRANSPORT_PARAMS. */
+/** Versions of the filter lists (`ls`), days (`dv`), AI meta (`av`) and account names (`nv`) the page has; see TRANSPORT_PARAMS. */
 export interface HeldVersions {
   ls?: string;
   dv?: string;
   av?: string;
+  nv?: string;
 }
 
 /**

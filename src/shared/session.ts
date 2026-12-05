@@ -63,6 +63,8 @@ export interface SessionTurn {
   requested: string;
   model: string;
   account: string;
+  /** The account's id, which the page names it by (shared/accountNames.ts); "" without an account. */
+  accountId: string;
   in: number;
   out: number;
   cr: number;

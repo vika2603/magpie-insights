@@ -1,4 +1,5 @@
 // Data shapes exchanged between the service and the page.
+import type { AccountNames } from "./accountNames.ts";
 import type { FilterKey, RangeKind, ViewId, VisualKind, VisualTone } from "./constants.ts";
 import type { PageClock } from "./days.ts";
 import type { DayOption, FilterOptions, ViewDataMap } from "./views.ts";
@@ -453,6 +454,8 @@ interface PageBase {
   /** Today's entry of `days` as it stands now, in every answer while today has requests. */
   today?: DayOption;
   lists?: FilterOptions;
+  /** Names of magpie's accounts; JSON answers leave them out while the page has their version. */
+  names?: AccountNames;
   error?: string;
   status?: number;
   /** The document goes on to stream the running turn of the shown thread. */

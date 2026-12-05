@@ -5,6 +5,8 @@ import { filterValueOf, optionsOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { FilterState, LoadedPage } from "../../shared/types";
 import type { KeyBreakdownBrief, KeyDetail, NamedStat, SeriesBucket, SplitValue } from "../../shared/views";
+import { accountLabel, dimName, dimTip, scopeTip } from "../accountNames";
+import { AccountName } from "../components/AccountName";
 import { type BarStackBucket, BarStackChart, TREND_METRIC_NAMES } from "../components/Charts";
 import { SegGroup } from "../components/Controls";
 import { ArrowIcon, ChevronIcon, ExpandCaret, SearchIcon } from "../components/Icons";
@@ -179,7 +181,11 @@ export function OverviewView({
     for (const x of optionsOf(state.lists, curDim)) {
       if (!nameMap.has(x.id)) nameMap.set(x.id, x.name);
     }
-    const labelFn = (id: string) => (id === OTHER ? t("Other") : nameMap.get(id) || id.slice(0, 8));
+    const labelFn = (id: string) => {
+      if (id === OTHER) return t("Other");
+      const name = nameMap.get(id) || id.slice(0, 8);
+      return curDim === "account" ? accountLabel(id, name) : name;
+    };
 
     const stackBuckets: BarStackBucket[] = d.buckets.map((b) => {
       const parts: { id: string; slot: number; v: number }[] = [];
@@ -571,9 +577,14 @@ export function OverviewView({
                           className="quota-labels"
                           title={`${fmtMoney(x.cost)} · ${t("{n} req", { n: fmtCount(x.calls) })} · ${fmtCompact(x.tokens)} ${t("Tokens")}${x.errors ? ` · ${t("Failed requests: {n}", { n: fmtCount(x.errors) })}` : ""}`}
                         >
-                          <span className="quota-name" title={x.extra ? `${x.name} ${x.extra}` : x.name}>
+                          <span
+                            className="quota-name"
+                            title={x.extra ? `${dimTip(curDim, x, true)} ${x.extra}` : dimTip(curDim, x)}
+                          >
                             <i className="dot" style={{ background: seriesCol }} />
-                            <span style={{ color: "var(--fg)", fontWeight: 500 }}>{x.name}</span>
+                            <span style={{ color: "var(--fg)", fontWeight: 500 }}>
+                              {dimName(curDim, x, Boolean(x.extra))}
+                            </span>
                             {x.extra && (
                               <>
                                 {" "}
@@ -1085,7 +1096,7 @@ function KeyDetailSection({
           </span>
         </div>
         <div className="quota-reset">
-          <span>
+          <span title={scopeTip(cfg)}>
             {t("Available accounts: {list}", { list: cfg.accounts.length ? cfg.accounts.join(t(", ")) : t("All") })}
           </span>
         </div>
@@ -1132,9 +1143,7 @@ function KeyDetailSection({
                       {...pressable(() => onGo({ view: "accounts", account: filterValueOf(a.id), callerKey: null }))}
                     >
                       <td className="cell-name">
-                        <span className="clip" title={a.account}>
-                          {a.account}
-                        </span>
+                        <AccountName id={a.id} raw={a.account} beside className="clip" />
                         <div className="narrow-only faint">{a.providerName}</div>
                       </td>
                       <td className="opt-col">{a.providerName}</td>

@@ -1,6 +1,7 @@
 // The main table of a view as CSV for copying. The service writes it from the view built whole,
 // every row and column for its filters, so a copy is the view's full result, not only the rows the
 // page shows (src/server/export.ts).
+import { type AccountNames, accountName, accountTitle } from "./accountNames.ts";
 import { type Change, changeUnit, flatColumns, rowChange, shareMode, shownCell } from "./analysisTable.ts";
 import { CAUSES } from "./causes.ts";
 import type { Metric, ViewId } from "./constants.ts";
@@ -41,8 +42,16 @@ function changeCell(m: Metric, ch: Change): string {
   return rounded(m, ch.value);
 }
 
-/** The view's table; `share` is how the analysis page shows its cells. */
-function tableData(state: TableView, share: string | null): { head: string[]; rows: string[][] } {
+/**
+ * The view's table; `share` is how the analysis page shows its cells. Accounts are named as the page names them, and
+ * a column beside gives each account's own name; an account's column gives it after the name it shows.
+ */
+function tableData(
+  state: TableView,
+  share: string | null,
+  names: AccountNames | null,
+): { head: string[]; rows: string[][] } {
+  const rawHead = t("Account (raw name)");
   if (state.view === "analysis") {
     // The columns the page shows, in its order, with its cells' values or shares, rounded as it writes them.
     const d = state.data;
@@ -50,12 +59,17 @@ function tableData(state: TableView, share: string | null): { head: string[]; ro
     const cmp = d.compare;
     const change = (r: (typeof d.rows)[number]): string[] => (cmp ? [changeCell(m, rowChange(d, r))] : []);
     const changeHead = cmp ? [t("Change ({unit})", { unit: changeUnit(m) })] : [];
+    const byAccount = d.rowDim === "account";
+    const nameOf = (dim: string, x: { id: string; name: string }) =>
+      dim === "account" ? accountName(names, x.id, x.name) : x.name;
+    const rowHead = [d.dims[d.rowDim], ...(byAccount ? [rawHead] : [])];
+    const rowName = (r: (typeof d.rows)[number]) => [nameOf(d.rowDim, r), ...(byAccount ? [r.name] : [])];
     if (!d.colDim) {
       const [first, ...rest] = flatColumns(d);
       return {
-        head: [d.dims[d.rowDim], t(METRIC_NAMES[first]), ...changeHead, ...rest.map((k) => t(METRIC_NAMES[k]))],
+        head: [...rowHead, t(METRIC_NAMES[first]), ...changeHead, ...rest.map((k) => t(METRIC_NAMES[k]))],
         rows: d.rows.map((r) => [
-          r.name,
+          ...rowName(r),
           rounded(first, r.stat[first]),
           ...change(r),
           ...rest.map((k) => rounded(k, r.stat[k])),
@@ -70,9 +84,14 @@ function tableData(state: TableView, share: string | null): { head: string[]; ro
       return mode === "col" ? t("{name} (share of column)", { name }) : name;
     };
     return {
-      head: [d.dims[d.rowDim], t("Total"), ...changeHead, ...d.columns.map((c) => colHead(c.name))],
+      head: [
+        ...rowHead,
+        t("Total"),
+        ...changeHead,
+        ...d.columns.map((c) => colHead(d.colDim === "account" ? accountTitle(names, c.id, c.name) : c.name)),
+      ],
       rows: d.rows.map((r) => [
-        r.name,
+        ...rowName(r),
         rounded(m, r.stat[m]),
         ...change(r),
         ...d.columns.map((c) => cell(shownCell(d, r, c, mode))),
@@ -119,6 +138,7 @@ function tableData(state: TableView, share: string | null): { head: string[]; ro
         t("Model"),
         t("Provider"),
         t("Account"),
+        rawHead,
         t("Input"),
         t("Output"),
         t("Cache read"),
@@ -135,6 +155,7 @@ function tableData(state: TableView, share: string | null): { head: string[]; ro
         r.keyName,
         r.model,
         r.provider,
+        accountName(names, r.accountId, r.account, true),
         r.account,
         num(r.in),
         num(r.out),
@@ -193,6 +214,7 @@ function tableData(state: TableView, share: string | null): { head: string[]; ro
         t("Model"),
         t("Provider"),
         t("Upstream account"),
+        rawHead,
         t("Error message"),
       ],
       rows: d.events.map((e) => [
@@ -202,6 +224,7 @@ function tableData(state: TableView, share: string | null): { head: string[]; ro
         e.keyName,
         e.model,
         e.provider,
+        accountName(names, e.accountId, e.account, true),
         e.account,
         e.message,
       ]),
@@ -235,8 +258,12 @@ function tableData(state: TableView, share: string | null): { head: string[]; ro
 }
 
 /** The view's table as CSV, and its number of rows; `share` is how the analysis page shows its cells. */
-export function tableCsv(state: TableView, share: string | null = null): { text: string; rows: number } {
-  const { head, rows } = tableData(state, share);
+export function tableCsv(
+  state: TableView,
+  share: string | null = null,
+  names: AccountNames | null = null,
+): { text: string; rows: number } {
+  const { head, rows } = tableData(state, share, names);
   const cell = (raw: string) => {
     // Names and error texts come from upstream: one that starts like a formula stays text in a spreadsheet.
     const v = /^[=+\-@\t\r]/.test(raw) && !/^-?\d/.test(raw) ? `'${raw}` : raw;
