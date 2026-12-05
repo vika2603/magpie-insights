@@ -134,7 +134,7 @@ For interface text, the English text is the key passed to `t()` from `src/shared
 
 On every push to `main` and every pull request, CI runs `pnpm run check` with Bun 1.4.5 and `pnpm run test:e2e` on Linux. A separate workflow runs `pnpm run test:e2e` on macOS, where magpie's desktop window draws the page, once a day and when started by hand; nothing waits on it, because GitHub's macOS runners can be unavailable for long stretches.
 
-To create a release, push a tag `vX.Y.Z` equal to the version in `package.json`. CI runs the checks, attaches the packed tarball to a GitHub Release, and publishes to npm when the `NPM_TOKEN` secret is set.
+To create a release, push a tag `vX.Y.Z` equal to the version in `package.json`. CI runs the checks, attaches the packed tarball to a GitHub Release, and publishes to npm through trusted publishing, so no npm token is stored; npmjs.com must name this repository and `ci-release.yml` as the package's trusted publisher.
 
 ## Limits
 

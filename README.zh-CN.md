@@ -134,7 +134,7 @@ magpie 加载 `dist/index.mjs`，后者启动 `dist/server.mjs`；修改 `src/` 
 
 每次推送到 `main` 和每个 pull request 时，CI 在 Linux 上使用 Bun 1.4.5 运行 `pnpm run check`，并运行 `pnpm run test:e2e`。另有一个工作流每天一次、也可手动触发，在 macOS（magpie 桌面窗口绘制页面的系统）上运行 `pnpm run test:e2e`；由于 GitHub 的 macOS 运行器可能长时间无法分配，其他任务都不等待它。
 
-创建发布版本时，推送与 `package.json` 中版本号一致的 `vX.Y.Z` 标签。CI 会运行检查，将打包好的 tarball 附加到 GitHub Release，并在配置了 `NPM_TOKEN` 密钥时发布到 npm。
+创建发布版本时，推送与 `package.json` 中版本号一致的 `vX.Y.Z` 标签。CI 会运行检查，将打包好的 tarball 附加到 GitHub Release，并通过 trusted publishing 发布到 npm，不保存任何 npm token；npmjs.com 上需要把本仓库和 `ci-release.yml` 设为该包的 trusted publisher。
 
 ## 限制
 
