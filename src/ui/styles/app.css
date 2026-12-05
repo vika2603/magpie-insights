@@ -2548,6 +2548,14 @@ a:hover {
   .acct-summary .acct-jump {
     --tap-y: 2px;
   }
+  /* A short inline link, such as Chinese "Rejected 0" in Linux's narrower font, can be under 24px wide; it gains 4px
+     each side the same way. */
+  .inline-link {
+    padding-left: 4px;
+    padding-right: 4px;
+    margin-left: -4px;
+    margin-right: -4px;
+  }
 }
 
 @media (max-width: 720px) {
