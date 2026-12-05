@@ -1,0 +1,428 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { AccountRecord } from "../../src/server/magpie.ts";
+import { FILTERS } from "../../src/shared/constants.ts";
+import { filterValueOf } from "../../src/shared/filters.ts";
+import type { HubEvent, NeedItem } from "../../src/shared/hub.ts";
+import { eventLink, needLink } from "../../src/shared/hubText.ts";
+import { threadNeeds } from "../../src/shared/needs.ts";
+import type { AiThreadSummary } from "../../src/shared/types.ts";
+import type { AccountsFixture } from "./accounts-fixture.ts";
+import { LIGHT_TK, LOW_CONTRAST_TEXT } from "./fixtures.ts";
+import {
+  cdp,
+  clearErrors,
+  consoleErrors,
+  evalIn,
+  goto,
+  ledger,
+  magpieStub,
+  pageErrors,
+  pluginPort,
+  setViewport,
+  waitFor,
+} from "./harness.ts";
+import {
+  dropFailures,
+  failureRows,
+  HELD,
+  hubShown,
+  hubUrl,
+  planChange,
+  say,
+  shot,
+  themes,
+  withAccounts,
+  withAdmin,
+} from "./helpers.ts";
+
+export function registerOverviewTests(): void {
+  test("an address without a view or naming Overview opens the hub; one of the former Overview page opens Usage with every parameter kept and then reads view=usage; Back comes back to it, and the old page's remembered tab restores on Usage", async () => {
+    clearErrors();
+    await setViewport(1280, 800, false);
+    const base = `http://127.0.0.1:${pluginPort}/?lang=en&theme=light&period=7d`;
+    const usageShown = `document.querySelector('.ptabs [aria-selected="true"]')?.id === "tab-usage" && Boolean(document.querySelector(".view-stage .kpi-card"))`;
+    const keyDetail = `[...document.querySelectorAll(".view-stage .subscription-card b")].some((b) => b.textContent === "Accounts used")`;
+    for (const extra of ["", "&view=overview"]) {
+      await goto(`${base}${extra}`);
+      await waitFor(() =>
+        evalIn<boolean>(
+          `document.querySelector('.ptabs [aria-selected="true"]')?.id === "tab-overview" && ${hubShown}`,
+        ),
+      ).catch(() => assert.fail(`${extra || "no view"}: not the hub`));
+    }
+    for (const [extra, shown] of [
+      ["open=k1", `Boolean(document.querySelector('#key-tbody tr[aria-expanded="true"]'))`],
+      ["trend=agent", "true"],
+      ["td=model", "true"],
+      ["ks=calls:a", "true"],
+      ["callerKey=k1", keyDetail],
+      ["model=claude-opus-5-5", "true"],
+    ]) {
+      await goto(`${base}&view=overview&${extra}`);
+      await waitFor(() => evalIn<boolean>(`${usageShown} && ${shown}`)).catch(() => assert.fail(`${extra}: not Usage`));
+      const q = new URLSearchParams(await evalIn<string>("location.search"));
+      assert.equal(q.get("view"), "usage", extra);
+      const [k, v] = extra.split("=");
+      assert.equal(q.get(k), v, `${extra}: ${q}`);
+      assert.equal(q.get("period"), "7d", `${extra}: ${q}`);
+    }
+
+    // The key detail's address, left for Analysis and come back to
+    await goto(`${base}&view=overview&callerKey=k1`);
+    await waitFor(() => evalIn<boolean>(`${usageShown} && ${keyDetail}`));
+    await evalIn(`document.querySelector("#tab-analysis").click()`);
+    await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("view") === "analysis"`));
+    await evalIn(`document.querySelector('.head-steps [aria-label="Back"]').click()`);
+    await waitFor(() => evalIn<boolean>(`${usageShown} && ${keyDetail}`));
+
+    // Parameters the old page left in the tab memory
+    await goto(`${base}&view=analysis&m=${encodeURIComponent(JSON.stringify({ overview: "td=model" }))}`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .aa-table"))`));
+    await evalIn(`document.querySelector("#tab-usage").click()`);
+    await waitFor(() => evalIn<boolean>(usageShown));
+    const back = new URLSearchParams(await evalIn<string>("location.search"));
+    assert.deepEqual([back.get("view"), back.get("td")], ["usage", "model"]);
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  /**
+   * Puts the accounts of failureRows in magpie's account list: an account signed in to that the list leaves out counts
+   * as removed, its item as closed and its Accounts row as hidden.
+   */
+  const listFailing = (fx: AccountsFixture): void => {
+    for (const user of [HELD, "acct-y@example.com"])
+      fx.accounts.push({ provider: "claude-code", kind: "account", user, label: user, on: true } as AccountRecord);
+  };
+
+  /** The page state the hub's document was served with. */
+  const servedState = <T>(): Promise<T> => evalIn<T>(`JSON.parse(document.getElementById("state").textContent)`);
+  /** Page expression: the items the served hub lists, AI threads with cards waiting among them. */
+  const needCount = `(() => {
+    const s = JSON.parse(document.getElementById("state").textContent);
+    return s.data.needs.length + (s.aiMeta?.threads || []).filter((x) => x.pending > 0).length;
+  })()`;
+
+  test("the hub opens by default and at view=overview, at 1316 and 390px in Chinese and English, light and dark: what needs you first, right now, then its six panels; no filters, Copy CSV or breakdown; one screen at 1316px, one column on a phone with every link a finger's size; text on the tinted strip readable", async () => {
+    assert.ok(ledger && cdp);
+    clearErrors();
+    const now = Date.now();
+    await withAccounts(async (fx) => {
+      listFailing(fx);
+      assert.ok(ledger);
+      ledger.merge(failureRows(now));
+      try {
+        for (const [width, height, mobile] of [
+          [1316, 900, false],
+          [390, 844, true],
+        ] as const) {
+          await setViewport(width, height, mobile);
+          for (const [theme, tk] of themes) {
+            for (const lang of ["zh", "en"]) {
+              const at = `${width} ${theme} ${lang}`;
+              // The first opens without a view, the rest name the hub's.
+              await goto(
+                hubUrl(
+                  `${width === 1316 && theme === "light" && lang === "zh" ? "" : "view=overview&"}lang=${lang}&${tk}`,
+                ),
+              );
+              await waitFor(() => evalIn<boolean>(hubShown)).catch(() => assert.fail(`${at}: no hub`));
+              const page = await evalIn<{
+                tab: string;
+                order: string[];
+                panels: string[];
+                filters: number;
+                copy: boolean;
+                breakdown: number;
+                head: string;
+                items: number;
+                more: string;
+                tint: string;
+                height: number;
+                lastBottom: number;
+                overflow: number;
+              }>(`(() => {
+                const q = (s) => document.querySelector(s);
+                const top = (el) => el.getBoundingClientRect().top;
+                const parts = [".hub-needs", ".hub-now", ".hub-usage"].map(q);
+                const panels = [...document.querySelectorAll(".hub .hub-panel")];
+                const byTop = [...panels].sort((a, b) => top(a) - top(b) || a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+                return {
+                  tab: q('.ptabs [aria-selected="true"]').id,
+                  order: parts.map((el) => el.className.split(" ")[0] + "@" + Math.round(top(el))),
+                  panels: byTop.map((p) => p.querySelector(".hub-head b").textContent),
+                  filters: document.querySelectorAll(".view-stage .view-bar .filter-btn, .view-stage .view-bar .chip").length,
+                  copy: Boolean(q("header.bar [data-export]")),
+                  breakdown: document.querySelectorAll(".hub .segs, .hub table, .hub .ranking").length,
+                  head: q(".hub-needs-head b")?.textContent || "",
+                  items: document.querySelectorAll(".hub-need").length,
+                  more: q(".hub-more")?.textContent || "",
+                  tint: q(".hub-needs").className,
+                  height: document.documentElement.scrollHeight,
+                  lastBottom: Math.max(...panels.map((p) => p.getBoundingClientRect().bottom)),
+                  overflow: document.documentElement.scrollWidth - innerWidth,
+                };
+              })()`);
+              assert.equal(page.tab, "tab-overview", at);
+              // The hub's answers carry no filter option lists; the page draws it from what it has.
+              assert.equal(
+                await evalIn<boolean>(`"lists" in JSON.parse(document.getElementById("state").textContent)`),
+                false,
+                at,
+              );
+              const tops = page.order.map((x) => Number(x.split("@")[1]));
+              assert.ok(tops[0] < tops[1] && tops[1] < tops[2], `${at}: ${page.order}`);
+              const names = ["Usage", "Accounts", "Failures & retries", "Sessions", "Gateway keys", "Recent events"];
+              const want = names.map((x) => say(lang, x));
+              // On a phone one column in the brief's order; wide, Usage then Recent events beside it, then two rows.
+              assert.deepEqual(page.panels, mobile ? want : [want[0], want[5], want[1], want[2], want[3], want[4]], at);
+              assert.equal(page.filters, 0, `${at}: filter controls`);
+              assert.equal(page.copy, false, `${at}: Copy CSV`);
+              assert.equal(page.breakdown, 0, `${at}: a switch, table or ranking`);
+              const n = await evalIn<number>(needCount);
+              assert.ok(n > 3, `${at}: ${n} items`);
+              assert.equal(page.head, lang === "zh" ? `现在需要你处理 ${n} 件` : `${n} things need you now`, at);
+              assert.equal(page.items, 3, at);
+              assert.equal(page.more, lang === "zh" ? `另有 ${n - 3} 件 ▾` : `${n - 3} more ▾`, at);
+              assert.match(page.tint, /\bdanger\b/, at);
+              assert.ok(page.overflow <= 1, `${at}: ${page.overflow}px sideways`);
+              if (!mobile) {
+                assert.ok(page.lastBottom <= height, `${at}: the panels end at ${page.lastBottom}px`);
+                const parts = await evalIn<string>(
+                  `[...document.querySelectorAll("header.bar, .view-bar, .hub > *, .hub-grid > *, .hub-main > *, p.foot")].map((el) => el.className.split(" ")[0] + " " + Math.round(el.getBoundingClientRect().top) + "+" + Math.round(el.getBoundingClientRect().height)).join(", ")`,
+                );
+                assert.ok(page.height <= height, `${at}: the page is ${page.height}px tall: ${parts}`);
+              } else {
+                // Every button of the hub a finger's size, and the one a tap at its middle lands on.
+                const small = await evalIn<string[]>(`(() => {
+                  const out = [];
+                  for (const b of document.querySelectorAll(".view-stage .hub button")) {
+                    if (!b.getClientRects().length) continue;
+                    b.scrollIntoView({ block: "center" });
+                    const r = b.getBoundingClientRect();
+                    const hit = b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+                    if (r.height < 44 || !hit) out.push(b.className + " " + Math.round(r.height) + " " + hit);
+                  }
+                  scrollTo(0, 0);
+                  return out;
+                })()`);
+                assert.deepEqual(small, [], at);
+                await evalIn(`document.querySelector(".head-more").click()`);
+                await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".page-menu button").length > 0`));
+                const menu = await evalIn<string[]>(
+                  `[...document.querySelectorAll(".page-menu button")].map((b) => b.textContent)`,
+                );
+                assert.ok(
+                  menu.includes(say(lang, "Settings")) && !menu.includes(say(lang, "Copy CSV")),
+                  `${at}: ${menu}`,
+                );
+                await evalIn(`document.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))`);
+              }
+              assert.deepEqual(await evalIn<string[]>(LOW_CONTRAST_TEXT), [], at);
+              await shot(`hub-${width}-${lang}-${theme}`);
+            }
+          }
+        }
+
+        // "n more" unfolds the rest in place and folds them again, and the address keeps it.
+        await setViewport(1316, 900, false);
+        await goto(hubUrl(`view=overview&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`));
+        await waitFor(() => evalIn<boolean>(hubShown));
+        const n = await evalIn<number>(needCount);
+        await evalIn(`document.querySelector(".hub-more").click()`);
+        await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".hub-need").length === ${n}`));
+        assert.equal(await evalIn<string>(`new URLSearchParams(location.search).get("nm")`), "1");
+        assert.equal(await evalIn<string>(`document.querySelector(".hub-more").textContent`), "Show fewer ▴");
+        await evalIn(`document.querySelector(".hub-more").click()`);
+        await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".hub-need").length === 3`));
+        assert.equal(await evalIn<string | null>(`new URLSearchParams(location.search).get("nm")`), null);
+      } finally {
+        dropFailures(now);
+      }
+    });
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("the hub: each needs-you item and each event opens the page it names, which shows it: the Failures item marked, an Accounts row opened, the cause, Usage of a new model, the AI thread; an account item of a range that has ended opens Accounts for today; each panel head opens its view", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(1316, 900, false);
+    const now = Date.now();
+    const look = `lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`;
+    type Served = {
+      data: { needs: NeedItem[]; events: HubEvent[]; keys: { bars: { id: string }[] } };
+      aiMeta?: { threads: AiThreadSummary[] };
+    };
+    /** Clicks the `i`th of `sel` on the hub opened anew at `q`, and waits for the view it leads to. */
+    const follow = async (q: string, sel: string, i: number): Promise<URLSearchParams> => {
+      await goto(hubUrl(q));
+      await waitFor(() => evalIn<boolean>(hubShown));
+      await evalIn(`document.querySelectorAll(${JSON.stringify(sel)})[${i}].click()`);
+      await waitFor(() =>
+        evalIn<boolean>(
+          `new URLSearchParams(location.search).get("view") !== "overview" && Boolean(document.querySelector(".view-stage:not([aria-busy])"))`,
+        ),
+      );
+      return new URLSearchParams(await evalIn<string>("location.search"));
+    };
+    /** Page expression: whether the page shows what `link` names. */
+    const shows = (link: Record<string, string>): string => {
+      if (link.fi) return `document.querySelectorAll(".view-stage .is-focus").length === 1`;
+      if (link.card) return `Boolean(document.querySelector(".ai-action.is-focus"))`;
+      if (link.row)
+        return `document.querySelector('[data-row="' + CSS.escape(${JSON.stringify(link.row)}) + '"]')?.ariaExpanded === "true"`;
+      if (link.fo) return `document.querySelector(".fail-cause.open")?.dataset.cause === ${JSON.stringify(link.fo)}`;
+      if (link.model) return `Boolean(document.querySelector('.view-stage [data-filter="model"].on'))`;
+      if (link.thread) return `Boolean(document.getElementById("ai-input"))`;
+      return "true";
+    };
+    /** Follows the `i`th of `sel` and checks the address and the page against `link`. */
+    const check = async (q: string, sel: string, i: number, link: Record<string, string>, what: string) => {
+      const got = await follow(q, sel, i);
+      for (const [k, v] of Object.entries(link)) {
+        const want = v && (FILTERS as readonly string[]).includes(k) ? filterValueOf(v) : v;
+        assert.equal(got.get(k) ?? "", want, `${what}: ${k} in ${got}`);
+      }
+      await waitFor(() => evalIn<boolean>(shows(link)), 6000).catch(() =>
+        assert.fail(`${what}: ${got} does not show it`),
+      );
+    };
+
+    await withAccounts(async (fx) => {
+      listFailing(fx);
+      assert.ok(ledger);
+      ledger.merge(failureRows(now));
+      try {
+        await goto(hubUrl(`view=overview&period=7d&nm=1&${look}`));
+        await waitFor(() => evalIn<boolean>(hubShown));
+        const served = await servedState<Served>();
+        const needs = [...served.data.needs, ...threadNeeds(served.aiMeta?.threads)];
+        const kinds = new Set(needs.map((x) => (x.kind === "cause" ? "cause" : x.scope.kind)));
+        assert.ok(kinds.has("cause") && kinds.has("account") && kinds.has("key"), `items: ${[...kinds]}`);
+        for (const [i, x] of needs.entries())
+          await check(`view=overview&period=7d&nm=1&${look}`, ".hub-need", i, needLink(x), `item ${x.id}`);
+
+        const events = served.data.events;
+        assert.ok(events.length > 0, "no events");
+        for (const [i, e] of events.entries())
+          await check(`view=overview&period=7d&${look}`, ".hub-ev", i, eventLink(e), `event ${e.kind} ${e.scope.id}`);
+
+        // Yesterday's errors are not now's: an account item opens Accounts for today.
+        const i = needs.findIndex((x) => x.scope.kind === "account" && x.kind !== "cause");
+        const yesterday = await follow(`view=overview&period=yesterday&nm=1&${look}`, ".hub-need", i);
+        assert.deepEqual(
+          [yesterday.get("view"), yesterday.get("row"), yesterday.get("period")],
+          ["accounts", `a:${needs[i].scope.id}`, "today"],
+        );
+
+        // Each panel's head opens its view.
+        const tightest = served.data.keys.bars[0]?.id;
+        for (const [n, want] of [
+          [0, { view: "usage" }],
+          [1, { view: "accounts" }],
+          [2, { view: "anomalies" }],
+          [3, { view: "requests", mode: "sessions", sort: "cost" }],
+          [4, { view: "accounts", row: `k:${tightest}` }],
+        ] as const) {
+          const got = await follow(`view=overview&period=7d&${look}`, "button.hub-head", n);
+          for (const [k, v] of Object.entries(want)) assert.equal(got.get(k), v, `head ${n}: ${got}`);
+          assert.equal(got.get("period"), "7d", `head ${n} keeps the range`);
+        }
+      } finally {
+        dropFailures(now);
+      }
+    });
+
+    // An AI thread with a change waiting is among the items, and opens the thread.
+    const restore = withAdmin([]);
+    try {
+      await planChange();
+      await setViewport(1316, 900, false);
+      await goto(hubUrl(`view=overview&nm=1&${look}`));
+      await waitFor(() => evalIn<boolean>(hubShown));
+      const served = await servedState<Served>();
+      const needs = [...served.data.needs, ...threadNeeds(served.aiMeta?.threads)];
+      const i = needs.findIndex((x) => x.kind === "aiCards");
+      assert.ok(i >= 0, "no AI item");
+      await check(`view=overview&nm=1&${look}`, ".hub-need", i, needLink(needs[i]), "AI item");
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-action.pending"))`));
+      await evalIn(`document.querySelector(".ai-action.pending .ai-action-btns .text.action").click()`);
+      await waitFor(() => evalIn<boolean>(`!document.querySelector(".ai-action.pending")`));
+    } finally {
+      restore();
+    }
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("a hub built while magpie's quotas, accounts and gateway keys are slow shows its ledger parts at once, Accounts and Keys as skeletons and the strip's Failures items with a note, asks again each second, and fills the panels within 2s of the reads landing without moving the strip or a panel", async () => {
+    assert.ok(magpieStub && ledger);
+    clearErrors();
+    await setViewport(1316, 900, false);
+    const now = Date.now();
+    const boxes = `[document.querySelector(".hub-needs"), document.querySelector(".hub-now"), ...document.querySelectorAll(".hub .hub-panel")].map((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; })`;
+    await withAccounts(async (fx) => {
+      listFailing(fx);
+      assert.ok(ledger);
+      ledger.merge(failureRows(now));
+      const stub = magpieStub as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+      // The page names accounts from magpie's account list as last read (lookup.ts currentNames), which a slow read
+      // of it leaves as it was; the stub keeps no answers, so it is given that list here.
+      const kept = magpieStub as unknown as { latest?: (source: string) => unknown };
+      kept.latest = (source) => (source === "accounts" ? { data: fx.accounts } : undefined);
+      const slow = ["quotas", "accounts", "gatewayKeys"];
+      const own = Object.fromEntries(slow.map((k) => [k, stub[k]]));
+      let until = 0;
+      let asked = 0;
+      for (const k of slow)
+        stub[k] = async (...args: unknown[]) => {
+          if (k === "quotas") asked++;
+          const wait = until - Date.now();
+          if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+          return own[k].apply(magpieStub, args);
+        };
+      try {
+        until = Date.now() + 3500;
+        await goto(hubUrl(`view=overview&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`));
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".hub .hub-panel"))`));
+        const first = await evalIn<{ busy: number; wait: string; items: number; usage: boolean; failures: boolean }>(`({
+          busy: document.querySelectorAll(".hub-now-panel [aria-busy] .skeleton").length,
+          wait: document.querySelector(".hub-needs-wait")?.textContent || "",
+          items: document.querySelectorAll(".hub-need").length,
+          usage: Boolean(document.querySelector(".hub-usage .ai-vis-kpis")),
+          failures: Boolean(document.querySelector(".hub-panel:not(.hub-now-panel) .hub-big")),
+        })`);
+        assert.ok(Date.now() < until, "the hub waited for magpie");
+        assert.ok(first.busy >= 8, `skeletons ${first.busy}`);
+        assert.deepEqual(
+          [first.wait, first.items > 0, first.usage, first.failures],
+          ["Reading account states…", true, true, true],
+        );
+        const before = await evalIn<number[][]>(boxes);
+        await waitFor(
+          () =>
+            evalIn<boolean>(
+              `document.querySelectorAll(".hub-bar").length > 0 && !document.querySelector(".hub [aria-busy]")`,
+            ),
+          8000,
+        );
+        const late = Date.now() - until;
+        assert.ok(late <= 2000, `filled ${late}ms after the reads landed`);
+        assert.ok(asked >= 3, `the hub was asked for ${asked} times`);
+        const after = await evalIn<number[][]>(boxes);
+        assert.equal(after.length, before.length);
+        for (const [i, [top]] of before.entries())
+          assert.ok(Math.abs(after[i][0] - top) <= 2, `part ${i} moved: ${top} → ${after[i][0]}`);
+        assert.equal(await evalIn<string>(`document.querySelector(".hub-needs-wait")?.textContent || ""`), "");
+      } finally {
+        Object.assign(stub, own);
+        delete kept.latest;
+        dropFailures(now);
+      }
+    });
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+}
