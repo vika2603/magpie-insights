@@ -192,11 +192,22 @@ export function TooltipLayer({ tip }: { tip: TooltipState | null }) {
   );
 }
 
-export function ToastLayer({ text }: { text: string }) {
+/** A button a toast offers while it shows, such as Undo. */
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
+export function ToastLayer({ text, action }: { text: string; action?: ToastAction }) {
   if (!text) return null;
   return (
-    <div id="toast" className="heat-tip toast">
+    <div id="toast" className={`heat-tip toast${action ? " has-action" : ""}`} role="status">
       {text}
+      {action && (
+        <button type="button" className="toast-action" onClick={action.run}>
+          {action.label}
+        </button>
+      )}
     </div>
   );
 }

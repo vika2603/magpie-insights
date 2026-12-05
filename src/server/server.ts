@@ -18,7 +18,7 @@ import { TOKEN_FIELD, WRITE_FORMATS } from "../shared/constants.ts";
 import { localeTag, t } from "../shared/i18n.ts";
 import { resolveView } from "../shared/params.ts";
 import type { ConfigValues } from "../shared/types.ts";
-import { AiStore } from "./ai/index.ts";
+import { AiStore, MAX_THREADS } from "./ai/index.ts";
 import type { ConfigStore } from "./config.ts";
 import { followTurn, scriptWriter, sseWriter } from "./follow.ts";
 import { requestLang, withLang } from "./lang.ts";
@@ -257,7 +257,7 @@ export function createServer({
     source,
     aiModel,
     magpieBin,
-    aiStore: aiStore || new AiStore(20, aiFile),
+    aiStore: aiStore || new AiStore(MAX_THREADS, aiFile),
     configStore,
     onUrlChanged,
     sessions,

@@ -1,0 +1,344 @@
+/* The AI page's conversation list (AiSidebar.tsx): a column under the sub-bar whose left edge is the sub-bar's, and
+   which folds away; below 600px a drawer over the page. Its controls are drawn as the sub-bar's. */
+.ai-side {
+  flex: none;
+  width: 248px;
+  min-height: 0;
+  margin-left: max(16px, calc((100% - 1440px) / 2));
+  padding: 10px 10px 12px 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line-2);
+  outline: none;
+}
+.ai-side-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.ai-side-new {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition:
+    color 0.13s,
+    border-color 0.13s;
+}
+.ai-side-new:hover {
+  border-color: var(--accent);
+  color: var(--fg);
+}
+.ai-side-fold,
+.ai-side-show {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ctl-fg);
+  cursor: pointer;
+  transition:
+    color 0.13s,
+    background-color 0.13s;
+}
+.ai-side-show {
+  width: 26px;
+  height: 26px;
+  margin-left: -5px;
+}
+.ai-side-fold:hover,
+.ai-side-show:hover {
+  color: var(--fg);
+  background: var(--pill);
+}
+
+.ai-side-search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 8px;
+  padding: 0 9px;
+  border: 1px solid var(--muted);
+  border-radius: 8px;
+  background: var(--card-2);
+  color: var(--muted);
+  transition: border-color 0.14s;
+}
+.ai-side-search:focus-within {
+  border-color: var(--accent);
+}
+.ai-side-search input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  appearance: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--fg);
+}
+
+/* The rows scroll on their own; the padding keeps a focused row's ring inside the box that clips them */
+.ai-side-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  margin: 0 -3px;
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ai-side-row {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  border-radius: 7px;
+  transition: background-color 0.13s;
+}
+.ai-side-row:hover {
+  background: var(--card);
+}
+.ai-side-row.on {
+  background: var(--sel);
+}
+.ai-side-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--fg-2);
+  text-align: left;
+  cursor: pointer;
+}
+.ai-side-row.on .ai-side-pick {
+  color: var(--fg);
+  font-weight: calc(550 + var(--ui-shift, 0));
+}
+.ai-side-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-side-ago {
+  flex: none;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ctl-fg);
+  font-variant-numeric: tabular-nums;
+}
+.ai-side-mark {
+  flex: none;
+}
+.ai-side-mark.is-running {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: ai-side-pulse 0.9s ease-in-out infinite alternate;
+}
+@keyframes ai-side-pulse {
+  to {
+    opacity: 0.3;
+  }
+}
+.ai-side-mark.is-waiting {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+  font-size: 10.5px;
+  font-weight: calc(600 + var(--ui-shift, 0));
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* Delete takes the time's place while the pointer or the focus is on its row */
+.ai-side-del {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--ctl-fg);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.12s,
+    color 0.12s,
+    background-color 0.12s;
+}
+.ai-side-row.on .ai-side-del {
+  background: var(--sel);
+}
+.ai-side-row:is(:hover, :focus-within) .ai-side-del {
+  opacity: 1;
+  pointer-events: auto;
+}
+.ai-side-row:is(:hover, :focus-within) .ai-side-ago {
+  visibility: hidden;
+}
+.ai-side-del:hover {
+  color: var(--red-ink);
+  background: var(--red-soft);
+}
+.ai-side-empty {
+  margin: 6px 9px;
+  font-size: 12px;
+  color: var(--ctl-fg);
+}
+
+@media (max-width: 900px) {
+  .ai-side {
+    width: 216px;
+  }
+}
+@media (max-width: 720px) {
+  .ai-side {
+    margin-left: 12px;
+  }
+}
+
+/* A phone's drawer over the page, and a finger's 44px targets wherever a pointer cannot hover */
+.ai-side-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 640;
+}
+.ai-side-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.32);
+}
+.ai-side-sheet {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: min(320px, 86vw);
+  display: flex;
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  animation: ai-side-in 0.2s var(--ease-out);
+}
+@keyframes ai-side-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+.ai-side.is-drawer {
+  width: 100%;
+  margin: 0;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 12px calc(12px + env(safe-area-inset-bottom, 0px))
+    calc(12px + env(safe-area-inset-left, 0px));
+  border-right: 0;
+}
+.ai-side.is-drawer .ai-side-new {
+  height: 44px;
+}
+.ai-side.is-drawer .ai-side-fold {
+  width: 44px;
+  height: 44px;
+}
+.ai-side.is-drawer .ai-side-search input {
+  height: 42px;
+  font-size: 16px;
+}
+.ai-side.is-drawer .ai-side-pick {
+  height: 44px;
+}
+.ai-side.is-drawer .ai-side-del {
+  position: static;
+  transform: none;
+  width: 44px;
+  height: 44px;
+  background: none;
+  opacity: 1;
+  pointer-events: auto;
+}
+.ai-side.is-drawer .ai-side-row:is(:hover, :focus-within) .ai-side-ago {
+  visibility: visible;
+}
+@media (hover: none), (pointer: coarse) {
+  .ai-side-pick {
+    height: 44px;
+  }
+  .ai-side-del {
+    position: static;
+    transform: none;
+    width: 44px;
+    height: 44px;
+    background: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .ai-side-row.on .ai-side-del {
+    background: none;
+  }
+  .ai-side-row:is(:hover, :focus-within) .ai-side-ago {
+    visibility: visible;
+  }
+}
+@media (max-width: 599.98px) {
+  .ai-side-show {
+    width: 44px;
+    height: 44px;
+    margin-block: -9px;
+    margin-left: -12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-side-mark.is-running,
+  .ai-side-sheet {
+    animation: none;
+  }
+}

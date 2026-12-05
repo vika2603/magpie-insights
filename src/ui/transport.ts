@@ -100,10 +100,13 @@ function reloadForToken(): void {
   window.location.replace(pageHref());
 }
 
+/** `keepalive` lets a request finish after the page is unloaded. */
+type CallInit = { body?: unknown; signal?: AbortSignal; keepalive?: boolean };
+
 async function request(
   format: string,
   params: Params | URLSearchParams,
-  { body, signal }: { body?: unknown; signal?: AbortSignal },
+  { body, signal, keepalive }: CallInit,
 ): Promise<Response> {
   let res: Response;
   // A write's token goes in its body (see WRITE_FORMATS).
@@ -114,6 +117,7 @@ async function request(
       credentials: "include",
       cache: "no-store",
       signal,
+      keepalive,
       // text/plain keeps the request simple, so no preflight has to pass an authenticating proxy.
       ...(body === undefined
         ? {}
@@ -141,7 +145,7 @@ async function request(
 export async function call<T = unknown>(
   format: string,
   params: Params | URLSearchParams = {},
-  init: { body?: unknown; signal?: AbortSignal } = {},
+  init: CallInit = {},
 ): Promise<T> {
   try {
     const res = await request(format, params, init);

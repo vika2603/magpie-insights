@@ -3,17 +3,18 @@ import type { Share } from "../shared/analysisTable";
 import { FILTERS } from "../shared/constants";
 import { filterCondition, filterValueOf } from "../shared/filters";
 import { currentLang, resolveLang, t } from "../shared/i18n";
-import type { AiAssistantItem, AiUserItem, SettingsSaveResponse, TableExport } from "../shared/types";
+import type { AiAssistantItem, AiThreadSummary, AiUserItem, SettingsSaveResponse, TableExport } from "../shared/types";
 import { buildViewportContext, viewportLabel } from "../shared/viewport";
 import { useFileDropGuard } from "./components/AiAttach";
+import { AiSidebar, SIDE_ID, useSideDrawer } from "./components/AiSidebar";
 import { CalendarPop } from "./components/CalendarPop";
 import { tabIdOf } from "./components/Controls";
 import { FloatingAiDock } from "./components/FloatingAiDock";
 import { valueName } from "./components/filterSlots";
-import { ChevronIcon } from "./components/Icons";
+import { PlusIcon, SidebarIcon } from "./components/Icons";
 import { DataNotices, PAGE_MENU, PageFooter, PageHeader, PageMenu, VIEW_PANEL_ID } from "./components/PageChrome";
 import { CopyFallbackPop, PickerPop, type PopAnchor } from "./components/Popovers";
-import { Card, ToastLayer } from "./components/Primitives";
+import { Card, type ToastAction, ToastLayer } from "./components/Primitives";
 import { SettingsModal } from "./components/SettingsModal";
 import { ViewBar } from "./components/ViewBar";
 import { ViewSkeleton } from "./components/ViewSkeleton";
@@ -54,6 +55,7 @@ const AccountsPane = memo(AccountsView);
 const AnomaliesPane = memo(AnomaliesView);
 const AiChatPane = memo(AiChatView);
 const UsagePane = memo(UsageView);
+const AiSidePane = memo(AiSidebar);
 const HubPane = memo(HubView);
 
 const ViewBarPane = memo(ViewBar);
@@ -67,13 +69,21 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [popAnchor, setPopAnchor] = useState<PopAnchor | null>(null);
   const [copyFallback, setCopyFallback] = useState<{ text: string; rect: DOMRect } | null>(null);
-  const [toastText, setToastText] = useState("");
+  const [toast, setToast] = useState<{ text: string; action?: ToastAction }>({ text: "" });
   const toastTimerRef = useRef<number | null>(null);
 
-  const showToast = useCallback((text: string) => {
-    setToastText(text);
+  const showToast = useCallback((text: string, action?: ToastAction, ms = 2200) => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastText(""), 2200);
+    // The toast's button closes it before it acts.
+    const closing = action && {
+      ...action,
+      run: () => {
+        setToast({ text: "" });
+        action.run();
+      },
+    };
+    setToast({ text, action: closing });
+    toastTimerRef.current = window.setTimeout(() => setToast({ text: "" }), ms);
   }, []);
 
   const aiRef = useRef<ReturnType<typeof useAiController> | null>(null);
@@ -179,6 +189,7 @@ export function App() {
     navigate: (href, newStep = false) => navigate(href, stateRef.current.view, newStep),
     setUiParam,
     toast: showToast,
+    openThread: (id) => void goRef.current({ view: "ai", thread: id, showPacket: null }),
     refreshData: () => void goRef.current({ sync: 1 }, { auto: true }),
     scopeParams: () => scopeParams(queryRef.current),
     viewport: () =>
@@ -511,8 +522,74 @@ export function App() {
 
   // On the AI view, while a turn streams in, the controller does not take a new page's threads; until it has some,
   // the page's show. A data view's held AI meta can still list threads deleted since, so it shows only the controller's.
-  const allThreads = ai.threads.length ? ai.threads : (aiData ? state.aiMeta?.threads : undefined) || [];
+  const pageThreads = aiData ? state.aiMeta?.threads : undefined;
+  const allThreads = useMemo(
+    () => (ai.threads.length ? ai.threads : (pageThreads || []).filter((x) => !ai.gone.includes(x.id))),
+    [ai.threads, ai.gone, pageThreads],
+  );
   const hasActiveThreadItems = Boolean(ai.thread?.items?.length);
+
+  // The conversation list takes the shown thread's state from the thread itself, which is newer than the list's, and
+  // lists a thread started on this page before the service's list names it.
+  const shownThread = ai.thread;
+  const shownRunning = ai.running;
+  const sideThreads = useMemo((): AiThreadSummary[] => {
+    const id = shownThread?.id;
+    if (!id || ai.gone.includes(id)) return allThreads;
+    const own = {
+      running: shownRunning,
+      pending: shownThread.items.filter((x) => x.role === "action" && x.status === "pending").length,
+    };
+    if (allThreads.some((x) => x.id === id)) return allThreads.map((x) => (x.id === id ? { ...x, ...own } : x));
+    if (!shownThread.items.length) return allThreads;
+    const title = shownThread.title || t("New chat");
+    const fresh = { id, title, model: shownThread.model || "", turns: 0, at: "", updated: new Date().toISOString() };
+    return [{ ...fresh, ...own }, ...allThreads];
+  }, [allThreads, shownThread, shownRunning, ai.gone]);
+
+  // The AI page's conversation list: a column that folds away (`sb`), or on a phone a drawer opened from the sub-bar.
+  const sideDrawer = useSideDrawer();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const sideShown = sideDrawer ? drawerOpen : !localUi.sideFolded;
+  const sideShowRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!sideDrawer || !isAi) setDrawerOpen(false);
+  }, [sideDrawer, isAi]);
+  const onSideShow = useCallback(() => {
+    if (sideDrawer) {
+      setDrawerOpen(true);
+      return;
+    }
+    updateLocalUi({ sideFolded: false });
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(".ai-side-fold")?.focus());
+  }, [sideDrawer, updateLocalUi]);
+  /** Closes the drawer, whose button in the sub-bar takes the focus back. */
+  const closeDrawer = useCallback(() => {
+    setDrawerOpen(false);
+    requestAnimationFrame(() => sideShowRef.current?.focus());
+  }, []);
+  const onSideHide = useCallback(() => {
+    if (sideDrawer) {
+      closeDrawer();
+      return;
+    }
+    updateLocalUi({ sideFolded: true });
+    requestAnimationFrame(() => sideShowRef.current?.focus());
+  }, [sideDrawer, closeDrawer, updateLocalUi]);
+  const onSidePick = useCallback(
+    (id: string) => {
+      if (sideDrawer) closeDrawer();
+      if (id !== aiRef.current?.thread?.id) void go({ view: "ai", thread: id, showPacket: null });
+    },
+    [go, sideDrawer, closeDrawer],
+  );
+  const onSideNew = useCallback(() => {
+    aiRef.current?.clearThread();
+    void go({ view: "ai", thread: null, showPacket: null });
+    if (sideDrawer) closeDrawer();
+    else document.getElementById("ai-input")?.focus({ preventScroll: true });
+  }, [go, sideDrawer, closeDrawer]);
+  const onSideDelete = useCallback((id: string) => void aiRef.current?.remove(id), []);
 
   // While a view loads, its filter bar and the notice below it show the range and filters asked for; a failed
   // load clears `loading`, and they show the page's own again.
@@ -639,31 +716,30 @@ export function App() {
         <div {...stageProps(" ai-stage")} key="ai">
           <div className="ai-subbar">
             <div className="ai-subbar-inner">
-              {allThreads.length > 0 && (
+              {(sideDrawer || !sideShown) && (
                 <button
                   type="button"
-                  className="filter-btn"
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => openPickerAt("aiThreads", e.currentTarget)}
+                  ref={sideShowRef}
+                  className="ai-side-show"
+                  aria-label={t("Show conversations")}
+                  title={t("Show conversations")}
+                  aria-expanded={sideShown}
+                  aria-controls={sideShown ? SIDE_ID : undefined}
+                  onClick={onSideShow}
                 >
-                  {t("History ({n})", { n: allThreads.length })}
-                  <ChevronIcon />
+                  <SidebarIcon />
                 </button>
               )}
               <span className="ai-subbar-title">{ai.thread?.title || t("New chat")}</span>
               <div className="ai-subbar-actions">
                 {hasActiveThreadItems && (
                   <>
-                    <button
-                      type="button"
-                      className="text action"
-                      onClick={() => {
-                        ai.clearThread();
-                        void go({ view: "ai", thread: null, showPacket: null });
-                      }}
-                    >
-                      {t("+ New chat")}
-                    </button>
+                    {(sideDrawer || !sideShown) && (
+                      <button type="button" className="text action" onClick={onSideNew}>
+                        <PlusIcon />
+                        {t("New chat")}
+                      </button>
+                    )}
                     <button type="button" className="text" onClick={(e) => copyChat(e.currentTarget)}>
                       {t("Copy chat")}
                     </button>
@@ -680,7 +756,22 @@ export function App() {
               </div>
             </div>
           </div>
-          <AiChatPane snapshot={aiSnapshot} actions={ai.actions} onDraft={onPageDraft} />
+          <div className="ai-body">
+            {sideShown && (
+              <AiSidePane
+                threads={sideThreads}
+                activeId={ai.thread?.id || ""}
+                drawer={sideDrawer}
+                onPick={onSidePick}
+                onNew={onSideNew}
+                onDelete={onSideDelete}
+                onHide={onSideHide}
+              />
+            )}
+            <div className="ai-chat">
+              <AiChatPane snapshot={aiSnapshot} actions={ai.actions} onDraft={onPageDraft} />
+            </div>
+          </div>
         </div>
       );
     }
@@ -914,7 +1005,7 @@ export function App() {
       />
 
       <TooltipHost />
-      <ToastLayer text={toastText} />
+      <ToastLayer text={toast.text} action={toast.action} />
     </>
   );
 }

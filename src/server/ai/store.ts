@@ -22,6 +22,8 @@ import type { ActionStep } from "../tools/steps.ts";
 import { errorCode } from "../util.ts";
 import { AiImages, IMAGE_BUDGET_BYTES, IMAGE_GRACE_MS, type IncomingImage } from "./images.ts";
 
+/** Threads a store keeps, the least recently updated evicted first; every one is listed. */
+export const MAX_THREADS = 50;
 /** Messages kept in a thread's model history at most; trimming always starts at a user message. */
 const MAX_MESSAGES = 400;
 /**
@@ -358,7 +360,7 @@ export class AiStore {
    */
   showDashboard: ((item: AiDashboardItem) => AiDashboardItem) | null = null;
 
-  constructor(max = 20, filePath: string | null = null) {
+  constructor(max = MAX_THREADS, filePath: string | null = null) {
     this.max = max;
     this.filePath = filePath;
     this.images = new AiImages(filePath ? imagesDirOf(filePath) : null);
@@ -672,7 +674,7 @@ export class AiStore {
     };
   }
 
-  list(limit = 15): AiThreadSummary[] {
+  list(limit = this.max): AiThreadSummary[] {
     return [...this.threads.values()]
       .filter((t) => t.items.length > 0 || t.running)
       .sort((a, b) => b.updatedAt - a.updatedAt)
@@ -684,6 +686,7 @@ export class AiStore {
         running: t.running,
         turns: t.items.filter((x) => x.role === "user").length,
         at: new Date(t.updatedAt).toLocaleTimeString(localeTag(), { hour12: false }),
+        updated: new Date(t.updatedAt).toISOString(),
         pending: [...t.actions.values()].filter((a) => a.status === "pending").length,
       }));
   }

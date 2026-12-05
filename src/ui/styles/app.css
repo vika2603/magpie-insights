@@ -1732,6 +1732,35 @@ td.picked-cell {
   bottom: 24px;
   transform: translateX(-50%);
   font-size: 12px;
+  z-index: 700;
+}
+/* A toast with a button, such as Undo, takes the pointer */
+.toast.has-action {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding-right: 4px;
+  pointer-events: auto;
+}
+.toast-action {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: calc(600 + var(--ui-shift, 0));
+  cursor: pointer;
+}
+.toast-action:hover {
+  background: var(--pill);
+}
+@media (hover: none), (pointer: coarse) {
+  .toast-action {
+    height: 44px;
+    margin-block: -10px;
+  }
 }
 .section .segs {
   margin-right: 4px;

@@ -550,6 +550,8 @@ export interface AiThreadSummary {
   running: boolean;
   turns: number;
   at: string;
+  /** When the thread last changed, as an ISO 8601 time. */
+  updated: string;
   /** Action cards waiting for the user to confirm or cancel them. */
   pending: number;
 }

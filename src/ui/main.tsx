@@ -8,6 +8,7 @@ import "./styles/accounts-analysis.css";
 import "./styles/filter-picker.css";
 import "./styles/settings.css";
 import "./styles/ai.css";
+import "./styles/ai-sidebar.css";
 import "./styles/action-card.css";
 import "./styles/floating-ai.css";
 import "./styles/loading.css";

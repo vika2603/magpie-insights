@@ -286,7 +286,6 @@ export const ZH: Record<string, string> = {
     "这些请求里缓存写偏大或命中率低的原因是什么？",
   "Also check for gateway keys with tight limits or zero requests in this period.":
     "顺便检查下本时段限额紧张或零调用的网关 Key。",
-  "+ New chat": "+ 新对话",
   'magpie rejected the request: click "Settings" in the top right to check the admin key. When reading from magpie on another machine, the key must not restrict models, accounts, or budgets.':
     "magpie 拒绝了请求：请点击右上角「设置」检查管理 Key。读取其他电脑上的 magpie 时，Key 不能限制模型、账号或预算。",
   "Failed to send: {message}": "发送失败：{message}",
@@ -297,6 +296,14 @@ export const ZH: Record<string, string> = {
   "Copy compact, redacted stats packet": "复制精简脱敏的统计数据包",
   "Chat history": "对话记录",
   "Chat deleted": "已删除对话",
+  "Chat restored": "已恢复对话",
+  Conversations: "对话",
+  "No conversations yet": "还没有对话",
+  "Show conversations": "显示对话列表",
+  "Hide conversations": "收起对话列表",
+  "Delete {title}": "删除「{title}」",
+  Replying: "正在回复",
+  "{n} changes wait for you": "{n} 项修改等你确认",
   "Actions canceled: {n}": "已取消 {n} 项操作",
   "Action canceled": "已取消该操作",
   "Copied{what}": "已复制{what}",

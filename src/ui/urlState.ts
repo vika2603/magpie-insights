@@ -42,6 +42,8 @@ export interface LocalUi {
   keyTab: KeyTab;
   /** The accounts view's disabled and removed accounts are shown. */
   showOff: boolean;
+  /** The AI page's conversation list is folded away. */
+  sideFolded: boolean;
 }
 
 export const DEFAULT_LOCAL_UI: LocalUi = {
@@ -58,6 +60,7 @@ export const DEFAULT_LOCAL_UI: LocalUi = {
   acctSort: "urgent",
   keyTab: "limited",
   showOff: false,
+  sideFolded: false,
 };
 
 /** Each control's URL parameter and how its value is written there. */
@@ -75,6 +78,7 @@ const LOCAL_UI_PARAMS: { [K in keyof LocalUi]: [name: string, text: (value: Loca
   acctSort: ["asort", (v) => v],
   keyTab: ["ktab", (v) => v],
   showOff: ["off", (v) => (v ? "1" : "")],
+  sideFolded: ["sb", (v) => (v ? "0" : "")],
 };
 
 const localUiText = <K extends keyof LocalUi>(key: K, value: LocalUi[K]): string => LOCAL_UI_PARAMS[key][1](value);
@@ -105,6 +109,7 @@ export function readLocalUi(q: URLSearchParams): LocalUi {
     acctSort: oneOf(ACCOUNT_SORTS, asort) ? asort : d.acctSort,
     keyTab: oneOf(KEY_TABS, ktab) ? ktab : d.keyTab,
     showOff: get("showOff") === "1",
+    sideFolded: get("sideFolded") === "0",
   };
 }
 
@@ -143,6 +148,9 @@ export interface HrefContext {
   model: string;
 }
 
+/** Controls of the page as a whole, which every view's address carries: the AI page's folded conversation list. */
+const PAGE_UI_PARAMS = ["sb"];
+
 /**
  * The page URL after `changes`. Leaving a view remembers its own parameters in `m`; a tab click
  * (`tab`) brings back the target view's, any other view change carries range and filters over.
@@ -173,7 +181,7 @@ export function nextHref(current: URLSearchParams, ctx: HrefContext, changes: Ur
     delete memory.overview;
   }
   const own = new URLSearchParams();
-  const pageWide = new Set<string>([...APPEARANCE_PARAMS, "view", "m"]);
+  const pageWide = new Set<string>([...APPEARANCE_PARAMS, ...PAGE_UI_PARAMS, "view", "m"]);
   for (const [k, v] of current) if (!pageWide.has(k)) own.set(k, v);
   if (window.scrollY) own.set("y", String(Math.round(window.scrollY)));
   else own.delete("y");
@@ -189,7 +197,7 @@ export function nextHref(current: URLSearchParams, ctx: HrefContext, changes: Ur
   set(q, rest);
   keepDock(q, target);
   if (ctx.model && !("am" in rest)) q.set("am", ctx.model);
-  for (const k of APPEARANCE_PARAMS) if (current.has(k)) q.set(k, current.get(k)!);
+  for (const k of [...APPEARANCE_PARAMS, ...PAGE_UI_PARAMS]) if (current.has(k)) q.set(k, current.get(k)!);
   q.set("view", target);
   delete memory[target];
   if (Object.keys(memory).length) q.set("m", JSON.stringify(memory));

@@ -8718,6 +8718,449 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(consoleErrors, []);
   });
 
+  /** The AI page sidebar cases' conversations: ten, a minute apart, the newest first; the fourth has a card waiting. */
+  const SIDE_IDS = Array.from({ length: 10 }, (_, k) => `5b5b5b0${k}`);
+  const sideTitle = (k: number) => `Sidebar thread ${k}`;
+  const SIDE_LOOKS = [
+    ["en", "dark", DARK_TK],
+    ["zh", "dark", DARK_TK],
+    ["en", "light", LIGHT_TK],
+    ["zh", "light", LIGHT_TK],
+  ] as const;
+  /** `text` as the page in `lang` shows it, with its placeholders filled in. */
+  const said = (lang: string, text: string, vars: Record<string, string | number> = {}) =>
+    (lang === "zh" ? ZH[text] : text).replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k]));
+
+  /** Saves the sidebar cases' conversations in place of the file's threads and starts the service again, which loads them. */
+  const seedSidebar = async (): Promise<void> => {
+    // A save the running service has pending (300 ms after a change) lands first, so it does not replace this one.
+    await new Promise((r) => setTimeout(r, 500));
+    const now = Date.now();
+    const threads = SIDE_IDS.map((id, k) => {
+      const card = {
+        role: "action",
+        actionId: `sb-card-${k}`,
+        title: "Set a daily limit",
+        commandPreview: "limit",
+        status: "pending",
+      };
+      const cards = k === 3 ? [card] : [];
+      return {
+        id,
+        title: sideTitle(k),
+        model: "claude-sonnet-5-5",
+        createdAt: now - k * 60_000 - 1000,
+        updatedAt: now - k * 60_000,
+        running: false,
+        error: "",
+        messages: [],
+        items: [
+          { role: "user", text: `Question ${k}` },
+          { role: "assistant", text: `Reply ${k}`, model: "claude-sonnet-5-5" },
+          ...cards,
+        ],
+        actions: cards,
+      };
+    });
+    fs.writeFileSync(path.join(tmpDir, "ai-threads.json"), JSON.stringify({ version: 1, threads }));
+    await startPlugin("a".repeat(32));
+  };
+
+  /** The titles the AI page's conversation list shows, top to bottom. */
+  const sideTitles = () =>
+    evalIn<string[]>(`[...document.querySelectorAll(".ai-side-row .ai-side-title")].map((x) => x.textContent)`);
+  /** The conversation list's row titled `title`, as a page expression. */
+  const sideRow = (title: string) =>
+    `[...document.querySelectorAll(".ai-side-row")].find((r) => r.querySelector(".ai-side-title").textContent === ${JSON.stringify(title)})`;
+  const threadInUrl = () => evalIn<string>(`new URLSearchParams(location.search).get("thread") || ""`);
+  const sideKey = async (key: string, keyCode: number, text?: string): Promise<void> => {
+    for (const type of ["keyDown", "keyUp"]) {
+      await cdp?.send(
+        "Input.dispatchKeyEvent",
+        { type, key, code: key, windowsVirtualKeyCode: keyCode, ...(type === "keyDown" && text ? { text } : {}) },
+        pageSession,
+      );
+    }
+  };
+  const tapAt = async (x: number, y: number): Promise<void> => {
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await cdp?.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, pageSession);
+    }
+  };
+  /** The middle of the first element `sel` matches. */
+  const middleOf = (sel: string) =>
+    evalIn<{ x: number; y: number }>(`(() => {
+      const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+
+  test("at 1316px the AI page lists its conversations beside the chat, newest first with their time and a mark for one running or waiting, in Chinese and English, light and dark: a click or the keyboard switches, New chat starts one, search filters past eight, a delete takes a row away at once and Undo brings it back, a delete left to run out or left by a reload is gone after a reload, and the list folds away and stays folded after a reload and a tab switch", async () => {
+    await setViewport(1316, 900, false);
+    for (const [lang, theme, tk] of SIDE_LOOKS) {
+      const look = `${lang} ${theme}`;
+      await seedSidebar();
+      clearErrors();
+      const base = `http://127.0.0.1:${pluginPort}/?view=ai&lang=${lang}&theme=${theme}&tk=${encodeURIComponent(tk)}`;
+      await goto(base);
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ai-side-row").length === 10`));
+
+      // Newest first, each with its time, the one waiting marked; the sub-bar has neither History nor New chat.
+      assert.deepEqual(
+        await sideTitles(),
+        SIDE_IDS.map((_, k) => sideTitle(k)),
+        look,
+      );
+      const shown = await evalIn<Record<string, unknown>>(`(() => {
+        const row = (i) => document.querySelectorAll(".ai-side-row")[i];
+        const sub = document.querySelector(".ai-subbar");
+        return {
+          label: document.querySelector("nav.ai-side").getAttribute("aria-label"),
+          times: [0, 1, 2].map((i) => row(i).querySelector(".ai-side-ago").textContent),
+          waiting: row(3).querySelector(".ai-side-mark.is-waiting")?.getAttribute("aria-label") || "",
+          marks: document.querySelectorAll(".ai-side-mark").length,
+          del: row(0).querySelector(".ai-side-del").getAttribute("aria-label"),
+          search: document.querySelector(".ai-side-search input")?.getAttribute("aria-label") || "",
+          fold: document.querySelector(".ai-side-fold").getAttribute("aria-label"),
+          subButtons: [...sub.querySelectorAll("button")].map((b) => b.textContent),
+          show: Boolean(document.querySelector(".ai-side-show")),
+        };
+      })()`);
+      assert.deepEqual(
+        shown,
+        {
+          label: said(lang, "Conversations"),
+          times: [said(lang, "Just now"), said(lang, "{n}m ago", { n: 1 }), said(lang, "{n}m ago", { n: 2 })],
+          waiting: said(lang, "{n} changes wait for you", { n: 1 }),
+          marks: 1,
+          del: said(lang, "Delete {title}", { title: sideTitle(0) }),
+          search: said(lang, "Search chat history"),
+          fold: said(lang, "Hide conversations"),
+          subButtons: [said(lang, "Data packet")],
+          show: false,
+        },
+        look,
+      );
+
+      // Search narrows the list by title; Escape in the box clears it.
+      await evalIn(`document.querySelector(".ai-side-search input").focus()`);
+      await cdp?.send("Input.insertText", { text: "thread 7" }, pageSession);
+      await waitFor(async () => (await sideTitles()).join() === sideTitle(7));
+      await sideKey("Escape", 27);
+      await waitFor(async () => (await sideTitles()).length === 10);
+
+      // A click switches: the row is marked as the current one and the chat shows its thread.
+      await evalIn(`${sideRow(sideTitle(2))}.querySelector(".ai-side-pick").click()`);
+      await waitFor(async () => (await threadInUrl()) === SIDE_IDS[2]);
+      await waitFor(() =>
+        evalIn<boolean>(`Boolean(document.querySelector(".ai-stream")?.textContent.includes("Reply 2"))`),
+      );
+      assert.deepEqual(
+        await evalIn(`(() => ({
+          on: [...document.querySelectorAll(".ai-side-row.on .ai-side-title")].map((x) => x.textContent),
+          current: [...document.querySelectorAll(".ai-side-pick[aria-current=true] .ai-side-title")].map((x) => x.textContent),
+          title: document.querySelector(".ai-subbar-title").textContent,
+        }))()`),
+        { on: [sideTitle(2)], current: [sideTitle(2)], title: sideTitle(2) },
+        look,
+      );
+
+      // The pointer over a row shows its delete button in place of its time.
+      const over = await middleOf(".ai-side-row:nth-child(2) .ai-side-pick");
+      await cdp?.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: over.x, y: over.y }, pageSession);
+      await new Promise((r) => setTimeout(r, 250));
+      assert.deepEqual(
+        await evalIn(`(() => {
+          const row = document.querySelector(".ai-side-row:nth-child(2)");
+          return [getComputedStyle(row.querySelector(".ai-side-del")).opacity, getComputedStyle(row.querySelector(".ai-side-ago")).visibility];
+        })()`),
+        ["1", "hidden"],
+        look,
+      );
+      await cdp?.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 500 }, pageSession);
+      await evalIn(`document.activeElement?.blur()`);
+      await new Promise((r) => setTimeout(r, 250));
+      await shot(`ai-sidebar-1316-${theme}-${lang}`);
+      const low = await evalIn<string[]>(LOW_CONTRAST_TEXT);
+      assert.deepEqual(
+        low.filter((x) => x.startsWith("ai-side")),
+        [],
+        look,
+      );
+
+      // The arrow keys move between rows, Tab reaches a row's delete button, and Enter deletes at once, leaving the
+      // focus on the row that takes its place and a toast with Undo, which brings the row back.
+      await evalIn(`${sideRow(sideTitle(2))}.querySelector(".ai-side-pick").focus()`);
+      await sideKey("ArrowDown", 40);
+      assert.equal(
+        await evalIn<string>(
+          `document.activeElement.closest(".ai-side-row")?.querySelector(".ai-side-title").textContent`,
+        ),
+        sideTitle(3),
+        look,
+      );
+      await sideKey("Tab", 9);
+      await new Promise((r) => setTimeout(r, 200));
+      assert.deepEqual(
+        await evalIn(`(() => {
+          const a = document.activeElement;
+          return { cls: a.className, label: a.getAttribute("aria-label"), opacity: getComputedStyle(a).opacity };
+        })()`),
+        { cls: "ai-side-del", label: said(lang, "Delete {title}", { title: sideTitle(3) }), opacity: "1" },
+        look,
+      );
+      await sideKey("Enter", 13, "\r");
+      await waitFor(async () => !(await sideTitles()).includes(sideTitle(3)));
+      assert.deepEqual(
+        await evalIn(`(() => ({
+          toast: document.querySelector("#toast")?.firstChild?.textContent,
+          undo: document.querySelector("#toast .toast-action")?.textContent,
+          focus: document.activeElement.closest(".ai-side-row")?.querySelector(".ai-side-title").textContent,
+        }))()`),
+        { toast: said(lang, "Chat deleted"), undo: said(lang, "Undo"), focus: sideTitle(4) },
+        look,
+      );
+      assert.equal(await threadInUrl(), SIDE_IDS[2], "a delete of another conversation leaves the shown one");
+      assert.deepEqual(
+        (await evalIn<string[]>(LOW_CONTRAST_TEXT)).filter((x) => x.includes("toast")),
+        [],
+        look,
+      );
+      await evalIn(`document.querySelector("#toast .toast-action").click()`);
+      await waitFor(async () => (await sideTitles()).includes(sideTitle(3)));
+      assert.equal(await evalIn<string>(`document.querySelector("#toast")?.textContent`), said(lang, "Chat restored"));
+
+      // Deleting the conversation shown moves to a new chat; Undo brings it back and shows it again.
+      await evalIn(`${sideRow(sideTitle(2))}.querySelector(".ai-side-del").click()`);
+      await waitFor(async () => !(await sideTitles()).includes(sideTitle(2)) && !(await threadInUrl()));
+      await waitFor(() => evalIn<boolean>(`!document.querySelector(".ai-stream")`));
+      assert.equal(
+        await evalIn<string>(`document.querySelector(".ai-subbar-title").textContent`),
+        said(lang, "New chat"),
+      );
+      await evalIn(`document.querySelector("#toast .toast-action").click()`);
+      await waitFor(async () => (await sideTitles()).includes(sideTitle(2)) && (await threadInUrl()) === SIDE_IDS[2]);
+      await waitFor(() =>
+        evalIn<boolean>(`Boolean(document.querySelector(".ai-stream")?.textContent.includes("Reply 2"))`),
+      );
+
+      // A delete the page is left during is done on the way out: the page loaded again no longer lists it.
+      await evalIn(`${sideRow(sideTitle(5))}.querySelector(".ai-side-del").click()`);
+      await waitFor(async () => !(await sideTitles()).includes(sideTitle(5)));
+      await goto(base);
+      await waitFor(async () => (await sideTitles()).length > 0);
+      assert.ok(!(await sideTitles()).includes(sideTitle(5)), `${look}: a delete left by a reload`);
+
+      if (lang === "en" && theme === "dark") {
+        // A delete whose Undo runs out is done then.
+        await evalIn(`${sideRow(sideTitle(6))}.querySelector(".ai-side-del").click()`);
+        await waitFor(async () => !(await sideTitles()).includes(sideTitle(6)));
+        await waitFor(() => evalIn<boolean>(`!document.querySelector("#toast")`), 9000);
+        await new Promise((r) => setTimeout(r, 300));
+        await goto(base);
+        await waitFor(async () => (await sideTitles()).length > 0);
+        assert.ok(!(await sideTitles()).includes(sideTitle(6)), "a delete whose Undo ran out");
+
+        // A reply running in a new chat is listed at the top at once, marked as running until it ends.
+        const stub = magpieStub as MagpieStub;
+        let letGo = () => {};
+        stub.chatHold = new Promise<void>((r) => {
+          letGo = r;
+        });
+        try {
+          await evalIn(`(() => {
+            const box = document.getElementById("ai-input");
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, "answer when let go");
+            box.dispatchEvent(new Event("input", { bubbles: true }));
+            box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+          })()`);
+          await waitFor(
+            async () =>
+              (await evalIn<string>(
+                `document.querySelector(".ai-side-row:first-child.on .ai-side-mark.is-running")?.getAttribute("aria-label") || ""`,
+              )) === said(lang, "Replying"),
+          );
+        } finally {
+          letGo();
+          stub.chatHold = null;
+        }
+        await waitFor(() =>
+          evalIn<boolean>(
+            `!document.querySelector(".ai-side-mark.is-running") && Boolean(document.querySelector(".ai-stream")?.textContent.includes("Let go."))`,
+          ),
+        );
+      }
+
+      // New chat leaves the conversation shown for an empty one, with the focus in the composer.
+      await evalIn(`document.querySelector(".ai-side-row .ai-side-pick").click()`);
+      await waitFor(async () => Boolean(await threadInUrl()));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-stream"))`));
+      await evalIn(`document.querySelector(".ai-side-new").click()`);
+      await waitFor(async () => !(await threadInUrl()));
+      await waitFor(() => evalIn<boolean>(`!document.querySelector(".ai-stream")`));
+      assert.equal(await evalIn<string>(`document.activeElement.id`), "ai-input", look);
+
+      // The list folds away to a button in the sub-bar, which takes the focus, and stays folded after a reload and
+      // a tab switch; the button brings it back.
+      await evalIn(`document.querySelector(".ai-side-fold").click()`);
+      await waitFor(() =>
+        evalIn<boolean>(
+          `!document.querySelector(".ai-side") && document.activeElement?.classList.contains("ai-side-show")`,
+        ),
+      );
+      assert.equal(await evalIn<string>(`new URLSearchParams(location.search).get("sb")`), "0");
+      assert.deepEqual(
+        await evalIn(`(() => {
+          const b = document.querySelector(".ai-side-show");
+          return [b.getAttribute("aria-label"), b.getAttribute("aria-expanded")];
+        })()`),
+        [said(lang, "Show conversations"), "false"],
+        look,
+      );
+      await goto(await evalIn<string>(`location.href`));
+      await waitFor(() =>
+        evalIn<boolean>(
+          `Boolean(document.querySelector(".ai-side-show")) && Boolean(document.getElementById("ai-input"))`,
+        ),
+      );
+      assert.equal(
+        await evalIn<boolean>(`Boolean(document.querySelector(".ai-side"))`),
+        false,
+        `${look}: after a reload`,
+      );
+      await evalIn(`document.getElementById("tab-usage").click()`);
+      await waitFor(() =>
+        evalIn<boolean>(
+          `new URLSearchParams(location.search).get("view") === "usage" && Boolean(document.querySelector(".view-bar"))`,
+        ),
+      );
+      await evalIn(`document.getElementById("tab-ai").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
+      assert.deepEqual(
+        await evalIn(`[Boolean(document.querySelector(".ai-side")), Boolean(document.querySelector(".ai-side-show"))]`),
+        [false, true],
+        `${look}: after a tab switch`,
+      );
+      await evalIn(`document.querySelector(".ai-side-show").click()`);
+      await waitFor(() =>
+        evalIn<boolean>(
+          `Boolean(document.querySelector(".ai-side")) && document.activeElement?.classList.contains("ai-side-fold")`,
+        ),
+      );
+      assert.equal(await evalIn<string | null>(`new URLSearchParams(location.search).get("sb")`), null);
+
+      assert.deepEqual(pageErrors, [], look);
+      assert.deepEqual(consoleErrors, [], look);
+    }
+  });
+
+  test("on a phone the AI page's conversations open as a drawer over the chat from a 44px button in the sub-bar, in Chinese and English, light and dark: the drawer holds the focus, its targets are 44px, and it closes on a pick, on Escape or on a tap outside", async () => {
+    await setViewport(390, 844, true);
+    try {
+      for (const [lang, theme, tk] of SIDE_LOOKS) {
+        const look = `${lang} ${theme}`;
+        await seedSidebar();
+        clearErrors();
+        await goto(`http://127.0.0.1:${pluginPort}/?view=ai&lang=${lang}&theme=${theme}&tk=${encodeURIComponent(tk)}`);
+        await waitFor(() =>
+          evalIn<boolean>(
+            `Boolean(document.querySelector(".ai-side-show")) && Boolean(document.getElementById("ai-input"))`,
+          ),
+        );
+        const button = await evalIn<Record<string, unknown>>(`(() => {
+          const b = document.querySelector(".ai-side-show");
+          const r = b.getBoundingClientRect();
+          return {
+            side: Boolean(document.querySelector(".ai-side")),
+            w: r.width >= 44,
+            h: r.height >= 44,
+            hit: document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest(".ai-side-show") === b,
+            label: b.getAttribute("aria-label"),
+            expanded: b.getAttribute("aria-expanded"),
+          };
+        })()`);
+        assert.deepEqual(
+          button,
+          { side: false, w: true, h: true, hit: true, label: said(lang, "Show conversations"), expanded: "false" },
+          look,
+        );
+
+        const open = async () => {
+          const at = await middleOf(".ai-side-show");
+          await tapAt(at.x, at.y);
+          await waitFor(() =>
+            evalIn<boolean>(
+              `Boolean(document.querySelector(".ai-side-sheet[role=dialog][aria-modal=true] .ai-side-row"))`,
+            ),
+          );
+        };
+        const closedTo = (what: string) =>
+          waitFor(
+            () =>
+              evalIn<boolean>(
+                `!document.querySelector(".ai-side") && document.activeElement?.classList.contains("ai-side-show")`,
+              ),
+            6000,
+          ).catch(() => assert.fail(`${look}: ${what} did not close the drawer and give the focus back`));
+
+        await open();
+        await new Promise((r) => setTimeout(r, 300));
+        const drawer = await evalIn<Record<string, unknown>>(`(() => {
+          const sheet = document.querySelector(".ai-side-sheet");
+          const r = sheet.getBoundingClientRect();
+          const small = [...sheet.querySelectorAll("button, .ai-side-search")]
+            .map((el) => [el.className, el.getBoundingClientRect()])
+            .filter(([, b]) => b.width < 44 || b.height < 44)
+            .map(([c, b]) => c + " " + Math.round(b.width) + "x" + Math.round(b.height));
+          return {
+            label: sheet.getAttribute("aria-label"),
+            inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight,
+            focus: sheet.contains(document.activeElement),
+            small,
+            overflow: document.documentElement.scrollWidth > innerWidth,
+            del: getComputedStyle(sheet.querySelector(".ai-side-del")).opacity,
+          };
+        })()`);
+        assert.deepEqual(
+          drawer,
+          { label: said(lang, "Conversations"), inside: true, focus: true, small: [], overflow: false, del: "1" },
+          look,
+        );
+        await shot(`ai-sidebar-390-${theme}-${lang}`);
+        assert.deepEqual(
+          (await evalIn<string[]>(LOW_CONTRAST_TEXT)).filter((x) => x.startsWith("ai-side")),
+          [],
+          look,
+        );
+
+        await sideKey("Escape", 27);
+        await closedTo("Escape");
+        await open();
+        await tapAt(380, 420);
+        await closedTo("a tap outside");
+        await open();
+        await evalIn(`${sideRow(sideTitle(4))}.querySelector(".ai-side-pick").click()`);
+        await waitFor(
+          async () =>
+            !(await evalIn<boolean>(`Boolean(document.querySelector(".ai-side"))`)) &&
+            (await threadInUrl()) === SIDE_IDS[4],
+        );
+        await waitFor(() =>
+          evalIn<boolean>(`Boolean(document.querySelector(".ai-stream")?.textContent.includes("Reply 4"))`),
+        );
+        assert.equal(
+          await evalIn<string>(`document.querySelector(".ai-subbar-title").textContent`),
+          sideTitle(4),
+          look,
+        );
+
+        assert.deepEqual(pageErrors, [], look);
+        assert.deepEqual(consoleErrors, [], look);
+      }
+    } finally {
+      await setViewport(1280, 800, false);
+    }
+  });
+
   test("the stylesheets keep their cascade in one bundle: a phone's AI page header, narrow dashboard panel head and popup rows, the header's settings dot, the tool calls' chevron and the cooldown list", async () => {
     assert.ok(cdp);
     clearErrors();

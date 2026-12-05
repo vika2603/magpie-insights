@@ -5,7 +5,7 @@ export type { IncomingImage } from "./images.ts";
 export { parseImages } from "./images.ts";
 export { pickDefaultModel } from "./prompt.ts";
 export type { AiDecision, AiListener, AiThread } from "./store.ts";
-export { AiStore, trimMessages, waitsForUser } from "./store.ts";
+export { AiStore, MAX_THREADS, trimMessages, waitsForUser } from "./store.ts";
 export { continueAfterActions, startAgentTurn, stopTurn } from "./turn.ts";
 export type { AiViewData } from "./view.ts";
 export { aiView } from "./view.ts";

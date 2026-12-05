@@ -21,6 +21,7 @@ import type {
 } from "../shared/types";
 import { isPending, type PendingImage, seedImage } from "./aiImages";
 import { createLiveStream } from "./aiLive";
+import type { ToastAction } from "./components/Primitives";
 import { call, failureMessage, HttpError, knownMode, type Mode, mode, pageToken, stream } from "./transport";
 import type { AiBridgeActions, AiThread } from "./types";
 import type { UrlChanges } from "./urlState";
@@ -60,6 +61,11 @@ const NAV_ASK_MAX = 1500;
 const REATTACH_TRIES = 5;
 /** A streamed page that ended without `done` loads again to follow the turn, at most this often. */
 const RELOAD_FOLLOW_MS = 3000;
+/**
+ * How long a deleted thread can be brought back. The service is asked to delete it only after this, when another
+ * thread is deleted, or when the page is left, since it keeps no deleted thread to restore.
+ */
+const UNDO_DELETE_MS = 6000;
 
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
@@ -71,7 +77,10 @@ export interface AiHost {
   /** A navigation-mode page load; it replaces the current history entry unless it is a `newStep`. */
   navigate(href: string, newStep?: boolean): void;
   setUiParam(name: string, value: string): void;
-  toast(text: string): void;
+  /** Shows `text` for `ms`, with a button for `action` if given. */
+  toast(text: string, action?: ToastAction, ms?: number): void;
+  /** Shows thread `id` on the AI view, as a pick from its conversation list does. */
+  openThread(id: string): void;
   /** Reloads the shown data after an action changed magpie's configuration. */
   refreshData(): void;
   /** Range and filter parameters an ask is scoped to. */
@@ -487,27 +496,6 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     hostRef.current.setUiParam("thread", "");
   }, [dropStream, live, setThread]);
 
-  const remove = useCallback(
-    async (id: string) => {
-      if (!id) return;
-      if ((await mode()) === "navigate") {
-        const current = threadRef.current?.id;
-        hostRef.current.navigate(navOp({ delThread: id, thread: current === id ? null : current || null }));
-        return;
-      }
-      try {
-        const out = await call<{ threads?: AiThreadSummary[] }>("ai-delete", { thread: id });
-        if (Array.isArray(out.threads)) setThreads(out.threads);
-        if (threadRef.current?.id === id) clearThread();
-        hostRef.current.toast(t("Chat deleted"));
-      } catch (e) {
-        const message = failureMessage(e);
-        if (message) hostRef.current.toast(t("Failed to delete: {message}", { message }));
-      }
-    },
-    [clearThread, navOp],
-  );
-
   const applyResult = useCallback(
     (out: { thread?: AiThread | null; threads?: AiThreadSummary[] }, decided?: readonly AiItem[]) => {
       const next = out.thread;
@@ -741,6 +729,86 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     [dropStream, load],
   );
 
+  /**
+   * Threads deleted on this page, or waiting out their Undo, which no list shows again: a list the service sent
+   * before the delete still names them.
+   */
+  const [gone, setGone] = useState<string[]>([]);
+  /** The delete Undo can still take back; the service has not been asked yet. */
+  const undoableRef = useRef<{ id: string; timer: number; shown: boolean } | null>(null);
+
+  const deleteNow = useCallback(async (id: string) => {
+    try {
+      const out = await call<{ threads?: AiThreadSummary[] }>("ai-delete", { thread: id });
+      if (Array.isArray(out.threads)) setThreads(out.threads);
+    } catch (e) {
+      setGone((prev) => prev.filter((x) => x !== id));
+      const message = failureMessage(e);
+      if (message) hostRef.current.toast(t("Failed to delete: {message}", { message }));
+    }
+  }, []);
+
+  /** Asks the service to delete the thread whose Undo is still offered. */
+  const settleDelete = useCallback(() => {
+    const held = undoableRef.current;
+    if (!held) return;
+    undoableRef.current = null;
+    window.clearTimeout(held.timer);
+    void deleteNow(held.id);
+  }, [deleteNow]);
+
+  const undoDelete = useCallback(() => {
+    const held = undoableRef.current;
+    if (!held) return;
+    undoableRef.current = null;
+    window.clearTimeout(held.timer);
+    setGone((prev) => prev.filter((x) => x !== held.id));
+    hostRef.current.toast(t("Chat restored"));
+    // The thread comes back on screen unless another one was opened or started meanwhile.
+    if (!held.shown || threadRef.current?.id || threadRef.current?.items.length) return;
+    if (hostRef.current.view === "ai") hostRef.current.openThread(held.id);
+    else void pickThread(held.id);
+  }, [pickThread]);
+
+  /** Deletes a thread at once on screen; the service deletes it once its Undo is no longer offered. */
+  const remove = useCallback(
+    async (id: string) => {
+      if (!id) return;
+      if ((await mode()) === "navigate") {
+        const current = threadRef.current?.id;
+        hostRef.current.navigate(navOp({ delThread: id, thread: current === id ? null : current || null }));
+        return;
+      }
+      settleDelete();
+      const shown = threadRef.current?.id === id;
+      if (shown) clearThread();
+      setGone((prev) => [...prev, id]);
+      undoableRef.current = { id, shown, timer: window.setTimeout(settleDelete, UNDO_DELETE_MS) };
+      hostRef.current.toast(t("Chat deleted"), { label: t("Undo"), run: undoDelete }, UNDO_DELETE_MS);
+    },
+    [clearThread, navOp, settleDelete, undoDelete],
+  );
+
+  // A page left while an Undo is offered deletes the thread on its way out: on beforeunload, which comes before a
+  // reload asks for the page again, so that the new page no longer lists it, and on pagehide where that never came.
+  useEffect(() => {
+    const leave = () => {
+      const held = undoableRef.current;
+      if (!held) return;
+      undoableRef.current = null;
+      window.clearTimeout(held.timer);
+      void call("ai-delete", { thread: held.id }, { keepalive: true }).catch(() => {});
+    };
+    window.addEventListener("beforeunload", leave);
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("beforeunload", leave);
+      window.removeEventListener("pagehide", leave);
+    };
+  }, []);
+
+  const shownThreads = useMemo(() => threads.filter((x) => !gone.includes(x.id)), [threads, gone]);
+
   const pickModel = useCallback(
     (m: string) => {
       setModel(m);
@@ -803,7 +871,8 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     models,
     pickModel,
     thread,
-    threads,
+    threads: shownThreads,
+    gone,
     live,
     busyActionId,
     scrollForceSeq,

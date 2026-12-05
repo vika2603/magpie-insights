@@ -8,6 +8,19 @@
   overflow: hidden;
 }
 
+/* The chat beside the conversation list (ai-sidebar.css) */
+.ai-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.ai-chat {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 /* Separate secondary context toolbar of the AI assistant */
 .ai-subbar {
   flex: none;
