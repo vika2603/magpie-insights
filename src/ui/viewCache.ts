@@ -28,9 +28,9 @@ export class ViewCache {
     return Boolean(hit && Date.now() - hit.at < FRESH_MS);
   }
 
-  /** States that change by themselves (AI, live requests) or failed are not kept. */
+  /** States that change by themselves (AI, live requests), failed or were built before magpie answered are not kept. */
   put(key: string, state: PageState): void {
-    if (!key || state.error || state.view === "ai") return;
+    if (!key || state.error || state.partial || state.view === "ai") return;
     if (state.view === "requests" && state.data?.mode === "live") return;
     this.entries.delete(key);
     this.entries.set(key, { at: Date.now(), state });

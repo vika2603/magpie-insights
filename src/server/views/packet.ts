@@ -9,17 +9,19 @@ import { accounts } from "./accounts.ts";
 import { anomalies } from "./anomalies.ts";
 import { attentionForAi, causeForAi } from "./attention.ts";
 import { fetchTrace } from "./common.ts";
+import { failedLastHour, hubNeeds, needForAi } from "./hub.ts";
 import { requestsView } from "./requests.ts";
 import type { ViewContext } from "./types.ts";
 import { usage } from "./usage.ts";
 
 export async function buildCopyPacket(ctx: ViewContext): Promise<string> {
-  const [ov, ac, an, sess, tr, names] = await Promise.all([
+  const [ov, ac, an, sess, tr, needs, names] = await Promise.all([
     usage(ctx),
     accounts(ctx),
     anomalies(ctx),
     requestsView(ctx, { mode: "sessions", sort: "cost" }),
     fetchTrace(ctx.magpie, ctx.ledger),
+    hubNeeds(ctx),
     currentNames(ctx.magpie),
   ]);
   const sessions = sess.mode === "sessions" ? sess.sessions : [];
@@ -37,6 +39,8 @@ export async function buildCopyPacket(ctx: ViewContext): Promise<string> {
       hitRatePct: pctNum(ov.kpi.hitRate),
       avgCostUsd: round(ov.kpi.avgCost, 4),
     },
+    needs: needs.map((x) => needForAi(x, names)),
+    failedRequestsLastHour: failedLastHour(ctx),
     topKeys: ov.keys.slice(0, 10).map((x) => ({
       name: x.name,
       costUsd: round(x.cost, 2),

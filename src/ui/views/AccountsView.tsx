@@ -2,6 +2,20 @@
 // a panel right under it; one panel is open on the page at a time, and which one is kept in the URL.
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { accountForAi } from "../../shared/accountNames";
+import {
+  capped,
+  forecastText,
+  isInactive,
+  keyRunOutAt,
+  nearBudget,
+  needsAttention,
+  type Risk,
+  resetPassed,
+  riskOf,
+  runOutAt,
+  tightestLimit,
+  windowRunOut,
+} from "../../shared/accountState";
 import { pad2 } from "../../shared/days";
 import { filterMatcher, filterValueOf, onlyFilterValue } from "../../shared/filters";
 import { t } from "../../shared/i18n";
@@ -20,26 +34,15 @@ import {
   type AccountSort,
   accountName,
   badgeOf,
-  capped,
-  forecastHours,
-  isInactive,
   type KeyTab,
   keepOrder,
-  keyRunOutAt,
+  keyTabOf,
   type Layout,
-  nearBudget,
-  needsAttention,
   nextChangeAt,
   nextReset,
   orderAccounts,
   orderKeys,
-  type Risk,
-  resetPassed,
-  riskOf,
-  runOutAt,
   slotWindows,
-  tightestLimit,
-  windowRunOut,
 } from "../accountsOrder";
 import { SegGroup } from "../components/Controls";
 import { ArrowIcon, ExpandCaret } from "../components/Icons";
@@ -114,13 +117,6 @@ function shortTime(iso: string | null | undefined, now: number): string {
   return new Date(at).toDateString() === new Date(now).toDateString() ? full.slice(6) : full.slice(0, 5);
 }
 
-/** How long until `at`, rounded so that it does not move by the minute. */
-function fmtForecast(at: number, now: number): string {
-  const h = forecastHours(at, now);
-  if (h < 1) return t("under 1 h");
-  return h >= 24 ? t("≈ {n} d", { n: h / 24 }) : t("≈ {n} h", { n: h });
-}
-
 /** The span of quota readings a run-out forecast's pace rests on: "3h", or "30m" under an hour. */
 const paceSpan = (hours: number): string => {
   const minutes = Math.round(hours * 60);
@@ -131,7 +127,7 @@ const paceSpan = (hours: number): string => {
 function windowRunOutText(at: number, now: number, basis?: number | null): string {
   const span = basis ? paceSpan(basis) : "";
   if (at <= now) return span ? t("Runs out now at the pace of the last {span}", { span }) : t("Runs out now");
-  const when = fmtForecast(at, now);
+  const when = forecastText(at, now);
   return span
     ? t("Runs out in {when} at the pace of the last {span}", { when, span })
     : t("Runs out in {when}", { when });
@@ -767,7 +763,7 @@ function keyModel(
     };
   }
   const out = keyRunOutAt(k);
-  if (out !== null) base.when = t("Over its limit in {when}", { when: fmtForecast(out, now) });
+  if (out !== null) base.when = t("Over its limit in {when}", { when: forecastText(out, now) });
   return base;
 }
 
@@ -1097,6 +1093,12 @@ export function AccountsView({
   const keyById = new Map(keys.map((k) => [k.id, k]));
   const idleById = new Map(idle.map((k) => [k.id, k]));
   const keyLayout = useHeldLayout(JSON.stringify(state.filter), orderKeys(keys, idle));
+  // A key row the address opens (`row=k:<id>`, as the hub links to it) shows under the tab that lists it; a tab picked
+  // while it is open stays.
+  const openKeyTab = open.startsWith("k:") ? keyTabOf(keyLayout, open.slice(2)) : null;
+  useEffect(() => {
+    if (openKeyTab && openKeyTab !== keyTab) onUi({ keyTab: openKeyTab });
+  }, [open, openKeyTab]);
 
   // The clicked row keeps its place on screen as panels open and close: a panel above it may close, and an open
   // row's header that stuck under the page's header goes back to its place in the list.
@@ -1152,7 +1154,7 @@ export function AccountsView({
     const at = runOutAt(a, now);
     if (at !== null && (!first || at < first.at)) first = { a, at };
   }
-  const nearKeys = keys.filter(nearBudget).length;
+  const nearKeys = keys.filter((k) => nearBudget(k, now)).length;
   const nameButton = (a: AccountRow) => {
     const name = accountName(a);
     return (
@@ -1184,7 +1186,7 @@ export function AccountsView({
         </span>
       ) : (
         <span key="first">
-          {t("Runs out first")} {nameButton(first.a)} {fmtForecast(first.at, now)}
+          {t("Runs out first")} {nameButton(first.a)} {forecastText(first.at, now)}
         </span>
       ),
     );

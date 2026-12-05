@@ -50,6 +50,11 @@ export type AiAction = PendingActionPlan & {
    * saved as pending: nothing has run yet, so a restart must not make it interrupted. Kept in memory only.
    */
   rechecking?: boolean;
+  /**
+   * When the user decided the card: when it ran, done or failed, or was cancelled. The hub lists the changes that ran
+   * among its events; saved with the thread.
+   */
+  decidedAt?: number;
 };
 
 export type AiListener = (event: AiEventName, data: unknown) => void;
@@ -579,6 +584,38 @@ export class AiStore {
         running: t.running,
         turns: t.items.filter((x) => x.role === "user").length,
         at: new Date(t.updatedAt).toLocaleTimeString(localeTag(), { hour12: false }),
+        pending: [...t.actions.values()].filter((a) => a.status === "pending").length,
       }));
   }
+
+  /** The action cards that ran since `since` (ms), done or failed, newest first, with their threads. */
+  decisions(since: number): AiDecision[] {
+    const out: AiDecision[] = [];
+    for (const th of this.threads.values()) {
+      for (const a of th.actions.values()) {
+        if ((a.status !== "done" && a.status !== "failed") || !a.decidedAt || a.decidedAt < since) continue;
+        out.push({
+          thread: { id: th.id, title: shown(th.title) },
+          actionId: a.actionId,
+          title: a.title,
+          status: a.status,
+          undo: Boolean(a.undoOf),
+          at: a.decidedAt,
+        });
+      }
+    }
+    return out.sort((a, b) => b.at - a.at);
+  }
+}
+
+/** An action card that ran: a change to magpie's configuration the user confirmed, or the undo of one. */
+export interface AiDecision {
+  thread: { id: string; title: string };
+  actionId: string;
+  title: string;
+  status: "done" | "failed";
+  /** The card undid an earlier one's change. */
+  undo: boolean;
+  /** When it ran, ms. */
+  at: number;
 }

@@ -67,10 +67,20 @@ const VIEW_BUDGETS = {
   "records by cost, all days": ["view=requests&period=all&mode=records&sort=cost", 1.8, 60],
   "records, all days, page 40": ["view=requests&period=all&mode=records&page=40", 1.4, 60],
   "records, 30 days": ["view=requests&period=30d&mode=records", 1, 65],
-  // with every account paced against its quota history (stubMagpie)
+  // With every account paced against its quota history (stubMagpie). The account states that Accounts and the hub
+  // read are worked out once per data version, minute, language and answer of magpie's (views/accountState.ts); on a
+  // busy gateway each poll brings rows, so a view built after one works them out anew. Here nothing changes, so the
+  // views that read them alternate between the default language and English, round after round, and each build
+  // works them out (budget-harness.mjs keeps the option lists of each language out of the timings).
   "accounts, all days": ["view=accounts&period=all", 2, 410],
   "anomalies, all days": ["view=anomalies&period=all", 1.6, 75],
   "anomalies, all days, records open": ["view=anomalies&period=all&records=1", 1.6, 95],
+  // The hub, built under its own id until it takes over `overview`; without an admin key, so with no gateway keys.
+  "hub, 30 days": ["view=hub&period=30d&lang=en", 1, 40],
+  "hub, all days": ["view=hub&period=all", 1.8, 40],
+  // The saved copy ends yesterday, so the last 24 hours have rows today has not; its previous period is of days kept as
+  // rows, so it reads back no rolled-up day that the views after it in a round would have to roll up again.
+  "hub, 24 hours": ["view=hub&period=24h&lang=en", 1, 40],
 };
 /**
  * A session's first page read from magpie's recordings (budget-harness.mjs readSession), the day's 81 MiB of files
@@ -148,8 +158,8 @@ async function stubMagpie() {
       { name: "week", used: (i * 13) % 100, resetsAt: new Date(Date.now() + 3 * 86400000).toISOString() },
     ],
   }));
-  // Readings of each window over the last HISTORY_DAYS, about as many per account as a busy magpie keeps:
-  // the 5-hour window at each cycle's start and middle, the weekly one every 6 hours. Each cycle ends as the
+  // Readings of each window over the last HISTORY_DAYS, about as many in all as a busy magpie keeps (16,213 for 15
+  // accounts over 41 days): the 5-hour window every hour, the weekly one every 2.5 hours. Each cycle ends as the
   // quota's window resets now, so its last is the live one and the views pace it and its past cycles.
   const HOUR = 3600000;
   const HISTORY_DAYS = 40;
@@ -173,8 +183,8 @@ async function stubMagpie() {
     provider: q.provider,
     user: q.user,
     lines: [
-      { name: "5 hours", points: cycles(5 * HOUR, Date.parse(q.windows[0].resetsAt), 2.5 * HOUR, 40 + i * 5) },
-      { name: "week", points: cycles(7 * DAY, Date.parse(q.windows[1].resetsAt), 6 * HOUR, 30 + i * 6) },
+      { name: "5 hours", points: cycles(5 * HOUR, Date.parse(q.windows[0].resetsAt), HOUR, 40 + i * 5) },
+      { name: "week", points: cycles(7 * DAY, Date.parse(q.windows[1].resetsAt), 2.5 * HOUR, 30 + i * 6) },
     ],
   }));
   const srv = http.createServer((req, res) => {
@@ -194,7 +204,8 @@ async function stubMagpie() {
     res.end('{"error":{"message":"not found"}}');
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
-  return { addr: `127.0.0.1:${srv.address().port}`, close: () => new Promise((r) => srv.close(r)) };
+  const points = history.reduce((n, x) => n + x.lines.reduce((m, l) => m + l.points.length, 0), 0);
+  return { addr: `127.0.0.1:${srv.address().port}`, points, close: () => new Promise((r) => srv.close(r)) };
 }
 
 function skipReason() {
@@ -250,7 +261,7 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
   t.diagnostic(
     `reference ${got.refMs.toFixed(1)} ms before the load, ${got.roundRefMs.toFixed(1)} ms over the rounds, ` +
       `${(got.roundRefMs / REF_CALIBRATION_MS).toFixed(2)} times the calibration's; ` +
-      `rows ${got.rows}; load ${Math.round(got.loadMs)} ms of ${Math.round(loadBudget)}; ` +
+      `rows ${got.rows}; quota history ${magpie.points} points; load ${Math.round(got.loadMs)} ms of ${Math.round(loadBudget)}; ` +
       `ready ${mib(got.readyMB, rss?.ready)}; lists ${Math.round(got.listsKB)} KiB; ` +
       `peak ${mib(got.peakMB, rss?.peak)}; heap ${mib(got.heapMB, HEAP_BUDGET_MB)}; ` +
       Object.entries(got.views)

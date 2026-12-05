@@ -57,6 +57,7 @@ function settle(thread: AiThread, actionId: string, outcome: ActionOutcome): boo
 
 function markCanceled(store: AiStore, thread: AiThread, action: AiAction): void {
   action.status = "canceled";
+  action.decidedAt = Date.now();
   const item = itemOf(thread, action.actionId);
   if (!item) return;
   item.status = "canceled";
@@ -242,6 +243,7 @@ async function execute(
       : await executePendingAction(action, { magpie, bin });
   const status = res.ok ? "done" : "failed";
   action.status = status;
+  action.decidedAt = Date.now();
   const outText = res.ok ? res.output : res.error;
   if (item) {
     item.status = status;

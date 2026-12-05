@@ -1,5 +1,5 @@
-// The accounts view orders its rows in the page from the fields the service sends: by urgency, never by cost, and
-// a refresh keeps the order shown. Its open row, sort, key tab and disabled fold live in the page URL.
+// The accounts view orders its rows in the page from the fields the service sends, by the rules it shares with the
+// service (src/shared/accountState.ts): by urgency, never by cost, and a refresh keeps the order shown. Its open row, sort, key tab and disabled fold live in the page URL.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,12 @@ import { DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 async function pageModule() {
   const out = await esbuild.build({
     stdin: {
-      contents: `export * from "./src/ui/accountsOrder.ts"; export { readLocalUi, localUiChanges, DEFAULT_LOCAL_UI } from "./src/ui/urlState.ts";`,
+      contents: [
+        `export * from "./src/ui/accountsOrder.ts";`,
+        // The rules the page shares with the service; the page names accounts by its own accountName.
+        `export { forecastHours, keyRunOutAt, nearBudget, needsAttention, resetPassed, riskOf, runOutAt, runOutWindow, RUN_OUT_SOON, windowRunOut } from "./src/shared/accountState.ts";`,
+        `export { readLocalUi, localUiChanges, DEFAULT_LOCAL_UI } from "./src/ui/urlState.ts";`,
+      ].join("\n"),
       resolveDir: fileURLToPath(new URL("..", import.meta.url)),
       loader: "ts",
     },
@@ -117,7 +122,7 @@ test("accounts: the most expensive account ranks below one that runs out in 16 h
 });
 
 test("accounts: a 7-day forecast stands only while the 5-hour window shows use; an idle account is not urgent", async () => {
-  const { needsAttention, runOutWindow } = await pageModule();
+  const { needsAttention, riskOf, runOutWindow } = await pageModule();
   const now = Date.now();
   const weekReset = iso(now + 6 * DAY);
   const shortStart = now - 90 * 60000;
@@ -194,7 +199,9 @@ test("accounts: a 7-day forecast stands only while the 5-hour window shows use; 
   const out = runOutWindow(busy, now);
   assert.deepEqual([out?.name, out?.etaBasis], ["7 days", 3]);
   assert.ok(Math.abs((Date.parse(out.etaAt) - now) / HOUR - 76 / 1.33) < 0.1, out.etaAt);
-  assert.equal(needsAttention(busy, now), true);
+  // About 57 hours ahead: its row keeps the forecast and its red dot, but it needs the reader only within 24 hours.
+  assert.equal(needsAttention(busy, now), false);
+  assert.equal(riskOf(busy, now), "danger");
 });
 
 test("accounts: an observed account forecasts its week while its 5-hour window rises, and is not urgent once both stopped", async (t) => {
@@ -458,4 +465,70 @@ test("accounts: the open row, sort, key tab and disabled fold round-trip through
   });
   // Values the page does not know read as the defaults.
   assert.deepEqual(readLocalUi(new URLSearchParams("row=x&asort=cost&ktab=all&off=yes")), DEFAULT_LOCAL_UI);
+});
+
+test("accounts: a run-out needs the reader within 24 hours; one further ahead keeps its forecast and red dot only", async () => {
+  const { needsAttention, riskOf, runOutAt, nearBudget, RUN_OUT_SOON } = await pageModule();
+  assert.equal(RUN_OUT_SOON, 24 * HOUR);
+  const runningOut = (hours) =>
+    account(`out-${hours}`, {
+      windows: [
+        win("7 days", 40, { resetsAt: iso(NOW + 3 * DAY), etaAt: iso(NOW + hours * HOUR), etaUntil: iso(NOW + DAY) }),
+      ],
+    });
+  for (const [hours, urgent] of [
+    [23, true],
+    [25, false],
+  ]) {
+    const a = runningOut(hours);
+    assert.deepEqual(
+      [hours, runOutAt(a, NOW), needsAttention(a, NOW), riskOf(a, NOW)],
+      [hours, NOW + hours * HOUR, urgent, "danger"],
+    );
+  }
+  // A gateway key's limit is near by the same rule, or at 80% used whenever it runs out.
+  const limit = (o) => ({
+    period: "week",
+    start: null,
+    cost: 30,
+    costLimit: 100,
+    tokens: 0,
+    tokenLimit: null,
+    reset: iso(NOW + 3 * DAY),
+    spent: false,
+    costPerHour: 1,
+    tokensPerHour: null,
+    fromCycle: false,
+    runsOutAt: null,
+    tokensRunOutAt: null,
+    ...o,
+  });
+  const key = (o) => ({ id: "k", name: "K", limits: [limit(o)] });
+  assert.equal(nearBudget(key({ runsOutAt: iso(NOW + 23 * HOUR) }), NOW), true);
+  assert.equal(nearBudget(key({ runsOutAt: iso(NOW + 25 * HOUR) }), NOW), false);
+  assert.equal(nearBudget(key({ cost: 80, runsOutAt: iso(NOW + 60 * HOUR) }), NOW), true);
+});
+
+test("accounts: a key row the address opens is found under the tab that lists it, an idle key under Idle", async () => {
+  const { orderKeys, keyTabOf } = await pageModule();
+  const lim = {
+    period: "week",
+    cost: 10,
+    costLimit: 100,
+    tokens: 0,
+    tokenLimit: null,
+    runsOutAt: null,
+    tokensRunOutAt: null,
+  };
+  const keys = [
+    { id: "capped", name: "Capped", limits: [lim] },
+    { id: "open", name: "Open", limits: [] },
+    { id: "javis", name: "javis", limits: [lim] },
+  ];
+  const idle = [{ id: "javis", name: "javis", masked: "", off: false, last: null, lastRejected: null }];
+  const layout = orderKeys(keys, idle);
+  assert.deepEqual(
+    ["capped", "open", "javis", "gone"].map((id) => keyTabOf(layout, id)),
+    ["limited", "unlimited", "idle", null],
+  );
 });

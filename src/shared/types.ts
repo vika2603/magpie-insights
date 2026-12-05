@@ -390,6 +390,8 @@ export interface AiThreadSummary {
   running: boolean;
   turns: number;
   at: string;
+  /** Action cards waiting for the user to confirm or cancel them. */
+  pending: number;
 }
 
 /** Events of a running turn, sent as SSE or as `window.__aiEv` calls in a streamed page. */
@@ -450,6 +452,11 @@ interface PageBase {
   ledgerVersion?: number;
   /** The version of magpie's answers the view's data was built from; see VersionResponse. */
   magpieVersion?: number;
+  /**
+   * Some of magpie's answers the view needs were still being read when it was built: the page asks again shortly,
+   * and neither the service's view cache nor the page's keeps it.
+   */
+  partial?: true;
   window?: TimeWindow;
   /** Each of magpie's days with its cost and requests, newest first, for the date picker. */
   days?: DayOption[];

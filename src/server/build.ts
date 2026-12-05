@@ -1,6 +1,7 @@
 // Page state of one view: the parsed filters, the view's data, the ledger's status, each day's totals
 // for the date picker and, unless the page already has their version, the filter option lists.
 import type { AccountNames } from "../shared/accountNames.ts";
+import { hubLoading } from "../shared/hub.ts";
 import type { FilterState, LedgerStatus, TimeWindow } from "../shared/types.ts";
 import type { AiStore } from "./ai/index.ts";
 import { aiView } from "./ai/index.ts";
@@ -9,7 +10,8 @@ import type { Magpie } from "./magpie.ts";
 import type { DayClock } from "./util.ts";
 import { attentionSpan } from "./views/attention.ts";
 import { baselineOf, baselineWindow, previousWindow } from "./views/baseline.ts";
-import type { DayOption, FilterOptions, ViewContext, ViewData } from "./views/index.ts";
+import { hub, hubSpans } from "./views/hub.ts";
+import type { BuiltView, DayOption, FilterOptions, ViewContext, ViewData } from "./views/index.ts";
 import {
   accounts,
   analysis,
@@ -30,6 +32,8 @@ export interface ViewState {
   window: TimeWindow;
   days: DayOption[];
   lists?: FilterOptions;
+  /** Some of magpie's answers were still being read (PageState.partial). */
+  partial?: true;
 }
 
 export interface BuildOptions {
@@ -47,9 +51,9 @@ export interface BuildOptions {
 
 /**
  * Time spans of the ledger a view's data come from, end exclusive; the filter option lists are not
- * included. Usage reads the spans usageSpans() names and accounts every row; analysis compares
- * with the baseline its query `q` asks for, by `clock`; failures with the previous period and the
- * days its needs-you items are worked out from.
+ * included. Usage and the hub read the spans usageSpans() and hubSpans() name, and accounts every row;
+ * analysis compares with the baseline its query `q` asks for, by `clock`; failures with the previous period and
+ * the days its needs-you items are worked out from.
  */
 export function ledgerSpans(
   view: string,
@@ -61,6 +65,7 @@ export function ledgerSpans(
 ): TimeWindow[] {
   if (view === "accounts") return [{ start: -Infinity, end: Infinity }];
   if (view === "usage") return usageSpans(ui, win, clock, now);
+  if (view === "hub") return hubSpans(ui, win, clock, now);
   const spans: TimeWindow[] = [{ start: win.start, end: win.end }];
   if (view === "analysis") {
     const prev = baselineWindow(baselineOf(q, clock, now), ui, win, clock, now);
@@ -77,7 +82,7 @@ export function ledgerSpans(
 export async function build(
   magpie: Magpie,
   ledger: Ledger,
-  view: string,
+  view: BuiltView,
   q: URLSearchParams,
   aiStore: AiStore | null = null,
   { omitLists = false, canWrite = false, aiModel = "", whole = false, names = null }: BuildOptions = {},
@@ -86,7 +91,17 @@ export async function build(
   const { ui, win } = ctx;
   const page = Number(q.get("page")) || 1;
   let data: ViewData;
+  let partial = false;
   switch (view) {
+    case "hub": {
+      const d = await hub(ctx, {
+        stuck: ledger.sync.stuck(),
+        decisions: aiStore ? (since) => aiStore.decisions(since) : undefined,
+      });
+      partial = hubLoading(d);
+      data = d;
+      break;
+    }
     case "analysis":
       data = analysis(ctx, {
         row: q.get("rows") || undefined,
@@ -145,5 +160,6 @@ export async function build(
     days: dayOptions(ledger),
   };
   if (!omitLists) out.lists = filterOptions(ledger);
+  if (partial) out.partial = true;
   return out;
 }

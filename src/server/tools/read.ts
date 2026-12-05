@@ -14,6 +14,7 @@ import { DIMENSIONS, isDimension, windowOf } from "../stats.ts";
 import { activeCooldowns, localDate, maskDeep, modelStamp, pctNum, round, safeErrorMessage } from "../util.ts";
 import { attentionForAi, causeForAi } from "../views/attention.ts";
 import { fetchTrace, traceNames } from "../views/common.ts";
+import { failedLastHour, hubNeeds, needForAi } from "../views/hub.ts";
 import type { ViewContext } from "../views/index.ts";
 import { accounts, analysis, anomalies, viewContext as queryContext, requestsView, usage } from "../views/index.ts";
 import { runMagpieCli, SAFE_SETTINGS } from "./cli.ts";
@@ -150,12 +151,17 @@ const queryUsage = defineReadTool({
   label: msg("Query usage and failure stats"),
   schema: toolSchema(
     "query_usage",
-    "Query magpie's usage summary for any time range and filters: change versus the previous period, top gateway keys, top models, providers, failures by cause, and the accounts and keys that need the user now whatever the range.",
+    "Query magpie's usage summary for any time range and filters: change versus the previous period, top gateway keys, top models, providers, failures by cause, the accounts and keys that need the user now whatever the range, and the requests that failed in the last hour under the filters.",
     { type: "object", properties: USAGE_FILTER_PROPERTIES },
   ),
   async execute(args, toolCtx) {
     const ctx = await viewContext(args, toolCtx);
-    const [ov, an, names] = await Promise.all([usage(ctx), anomalies(ctx), currentNames(toolCtx.magpie)]);
+    const [ov, an, needs, names] = await Promise.all([
+      usage(ctx),
+      anomalies(ctx),
+      hubNeeds(ctx),
+      currentNames(toolCtx.magpie),
+    ]);
     const k = ov.kpi;
     return {
       scope: scopeOf(ctx),
@@ -189,6 +195,9 @@ const queryUsage = defineReadTool({
             prevHitRatePct: pctNum(ov.compare.kpi.hitRate),
           }
         : null,
+      // What needs the user now, whatever the range and filters, as the hub lists it.
+      needs: needs.map((x) => needForAi(x, names)),
+      failedRequestsLastHour: failedLastHour(ctx),
       bigCacheWrite: ov.bigWrite,
       topKeys: ov.keys.slice(0, 12).map((x) => ({
         id: x.id,

@@ -1,0 +1,149 @@
+// How the hub's needs-you items and events read, and where each leads, in the page's language: the AI snapshot
+// (viewport.ts) writes them, and the hub's page shows them. Window and limit names come as magpie sends them unless the
+// caller passes the page's names for them.
+import type { AccountNames } from "./accountNames.ts";
+import { forecastText } from "./accountState.ts";
+import { attentionWho, CAUSES, itemWhenText } from "./causes.ts";
+import { fmtClock } from "./format.ts";
+import type { HubEvent, HubScope, NeedItem } from "./hub.ts";
+import { t } from "./i18n.ts";
+
+export interface HubTextOptions {
+  names?: AccountNames | null;
+  now?: number;
+  /** A quota window's name as shown; magpie's own by default. */
+  windowName?: (name: string) => string;
+  /** A gateway key limit's period as shown ("day", "week"…); magpie's own by default. */
+  periodName?: (period: string) => string;
+  /** Who an item or event is about; hubWho by default. */
+  who?: (scope: HubScope, model: string) => string;
+}
+
+const same = (s: string): string => s;
+const msOf = (iso: string | null | undefined): number | null => {
+  const v = Date.parse(iso || "");
+  return Number.isFinite(v) ? v : null;
+};
+
+/** Who an item or event is about: an account with its provider and alias, a gateway key, a thread or a model. */
+export function hubWho(scope: HubScope, names: AccountNames | null | undefined, model = ""): string {
+  if (scope.kind === "account" || scope.kind === "key")
+    return attentionWho({ scope: { ...scope, kind: scope.kind }, model }, names);
+  return scope.name;
+}
+
+/** A needs-you item in a line. */
+export function needText(
+  x: NeedItem,
+  { names, now = Date.now(), windowName = same, periodName = same, who: whoOf }: HubTextOptions = {},
+): string {
+  const who = whoOf ? whoOf(x.scope, x.model || "") : hubWho(x.scope, names, x.model);
+  const window = windowName(x.window || "");
+  const period = periodName(x.window || "");
+  const at = msOf(x.at);
+  const when = at === null ? "" : forecastText(Math.max(at, now), now);
+  const name = x.scope.name;
+  switch (x.kind) {
+    case "cause": {
+      const short = x.cause ? t(CAUSES[x.cause].short) : "";
+      const state =
+        x.ongoing || !x.first || !x.last
+          ? t("Still happening")
+          : itemWhenText({ ongoing: false, first: x.first, last: x.last }, { now });
+      return `${who} ${short} · ${state}`;
+    }
+    case "usedUp":
+      return t("{who}: {window} used up, resets {reset}", { who, window, reset: fmtClock(x.reset) });
+    case "runsOut":
+      return t("{who}: {window} runs out in {when}", { who, window, when });
+    case "failedTries":
+      return t("{who}: {n} failed tries in the last hour", { who, n: x.n ?? 0 });
+    case "cooling":
+      return t("{who} cooling down until {time}", { who, time: fmtClock(x.at) });
+    case "nearLimit":
+      return t("{who}: {window} {pct}% used", { who, window, pct: Math.round(x.pct ?? 0) });
+    case "keySpent":
+      return t("Gateway key {name}: {period} limit used up, resets {reset}", {
+        name,
+        period,
+        reset: fmtClock(x.reset),
+      });
+    case "keyRunsOut":
+      return t("Gateway key {name}: {period} limit runs out in {when}", { name, period, when });
+    case "keyNear":
+      return t("Gateway key {name}: {period} limit {pct}% used", { name, period, pct: Math.round(x.pct ?? 0) });
+    case "aiCards":
+      return t("AI: {n} changes wait for you · {title}", { n: x.n ?? 0, title: name });
+  }
+}
+
+/** An event in a line, without its time. */
+export function eventText(
+  e: HubEvent,
+  { names, windowName = same, periodName = same, who: whoOf }: HubTextOptions = {},
+): string {
+  const who = whoOf ? whoOf(e.scope, e.model || "") : hubWho(e.scope, names, e.model);
+  const cause = e.cause ? t(CAUSES[e.cause].label) : "";
+  const window = windowName(e.window || "");
+  const name = e.scope.name;
+  switch (e.kind) {
+    case "itemOpened": {
+      let note = "";
+      if (e.closed === "off") note = ` · ${t("now switched off")}`;
+      else if (e.closed === "removed") note = ` · ${t("now removed")}`;
+      return `${who} ${cause}${note}`;
+    }
+    case "itemRecovered":
+      return t("{who} is working again", { who });
+    case "itemQuiet":
+      return t("{who}: no {cause} for 24 h", { who, cause });
+    case "quotaOut":
+      return t("{who}: {window} used up", { who, window });
+    case "quotaBack":
+      return t("{who}: {window} available again", { who, window });
+    case "rateLimited":
+      return t("{who} rate-limited {n} times", { who, n: e.n ?? 0 });
+    case "keyLimitHit":
+      return t("Gateway key {name}: {period} limit reached, requests blocked", {
+        name,
+        period: periodName(e.window || ""),
+      });
+    case "keyLimitReset":
+      return t("Gateway key {name}: {period} limit reset", { name, period: periodName(e.window || "") });
+    case "newModel":
+      return t("First request to {model}", { model: name });
+    case "aiChange": {
+      const title = e.action?.title || "";
+      return e.action?.status === "failed"
+        ? t("AI change failed: {title}", { title })
+        : t("AI changed: {title}", { title });
+    }
+  }
+}
+
+/** A page address's view and parameters. */
+export type HubLink = Record<string, string>;
+
+/** Where an item leads: the Failures item, the Accounts row (by account or key), or the AI thread. */
+export function needLink(x: NeedItem): HubLink {
+  if (x.kind === "cause") return { view: "anomalies", fi: x.id };
+  if (x.kind === "aiCards") return { view: "ai", thread: x.scope.id };
+  return { view: "accounts", row: `${x.scope.kind === "key" ? "k" : "a"}:${x.scope.id}` };
+}
+
+/** Where an event leads: the Failures item, the Accounts row, the cause, Usage of the model, or the AI card. */
+export function eventLink(e: HubEvent): HubLink {
+  switch (e.kind) {
+    case "itemOpened":
+    case "itemQuiet":
+      return { view: "anomalies", fi: e.attentionId || "" };
+    case "rateLimited":
+      return { view: "anomalies", fo: "limitHit" };
+    case "newModel":
+      return { view: "usage", model: e.scope.id };
+    case "aiChange":
+      return { view: "ai", thread: e.scope.id, ...(e.action ? { card: e.action.id } : {}) };
+    default:
+      return { view: "accounts", row: `${e.scope.kind === "key" ? "k" : "a"}:${e.scope.id}` };
+  }
+}

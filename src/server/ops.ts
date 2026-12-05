@@ -23,7 +23,7 @@ import type {
   VersionResponse,
 } from "../shared/types.ts";
 import { buildViewportContext } from "../shared/viewport.ts";
-import type { DayOption } from "../shared/views.ts";
+import type { BuiltView, DayOption } from "../shared/views.ts";
 import type { AiThread, IncomingImage } from "./ai/index.ts";
 import {
   type AiStore,
@@ -107,6 +107,11 @@ const str = (v: unknown): string => (v === undefined || v === null ? "" : String
 const arg = ({ q, body }: OpInput, name: string): string => str(body?.[name] ?? q.get(name));
 const ok = (body: unknown, status = 200): OpResult => ({ status, body });
 const isView = (v: string): v is ViewId => (VIEW_IDS as readonly string[]).includes(v);
+/**
+ * The view a query asks for: the hub's under its own id until it takes over `overview`, which no tab opens yet;
+ * else the one resolveView names.
+ */
+const builtView = (q: URLSearchParams): BuiltView => (q.get("view") === "hub" ? "hub" : resolveView(q));
 
 function hasScopeFilter(q: URLSearchParams, ui: FilterState): boolean {
   return q.has("scoped") || FILTERS.some((k) => ui[k]);
@@ -192,13 +197,14 @@ const imagesOf = (thread: AiThread | null): AiImageRef[] =>
 const KEY_SOURCES: readonly MagpieSource[] = ["admin/gateway-keys", "admin/account-groups", "accounts"];
 
 /** The answers of magpie each view reads besides the ledger (views/*.ts). */
-export const MAGPIE_SOURCES: Record<ViewId, readonly MagpieSource[]> = {
+export const MAGPIE_SOURCES: Record<BuiltView, readonly MagpieSource[]> = {
   usage: KEY_SOURCES,
   analysis: [],
   requests: ["trace", "accounts"],
   accounts: ["quotas", "quotas/history", "trace", ...KEY_SOURCES],
   anomalies: ["quotas", "accounts"],
   ai: [],
+  hub: ["quotas", "quotas/history", "trace", ...KEY_SOURCES],
 };
 
 interface CachedView {
@@ -227,7 +233,7 @@ interface CachedView {
 // other entries last for the TTL at most.
 const VIEW_CACHE_MAX = 24;
 const VIEW_CACHE_TTL_MS = 15000;
-const LEDGER_ONLY_VIEWS: ReadonlySet<ViewId> = new Set(["analysis"]);
+const LEDGER_ONLY_VIEWS: ReadonlySet<BuiltView> = new Set(["analysis"]);
 /** A view asked for when the last poll is older than this polls first, waiting this long at most. */
 const FRESH_MS = 3000;
 const FRESH_WAIT_MS = 1500;
@@ -288,7 +294,7 @@ export function createOps(options: OpsOptions): Ops {
 
   const viewCache = new Map<string, CachedView>();
   // A view built with other account names may order its rows by them (an analysis sorted by name).
-  const cacheKey = (view: ViewId, q: URLSearchParams, names: AccountNames): string =>
+  const cacheKey = (view: BuiltView, q: URLSearchParams, names: AccountNames): string =>
     `${currentLang()}|${canWrite() ? 1 : 0}|${names.version}|${viewDataKey(q, view)}`;
 
   const isValid = (hit: CachedView, q: URLSearchParams): boolean => {
@@ -301,7 +307,7 @@ export function createOps(options: OpsOptions): Ops {
   };
 
   const loadView = async (
-    view: ViewId,
+    view: BuiltView,
     q: URLSearchParams,
     omitLists: boolean,
     names: AccountNames,
@@ -326,7 +332,8 @@ export function createOps(options: OpsOptions): Ops {
     const mv = magpieVersion();
     const sources = MAGPIE_SOURCES[view];
     const built = await build(magpie, read, view, q, aiStore, { omitLists, canWrite: canWrite(), aiModel, names });
-    if (cacheable && read.ready) {
+    // An answer built before magpie answered is asked for again shortly, and has to be built again then.
+    if (cacheable && read.ready && !built.partial) {
       const { filter, window: win } = built;
       // A span moves with now when it ends now or is reckoned from a window that does, as the
       // previous period of today is. One that has ended stays as it is: taken on, it would reach into
@@ -348,7 +355,7 @@ export function createOps(options: OpsOptions): Ops {
 
   /** A view's state and the HTTP status to send it with, leaving out the parts the page holds current. */
   const state = async (q: URLSearchParams, held: Held): Promise<PageAnswer> => {
-    const view = resolveView(q);
+    const view = builtView(q);
     const base = {
       view,
       source: sourceLabel(),
@@ -390,7 +397,8 @@ export function createOps(options: OpsOptions): Ops {
     } catch (e) {
       // `status` in the body is magpie's, which the page reads to tell a rejected key.
       const status = e && typeof e === "object" && "status" in e && typeof e.status === "number" ? e.status : 0;
-      return { body: { ...base, error: safeErrorMessage(e), status }, status: failureStatus(e) };
+      // PageState lists the hub's id only once the hub takes over `overview`.
+      return { body: { ...base, error: safeErrorMessage(e), status } as PageState, status: failureStatus(e) };
     }
   };
 
@@ -398,8 +406,8 @@ export function createOps(options: OpsOptions): Ops {
   const serverViewport = async (view: ViewId, q: URLSearchParams): Promise<string> => {
     try {
       const names = await currentNames(magpie);
-      return buildViewportContext({ view, ...(await loadView(view, q, false, names)), names, share: q.get("share") })
-        .summary;
+      const built = await loadView(view, q, false, names);
+      return buildViewportContext({ view, ...built, names, share: q.get("share"), threads: aiStore.list() }).summary;
     } catch {
       return "";
     }
@@ -407,8 +415,8 @@ export function createOps(options: OpsOptions): Ops {
 
   /** The view's full table as CSV, every row for its filters, and the status to send it with. */
   const exportOf = async (q: URLSearchParams): Promise<{ status: number; body: TableExport }> => {
-    const view = resolveView(q);
-    if (view === "ai") return { status: 400, body: { error: t("This view has no table to copy.") } };
+    const view = builtView(q);
+    if (view === "ai" || view === "hub") return { status: 400, body: { error: t("This view has no table to copy.") } };
     if (!ledger.ready) return { status: 503, body: { error: t("Local copy of request records is not ready yet") } };
     try {
       return { status: 200, body: await exportTable(magpie, ledger, view, q) };
@@ -732,7 +740,7 @@ export function createOps(options: OpsOptions): Ops {
     // view again when it did. magpie's answers the view reads are asked for again once their TTL is
     // over, so a change of them shows at a later ask.
     version: async ({ q }) => {
-      const view = resolveView(q);
+      const view = builtView(q);
       const given = (name: string): number => Number(q.get(name) || Number.NaN);
       const lv = given("lv");
       const mv = given("mv");

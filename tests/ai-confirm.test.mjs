@@ -132,6 +132,14 @@ test("a confirmed card runs, and the model gets its outcome as the write call's 
   assert.equal(th.items.at(-1).text, "Issued the key.");
   assert.equal(th.running, false);
   assert.ok(!th.messages.some((m) => m.role === "user" && m.content.startsWith("[System notice]")));
+  // The card is timed when it ran, and the hub lists its change among the events.
+  const [action] = th.actions.values();
+  assert.ok(action.decidedAt >= Date.now() - 5000);
+  assert.deepEqual(
+    store.decisions(0).map((d) => [d.thread.id, d.actionId, d.status, d.undo, d.at]),
+    [[th.id, action.actionId, "done", false, action.decidedAt]],
+  );
+  assert.equal(store.list()[0].pending, 0);
 });
 
 test("a canceled card runs nothing, and the model is told the user declined it", async () => {
@@ -140,10 +148,14 @@ test("a canceled card runs nothing, and the model is told the user declined it",
   const { th, events } = start(store, magpie, "issue a key for ci");
   await until(() => cards(th).length === 1, "the card is shown");
 
+  assert.equal(store.list()[0].pending, 1);
   await decide(magpie, store, th, cards(th)[0], false);
   await until(() => events.includes("done"), "the turn ends");
   assert.deepEqual(issued, []);
   assert.equal(cards(th)[0].status, "canceled");
+  // Timed as decided, but no change ran, so the hub lists no event for it.
+  assert.ok([...th.actions.values()][0].decidedAt > 0);
+  assert.deepEqual(store.decisions(0), []);
   assert.equal(requests.length, 2);
   const [result] = toolResults(requests[1]);
   assert.equal(result.status, "declined");

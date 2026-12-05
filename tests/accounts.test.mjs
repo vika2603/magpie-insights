@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { build } from "../src/server/build.ts";
 import { REJECTED } from "../src/server/ledger.ts";
 import { LOCAL_CLOCK } from "../src/server/util.ts";
+import { accountStates, rowNow } from "../src/server/views/accountState.ts";
 import { viewContext } from "../src/server/views/filter.ts";
 import { pace, quotaBurn } from "../src/server/views/index.ts";
 import { buildCopyPacket } from "../src/server/views/packet.ts";
@@ -1200,5 +1201,119 @@ test("accounts: an account refused behind failover counts its failed tries among
   assert.deepEqual(Object.fromEntries(d.keys.map((k) => [k.id, k.attention?.cause ?? null])), {
     k1: null,
     kb: "keySetup",
+  });
+});
+
+const ON_HOLD =
+  "Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai/restricted";
+
+/** Rows and a magpie of four accounts: x@a used today, y@a failing in the last hour, q@a with a quota only, and v@a
+ *  suspended two days ago and unused since. */
+function fourAccounts(now) {
+  const rows = [
+    req(now - 2 * HOUR, { providerAccount: "x@a" }),
+    ...[1, 2, 3].map((k) => req(now - k * 10 * 60000, { providerAccount: "y@a", status: 500, err: "upstream broke" })),
+    req(now - 2 * DAY, {
+      provider: "agy",
+      providerName: "Antigravity",
+      providerAccount: "v@a",
+      status: 403,
+      err: ON_HOLD,
+    }),
+  ];
+  const quotas = [
+    { provider: "claude", user: "x@a", windows: [{ name: "5 hours", used: 40, resetsAt: iso(now + 2 * HOUR) }] },
+    { provider: "claude", user: "q@a", windows: [{ name: "7 days", used: 85, resetsAt: iso(now + 3 * DAY) }] },
+  ];
+  const list = [
+    { provider: "claude", user: "x@a", on: true },
+    { provider: "claude", user: "y@a", on: true },
+    { provider: "claude", user: "q@a", on: true },
+    { provider: "agy", user: "v@a", on: true },
+  ];
+  const magpie = stubMagpie({ quotas: async () => ({ data: quotas }), accounts: async () => ({ data: list }) });
+  return { rows, magpie, reads: { quotas, accList: list, history: [], trace: null } };
+}
+
+test("account states: Accounts lists for today exactly the states' accounts, each row with its state's now-half", async (ctx) => {
+  atNoon(ctx);
+  const now = Date.now();
+  const { rows, magpie, reads } = fourAccounts(now);
+  const ledger = ledgerOf(rows);
+  const d = (await build(magpie, ledger, "accounts", new URLSearchParams("period=today"))).data;
+  const st = accountStates(ledger, { ...reads, quotas: [...reads.quotas] }, now);
+  const ids = (list) => list.map((a) => a.id).sort();
+  assert.deepEqual(ids(d.accounts), ["agy/v@a", "claude/q@a", "claude/x@a", "claude/y@a"]);
+  assert.deepEqual(ids(st.accounts), ids(d.accounts));
+  for (const s of st.accounts) {
+    const half = rowNow(s);
+    const row = d.accounts.find((a) => a.id === s.id);
+    assert.deepEqual(Object.fromEntries(Object.keys(half).map((k) => [k, row[k]])), half, s.id);
+  }
+  const y = st.accounts.find((a) => a.id === "claude/y@a");
+  assert.deepEqual([y.recentErrors, y.usageKey], [3, "claude/y@a"]);
+});
+
+test("accounts: an account with an open needs-you item is listed whatever the range, without use or a quota", async (ctx) => {
+  atNoon(ctx);
+  const now = Date.now();
+  const { rows, magpie } = fourAccounts(now);
+  for (const query of ["period=today", "period=yesterday", "period=7d", "period=today&provider=agy"]) {
+    const d = (await build(magpie, ledgerOf(rows), "accounts", new URLSearchParams(query))).data;
+    const v = d.accounts.find((a) => a.id === "agy/v@a");
+    assert.ok(v, query);
+    assert.deepEqual([query, v.attention?.cause, v.providerName, v.account], [query, "blocked", "Antigravity", "v@a"]);
+    if (query !== "period=7d") assert.equal(v.calls, 0, query);
+  }
+  // A filter the account's rows do not match leaves it out, as it does an account with a quota only.
+  const narrowed = (await build(magpie, ledgerOf(rows), "accounts", new URLSearchParams("period=today&model=m9"))).data;
+  assert.equal(
+    narrowed.accounts.find((a) => a.id === "agy/v@a"),
+    undefined,
+  );
+});
+
+test("account states: worked out once per ledger version, minute, magpie answer and set of cooldowns", (ctx) => {
+  atNoon(ctx);
+  const now = Date.now();
+  const { rows, reads } = fourAccounts(now);
+  const ledger = ledgerOf(rows);
+  const first = accountStates(ledger, reads, now);
+  assert.equal(accountStates(ledger, reads, now + 30000), first, "the same minute");
+  assert.notEqual(accountStates(ledger, reads, now + 60000), first, "the next minute");
+  const again = accountStates(ledger, reads, now);
+  assert.notEqual(accountStates(ledger, { ...reads, quotas: [...reads.quotas] }, now), again, "a new quota answer");
+  const cooling = { lifted: { "claude@x@a": iso(now + HOUR) } };
+  const cooled = accountStates(ledger, { ...reads, trace: cooling }, now);
+  assert.equal(cooled.accounts.find((a) => a.id === "claude/x@a").cooldownUntil, iso(now + HOUR));
+  assert.equal(accountStates(ledger, { ...reads, trace: { ...cooling, routes: [] } }, now), cooled, "a new trace");
+  ledger.merge([req(now - 60000, { providerAccount: "x@a" })]);
+  assert.notEqual(accountStates(ledger, { ...reads, trace: cooling }, now), cooled, "a new ledger version");
+});
+
+test("accounts: a range without today lists the accounts with a quota or an open item that were used today", async (ctx) => {
+  atNoon(ctx);
+  const now = Date.now();
+  const rows = [
+    // x@a has a quota and was used at 10:00 today; w@a has none and was suspended at 09:00 today; z@a was last used two
+    // days ago.
+    req(now - 2 * HOUR, { providerAccount: "x@a" }),
+    req(now - 3 * HOUR, { providerAccount: "w@a", status: 403, err: ON_HOLD }),
+    req(now - 2 * DAY, { providerAccount: "z@a" }),
+  ];
+  const quotas = [
+    { provider: "claude", user: "x@a", windows: [{ name: "5 hours", used: 40, resetsAt: iso(now + 2 * HOUR) }] },
+  ];
+  const magpie = stubMagpie({ quotas: async () => ({ data: quotas }) });
+  const listed = async (period) => {
+    const d = (await build(magpie, ledgerOf(rows), "accounts", new URLSearchParams(`period=${period}`))).data;
+    return Object.fromEntries(d.accounts.map((a) => [a.id, [a.calls, a.attention?.cause ?? null]]));
+  };
+  assert.deepEqual(await listed("today"), { "claude/w@a": [1, "blocked"], "claude/x@a": [1, null] });
+  assert.deepEqual(await listed("yesterday"), { "claude/w@a": [0, "blocked"], "claude/x@a": [0, null] });
+  assert.deepEqual(await listed("7d"), {
+    "claude/w@a": [1, "blocked"],
+    "claude/x@a": [1, null],
+    "claude/z@a": [1, null],
   });
 });

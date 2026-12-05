@@ -37,6 +37,7 @@ import {
 } from "./constants.ts";
 import { filterCondition, filterText, filterValueName } from "./filters.ts";
 import {
+  fmtChange,
   fmtClock,
   fmtCompact,
   fmtCount,
@@ -47,12 +48,16 @@ import {
   fmtRangeName,
   fmtUntil,
 } from "./format.ts";
-import { t } from "./i18n.ts";
-import type { FilterState } from "./types.ts";
+import type { HubData, HubScope } from "./hub.ts";
+import { eventText, needLink, needText } from "./hubText.ts";
+import { msg, t } from "./i18n.ts";
+import { threadNeeds } from "./needs.ts";
+import type { AiThreadSummary, FilterState } from "./types.ts";
 import type {
   AccountsData,
   AnalysisData,
   AnalysisRow,
+  BuiltView,
   FailuresData,
   FilterOptions,
   KeyLimitForecast,
@@ -77,6 +82,8 @@ export interface ViewportInput {
   data?: ViewData;
   /** How the analysis page shows its cells: values, or shares of their row or column (its page-only `share` key). */
   share?: string | null;
+  /** The AI threads, whose cards waiting for the user the hub lists among what needs them. */
+  threads?: readonly AiThreadSummary[];
 }
 
 export interface ViewportContext {
@@ -88,7 +95,8 @@ export interface ViewportContext {
   suggestions: ViewportSuggestion[];
 }
 
-const VIEW_NAMES: Record<string, string> = Object.fromEntries(VIEWS);
+/** The hub, which no tab opens yet, is named as the page it takes over. */
+const VIEW_NAMES: Record<string, string> = { ...Object.fromEntries(VIEWS), hub: msg("Overview") };
 
 /** The data of `view` when the input shows that view. */
 function dataOf<V extends ViewId>(state: ViewportInput, view: V): ViewDataMap[V] | undefined {
@@ -366,6 +374,202 @@ function usageSnapshot(d: UsageData, { names }: ViewportInput): ViewSnapshot {
     {
       title: t("Suggest limits for high-usage keys"),
       prompt: t("Based on the usage of the top gateway keys, help me evaluate a budget and limit plan."),
+    },
+  ];
+  return { lines, suggestions };
+}
+
+/** Who an item or event of the hub is about, as the AI reads it: an account with a reference it can act on. */
+const hubWhoForAi =
+  (names: AccountNames | undefined) =>
+  (scope: HubScope, model: string): string => {
+    if (scope.kind === "account")
+      return [scope.provider, accountForAi(names, scope.id, scope.name)].filter(Boolean).join(" · ");
+    if (scope.kind === "key") return [t("Gateway key {name}", { name: scope.name }), model].filter(Boolean).join(" · ");
+    return scope.name;
+  };
+
+/** A change against the previous period, or "" without one. */
+const changeOf = (now: number, prev: number | null | undefined): string => (prev ? fmtChange(now / prev - 1) : "");
+
+function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): ViewSnapshot {
+  const lines: string[] = [];
+  const range = fmtRangeName(filter);
+  const who = hubWhoForAi(names);
+  const now = Date.now();
+
+  const health: string[] = [];
+  if (!d.health.magpie.ok)
+    health.push(
+      t("Can't reach magpie: {error}. The figures below are from {time}.", {
+        error: d.health.magpie.error,
+        time: fmtClock(d.health.magpie.since),
+      }),
+    );
+  if (d.health.behindMin !== null) health.push(t("Records are {n} min behind", { n: d.health.behindMin }));
+  if (health.length) lines.push(`\n${t("[Health]")} ${health.join(" · ")}`);
+
+  const needs = [...d.needs, ...threadNeeds(threads)];
+  lines.push(
+    `\n${needs.length ? t("[Needs you now: {n}]", { n: needs.length }) : `[${t("Now")}] ${t("Nothing needs you right now")}`}`,
+  );
+  for (const x of needs) {
+    const view = needLink(x).view;
+    lines.push(`- ${needText(x, { names, now, who })} → ${t(VIEW_NAMES[view])}`);
+  }
+  if (d.needsLoad === "loading") lines.push(`- ${t("Reading account states…")}`);
+
+  const n = d.now;
+  const live =
+    n.inFlight === 0 && n.lastAt
+      ? t("Nothing in flight · last request {ago}", { ago: fmtClock(n.lastAt) })
+      : t("{n} requests in flight · {s} active sessions · ≈ {r} requests/min", {
+          n: n.inFlight === null ? "—" : fmtCount(n.inFlight),
+          s: fmtCount(n.activeSessions),
+          r: n.perMin,
+        });
+  lines.push(`${t("[Right now]")} ${live}`);
+
+  const u = d.usage;
+  const p = u.prev;
+  lines.push(
+    `${t("[Usage · {range}]", { range })} ${t("cost {cost} · requests {calls} · tokens {tokens}", {
+      cost: fmtMoney(u.kpi.cost),
+      calls: fmtCount(u.kpi.calls),
+      tokens: fmtCompact(u.kpi.tokens),
+    })}`,
+  );
+  if (p)
+    lines.push(
+      `- ${t(
+        "vs {label} ({cost}, {calls} requests, {tokens} tokens): cost {costChange}, requests {callsChange}, tokens {tokensChange}",
+        {
+          label: p.label,
+          cost: fmtMoney(p.cost),
+          calls: fmtCount(p.calls),
+          tokens: fmtCompact(p.tokens),
+          costChange: changeOf(u.kpi.cost, p.cost) || "—",
+          callsChange: changeOf(u.kpi.calls, p.calls) || "—",
+          tokensChange: changeOf(u.kpi.tokens, p.tokens) || "—",
+        },
+      )}`,
+    );
+  lines.push(
+    `- ${t(
+      "This month ({month}): {spent} so far; at {rate} a day over the last {days} days, about {projected} by its end",
+      {
+        month: u.month.month,
+        spent: fmtMoney(u.month.spent),
+        rate: fmtMoney(u.month.dailyRate),
+        days: u.month.rateDays.toFixed(1),
+        projected: fmtMoney(u.month.projected),
+      },
+    )}`,
+  );
+  if (u.kpi.unpriced) lines.push(`- ${t("{n} unpriced requests not counted", { n: fmtCount(u.kpi.unpriced) })}`);
+  const peaks = u.trend
+    .filter((b) => b.cost > 0)
+    .sort((a, b) => b.cost - a.cost)
+    .slice(0, 3)
+    .map((b) => `${fmtClock(b.time)} ${fmtMoney(b.cost)}`);
+  if (peaks.length) {
+    const items = peaks.join(" · ");
+    lines.push(
+      `- ${u.bucket === "hour" ? t("Costliest hours: {items}", { items }) : t("Costliest days: {items}", { items })}`,
+    );
+  }
+
+  const a = d.accounts;
+  let accountsLine: string;
+  if (a.load === "loading") accountsLine = t("Reading account states…");
+  else if (a.load === "unavailable") accountsLine = `${t("Can't read magpie's account data")} ${a.error || ""}`.trim();
+  else
+    accountsLine = t("{on} on, {off} off, {cooling} cooling down, {n} need attention", {
+      on: a.on,
+      off: a.off,
+      cooling: a.cooling,
+      n: a.attention,
+    });
+  lines.push(`${t("[Accounts · now]")} ${accountsLine}`);
+  for (const b of a.bars) {
+    const reset = b.resetsAt
+      ? t(" (resets {time} · {until})", { time: fmtClock(b.resetsAt), until: fmtUntil(b.resetsAt) })
+      : "";
+    const name = who({ kind: "account", id: b.id, name: b.name, provider: b.provider }, "");
+    lines.push(`- ${name}: ${t("{name} {used}% used{reset}", { name: b.window, used: b.used, reset })}`);
+  }
+
+  const f = d.failures;
+  const figures = [requestsText(f.requests)];
+  if (f.failed) figures.push(t("Failed {n} ({rate})", { n: fmtCount(f.failed), rate: fmtPct(f.rate, 2) }));
+  if (f.blocked) figures.push(t("Blocked by magpie {n}", { n: fmtCount(f.blocked) }));
+  if (!f.failed && !f.blocked) figures.push(t("No failures"));
+  if (f.retriedOk) figures.push(t("Succeeded on retry {n}", { n: fmtCount(f.retriedOk) }));
+  if (f.canceled) figures.push(t("Cancelled by the caller {n}", { n: fmtCount(f.canceled) }));
+  if (f.prev) figures.push(t("failure rate {rate} in {label}", { rate: fmtPct(f.prev.rate, 2), label: f.prev.label }));
+  lines.push(`${t("[Failures & retries · {range}]", { range })} ${figures.join(" · ")}`);
+  if (f.topCause)
+    lines.push(
+      `- ${t("Most: {cause} · {counts}", {
+        cause: t(CAUSES[f.topCause.cause].label),
+        counts: countsText({ ...f.topCause, canceled: 0, rescued: 0 }),
+      })}`,
+    );
+
+  const se = d.sessions;
+  const sessionParts = [t("{n} sessions", { n: fmtCount(se.count) })];
+  if (se.costliest)
+    sessionParts.push(
+      t("costliest {name} {cost} ({n} requests)", {
+        name: se.costliest.name || se.costliest.agent || se.costliest.id.slice(0, 8),
+        cost: fmtMoney(se.costliest.cost),
+        n: fmtCount(se.costliest.calls),
+      }),
+    );
+  if (se.noSession.calls)
+    sessionParts.push(
+      t("{n} requests without a session ID ({cost})", {
+        n: fmtCount(se.noSession.calls),
+        cost: fmtMoney(se.noSession.cost),
+      }),
+    );
+  lines.push(`${t("[Sessions · {range}]", { range })} ${sessionParts.join(" · ")}`);
+
+  const k = d.keys;
+  let keysLine: string;
+  if (k.load === "noAdmin") keysLine = t("Admin key not configured");
+  else if (k.load === "loading") keysLine = t("Reading gateway keys…");
+  else if (k.load === "unavailable") keysLine = t("Failed to read gateway keys: {error}", { error: k.error || "" });
+  else {
+    keysLine = t("{n} keys · {m} with limits", { n: k.total, m: k.limited });
+    if (k.limited) keysLine += ` · ${k.near ? t("{n} near their limit", { n: k.near }) : t("none near its limit")}`;
+  }
+  lines.push(`${t("[Gateway keys · now]")} ${keysLine}`);
+  for (const b of k.bars) {
+    const amount = b.amount
+      ? `${b.amount.tokens ? fmtCompact(b.amount.used) : fmtMoney(b.amount.used)}/${b.amount.tokens ? fmtCompact(b.amount.limit) : fmtMoney(b.amount.limit)} `
+      : "";
+    const runsOut = b.runsOutAt ? t(", runs out {until} at this cycle's pace", { until: fmtUntil(b.runsOutAt) }) : "";
+    lines.push(`- ${b.name} ${b.window}: ${amount}(${Math.round(b.used)}%)${runsOut}`);
+  }
+
+  if (d.events.length) {
+    lines.push(t("[Recent events]"));
+    for (const e of d.events) lines.push(`- ${fmtClock(e.at)} ${eventText(e, { names, who })}`);
+  }
+
+  const suggestions: ViewportSuggestion[] = [
+    {
+      title: t("What should I handle first?"),
+      prompt: t("From the items that need me now on screen, which should I handle first, and how?"),
+    },
+    {
+      title: t("What changed recently?"),
+      prompt: t("Explain the recent events on screen and whether any of them need action."),
+    },
+    {
+      title: t("Accounts before they run out"),
+      prompt: t("Which accounts or keys run out before they reset, and what can I do about it?"),
     },
   ];
   return { lines, suggestions };
@@ -936,12 +1140,13 @@ function defaultSuggestions(): ViewportSuggestion[] {
 }
 
 /** Writers of the snapshot body by view; the AI view has none. */
-const SNAPSHOTS: { [V in Exclude<ViewId, "ai">]: (d: ViewDataMap[V], input: ViewportInput) => ViewSnapshot } = {
+const SNAPSHOTS: { [V in Exclude<BuiltView, "ai">]: (d: ViewDataMap[V], input: ViewportInput) => ViewSnapshot } = {
   usage: usageSnapshot,
   analysis: analysisSnapshot,
   requests: requestsSnapshot,
   accounts: accountsSnapshot,
   anomalies: anomaliesSnapshot,
+  hub: hubSnapshot,
 };
 
 /** The body of the view the input shows; null without its data or a writer for it. */
