@@ -133,7 +133,7 @@ test("an answer holds at most 200 rows, says how many there were, and fits the t
   assert.equal(got.capped.rowCount, got.items);
   assert.match(got.capped.note, new RegExp(`first 200 of ${got.items} rows`));
   assert.ok(got.fittedChars <= 12_000, `${got.fittedChars} characters`);
-  assert.equal(got.fitted.rowCount, got.items);
+  assert.equal(got.fitted.rowCount, got.fittedTotal.rows[0][0]);
 });
 
 test("a query past its time limit has its process killed, and the next query builds the copy again", {

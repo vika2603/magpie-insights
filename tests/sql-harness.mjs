@@ -120,6 +120,9 @@ async function main() {
   out.capped = await sql("SELECT t, n FROM usage ORDER BY t");
   out.fitted = await executeReadTool("query_sql", { sql: "SELECT t, n, model, day FROM usage ORDER BY t" }, ctx);
   out.fittedChars = JSON.stringify(out.fitted).length;
+  // The tool's engine built its copy after the views, which may have put a rolled-up day back as rows (their windows
+  // end at the real clock, not the ledger's), so its count of items is read from that copy.
+  out.fittedTotal = await executeReadTool("query_sql", { sql: "SELECT count(*) FROM usage" }, ctx);
 
   // A query past its time stops its process, and the next query builds the copy again.
   const slow = new SqlEngine({ timeoutMs: 1500 });
