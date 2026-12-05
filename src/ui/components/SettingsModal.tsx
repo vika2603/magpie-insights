@@ -493,8 +493,8 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
               }}
               placeholder={
                 config?.hasKey && !clearKey
-                  ? t("Leave blank to keep the current key, or enter a new key to replace it")
-                  : t("Enter a gateway key with admin permissions (e.g. mstats-...)")
+                  ? t("Leave blank to keep the current key")
+                  : t("Admin gateway key, e.g. mstats-…")
               }
               disabled={loading || saving}
             />
@@ -549,7 +549,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             spellCheck={false}
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
-            placeholder={t("Leave blank to connect locally (http://{addr})", { addr: localAddr })}
+            placeholder={t("Leave blank for {url}", { url: `http://${localAddr}` })}
             disabled={loading || saving}
           />
           <p className="cfg-help">

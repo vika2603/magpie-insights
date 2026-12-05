@@ -43,6 +43,7 @@ import { SegGroup } from "../components/Controls";
 import { ArrowIcon, ExpandCaret } from "../components/Icons";
 import { LimitWindow, QuotaTrack, WindowMeter } from "../components/Meters";
 import { Badge, Card, imeKey, pressable } from "../components/Primitives";
+import { ACCT_STATES } from "../constants";
 import {
   fmtAgo,
   fmtClock,
@@ -1318,6 +1319,13 @@ export function AccountsView({
       </div>
       <div className="section">
         <span className="label">{t("Upstream accounts")}</span>
+        <SegGroup
+          className="acct-states"
+          label={t("Status")}
+          items={ACCT_STATES.map(([id, name, short]) => [id, t(name), t(short)] as const)}
+          current={acctState}
+          onSelect={(id) => onUi({ acctState: id })}
+        />
         <span className="grow" />
         <SegGroup
           label={t("Sort by")}

@@ -122,11 +122,12 @@ const SESSION_SORT_NAMES: Record<SessionSort, string> = {
 export const RECORD_SORT_ITEMS = RECORD_SORTS.map((id): [RecordSort, string] => [id, RECORD_SORT_NAMES[id]]);
 export const SESSION_SORT_ITEMS = SESSION_SORTS.map((id): [SessionSort, string] => [id, SESSION_SORT_NAMES[id]]);
 
-export const ACCT_STATES: readonly [string, string][] = [
-  ["all", msg("All accounts")],
-  ["alert", msg("Warning or error")],
-  ["cooldown", msg("Cooling down")],
-  ["inactive", msg("Disabled/removed")],
+/** The account list's states: id, name, and the shorter name a phone shows. */
+export const ACCT_STATES: readonly [string, string, string][] = [
+  ["all", msg("All accounts"), msg("All@@short account state")],
+  ["alert", msg("Warning or error"), msg("Alerts@@short account state")],
+  ["cooldown", msg("Cooling down"), msg("Cooling@@short account state")],
+  ["inactive", msg("Disabled/removed"), msg("Off@@short account state")],
 ];
 
 export const MONO_DIMS = ["model", "endpoint", "status"];

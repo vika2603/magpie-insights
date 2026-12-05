@@ -894,6 +894,12 @@ body.is-ai header.bar .page-head {
 .ai-vis-trend line {
   stroke: var(--line-2);
 }
+/* What an asterisk on an x label stands for: the label as the model wrote it */
+.ai-vis-foot {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
 
 /* AI dashboards: related charts as cards on a grid of 1, 2 or 4 columns by the dashboard's own width, since the same
    reply shows in the AI page and in the narrow dock. Panels keep their order, and each takes the columns

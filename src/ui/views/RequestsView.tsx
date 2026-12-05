@@ -8,7 +8,7 @@ import { SegGroup } from "../components/Controls";
 import { CopyIcon, ExpandCaret, SearchIcon, SparkleIcon } from "../components/Icons";
 import { Badge, BrandDot, Card, CardNote, ErrCount, HitRate, imeKey, pressable } from "../components/Primitives";
 import { SessionPanel, useSessionRows } from "../components/SessionPanel";
-import { EmptyRow, Pager, TableScroll, Th } from "../components/Table";
+import { EmptyRow, Pager, PhoneFigs, TableScroll, Th } from "../components/Table";
 import { PROMPT_PART_COLORS, RECORD_SORT_ITEMS, SESSION_SORT_ITEMS } from "../constants";
 import { fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtMs, fmtPct, fmtUntil } from "../format";
 import { usePoll } from "../poll";
@@ -544,6 +544,10 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
 
   if (d.mode === "sessions") {
     const maxSessCost = Math.max(0.01, ...d.sessions.map((x) => x.cost || 0));
+    // The column a phone shows beside each session (.phone-list): the one the sessions rank by, else, ranked by recent
+    // activity, whose time is under the session's id, the cost.
+    const ranked = d.sort === "calls" || d.sort === "maxContext" ? d.sort : "cost";
+    const keep = (col: string) => (col === ranked ? " phone-keep" : "");
     return (
       <>
         {bar}
@@ -557,17 +561,17 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
           }
         >
           {stats}
-          <TableScroll>
+          <TableScroll className="phone-list">
             <table>
               <thead>
                 <tr>
                   <th>{t("Session & folder")}</th>
                   <th>{t("Key & agent")}</th>
                   <Th label={t("Model")} full={t("Primary model")} />
-                  <th className="n">{t("Turns")}</th>
-                  <Th className="n" label={t("Cost")} full={t("Total cost")} />
+                  <th className={`n${keep("calls")}`}>{t("Turns")}</th>
+                  <Th className={`n${keep("cost")}`} label={t("Cost")} full={t("Total cost")} />
                   <Th className="n" label={t("Cost/turn")} full={t("Avg cost per turn")} />
-                  <Th className="n" label={t("Context")} full={t("Peak context")} />
+                  <Th className={`n${keep("maxContext")}`} label={t("Context")} full={t("Peak context")} />
                   <th className="n opt-col">{t("Cache hit")}</th>
                   <th className="n opt-col">{t("Failed")}</th>
                   <th />
@@ -590,6 +594,21 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                     );
                     const costRatio = Math.min(100, Math.max(2, ((s.cost || 0) / maxSessCost) * 100));
                     const open = sess.open === s.id;
+                    const figs: [string, string, React.ReactNode, boolean?][] = [
+                      ["key", t("Key & agent"), s.agent ? `${s.keyName} · ${s.agent}` : s.keyName, true],
+                      [
+                        "model",
+                        t("Model"),
+                        s.modelsCount > 1 ? `${s.topModel} +${s.modelsCount - 1}` : s.topModel,
+                        true,
+                      ],
+                      ["calls", t("Turns"), fmtCount(s.calls)],
+                      ["cost", t("Cost"), fmtMoney(s.cost)],
+                      ["avgCost", t("Cost/turn"), fmtMoney(s.avgCost)],
+                      ["maxContext", t("Context"), fmtCompact(s.maxContext)],
+                      ["hitRate", t("Cache hit"), <HitRate key="hit" value={s.hitRate} />],
+                      ["errors", t("Failed"), <ErrCount key="err" n={s.errors} />],
+                    ];
                     return (
                       <React.Fragment key={s.id}>
                         <tr className={`req-row${open ? " picked" : ""}`} {...sess.rowProps(s.id)}>
@@ -632,7 +651,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                               </span>
                             </span>
                           </td>
-                          <td className="n">
+                          <td className={`n${keep("calls")}`}>
                             {fmtCount(s.calls)}
                             {s.errors > 0 && (
                               <div className="tok-sub narrow-only bad">
@@ -640,7 +659,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                               </div>
                             )}
                           </td>
-                          <td className="n cost-strong">
+                          <td className={`n cost-strong${keep("cost")}`}>
                             <div className="cost-bar-wrap">
                               <span>{fmtMoney(s.cost)}</span>
                               <div className="cost-mini-bar">
@@ -649,7 +668,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                             </div>
                           </td>
                           <td className="n">{fmtMoney(s.avgCost)}</td>
-                          <td className="n">
+                          <td className={`n${keep("maxContext")}`}>
                             {fmtCompact(s.maxContext)}
                             {s.maxContext >= 500000 && (
                               <>
@@ -688,6 +707,16 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                         {open && (
                           <tr className="sub">
                             <td colSpan={10}>
+                              <PhoneFigs
+                                items={figs
+                                  .filter(([col]) => col !== ranked)
+                                  .map(([, name, value, wide]) => [name, value, wide])}
+                              >
+                                <button type="button" className="text action" onClick={() => onAskAi(ask)}>
+                                  <SparkleIcon />
+                                  {t("Break down with AI")}
+                                </button>
+                              </PhoneFigs>
                               <SessionPanel
                                 id={s.id}
                                 rowKey={s.id}
@@ -727,6 +756,15 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
   }
 
   const dotOf = (kind: string) => <i className={dotClass(kind)} />;
+  // A phone shows each request's time, status and key, and in a column of its own (.phone-rank) the one figure the log
+  // is sorted by, which the other columns hold among others; sorted by time, the cost.
+  type RecordRow = (typeof d.records)[number];
+  let rank: [string, (r: RecordRow) => string, string?] = [t("Cost"), (r) => (r.unpriced ? "—" : fmtMoney(r.cost))];
+  if (d.sort === "ms") rank = [t("Duration"), (r) => fmtMs(r.ms)];
+  else if (d.sort === "ttft") rank = [t("TTFT"), (r) => fmtMs(r.ttft)];
+  else if (d.sort === "cw") rank = [t("write"), (r) => fmtCompact(r.cw), t("Cache write")];
+  else if (d.sort === "in") rank = [t("Input"), (r) => fmtCompact(r.in)];
+  const ranked = d.sort === "recent" || d.sort === "cost" ? "cost" : "";
 
   return (
     <>
@@ -743,19 +781,20 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
         }
       >
         {stats}
-        <TableScroll>
+        <TableScroll className="phone-list">
           <table>
             <thead>
               <tr>
                 <th className="n time-col">{t("Time")}</th>
-                <th className="n">{t("Status")}</th>
-                <th>{t("Gateway key")}</th>
+                <th className="n phone-keep">{t("Status")}</th>
+                <th className="phone-keep">{t("Gateway key")}</th>
                 <th>{t("Model & error")}</th>
                 <Th className="opt-col" label={t("Provider")} full={t("Provider & account")} />
                 <Th className="n" label={t("Tokens")} full={t("Token details")} />
                 <th className="n">{t("Cost")}</th>
                 <th className="n opt-col">{t("TTFT / duration")}</th>
                 <th>{t("Ended / session")}</th>
+                <Th className="n phone-keep phone-rank" label={rank[0]} full={rank[2]} />
               </tr>
             </thead>
             <tbody>
@@ -787,11 +826,11 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                           <ExpandCaret open={open} />
                           {fmtClock(r.t)}
                         </td>
-                        <td className="n">
+                        <td className="n phone-keep">
                           {dotOf(r.kind)}
                           {r.status || "—"}
                         </td>
-                        <td className="cell-name">
+                        <td className="cell-name phone-keep">
                           <span className="cut">
                             <span className="clip" title={r.keyName}>
                               {r.keyName}
@@ -871,11 +910,46 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                             </div>
                           )}
                         </td>
+                        <td className="n phone-keep phone-rank">{rank[1](r)}</td>
                       </tr>
                       {open && (
                         <tr className="sub">
-                          <td colSpan={9}>
+                          <td colSpan={10}>
                             <div className="req-detail">
+                              <PhoneFigs
+                                items={(
+                                  [
+                                    ["model", t("Model"), r.model, true],
+                                    [
+                                      "provider",
+                                      t("Provider & account"),
+                                      [r.provider, r.account].filter(Boolean).join(" · ") || "—",
+                                      true,
+                                    ],
+                                    [
+                                      "tokens",
+                                      t("Tokens"),
+                                      `${t("in {input} · out {output}", { input: fmtCompact(r.in), output: fmtCompact(r.out) })} · ${t("read {read} · write {write}", { read: fmtCompact(r.cr), write: fmtCompact(r.cw) })}`,
+                                      true,
+                                    ],
+                                    ["cost", t("Cost"), r.unpriced ? "—" : fmtMoney(r.cost)],
+                                    ["ms", t("TTFT / duration"), `${fmtMs(r.ttft)} / ${fmtMs(r.ms)}`],
+                                    ["stop", t("Ended"), r.stop || "—"],
+                                  ] as [string, string, string, boolean?][]
+                                )
+                                  .filter(([col]) => col !== ranked)
+                                  .map(([, name, value, wide]) => [name, value, wide])}
+                              >
+                                {r.session && (
+                                  <button
+                                    type="button"
+                                    className="text action"
+                                    onClick={() => onGo({ session: r.session, mode: "records", page: null })}
+                                  >
+                                    {t("View all requests in this session")}
+                                  </button>
+                                )}
+                              </PhoneFigs>
                               <div
                                 style={{
                                   display: "flex",
@@ -939,7 +1013,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                   );
                 })
               ) : (
-                <EmptyRow cols={9}>{t("No matching request records")}</EmptyRow>
+                <EmptyRow cols={10}>{t("No matching request records")}</EmptyRow>
               )}
             </tbody>
           </table>

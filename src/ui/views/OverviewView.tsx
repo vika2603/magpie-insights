@@ -22,7 +22,7 @@ import {
   pressable,
   type ShowTipFn,
 } from "../components/Primitives";
-import { EmptyRow, SortTh, TableScroll, Th } from "../components/Table";
+import { EmptyRow, PhoneFigs, SortTh, TableScroll, Th } from "../components/Table";
 import { DIM_NAMES, TREND_DIMS } from "../constants";
 import {
   fmtChange,
@@ -645,10 +645,20 @@ export function OverviewView({
                   onChange={(e) => setKeySearch(e.target.value)}
                 />
               </label>
+              {/* A phone shows the sorted column's header alone, which reverses the order; this picks the column. */}
+              <SegGroup
+                className="sortby phone-sort"
+                label={t("Sort by")}
+                items={keyCols.flatMap(([, name, sortBy]) => (sortBy ? [[sortBy, name] as const] : []))}
+                current={keySort.by}
+                onSelect={(by) => {
+                  if (by !== keySort.by) onChangeKeySort(by);
+                }}
+              />
             </>
           }
         >
-          <TableScroll>
+          <TableScroll className="phone-list">
             <table>
               <thead>
                 <tr>
@@ -656,6 +666,7 @@ export function OverviewView({
                     let cls: string | undefined = id === "name" || id === "top" ? undefined : "n";
                     if (id === "extra") cls = "n opt-col";
                     else if (id === "avgCost" || id === "tokens") cls = "n opt-col-sm";
+                    if (id === keySort.by) cls = `${cls} phone-keep`;
                     return sortBy ? (
                       <SortTh
                         key={id}
@@ -681,6 +692,18 @@ export function OverviewView({
                     const open = openKeyId === x.id && Boolean(breakdown);
                     const ev = eveningCost(x.id);
                     const extra = d.split ? `${fmtMoney(ev)} / ${fmtMoney(x.cost - ev)}` : fmtMoney(x.cost / days);
+                    const keep = (id: KeySort) => (id === keySort.by ? " phone-keep" : "");
+                    const figs: Record<string, React.ReactNode> = {
+                      cost: fmtMoney(x.cost),
+                      share: fmtPct(x.share),
+                      extra,
+                      calls: fmtCount(x.calls),
+                      avgCost: fmtMoney(x.avgCost),
+                      tokens: fmtCompact(x.tokens),
+                      hitRate: <HitRate value={x.hitRate} />,
+                      errors: <ErrCount n={x.errors} />,
+                      top: x.topModel ? `${x.topModel.model} ${fmtPct(x.topModel.share, 0)}` : "—",
+                    };
                     return (
                       <React.Fragment key={x.id}>
                         <tr
@@ -707,35 +730,37 @@ export function OverviewView({
                               </>
                             )}
                           </td>
-                          <td className="n cost-strong">
+                          <td className={`n cost-strong${keep("cost")}`}>
                             {fmtMoney(x.cost)}
                             <CostDelta now={x.cost} prev={x.prevCost} />
                           </td>
-                          <td className="n share-cell">
+                          <td className={`n share-cell${keep("share")}`}>
                             <div className="quota-track">
                               <i style={{ width: `${x.share * 100}%` }} />
                             </div>
                             {fmtPct(x.share)}
                           </td>
                           {hasExtraCol && <td className="n opt-col">{extra}</td>}
-                          <td className="n">{fmtCount(x.calls)}</td>
-                          <td className="n opt-col-sm">{fmtMoney(x.avgCost)}</td>
-                          <td className="n opt-col-sm">{fmtCompact(x.tokens)}</td>
-                          <td className="n">
+                          <td className={`n${keep("calls")}`}>{fmtCount(x.calls)}</td>
+                          <td className={`n opt-col-sm${keep("avgCost")}`}>{fmtMoney(x.avgCost)}</td>
+                          <td className={`n opt-col-sm${keep("tokens")}`}>{fmtCompact(x.tokens)}</td>
+                          <td className={`n${keep("hitRate")}`}>
                             <HitRate value={x.hitRate} />
                           </td>
-                          <td className="n">
+                          <td className={`n${keep("errors")}`}>
                             <ErrCount n={x.errors} />
                           </td>
                           <td>
                             {x.topModel ? (
-                              <span
-                                className="brand-inline"
-                                title={`${x.topModel.model} ${fmtPct(x.topModel.share, 0)}`}
-                              >
-                                <BrandDot name={x.topModel.model} />
-                                <span className="mono">{x.topModel.model}</span>
-                                <span className="faint">{fmtPct(x.topModel.share, 0)}</span>
+                              <span className="cut">
+                                <span
+                                  className="brand-inline model-name"
+                                  title={`${x.topModel.model} ${fmtPct(x.topModel.share, 0)}`}
+                                >
+                                  <BrandDot name={x.topModel.model} />
+                                  <span className="mono">{x.topModel.model}</span>
+                                  <span className="faint">{fmtPct(x.topModel.share, 0)}</span>
+                                </span>
                               </span>
                             ) : (
                               <span className="zero-muted">—</span>
@@ -745,7 +770,17 @@ export function OverviewView({
                         {open && breakdown && (
                           <tr className="sub">
                             <td colSpan={keyColCount}>
-                              <KeyBreakdownPanel breakdown={breakdown} onGo={onGo} />
+                              <KeyBreakdownPanel
+                                breakdown={breakdown}
+                                figs={
+                                  <PhoneFigs
+                                    items={keyCols
+                                      .filter(([id]) => id !== "name" && id !== keySort.by)
+                                      .map(([id, name]) => [name, figs[id], id === "top"])}
+                                  />
+                                }
+                                onGo={onGo}
+                              />
                             </td>
                           </tr>
                         )}
@@ -799,8 +834,10 @@ export function OverviewView({
                   modelsShown.map((x) => (
                     <tr key={x.id} {...pressable(() => onGo({ model: filterValueOf(x.id) }))}>
                       <td className="mono cell-name">
-                        <span className="clip" title={x.name}>
-                          {x.name}
+                        <span className="cut">
+                          <span className="clip model-name" title={x.name}>
+                            {x.name}
+                          </span>
                         </span>
                       </td>
                       <td className="n">
@@ -884,15 +921,19 @@ export function activeSpan(b: Pick<KeyBreakdownBrief, "bucket" | "first" | "last
   return t("{from} to {to}", { from: from.slice(0, 5), to: to.slice(0, 5) });
 }
 
+/** An open key's details: its row's other figures on a phone (`figs`), where it spent, and its models. */
 function KeyBreakdownPanel({
   breakdown: b,
+  figs,
   onGo,
 }: {
   breakdown: KeyBreakdownBrief;
+  figs: React.ReactNode;
   onGo: (changes: UrlChanges) => void;
 }) {
   return (
     <div className="sub-panel">
+      {figs}
       <div className="acct-stats first inline">
         <span>{t("Active hours: {span}", { span: activeSpan(b) })}</span>
         {b.providers.map((p) => (
@@ -947,8 +988,10 @@ function KeyBreakdownPanel({
                   {...pressable(() => onGo({ callerKey: filterValueOf(b.id), model: filterValueOf(m.id), open: null }))}
                 >
                   <td className="mono cell-name">
-                    <span className="clip" title={m.name || m.id}>
-                      {m.name || m.id}
+                    <span className="cut">
+                      <span className="clip model-name" title={m.name || m.id}>
+                        {m.name || m.id}
+                      </span>
                     </span>
                   </td>
                   <td className="n">{fmtMoney(m.cost)}</td>
@@ -1074,7 +1117,7 @@ function KeyDetailSection({
               <thead>
                 <tr>
                   <th>{t("Account")}</th>
-                  <th>{t("Provider")}</th>
+                  <th className="opt-col">{t("Provider")}</th>
                   <Th className="n" label={t("Cost")} full={t("Estimated cost")} />
                   <th className="n">{t("Share")}</th>
                   <th className="n">{t("Requests")}</th>
@@ -1088,8 +1131,13 @@ function KeyDetailSection({
                       key={a.id}
                       {...pressable(() => onGo({ view: "accounts", account: filterValueOf(a.id), callerKey: null }))}
                     >
-                      <td className="cell-name">{a.account}</td>
-                      <td>{a.providerName}</td>
+                      <td className="cell-name">
+                        <span className="clip" title={a.account}>
+                          {a.account}
+                        </span>
+                        <div className="narrow-only faint">{a.providerName}</div>
+                      </td>
+                      <td className="opt-col">{a.providerName}</td>
                       <td className="n">{fmtMoney(a.cost)}</td>
                       <td className="n share-cell">
                         <div className="quota-track">

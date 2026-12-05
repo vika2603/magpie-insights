@@ -88,6 +88,23 @@ function xLabels(centers: number[], widths: number[], W: number, band: number): 
   return picked.map((i) => ({ i, x: at(i) }));
 }
 
+/** A label that ends in a note in brackets, as "12-05 (partial)", or in full-width ones: its head, and the note. */
+const NOTED_LABEL = /^(.*\S)\s*[(\uFF08]([^()\uFF08\uFF09]+)[)\uFF09]$/;
+/** The most characters an x label shows; a longer one ends in an ellipsis, whole in the head's note on hover. */
+const X_LABEL_CHARS = 12;
+
+/**
+ * An x label as the axis draws it: a noted label as its head and an asterisk, which the foot under the chart spells
+ * out, so the label never runs past its column.
+ */
+function axisText(label: string): string {
+  const m = NOTED_LABEL.exec(label);
+  const head = m ? m[1] : label;
+  const room = m ? X_LABEL_CHARS - 1 : X_LABEL_CHARS;
+  const cut = head.length > room ? `${head.slice(0, room - 1)}…` : head;
+  return m ? `${cut}*` : cut;
+}
+
 /** The trend's columns, drawn at the width they are given so its text keeps its size in a narrow box. */
 function TrendBody({ chart, hoverIdx, onHover }: ChartBodyProps) {
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -99,7 +116,8 @@ function TrendBody({ chart, hoverIdx, onHover }: ChartBodyProps) {
   const vals = items.map((x) => Math.max(0, Number(x.value) || 0));
   const { top, step } = axisScale(Math.max(0, ...vals), chart.unit);
   const yTexts = [0, 1, 2].map((i) => fmtAxisVal((top * i) / 2, chart.unit, step));
-  const xTexts = items.map((x) => x.label.slice(0, 10));
+  const xTexts = items.map((x) => axisText(x.label));
+  const noted = items.filter((x) => NOTED_LABEL.test(x.label)).map((x) => x.label);
   const widthOf = useTextWidths(svg, [...yTexts, ...xTexts]);
   const m = { t: 16, r: 10, b: 24, l: Math.ceil(Math.max(...yTexts.map((_, i) => widthOf(i)))) + LABEL_GAP + 2 };
   const iw = W - m.l - m.r;
@@ -157,6 +175,7 @@ function TrendBody({ chart, hoverIdx, onHover }: ChartBodyProps) {
           </text>
         ))}
       </svg>
+      {noted.length > 0 && <div className="ai-vis-foot">* {noted.join(" · ")}</div>}
     </div>
   );
 }

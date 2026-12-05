@@ -229,6 +229,33 @@ export function Pager({
   );
 }
 
+/**
+ * The figures a ranking table leaves out of its rows on a phone (.phone-list in app.css), for an open row's details:
+ * each under its column's name, a `wide` one, such as a model id, on a line of its own; then `children`, the controls
+ * the hidden cells hold. Drawn on a phone only, where the rows show their name and ranked figure alone.
+ */
+export function PhoneFigs({
+  items,
+  children,
+}: {
+  items: [string, React.ReactNode, boolean?][];
+  children?: React.ReactNode;
+}) {
+  return (
+    <>
+      <dl className="phone-figs">
+        {items.map(([label, value, wide]) => (
+          <div key={label} className={wide ? "wide" : undefined}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {children && <div className="phone-acts">{children}</div>}
+    </>
+  );
+}
+
 /** magpie's empty state: what is missing in bold, and what to try below it. */
 export function EmptyRow({ cols, children, hint }: { cols: number; children: React.ReactNode; hint?: string }) {
   return (

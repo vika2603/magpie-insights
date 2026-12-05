@@ -1,4 +1,3 @@
-import type React from "react";
 import { FILTERS, PERIODS } from "../../shared/constants";
 import { filterText, parseFilterValue } from "../../shared/filters";
 import { t } from "../../shared/i18n";
@@ -15,7 +14,6 @@ export function ViewBar({
   filter,
   hasPrevRange,
   hideRange = false,
-  extra,
   openPicker = "",
   onGo,
   onOpenPicker,
@@ -27,7 +25,6 @@ export function ViewBar({
   filter: FilterState | undefined;
   hasPrevRange: boolean;
   hideRange?: boolean;
-  extra?: React.ReactNode;
   /** The name of the picker open over the page, for its button's aria-expanded. */
   openPicker?: string;
   onGo: (changes: UrlChanges) => void;
@@ -86,7 +83,6 @@ export function ViewBar({
           <i className="sep" />
         </>
       )}
-      {extra}
       {own.pick.map((name) => {
         const active = Boolean(filterParam(f, name));
         const excluded = Boolean(parseFilterValue(filterParam(f, name))?.exclude);

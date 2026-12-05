@@ -314,6 +314,34 @@ const pngSize = (png: Buffer): [number, number] => [png.readUInt32BE(16), png.re
 const fileExpr = (name: string, type: string, bytes: Buffer): string =>
   `new File([Uint8Array.from(atob(${JSON.stringify(bytes.toString("base64"))}), (c) => c.charCodeAt(0))], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} })`;
 
+/**
+ * The render_dashboard arguments for "draw a dashboard of a partial day": a week's daily cost whose last day, still
+ * under way, the model labels with a note in brackets, as models write it.
+ */
+const E2E_PARTIAL_DASHBOARD = {
+  title: "Last 7 days",
+  panels: [
+    {
+      kind: "trend",
+      title: "Daily cost",
+      unit: "usd",
+      items: Array.from({ length: 7 }, (_, i) => ({
+        label: `${new Date(Date.UTC(2026, 10, 29 + i)).toISOString().slice(5, 10)}${i === 6 ? " (partial)" : ""}`,
+        value: [20, 120, 160, 280, 80, 1617, 870][i],
+      })),
+    },
+    {
+      kind: "trend",
+      title: "Hourly cost",
+      unit: "usd",
+      items: [12, 13, 14].map((h, i) => ({
+        label: `2026-12-05 ${h}:00${i === 2 ? " (partial)" : ""}`,
+        value: [40, 55, 12][i],
+      })),
+    },
+  ],
+};
+
 /** The stub model's reply to "answer with code in bold": bold runs holding code spans, one of them with markup. */
 const E2E_BOLD_CODE = "Run **the `npm run check` script** first, then **`<b>x</b>` and `y`**.";
 
@@ -364,6 +392,8 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     traceCalls: 0,
     traceMostAtOnce: 0,
     traceDelayMs: 0,
+    /** What a question that asks to be answered when let go waits for. */
+    chatHold: null as Promise<void> | null,
     /** A refresh drops magpie's cached answers; the stub keeps none. */
     clear() {},
     async requests() {
@@ -525,6 +555,10 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
         onDelta?.(text);
         return { text, toolCalls: [], usage: { prompt_tokens: 40, completion_tokens: 8 } };
       }
+      if (String(messages?.at(-1)?.content || "").includes("draw a dashboard of a partial day")) {
+        const call = { name: "render_dashboard", arguments: JSON.stringify(E2E_PARTIAL_DASHBOARD) };
+        return { text: "", toolCalls: [{ id: "tc-partial", type: "function", function: call }] };
+      }
       if (String(messages?.at(-1)?.content || "").includes("draw a dashboard of odd spans")) {
         const call = { name: "render_dashboard", arguments: JSON.stringify(E2E_SPANS_DASHBOARD) };
         return { text: "", toolCalls: [{ id: "tc-spans", type: "function", function: call }] };
@@ -550,6 +584,12 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
         }
         await new Promise((r) => setTimeout(r, 800));
         return { text: parts.join(""), toolCalls: [], usage: { prompt_tokens: 20, completion_tokens: 40 } };
+      }
+      if (String(messages?.at(-1)?.content || "").includes("answer when let go")) {
+        await stub.chatHold;
+        const text = "Let go.";
+        onDelta?.(text);
+        return { text, toolCalls: [], usage: { prompt_tokens: 20, completion_tokens: 3 } };
       }
       if (String(messages?.at(-1)?.content || "").includes("in parts")) {
         const parts = ["Part one. ", "Part two. ", "Part three. ", "Part four. ", "Part five."];
@@ -989,6 +1029,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     traceMostAtOnce: number;
     traceDelayMs: number;
     lastMessages: { role?: string; content?: unknown }[];
+    chatHold: Promise<void> | null;
   };
   let magpieStub: MagpieStub | null = null;
   let chromeProc: ChildProcess | null = null;
@@ -2013,7 +2054,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         }
         return { rows: tops.length, buttons: [...document.querySelectorAll(".view-bar .filter-btn")].map((b) => b.textContent) };
       })()`);
-      assert.equal(bar.rows, 2, `filter bar on ${bar.rows} rows`);
+      assert.equal(bar.rows, 1, `filter bar on ${bar.rows} rows`);
       assert.ok(!bar.buttons.includes("Upstream account"), bar.buttons.join(" | "));
       assert.deepEqual(await evalIn<string[]>(overflowing), []);
       await evalIn(
@@ -9132,9 +9173,8 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       await evalIn(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
       await waitFor(() => evalIn<boolean>(`!document.querySelector(".pop")`));
 
-      // A page answer closes any open pop-up, the header's menu too, so the menu is opened for Copy CSV only once
-      // Refresh's answer is shown. The page shows it in the microtasks after reading its body; the timer counts it
-      // after them.
+      // Copy CSV is picked once Refresh's answer is shown (a later test opens the menu before it lands). The page shows
+      // it in the microtasks after reading its body; the timer counts it after them.
       await evalIn(`(() => {
         window.__synced = 0;
         const fetch = window.fetch;
@@ -10170,12 +10210,10 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       if (k && call === "gateway-keys/concurrency-key") k.maxConcurrency = body.maxConcurrency;
       if (k && call === "gateway-keys/access-key") k.readOnly = body.readOnly;
     };
-    stub.clear = () => {};
     return () => {
       if (magpieStub) magpieStub.hasAdmin = false;
       delete stub.adminRead;
       delete stub.admin;
-      delete stub.clear;
     };
   };
 
@@ -11396,6 +11434,967 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       assert.equal(await evalIn(`document.querySelectorAll(".coai-body .ai-msg-user .ai-msg-image img").length`), 2);
       assert.deepEqual(pageErrors, [], c.name);
       assert.deepEqual(consoleErrors, [], c.name);
+    }
+  });
+
+  /* ------------------------------ Phone rankings, whole names, touch targets and the header's menu ------------------------------ */
+
+  /**
+   * Forty requests over the last three hours on two models of one provider, whose ids share its prefix, from two keys,
+   * one of them none, in six sessions; route ids from 70000 up.
+   */
+  const prefixedRows = (now: number): RawRequestRow[] =>
+    Array.from({ length: 40 }, (_, i) => ({
+      ...makeMockRows()[0],
+      t: new Date(now - (5 + i * 4) * 60_000).toISOString(),
+      route_id: 70000 + i,
+      callerKeyId: i % 5 ? "" : "k-admin",
+      callerKeyName: i % 5 ? "" : "Insights admin",
+      model: i % 7 ? "claude/claude-opus-5-5" : "claude/claude-haiku-5-5",
+      req: i % 7 ? "claude/claude-opus-5-5" : "claude/claude-haiku-5-5",
+      session: `74128d1c-df07-4738-9c99-4f303ec9c0f${i % 6}`,
+      cost: 1.5 + (i % 6),
+      provider: "nomi",
+      providerName: "Nomi",
+    }));
+  const dropPrefixed = (now: number) => ledger?.drop(now - 4 * 3600_000, now, routeIn(70000, 70050));
+
+  /** Each shown ranking table: its header's shown names, its rows' counts of shown cells, those not whole in its box. */
+  const rankTables = `[...document.querySelectorAll(".view-stage .tbl.phone-list")].filter((t) => t.offsetWidth).map((tbl) => {
+    const box = tbl.querySelector(":scope > .scroll");
+    const b = box.getBoundingClientRect();
+    const shown = (c) => c.getClientRects().length > 0;
+    const rows = [...box.querySelectorAll(":scope > table > tbody > tr:not(.sub, .empty-row)")];
+    return {
+      head: [...box.querySelectorAll(":scope > table > thead > tr > th")].filter(shown).map((th) => th.textContent.trim()),
+      cells: [...new Set(rows.map((r) => [...r.cells].filter(shown).length))],
+      out: rows.flatMap((r) => [...r.cells].filter(shown).filter((c) => {
+        const x = c.getBoundingClientRect();
+        return x.left < b.left - 1 || x.right > b.right + 1;
+      }).map((c) => c.textContent.trim().slice(0, 24))),
+      scrolls: box.scrollWidth > box.clientWidth + 1,
+      // each shown column's widest cell, which tells a failure what widened the table
+      widest: [...box.querySelectorAll(":scope > table > thead > tr > th")].filter(shown).map((th) => {
+        const cells = rows.map((r) => r.cells[th.cellIndex]).filter(Boolean);
+        const w = cells.reduce((a, c) => (c.offsetWidth > a.offsetWidth ? c : a), th);
+        return w.offsetWidth + " " + w.textContent.trim().slice(0, 40);
+      }),
+    };
+  })`;
+  /** The names of the figures an open row lists on a phone, and those that reach past the table's box. */
+  const phoneFigs = `(() => {
+    const figs = document.querySelector(".view-stage tr.sub .phone-figs");
+    if (!figs || !figs.getClientRects().length) return null;
+    const edge = figs.closest(".scroll").getBoundingClientRect().right;
+    return {
+      names: [...figs.querySelectorAll("dt")].map((x) => x.textContent),
+      past: [...figs.querySelectorAll("dd")].filter((x) => x.getBoundingClientRect().right > edge + 1).map((x) => x.textContent),
+    };
+  })()`;
+
+  test("on a phone a ranking table's every row shows its name and the figure the table ranks by, whole on the screen, and an open row lists the other figures; above a phone every column shows; light and dark, in English and Chinese", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    // and a key with a long name, whose slow, costly requests head the log by every figure: the name meets its cap
+    const long = prefixedRows(now)
+      .slice(0, 3)
+      .map((x, i) => ({
+        ...x,
+        route_id: 70040 + i,
+        callerKeyId: "k-nightly",
+        callerKeyName: "Nightly evaluation runner key",
+        in: 300_000,
+        cache_write: 90_000,
+        ms: 9800,
+        ttft_ms: 2400,
+        cost: 9,
+      }));
+    ledger.merge([...prefixedRows(now), ...long]);
+    const ready = (sel: string) =>
+      waitFor(() =>
+        evalIn<boolean>(
+          `Boolean(document.querySelector(${JSON.stringify(sel)})) && !document.querySelector("[aria-busy=true]")`,
+        ),
+      );
+    const openFirst = async (rowSel: string) => {
+      await evalIn(`document.querySelector(${JSON.stringify(rowSel)}).click()`);
+      return waitFor(() => evalIn<{ names: string[]; past: string[] } | null>(phoneFigs));
+    };
+    try {
+      await setViewport(390, 844, true);
+      for (const [theme, tk] of themes) {
+        for (const lang of ["en", "zh"]) {
+          const at = `${theme} ${lang}`;
+          const say1 = (x: string) => say(lang, x);
+          const url = (q: string) => `http://127.0.0.1:${pluginPort}/?${q}&period=7d&lang=${lang}&${tk}`;
+          const expectTables = async (q: string, heads: string[][]) => {
+            const tables =
+              await evalIn<{ head: string[]; cells: number[]; out: string[]; scrolls: boolean; widest: string[] }[]>(
+                rankTables,
+              );
+            assert.deepEqual(
+              tables.map((x) => x.head),
+              heads.map((h) => h.map(say1)),
+              `${at} ${q}`,
+            );
+            for (const x of tables) {
+              assert.deepEqual(
+                [x.cells, x.out, x.scrolls],
+                [[x.head.length], [], false],
+                `${at} ${q} ${x.head}; widest cells ${x.widest.join(" | ")}`,
+              );
+            }
+          };
+
+          await goto(url("view=overview"));
+          await ready("#key-tbody tr[aria-expanded]");
+          await expectTables("overview", [["Gateway key", "Cost"]]);
+          const keyFigs = await openFirst("#key-tbody tr[aria-expanded]");
+          assert.deepEqual(
+            keyFigs,
+            {
+              names: ["Share", "Per day", "Requests", "Cost/req", "Tokens", "Cache hit", "Failed", "Model"].map(say1),
+              past: [],
+            },
+            at,
+          );
+          await ready("#key-tbody tr.sub .tbl");
+          await expectTables("an open key", [["Gateway key", "Cost"]]);
+
+          for (const [sort, col] of [
+            ["cost", "Cost"],
+            ["calls", "Turns"],
+            ["maxContext", "Context"],
+            ["recent", "Cost"],
+          ]) {
+            await goto(url(`view=requests&mode=sessions&sort=${sort}`));
+            await ready(".view-stage tr.req-row");
+            await expectTables(`sessions by ${sort}`, [["Session & folder", col]]);
+          }
+          const sessFigs = await openFirst(".view-stage tr.req-row");
+          assert.deepEqual(
+            sessFigs,
+            {
+              names: ["Key & agent", "Model", "Turns", "Cost/turn", "Context", "Cache hit", "Failed"].map(say1),
+              past: [],
+            },
+            at,
+          );
+
+          for (const [sort, col] of [
+            ["recent", "Cost"],
+            ["cost", "Cost"],
+            ["ms", "Duration"],
+            ["ttft", "TTFT"],
+            ["cw", "write"],
+            ["in", "Input"],
+          ]) {
+            await goto(url(`view=requests&mode=records&sort=${sort}`));
+            await ready(".view-stage tr.req-row");
+            await expectTables(`requests by ${sort}`, [["Time", "Status", "Gateway key", col]]);
+          }
+          const reqFigs = await openFirst(".view-stage tr.req-row");
+          assert.deepEqual(
+            reqFigs,
+            {
+              names: ["Model", "Provider & account", "Tokens", "Cost", "TTFT / duration", "Ended"].map(say1),
+              past: [],
+            },
+            at,
+          );
+          await shot(`phone-rank-requests-390-${theme}-${lang}`);
+
+          // The analysis keeps each row's name and total at the left of its box, which scrolls the other columns
+          await goto(url("view=analysis"));
+          await ready(".view-stage .aa-table tbody tr");
+          const pivot = await evalIn<string[]>(`(() => {
+            const box = document.querySelector(".view-stage .aa-table > .scroll");
+            const b = box.getBoundingClientRect();
+            return [...box.querySelectorAll("tbody tr:not(.sub, .aa-fold, .empty-row)")].flatMap((r) =>
+              [r.cells[0], r.cells[1]].filter((c) => c.getBoundingClientRect().right > b.right + 1).map((c) => c.textContent));
+          })()`);
+          assert.deepEqual(pivot, [], `${at} analysis`);
+        }
+      }
+      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+      await ready("#key-tbody tr[aria-expanded]");
+      await shot("phone-rank-overview-390-light-en");
+
+      // Above a phone's width the tables keep every column and the open row no list
+      await setViewport(1316, 900, false);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+      await ready("#key-tbody tr[aria-expanded]");
+      assert.deepEqual(
+        (await evalIn<{ head: string[] }[]>(rankTables)).map((x) => x.head.length),
+        [10],
+      );
+      await evalIn(`document.querySelector("#key-tbody tr[aria-expanded]").click()`);
+      await ready("#key-tbody tr.sub .phone-figs");
+      assert.equal(
+        await evalIn(`getComputedStyle(document.querySelector("#key-tbody tr.sub .phone-figs")).display`),
+        "none",
+      );
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      dropPrefixed(now);
+    }
+  });
+
+  test("on a phone Overview's key ranking picks the column it ranks by in a group of its own, and that column's header reverses the order, in English and Chinese", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    ledger.merge(prefixedRows(now));
+    type Ranking = {
+      group: { label: string; names: string[]; on: string | null } | null;
+      head: string[];
+      order: string | null;
+      values: number[];
+    };
+    const ranking = `(() => {
+      const box = document.querySelector("#key-tbody").closest(".scroll");
+      const shown = (c) => c.getClientRects().length > 0;
+      const heads = [...box.querySelectorAll(":scope > table > thead > tr > th")].filter(shown);
+      const kept = heads.at(-1);
+      const segs = document.querySelector(".view-stage .segs.phone-sort");
+      return {
+        group: segs && shown(segs) ? {
+          label: segs.getAttribute("aria-label"),
+          names: [...segs.querySelectorAll("button")].map((b) => b.textContent),
+          on: segs.querySelector("button[aria-pressed=true]")?.textContent ?? null,
+        } : null,
+        head: heads.map((th) => th.textContent.trim()),
+        order: kept.getAttribute("aria-sort"),
+        values: [...box.querySelectorAll(":scope > table > tbody > tr:not(.sub, .empty-row)")].map((r) =>
+          Number(r.cells[kept.cellIndex].textContent.replace(/[^0-9.]/g, ""))),
+      };
+    })()`;
+    const sorted = (xs: number[], desc: boolean) =>
+      xs.every((x, i) => i === 0 || (desc ? xs[i - 1] >= x : xs[i - 1] <= x));
+    try {
+      for (const lang of ["en", "zh"]) {
+        const say1 = (x: string) => say(lang, x);
+        await setViewport(390, 844, true);
+        await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=${lang}&theme=light`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr[aria-expanded]"))`));
+        const first = await evalIn<Ranking>(ranking);
+        assert.deepEqual(
+          [first.group, first.head, first.order],
+          [
+            {
+              label: say1("Sort by"),
+              names: ["Cost", "Share", "Requests", "Cost/req", "Tokens", "Cache hit", "Failed"].map(say1),
+              on: say1("Cost"),
+            },
+            [say1("Gateway key"), say1("Cost")],
+            "descending",
+          ],
+          lang,
+        );
+        await evalIn(
+          `[...document.querySelectorAll(".view-stage .segs.phone-sort button")].find((b) => b.textContent === ${JSON.stringify(say1("Requests"))}).click()`,
+        );
+        await waitFor(() => evalIn<boolean>(`${ranking}.head[1] === ${JSON.stringify(say1("Requests"))}`));
+        const byCalls = await evalIn<Ranking>(ranking);
+        assert.deepEqual([byCalls.group?.on, byCalls.order], [say1("Requests"), "descending"], lang);
+        assert.ok(byCalls.values.length > 1 && sorted(byCalls.values, true), `${lang}: ${byCalls.values}`);
+        // The kept column's header, a button on a phone too, reverses the order
+        await evalIn(
+          `document.querySelector("#key-tbody").closest(".scroll").querySelector("thead th[aria-sort] button").click()`,
+        );
+        await waitFor(() => evalIn<boolean>(`${ranking}.order === "ascending"`));
+        const back = await evalIn<Ranking>(ranking);
+        assert.deepEqual([back.group?.on, back.head[1]], [say1("Requests"), say1("Requests")], lang);
+        assert.ok(sorted(back.values, false), `${lang}: ${back.values}`);
+        await evalIn(`document.querySelector("#key-tbody").closest(".subscription-card").scrollIntoView()`);
+        await shot(`phone-key-sort-390-light-${lang}`);
+
+        // Above a phone's width every header sorts the table, and the group is not drawn
+        await setViewport(1316, 900, false);
+        await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=${lang}&theme=light`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr[aria-expanded]"))`));
+        assert.equal((await evalIn<Ranking>(ranking)).group, null, lang);
+      }
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      dropPrefixed(now);
+    }
+  });
+
+  test("on a phone an open ranking row offers the controls its hidden cells hold: a session's breakdown by the AI and the log of a request's session", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    ledger.merge(prefixedRows(now));
+    // The names of the controls in the cells a phone hides, each once
+    const hidden = `[...new Set([...document.querySelectorAll(".view-stage .tbl.phone-list > .scroll > table > tbody > tr:not(.sub, .empty-row)")].flatMap((r) =>
+      [...r.cells].filter((c) => !c.getClientRects().length).flatMap((c) =>
+        [...c.querySelectorAll("button, a[href], input, select, textarea, [role=button], [tabindex]")].map((x) =>
+          x.getAttribute("aria-label") || x.textContent.trim()))))]`;
+    const acts = `[...document.querySelectorAll(".view-stage tr.sub .phone-acts button")].filter((b) => b.getClientRects().length).map((b) => b.textContent.trim())`;
+    const url = (q: string) => `http://127.0.0.1:${pluginPort}/?${q}&period=7d&lang=en&theme=light`;
+    try {
+      await setViewport(390, 844, true);
+      await goto(url("view=overview"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr[aria-expanded]"))`));
+      assert.deepEqual(await evalIn(hidden), [], "the key ranking");
+
+      await goto(url("view=requests&mode=sessions&callerKey=k-admin"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage tr.req-row"))`));
+      assert.deepEqual(await evalIn(hidden), ["Break down with AI"], "sessions");
+      await evalIn(`document.querySelector(".view-stage tr.req-row").click()`);
+      await waitFor(() => evalIn<boolean>(`${acts}.length > 0`));
+      assert.deepEqual(await evalIn(acts), ["Break down with AI"], "an open session");
+      await evalIn(`document.querySelector(".view-stage tr.sub").scrollIntoView({ block: "center" })`);
+      await shot("phone-acts-sessions-390-light-en");
+      const session = await evalIn<string>(`document.querySelector(".view-stage tr.req-row .sess-id").title`);
+      await evalIn(`document.querySelector(".view-stage tr.sub .phone-acts button").click()`);
+      await waitFor(
+        () =>
+          evalIn<boolean>(
+            `(document.querySelector(".coai-body")?.textContent || "").includes(${JSON.stringify(`Help me break down high-cost session ${session}`)})`,
+          ),
+        8000,
+      );
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#coai-fab:not(.is-running)"))`), 8000);
+      await evalIn(`document.querySelector(".coai-head button[aria-label='Collapse']").click()`);
+      await waitFor(() => evalIn<boolean>(`!document.querySelector("#coai-win")`));
+
+      await goto(url("view=requests&mode=records&callerKey=k-admin"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage tr.req-row"))`));
+      const links = await evalIn<string[]>(hidden);
+      assert.ok(links.length > 0 && links.every((x) => x.startsWith("74128d1c-")), `the log: ${links}`);
+      await evalIn(`document.querySelector(".view-stage tr.req-row").click()`);
+      await waitFor(() => evalIn<boolean>(`${acts}.length > 0`));
+      assert.deepEqual(await evalIn(acts), ["View all requests in this session"], "an open request");
+      await evalIn(`document.querySelector(".view-stage tr.sub").scrollIntoView({ block: "center" })`);
+      await shot("phone-acts-records-390-light-en");
+      const own = await evalIn<string>(`document.querySelector(".view-stage tr.req-row .sess-id").title`);
+      await evalIn(`document.querySelector(".view-stage tr.sub .phone-acts button").click()`);
+      await waitFor(() =>
+        evalIn<boolean>(`new URLSearchParams(location.search).get("session") === ${JSON.stringify(own)}`),
+      );
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      dropPrefixed(now);
+    }
+  });
+
+  test("on a phone Overview's tables of models, providers and a key's accounts scroll sideways with every column, the name held at the left and the cost whole beside it, in English and Chinese", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    ledger.merge(prefixedRows(now));
+    type Sideways = { head: string[]; first: string; costCut: string[]; loose: string[] };
+    // Each shown table but the key ranking: its shown headers, its first row's name cell, the rows whose cost runs
+    // past the box at its start, and the rows whose name leaves the box's left edge once it is scrolled to its end.
+    const sideways = `(async () => {
+      const out = [];
+      for (const tbl of document.querySelectorAll(".view-stage .tbl:not(.phone-list)")) {
+        const box = tbl.querySelector(":scope > .scroll");
+        if (!tbl.offsetWidth || !box) continue;
+        const b = box.getBoundingClientRect();
+        const rows = [...box.querySelectorAll(":scope > table > tbody > tr:not(.sub, .empty-row)")];
+        const head = [...box.querySelectorAll(":scope > table > thead > tr > th")].filter((c) => c.getClientRects().length).map((th) => th.textContent.trim());
+        const costCut = rows.filter((r) => r.cells[1].getBoundingClientRect().right > b.right + 1).map((r) => r.cells[0].textContent.trim());
+        box.scrollLeft = box.scrollWidth;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const loose = rows.filter((r) => Math.abs(r.cells[0].getBoundingClientRect().left - b.left) > 6).map((r) => r.cells[0].textContent.trim());
+        box.scrollLeft = 0;
+        out.push({ head, first: rows[0]?.cells[0].innerText ?? "", costCut, loose });
+      }
+      return out;
+    })()`;
+    const check = (tables: Sideways[], names: string[], at: string) => {
+      const picked = tables.filter((x) => names.includes(x.head[0]));
+      assert.deepEqual(
+        picked.map((x) => x.head[0]),
+        names,
+        `${at}: ${JSON.stringify(tables.map((x) => x.head))}`,
+      );
+      for (const x of picked) {
+        assert.ok(x.head.length > 2, `${at} ${x.head}: every column`);
+        assert.deepEqual([x.costCut, x.loose], [[], []], `${at} ${x.head}`);
+      }
+      return picked;
+    };
+    try {
+      await setViewport(390, 844, true);
+      for (const lang of ["en", "zh"]) {
+        const say1 = (x: string) => say(lang, x);
+        const url = (q: string) => `http://127.0.0.1:${pluginPort}/?${q}&period=7d&lang=${lang}&theme=light`;
+        await goto(url("view=overview"));
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr[aria-expanded]"))`));
+        for (const x of check(await evalIn<Sideways[]>(sideways), [say1("Model"), say1("Provider")], lang)) {
+          assert.equal(x.head[1], say1("Cost"), `${lang} ${x.head}`);
+        }
+        await evalIn(
+          `[...document.querySelectorAll(".view-stage .tbl:not(.phone-list) thead th:first-child")].find((th) => th.textContent.trim() === ${JSON.stringify(say1("Model"))}).closest(".subscription-card").scrollIntoView()`,
+        );
+        await shot(`overview-tables-390-light-${lang}`);
+        await evalIn(`document.querySelector("#key-tbody tr[aria-expanded]").click()`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr.sub .tbl tbody tr"))`));
+        const open = check(await evalIn<Sideways[]>(sideways), [say1("Model"), say1("Model"), say1("Provider")], lang);
+        assert.ok(
+          open.every((x) => x.head[1] === say1("Cost")),
+          `${lang}: an open key`,
+        );
+
+        await goto(url("view=overview&callerKey=k-admin"));
+        await waitFor(() =>
+          evalIn<boolean>(
+            `[...document.querySelectorAll(".view-stage .tbl thead th:first-child")].some((th) => th.textContent.trim() === ${JSON.stringify(say1("Account"))})`,
+          ),
+        );
+        const [accounts] = check(await evalIn<Sideways[]>(sideways), [say1("Account")], lang);
+        assert.equal(accounts.head[1], say1("Cost"), `${lang} ${accounts.head}`);
+        // a narrow card shows the account's provider under its name
+        assert.ok(accounts.first.includes("Nomi"), `${lang}: ${accounts.first}`);
+      }
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      dropPrefixed(now);
+    }
+  });
+
+  test("at 1316px Overview's model ids show whole while their tables fit their cards, light and dark, in English and Chinese", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    ledger.merge(prefixedRows(now));
+    try {
+      await setViewport(1316, 900, false);
+      for (const [theme, tk] of themes) {
+        for (const lang of ["en", "zh"]) {
+          await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=${lang}&${tk}`);
+          await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody .model-name"))`));
+          const names = await evalIn<
+            { text: string; cut: boolean }[]
+          >(`[...document.querySelectorAll(".view-stage .model-name")]
+            .filter((e) => e.textContent.includes("claude/"))
+            .map((e) => { const t = e.matches(".brand-inline") ? e.querySelector(".mono") : e; return { text: t.textContent, cut: t.scrollWidth > t.clientWidth }; })`);
+          assert.ok(names.length >= 4, JSON.stringify(names));
+          assert.deepEqual(
+            names.filter((x) => x.cut),
+            [],
+            `${theme} ${lang}`,
+          );
+          const over = await evalIn<string[]>(`[...document.querySelectorAll(".view-stage .scroll")]
+            .filter((s) => s.offsetWidth && s.scrollWidth > s.clientWidth + 1).map((s) => s.scrollWidth + " > " + s.clientWidth)`);
+          assert.deepEqual(over, [], `${theme} ${lang}`);
+          if (theme === "light") {
+            await evalIn(`document.querySelector(".view-stage .cols").scrollIntoView({ block: "end" })`);
+            await shot(`model-names-1316-light-${lang}`);
+          }
+        }
+      }
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      dropPrefixed(now);
+    }
+  });
+
+  test("accounts: the filter bar keeps one row at 1316px and the list's states sit beside its sort, each whole on a phone, in English and Chinese", async () => {
+    clearErrors();
+    await withAccounts(async () => {
+      const bar = `(() => {
+        const tops = [];
+        for (const e of document.querySelector(".view-bar").children) {
+          const y = e.getBoundingClientRect().top;
+          if (e.offsetWidth && !tops.some((t) => Math.abs(t - y) < 8)) tops.push(y);
+        }
+        return tops.length;
+      })()`;
+      const states = `(() => {
+        const segs = document.querySelector(".view-stage .section > .segs.acct-states");
+        return segs && {
+          names: [...segs.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") || b.textContent),
+          shown: [...segs.querySelectorAll("button")].map((b) => b.innerText),
+          hidden: segs.scrollWidth > segs.clientWidth + 1,
+          onRow: Math.abs(segs.getBoundingClientRect().top - segs.parentElement.querySelector(".label").getBoundingClientRect().top) < 12,
+          inBar: document.querySelectorAll(".view-bar .segs").length > 1,
+        };
+      })()`;
+      const full = ["All accounts", "Warning or error", "Cooling down", "Disabled/removed"];
+      for (const lang of ["en", "zh"]) {
+        await setViewport(1316, 900, false);
+        await goto(
+          `http://127.0.0.1:${pluginPort}/?view=accounts&period=7d&lang=${lang}&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
+        );
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .acct-row[data-row]"))`));
+        assert.equal(await evalIn<number>(bar), 1, `${lang}: the filter bar's rows`);
+        const wide = await evalIn<{
+          names: string[];
+          shown: string[];
+          hidden: boolean;
+          onRow: boolean;
+          inBar: boolean;
+        }>(states);
+        assert.deepEqual(wide, {
+          names: full.map((x) => say(lang, x)),
+          shown: full.map((x) => say(lang, x)),
+          hidden: false,
+          onRow: true,
+          inBar: false,
+        });
+        await shot(`accounts-1316-light-${lang}`);
+        const before = await evalIn<number>(
+          `document.querySelectorAll(".view-stage .acct-row[data-row^='a:']").length`,
+        );
+        await evalIn(`document.querySelectorAll(".view-stage .acct-states button")[2].click()`);
+        await waitFor(() =>
+          evalIn<boolean>(
+            `document.querySelectorAll(".view-stage .acct-states button")[2].getAttribute("aria-pressed") === "true"`,
+          ),
+        );
+        const after = await evalIn<number>(`document.querySelectorAll(".view-stage .acct-row[data-row^='a:']").length`);
+        assert.ok(after > 0 && after < before, `cooling down: ${after} of ${before}`);
+
+        await setViewport(390, 844, true);
+        await goto(
+          `http://127.0.0.1:${pluginPort}/?view=accounts&period=7d&lang=${lang}&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
+        );
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .acct-row[data-row]"))`));
+        const phone = await evalIn<{ names: string[]; shown: string[]; hidden: boolean }>(states);
+        assert.deepEqual([phone.names, phone.hidden], [full.map((x) => say(lang, x)), false], lang);
+        await shot(`accounts-390-light-${lang}`);
+        // The short names, which say less than the full ones, so that the group fits a narrow phone's row whole
+        const short = ["All", "Alerts", "Cooling", "Off"].map((x) =>
+          lang === "en" ? x : ZH[`${x}@@short account state`],
+        );
+        for (const width of [360, 320]) {
+          await setViewport(width, 844, true);
+          await goto(
+            `http://127.0.0.1:${pluginPort}/?view=accounts&period=7d&lang=${lang}&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
+          );
+          await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .acct-row[data-row]"))`));
+          const narrow = await evalIn<{ shown: string[]; hidden: boolean; right: number }>(
+            `({ ...${states}, right: document.querySelector(".view-stage .acct-states").getBoundingClientRect().right })`,
+          );
+          assert.deepEqual([narrow.hidden, narrow.right <= width], [false, true], `${lang} ${width}: ${narrow.right}`);
+          assert.deepEqual(narrow.shown, short, `${lang} ${width}`);
+          await shot(`accounts-${width}-light-${lang}`);
+        }
+        assert.deepEqual(phone.shown, short, `${lang} 390`);
+        assert.ok(
+          short.every((x, i) => x.length < say(lang, full[i]).length),
+          `${lang}: short names ${short}`,
+        );
+      }
+    });
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("a dashboard trend's label with a note in brackets is drawn as its head, cut if long, and an asterisk, and the note under the chart names it, on the AI page and on a phone", async () => {
+    clearErrors();
+    const thread = await askAiPage("draw a dashboard of a partial day", "The dashboard shows the day.");
+    const labels = `[...document.querySelectorAll(".ai-stream .ai-dash .ai-vis-trend")].map((trend) => {
+      const svg = trend.querySelector(":scope > svg").getBoundingClientRect();
+      const xs = [...trend.querySelectorAll(":scope > svg text[text-anchor=middle]")];
+      return {
+        last: xs.at(-1).textContent,
+        outside: xs.filter((t) => { const r = t.getBoundingClientRect(); return r.left < svg.left - 0.5 || r.right > svg.right + 0.5; }).map((t) => t.textContent),
+        foot: trend.querySelector(".ai-vis-foot")?.textContent ?? null,
+      };
+    })`;
+    for (const [width, mobile] of [
+      [1280, false],
+      [390, true],
+    ] as const) {
+      await setViewport(width, 900, mobile);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=ai&thread=${thread}&${darkTheme}`);
+      await waitFor(() =>
+        evalIn<boolean>(
+          `Boolean(document.querySelector(".ai-stream .ai-dash .ai-vis-trend svg text[text-anchor=middle]"))`,
+        ),
+      );
+      await new Promise((r) => setTimeout(r, 200));
+      // a long head is cut, and keeps the asterisk that leads to its note
+      assert.deepEqual(
+        await evalIn(labels),
+        [
+          { last: "12-05*", outside: [], foot: "* 12-05 (partial)" },
+          { last: "2026-12-05…*", outside: [], foot: "* 2026-12-05 14:00 (partial)" },
+        ],
+        `${width}`,
+      );
+      await shot(`dashboard-partial-${width}-dark`);
+    }
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  /** The AI ball: whether it stepped off the page's edge, and whether a press at its centre lands on it. */
+  const ball = `(() => {
+    const b = document.getElementById("coai-fab");
+    const r = b.getBoundingClientRect();
+    return { away: b.classList.contains("away"), hit: b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) };
+  })()`;
+  /** The reader's mouse wheel over the page, and the time the scroll it makes takes. */
+  const wheel = async (deltaY: number) => {
+    await cdp?.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 200, y: 240, deltaX: 0, deltaY }, pageSession);
+    await new Promise((r) => setTimeout(r, 250));
+  };
+
+  test("the AI ball steps off the page's edge while the reader scrolls down, so it covers nothing they read, and comes back on a scroll up and at the page's ends; the page's own scroll leaves it as it is", async () => {
+    assert.ok(ledger && cdp);
+    clearErrors();
+    const now = Date.now();
+    ledger.merge(prefixedRows(now));
+    const atEnd = `scrollY + document.documentElement.clientHeight >= document.documentElement.scrollHeight - 2`;
+    try {
+      // A short window, so the overview scrolls far enough at either width
+      for (const [width, mobile] of [
+        [1316, false],
+        [390, true],
+      ] as const) {
+        await setViewport(width, 480, mobile);
+        await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr"))`));
+        assert.deepEqual(await evalIn(ball), { away: false, hit: true }, `${width} at the top`);
+        await wheel(300);
+        assert.ok((await evalIn<number>("scrollY")) > 0, "the wheel scrolled the page");
+        assert.deepEqual(await evalIn(ball), { away: true, hit: false }, `${width} scrolling down`);
+        await wheel(-120);
+        assert.deepEqual(await evalIn(ball), { away: false, hit: true }, `${width} scrolling up`);
+        // past the time a scroll after the reader's wheel counts as theirs
+        await new Promise((r) => setTimeout(r, 1000));
+        await evalIn("window.scrollBy(0, 150)");
+        await new Promise((r) => setTimeout(r, 250));
+        assert.deepEqual(await evalIn(ball), { away: false, hit: true }, `${width} the page's own scroll`);
+        await wheel(120);
+        assert.equal(await evalIn<boolean>(atEnd), false, `${width}: the page has more below`);
+        assert.equal((await evalIn<{ away: boolean }>(ball)).away, true, `${width} scrolling down again`);
+        await wheel(20000);
+        assert.deepEqual(await evalIn(ball), { away: false, hit: true }, `${width} at the page's end`);
+      }
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      dropPrefixed(now);
+    }
+  });
+
+  test("the AI ball stays on the page's edge while a turn runs or its result is unread, and comes back whenever its window opens or closes", async () => {
+    assert.ok(ledger && magpieStub);
+    clearErrors();
+    const now = Date.now();
+    ledger.merge(prefixedRows(now));
+    const stub = magpieStub;
+    let letGo = () => {};
+    stub.chatHold = new Promise<void>((r) => {
+      letGo = r;
+    });
+    const cmdK = () =>
+      evalIn(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))`);
+    const opened = async () => {
+      await cmdK();
+      await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("coai-input"))`));
+    };
+    const closed = async () => {
+      await cmdK();
+      await waitFor(() => evalIn<boolean>(`!document.querySelector("#coai-win")`));
+      await new Promise((r) => setTimeout(r, 250));
+    };
+    try {
+      await setViewport(1316, 480, false);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr"))`));
+      // from the top, wherever the step the address names was left, so the wheel's turns below stay short of the end
+      await evalIn("scrollTo(0, 0)");
+      await waitFor(() => evalIn<boolean>("scrollY === 0"));
+      await opened();
+      await evalIn(`(() => {
+        const box = document.getElementById("coai-input");
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, "answer when let go");
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+        box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      })()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#coai-fab.is-running"))`));
+      await closed();
+      await wheel(200);
+      assert.ok((await evalIn<number>("scrollY")) > 0, "the wheel scrolled the page");
+      assert.deepEqual(await evalIn(ball), { away: false, hit: true }, "a running turn");
+      letGo();
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#coai-fab .coai-fab-unread"))`), 8000);
+      await wheel(100);
+      assert.deepEqual(await evalIn(ball), { away: false, hit: true }, "a result not read");
+      // Once read, the ball steps aside again, and the window's opening or closing brings it back
+      await opened();
+      await closed();
+      await wheel(100);
+      assert.equal(
+        (await evalIn<{ away: boolean }>(ball)).away,
+        true,
+        `scrolling down: ${await evalIn<string>(`JSON.stringify([scrollY, innerHeight, document.documentElement.scrollHeight, document.getElementById("coai-fab").className])`)}`,
+      );
+      await opened();
+      assert.equal((await evalIn<{ away: boolean }>(ball)).away, false, "the window open");
+      await closed();
+      assert.deepEqual(await evalIn(ball), { away: false, hit: true }, "the window closed");
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      letGo();
+      stub.chatHold = null;
+      dropPrefixed(now);
+    }
+  });
+
+  test("analysis: a column of rejected requests alone totals a dash, as its cells say, not a zero, but its rejections when they are the metric", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    ledger.merge(
+      Array.from({ length: 3 }, (_, i) => ({
+        ...makeMockRows()[0],
+        t: new Date(now - (10 + i) * 60_000).toISOString(),
+        route_id: 70100 + i,
+        model: "blocked-model",
+        req: "blocked-model",
+        cost: 0,
+        status: 403,
+        rejected: true,
+      })),
+    );
+    const column = `(() => {
+      const table = document.querySelector(".view-stage .aa-table > .scroll > table");
+      const at = [...table.tHead.rows[0].cells].findIndex((c) => c.textContent.includes("blocked-model"));
+      return {
+        cells: [...new Set([...table.tBodies[0].rows].filter((r) => r.cells.length > at).map((r) => r.cells[at].textContent))],
+        total: table.tFoot.rows[0].cells[at].textContent,
+      };
+    })()`;
+    try {
+      await setViewport(1316, 900, false);
+      for (const [metric, total] of [
+        ["cost", "—"],
+        ["rejected", "3"],
+      ]) {
+        await goto(
+          `http://127.0.0.1:${pluginPort}/?view=analysis&period=7d&rows=callerKey&cols=model&metric=${metric}&lang=en&theme=light`,
+        );
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .aa-table tfoot td"))`));
+        const col = await evalIn<{ cells: string[]; total: string }>(column);
+        assert.ok(
+          col.cells.every((x) => x === "—" || x.startsWith("Rejected")),
+          JSON.stringify(col),
+        );
+        assert.equal(col.total, total, metric);
+      }
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 3600_000, now, routeIn(70100, 70103));
+    }
+  });
+
+  test("settings on a phone: each field's hint fits its field whole, in English and Chinese", async () => {
+    clearErrors();
+    await setViewport(390, 844, true);
+    for (const lang of ["en", "zh"]) {
+      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=${lang}&theme=light`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-open-settings]"))`));
+      await evalIn(`document.querySelector("[data-open-settings]").click()`);
+      await waitFor(() =>
+        evalIn<boolean>(
+          `Boolean(document.querySelector(".cfg-modal .cfg-input")) && !document.querySelector(".cfg-modal .cfg-input:disabled")`,
+        ),
+      );
+      const cut = await evalIn<string[]>(`(() => {
+        const ctx = document.createElement("canvas").getContext("2d");
+        return [...document.querySelectorAll(".cfg-modal input[placeholder]")].filter((i) => i.offsetWidth && !i.value).flatMap((i) => {
+          const ph = getComputedStyle(i, "::placeholder");
+          ctx.font = ph.fontSize + " " + ph.fontFamily;
+          const cs = getComputedStyle(i);
+          const room = i.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+          const need = ctx.measureText(i.placeholder).width;
+          return need > room ? [i.placeholder + ": " + Math.round(need) + " > " + Math.round(room)] : [];
+        });
+      })()`);
+      assert.deepEqual(cut, [], lang);
+      await shot(`settings-390-light-${lang}`);
+      await evalIn(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+      await waitFor(() => evalIn<boolean>(`!document.querySelector(".cfg-modal")`));
+    }
+    assert.deepEqual(pageErrors, []);
+  });
+
+  test("on a phone the header's menu opened while a refresh loads stays open as its answer lands, and its item then does its action; a filter's picker, which shows the old data, closes", async () => {
+    assert.ok(cdp);
+    clearErrors();
+    await setViewport(390, 844, true);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, pageSession);
+    try {
+      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
+      // A refresh's answer is held until the test lets it go, and counted once the page has shown it.
+      await evalIn(`(() => {
+        window.__shown = 0;
+        window.__held = [];
+        window.__log = [];
+        const fetch = window.fetch;
+        window.fetch = (url, init) => {
+          if (new URL(String(url), location.href).searchParams.get("sync") !== "1") return fetch(url, init);
+          window.__log.push("held");
+          return new Promise((go) => window.__held.push(go)).then(() => fetch(url, init)).then((res) => {
+            window.__log.push("answered " + res.status);
+            if (!res.ok) res.clone().text().then((x) => window.__log.push(x.slice(0, 300)));
+            const json = res.json.bind(res);
+            res.json = () => json().then((body) => {
+              window.__log.push("read");
+              setTimeout(() => window.__shown++);
+              return body;
+            });
+            return res;
+          }, (e) => {
+            window.__log.push("failed " + e.name + " " + Boolean(init?.signal?.aborted));
+            throw e;
+          });
+        };
+        window.__copied = null;
+        document.execCommand = (cmd) => {
+          if (cmd === "copy") window.__copied = [...document.querySelectorAll("textarea")].at(-1).value;
+          return true;
+        };
+      })()`);
+      const openMenu = async () => {
+        await tapOn(".head-more");
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".page-menu"))`));
+      };
+      const pick = async (name: string) => {
+        const at = await evalIn<{ x: number; y: number }>(`(() => {
+          const b = [...document.querySelectorAll(".page-menu button")].find((x) => x.textContent === ${JSON.stringify(name)});
+          const r = b.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        })()`);
+        await tap(at.x, at.y);
+      };
+      for (let round = 1; round <= 2; round++) {
+        await openMenu();
+        await pick("Refresh");
+        await waitFor(() => evalIn<boolean>(`window.__held.length === 1 && !document.querySelector(".page-menu")`));
+        await openMenu();
+        await evalIn(`window.__held.shift()()`);
+        await waitFor(() => evalIn<boolean>(`window.__shown === ${round}`)).catch(async () =>
+          assert.fail(
+            `the answer was not shown: ${await evalIn<string>("JSON.stringify([window.__log, window.__shown])")}`,
+          ),
+        );
+        await new Promise((r) => setTimeout(r, 150));
+        assert.deepEqual(
+          await evalIn(
+            `[Boolean(document.querySelector(".page-menu")), document.querySelector(".head-more").getAttribute("aria-expanded"), document.querySelector(".page-menu")?.contains(document.activeElement)]`,
+          ),
+          [true, "true", true],
+          `round ${round}: the menu over the answer`,
+        );
+        if (round === 1) {
+          await pick("Copy CSV");
+          await waitFor(() =>
+            evalIn<boolean>(`typeof window.__copied === "string" && window.__copied.includes(",")`),
+          ).catch(() => assert.fail("Copy CSV copied nothing"));
+        } else {
+          await tap(4, 600);
+          await waitFor(() => evalIn<boolean>(`!document.querySelector(".page-menu")`));
+        }
+      }
+
+      // A filter's picker lists the data it was opened over, and closes when a refresh's answer replaces it
+      await openMenu();
+      await pick("Refresh");
+      await waitFor(() => evalIn<boolean>(`window.__held.length === 1`));
+      await evalIn(
+        `[...document.querySelectorAll("button[aria-haspopup]")].find((b) => b.textContent.trim() === "Model").click()`,
+      );
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".pop ul.opts li"))`));
+      await evalIn(`window.__held.shift()()`);
+      await waitFor(() => evalIn<boolean>(`window.__shown === 3`));
+      await waitFor(() => evalIn<boolean>(`!document.querySelector(".pop")`)).catch(() =>
+        assert.fail("the picker stayed open"),
+      );
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false }, pageSession);
+    }
+  });
+
+  /** A phone's touch screen, or a mouse again: touch events, and the pointer and hover media a finger matches. */
+  const fingers = async (on: boolean): Promise<void> => {
+    assert.ok(cdp);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: on, maxTouchPoints: 5 }, pageSession);
+    // The suite's Mac without Reduce Motion stays pinned: the call sets every feature it emulates.
+    const features = [{ name: "prefers-reduced-motion", value: "no-preference" }];
+    if (on) features.push({ name: "pointer", value: "coarse" }, { name: "hover", value: "none" });
+    await cdp.send("Emulation.setEmulatedMedia", { features }, pageSession);
+  };
+
+  test("on touch every control on every view is a target of at least 24px each way, and the page is laid out and drawn as with a mouse", async () => {
+    assert.ok(ledger && cdp);
+    clearErrors();
+    const now = Date.now();
+    ledger.merge(prefixedRows(now));
+    // Each shown control under 24px either way, and where the page's parts are, to compare with a mouse
+    const small = `[...document.querySelectorAll("a[href], button, [role=button], [tabindex='0'], input, select, summary")]
+      .filter((e) => e.getClientRects().length && !e.closest("[inert], [aria-hidden=true]") && getComputedStyle(e).visibility !== "hidden")
+      .map((e) => ({ e, r: e.getBoundingClientRect() }))
+      .filter(({ r }) => r.width > 0 && (r.height < 23.5 || r.width < 23.5))
+      .map(({ e, r }) => e.tagName + "." + String(e.className).split(" ")[0] + " '" + (e.textContent || e.getAttribute("aria-label") || "").trim().slice(0, 20) + "' " + Math.round(r.width) + "x" + Math.round(r.height))`;
+    const layout = `[...document.querySelectorAll(".view-stage .kpi-card, .view-stage .subscription-card, .view-stage .section, .view-stage tr")]
+      .filter((e) => e.getClientRects().length).slice(0, 60).map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.top) + ":" + Math.round(r.height); }).join(" ")`;
+    const views = [
+      "view=overview",
+      "view=analysis",
+      "view=requests&mode=sessions",
+      "view=requests&mode=records",
+      "view=requests&mode=live",
+      "view=accounts",
+    ];
+    try {
+      await withAccounts(async () => {
+        await setViewport(390, 844, true);
+        for (const lang of ["en", "zh"]) {
+          for (const q of [...views, "view=ai"]) {
+            const url = `http://127.0.0.1:${pluginPort}/?${q}&period=7d&lang=${lang}&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`;
+            const ready = () =>
+              waitFor(() =>
+                evalIn<boolean>(
+                  `Boolean(document.querySelector(".view-stage")) && !document.querySelector("[aria-busy=true]") && Boolean(document.querySelector(".view-stage table, .view-stage .acct-row, #ai-input"))`,
+                ),
+              );
+            await goto(url);
+            await ready();
+            const mouse = await evalIn<string>(layout);
+            await fingers(true);
+            try {
+              await goto(url);
+              await ready();
+              assert.deepEqual(await evalIn<string[]>(small), [], `${lang} ${q}`);
+              assert.equal(await evalIn<string>(layout), mouse, `${lang} ${q}: laid out as with a mouse`);
+            } finally {
+              await fingers(false);
+            }
+          }
+        }
+        // With a mouse the controls keep their size: the overview's links and sort headers
+        await setViewport(1316, 900, false);
+        await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr"))`));
+        const sizes = await evalIn<number[]>(
+          `[".kpi-sub .inline-link", ".kpi-head .kpi-link", ".view-stage thead .th-sort"].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().height))`,
+        );
+        assert.ok(
+          sizes.every((h) => h < 20),
+          `with a mouse: ${sizes}`,
+        );
+      });
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      dropPrefixed(now);
     }
   });
 });

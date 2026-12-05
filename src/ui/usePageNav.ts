@@ -97,8 +97,9 @@ function readInitialState(): PageState {
 export interface PageNavHooks {
   /** The AI dock's state and model, which every address carries. */
   dock: () => { dock: { open: boolean; thread: string }; model: string };
-  /** Called with each page put on screen, to reset what belongs to the page it replaces. */
-  onShow: (next: PageState, q: URLSearchParams) => void;
+  /** Called with each page put on screen, to reset what belongs to the page it replaces; `sameStep` when it is a
+   * fresh answer for the step already shown, as a refresh's. */
+  onShow: (next: PageState, q: URLSearchParams, sameStep: boolean) => void;
   toast: (text: string) => void;
 }
 
@@ -134,6 +135,8 @@ export function usePageNav(hooks: PageNavHooks) {
     }),
   );
   const stepsRef = useRef(new StepStack(pageSearch(queryRef.current)));
+  /** The step whose page is on screen. */
+  const shownStepRef = useRef(stepsRef.current.currentId());
   const [steps, setSteps] = useState<StepAvailability>({ back: false, forward: false });
   useEffect(() => {
     void mode().then((m) =>
@@ -293,13 +296,15 @@ export function usePageNav(hooks: PageNavHooks) {
       queryRef.current = nextQ;
       loadedAtRef.current = Date.now();
       setState(next);
-      hooksRef.current.onShow(next, nextQ);
       writeUrl(nextQ);
       const shown = `?${nextQ}`;
       if (opts.newStep && shown !== stepsRef.current.current())
         stepsRef.current.record(shown, opts.leavingY ?? Math.round(prevScroll), opts.leavingFocus);
       else stepsRef.current.replace(shown);
-      showStep(stepsRef.current.currentId(), Boolean(opts.restore));
+      const stepId = stepsRef.current.currentId();
+      hooksRef.current.onShow(next, nextQ, stepId === shownStepRef.current);
+      shownStepRef.current = stepId;
+      showStep(stepId, Boolean(opts.restore));
       setSteps(stepsRef.current.availability());
 
       if (opts.preserveScroll) {

@@ -37,6 +37,12 @@
   cursor: grabbing;
   transform: scale(1.06);
 }
+/* Off the page's edge while the reader scrolls down (FloatingAiDock); the keyboard's focus brings it back */
+.coai-fab.away:not(:focus-visible) {
+  opacity: 0;
+  transform: translateX(calc(100% + 16px));
+  pointer-events: none;
+}
 /* Under the open window, which covers its place */
 .coai-fab.under {
   opacity: 0;

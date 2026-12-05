@@ -1,4 +1,3 @@
-import type React from "react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Share } from "../shared/analysisTable";
 import { FILTERS } from "../shared/constants";
@@ -8,7 +7,7 @@ import type { AiAssistantItem, AiUserItem, SettingsSaveResponse, TableExport } f
 import { buildViewportContext, viewportLabel } from "../shared/viewport";
 import { useFileDropGuard } from "./components/AiAttach";
 import { CalendarPop } from "./components/CalendarPop";
-import { SegGroup, tabIdOf } from "./components/Controls";
+import { tabIdOf } from "./components/Controls";
 import { FloatingAiDock } from "./components/FloatingAiDock";
 import { ChevronIcon } from "./components/Icons";
 import { DataNotices, PAGE_MENU, PageFooter, PageHeader, PageMenu, VIEW_PANEL_ID } from "./components/PageChrome";
@@ -17,7 +16,7 @@ import { Card, ToastLayer } from "./components/Primitives";
 import { SettingsModal } from "./components/SettingsModal";
 import { ViewBar } from "./components/ViewBar";
 import { ViewSkeleton } from "./components/ViewSkeleton";
-import { ACCT_STATES, DIM_NAMES, RANGE_PARAMS } from "./constants";
+import { DIM_NAMES, RANGE_PARAMS } from "./constants";
 import { fmtCount, fmtRangeName, hourFilter } from "./format";
 import { setHostShown } from "./poll";
 import { applyTheme } from "./theme";
@@ -94,9 +93,11 @@ export function App() {
       const ai = aiRef.current;
       return { dock: { open: Boolean(ai?.dockOpen), thread: ai?.thread?.id || "" }, model: ai?.model || "" };
     },
-    onShow: (next, q) => {
+    onShow: (next, q, sameStep) => {
       setLocalUi(readLocalUi(q));
-      setPopAnchor(null);
+      // The header's menu holds the steps and the page's actions, none of them the data, so a fresh answer for its step
+      // leaves it open under the reader's finger; any other pop-up shows what the answer replaces.
+      setPopAnchor((prev) => (sameStep && prev?.name === PAGE_MENU ? prev : null));
       setCopyFallback(null);
       hideTip();
       aiRef.current?.syncFromPage(next, q);
@@ -419,16 +420,6 @@ export function App() {
     },
     [localUi.keySort, updateLocalUi],
   );
-  const acctStateSeg = useMemo(
-    () => (
-      <SegGroup
-        items={ACCT_STATES.map(([id, label]): [string, string] => [id, t(label)])}
-        current={localUi.acctState}
-        onSelect={(id) => updateLocalUi({ acctState: id })}
-      />
-    ),
-    [localUi.acctState, updateLocalUi],
-  );
 
   /* ------------------------------ AI snapshot ------------------------------ */
 
@@ -509,14 +500,13 @@ export function App() {
 
   const dataNotices = <DataNotices ledger={state.ledger} filter={shownFilter} />;
 
-  const viewBar = (view: string, extra?: React.ReactNode, hideRange = false) => (
+  const viewBar = (view: string, hideRange = false) => (
     <ViewBarPane
       view={view}
       state={state}
       filter={shownFilter}
       hasPrevRange={Boolean(prevRange)}
       hideRange={hideRange}
-      extra={extra}
       openPicker={popAnchor?.name}
       onGo={onGo}
       onOpenPicker={openPickerAt}
@@ -550,7 +540,7 @@ export function App() {
           style={loading.height ? { minHeight: loading.height } : undefined}
           key={`loading-${next}`}
         >
-          {next !== "ai" && <div inert>{viewBar(next, next === "accounts" ? acctStateSeg : undefined)}</div>}
+          {next !== "ai" && <div inert>{viewBar(next)}</div>}
           <ViewSkeleton view={next} />
         </div>
       );
@@ -650,7 +640,7 @@ export function App() {
       const live = state.data.mode === "live";
       return (
         <div {...stageProps()} key="requests">
-          {viewBar("requests", undefined, live)}
+          {viewBar("requests", live)}
           {!live && dataNotices}
           <RequestsPane state={state} onGo={onGo} onAskAi={onAskAi} onCopy={copyText} onRefresh={refreshShown} />
         </div>
@@ -660,7 +650,7 @@ export function App() {
     if (isLoaded(state, "accounts")) {
       return (
         <div {...stageProps()} key="accounts">
-          {viewBar("accounts", acctStateSeg)}
+          {viewBar("accounts")}
           {dataNotices}
           <AccountsPane
             state={state}

@@ -56,6 +56,10 @@ const GAP = 8;
 const DRAG_START = 4;
 /** Longer than the window's closing animation (coai-shrink in floating-ai.css). */
 const CLOSE_MS = 400;
+/** How far the reader scrolls the page down before the ball steps aside, or up before it comes back, in px. */
+const AWAY_STEP = 8;
+/** How long after the reader's wheel, touch or key a scroll is theirs, not the page's own, as when it restores a place. */
+const INPUT_MS = 800;
 
 function isNarrowScreen(): boolean {
   return typeof window !== "undefined" && window.innerWidth <= 680;
@@ -177,6 +181,41 @@ export function FloatingAiDock({
 
   // Remove in-progress drag/resize listeners on unmount
   useEffect(() => () => activeCleanupRef.current?.(), []);
+
+  // While the reader scrolls down, the ball steps off the page's edge so it never sits over what they read; a scroll
+  // up brings it back, as do the page's top and its end, which is padded to leave the ball room, and the window's
+  // opening or closing.
+  const [away, setAway] = useState(false);
+  const [awayFor, setAwayFor] = useState(open);
+  if (awayFor !== open) {
+    setAwayFor(open);
+    setAway(false);
+  }
+  useEffect(() => {
+    let lastY = window.scrollY;
+    let inputAt = 0;
+    const onInput = () => {
+      inputAt = Date.now();
+    };
+    const onScroll = () => {
+      const y = window.scrollY;
+      // A scroll the page makes itself, as to the place a step was left at, leaves the ball as it is.
+      const theirs = Date.now() - inputAt <= INPUT_MS;
+      // innerHeight, not the root's clientHeight, which iOS Safari keeps at the height its toolbars leave when shown
+      if (y <= 0 || y + window.innerHeight >= document.documentElement.scrollHeight - 2) setAway(false);
+      else if (theirs && y > lastY + AWAY_STEP) setAway(true);
+      else if (theirs && y < lastY - AWAY_STEP) setAway(false);
+      else if (theirs) return;
+      lastY = y;
+    };
+    const inputs = ["wheel", "touchmove", "keydown"] as const;
+    for (const type of inputs) window.addEventListener(type, onInput, { passive: true, capture: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      for (const type of inputs) window.removeEventListener(type, onInput, { capture: true });
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, []);
 
   // A wheel over the window never scrolls the page under it. Its scrolling parts hold the wheel at their ends
   // (overscroll-behavior in floating-ai.css); over the parts that do not scroll, such as the title bar and the
@@ -450,12 +489,14 @@ export function FloatingAiDock({
     launcherTitle = t("Screen-sharing AI finished analysis · Click to view results");
   }
   const box = winBox(place);
+  // The ball stays while it shows a running turn, a card that waits for the reader or a result they have not read.
+  const stepsAway = away && !ballDragging && !running && !hasUnread && pendingCount === 0;
   const ball = (
     <button
       type="button"
       id="coai-fab"
       ref={ballRef}
-      className={`coai-fab${drawn ? " under" : ""}${running ? " is-running" : ""}${ballDragging ? " dragging" : ""}`}
+      className={`coai-fab${drawn ? " under" : ""}${stepsAway ? " away" : ""}${running ? " is-running" : ""}${ballDragging ? " dragging" : ""}`}
       style={{ top: ballTop(place), right: box.right }}
       title={`${launcherTitle}\n${t("Drag up or down to move it")}`}
       aria-label={running ? t("Screen-sharing AI is analyzing, click to expand") : t("Open screen-sharing AI")}

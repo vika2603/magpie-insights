@@ -772,11 +772,18 @@ export function AnalysisView({
       </td>
       {deltaCol && <td className="n aa-delta">{totalDelta()}</td>}
       {split
-        ? d.columns.map((c) => (
-            <td key={c.id} className="n">
-              {fmtValue(m, c.stat[m])}
-            </td>
-          ))
+        ? d.columns.map((c) =>
+            // A column of rejected requests alone sums nothing, as its cells say, but the rejections it counts.
+            c.stat.calls || (m === "rejected" && c.stat.rejected) ? (
+              <td key={c.id} className="n">
+                {fmtValue(m, c.stat[m])}
+              </td>
+            ) : (
+              <td key={c.id} className="n faint">
+                —
+              </td>
+            ),
+          )
         : restCols.map((k) => (
             <td key={k} className="n">
               {fmtValue(k, d.total[k])}

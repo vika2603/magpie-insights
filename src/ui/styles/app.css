@@ -577,6 +577,18 @@ td .brand-inline {
 .section > .segs {
   flex: none;
 }
+/* A switch's option with a short name (SegGroup) shows it only where the full names would not fit a phone's row */
+.segs .opt-short {
+  display: none;
+}
+@media (max-width: 479.98px) {
+  .segs .opt:has(> .opt-short) > .opt-long {
+    display: none;
+  }
+  .segs .opt-short {
+    display: inline;
+  }
+}
 .subscription-card {
   margin-top: 12px;
 }
@@ -1094,7 +1106,7 @@ div.clip {
    it adds nothing to that minimum: it takes up to its cap while the table has room and gives way before the table
    outgrows the box. Names that share a line share one .cut, which lays them out in one row within the cell's width,
    a space apart and bottom-aligned as on a line of text. On a phone the tables scroll sideways instead, and the
-   names keep their caps. */
+   names keep their caps, but for a ranking table's (.phone-list), which never scrolls. */
 @media (min-width: 721px) {
   .cut {
     display: inline-grid;
@@ -1168,6 +1180,94 @@ span.cell-name {
   .scroll .msg {
     min-width: 130px;
     max-width: 240px;
+  }
+}
+/* A ranking table on a phone (.phone-list) shows on each row its name and the figure it ranks by, with any other
+   column marked .phone-keep, and an open row's details list the rest (PhoneFigs) and the controls the hidden cells
+   hold (.phone-acts). With every column the ranked figure would lie past the screen's right edge, or a column be cut
+   mid-figure. A table whose header sorts it picks its column in a group of its own there (.phone-sort). */
+.phone-figs,
+.phone-acts,
+.phone-rank,
+.segs.phone-sort {
+  display: none;
+}
+@media (max-width: 599.98px) {
+  :is(
+      .tbl.phone-list > .scroll > table > * > tr:not(.sub, .empty-row),
+      .tbl.phone-list > .tbl-head > .tbl-head-view > table > thead > tr
+    )
+    > :not(:first-child, .phone-keep) {
+    display: none;
+  }
+  /* a kept column shows though a narrow box leaves its kind out (.opt-col) */
+  :is(
+      .tbl.phone-list > .scroll > table > * > tr:not(.sub, .empty-row),
+      .tbl.phone-list > .tbl-head > .tbl-head-view > table > thead > tr
+    )
+    > .phone-keep {
+    display: table-cell;
+  }
+  /* the row's last shown cell meets the box's edge, as a table's last column does */
+  .tbl.phone-list > :is(.scroll, .tbl-head > .tbl-head-view) > table > * > tr > .phone-keep:not(:has(~ .phone-keep)) {
+    padding-right: 0;
+  }
+  /* the name takes the room the ranked figure leaves; another name a row keeps, as the log's key, at most a third */
+  .tbl.phone-list > .scroll > table > tbody > tr > td:first-child :is(.clip, span.cell-name) {
+    max-width: min(280px, 60cqw);
+  }
+  .tbl.phone-list > .scroll > table > tbody > tr > td.phone-keep .clip {
+    max-width: 30cqw;
+  }
+  .tbl.phone-list > .scroll > table > tbody > tr:not(.sub) > td .cut {
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, max-content);
+    column-gap: 0.25em;
+    align-items: end;
+    vertical-align: bottom;
+  }
+  .phone-figs {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 8px 12px;
+    margin: 2px 0 10px;
+    font-size: 12px;
+    white-space: normal;
+  }
+  .phone-figs > .wide {
+    grid-column: 1 / -1;
+  }
+  .phone-figs dt {
+    color: var(--muted);
+    font-size: 10.5px;
+  }
+  .phone-figs dd {
+    margin: 1px 0 0;
+    color: var(--fg);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .phone-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 10px;
+  }
+  .phone-acts > .text.action {
+    gap: 5px;
+  }
+  .segs.phone-sort {
+    display: inline-flex;
+  }
+}
+/* A model id in Overview's tables shows whole while its table has room: the rows of one provider differ only past
+   its prefix, and the caps above would cut them there. Wrapped in .cut, it still gives way before the table outgrows
+   its card. Narrower, where .cut does not give way, it keeps those caps, so its row's cost stays beside it. */
+@media (min-width: 721px) {
+  .clip.model-name,
+  td .brand-inline.model-name {
+    max-width: 280px;
   }
 }
 .msg {
@@ -1418,7 +1518,9 @@ body.busy .page-head::after {
   border-color: var(--accent);
   color: var(--fg-2);
 }
+/* the field fills its box's height, so its own target is as tall as the box */
 .search-box input {
+  align-self: stretch;
   border: 0;
   background: none;
   padding: 0;
@@ -2433,6 +2535,19 @@ a:hover {
   .chip .x {
     opacity: 0.75;
   }
+  /* A finger's target is at least 24px tall. A small control's padding grows to that height into negative margins
+     of the same size, so it is laid out and drawn as with a mouse; --tap-y is the padding it has there. Analysis'
+     sort headers are taller already. */
+  :is(.inline-link, .kpi-head .kpi-link, .tbl:not(.aa-table) .th-sort, .acct-summary .acct-jump) {
+    --tap-pad: max(var(--tap-y, 0px), calc((24px - 1lh) / 2));
+    padding-top: var(--tap-pad);
+    padding-bottom: var(--tap-pad);
+    margin-top: calc(var(--tap-y, 0px) - var(--tap-pad));
+    margin-bottom: calc(var(--tap-y, 0px) - var(--tap-pad));
+  }
+  .acct-summary .acct-jump {
+    --tap-y: 2px;
+  }
 }
 
 @media (max-width: 720px) {
@@ -2444,6 +2559,10 @@ a:hover {
   .section > .faint {
     order: 1;
     flex-basis: 100%;
+  }
+  /* the account list's states take a row of their own under its title and sort */
+  .section > .acct-states {
+    order: 1;
   }
   html {
     max-width: 100%;
