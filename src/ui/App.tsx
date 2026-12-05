@@ -547,35 +547,24 @@ export function App() {
     return [{ ...fresh, ...own }, ...allThreads];
   }, [allThreads, shownThread, shownRunning, ai.gone]);
 
-  // The AI page's conversation list: a column that folds away (`sb`), or on a phone a drawer opened from the sub-bar.
+  // The AI page's conversation list: a column that folds away (`sb`), or on a phone a drawer. One toggle at the
+  // sub-bar's left edge folds and unfolds the column, or opens the drawer.
   const sideDrawer = useSideDrawer();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const sideShown = sideDrawer ? drawerOpen : !localUi.sideFolded;
-  const sideShowRef = useRef<HTMLButtonElement | null>(null);
+  const sideToggleRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (!sideDrawer || !isAi) setDrawerOpen(false);
   }, [sideDrawer, isAi]);
-  const onSideShow = useCallback(() => {
-    if (sideDrawer) {
-      setDrawerOpen(true);
-      return;
-    }
-    updateLocalUi({ sideFolded: false });
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(".ai-side-fold")?.focus());
-  }, [sideDrawer, updateLocalUi]);
-  /** Closes the drawer, whose button in the sub-bar takes the focus back. */
+  const onSideToggle = useCallback(() => {
+    if (sideDrawer) setDrawerOpen(true);
+    else updateLocalUi({ sideFolded: !localUi.sideFolded });
+  }, [sideDrawer, localUi.sideFolded, updateLocalUi]);
+  /** Closes the drawer; the toggle that opened it takes the focus back. */
   const closeDrawer = useCallback(() => {
     setDrawerOpen(false);
-    requestAnimationFrame(() => sideShowRef.current?.focus());
+    requestAnimationFrame(() => sideToggleRef.current?.focus());
   }, []);
-  const onSideHide = useCallback(() => {
-    if (sideDrawer) {
-      closeDrawer();
-      return;
-    }
-    updateLocalUi({ sideFolded: true });
-    requestAnimationFrame(() => sideShowRef.current?.focus());
-  }, [sideDrawer, closeDrawer, updateLocalUi]);
   const onSidePick = useCallback(
     (id: string) => {
       if (sideDrawer) closeDrawer();
@@ -714,27 +703,45 @@ export function App() {
     if (isAi) {
       return (
         <div {...stageProps(" ai-stage")} key="ai">
-          <div className="ai-subbar">
+          <div className={`ai-subbar${sideShown && !sideDrawer ? " has-side" : ""}`}>
             <div className="ai-subbar-inner">
-              {(sideDrawer || !sideShown) && (
+              {/* The column's head: as wide as the column while it shows, else the toggle and an icon New chat */}
+              <div className="ai-subbar-side">
                 <button
                   type="button"
-                  ref={sideShowRef}
-                  className="ai-side-show"
-                  aria-label={t("Show conversations")}
-                  title={t("Show conversations")}
+                  ref={sideToggleRef}
+                  className="ai-side-toggle"
+                  aria-label={sideShown ? t("Hide the conversation list") : t("Show the conversation list")}
+                  title={sideShown ? t("Hide the conversation list") : t("Show the conversation list")}
                   aria-expanded={sideShown}
                   aria-controls={sideShown ? SIDE_ID : undefined}
-                  onClick={onSideShow}
+                  onClick={onSideToggle}
                 >
                   <SidebarIcon />
                 </button>
-              )}
+                {!sideDrawer &&
+                  (sideShown ? (
+                    <button type="button" className="ai-side-new" onClick={onSideNew}>
+                      <PlusIcon />
+                      {t("New chat")}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ai-side-new is-icon"
+                      aria-label={t("New chat")}
+                      title={t("New chat")}
+                      onClick={onSideNew}
+                    >
+                      <PlusIcon />
+                    </button>
+                  ))}
+              </div>
               <span className="ai-subbar-title">{ai.thread?.title || t("New chat")}</span>
               <div className="ai-subbar-actions">
                 {hasActiveThreadItems && (
                   <>
-                    {(sideDrawer || !sideShown) && (
+                    {sideDrawer && (
                       <button type="button" className="text action" onClick={onSideNew}>
                         <PlusIcon />
                         {t("New chat")}
@@ -765,7 +772,7 @@ export function App() {
                 onPick={onSidePick}
                 onNew={onSideNew}
                 onDelete={onSideDelete}
-                onHide={onSideHide}
+                onHide={closeDrawer}
               />
             )}
             <div className="ai-chat">

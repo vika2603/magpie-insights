@@ -8773,6 +8773,53 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   const sideRow = (title: string) =>
     `[...document.querySelectorAll(".ai-side-row")].find((r) => r.querySelector(".ai-side-title").textContent === ${JSON.stringify(title)})`;
   const threadInUrl = () => evalIn<string>(`new URLSearchParams(location.search).get("thread") || ""`);
+  type SideLayout = {
+    row: number[];
+    toggle: number[];
+    title: number[];
+    head: number[];
+    newChat: number[];
+    newIcon: boolean;
+    side: number[] | null;
+    first: number | null;
+    label: string | null;
+    tip: string | null;
+    expanded: string | null;
+    tipAbove: string;
+    named: number;
+    untitled: string[];
+  };
+  /**
+   * Where the AI page's sub-bar row, its toggle, its New chat and title, and the conversation list sit (left, top,
+   * right, bottom); what the toggle says; the title of the toggle's nearest ancestor that has one; how many elements
+   * carry the page's name `name` as their title; and the icon buttons without a title of their own.
+   */
+  const sideLayout = (name: string) =>
+    evalIn<SideLayout>(`(() => {
+      const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+      const toggle = document.querySelector(".ai-side-toggle");
+      const side = document.querySelector("nav.ai-side");
+      const newChat = document.querySelector(".ai-subbar-side .ai-side-new");
+      return {
+        row: box(document.querySelector(".ai-subbar-inner")),
+        toggle: box(toggle),
+        title: box(document.querySelector(".ai-subbar-title")),
+        head: box(document.querySelector(".ai-subbar-side")),
+        newChat: box(newChat),
+        newIcon: newChat.classList.contains("is-icon"),
+        side: side ? box(side) : null,
+        first: side ? side.firstElementChild.getBoundingClientRect().top : null,
+        label: toggle.getAttribute("aria-label"),
+        tip: toggle.getAttribute("title"),
+        expanded: toggle.getAttribute("aria-expanded"),
+        tipAbove: toggle.parentElement.closest("[title]")?.getAttribute("title") || "",
+        named: [...document.querySelectorAll("[title]")].filter((el) => el.getAttribute("title") === ${JSON.stringify(name)}).length,
+        untitled: [...document.querySelectorAll(".ai-side-toggle, .ai-side-new.is-icon, .ai-side-del, .ai-side-close")]
+          .filter((b) => !b.getAttribute("title")).map((b) => b.className),
+      };
+    })()`);
+  /** Whether two boxes are within a pixel of each other on every side. */
+  const sameBox = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 1);
   const sideKey = async (key: string, keyCode: number, text?: string): Promise<void> => {
     for (const type of ["keyDown", "keyUp"]) {
       await cdp?.send(
@@ -8820,9 +8867,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
           marks: document.querySelectorAll(".ai-side-mark").length,
           del: row(0).querySelector(".ai-side-del").getAttribute("aria-label"),
           search: document.querySelector(".ai-side-search input")?.getAttribute("aria-label") || "",
-          fold: document.querySelector(".ai-side-fold").getAttribute("aria-label"),
           subButtons: [...sub.querySelectorAll("button")].map((b) => b.textContent),
-          show: Boolean(document.querySelector(".ai-side-show")),
         };
       })()`);
       assert.deepEqual(
@@ -8834,9 +8879,45 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
           marks: 1,
           del: said(lang, "Delete {title}", { title: sideTitle(0) }),
           search: said(lang, "Search chat history"),
-          fold: said(lang, "Hide conversations"),
-          subButtons: [said(lang, "Data packet")],
-          show: false,
+          subButtons: ["", said(lang, "New chat"), said(lang, "Data packet")],
+        },
+        look,
+      );
+
+      // One row: the toggle at the sub-bar's left edge beside New chat, in a head as wide as the column, which
+      // starts right below the row. The toggle has its own title, and nothing on the page carries the page's name.
+      const pageName = said(lang, "Insights");
+      const open = await sideLayout(pageName);
+      const mid = (b: number[]) => (b[1] + b[3]) / 2;
+      assert.ok(open.side, look);
+      assert.deepEqual(
+        {
+          atRowStart: Math.abs(open.toggle[0] - open.row[0]) <= 6,
+          inRow: open.toggle[1] >= open.row[1] && open.toggle[3] <= open.row[3],
+          withTitle: Math.abs(mid(open.toggle) - mid(open.title)) <= 1,
+          newChatBeside: open.newChat[0] > open.toggle[2] && !open.newIcon,
+          headAsWide: Math.abs(open.head[0] - open.side[0]) <= 1 && Math.abs(open.head[2] - open.side[2]) <= 1,
+          listBelowRow: Math.abs(open.side[1] - open.row[3]) <= 1 && (open.first ?? 0) - open.side[1] <= 12,
+          label: open.label,
+          tip: open.tip,
+          expanded: open.expanded,
+          tipAbove: open.tipAbove,
+          named: open.named,
+          untitled: open.untitled,
+        },
+        {
+          atRowStart: true,
+          inRow: true,
+          withTitle: true,
+          newChatBeside: true,
+          headAsWide: true,
+          listBelowRow: true,
+          label: said(lang, "Hide the conversation list"),
+          tip: said(lang, "Hide the conversation list"),
+          expanded: "true",
+          tipAbove: "",
+          named: 0,
+          untitled: [],
         },
         look,
       );
@@ -8879,7 +8960,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       await cdp?.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 500 }, pageSession);
       await evalIn(`document.activeElement?.blur()`);
       await new Promise((r) => setTimeout(r, 250));
-      await shot(`ai-sidebar-1316-${theme}-${lang}`);
+      await shot(`ai-sidebar-row-1316-open-${theme}-${lang}`);
       const low = await evalIn<string[]>(LOW_CONTRAST_TEXT);
       assert.deepEqual(
         low.filter((x) => x.startsWith("ai-side")),
@@ -8999,27 +9080,51 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       await waitFor(() => evalIn<boolean>(`!document.querySelector(".ai-stream")`));
       assert.equal(await evalIn<string>(`document.activeElement.id`), "ai-input", look);
 
-      // The list folds away to a button in the sub-bar, which takes the focus, and stays folded after a reload and
-      // a tab switch; the button brings it back.
-      await evalIn(`document.querySelector(".ai-side-fold").click()`);
+      // The toggle folds the list away and keeps its place and the focus, the row its height; an icon New chat sits
+      // beside it, then the title. The list stays folded after a reload and a tab switch; the toggle brings it back.
+      const toggleAt = await middleOf(".ai-side-toggle");
+      await tapAt(toggleAt.x, toggleAt.y);
       await waitFor(() =>
         evalIn<boolean>(
-          `!document.querySelector(".ai-side") && document.activeElement?.classList.contains("ai-side-show")`,
+          `!document.querySelector(".ai-side") && document.activeElement?.classList.contains("ai-side-toggle")`,
         ),
       );
       assert.equal(await evalIn<string>(`new URLSearchParams(location.search).get("sb")`), "0");
-      assert.deepEqual(
-        await evalIn(`(() => {
-          const b = document.querySelector(".ai-side-show");
-          return [b.getAttribute("aria-label"), b.getAttribute("aria-expanded")];
-        })()`),
-        [said(lang, "Show conversations"), "false"],
-        look,
-      );
+      const folded = async (when: string) => {
+        const now = await sideLayout(pageName);
+        assert.deepEqual(
+          {
+            toggle: sameBox(now.toggle, open.toggle),
+            rowHeight: Math.abs(now.row[3] - now.row[1] - (open.row[3] - open.row[1])) <= 0.5,
+            rowTop: Math.abs(now.row[1] - open.row[1]) <= 0.5,
+            newIcon: now.newIcon && now.newChat[0] > now.toggle[2] && now.newChat[2] < now.title[0],
+            side: now.side,
+            label: now.label,
+            tip: now.tip,
+            expanded: now.expanded,
+            named: now.named,
+            untitled: now.untitled,
+          },
+          {
+            toggle: true,
+            rowHeight: true,
+            rowTop: true,
+            newIcon: true,
+            side: null,
+            label: said(lang, "Show the conversation list"),
+            tip: said(lang, "Show the conversation list"),
+            expanded: "false",
+            named: 0,
+            untitled: [],
+          },
+          `${look}: ${when}`,
+        );
+      };
+      await folded("folded");
       await goto(await evalIn<string>(`location.href`));
       await waitFor(() =>
         evalIn<boolean>(
-          `Boolean(document.querySelector(".ai-side-show")) && Boolean(document.getElementById("ai-input"))`,
+          `Boolean(document.querySelector(".ai-side-toggle")) && Boolean(document.getElementById("ai-input"))`,
         ),
       );
       assert.equal(
@@ -9035,18 +9140,27 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       );
       await evalIn(`document.getElementById("tab-ai").click()`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
-      assert.deepEqual(
-        await evalIn(`[Boolean(document.querySelector(".ai-side")), Boolean(document.querySelector(".ai-side-show"))]`),
-        [false, true],
+      assert.equal(
+        await evalIn<boolean>(`Boolean(document.querySelector(".ai-side"))`),
+        false,
         `${look}: after a tab switch`,
       );
-      await evalIn(`document.querySelector(".ai-side-show").click()`);
+      // Folded with a conversation shown, its title and actions in the row
+      await goto(`${base}&sb=0&thread=${SIDE_IDS[2]}`);
+      await waitFor(() =>
+        evalIn<boolean>(`Boolean(document.querySelector(".ai-stream")?.textContent.includes("Reply 2"))`),
+      );
+      await folded("folded with a conversation shown");
+      await shot(`ai-sidebar-row-1316-folded-${theme}-${lang}`);
+      await evalIn(`document.querySelector(".ai-side-toggle").focus()`);
+      await sideKey("Enter", 13, "\r");
       await waitFor(() =>
         evalIn<boolean>(
-          `Boolean(document.querySelector(".ai-side")) && document.activeElement?.classList.contains("ai-side-fold")`,
+          `Boolean(document.querySelector(".ai-side")) && document.activeElement?.classList.contains("ai-side-toggle")`,
         ),
       );
       assert.equal(await evalIn<string | null>(`new URLSearchParams(location.search).get("sb")`), null);
+      assert.ok(sameBox((await sideLayout(pageName)).toggle, open.toggle), `${look}: the toggle unfolded`);
 
       assert.deepEqual(pageErrors, [], look);
       assert.deepEqual(consoleErrors, [], look);
@@ -9063,29 +9177,31 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         await goto(`http://127.0.0.1:${pluginPort}/?view=ai&lang=${lang}&theme=${theme}&tk=${encodeURIComponent(tk)}`);
         await waitFor(() =>
           evalIn<boolean>(
-            `Boolean(document.querySelector(".ai-side-show")) && Boolean(document.getElementById("ai-input"))`,
+            `Boolean(document.querySelector(".ai-side-toggle")) && Boolean(document.getElementById("ai-input"))`,
           ),
         );
         const button = await evalIn<Record<string, unknown>>(`(() => {
-          const b = document.querySelector(".ai-side-show");
+          const b = document.querySelector(".ai-side-toggle");
           const r = b.getBoundingClientRect();
           return {
             side: Boolean(document.querySelector(".ai-side")),
             w: r.width >= 44,
             h: r.height >= 44,
-            hit: document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest(".ai-side-show") === b,
+            hit: document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest(".ai-side-toggle") === b,
             label: b.getAttribute("aria-label"),
+            tip: b.getAttribute("title"),
             expanded: b.getAttribute("aria-expanded"),
           };
         })()`);
+        const showList = said(lang, "Show the conversation list");
         assert.deepEqual(
           button,
-          { side: false, w: true, h: true, hit: true, label: said(lang, "Show conversations"), expanded: "false" },
+          { side: false, w: true, h: true, hit: true, label: showList, tip: showList, expanded: "false" },
           look,
         );
 
         const open = async () => {
-          const at = await middleOf(".ai-side-show");
+          const at = await middleOf(".ai-side-toggle");
           await tapAt(at.x, at.y);
           await waitFor(() =>
             evalIn<boolean>(
@@ -9097,7 +9213,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
           waitFor(
             () =>
               evalIn<boolean>(
-                `!document.querySelector(".ai-side") && document.activeElement?.classList.contains("ai-side-show")`,
+                `!document.querySelector(".ai-side") && document.activeElement?.classList.contains("ai-side-toggle")`,
               ),
             6000,
           ).catch(() => assert.fail(`${look}: ${what} did not close the drawer and give the focus back`));
@@ -9113,6 +9229,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
             .map(([c, b]) => c + " " + Math.round(b.width) + "x" + Math.round(b.height));
           return {
             label: sheet.getAttribute("aria-label"),
+            head: [...sheet.querySelectorAll(".ai-side-head button")].map((b) => b.getAttribute("title") || b.textContent),
             inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight,
             focus: sheet.contains(document.activeElement),
             small,
@@ -9122,10 +9239,18 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         })()`);
         assert.deepEqual(
           drawer,
-          { label: said(lang, "Conversations"), inside: true, focus: true, small: [], overflow: false, del: "1" },
+          {
+            label: said(lang, "Conversations"),
+            head: [said(lang, "New chat"), said(lang, "Close")],
+            inside: true,
+            focus: true,
+            small: [],
+            overflow: false,
+            del: "1",
+          },
           look,
         );
-        await shot(`ai-sidebar-390-${theme}-${lang}`);
+        await shot(`ai-sidebar-row-390-drawer-${theme}-${lang}`);
         assert.deepEqual(
           (await evalIn<string[]>(LOW_CONTRAST_TEXT)).filter((x) => x.startsWith("ai-side")),
           [],
@@ -9137,6 +9262,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         await open();
         await tapAt(380, 420);
         await closedTo("a tap outside");
+        await open();
+        await evalIn(`document.querySelector(".ai-side-close").click()`);
+        await closedTo("Close");
         await open();
         await evalIn(`${sideRow(sideTitle(4))}.querySelector(".ai-side-pick").click()`);
         await waitFor(

@@ -1,11 +1,12 @@
 // The AI page's conversation list: a column beside the chat that folds away, and on a phone a drawer over the chat.
+// The column's toggle and New chat sit in the AI page's sub-bar (App.tsx); the drawer has a head of its own.
 import type React from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../shared/i18n";
 import type { AiThreadSummary } from "../../shared/types";
 import { fmtAgo } from "../format";
 import { useTicking } from "../ticker";
-import { PlusIcon, SearchIcon, SidebarIcon, TrashIcon } from "./Icons";
+import { PlusIcon, SearchIcon, TrashIcon } from "./Icons";
 import { keepTabInside } from "./Popovers";
 import { imeKey } from "./Primitives";
 
@@ -32,9 +33,10 @@ interface AiSidebarProps {
   /** A drawer over the chat, which holds the focus while open, instead of a column beside it. */
   drawer: boolean;
   onPick(id: string): void;
+  /** The drawer's New chat. */
   onNew(): void;
   onDelete(id: string): void;
-  /** Folds the column away or closes the drawer. */
+  /** Closes the drawer. */
   onHide(): void;
 }
 
@@ -90,7 +92,7 @@ export function AiSidebar({ threads, activeId, drawer, onPick, onNew, onDelete, 
     if (at === null) return;
     refocusRef.current = null;
     const rows = picks();
-    (rows[Math.min(at, rows.length - 1)] || rootRef.current?.querySelector<HTMLElement>(".ai-side-new"))?.focus();
+    (rows[Math.min(at, rows.length - 1)] || rootRef.current)?.focus();
   }, [shown]);
 
   const remove = (id: string, at: number, e: React.MouseEvent<HTMLButtonElement>) => {
@@ -127,23 +129,17 @@ export function AiSidebar({ threads, activeId, drawer, onPick, onNew, onDelete, 
       aria-label={t("Conversations")}
       tabIndex={-1}
     >
-      <div className="ai-side-head">
-        <button type="button" className="ai-side-new" onClick={onNew}>
-          <PlusIcon />
-          {t("New chat")}
-        </button>
-        <button
-          type="button"
-          className="ai-side-fold"
-          aria-label={t("Hide conversations")}
-          title={t("Hide conversations")}
-          aria-expanded="true"
-          aria-controls={SIDE_ID}
-          onClick={onHide}
-        >
-          <SidebarIcon />
-        </button>
-      </div>
+      {drawer && (
+        <div className="ai-side-head">
+          <button type="button" className="ai-side-new" onClick={onNew}>
+            <PlusIcon />
+            {t("New chat")}
+          </button>
+          <button type="button" className="ai-side-close" aria-label={t("Close")} title={t("Close")} onClick={onHide}>
+            ×
+          </button>
+        </div>
+      )}
       {searchable && (
         <div className="ai-side-search">
           <SearchIcon />

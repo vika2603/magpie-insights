@@ -1,8 +1,12 @@
 /* The AI page's conversation list (AiSidebar.tsx): a column under the sub-bar whose left edge is the sub-bar's, and
-   which folds away; below 600px a drawer over the page. Its controls are drawn as the sub-bar's. */
+   which folds away; below 600px a drawer over the page. The column's head is the sub-bar's left part, as wide as the
+   column and ruled as it is: the toggle, which keeps its place folded or not, and New chat, an icon when folded. */
+.ai-stage {
+  --ai-side-w: 248px;
+}
 .ai-side {
   flex: none;
-  width: 248px;
+  width: var(--ai-side-w);
   min-height: 0;
   margin-left: max(16px, calc((100% - 1440px) / 2));
   padding: 10px 10px 12px 0;
@@ -12,44 +16,32 @@
   border-right: 1px solid var(--line-2);
   outline: none;
 }
-.ai-side-head {
+.ai-subbar-side {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-bottom: 8px;
-}
-.ai-side-new {
-  flex: 1;
-  min-width: 0;
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--card);
-  color: var(--fg-2);
-  font: inherit;
-  font-size: 12.5px;
-  cursor: pointer;
-  transition:
-    color 0.13s,
-    border-color 0.13s;
 }
-.ai-side-new:hover {
-  border-color: var(--accent);
-  color: var(--fg);
+/* Stretched over the row's padding, so that its rule meets the column's */
+.ai-subbar.has-side .ai-subbar-side {
+  width: var(--ai-side-w);
+  align-self: stretch;
+  margin-block: -7px;
+  padding: 7px 10px 7px 0;
+  box-sizing: border-box;
+  border-right: 1px solid var(--line-2);
 }
-.ai-side-fold,
-.ai-side-show {
+.ai-subbar.has-side .ai-subbar-title {
+  margin-left: 8px;
+}
+.ai-side-toggle,
+.ai-side-new.is-icon {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
   border-radius: 7px;
@@ -60,15 +52,37 @@
     color 0.13s,
     background-color 0.13s;
 }
-.ai-side-show {
-  width: 26px;
-  height: 26px;
+.ai-side-toggle {
   margin-left: -5px;
 }
-.ai-side-fold:hover,
-.ai-side-show:hover {
+.ai-side-toggle:hover,
+.ai-side-new.is-icon:hover {
   color: var(--fg);
   background: var(--pill);
+}
+/* As the sub-bar's New chat was drawn (.ai-subbar-actions .text.action), filling the column's head */
+.ai-side-new:not(.is-icon) {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--card);
+  color: var(--fg-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    color 0.13s,
+    border-color 0.13s;
+}
+.ai-side-new:not(.is-icon):hover {
+  border-color: var(--accent);
+  color: var(--fg);
 }
 
 .ai-side-search {
@@ -237,8 +251,8 @@
 }
 
 @media (max-width: 900px) {
-  .ai-side {
-    width: 216px;
+  .ai-stage {
+    --ai-side-w: 216px;
   }
 }
 @media (max-width: 720px) {
@@ -282,12 +296,36 @@
     calc(12px + env(safe-area-inset-left, 0px));
   border-right: 0;
 }
+.ai-side-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 8px;
+}
 .ai-side.is-drawer .ai-side-new {
   height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
 }
-.ai-side.is-drawer .ai-side-fold {
+.ai-side-close {
+  flex: none;
   width: 44px;
   height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ctl-fg);
+  font: inherit;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ai-side-close:hover {
+  color: var(--fg);
+  background: var(--pill);
 }
 .ai-side.is-drawer .ai-side-search input {
   height: 42px;
@@ -329,7 +367,7 @@
   }
 }
 @media (max-width: 599.98px) {
-  .ai-side-show {
+  .ai-side-toggle {
     width: 44px;
     height: 44px;
     margin-block: -9px;
