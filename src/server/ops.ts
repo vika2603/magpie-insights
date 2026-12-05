@@ -52,7 +52,7 @@ import { ApiError, Magpie, TextError } from "./magpie.ts";
 import { uiBuild } from "./page.ts";
 import { createSessionReader, defaultSessionSources, type SessionSources } from "./sessions.ts";
 import { MAX_PANELS, panelFigures, parsePageQuery, showDashboard } from "./tools/index.ts";
-import { errorCode, localDate, safeErrorMessage } from "./util.ts";
+import { debugFallback, errorCode, localDate, safeErrorMessage } from "./util.ts";
 import { buildCopyPacket, dayOptions, filterOptions, filtersOf, parseFilter, viewContext } from "./views/index.ts";
 
 /** What replaces the ledger and AI threads after the settings point to another magpie. */
@@ -183,11 +183,15 @@ function failureStatus(e: unknown): number {
 
 /** Optional magpie calls may be missing on test stubs. */
 async function listModels(magpie: Magpie): Promise<string[]> {
-  return typeof magpie.models === "function" ? magpie.models().catch((): string[] => []) : [];
+  return typeof magpie.models === "function"
+    ? magpie.models().catch(debugFallback<string[]>("read magpie's model list", []))
+    : [];
 }
 
 async function listImageModels(magpie: Magpie): Promise<string[]> {
-  return typeof magpie.imageModels === "function" ? magpie.imageModels().catch((): string[] => []) : [];
+  return typeof magpie.imageModels === "function"
+    ? magpie.imageModels().catch(debugFallback<string[]>("read magpie's image models", []))
+    : [];
 }
 
 /** The images a thread's messages carry. */
@@ -585,7 +589,10 @@ export function createOps(options: OpsOptions): Ops {
     image: async (input) => {
       const thread = aiStore.get(arg(input, "thread"));
       const ref = imagesOf(thread).find((r) => r.id === arg(input, "image"));
-      const bytes = thread && ref ? await aiStore.images.read(thread.id, ref).catch(() => null) : null;
+      const bytes =
+        thread && ref
+          ? await aiStore.images.read(thread.id, ref).catch(debugFallback("read a kept AI image", null))
+          : null;
       if (!ref || !bytes) return ok({ error: t("This image is no longer kept"), code: "no_image" }, 404);
       return ok({ type: ref.type, data: bytes.toString("base64") });
     },
@@ -749,7 +756,10 @@ export function createOps(options: OpsOptions): Ops {
             checks.adminError = safeErrorMessage(e);
           }
         }
-        if (checks.reachable) checks.modelCount = (await probe.models().catch((): string[] => [])).length;
+        if (checks.reachable)
+          checks.modelCount = (
+            await probe.models().catch(debugFallback<string[]>("test the settings: read the model list", []))
+          ).length;
         return ok({ ok: checks.reachable, checks } satisfies SettingsTestResponse);
       } catch (e) {
         return ok({ ok: false, error: safeErrorMessage(e) } satisfies SettingsTestResponse, 400);
@@ -783,7 +793,7 @@ export function createOps(options: OpsOptions): Ops {
               showOn(aiStore);
             }
           } else {
-            ledger.poll().catch(() => {});
+            ledger.poll().catch(debugFallback("poll magpie's records"));
           }
         }
         return ok({

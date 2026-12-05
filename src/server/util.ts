@@ -399,6 +399,33 @@ export function safeErrorMessage(e: unknown, fallback = ""): string {
   return e === undefined || e === null ? fallback : String(e) || fallback;
 }
 
+/** Whether the service writes debug lines: MAGPIE_INSIGHTS_DEBUG is set to anything but empty, 0, false or off. */
+function debugging(): boolean {
+  const v = (process.env.MAGPIE_INSIGHTS_DEBUG || "").trim().toLowerCase();
+  return v !== "" && v !== "0" && v !== "false" && v !== "off";
+}
+
+/**
+ * Writes a debug line to the service's stderr, which magpie's log keeps, while debugging is on: what happened and, with
+ * `e`, the error's message, its keys masked. Callers name what they did, never conversation text.
+ */
+export function debugLog(what: string, e?: unknown): void {
+  if (!debugging()) return;
+  const why = e === undefined ? "" : `: ${maskKeys(safeErrorMessage(e, "unknown error"))}`;
+  console.error(`[magpie-insights] debug: ${what}${why}`);
+}
+
+/**
+ * A rejection handler for a read the service can do without: it writes a debug line saying `what` failed and why, and
+ * gives `fallback` as the read's answer.
+ */
+export function debugFallback<T = undefined>(what: string, fallback?: T): (e: unknown) => T {
+  return (e) => {
+    debugLog(`${what} failed`, e);
+    return fallback as T;
+  };
+}
+
 /** `code` of a Node system error such as ENOENT; empty when absent. */
 export function errorCode(e: unknown): string {
   return e && typeof e === "object" && "code" in e && typeof e.code === "string" ? e.code : "";

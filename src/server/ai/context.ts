@@ -3,6 +3,7 @@
 import type { AiModelFacts } from "../../shared/types.ts";
 import type { Magpie, ModelEntry, ToolDefinition } from "../magpie.ts";
 import { getToolSchemas } from "../tools/index.ts";
+import { debugFallback } from "../util.ts";
 import { HISTORY_CAP, HISTORY_TOKENS, roughTokens } from "./store.ts";
 
 /**
@@ -22,7 +23,9 @@ export type ModelRoom = Pick<ModelEntry, "window" | "maxOutput">;
 
 /** The offered models' entries; none when magpie cannot be read or a stub lists none. */
 export async function modelEntries(magpie: Pick<Magpie, "modelEntries">): Promise<ModelEntry[]> {
-  return typeof magpie.modelEntries === "function" ? magpie.modelEntries().catch((): ModelEntry[] => []) : [];
+  return typeof magpie.modelEntries === "function"
+    ? magpie.modelEntries().catch(debugFallback<ModelEntry[]>("read magpie's model entries", []))
+    : [];
 }
 
 /** The offered model `id`, as its listing describes it; undefined when it is not listed. */
@@ -60,6 +63,43 @@ export function historyBudget(model: Partial<ModelRoom> | undefined, tools: numb
   if (!model?.window) return HISTORY_TOKENS;
   const room = Math.floor(model.window * WINDOW_SHARE) - tools - replyTokens(model, tools);
   return Math.min(HISTORY_CAP, Math.max(MIN_HISTORY, room));
+}
+
+/**
+ * The least and the most a request's ratio of counted to rough tokens is taken as, so one whose count is far off, as
+ * with large images, moves a thread's sizes no further.
+ */
+export const RATIO_MIN = 0.8;
+export const RATIO_MAX = 2;
+
+/**
+ * The prompt tokens the gateway counted for a request against the rough tokens of what it sent, its history and tool
+ * schemas, within RATIO_MIN and RATIO_MAX; null when either is unknown.
+ */
+export function tokenRatio(counted: number | undefined, rough: number): number | null {
+  if (!counted || counted <= 0 || !(rough > 0)) return null;
+  return Math.min(RATIO_MAX, Math.max(RATIO_MIN, counted / rough));
+}
+
+/** What a turn's requests are sized to. */
+export interface Sizing {
+  /** Rough tokens of history a request carries at most, which trimming, compaction and the cut-off measure. */
+  budget: number;
+  /** That budget in tokens as the gateway counts them, for the page's meter. */
+  counted: number;
+  /** The reply limit a request asks for. */
+  maxTokens: number;
+}
+
+/**
+ * The sizes of a request to `model` once the gateway counts `ratio` tokens for each rough one: its tool schemas
+ * (`tools` rough tokens) take that many more of the window, and the history's budget, sized in counted tokens as
+ * historyBudget does, is that many fewer rough tokens, within HISTORY_CAP. A ratio of 1 leaves them as they are.
+ */
+export function sizing(model: Partial<ModelRoom> | undefined, tools: number, ratio = 1): Sizing {
+  const schemas = Math.round(tools * ratio);
+  const budget = Math.min(HISTORY_CAP, Math.floor(historyBudget(model, schemas) / ratio));
+  return { budget, counted: Math.round(budget * ratio), maxTokens: replyTokens(model, schemas) };
 }
 
 const schemaTokens = new Map<boolean, number>();

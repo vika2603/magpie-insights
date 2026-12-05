@@ -4,7 +4,7 @@
 import { msg, t } from "../../../shared/i18n.ts";
 import type { ActionImpactLine } from "../../../shared/types.ts";
 import { loadLookup } from "../../lookup.ts";
-import { activeCooldowns } from "../../util.ts";
+import { activeCooldowns, debugFallback } from "../../util.ts";
 import { cliRead, onOff, rowIf } from "../change.ts";
 import { assertPositional, runMagpieCli } from "../cli.ts";
 import { isOwnSpec, isPathSpec, OWN_PACKAGE, tildify } from "../readSystem.ts";
@@ -111,7 +111,7 @@ async function planUpdate(args: ToolArgs, ctx: WritePlanContext): Promise<Planne
     status?.data && typeof status.data === "object" ? String((status.data as { version?: unknown }).version ?? "") : "";
   const trace = await Promise.resolve()
     .then(() => ctx.magpie.trace())
-    .catch(() => null);
+    .catch(debugFallback("read magpie's trace for the requests in flight", null));
   const inFlight = (trace?.routes || []).filter((r) => r.done === false).length;
   return single(
     force ? t("Update magpie and restart it at once") : t("Update magpie and restart it"),

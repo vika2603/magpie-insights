@@ -11,7 +11,7 @@ import type { AccountLookup } from "../lookup.ts";
 import { currentNames, loadLookup, resolveKey, traceAccount } from "../lookup.ts";
 import type { ConcurrencySlot, TraceRoute } from "../magpie.ts";
 import { DIMENSIONS, filterRows, isFailed, isProbe, isRejected, select } from "../stats.ts";
-import { localStamp, maskDeep, maskKeys, safeErrorMessage } from "../util.ts";
+import { debugFallback, localStamp, maskDeep, maskKeys, safeErrorMessage } from "../util.ts";
 import { fetchTrace, traceNames } from "../views/common.ts";
 import { accounts } from "../views/index.ts";
 import { runMagpieCli } from "./cli.ts";
@@ -268,7 +268,7 @@ const explainRouting = defineReadTool({
       isGroup ? cliOut(["group", "show", groupId]) : Promise.resolve(null),
       target ? cliOut(["providers"]) : Promise.resolve(null),
       agentArg ? cliOut(["ls"]) : Promise.resolve(null),
-      target ? magpie.routeEvents().catch(() => null) : Promise.resolve(null),
+      target ? magpie.routeEvents().catch(debugFallback("read magpie's route events", null)) : Promise.resolve(null),
     ]);
 
     // The group: its routing and members, from the CLI (with why a member is not served), else the management API,
@@ -297,7 +297,7 @@ const explainRouting = defineReadTool({
             ready?: boolean;
           }[];
         }>("routing-groups")
-        .catch(() => null);
+        .catch(debugFallback("read magpie's routing groups", null));
       const g = res?.groups?.find((x) => x.id === groupId);
       if (g) {
         members = (g.members || []).map((m) => ({ model: m }));
@@ -349,7 +349,7 @@ const explainRouting = defineReadTool({
               fallback?: string[];
             }[];
           }>("providers")
-          .catch(() => null);
+          .catch(debugFallback("read magpie's providers", null));
         out.providers = (res?.providers || [])
           .filter((p) => providerIds.has(p.id))
           .map((p) => ({

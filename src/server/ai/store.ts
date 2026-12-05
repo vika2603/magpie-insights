@@ -13,6 +13,7 @@ import type {
   AiEventName,
   AiImageRef,
   AiItem,
+  AiModelFit,
   AiThreadSummary,
   AiThreadView,
   FilterState,
@@ -20,7 +21,7 @@ import type {
 import type { ChatMessage } from "../magpie.ts";
 import type { PendingActionPlan } from "../tools/index.ts";
 import type { ActionStep } from "../tools/steps.ts";
-import { errorCode } from "../util.ts";
+import { debugFallback, errorCode } from "../util.ts";
 import { AiImages, IMAGE_BUDGET_BYTES, IMAGE_GRACE_MS, type IncomingImage } from "./images.ts";
 
 /** Threads a store keeps, the least recently updated evicted first; every one is listed. */
@@ -129,6 +130,8 @@ export interface AiThread {
   error: string;
   /** History sent to the model. */
   messages: ChatMessage[];
+  /** By model id, how the gateway counted the thread's requests to it; saved with the thread. */
+  fit: Record<string, AiModelFit>;
   /** Outcomes of actions decided during a turn that does not wait for them; added to `messages` once the turn ends. */
   pendingSystemNotes: string[];
   /** What the page shows. */
@@ -170,6 +173,7 @@ interface SavedThread {
   running?: boolean;
   error?: string;
   messages?: ChatMessage[];
+  fit?: Record<string, AiModelFit>;
   items?: AiItem[];
   actions?: SavedAction[];
 }
@@ -194,6 +198,16 @@ export const imagesDirOf = (file: string): string => `${file.replace(/\.json$/, 
 export function safeThreadId(v: unknown): string {
   const s = String(v ?? "").trim();
   return /^[0-9a-f]{8}$/.test(s) ? s : "";
+}
+
+/** The fits of a saved thread that hold a ratio and a budget. */
+function fitsOf(saved: unknown): Record<string, AiModelFit> {
+  const fit: Record<string, AiModelFit> = {};
+  if (!saved || typeof saved !== "object") return fit;
+  for (const [model, f] of Object.entries(saved as Record<string, Partial<AiModelFit>>))
+    if (Number(f?.ratio) > 0 && Number(f?.budget) > 0)
+      fit[model] = { ratio: Number(f.ratio), budget: Number(f.budget) };
+  return fit;
 }
 
 /** Rough tokens of a text: a CJK character is about one token, other text about 3.5 characters a token. */
@@ -386,7 +400,8 @@ export class AiStore {
     // The threads the file names, whose images are kept; null while it does not parse, which keeps every image.
     let named: Set<string> | null = new Set();
     try {
-      if (!this.filePath || !fs.existsSync(this.filePath)) return this.images.sweep(named).catch(() => {});
+      if (!this.filePath || !fs.existsSync(this.filePath))
+        return this.images.sweep(named).catch(debugFallback("remove the images of threads no longer kept"));
       const text = fs.readFileSync(this.filePath, "utf8");
       this.written = text;
       named = null;
@@ -417,6 +432,7 @@ export class AiStore {
           // A thread saved while running was cut off by a restart.
           error: s.running ? s.error || (open ? INTERRUPTED_WAIT : INTERRUPTED) : s.error || "",
           messages,
+          fit: fitsOf(s.fit),
           pendingSystemNotes: [],
           items,
           actions,
@@ -428,7 +444,9 @@ export class AiStore {
     } catch {
       /* a corrupt file starts over with no threads */
     }
-    return named ? this.images.sweep(named).catch(() => {}) : Promise.resolve();
+    return named
+      ? this.images.sweep(named).catch(debugFallback("remove the images of threads no longer kept"))
+      : Promise.resolve();
   }
 
   /** Keeps a message's images for `thread`, then keeps all threads' images within IMAGE_BUDGET_BYTES. */
@@ -436,7 +454,7 @@ export class AiStore {
     this.saving.set(thread.id, (this.saving.get(thread.id) ?? 0) + 1);
     try {
       const refs = await this.images.put(thread.id, images);
-      await this.keepImagesWithin().catch(() => {});
+      await this.keepImagesWithin().catch(debugFallback("keep the AI images within their budget"));
       return refs;
     } finally {
       const left = (this.saving.get(thread.id) ?? 1) - 1;
@@ -591,6 +609,7 @@ export class AiStore {
           running: t.running,
           error: t.error,
           messages: trimMessages(t.messages, MAX_MESSAGES, HISTORY_CAP),
+          fit: t.fit,
           ...savedCards(t),
         }),
       );
@@ -635,6 +654,7 @@ export class AiStore {
       streamingText: "",
       error: "",
       messages: [],
+      fit: {},
       pendingSystemNotes: [],
       items: [],
       actions: new Map(),
@@ -681,6 +701,7 @@ export class AiStore {
       model: t.model,
       effort: t.effort,
       context: historyTokens(t.messages),
+      fit: { ...t.fit },
       scope: t.scope,
       scopeLabel: t.scopeLabel,
       running: t.running,

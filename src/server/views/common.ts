@@ -19,7 +19,7 @@ import type {
 } from "../magpie.ts";
 import { DIMENSIONS, gatewayKeyName, isFailed, isProbe, isRejected, keyServed, upKeyLabel } from "../stats.ts";
 import type { DayClock } from "../util.ts";
-import { localStamp, maskKeys, safeErrorMessage } from "../util.ts";
+import { debugFallback, localStamp, maskKeys, safeErrorMessage } from "../util.ts";
 import { filterOptions } from "./filter.ts";
 import type { EventRow, GatewayKeysResult, QuotaBurn, QuotaPace } from "./types.ts";
 
@@ -44,14 +44,14 @@ export function oneOf<T extends string>(list: readonly T[], v: string): v is T {
 /** magpie's account list, or null when it is unavailable. */
 export async function fetchAccounts(magpie: Magpie): Promise<AccountRecord[] | null> {
   if (typeof magpie.accounts !== "function") return null;
-  const res = await magpie.accounts().catch(() => null);
+  const res = await magpie.accounts().catch(debugFallback("read magpie's accounts", null));
   return Array.isArray(res?.data) ? res.data : null;
 }
 
 /** magpie's live trace, or null when it is unavailable; the ledger keeps the project folders of its sessions. */
 export async function fetchTrace(magpie: Magpie, ledger: LedgerReader): Promise<TraceResponse | null> {
   if (typeof magpie.trace !== "function") return null;
-  const tr = await magpie.trace().catch(() => null);
+  const tr = await magpie.trace().catch(debugFallback("read magpie's trace", null));
   if (tr?.routes) ledger.noteFolders(tr.routes);
   return tr;
 }
@@ -78,7 +78,7 @@ export function traceNames(ledger: LedgerReader | null): TraceNames {
 
 export async function fetchQuotaHistory(magpie: Magpie): Promise<QuotaHistoryEntry[]> {
   if (typeof magpie.quotasHistory !== "function") return [];
-  const res = await magpie.quotasHistory().catch(() => null);
+  const res = await magpie.quotasHistory().catch(debugFallback("read magpie's quota history", null));
   return res?.data || [];
 }
 
@@ -88,7 +88,7 @@ export async function gatewayKeys(magpie: Magpie, accList: AccountRecord[] | nul
   try {
     const [gk, groups, accounts] = await Promise.all([
       magpie.gatewayKeys(),
-      magpie.accountGroups().catch(() => ({ groups: [] })),
+      magpie.accountGroups().catch(debugFallback("read magpie's account groups", { groups: [] })),
       accList ? Promise.resolve(accList) : fetchAccounts(magpie),
     ]);
     const groupName = new Map((groups.groups || []).map((x) => [x.id, x.name]));

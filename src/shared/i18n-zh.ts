@@ -2285,4 +2285,8 @@ export const ZH: Record<string, string> = {
     "这个对话每次请求约带上 {tokens} Token，模型窗口扣除工具和回复后留给它 {budget}。接近 {at} 时，较早的对话会被压缩成摘要。",
   "About {tokens} tokens of this chat go with each request, of the {budget} the model's window leaves for it after the tools and the reply. Automatic compaction is off: near the end, the earliest results and turns are cut.":
     "这个对话每次请求约带上 {tokens} Token，模型窗口扣除工具和回复后留给它 {budget}。自动压缩已关闭：接近上限时，最早的结果和轮次会被截掉。",
+  "About {tokens} tokens of this chat go with each request, as the gateway counted its last one, of the {budget} the model's window leaves for it after the tools and the reply. Near {at}, the earlier conversation is compacted into a summary.":
+    "按网关对上一次请求的计数，这个对话每次请求约带上 {tokens} Token，模型窗口扣除工具和回复后留给它 {budget}。接近 {at} 时，较早的对话会被压缩成摘要。",
+  "About {tokens} tokens of this chat go with each request, as the gateway counted its last one, of the {budget} the model's window leaves for it after the tools and the reply. Automatic compaction is off: near the end, the earliest results and turns are cut.":
+    "按网关对上一次请求的计数，这个对话每次请求约带上 {tokens} Token，模型窗口扣除工具和回复后留给它 {budget}。自动压缩已关闭：接近上限时，最早的结果和轮次会被截掉。",
 };

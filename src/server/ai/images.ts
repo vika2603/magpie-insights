@@ -16,7 +16,7 @@ import { msg } from "../../shared/i18n.ts";
 import type { AiImageRef } from "../../shared/types.ts";
 import type { ChatContentPart, ChatMessage } from "../magpie.ts";
 import { TextError } from "../magpie.ts";
-import { errorCode } from "../util.ts";
+import { debugFallback, errorCode } from "../util.ts";
 
 /** Bytes the kept images of all threads may take; past it, the images of the threads used longest ago go first. */
 export const IMAGE_BUDGET_BYTES = 256 * 1024 * 1024;
@@ -218,7 +218,10 @@ export class AiImages {
   async remove(threadId: string): Promise<void> {
     if (!THREAD_ID.test(threadId)) return;
     this.memory.delete(threadId);
-    if (this.dir) await fsp.rm(path.join(this.dir, threadId), { recursive: true, force: true }).catch(() => {});
+    if (this.dir)
+      await fsp
+        .rm(path.join(this.dir, threadId), { recursive: true, force: true })
+        .catch(debugFallback("remove a thread's images"));
   }
 
   /** Removes some of a thread's images, those of a message that was refused after they were kept. */
@@ -228,7 +231,8 @@ export class AiImages {
     for (const ref of refs) {
       if (!IMAGE_ID.test(ref.id) || !isAiImageType(ref.type)) continue;
       this.memory.get(threadId)?.delete(fileName(ref));
-      if (dir) await fsp.rm(path.join(dir, threadId, fileName(ref)), { force: true }).catch(() => {});
+      if (dir)
+        await fsp.rm(path.join(dir, threadId, fileName(ref)), { force: true }).catch(debugFallback("remove an image"));
     }
   }
 
@@ -314,7 +318,7 @@ export class AiImages {
   ): Promise<string | null> {
     const key = fileName(ref);
     if (!cache.has(key)) {
-      const bytes = await this.read(threadId, ref).catch(() => null);
+      const bytes = await this.read(threadId, ref).catch(debugFallback("read an image for a request", null));
       cache.set(key, bytes ? `data:${ref.type};base64,${bytes.toString("base64")}` : null);
     }
     return cache.get(key) ?? null;

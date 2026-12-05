@@ -7,6 +7,7 @@ import { type AccountAlias, type AccountNames, accountName } from "../shared/acc
 import { t } from "../shared/i18n.ts";
 import type { RowTable } from "./ledger.ts";
 import type { AccountRecord, AccountsResponse, GatewayKeysResponse } from "./magpie.ts";
+import { debugFallback } from "./util.ts";
 
 /** An account's alias: its label where that is set, not blank, and differs from its user. */
 const aliasIn = (a: AccountRecord): string => {
@@ -138,7 +139,9 @@ export interface NamesSource {
 export async function currentNames(magpie: NamesSource | null | undefined): Promise<AccountNames> {
   const latest = latestNames(magpie);
   if (latest) return latest;
-  const res = magpie?.accounts ? await magpie.accounts().catch(() => null) : null;
+  const res = magpie?.accounts
+    ? await magpie.accounts().catch(debugFallback("read magpie's accounts for their names", null))
+    : null;
   return accountNames(res?.data);
 }
 
@@ -444,9 +447,11 @@ export interface LookupSource {
 export async function loadLookup(magpie: LookupSource | null | undefined): Promise<AccountLookup> {
   const [accRes, gk] = await Promise.all([
     magpie?.accounts
-      ? magpie.accounts().catch((): AccountsResponse => ({ data: [] }))
+      ? magpie.accounts().catch(debugFallback<AccountsResponse>("read magpie's accounts", { data: [] }))
       : Promise.resolve<AccountsResponse>({ data: [] }),
-    magpie?.hasAdmin && magpie.gatewayKeys ? magpie.gatewayKeys().catch(() => null) : Promise.resolve(null),
+    magpie?.hasAdmin && magpie.gatewayKeys
+      ? magpie.gatewayKeys().catch(debugFallback("read the gateway keys", null))
+      : Promise.resolve(null),
   ]);
   return buildAccountLookup(accRes?.data || [], gk?.accountNames || {});
 }
@@ -469,7 +474,7 @@ export async function resolveKey(
   if (!ref) throw new Error(t("Missing gateway key ID"));
   const lower = ref.toLowerCase();
   if (magpie?.hasAdmin && magpie.gatewayKeys) {
-    const gk = await magpie.gatewayKeys().catch(() => null);
+    const gk = await magpie.gatewayKeys().catch(debugFallback("read the gateway keys", null));
     const hit = (gk?.keys || []).find(
       (k) => k.id === ref || k.name === ref || String(k.name || "").toLowerCase() === lower,
     );

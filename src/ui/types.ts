@@ -1,4 +1,4 @@
-import type { AiImageRef, AiItem, AiQuickPrompt } from "../shared/types";
+import type { AiImageRef, AiItem, AiModelFit, AiQuickPrompt } from "../shared/types";
 import type { PendingImage } from "./aiImages";
 import type { LiveStream } from "./aiLive";
 
@@ -12,6 +12,8 @@ export interface AiThread {
   effort?: string;
   /** Rough tokens of its history, as the service last counted them. */
   context?: number;
+  /** By model id, how the gateway counted the thread's requests to that model (AiThreadView.fit). */
+  fit?: Record<string, AiModelFit>;
   running?: boolean;
   /** The running turn waits for the user to confirm or cancel an action card. */
   waiting?: boolean;
@@ -21,11 +23,13 @@ export interface AiThread {
   items: AiItem[];
 }
 
-/** The composer's context meter: rough tokens of the chat's history, its budget, and whether it compacts on its own. */
+/** The composer's context meter: tokens of the chat's history, its budget, and whether it compacts on its own. */
 export interface AiContextMeter {
   tokens: number;
   budget: number;
   auto: boolean;
+  /** The figures are scaled to the gateway's count of the chat's last request, not rough. */
+  counted: boolean;
 }
 
 export interface AiBridgeSnapshot {

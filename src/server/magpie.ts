@@ -6,6 +6,7 @@ import https from "node:https";
 import { MAGPIE_LOCAL_ADDR } from "../shared/constants.ts";
 import { msg, t } from "../shared/i18n.ts";
 import type { AiUsage } from "../shared/types.ts";
+import { debugFallback } from "./util.ts";
 
 /* ------------------------------ Response shapes ------------------------------ */
 // Only the fields this plugin reads are declared; magpie may send more.
@@ -758,7 +759,7 @@ export class Magpie {
   latest<T>(source: MagpieSource): T | undefined {
     const { admin = false, ttlMs } = SOURCES[source];
     if (admin && !this.hasAdmin) return undefined;
-    this.get<T>(source, { admin, ttlMs }).catch(() => {});
+    this.get<T>(source, { admin, ttlMs }).catch(debugFallback(`read magpie's ${source}`));
     const entry = this.cache.get(source);
     return entry?.ok ? (entry.data as T) : undefined;
   }
@@ -844,7 +845,7 @@ export class Magpie {
     for (const p of paths) {
       const { admin = false, ttlMs } = SOURCES[p];
       if (admin && !this.hasAdmin) continue;
-      if (refresh) this.get(p, { admin, ttlMs }).catch(() => {});
+      if (refresh) this.get(p, { admin, ttlMs }).catch(debugFallback(`read magpie's ${p}`));
       v = Math.max(v, this.changedAt.get(p)?.version ?? 0);
     }
     return v;
@@ -925,11 +926,16 @@ export class Magpie {
 
   /** Pre-populates frequently read upstream caches in the background so first view switches never block. */
   warm(): void {
-    const tasks: Promise<unknown>[] = [this.quotas(), this.quotasHistory(), this.accounts(), this.models()];
+    const tasks: [string, Promise<unknown>][] = [
+      ["quotas", this.quotas()],
+      ["quota history", this.quotasHistory()],
+      ["accounts", this.accounts()],
+      ["model list", this.models()],
+    ];
     if (this.hasAdmin) {
-      tasks.push(this.gatewayKeys(), this.accountGroups());
+      tasks.push(["gateway keys", this.gatewayKeys()], ["account groups", this.accountGroups()]);
     }
-    for (const p of tasks) p.catch(() => {});
+    for (const [what, p] of tasks) p.catch(debugFallback(`read magpie's ${what} at start`));
   }
 
   /**

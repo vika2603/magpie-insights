@@ -7,7 +7,7 @@ import { CAUSES, isCause } from "../../shared/causes.ts";
 import type { DimensionId } from "../../shared/constants.ts";
 import type { RowTable } from "../ledger.ts";
 import { DIMENSIONS, isRejected, select, series, total } from "../stats.ts";
-import { localStamp } from "../util.ts";
+import { debugFallback, localStamp } from "../util.ts";
 import { attentionSpan, classify, needsYou } from "./attention.ts";
 import { previousWindow } from "./baseline.ts";
 import { cleanMessage, eventOf, fetchAccounts, isAnomaly, PAGE_SIZE } from "./common.ts";
@@ -126,7 +126,7 @@ export async function anomalies(
     magpie
       .quotas()
       .then((q) => q.data ?? null)
-      .catch(() => null),
+      .catch(debugFallback("read magpie's quotas", null)),
   ]);
   // Rows are read after the awaits: a merge meanwhile may move them.
   const now = Date.now();

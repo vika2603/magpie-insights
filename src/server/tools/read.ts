@@ -14,6 +14,7 @@ import { accountRefs, currentNames, loadLookup, resolveKey, traceAccount } from 
 import { DIMENSIONS, isDimension, windowOf } from "../stats.ts";
 import {
   activeCooldowns,
+  debugFallback,
   localDate,
   maskDeep,
   maskKeys,
@@ -744,7 +745,7 @@ const listMagpieConfig = defineReadTool({
           models: k.models,
           maxConcurrency: k.maxConcurrency,
         }));
-        const ag = await magpie.accountGroups().catch(() => ({ groups: [] }));
+        const ag = await magpie.accountGroups().catch(debugFallback("read magpie's account groups", { groups: [] }));
         out.accountGroups = (ag.groups || []).map((g) => {
           const members = Array.isArray(g.accounts) ? g.accounts : [];
           return {

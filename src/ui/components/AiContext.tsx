@@ -10,8 +10,18 @@ import { CompactIcon } from "./Icons";
 import { keepTabInside, type PopAnchor, popStyle } from "./Popovers";
 
 /** What the meter says of the chat's history, as its tooltip and its menu put it. */
-function meterText({ tokens, budget, auto }: AiContextMeter): string {
+function meterText({ tokens, budget, auto, counted }: AiContextMeter): string {
   const params = { tokens: fmtTokens(tokens), budget: fmtTokens(budget), at: fmtTokens(budget * AI_COMPACT_AT) };
+  if (counted)
+    return auto
+      ? t(
+          "About {tokens} tokens of this chat go with each request, as the gateway counted its last one, of the {budget} the model's window leaves for it after the tools and the reply. Near {at}, the earlier conversation is compacted into a summary.",
+          params,
+        )
+      : t(
+          "About {tokens} tokens of this chat go with each request, as the gateway counted its last one, of the {budget} the model's window leaves for it after the tools and the reply. Automatic compaction is off: near the end, the earliest results and turns are cut.",
+          params,
+        );
   return auto
     ? t(
         "About {tokens} tokens of this chat go with each request, of the {budget} the model's window leaves for it after the tools and the reply. Near {at}, the earlier conversation is compacted into a summary.",

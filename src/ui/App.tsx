@@ -1,10 +1,11 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Share } from "../shared/analysisTable";
-import { AI_HISTORY_TOKENS, FILTERS } from "../shared/constants";
+import { FILTERS } from "../shared/constants";
 import { filterCondition, filterValueOf } from "../shared/filters";
 import { currentLang, resolveLang, t } from "../shared/i18n";
 import type { AiAssistantItem, AiThreadSummary, AiUserItem, SettingsSaveResponse, TableExport } from "../shared/types";
 import { buildViewportContext, viewportLabel } from "../shared/viewport";
+import { contextMeter } from "./aiMeter";
 import { useFileDropGuard } from "./components/AiAttach";
 import { ContextMenu } from "./components/AiContext";
 import { AiSidebar, SIDE_ID, useSideDrawer } from "./components/AiSidebar";
@@ -486,12 +487,10 @@ export function App() {
   const aiLevels = ai.facts[aiModelInUse]?.levels || NO_LEVELS;
   // An effort the model in use does not take leaves it at its default, as the service sends it.
   const aiEffort = aiLevels.includes(ai.effort) ? ai.effort : "";
-  const aiTokens = ai.thread?.id ? ai.thread.context || 0 : 0;
-  const aiBudget = ai.facts[aiModelInUse]?.budget || AI_HISTORY_TOKENS;
   const autoCompact = state.settings?.autoCompact !== false;
   const aiContext = useMemo(
-    () => (aiTokens ? { tokens: aiTokens, budget: aiBudget, auto: autoCompact } : null),
-    [aiTokens, aiBudget, autoCompact],
+    () => contextMeter(ai.thread, aiModelInUse, ai.facts, autoCompact),
+    [ai.thread, aiModelInUse, ai.facts, autoCompact],
   );
   const aiSnapshot: AiBridgeSnapshot = useMemo(
     () => ({

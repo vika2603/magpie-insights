@@ -564,6 +564,8 @@ export interface AiThreadView {
   effort: string;
   /** Rough tokens of its history, the system prompt included, as its next request carries it before any cut. */
   context: number;
+  /** By model id, how the gateway counted the thread's requests to that model. */
+  fit: Record<string, AiModelFit>;
   scope: FilterState | null;
   scopeLabel: string;
   running: boolean;
@@ -574,6 +576,17 @@ export interface AiThreadView {
   error: string;
   items: AiItem[];
   updatedAt: string;
+}
+
+/** How the gateway counted a thread's requests to one model. */
+export interface AiModelFit {
+  /**
+   * The prompt tokens the gateway counted for the latest request to the model, against the rough tokens of what it sent
+   * (tokenRatio in src/server/ai/context.ts).
+   */
+  ratio: number;
+  /** Tokens, as the gateway counts them, of history a request to the model carries at most (sizing in context.ts). */
+  budget: number;
 }
 
 /** What magpie's /v1/models says of a model the assistant may use; 0 or empty where it says nothing. */

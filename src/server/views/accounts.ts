@@ -11,7 +11,7 @@ import { filterMatcher } from "../../shared/filters.ts";
 import type { TimeWindow } from "../../shared/types.ts";
 import type { Rows } from "../stats.ts";
 import { DIMENSIONS, filterRows, group, isProbe, isRejected, isUsage, select, total } from "../stats.ts";
-import { localStamp } from "../util.ts";
+import { debugFallback, localStamp } from "../util.ts";
 import {
   type AccountNow,
   type AccountState,
@@ -46,7 +46,7 @@ const shares = (rows: Rows, dim: "callerKey" | "agent" | "model", base: number):
 export async function accounts(ctx: ViewContext): Promise<AccountsData> {
   const { magpie, ledger, ui, win, clock } = ctx;
   const [q, accList, history, trace, gk] = await Promise.all([
-    magpie.quotas().catch(() => ({ data: NO_QUOTAS })),
+    magpie.quotas().catch(debugFallback("read magpie's quotas", { data: NO_QUOTAS })),
     fetchAccounts(magpie),
     fetchQuotaHistory(magpie),
     fetchTrace(magpie, ledger),

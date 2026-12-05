@@ -54,7 +54,7 @@ import {
   total,
 } from "../stats.ts";
 import type { DayClock } from "../util.ts";
-import { addDays, dayStart, localDate, localStamp, safeErrorMessage } from "../util.ts";
+import { addDays, dayStart, debugFallback, localDate, localStamp, safeErrorMessage } from "../util.ts";
 import {
   type AccountState,
   type AccountStates,
@@ -146,13 +146,8 @@ interface HubReads {
  */
 async function readMagpie(ctx: ViewContext, wait: number): Promise<HubReads> {
   const { magpie, ledger } = ctx;
-  const optional = <T>(read: Promise<T> | null, none: T): Promise<Read<T>> =>
-    read
-      ? within(
-          read.catch(() => none),
-          wait,
-        )
-      : Promise.resolve({ state: "ok", value: none });
+  const optional = <T>(read: Promise<T> | null, none: T, what: string): Promise<Read<T>> =>
+    read ? within(read.catch(debugFallback(what, none)), wait) : Promise.resolve({ state: "ok", value: none });
   const [quotas, accList, history, trace, keys] = await Promise.all([
     within(
       magpie.quotas().then((q) => q.data ?? NO_QUOTAS),
@@ -163,14 +158,16 @@ async function readMagpie(ctx: ViewContext, wait: number): Promise<HubReads> {
         ? magpie.accounts().then((r) => (Array.isArray(r?.data) ? r.data : null))
         : null,
       null,
+      "read magpie's accounts",
     ),
     optional(
       typeof magpie.quotasHistory === "function"
         ? magpie.quotasHistory().then((r) => (r?.data?.length ? r.data : NO_HISTORY))
         : null,
       NO_HISTORY,
+      "read magpie's quota history",
     ),
-    optional(fetchTrace(magpie, ledger), null),
+    optional(fetchTrace(magpie, ledger), null, "read magpie's trace"),
     magpie.hasAdmin ? within(gatewayKeys(magpie), wait) : null,
   ]);
   return { quotas, accList, history, trace, keys };
@@ -659,18 +656,18 @@ export async function hubNeeds(ctx: ViewContext): Promise<NeedItem[]> {
     magpie
       .quotas()
       .then((q) => q.data ?? NO_QUOTAS)
-      .catch(() => NO_QUOTAS),
+      .catch(debugFallback("read magpie's quotas", NO_QUOTAS)),
     typeof magpie.accounts === "function"
       ? magpie
           .accounts()
           .then((r) => (Array.isArray(r?.data) ? r.data : null))
-          .catch(() => null)
+          .catch(debugFallback("read magpie's accounts", null))
       : null,
     typeof magpie.quotasHistory === "function"
       ? magpie
           .quotasHistory()
           .then((r) => (r?.data?.length ? r.data : NO_HISTORY))
-          .catch(() => NO_HISTORY)
+          .catch(debugFallback("read magpie's quota history", NO_HISTORY))
       : NO_HISTORY,
     fetchTrace(magpie, ledger),
     gatewayKeys(magpie),

@@ -22,7 +22,7 @@ import { HOUR } from "../../shared/constants.ts";
 import type { Ledger } from "../ledger.ts";
 import type { AccountsResponse, PageTotals, RawRequestRow, RequestsResponse, SeriesPoint } from "../magpie.ts";
 import type { DayClock } from "../util.ts";
-import { dayStart, hourStart, minutesOf, offsetAt, safeErrorMessage } from "../util.ts";
+import { dayStart, debugFallback, hourStart, minutesOf, offsetAt, safeErrorMessage } from "../util.ts";
 import { daySpan } from "./clock.ts";
 
 const PAGE = 500;
@@ -445,7 +445,7 @@ export class LedgerSync {
   async loadKeyNames(): Promise<void> {
     const l = this.ledger;
     if (!this.accounts || l.stopped) return;
-    const res = await this.accounts().catch(() => null);
+    const res = await this.accounts().catch(debugFallback("read magpie's accounts for the key names", null));
     if (!Array.isArray(res?.data) || l.stopped) return;
     l.applyKeyNames(res.data);
   }
@@ -486,7 +486,7 @@ export class LedgerSync {
         // A copy that begins after the limit may lack days magpie has, as one kept for fewer days does;
         // when magpie's first day cannot be read, the next start looks again.
         if (l.oldest > limit) {
-          const all = await this.read("all", 0).catch(() => null);
+          const all = await this.read("all", 0).catch(debugFallback("read magpie's first day", null));
           if (l.stopped) return;
           const time = all?.series?.[0]?.time;
           if (time) {

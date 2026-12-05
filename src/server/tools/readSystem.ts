@@ -11,7 +11,7 @@ import { currentLang, msg, t } from "../../shared/i18n.ts";
 import { CONFIG_SECTIONS, type ConfigItem, type ConfigSection, configHistory } from "../configHistory.ts";
 import { loadLookup } from "../lookup.ts";
 import type { QuotaEntry, QuotaHistoryEntry, QuotasHistoryResponse, QuotasResponse } from "../magpie.ts";
-import { maskDeep, round, safeErrorMessage } from "../util.ts";
+import { debugFallback, maskDeep, round, safeErrorMessage } from "../util.ts";
 import { assertPositional, readableSetting, runMagpieCli } from "./cli.ts";
 import type { CliResult, ReadToolSpec, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
@@ -646,7 +646,7 @@ const inspectQuotas = defineReadTool({
       let who = provider;
       let user = "";
       if (account) {
-        const known = await magpie.quotas().catch((): QuotasResponse => ({}));
+        const known = await magpie.quotas().catch(debugFallback<QuotasResponse>("read magpie's quotas", {}));
         const hits = (known.data || []).filter((e) => (!provider || e.provider === provider) && matches(e, account));
         if (hits.length !== 1)
           return {
@@ -688,7 +688,7 @@ const inspectQuotas = defineReadTool({
       if (provider) q.set("provider", provider);
       const res = await magpie
         .get<QuotasHistoryResponse>(`quotas/history?${q}`, { ttlMs: 120000 })
-        .catch((): QuotasHistoryResponse => ({}));
+        .catch(debugFallback<QuotasHistoryResponse>("read magpie's quota history", {}));
       lines = (res.data || []).filter((h) =>
         entries.some((e) => e.provider === h.provider && (e.user || "") === (h.user || "")),
       );

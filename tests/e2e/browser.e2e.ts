@@ -13128,10 +13128,10 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
 
   test("the composer's context meter shows the chat's tokens against its budget, says where it compacts, and its menu compacts it now, in English and Chinese, wide and on a phone, light and dark", async () => {
     const cases = [
-      { w: 1316, h: 900, mobile: false, lang: "en", theme: "light", near: "Near 128K", item: "Compact now" },
-      { w: 390, h: 844, mobile: true, lang: "zh", theme: "dark", near: "128K", item: "\u7acb\u5373\u538b\u7f29" },
-      { w: 390, h: 844, mobile: true, lang: "en", theme: "light", near: "Near 128K", item: "Compact now" },
-      { w: 1316, h: 900, mobile: false, lang: "zh", theme: "dark", near: "128K", item: "\u7acb\u5373\u538b\u7f29" },
+      { w: 1316, h: 900, mobile: false, lang: "en", theme: "light", near: "Near 102K", item: "Compact now" },
+      { w: 390, h: 844, mobile: true, lang: "zh", theme: "dark", near: "102K", item: "\u7acb\u5373\u538b\u7f29" },
+      { w: 390, h: 844, mobile: true, lang: "en", theme: "light", near: "Near 102K", item: "Compact now" },
+      { w: 1316, h: 900, mobile: false, lang: "zh", theme: "dark", near: "102K", item: "\u7acb\u5373\u538b\u7f29" },
     ];
     for (const c of cases) {
       const at = `${c.w} ${c.lang} ${c.theme}`;
@@ -13172,7 +13172,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
           sendAtRight: Math.abs(send.right - bar.right) <= 1 && Math.abs(send.top - r.top) <= 6,
         };
       })()`);
-      assert.match(meter.text, /^\d+(\.\d+)?K? \/ 160K$/, `${at}: rough tokens against the 1M model's capped budget`);
+      // The stub counts far fewer prompt tokens than the rough ones sent, so the ratio is its least, 0.8, and the 160K
+      // cap of rough tokens is 128K as counted.
+      assert.match(meter.text, /^\d+(\.\d+)?K? \/ 128K$/, `${at}: counted tokens against the 1M model's capped budget`);
       assert.ok(meter.title.includes(c.near), `${at}: the tooltip says where it compacts: ${meter.title}`);
       assert.deepEqual(
         [meter.near, meter.inside, meter.overflow, meter.sendAtRight],
