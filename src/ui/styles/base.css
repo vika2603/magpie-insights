@@ -1,0 +1,119 @@
+/* Plugin visual style system: magpie's header switch and icon buttons, two-layer information architecture,
+   semantic and brand color palette, 4-level type hierarchy.
+   Base component styles are in magpie.css; theme variables come from the magpie bridge. */
+:root {
+  /* Series slots follow magpie's chart colors; slots 8 and 9 are the failures view's failed and blocked requests,
+     so they stay red and amber */
+  --s1: var(--c1);
+  --s2: var(--c2);
+  --s3: var(--c3);
+  --s4: var(--c4);
+  --s5: var(--c5);
+  --s6: var(--c6);
+  --s7: var(--c7);
+  --s8: var(--red);
+  --s9: var(--amber);
+  --other: var(--faint);
+  --seq: var(--accent);
+
+  --nav-bg: var(--bg);
+
+  /* Text in a semantic or accent colour. magpie's own (red #d64545, green #189a58, a chosen accent such as
+     #3b82f6) reaches only 3.2-4.4:1 on white or on its soft tint; mixed toward --fg it darkens in light and
+     lightens in dark to 4.5:1 or more. Fills (bars, dots, tracks) keep the colour itself. */
+  --red-ink: color-mix(in srgb, var(--red) 70%, var(--fg));
+  --green-ink: color-mix(in srgb, var(--green) 70%, var(--fg));
+  --amber-ink: color-mix(in srgb, var(--amber) 70%, var(--fg));
+  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--fg));
+
+  /* Brand and semantic palette (light); a brand's -ink is its text on its -soft tint */
+  --brand-claude: #d97757;
+  --brand-claude-soft: rgba(217, 119, 87, 0.13);
+  --brand-openai: #0f9d7a;
+  --brand-openai-soft: rgba(15, 157, 122, 0.12);
+  --brand-gemini: #3b7be5;
+  --brand-gemini-soft: rgba(59, 123, 229, 0.12);
+  --brand-purple: #7c3aed;
+  --brand-purple-soft: rgba(124, 58, 237, 0.12);
+  --brand-cyan: #0891b2;
+  --brand-cyan-soft: rgba(8, 145, 178, 0.12);
+  --brand-rose: #db2777;
+  --brand-rose-soft: rgba(219, 39, 119, 0.12);
+  --brand-amber: #d97706;
+  --brand-claude-ink: color-mix(in srgb, var(--brand-claude) 65%, var(--fg));
+  --brand-openai-ink: color-mix(in srgb, var(--brand-openai) 65%, var(--fg));
+  --brand-gemini-ink: color-mix(in srgb, var(--brand-gemini) 65%, var(--fg));
+  --brand-purple-ink: color-mix(in srgb, var(--brand-purple) 65%, var(--fg));
+  --brand-cyan-ink: color-mix(in srgb, var(--brand-cyan) 65%, var(--fg));
+  --brand-rose-ink: color-mix(in srgb, var(--brand-rose) 65%, var(--fg));
+}
+/* magpie's light --muted is 3.3:1 on the page ground; the page takes --ctl-fg, as magpie's .subscription-card does */
+:root:not([data-theme="dark"]) body {
+  --muted: var(--ctl-fg);
+}
+/* magpie gives every field's placeholder --faint, about 2:1 on its light card; the controls' --ctl-fg reaches 4.5:1
+   on a card or a pill in both themes. */
+::placeholder {
+  color: var(--ctl-fg);
+  opacity: 1;
+}
+:root[data-theme="dark"] {
+  /* Brand and semantic palette (dark) */
+  --brand-claude: #eb8f6d;
+  --brand-claude-soft: rgba(235, 143, 109, 0.15);
+  --brand-openai: #34d399;
+  --brand-openai-soft: rgba(52, 211, 153, 0.14);
+  --brand-gemini: #60a5fa;
+  --brand-gemini-soft: rgba(96, 165, 250, 0.15);
+  --brand-purple: #a78bfa;
+  --brand-purple-soft: rgba(167, 139, 250, 0.15);
+  --brand-cyan: #22d3ee;
+  --brand-cyan-soft: rgba(34, 211, 238, 0.14);
+  --brand-rose: #f472b6;
+  --brand-rose-soft: rgba(244, 114, 182, 0.14);
+  --brand-amber: #fbbf24;
+}
+
+/* magpie's scroll bar (magpie.css) takes 8px beside the page rather than floating over it, so every view keeps
+   its track, the AI view and views shorter than the window too: the page then never moves sideways when the view
+   changes. Its track is transparent and shows no thumb while nothing scrolls. */
+html {
+  overflow-y: scroll;
+  /* iOS WebKit enlarges text in a block wider than the screen, such as a table that scrolls sideways; text keeps the
+     size its rules give it. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+/* --coai-room: from the AI ball's top to the screen's bottom (FloatingAiDock), so the page's end clears it; a ball
+   dragged high leaves at most half a screen empty */
+body {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 0 16px max(64px, min(var(--coai-room, 0px), 50vh));
+}
+.grow {
+  flex: 1;
+}
+.faint {
+  color: var(--muted);
+}
+.bad {
+  color: var(--red-ink);
+}
+.good {
+  color: var(--green-ink);
+}
+.warn-text {
+  color: var(--amber-ink);
+}
+.zero-muted {
+  color: var(--muted);
+  font-weight: 400;
+}
+.mono {
+  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
+  font-size: 12px;
+}
+code {
+  font-size: 11px;
+}

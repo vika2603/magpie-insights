@@ -3,7 +3,15 @@ import { createRoot } from "react-dom/client";
 import { resolveLang, setLangSource, t } from "../shared/i18n";
 // The bundle's one stylesheet takes the sheets in the order they are first imported, which is their cascade order:
 // these come before App, whose components import some of them again.
-import "./styles/app.css";
+import "./styles/base.css";
+import "./styles/header.css";
+import "./styles/filter-bar.css";
+import "./styles/figures.css";
+import "./styles/tables.css";
+import "./styles/controls.css";
+import "./styles/failures.css";
+import "./styles/requests.css";
+import "./styles/phone.css";
 import "./styles/accounts-analysis.css";
 import "./styles/filter-picker.css";
 import "./styles/settings.css";

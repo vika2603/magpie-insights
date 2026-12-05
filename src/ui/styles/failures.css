@@ -1,0 +1,507 @@
+/* The Failures view: the needs-you box, the causes and their items, and its layout on a phone. */
+/* Failures. The needs-you box comes first and reads at a glance: each item names its cause, who, since when and what
+   to do; colour marks only what needs the reader now, so a quiet page shows no red. */
+.fail-now.has-open {
+  border-color: color-mix(in srgb, var(--red) 45%, var(--line));
+}
+.fail-checked {
+  margin-left: auto;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.fail-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fail-item {
+  padding: 9px 0 10px;
+  border-top: 1px solid var(--line-2);
+}
+/* The item a link points at (`fi`), marked for two seconds across the card's width */
+.fail-item.is-focus,
+.fail-resolved-list > li.is-focus {
+  animation: fail-item-mark 2s var(--ease-out);
+}
+@keyframes fail-item-mark {
+  from,
+  50% {
+    background: var(--sel);
+    box-shadow:
+      -12px 0 0 var(--sel),
+      12px 0 0 var(--sel);
+  }
+}
+.fi-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.fi-label {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.fi-who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-2);
+}
+.fi-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--red-ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.fi-live .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--red);
+}
+.fi-last {
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.fi-who-narrow {
+  display: none;
+}
+.fi-action,
+.fi-foot,
+.fail-calm-sub {
+  margin-left: 21px;
+}
+.fi-action {
+  margin-top: 3px;
+  color: var(--fg-2);
+}
+.fi-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 6px;
+}
+.fi-impact {
+  flex: 1 1 260px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.fi-appeal {
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.fi-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.fail-more {
+  margin-top: 6px;
+}
+.fail-calm-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.fail-calm-head b {
+  font-size: 12.5px;
+  font-weight: calc(600 + var(--ui-shift, 0));
+}
+.fail-calm-sub {
+  margin-top: 3px;
+  color: var(--muted);
+}
+.fail-resolved {
+  margin-top: 8px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line-2);
+}
+/* a fold's caret and title are one button, the caret on the card's edge */
+.fail-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 24px;
+  margin-left: -7px;
+  color: var(--fg);
+}
+.fail-resolved-list {
+  margin: 2px 0 0 21px;
+  padding: 0;
+  list-style: none;
+}
+.fail-resolved-list li {
+  padding: 2px 0;
+}
+/* A cause's mark: a fix is red only while an item of it is open, a watch amber, nothing to do green. */
+.advice {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+.advice.fix.open {
+  color: var(--red-ink);
+}
+.advice.watch {
+  color: var(--amber-ink);
+}
+.advice.none {
+  color: var(--green-ink);
+}
+.fail-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-size: 12.5px;
+}
+.fail-figures .fig {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.fail-figures .figure-icon {
+  color: var(--muted);
+}
+.fail-figures .fig.ok svg {
+  color: var(--green-ink);
+}
+.fail-figures .fig.open-issues svg {
+  color: var(--red-ink);
+}
+.fail-health #fail-trend {
+  margin-top: 8px;
+}
+/* The causes line up in columns: a subgrid keeps each row's cells under the others'. */
+.fc-list {
+  display: grid;
+  grid-template-columns: 12px 16px max-content minmax(0, 1fr) max-content max-content max-content;
+  column-gap: 8px;
+}
+.fail-cause,
+.fc-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+}
+.fc-row {
+  align-items: center;
+  min-height: 36px;
+  padding: 2px 0;
+  border-top: 1px solid var(--line-2);
+  cursor: pointer;
+}
+.fc-row:hover {
+  background: var(--card-2);
+}
+.fc-label {
+  font-weight: 500;
+  white-space: nowrap;
+}
+.fc-explain {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+.fc-explain.fc-who {
+  color: var(--red-ink);
+}
+.fc-counts {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.fc-ago {
+  min-width: 5.5em;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-align: right;
+  white-space: nowrap;
+}
+.fc-row.fc-calm {
+  display: flex;
+  gap: 8px;
+  padding-left: 20px;
+}
+.fc-calm-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg-2);
+}
+.fc-empty {
+  padding: 4px 0;
+}
+.fc-panel {
+  grid-column: 1 / -1;
+  padding: 2px 0 12px 40px;
+  font-size: 12px;
+}
+.fc-explain-full {
+  margin: 2px 0 8px;
+  color: var(--fg-2);
+}
+.fc-involves {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  margin-bottom: 8px;
+}
+.fc-involves .label,
+.fc-messages > .label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.fc-involved {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.fc-tally {
+  padding: 0 2px;
+  color: var(--fg);
+}
+.fc-messages {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content max-content;
+  align-items: center;
+  gap: 2px 14px;
+}
+.fc-messages > .label {
+  grid-column: 1 / -1;
+}
+.fc-msg {
+  display: contents;
+}
+.fc-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fc-n,
+.fc-when {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.fc-when {
+  font-size: 11px;
+}
+.fc-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.fail-select {
+  max-width: 240px;
+  height: 27px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+}
+.lg-cause {
+  white-space: nowrap;
+}
+.lg-cause .advice {
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+.lg-cause .badge {
+  margin-left: 6px;
+}
+/* On a phone every part fits the screen's width with nothing to scroll sideways, and everything that takes a tap is
+   44px tall: an item's who moves under its cause and its action waits behind a tap on its head; a cause takes two
+   lines, its explanation left to its panel; a log row stacks its cells, its error on one line cut short and whole in
+   its title. */
+@media (max-width: 720px) {
+  .fi-head > .fi-who {
+    display: none;
+  }
+  .fi-head[aria-expanded] {
+    cursor: pointer;
+  }
+  .fi-who-narrow {
+    display: block;
+    margin: 1px 0 0 21px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--fg-2);
+  }
+  .fi-foot {
+    margin-left: 0;
+  }
+  .fi-impact {
+    flex-basis: 100%;
+    margin-left: 21px;
+  }
+  .fi-buttons {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+  .fi-buttons > .fail-btn {
+    flex: 1 1 0;
+    justify-content: center;
+  }
+  .fail-now .fail-btn,
+  .fail-now .fail-more,
+  .fail-fold,
+  .fc-tally,
+  .fc-go,
+  .fc-foot .text,
+  .fail-select {
+    min-height: 44px;
+  }
+  .fc-list {
+    display: block;
+  }
+  .fail-cause {
+    display: block;
+  }
+  .fc-row {
+    grid-template-columns: 16px max-content minmax(0, 1fr) max-content 12px;
+    grid-template-areas:
+      "icon label label ago caret"
+      ". chip counts counts .";
+    gap: 2px 8px;
+    min-height: 44px;
+    padding: 5px 0;
+  }
+  .fc-row > .caret {
+    grid-area: caret;
+  }
+  .fc-row > .advice {
+    grid-area: icon;
+  }
+  .fc-label {
+    grid-area: label;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fc-explain {
+    display: none;
+  }
+  .fc-row.has-who {
+    grid-template-areas:
+      "icon label label ago caret"
+      ". who who who ."
+      ". chip counts counts .";
+  }
+  .fc-explain.fc-who {
+    display: block;
+    grid-area: who;
+  }
+  .fc-chip {
+    grid-area: chip;
+  }
+  .fc-counts {
+    grid-area: counts;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fc-ago {
+    grid-area: ago;
+    min-width: 0;
+  }
+  .fc-row.fc-calm {
+    padding-left: 0;
+  }
+  .fc-panel {
+    padding-left: 24px;
+  }
+  .fc-messages {
+    display: block;
+  }
+  .fc-msg {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 10px;
+    padding-top: 4px;
+    border-top: 1px solid var(--line-2);
+  }
+  .fc-text {
+    flex: 1 0 100%;
+  }
+  .fc-go {
+    margin-left: auto;
+  }
+  .fail-log .tbl table,
+  .fail-log .tbl tbody {
+    display: block;
+    width: 100%;
+  }
+  .fail-log .tbl thead {
+    display: none;
+  }
+  .fail-log tr.fail-row {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    grid-template-areas:
+      "time cause"
+      "key model"
+      "msg msg";
+    gap: 2px 10px;
+    min-height: 44px;
+    padding: 7px 0;
+    border-top: 1px solid var(--line-2);
+  }
+  .fail-log tr.fail-row > td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    white-space: nowrap;
+  }
+  .fail-log tr.fail-row > td:nth-child(1) {
+    grid-area: time;
+  }
+  .fail-log tr.fail-row > td:nth-child(2) {
+    grid-area: cause;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fail-log tr.fail-row > td:nth-child(3) {
+    grid-area: key;
+  }
+  .fail-log tr.fail-row > td:nth-child(4) {
+    grid-area: model;
+  }
+  .fail-log tr.fail-row > td:nth-child(5) {
+    display: none;
+  }
+  .fail-log tr.fail-row > td:nth-child(6) {
+    grid-area: msg;
+  }
+  .fail-log .msg {
+    min-width: 0;
+    max-width: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fail-log .narrow-only {
+    display: block;
+  }
+}

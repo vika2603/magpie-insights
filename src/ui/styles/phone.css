@@ -1,0 +1,209 @@
+/* ============================== Touch and mobile (≤ 720px) layout ============================== */
+@media (hover: none), (pointer: coarse) {
+  .chip .x {
+    opacity: 0.75;
+  }
+  /* A finger's target is at least 24px tall. A small control's padding grows to that height into negative margins
+     of the same size, so it is laid out and drawn as with a mouse; --tap-y is the padding it has there. Analysis'
+     sort headers are taller already. */
+  :is(.inline-link, .kpi-head .kpi-link, .tbl:not(.aa-table) .th-sort, .acct-summary .acct-jump) {
+    --tap-pad: max(var(--tap-y, 0px), calc((24px - 1lh) / 2));
+    padding-top: var(--tap-pad);
+    padding-bottom: var(--tap-pad);
+    margin-top: calc(var(--tap-y, 0px) - var(--tap-pad));
+    margin-bottom: calc(var(--tap-y, 0px) - var(--tap-pad));
+  }
+  .acct-summary .acct-jump {
+    --tap-y: 2px;
+  }
+  /* the name column's switch takes a finger's 44px around its knob */
+  .name-fold {
+    width: 44px;
+    height: 44px;
+  }
+  /* A short inline link, such as Chinese "Rejected 0" in Linux's narrower font, can be under 24px wide; it gains 4px
+     each side the same way. */
+  .inline-link {
+    padding-left: 4px;
+    padding-right: 4px;
+    margin-left: -4px;
+    margin-right: -4px;
+  }
+}
+
+@media (max-width: 720px) {
+  /* a section's note takes a line of its own under its title and switch */
+  .section {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .section > .faint {
+    order: 1;
+    flex-basis: 100%;
+  }
+  /* the account list's states take a row of their own under its title and sort */
+  .section > .acct-states {
+    order: 1;
+  }
+  html {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+  body {
+    max-width: 100%;
+    padding: 0 12px max(calc(76px + env(safe-area-inset-bottom, 0px)), min(var(--coai-room, 0px), 50vh));
+    overflow-x: clip;
+    box-sizing: border-box;
+  }
+
+  header.bar {
+    margin: 0 -12px;
+    padding: 0 12px;
+  }
+
+  /* Filter toolbar: segmented controls scroll horizontally on their own, filter pills wrap compactly */
+  .view-bar {
+    margin: 8px 0 6px;
+    padding-bottom: 8px;
+    gap: 6px 5px;
+  }
+  .usage-head .sep {
+    display: none;
+  }
+  /* Every segmented control scrolls smoothly horizontally instead of being cut off */
+  .segs {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    box-sizing: border-box;
+  }
+  .segs::-webkit-scrollbar {
+    display: none;
+  }
+  .segs .opt {
+    flex: none;
+    height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  .filter-btn {
+    height: 30px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+
+  /* Card headers wrap, so a title such as "Usage trend & breakdown" is never squeezed to one character per line */
+  .subscription-card {
+    padding: 11px 12px;
+  }
+  .subscription-head {
+    flex-wrap: wrap;
+    row-gap: 7px;
+    column-gap: 8px;
+  }
+  .subscription-head > .grow {
+    display: none;
+  }
+  .subscription-head > .plan {
+    flex: 1 1 100%;
+    order: 2;
+    font-size: 11px;
+    line-height: 1.4;
+  }
+  .subscription-head > .segs,
+  .subscription-head > .search-box,
+  .subscription-head > .text.action {
+    order: 3;
+  }
+  .search-box {
+    width: 100%;
+    height: 34px;
+    box-sizing: border-box;
+  }
+  .search-box input {
+    width: 100%;
+    flex: 1;
+    font-size: 16px;
+  }
+
+  /* Usage's 5 KPI tiles: two per row, the 5th stretched across */
+  .kpis {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kpis > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .kpis .subscription-card {
+    padding: 10px 11px;
+  }
+  .kpi-sub {
+    font-size: 10.5px;
+    line-height: 1.45;
+  }
+  .kpi-foot {
+    padding-top: 6px;
+    font-size: 10px;
+  }
+
+  /* Two-column areas, live traffic and matrix tables: never wider than the phone screen */
+  .cols,
+  .live-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .acct-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 10px;
+  }
+  .tbl {
+    --box-pad: 4px;
+    margin: 0 calc(-1 * var(--box-pad));
+  }
+  .scroll {
+    -webkit-overflow-scrolling: touch;
+  }
+  .scroll,
+  .tbl-head-view {
+    padding: 0 var(--box-pad);
+  }
+  /* A stuck first column holds the box's content edge, so its shade reaches over the padding left of it, where
+     the scrolled columns would show */
+  :where(
+      .tbl.more-left > .scroll > table > * > tr:not(.sub, .empty-row),
+      .tbl.more-left > .tbl-head > .tbl-head-view > table > thead > tr
+    )
+    > :first-child::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 100%;
+    width: var(--box-pad);
+    background: inherit;
+  }
+
+  /* Tables on mobile: regular columns stay on one line and scroll horizontally, long text columns are at least
+     220px wide */
+  .scroll table td {
+    white-space: nowrap;
+  }
+  .scroll table td.msg {
+    white-space: normal;
+    min-width: 220px;
+    max-width: 340px;
+    word-break: break-word;
+  }
+  .scroll table tr.sub > td,
+  .scroll table td:has(.req-detail) {
+    white-space: normal;
+  }
+  .subscription-card th,
+  .subscription-card td {
+    padding: 8px 8px;
+  }
+  .pager {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}

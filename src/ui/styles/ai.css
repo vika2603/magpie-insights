@@ -236,7 +236,7 @@ body.is-ai header.bar .page-head {
 .ai-tool summary:hover {
   color: var(--fg-2);
 }
-/* the chevron (app.css) stays muted while the summary lights up */
+/* the chevron (figures.css) stays muted while the summary lights up */
 .ai-tool summary::before {
   border-color: var(--muted);
 }
@@ -1425,7 +1425,8 @@ body.is-ai header.bar .page-head {
   }
 }
 
-/* In a narrow panel a bar's note goes under its name, and a donut's legend under its ring (the card's note: app.css) */
+/* In a narrow panel a bar's note goes under its name, and a donut's legend under its ring (the card's note:
+   requests.css) */
 @container ai-panel (max-width: 300px) {
   .ai-vis-bar-top {
     flex-wrap: wrap;

@@ -38,8 +38,8 @@ function useThumbPosition(ref: React.RefObject<HTMLElement | null>, depKey: stri
 
 /**
  * One of `items`; `children` go after them in the group, such as a button for further choices. An item's third name is
- * a shorter one a narrow phone shows (.opt-short in app.css), with the full name as its label and title; its fourth, a
- * tooltip in place of that title.
+ * a shorter one a narrow phone shows (.opt-short in figures.css), with the full name as its label and title; its
+ * fourth, a tooltip in place of that title.
  */
 export function SegGroup<T extends string>({
   items,
@@ -143,7 +143,7 @@ const TAB_STEPS = ["", "cramped", "crowded", "packed", "cramped short", "packed 
 /** On a phone every tab keeps its text, at a size for a finger: full names with icons, full names alone, short
  * names with icons, then short names alone. */
 const PHONE_TAB_STEPS = ["", "plain", "short", "short plain"];
-/** The widths that take the header's phone layout in app.css. */
+/** The widths that take the header's phone layout in header.css. */
 const PHONE_WIDTHS = "(max-width: 720px)";
 
 const showsShortNames = (step: string) => step.split(" ").includes("short");

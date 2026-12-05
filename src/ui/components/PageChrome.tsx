@@ -31,7 +31,7 @@ const SHORT_VIEW_NAMES: Record<ViewId, string> = {
 };
 
 /** The page's sticky header: Back and Forward, the view tabs, and the page's actions. On a phone, Back, Forward,
- * Refresh, Copy CSV and Settings move into the header's menu (app.css), which takes the settings dot. */
+ * Refresh, Copy CSV and Settings move into the header's menu (header.css), which takes the settings dot. */
 export const PageHeader = memo(function PageHeader({
   steps,
   current,

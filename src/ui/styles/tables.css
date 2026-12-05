@@ -1,0 +1,670 @@
+/* Tables and their boxes, sort headers, pinned and cut columns, ranking rows on a phone, share bars and a chart's
+   image tools. */
+/* ============================== Tables, share micro-bars and charts ============================== */
+tbody tr.picked td {
+  background: var(--sel);
+}
+.subscription-card table {
+  font-size: 12px;
+}
+.subscription-card th,
+.subscription-card td {
+  padding: 7px 8px;
+  border-bottom-color: var(--line-2);
+}
+.subscription-card th {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-2);
+}
+.subscription-card th:first-child,
+.subscription-card td:first-child {
+  padding-left: 0;
+}
+.subscription-card th:last-child,
+.subscription-card td:last-child {
+  padding-right: 0;
+}
+.subscription-card tr:last-child td {
+  border-bottom: 0;
+}
+td.n,
+th.n {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+td.n {
+  white-space: nowrap;
+}
+td.cost-strong {
+  font-weight: 600;
+  color: var(--fg);
+}
+td.share {
+  width: 64px;
+  padding-left: 0;
+}
+td.limit {
+  min-width: 180px;
+}
+td.limit .quota + .quota {
+  margin-top: 6px;
+}
+tbody tr[tabindex] {
+  cursor: pointer;
+}
+tbody tr[tabindex]:hover td {
+  background: var(--pill);
+}
+/* Rows and blocks made reachable with Tab (pressable): the ring sits inside, so a card or scroll box never cuts it */
+[tabindex="0"]:focus-visible {
+  outline: var(--ring-w) solid var(--accent);
+  outline-offset: calc(-1 * var(--ring-w));
+}
+.chart rect.bar-hit:focus-visible {
+  outline: none;
+  fill: color-mix(in srgb, var(--accent) 10%, transparent);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+/* A sortable column's header is a button that looks like the header text */
+.th-sort {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+/* ArrowIcon after a link's or a sort header's text */
+.arrow-icon {
+  flex: none;
+  margin-left: 3px;
+  vertical-align: -1px;
+}
+.ai-quick-row-arrow .arrow-icon {
+  margin-left: 0;
+}
+.th-sort:hover,
+th[aria-sort] .th-sort {
+  color: var(--fg);
+}
+/* A link-like action inside running text */
+.inline-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.inline-link:hover {
+  text-decoration: underline;
+}
+/* A row's action as a 24px icon button, named by its tooltip and aria-label */
+.text.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  vertical-align: middle;
+}
+tfoot td {
+  font-weight: 600;
+  border-bottom: 0;
+}
+/* magpie's .empty-state; a table's own cell padding and alignment would otherwise win over it */
+.empty-state {
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--muted);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.empty-state b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--fg);
+  font-weight: calc(500 + var(--ui-shift, 0));
+}
+.empty-row td.empty-state {
+  padding: 28px 16px;
+  text-align: center;
+  white-space: normal;
+  border-bottom: 0;
+}
+.chart-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+/* TableScroll (.tbl): the table's box, a copy of its header row and, for a table wider than its card, a bar of its
+   own. The copy shares the box's grid cell, over the table's own header row: it sticks under the page's header
+   (--bar-h) while the rows scroll by and leaves with the table's last row. Box, copy and bar scroll sideways
+   together. */
+.tbl {
+  /* how far the columns cut on the right fade out */
+  --fade-w: 32px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
+}
+.tbl > .scroll,
+.tbl > .tbl-head {
+  grid-area: 1 / 1;
+}
+.scroll,
+.tbl-head-view {
+  overflow-x: auto;
+}
+/* Neither box shows a bar of its own, wide or not: WebKit keeps the scroll bar style a box had when its bar was
+   made, so hiding it once the table turns out wide would leave both bars. */
+.scroll::-webkit-scrollbar,
+.tbl-head-view::-webkit-scrollbar {
+  height: 0;
+}
+.tbl-head {
+  position: sticky;
+  top: var(--bar-h, 0px);
+  z-index: 2;
+  align-self: start;
+  background: var(--cell-bg, var(--card));
+}
+/* The keyboard works the table's own header row, so the copy steps aside while that row holds the focus, which
+   brings the row out from under the page's header. */
+.tbl:has(> .scroll > table > thead :focus-visible) > .tbl-head {
+  visibility: hidden;
+}
+.tbl > .scroll > table > thead th {
+  scroll-margin-top: var(--bar-h, 0px);
+}
+/* A wide table's bar, as magpie's .led-hscroll: under the table, or on the window's bottom edge while the table
+   runs past it. Its grid area spans the table, the room it may move in. */
+.tbl.wide {
+  grid-template-rows: auto 10px;
+}
+.hscroll {
+  grid-area: 1 / 1 / 3;
+  align-self: end;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* the bar alone, drawn by the shared scroll bar rule in magpie.css */
+  height: 8px;
+  background: var(--card);
+}
+.hscroll > div {
+  height: 1px;
+}
+/* Headers keep one line, as magpie's do. */
+.tbl th,
+.subscription-card th {
+  white-space: nowrap;
+}
+/* While columns lie to its left, the first column stays in view, a rule on its edge, as the others scroll sideways.
+   It sticks only then, and TableScroll marks the box in the frame of the scroll that needs it: in WebKit, scrolling
+   a tall table whose every row holds a sticky cell stalls now and then for up to a second. Weighing no more than a
+   class, the rule lets a row's hover, pick or open shade reach this cell as the rest of the row. */
+:where(
+    .tbl.more-left > .scroll > table > * > tr:not(.sub, .empty-row),
+    .tbl.more-left > .tbl-head > .tbl-head-view > table > thead > tr
+  )
+  > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--cell-bg, var(--card));
+  box-shadow: inset -1px 0 0 var(--line);
+}
+/* A first column of names the reader narrowed (TableScroll's names-cut, one choice for every table): each cell holds
+   one line cut with an ellipsis, its title whole, so more figures fit beside it. On a phone the column is 80px wide,
+   eight characters of a model id, which tell claude-o… from claude-s…. A cell's max-width alone leaves WebKit's
+   column as wide as before, so the width is set as well. The header's cell keeps room on its right for the switch.
+   The box's left padding moves into the column's cells, which cover it themselves while stuck: they clip the
+   ::before that covers it otherwise. */
+:is(.tbl.names-cut > .scroll, .tbl.names-cut > .tbl-head > .tbl-head-view) {
+  padding-left: 0;
+}
+:is(.tbl.names-cut > .scroll, .tbl.names-cut > .tbl-head > .tbl-head-view)
+  > table
+  > *
+  > tr:not(.sub, .empty-row, .aa-fold)
+  > :first-child {
+  width: 68px;
+  max-width: 68px;
+  padding-left: var(--box-pad, 0px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is(.tbl.names-cut > .scroll, .tbl.names-cut > .tbl-head > .tbl-head-view)
+  > table
+  > thead
+  > tr:not(.sub, .empty-row, .aa-fold)
+  > :first-child {
+  width: 50px;
+  max-width: 50px;
+  padding-right: 26px;
+}
+/* Inline, a name and what follows it on its line share the cell's ellipsis; as boxes of their own, the ellipsis
+   would hide the name whole. */
+.tbl.names-cut > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold) > :first-child span:not(.caret) {
+  display: inline;
+}
+.tbl.names-cut > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold) > :first-child div {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:is(.tbl.names-cut > .scroll, .tbl.names-cut > .tbl-head > .tbl-head-view)
+  > table
+  > thead
+  > tr
+  > :first-child
+  > .th-sort {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+/* an open row's details start where the names do, and stay there as the columns scroll */
+.tbl.names-cut > .scroll > table > tbody > tr.sub > td {
+  padding-left: var(--box-pad, 0px);
+}
+.tbl.wide.names-cut > .scroll > table > tbody > tr.sub > td > * {
+  left: var(--box-pad, 0px);
+}
+/* The switch that narrows the name column or shows it whole: a knob at the column's right end in the header row,
+   2px inside its edge so the next column's header stays whole, sticking as the header row's copy does, so it never
+   lies over a row's figures. It shows while the column is stuck or narrowed. */
+.name-fold-bar {
+  grid-area: 1 / 1;
+  position: sticky;
+  top: var(--bar-h, 0px);
+  z-index: 3;
+  align-self: start;
+  pointer-events: none;
+}
+.name-fold {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ctl-fg);
+  cursor: pointer;
+  translate: calc(-50% - 12px) -50%;
+  visibility: hidden;
+  pointer-events: auto;
+}
+.tbl:is(.more-left, .names-cut) > .name-fold-bar > .name-fold {
+  visibility: visible;
+}
+/* raised as a segmented control's thumb, on the card's shade so a header under it never shows through */
+.name-fold-knob {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: linear-gradient(var(--seg-thumb), var(--seg-thumb)) var(--card);
+  box-shadow: var(--seg-edge);
+}
+.name-fold:hover {
+  color: var(--fg);
+}
+.name-fold:focus-visible {
+  outline: none;
+}
+.name-fold:focus-visible > .name-fold-knob {
+  outline: var(--ring-w) solid var(--accent);
+  outline-offset: var(--ring-off);
+}
+/* Columns cut on the right fade into the card's shade under a band laid over the box's right edge, which stays as
+   the columns scroll. A mask on the box would fade them as well, but WebKit composites a mask as tall as the table,
+   and drawing it stalls scrolling now and then for hundreds of milliseconds. */
+.tbl.more-right::after {
+  content: "";
+  grid-area: 1 / 1;
+  justify-self: end;
+  width: var(--fade-w);
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--cell-bg, var(--card)));
+}
+/* Low-value columns leave a narrow table (.opt-col below 980px, .opt-col-sm below 800px); what they held moves
+   into a neighbouring cell as a .narrow-only line where it still matters. */
+/* a long model or key name keeps one line and ends in an ellipsis; its title holds it whole */
+.clip {
+  display: inline-block;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+div.clip {
+  display: block;
+}
+/* A name cut to a cap (.clip, .sess-id, .folder-tag, a cell's .brand-inline) still sets its column's minimum width
+   at that cap, so headers and figures in a wider font than the Mac's push the table past its box. Wrapped in .cut,
+   it adds nothing to that minimum: it takes up to its cap while the table has room and gives way before the table
+   outgrows the box. Names that share a line share one .cut, which lays them out in one row within the cell's width,
+   a space apart and bottom-aligned as on a line of text. On a phone the tables scroll sideways instead, and the
+   names keep their caps, but for a ranking table's (.phone-list), which never scrolls. */
+@media (min-width: 721px) {
+  .cut {
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, max-content);
+    column-gap: 0.25em;
+    align-items: end;
+    vertical-align: bottom;
+  }
+}
+/* In the request log the gateway key, which readers scan the log for, keeps its cap while the table fits its card.
+   The provider and account, shown on a wide card, take at most 160px: the provider wraps and the account is cut.
+   An error message adds nothing to its column's width (contain: inline-size), so it wraps within the width the
+   model's names give that column instead of widening it. */
+.provider-account {
+  max-width: 160px;
+  overflow-wrap: anywhere;
+}
+tr.req-row .msg {
+  contain: inline-size;
+}
+.narrow-only,
+.th-short {
+  display: none;
+}
+/* a long key name takes at most a share of the table's box, so the ranking fits its card at every width; its title
+   holds it whole (narrow tables cut it shorter below) */
+span.cell-name {
+  display: inline-block;
+  max-width: min(320px, 28cqw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+@container (max-width: 980px) {
+  .opt-col,
+  .th-full {
+    display: none;
+  }
+  .th-short {
+    display: inline;
+  }
+  .narrow-only {
+    display: block;
+  }
+  .clip,
+  td .brand-inline {
+    max-width: 170px;
+  }
+  .scroll .msg {
+    max-width: 280px;
+  }
+  span.cell-name {
+    max-width: 170px;
+  }
+}
+@container (max-width: 800px) {
+  .opt-col-sm {
+    display: none;
+  }
+  .scroll td.share-cell {
+    min-width: 0;
+  }
+  .scroll td.share-cell .quota-track {
+    display: none;
+  }
+  .clip,
+  td .brand-inline {
+    max-width: 130px;
+  }
+  .scroll .msg {
+    min-width: 130px;
+    max-width: 240px;
+  }
+}
+/* A ranking table on a phone (.phone-list) shows on each row its name and the figure it ranks by, with any other
+   column marked .phone-keep, and an open row's details list the rest (PhoneFigs) and the controls the hidden cells
+   hold (.phone-acts). With every column the ranked figure would lie past the screen's right edge, or a column be cut
+   mid-figure. A table whose header sorts it picks its column in a group of its own there (.phone-sort). */
+.phone-figs,
+.phone-acts,
+.phone-rank,
+.segs.phone-sort {
+  display: none;
+}
+@media (max-width: 599.98px) {
+  :is(
+      .tbl.phone-list > .scroll > table > * > tr:not(.sub, .empty-row),
+      .tbl.phone-list > .tbl-head > .tbl-head-view > table > thead > tr
+    )
+    > :not(:first-child, .phone-keep) {
+    display: none;
+  }
+  /* a kept column shows though a narrow box leaves its kind out (.opt-col) */
+  :is(
+      .tbl.phone-list > .scroll > table > * > tr:not(.sub, .empty-row),
+      .tbl.phone-list > .tbl-head > .tbl-head-view > table > thead > tr
+    )
+    > .phone-keep {
+    display: table-cell;
+  }
+  /* the row's last shown cell meets the box's edge, as a table's last column does */
+  .tbl.phone-list > :is(.scroll, .tbl-head > .tbl-head-view) > table > * > tr > .phone-keep:not(:has(~ .phone-keep)) {
+    padding-right: 0;
+  }
+  /* the name takes the room the ranked figure leaves; another name a row keeps, as the log's key, at most a third */
+  .tbl.phone-list > .scroll > table > tbody > tr > td:first-child :is(.clip, span.cell-name) {
+    max-width: min(280px, 60cqw);
+  }
+  .tbl.phone-list > .scroll > table > tbody > tr > td.phone-keep .clip {
+    max-width: 30cqw;
+  }
+  .tbl.phone-list > .scroll > table > tbody > tr:not(.sub) > td .cut {
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, max-content);
+    column-gap: 0.25em;
+    align-items: end;
+    vertical-align: bottom;
+  }
+  .phone-figs {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 8px 12px;
+    margin: 2px 0 10px;
+    font-size: 12px;
+    white-space: normal;
+  }
+  .phone-figs > .wide {
+    grid-column: 1 / -1;
+  }
+  .phone-figs dt {
+    color: var(--muted);
+    font-size: 10.5px;
+  }
+  .phone-figs dd {
+    margin: 1px 0 0;
+    color: var(--fg);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .phone-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 10px;
+  }
+  .phone-acts > .text.action {
+    gap: 5px;
+  }
+  .segs.phone-sort {
+    display: inline-flex;
+  }
+}
+/* A model id in Usage's tables shows whole while its table has room: the rows of one provider differ only past
+   its prefix, and the caps above would cut them there. Wrapped in .cut, it still gives way before the table outgrows
+   its card. Narrower, where .cut does not give way, it keeps those caps, so its row's cost stays beside it. */
+@media (min-width: 721px) {
+  .clip.model-name,
+  td .brand-inline.model-name {
+    max-width: 280px;
+  }
+}
+.msg {
+  min-width: 180px;
+  max-width: 420px;
+  color: var(--fg-2);
+  /* a message wraps within its width, in a cell that keeps one line too: a long one would reach past the table */
+  white-space: normal;
+  word-break: break-word;
+}
+.heat small {
+  display: block;
+  /* on a heat cell's accent tint, up to 30%, --fg-2 falls below 4.5:1 with a pale accent in dark; --fg keeps it */
+  color: var(--fg);
+  font-size: 10.5px;
+}
+.pager {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  align-items: center;
+  padding-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.foot {
+  margin: 16px 0 0;
+  font-size: 10.5px;
+  color: var(--ctl-fg);
+}
+
+/* Soft share micro-bar in the cost column */
+.cost-bar-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 72px;
+}
+.cost-mini-bar {
+  width: 100%;
+  height: 2.5px;
+  margin-top: 3px;
+  border-radius: 999px;
+  background: var(--pill);
+  overflow: hidden;
+}
+.cost-mini-bar i {
+  display: block;
+  height: 100%;
+  margin-left: auto;
+  border-radius: 999px;
+  background: var(--brand-amber);
+  opacity: 0.82;
+}
+
+.chart > svg {
+  display: block;
+  width: 100%;
+}
+.chart text {
+  fill: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.chart .grid {
+  stroke: var(--line-2);
+}
+.chart .axis {
+  stroke: var(--line);
+}
+/* Copy and Save as an image (ChartImageTools) in a chart's top right corner, shown while the pointer or the focus
+   is on the chart, or a note of what they did is up */
+.chart,
+.ai-vis-donut,
+.ai-vis-trend {
+  position: relative;
+}
+.chart-tools {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--card);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+:is(.chart, .ai-vis-donut, .ai-vis-trend):hover > .chart-tools,
+.chart-tools:focus-within,
+.chart-tools.shown {
+  opacity: 1;
+}
+@media (hover: none) {
+  .chart-tools {
+    opacity: 1;
+  }
+}
+.chart-tools-note {
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.chart-tools-note:empty {
+  display: none;
+}
+.chart-tools-note.bad {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--red-ink);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--fg-2);
+}
+.legend b {
+  font-weight: 500;
+  color: var(--fg);
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  margin-right: 6px;
+}
+.heat-tip {
+  position: fixed;
+  z-index: 40;
+}

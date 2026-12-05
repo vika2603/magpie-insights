@@ -1,0 +1,342 @@
+/* Changes, linked charts and badges; request and session details, plain table rules, live traffic, cooldowns,
+   request times and an AI panel's card note. */
+/* Change from the previous period */
+.delta {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  margin-top: 1px;
+}
+.delta.up {
+  color: var(--amber-ink);
+}
+.delta.down {
+  color: var(--green-ink);
+}
+
+/* Linked trend chart and clickable bars */
+.chart rect.seg-bar {
+  transition: opacity 0.12s;
+}
+.chart.dimming rect.seg-bar {
+  opacity: 0.22;
+}
+.chart.dimming rect.seg-bar.lit {
+  opacity: 1;
+}
+.chart rect.bar-hit {
+  cursor: pointer;
+}
+.ranking .quota {
+  padding: 4px 7px;
+  margin: -4px -7px;
+  border-radius: 7px;
+  transition:
+    background 0.12s,
+    opacity 0.12s;
+}
+.ranking .quota:hover {
+  background: var(--pill);
+}
+.ranking .quota.other {
+  cursor: default;
+}
+.ranking .quota.other:hover {
+  background: none;
+}
+
+/* Badges and usage curves */
+.badge {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.badge.danger {
+  background: var(--red-soft);
+  color: var(--red-ink);
+}
+.badge.warn {
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+}
+.badge.ok {
+  background: var(--green-soft);
+  color: var(--green-ink);
+}
+/* Request details and session views */
+.req-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 6px;
+}
+.tok-cell {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tok-sub {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.stop-tag {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--pill);
+  color: var(--fg-2);
+  font-size: 10.5px;
+  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
+}
+.ok-dot,
+.err-dot,
+.warn-dot,
+.muted-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: 1px;
+}
+.ok-dot {
+  background: var(--green);
+}
+.err-dot {
+  background: var(--red);
+}
+.warn-dot {
+  background: var(--amber);
+}
+.muted-dot {
+  background: var(--faint);
+}
+/* a long session id ends in an ellipsis, so a cut one never reads as whole; its title holds it whole */
+.sess-id {
+  display: inline-block;
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--accent-ink);
+}
+
+/* Plain element rules, not wrapped in :where(): they outweigh the bridge's :where() base rules, so they apply with or
+   without the bridge, which supplies what they leave unset. */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+th {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-2);
+  border-bottom: 1px solid var(--line);
+}
+td {
+  border-bottom: 1px solid var(--line-2);
+}
+a {
+  color: var(--accent-ink);
+  text-decoration: none;
+  cursor: pointer;
+}
+a:hover {
+  text-decoration: underline;
+}
+
+.is-focus {
+  scroll-margin-top: 64px;
+}
+
+/* Live traffic (trace routing decisions and prompt token breakdown) */
+.folder-tag {
+  display: inline-block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--pill);
+  color: var(--fg-2);
+  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
+  font-size: 10.5px;
+}
+/* The model and routing cells take a share of the table's box, so beside magpie's sidebar the table keeps to its
+   card and the duration stays in view; 16cqw is within their caps at every width. */
+.live-table td.live-shrink :is(.clip, .folder-tag) {
+  max-width: min(200px, 16cqw);
+}
+.live-table td.live-shrink .folder-tag {
+  max-width: min(180px, 16cqw);
+}
+/* An account cooling down, drawn as magpie draws an account (.ag-acc): its alias or address, cut short rather than
+   widening the row. */
+.cooldowns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.acct-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--fg-2);
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.acct-chip .v {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.acct-chip .when {
+  flex: none;
+  color: var(--amber-ink);
+}
+.prompt-bar {
+  display: flex;
+  height: 6px;
+  width: 110px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--pill);
+  margin: 4px 0 0 auto;
+}
+.prompt-bar i {
+  display: block;
+  height: 100%;
+}
+.prompt-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 11.5px;
+  color: var(--fg-2);
+  margin-top: 8px;
+}
+.prompt-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.live-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 16px;
+  margin-top: 8px;
+}
+.live-box {
+  padding: 4px 0;
+  font-size: 11.5px;
+}
+.live-box > b {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.live-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.live-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.live-item .k {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+.live-item .v {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+.req-row {
+  cursor: pointer;
+}
+/* A request's time is as wide as it is written in records and live traffic alike; the room a table has to spare
+   goes to its names. */
+.time-col {
+  width: 1%;
+}
+.req-detail {
+  padding: 2px 0 4px;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.req-detail-err {
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--red-soft);
+  color: var(--red-ink);
+  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.btn-primary {
+  height: 28px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 0.12s;
+}
+.btn-primary:hover {
+  opacity: 0.9;
+}
+.btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* In a narrow AI dashboard panel the card's note goes under its title. Kept here rather than in ai.css so that the
+   phone rule in phone.css, of equal specificity and later in the cascade, still sets the gap under the title. */
+@container ai-panel (max-width: 300px) {
+  .subscription-head {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .subscription-head > .plan {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+}

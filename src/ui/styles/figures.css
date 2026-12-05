@@ -1,0 +1,417 @@
+/* Brand dots and coloured figures, the four text levels, the Usage tiles, two-column areas, stat rows and quota
+   figures. */
+/* ============================== Brand color dots and semantically colored components ============================== */
+.brand-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  vertical-align: middle;
+}
+.brand-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.brand-inline > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+td .brand-inline {
+  max-width: 200px;
+}
+.brand-inline > .faint {
+  flex: none;
+}
+
+.hit-good {
+  color: var(--green-ink);
+  font-weight: 600;
+}
+.hit-mid {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.hit-low {
+  color: var(--amber-ink);
+  font-weight: 600;
+}
+
+.live-pulse {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  margin-right: 5px;
+  vertical-align: 1px;
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 55%, transparent);
+  animation: live-ring 1.8s ease-out infinite;
+}
+@keyframes live-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 55%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+/* ============================== 4-level text hierarchy and Usage KPI cards ============================== */
+.section {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 16px 0 8px;
+  font-size: 11.5px;
+}
+.section .label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-2);
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+}
+/* a section's switch keeps every option in view; its note gives way */
+.section > .segs {
+  flex: none;
+}
+/* A switch's option with a short name (SegGroup) shows it only where the full names would not fit a phone's row */
+.segs .opt-short {
+  display: none;
+}
+@media (max-width: 479.98px) {
+  .segs .opt:has(> .opt-short) > .opt-long {
+    display: none;
+  }
+  .segs .opt-short {
+    display: inline;
+  }
+}
+.subscription-card {
+  margin-top: 12px;
+}
+.subscription-head .grow + .segs {
+  align-self: center;
+}
+.subscription-head b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+  letter-spacing: -0.01em;
+}
+/* a card's title keeps one line; its note gives way first */
+.subscription-head > b {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+/* the trend card's switches drop below its title and note when the card is narrow */
+.trend-card {
+  container-type: inline-size;
+}
+@container (max-width: 1080px) {
+  .trend-card > .subscription-head {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .trend-card .head-break {
+    flex-basis: 100%;
+  }
+}
+.subscription-head .plan {
+  text-transform: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* magpie's Usage tiles: one box split by 1px lines, every tile in one row of equal columns */
+.kpis {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 1px;
+  margin-top: 4px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.kpis .subscription-card {
+  margin: 0;
+  padding: 12px 14px 11px;
+  border: 0;
+  border-radius: 0;
+  display: flex;
+  flex-direction: column;
+}
+.kpis.empty {
+  display: block;
+  background: var(--card);
+}
+/* magpie's .stats .none */
+.kpis.empty .empty-state {
+  padding: 18px 16px;
+  line-height: 1.5;
+}
+/* magpie's .kpi: the number first, its small-capitals label below */
+.kpi-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 6px;
+  margin: 3px 0 4px;
+}
+.kpi-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+/* a tile's link to its figure broken down, no taller than the label beside it */
+.kpi-head .kpi-link {
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 4px;
+  margin-right: -4px;
+}
+.kpi-value {
+  font-size: 20px;
+  font-weight: calc(600 + var(--ui-shift, 0));
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kpi-sub {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+/* a label and its figure move to the next line together; only a pair wider than the tile wraps within */
+.kpi-sub .kv {
+  display: inline-block;
+  max-width: 100%;
+}
+.kpi-sub strong {
+  color: var(--fg-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+/* One line of fixed height, as magpie's .kpi small, with or without a comparison: a label that wrapped, or a tile
+   without a foot, would change the row's height, and move the page below, when another period's data lands */
+.kpi-foot {
+  margin-top: auto;
+  padding-top: 9px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 16px;
+  line-height: 16px;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.kpi-foot .delta-pill {
+  flex: none;
+  line-height: 14px;
+}
+.kpi-vs {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A tile too narrow for the comparison's label names only the value it is compared with; the title says which. */
+.kpi-card {
+  container-type: inline-size;
+}
+.kpi-vs-short {
+  display: none;
+}
+@container (max-width: 250px) {
+  .kpi-vs-full {
+    display: none;
+  }
+  .kpi-vs-short {
+    display: inline;
+  }
+}
+/* The tile's chevron, at the end of its figure's line, opens every figure of the tile (KpiTile) */
+.kpi-card {
+  position: relative;
+}
+.kpi-card > .kpi-value {
+  padding-right: 22px;
+}
+/* a tile's sub-line keeps to one line, whatever the period's figures (KpiSub) */
+.kpi-card > .kpi-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kpi-card > .kpi-sub .kv {
+  display: inline;
+}
+.kpi-open {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+}
+.kpi-open[aria-expanded="true"] {
+  color: var(--fg);
+  background: var(--pill);
+}
+.kpi-pop {
+  padding-top: 10px;
+  outline: none;
+}
+.kpi-pop-name {
+  padding: 0 15px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.pop .kpi-pop-lines li {
+  justify-content: space-between;
+  color: var(--fg-2);
+}
+.kpi-pop-lines .kv {
+  display: flex;
+  flex: 1;
+  justify-content: space-between;
+  gap: 12px;
+}
+.kpi-pop-lines strong {
+  color: var(--fg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+/* a line of words, such as what a figure rests on, wraps in the popover's width */
+.pop .kpi-pop-lines li:has(> .kpi-pop-note) {
+  height: auto;
+  padding-top: 2px;
+  padding-bottom: 6px;
+  white-space: normal;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.delta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.delta-pill.good {
+  background: var(--green-soft);
+  color: var(--green-ink);
+}
+.delta-pill.warn {
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+}
+.delta-pill.bad {
+  background: var(--red-soft);
+  color: var(--red-ink);
+}
+.delta-pill.neutral {
+  background: var(--pill);
+  color: var(--fg-2);
+}
+
+/* ============================== Two-column areas, stat rows and quota figures ============================== */
+.cols {
+  display: grid;
+  /* side by side from about 1160px wide; below that each table gets the full width */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr));
+  gap: 12px;
+}
+.acct-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-2);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.acct-stats.first {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
+}
+.acct-stats.inline {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.acct-stats b {
+  display: block;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 1px;
+}
+.acct-stats .stat-cost b {
+  font-size: 15px;
+  color: var(--fg);
+}
+
+/* <details> disclosures draw no marker; an AI tool call draws a chevron that turns down while open */
+.ai-tool > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+.ai-tool > summary::-webkit-details-marker {
+  display: none;
+}
+.ai-tool > summary::before {
+  content: "";
+  width: 4.5px;
+  height: 4.5px;
+  margin-left: 1px;
+  margin-right: 2px;
+  border-right: 1.4px solid currentColor;
+  border-bottom: 1.4px solid currentColor;
+  border-radius: 0.5px;
+  transform: rotate(-45deg);
+  transition: transform 0.14s var(--ease);
+  flex-shrink: 0;
+}
+.ai-tool[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+/* A quota figure coloured by usage level */
+.quota-n.warn {
+  color: var(--amber-ink) !important;
+}
+.quota-n.danger {
+  color: var(--red-ink) !important;
+}
+.quota-n.ok {
+  color: var(--green-ink) !important;
+}

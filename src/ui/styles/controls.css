@@ -1,0 +1,281 @@
+/* The loading bar, text fields, a row's open details, the toast, the contrast of switches and badges, and session
+   cells. */
+/* A view or part of one being loaded: magpie's indeterminate bar (.si-bar), a tinted track a sweep runs along, on
+   the header's lower edge, where the view stage begins and which stays in view however far the page is scrolled.
+   Drawn over the edge, it moves nothing. */
+body.busy .page-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background:
+    linear-gradient(90deg, transparent, var(--accent)) no-repeat,
+    color-mix(in srgb, var(--accent) 10%, transparent);
+  /* the sweep is 22% wide; -28% and 158% put it just past either end */
+  background-size:
+    22% 100%,
+    auto;
+  animation:
+    busy-sweep 2.2s cubic-bezier(0.5, 0, 0.3, 1) infinite,
+    busy-in 0.2s ease-out;
+  pointer-events: none;
+}
+@keyframes busy-sweep {
+  from {
+    background-position:
+      -28% 0,
+      0 0;
+  }
+  to {
+    background-position:
+      158% 0,
+      0 0;
+  }
+}
+@keyframes busy-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes busy-pulse {
+  to {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.busy .page-head::after {
+    background: var(--accent);
+    animation: busy-pulse 0.8s linear infinite alternate;
+  }
+}
+
+.trend-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 288px;
+  gap: 20px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .trend-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.ranking {
+  display: grid;
+  /* one column as wide as the card: an auto column takes the longest name's width and pushes the figures out */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  align-content: start;
+}
+.ranking .quota-labels {
+  flex-wrap: nowrap;
+}
+.ranking .quota-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ranking .quota-n {
+  flex: none;
+}
+.ranking .quota {
+  cursor: pointer;
+}
+.ranking .dot {
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+}
+/* A text field is told apart from the page by its border alone, which needs 3:1 (WCAG 1.4.11); magpie's --line is
+   about 1.2:1. The popups' searches, the calendar's times, the settings fields and the AI composer take the same
+   border. */
+.search-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  padding: 0 9px;
+  border: 1px solid var(--muted);
+  border-radius: 7px;
+  background: var(--card-2);
+  color: var(--muted);
+  transition: border-color 0.14s;
+}
+.search-box:focus-within {
+  border-color: var(--accent);
+  color: var(--fg-2);
+}
+/* the field fills its box's height, so its own target is as tall as the box */
+.search-box input {
+  align-self: stretch;
+  border: 0;
+  background: none;
+  padding: 0;
+  width: 196px;
+  font-size: 12px;
+  outline: none;
+  color: var(--fg);
+}
+.caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: -1.5px;
+  color: var(--muted);
+  flex-shrink: 0;
+  transition:
+    transform 0.16s var(--ease),
+    color 0.14s;
+}
+.caret.open {
+  transform: rotate(90deg);
+  color: var(--fg);
+}
+tr:hover .caret {
+  color: var(--fg-2);
+}
+/* An open row and its details are one block of one neutral shade, with no rule or box of their own; a table in the
+   details takes the shade too (--cell-bg) */
+tbody tr[aria-expanded="true"] > td,
+tr.sub > td {
+  --cell-bg: var(--card-2);
+  background: var(--card-2);
+}
+tr.sub > td {
+  padding: 0 0 10px;
+}
+/* A row's details take the width its table has and never set it: what they hold counts for nothing in the
+   columns' widths, so opening a row moves no column */
+tr.sub > td > * {
+  contain: inline-size;
+  overflow-wrap: anywhere;
+}
+/* In a table wider than its box, they stay in the box's view as the columns scroll by, clear of the fade on its
+   right */
+.tbl.wide > .scroll > table > tbody > tr.sub > td > * {
+  position: sticky;
+  left: 0;
+  max-width: calc(100cqw - var(--box-pad, 0px) - var(--fade-w));
+}
+/* details start at the row's own left edge, as its first cell does */
+.sub-panel {
+  padding: 8px 0 0;
+}
+.sub-panel .chip {
+  height: 22px;
+  font-size: 11px;
+}
+td.share-cell {
+  min-width: 110px;
+}
+td.share-cell .quota-track {
+  display: inline-block;
+  width: 56px;
+  vertical-align: middle;
+  margin-right: 8px;
+}
+td.picked-cell {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.toast {
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  font-size: 12px;
+  z-index: 700;
+}
+/* A toast with a button, such as Undo, takes the pointer */
+.toast.has-action {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding-right: 4px;
+  pointer-events: auto;
+}
+.toast-action {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: calc(600 + var(--ui-shift, 0));
+  cursor: pointer;
+}
+.toast-action:hover {
+  background: var(--pill);
+}
+@media (hover: none), (pointer: coarse) {
+  .toast-action {
+    height: 44px;
+    margin-block: -10px;
+  }
+}
+.section .segs {
+  margin-right: 4px;
+}
+/* magpie's .opt is --muted, 3.3:1 on a light pill; the plugin's switches take the controls' --ctl-fg for 4.5:1 */
+.segs .opt:not(.on) {
+  color: var(--ctl-fg);
+}
+.segs .opt:hover:not(.on) {
+  color: var(--fg);
+}
+/* magpie's badges, chip hover, pace warning and today mark take the raw semantic colours, 3.7-4.5:1 in light */
+.badge {
+  color: var(--amber-ink);
+}
+.chip:hover {
+  color: var(--accent-ink);
+}
+.quota-reset .quota-pace.over {
+  color: var(--amber-ink);
+}
+.notice {
+  margin: 8px 0 4px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: var(--card-2);
+  border: 1px solid var(--line-2);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px 24px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-2);
+}
+/* a ranking row's hover shade reaches 7px past its text, which at a row's edges would pass the table's box */
+tr.sub .parts {
+  padding-inline: 7px;
+}
+.subscription-head .label + .text.action {
+  margin-left: -4px;
+}
+.subscription-card > .segs {
+  margin: 12px 0 4px;
+}
+:where(tr:not(.sub)) > td:first-child .mono,
+.cell-name {
+  white-space: nowrap;
+}
+/* a session keeps its id and its time on one line each, as magpie's tables keep cells; its folder takes a share of
+   the table's box, so from 1000px the table fits its card */
+td.sess-cell {
+  white-space: nowrap;
+}
+td.sess-cell .folder-tag {
+  max-width: min(180px, 14cqw);
+}
+.legend.inline {
+  margin-top: 0;
+}

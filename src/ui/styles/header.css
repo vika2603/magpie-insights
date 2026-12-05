@@ -1,0 +1,274 @@
+/* The page's header: the view switch and its steps for a narrower header, the icon buttons, the header's menu and
+   the notice of a new build. */
+/* ============================== Layer 1: global top bar (magpie's header view switch and icon buttons) ============================== */
+header.bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  margin: 0 -16px;
+  padding: 0 16px;
+  background: var(--nav-bg);
+}
+/* The header's lines and the busy bar are as wide as the content under them, in every view */
+.page-head {
+  position: relative;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+}
+.head-global {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+/* magpie's header actions (.icon): 26px icon-only buttons, the name in the tooltip */
+.head-global .text {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--ctl-fg);
+  transition:
+    color 0.12s,
+    background-color 0.12s;
+}
+.head-global .text:hover,
+.head-global .text.on {
+  color: var(--fg);
+  background: var(--pill);
+}
+.head-global .btn-txt {
+  display: none;
+}
+.head-global .text:disabled {
+  color: var(--faint);
+  background: none;
+  cursor: default;
+}
+/* Back and Forward sit at the start of the bar, closer to each other than to the view switch */
+.head-steps {
+  gap: 0;
+  margin-left: -4px;
+}
+.head-global .cfg-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--amber);
+}
+/* The menu button shows only on a phone, where its menu (PageMenu) holds Back, Forward, Refresh, Copy CSV and
+   Settings, and the button takes Settings' dot */
+.head-global .head-more {
+  display: none;
+}
+
+/* The view switch's box: while tabs lie out of view on one side, a band over that end fades them into the header's
+   ground, as a table's columns cut on the right fade (.tbl.more-right) */
+.ptabs-box {
+  --fade-w: 24px;
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.ptabs-box.more-left::before,
+.ptabs-box.more-right::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: var(--fade-w);
+  pointer-events: none;
+}
+.ptabs-box.more-left::before {
+  left: 0;
+  background: linear-gradient(to left, transparent, var(--nav-bg));
+}
+.ptabs-box.more-right::after {
+  right: 0;
+  background: linear-gradient(to right, transparent, var(--nav-bg));
+}
+
+/* The view switch, as magpie's header .seg: no track, only the open view's thumb */
+.ptabs {
+  position: relative;
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 0;
+  margin: 0;
+  padding: 2px;
+  border-radius: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.ptabs::-webkit-scrollbar {
+  display: none;
+}
+.ptabs > .thumb {
+  top: 2px;
+  bottom: 2px;
+  border-radius: 6px;
+  background: var(--mark-fill, var(--seg-thumb));
+  box-shadow: var(--seg-edge);
+  transition:
+    transform 0.2s var(--ease),
+    width 0.2s var(--ease),
+    opacity 0.15s;
+}
+.ptabs button {
+  flex: none;
+  gap: 5px;
+  height: 24px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--ctl-fg);
+  cursor: pointer;
+  transition: color 0.18s var(--ease);
+}
+/* magpie's steps for a header with less room (.top.cramped, .crowded, .packed); NavTabs picks one by measure */
+.ptabs.cramped button {
+  padding: 0 8px;
+}
+.ptabs.crowded button {
+  padding: 0 6px;
+  font-size: 12px;
+}
+.ptabs.packed button {
+  padding: 0 3px;
+  font-size: 11.5px;
+}
+.ptabs button:hover:not(.on) {
+  color: var(--fg);
+}
+.ptabs button.on {
+  color: var(--mark);
+  font-weight: calc(550 + var(--ui-shift, 0));
+}
+.ptabs button svg {
+  flex: none;
+}
+
+/* A phone's header: the tabs keep their text, at 44px square or wider for a finger, and the switch scrolls sideways
+   when they do not fit. NavTabs picks by measure whether they show their full or short names and their icons. */
+@media (max-width: 720px) {
+  .page-head {
+    height: 48px;
+    gap: 4px;
+  }
+  .page-head > .grow,
+  .head-steps,
+  .head-global .in-menu {
+    display: none;
+  }
+  .head-global .head-more {
+    display: inline-flex;
+  }
+  .head-global .text {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+  }
+  .head-global .cfg-dot {
+    top: 10px;
+    right: 10px;
+  }
+  .ptabs-box {
+    flex: 1 1 0;
+  }
+  .ptabs {
+    flex: 1 1 auto;
+    -webkit-overflow-scrolling: touch;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .ptabs > .thumb {
+    top: 8px;
+    bottom: 8px;
+    border-radius: 8px;
+  }
+  .ptabs button {
+    justify-content: center;
+    gap: 6px;
+    min-width: 44px;
+    height: 44px;
+    /* a two-character Chinese name and this padding come to the least width, 44px */
+    padding: 0 9px;
+    font-size: 13px;
+  }
+  .ptabs.plain button svg {
+    display: none;
+  }
+}
+
+/* Under the header's line while the service serves another build of the page (uiBuild.ts): what happened and the
+   reload that brings it, in view however far the page is scrolled */
+.build-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 4px;
+  padding: 5px 5px 5px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--card-2);
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.build-bar .btn-primary {
+  flex: none;
+  margin-left: auto;
+}
+
+/* The header's menu (PageMenu), in rows a finger can tap */
+.page-menu {
+  padding: 4px;
+}
+.page-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+.page-menu button svg {
+  flex: none;
+  color: var(--ctl-fg);
+}
+.page-menu button:hover:not(:disabled) {
+  background: var(--pop-hover);
+}
+.page-menu button:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+.page-menu button:disabled svg {
+  color: inherit;
+}
+.page-menu .cfg-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 999px;
+  background: var(--amber);
+}

@@ -116,7 +116,7 @@ const setNarrowNames = (on: boolean) => {
   for (const fn of narrowWatchers) fn();
 };
 
-/** Below this width a ranking table (.phone-list in app.css) shows each row's name and ranked figure alone, unscrolled. */
+/** Below this width a ranking table (.phone-list in tables.css) shows each row's name and ranked figure alone, unscrolled. */
 const RANKING_PHONE = "(max-width: 599.98px)";
 const watchRankingPhone = (fn: () => void) => {
   const q = window.matchMedia(RANKING_PHONE);
@@ -332,7 +332,7 @@ export function Pager({
 }
 
 /**
- * The figures a ranking table leaves out of its rows on a phone (.phone-list in app.css), for an open row's details:
+ * The figures a ranking table leaves out of its rows on a phone (.phone-list in tables.css), for an open row's details:
  * each under its column's name, a `wide` one, such as a model id, on a line of its own; then `children`, the controls
  * the hidden cells hold. Drawn on a phone only, where the rows show their name and ranked figure alone.
  */
