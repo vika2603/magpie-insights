@@ -74,3 +74,19 @@ test("a bold run streaming in without its closing ** yet parses in linear time, 
       "<strong><code>&lt;b&gt;x&lt;/b&gt;</code> and <code>y</code></strong>.</p>",
   );
 });
+
+test("a table's columns of figures keep each figure on one line, and a column with any words in it wraps", async () => {
+  const script = await rendererScript();
+  const { html } = await render(
+    script,
+    [
+      "| Cause | Count | Share | Cost | Version |",
+      "| --- | ---: | ---: | ---: | --- |",
+      "| Quota used up | 1,204 | 41.2% | $12.40 | 1.5.9 |",
+      "| Upstream overload | — | -3.5% | 1.2K | needs 1.5.19 |",
+    ].join("\n"),
+  );
+  const cols = (tag) => [...html.matchAll(new RegExp(`<${tag}( class="n")?>`, "g"))].map((m) => Boolean(m[1]));
+  assert.deepEqual(cols("th"), [false, true, true, true, false]);
+  assert.deepEqual(cols("td"), [false, true, true, true, false, false, true, true, true, false]);
+});

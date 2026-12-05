@@ -79,6 +79,10 @@
    changes. Its track is transparent and shows no thumb while nothing scrolls. */
 html {
   overflow-y: scroll;
+  /* iOS WebKit enlarges text in a block wider than the screen, such as a table that scrolls sideways; text keeps the
+     size its rules give it. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 body {
   max-width: 1440px;

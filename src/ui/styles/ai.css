@@ -681,6 +681,25 @@ body.is-ai header.bar .page-head {
 .ai-output td {
   padding: 5px 8px;
 }
+/* A reply's text cells wrap, also where a phone keeps a data table's cells on one line (.scroll table td), so the
+   table fits the reply; only its figures (td.n) and words too long for the column hold it wider. */
+.ai-output .md-table td {
+  white-space: normal;
+}
+.ai-output .md-table td.n {
+  white-space: nowrap;
+}
+/* A table that still scrolls fades on each side with columns out of view. A small table's mask costs little; the
+   data tables avoid one (.tbl.more-right) because WebKit draws it as tall as the table. */
+.ai-output .md-table.more-right {
+  mask-image: linear-gradient(to left, transparent, #000 24px);
+}
+.ai-output .md-table.more-left {
+  mask-image: linear-gradient(to right, transparent, #000 24px);
+}
+.ai-output .md-table.more-left.more-right {
+  mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent);
+}
 .ai-cursor {
   display: inline-block;
   width: 7px;
@@ -976,12 +995,6 @@ body.is-ai header.bar .page-head {
 @media (max-width: 720px) {
   body.is-ai header.bar {
     padding: 0 12px;
-  }
-  .ai-output table {
-    display: block;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    white-space: nowrap;
   }
 
   /* Full-screen AI assistant page on mobile: padding and safe areas */

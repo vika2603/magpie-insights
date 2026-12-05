@@ -317,6 +317,29 @@ const fileExpr = (name: string, type: string, bytes: Buffer): string =>
 /** The stub model's reply to "answer with code in bold": bold runs holding code spans, one of them with markup. */
 const E2E_BOLD_CODE = "Run **the `npm run check` script** first, then **`<b>x</b>` and `y`**.";
 
+/**
+ * The stub model's reply to "answer with tables": a table whose cause cells, with code in them, are far longer than a
+ * phone is wide beside columns of figures, then a table of more columns than a phone holds.
+ */
+const E2E_TABLES = [
+  "Failures by cause:",
+  "",
+  "| Cause | Count | Share | Account |",
+  "| --- | ---: | ---: | --- |",
+  "| Quota used up | 1,204 | 41.2% | acct-alpha |",
+  "| Upstream error or overload (mostly `overloaded_error` and `api_error 529`, at the evening peak) | 873 | 29.9% | acct-beta |",
+  "| The account lacks the model (such as `gemini-4-neon-high`, `claude-opus-5-5-thinking`) | 512 | 17.5% | acct-gamma |",
+  "| The local agent's version is too old (1.5.9, at least 1.5.19 is needed) | 330 | 11.3% | local |",
+  "",
+  "By hour:",
+  "",
+  `| ${Array.from({ length: 10 }, (_, k) => `Column ${k}`).join(" | ")} |`,
+  `| ${Array(10).fill("---").join(" | ")} |`,
+  `| ${Array.from({ length: 10 }, (_, k) => `value-${k}-long`).join(" | ")} |`,
+  "",
+  "Tables end here.",
+].join("\n");
+
 function makeStubMagpie(rows: RawRequestRow[]): Magpie {
   let tracing = 0;
   const stub = {
@@ -513,6 +536,10 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
       if (String(messages?.at(-1)?.content || "").includes("answer with code in bold")) {
         onDelta?.(E2E_BOLD_CODE);
         return { text: E2E_BOLD_CODE, toolCalls: [], usage: { prompt_tokens: 20, completion_tokens: 20 } };
+      }
+      if (String(messages?.at(-1)?.content || "").includes("answer with tables")) {
+        onDelta?.(E2E_TABLES);
+        return { text: E2E_TABLES, toolCalls: [], usage: { prompt_tokens: 20, completion_tokens: 90 } };
       }
       if (String(messages?.at(-1)?.content || "").includes("in a burst")) {
         // Chunks closer together than frames, then a pause before the reply ends.
@@ -8185,6 +8212,93 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       { text: "the npm run check script", code: ["npm run check"], tags: ["code"] },
       { text: "<b>x</b> and y", code: ["<b>x</b>", "y"], tags: ["code", "code"] },
     ]);
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("a reply's tables on a phone, light and dark, in Chinese and English: long cells wrap so the table fits, figures keep one line, a table too wide fades where it scrolls, and text keeps its size on iOS", async () => {
+    clearErrors();
+    const thread = await askAiPage("answer with tables", "Tables end here.");
+    for (const lang of ["zh", "en"]) {
+      for (const theme of ["light", "dark"]) {
+        const where = `${lang} ${theme}`;
+        await setViewport(390, 844, true);
+        const tk = encodeURIComponent(theme === "dark" ? DARK_TK : LIGHT_TK);
+        await goto(`http://127.0.0.1:${pluginPort}/?view=ai&thread=${thread}&lang=${lang}&theme=${theme}&tk=${tk}`);
+        await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ai-stream .ai-output table").length === 2`));
+        // A table scrolls in its own box or in the box around it; either is the box its reader sees.
+        const read = () =>
+          evalIn<{
+            adjust: string;
+            page: number;
+            view: number;
+            tables: {
+              box: string;
+              fits: boolean;
+              fade: string;
+              cells: { text: string; size: string; cut: boolean }[];
+              code: string[];
+              figures: { text: string; lines: number }[];
+            }[];
+          }>(`(() => {
+            const root = getComputedStyle(document.documentElement);
+            const lines = (el) => {
+              const r = document.createRange();
+              r.selectNodeContents(el);
+              return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size;
+            };
+            return {
+              adjust: root.webkitTextSizeAdjust ?? root.textSizeAdjust,
+              page: document.documentElement.scrollWidth,
+              view: innerWidth,
+              tables: [...document.querySelectorAll(".ai-stream .ai-output table")].map((t) => {
+                const box = t.parentElement;
+                return {
+                  box: box.className,
+                  fits: t.scrollWidth <= t.clientWidth + 1 && box.scrollWidth <= box.clientWidth + 1,
+                  fade: getComputedStyle(box).maskImage,
+                  cells: [...t.querySelectorAll("td")].map((td) => ({
+                    text: td.textContent,
+                    size: getComputedStyle(td).fontSize,
+                    cut: td.scrollWidth > td.clientWidth + 1,
+                  })),
+                  code: [...t.querySelectorAll("td code")].map((c) => getComputedStyle(c).fontSize),
+                  figures: [...t.querySelectorAll("tbody td:nth-child(2), tbody td:nth-child(3)")].map((td) => ({
+                    text: td.textContent,
+                    lines: lines(td),
+                  })),
+                };
+              }),
+            };
+          })()`);
+        const m = await read();
+        // iOS WebKit enlarges text in a block wider than the screen unless the page turns that off; Chrome never does.
+        assert.equal(m.adjust, "100%", `${where}: the page's text size adjustment`);
+        assert.ok(m.page <= m.view, `${where}: the page is ${m.page}px wide on a ${m.view}px screen`);
+        const [causes, hours] = m.tables;
+        assert.ok(causes.fits, `${where}: the causes table scrolls (${causes.box})`);
+        assert.ok(!/more-/.test(causes.box), `${where}: the causes table fades though it fits (${causes.box})`);
+        for (const table of m.tables) {
+          for (const c of table.cells) {
+            assert.equal(c.size, "12px", `${where}: ${c.text}`);
+            assert.ok(!c.cut, `${where}: ${c.text} is cut`);
+          }
+          for (const size of table.code) assert.equal(size, "11.5px", `${where}: code in a cell`);
+        }
+        for (const f of causes.figures) assert.equal(f.lines, 1, `${where}: ${f.text} on ${f.lines} lines`);
+        assert.ok(!hours.fits, `${where}: the table of ten columns fits a phone`);
+        assert.match(hours.box, /\bmore-right\b/, `${where}: the wide table's right edge`);
+        assert.notEqual(hours.fade, "none", `${where}: the wide table does not fade on its right`);
+        await evalIn(`(() => {
+          const box = document.querySelectorAll(".ai-stream .ai-output table")[1].parentElement;
+          box.scrollLeft = box.scrollWidth;
+        })()`);
+        await waitFor(async () => {
+          const box = (await read()).tables[1].box;
+          return /\bmore-left\b/.test(box) && !/\bmore-right\b/.test(box);
+        });
+      }
+    }
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
   });

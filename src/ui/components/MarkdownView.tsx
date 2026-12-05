@@ -1,4 +1,4 @@
-import React, { memo } from "react";
+import React, { memo, useLayoutEffect, useRef, useState } from "react";
 
 // A code span binds before bold, as in CommonMark: a bold run may hold one, and `**` inside one is text. Inside a
 // bold run each character matches one way only, a backtick as a code span's start or else (by the lookahead) as
@@ -30,6 +30,71 @@ const isTableStart = (lines: string[], idx: number): boolean =>
 
 const isSpecial = (lines: string[], idx: number): boolean =>
   /^\s*(#{1,6}(\s|$)|```|---+\s*$|[-*]\s+|\d+\.\s+)/.test(lines[idx]) || isTableStart(lines, idx);
+
+/** A figure such as 1,204, -3.5%, $12.40, 1.2K or 350ms; a dash stands for none. */
+const NUMBER_CELL = /^[-+~≈<>]?[$¥€£]?\d[\d,.]*\s?[%A-Za-z×]{0,3}$/;
+const EMPTY_CELL = /^(|-|—|–|n\/a)$/i;
+
+/** Columns whose every filled cell is a figure: they keep each figure on one line, right-aligned (td.n). */
+function numberColumns(head: string[], rows: string[][]): boolean[] {
+  return head.map((_, ci) => {
+    const cells = rows.map((r) => r[ci] ?? "").filter((c) => !EMPTY_CELL.test(c));
+    return cells.length > 0 && cells.every((c) => NUMBER_CELL.test(c));
+  });
+}
+
+/**
+ * A reply's table. Its text cells wrap, so it fits a phone unless its columns are too many or a word too long; then
+ * it scrolls sideways in its box, with the right edge fading while columns lie out of view there.
+ */
+function MdTable({ head, rows }: { head: string[]; rows: string[][] }) {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [more, setMore] = useState("");
+  const markEdges = () => {
+    const box = boxRef.current;
+    if (!box) return;
+    const left = box.scrollLeft > 1;
+    const right = box.scrollLeft + box.clientWidth < box.scrollWidth - 1;
+    setMore(`${left ? " more-left" : ""}${right ? " more-right" : ""}`);
+  };
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    // The box changes width with the page, the table as a streamed reply adds rows to it.
+    const ro = new ResizeObserver(markEdges);
+    ro.observe(box);
+    if (box.firstElementChild) ro.observe(box.firstElementChild);
+    return () => ro.disconnect();
+  }, []);
+  const num = numberColumns(head, rows);
+  const n = (ci: number) => (num[ci] ? "n" : undefined);
+  return (
+    <div ref={boxRef} className={`scroll md-table${more}`} onScroll={markEdges}>
+      <table>
+        <thead>
+          <tr>
+            {head.map((c, ci) => (
+              <th key={ci} className={n(ci)}>
+                {renderInline(c)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, ri) => (
+            <tr key={ri}>
+              {r.map((c, ci) => (
+                <td key={ci} className={n(ci)}>
+                  {renderInline(c)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 interface MarkdownViewProps {
   text: string;
@@ -107,28 +172,7 @@ export const MarkdownView = memo(function MarkdownView({ text, streaming = false
         rows.push(parseRow(lines[i]));
         i++;
       }
-      blocks.push(
-        <div className="scroll" key={k++}>
-          <table>
-            <thead>
-              <tr>
-                {head.map((c, ci) => (
-                  <th key={ci}>{renderInline(c)}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, ri) => (
-                <tr key={ri}>
-                  {r.map((c, ci) => (
-                    <td key={ci}>{renderInline(c)}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>,
-      );
+      blocks.push(<MdTable key={k++} head={head} rows={rows} />);
       continue;
     }
 
