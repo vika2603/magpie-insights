@@ -1,7 +1,16 @@
 // Data each view sends to the page (`PageState.data`) and the filter option lists. The service's view
 // builders return these shapes and the page reads them, so neither side imports the other's modules.
 import type { Advice, CauseId } from "./causes.ts";
-import type { ApiDim, DimensionId, FilterKey, Metric, RecordKind, RecordSort, SessionSort } from "./constants.ts";
+import type {
+  ApiDim,
+  DimensionId,
+  FilterKey,
+  Metric,
+  RecordKind,
+  RecordSort,
+  SessionSort,
+  ViewId,
+} from "./constants.ts";
 import type { HubData } from "./hub.ts";
 import type { AiQuickPrompt, AiThreadSummary, AiThreadView, Stat, TimeWindow } from "./types.ts";
 
@@ -853,11 +862,7 @@ export interface ViewDataMap {
   accounts: AccountsData;
   anomalies: FailuresData;
   ai: AiViewData;
-  /** The hub, which the service builds under this id until it takes over `overview`; no tab shows it yet. */
-  hub: HubData;
+  overview: HubData;
 }
 
-/** A view the service builds: one of the tabs, or the hub. */
-export type BuiltView = keyof ViewDataMap;
-
-export type ViewData = ViewDataMap[BuiltView];
+export type ViewData = ViewDataMap[ViewId];

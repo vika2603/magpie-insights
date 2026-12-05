@@ -50,14 +50,13 @@ import {
 } from "./format.ts";
 import type { HubData, HubScope } from "./hub.ts";
 import { eventText, needLink, needText } from "./hubText.ts";
-import { msg, t } from "./i18n.ts";
+import { t } from "./i18n.ts";
 import { threadNeeds } from "./needs.ts";
 import type { AiThreadSummary, FilterState } from "./types.ts";
 import type {
   AccountsData,
   AnalysisData,
   AnalysisRow,
-  BuiltView,
   FailuresData,
   FilterOptions,
   KeyLimitForecast,
@@ -95,8 +94,7 @@ export interface ViewportContext {
   suggestions: ViewportSuggestion[];
 }
 
-/** The hub, which no tab opens yet, is named as the page it takes over. */
-const VIEW_NAMES: Record<string, string> = { ...Object.fromEntries(VIEWS), hub: msg("Overview") };
+const VIEW_NAMES: Record<string, string> = Object.fromEntries(VIEWS);
 
 /** The data of `view` when the input shows that view. */
 function dataOf<V extends ViewId>(state: ViewportInput, view: V): ViewDataMap[V] | undefined {
@@ -1166,13 +1164,13 @@ function defaultSuggestions(): ViewportSuggestion[] {
 }
 
 /** Writers of the snapshot body by view; the AI view has none. */
-const SNAPSHOTS: { [V in Exclude<BuiltView, "ai">]: (d: ViewDataMap[V], input: ViewportInput) => ViewSnapshot } = {
+const SNAPSHOTS: { [V in Exclude<ViewId, "ai">]: (d: ViewDataMap[V], input: ViewportInput) => ViewSnapshot } = {
+  overview: hubSnapshot,
   usage: usageSnapshot,
   analysis: analysisSnapshot,
   requests: requestsSnapshot,
   accounts: accountsSnapshot,
   anomalies: anomaliesSnapshot,
-  hub: hubSnapshot,
 };
 
 /** The body of the view the input shows; null without its data or a writer for it. */

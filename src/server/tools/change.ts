@@ -24,6 +24,7 @@ import type {
   Magpie,
 } from "../magpie.ts";
 import { runMagpieCli } from "./cli.ts";
+import { parseGroupHead } from "./configCli.ts";
 import { capsSomething, findGroup } from "./steps.ts";
 import { writeRoute } from "./write/route.ts";
 
@@ -289,7 +290,7 @@ export interface ShownRoutingGroup {
  */
 export function parseRoutingGroup(text: string): ShownRoutingGroup | null {
   const lines = text.split("\n");
-  const head = /^\s*(.*?)\s+group\/(\S+)\s*$/.exec(lines[0] || "");
+  const head = parseGroupHead(lines[0] || "");
   if (!head) return null;
   const field = (name: string): string =>
     lines.map((l) => new RegExp(`^\\s+${name}\\s+(\\S+)`).exec(l)?.[1]).find(Boolean) || "";
@@ -308,7 +309,7 @@ export function parseRoutingGroup(text: string): ShownRoutingGroup | null {
   }
   const routing = field("routing");
   const stays = field("stays");
-  return routing && stays ? { id: head[2], name: head[1], routing, stays, models, patterns } : null;
+  return routing && stays ? { id: head.id, name: head.name, routing, stays, models, patterns } : null;
 }
 
 /**

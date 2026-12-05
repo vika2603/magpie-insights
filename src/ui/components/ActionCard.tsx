@@ -34,6 +34,8 @@ export interface ActionCardProps {
   onReview: () => void;
   /** Asks the AI whether a change a restart interrupted took effect. */
   onCheck: () => void;
+  /** An address points at this card: it shows unfolded and marked for a moment. */
+  focus?: boolean;
 }
 
 const SUBJECTS: Record<ActionSubjectKind, string> = {
@@ -352,14 +354,14 @@ function Body(props: ActionCardProps) {
 export function ActionCard(props: ActionCardProps) {
   const { item } = props;
   const change = item.change;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(props.focus));
   const bodyId = useId();
   const status = change?.blocked && item.status === "pending" ? BLOCKED : STATUS[item.status] || STATUS.pending;
   // A blocked card runs nothing, so it has no risk to show.
   const risk = change && !change.blocked ? RISKS[change.risk] : undefined;
   let kind = " legacy";
   if (change) kind = change.blocked ? " blocked" : ` ${change.risk}`;
-  const cls = `ai-action ac ${item.status}${kind}`;
+  const cls = `ai-action ac ${item.status}${kind}${props.focus ? " is-focus" : ""}`;
   const undoOf = item.undoOf && (
     <p className="ac-undoes">
       <UndoIcon />

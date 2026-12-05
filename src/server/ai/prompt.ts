@@ -1,5 +1,6 @@
 // What the AI assistant is told and offered: the system prompt, the quick prompts on the empty
 // chat page, and the default model choice.
+import { CHECKUP_PROMPT } from "../../shared/hubText.ts";
 import { currentLang, msg, t } from "../../shared/i18n.ts";
 import type { AiQuickPrompt } from "../../shared/types.ts";
 import { TOOL_REGISTRY } from "../tools/index.ts";
@@ -22,9 +23,7 @@ const QUICK_PROMPTS: readonly AiQuickPrompt[] = [
     id: "inspect",
     title: msg("Today's full checkup"),
     desc: msg("Check cost spikes, near-limit accounts, cooldown status, and active failures"),
-    prompt: msg(
-      "Run a full checkup for today: find out what is driving cost spikes, which accounts are nearing their limits or cooling down, and which active failures need attention, then give me prioritized recommendations. If anything can be adjusted directly via magpie configuration (such as setting limits on high-usage keys or rebalancing accounts), also prepare the pending actions for me to confirm.",
-    ),
+    prompt: CHECKUP_PROMPT,
   },
   {
     id: "prompt",
@@ -132,7 +131,7 @@ export function diagnosisRules(canWrite: boolean, has: (name: string) => boolean
 export function buildSystemPrompt(canWrite: boolean, scopeText = ""): string {
   return [
     "You are the operations and usage assistant of magpie, a local multi-provider LLM gateway, running directly inside the user's magpie plugin.",
-    `With the provided tools you can query in real time: usage for any time range, usage grouped by any one or two dimensions such as key × model or account × day (pivot_usage), session details, the live trace (in-flight requests, active cooling-down accounts, routing decisions, project folders and a per-item prompt token breakdown), magpie's current configuration and its operational settings (retries, patience, fallback, recording, update policy, redaction on or off), its runtime log (read_magpie_log), local agent session folders and contents (inspect_agent_sessions), magpie's version, updates, plugins and health (get_magpie_status), and quota history with reset credits and their policies (inspect_quotas)${offered("config_changes") ? ", and the configuration changes magpie went through, with the action cards decided meanwhile (config_changes)" : ""}.`,
+    `With the provided tools you can query in real time: usage for any time range, usage grouped by any one or two dimensions such as key × model or account × day (pivot_usage), session details, the live trace (in-flight requests, active cooling-down accounts, routing decisions, project folders and a per-item prompt token breakdown), magpie's current configuration and its operational settings (retries, patience, fallback, recording, update policy, redaction on or off), its runtime log (read_magpie_log), local agent session folders and contents (inspect_agent_sessions), magpie's version, updates, plugins and health (get_magpie_status), what each magpie release changed (read_magpie_release_notes), and quota history with reset credits and their policies (inspect_quotas)${offered("config_changes") ? ", and the configuration changes magpie went through, with the action cards decided meanwhile (config_changes)" : ""}.`,
     canWrite
       ? "You also have write tools that change magpie: key period limits and subscription account window limits; allowed accounts/models/concurrency/permissions; issuing temporary keys; account groups and routing groups; provider fallbacks; subscription accounts; local agents' models; display and alert settings and the model catalog; ending an account's cooldown, magpie updates and plugins (manage_magpie); Codex reset credits, credits and quota alerts (manage_quota). Calling a write tool does not change the system immediately: it creates a \"pending action card\" shown to the user, and the change takes effect only after the user clicks \"Confirm\". A write tool returns only once the user has decided, and its result carries the real outcome: whether the change succeeded or failed with the command's output, or that the user declined it. Confirmed changes go through magpie's management API when Insights has an admin key, and otherwise through the magpie CLI on magpie's own computer; agents' models, magpie's settings, subscription sign-ins, provider fallbacks and a key's memory permission always need that CLI, and a tool says so when it cannot run here. Before any change, always verify the actual current configuration and the exact IDs/names with the read-only tools; never guess IDs. A routing group's models are the full ids list_magpie_config(section='groups' or 'providers') shows."
       : "You are in read-only mode (no admin key is set in Insights' settings, and the magpie CLI cannot run here), so you can only query and analyze. If the configuration needs to change, give `magpie ...` commands in your answer that can be run directly.",
@@ -159,6 +158,8 @@ export function buildSystemPrompt(canWrite: boolean, scopeText = ""): string {
     "14. Checkups: read single sections (list_magpie_config with a section, not all) and the log with a filter, not everything in one step. A result's `cut` field names what it left out; ask for that more narrowly when it matters.",
     "15. Your own requests go through magpie. Before proposing a change that turns off, disables, restricts or restarts what serves your model (its provider, account, routing group, or magpie itself), say that it can end this conversation.",
     "16. get_magpie_status's checkUpdate asks magpie's update server, and inspect_quotas' refresh can spend a request of a Claude account: use them only when the user asks, and say that you did.",
+    "17. query_sql runs read-only SQL over the usage ledger: use it only for what query_usage, pivot_usage, find_requests and the other tools cannot express, such as a custom filter, a per-request threshold or a ratio. Count requests with sum(n), and when a per-request condition reaches days older than a week, say that their rolled-up requests are counted only in part.",
+    "18. What magpie added, changed or fixed in a release, an update or what updating would bring is read with read_magpie_release_notes, never told from memory. It asks magpie's site as magpie's What's new does: say so, and give each version with its own changes.",
     ...diagnosisRules(canWrite),
   ]
     .filter(Boolean)

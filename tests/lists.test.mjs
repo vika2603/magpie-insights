@@ -56,12 +56,12 @@ test("lists: the hub, which has no filters, sends no lists, and the next view a 
   const now = Date.now();
   const l = ledgerOf([req(now - 2 * HOUR, { cost: 2 }), req(now - HOUR, { model: "m2", cost: 1 })]);
   const ops = opsOf(l);
-  const hub = await view(ops, "view=hub&period=7d");
+  const hub = await view(ops, "view=overview&period=7d");
   assert.equal(hub.error, undefined);
   assert.equal(hub.lists, undefined);
-  assert.equal((await ops.pageState(new URLSearchParams("view=hub&period=7d"), "token")).body.lists, undefined);
+  assert.equal((await ops.pageState(new URLSearchParams("view=overview&period=7d"), "token")).body.lists, undefined);
   // From the cache too.
-  assert.equal((await view(ops, "view=hub&period=7d")).lists, undefined);
+  assert.equal((await view(ops, "view=overview&period=7d")).lists, undefined);
   const usage = await view(ops, "view=usage&period=7d");
   assert.deepEqual(
     usage.lists.model.map((m) => m.id),

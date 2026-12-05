@@ -11,6 +11,7 @@ import "./styles/ai.css";
 import "./styles/action-card.css";
 import "./styles/floating-ai.css";
 import "./styles/loading.css";
+import "./styles/hub.css";
 import { App } from "./App";
 import { applyThemeFromQuery } from "./theme";
 

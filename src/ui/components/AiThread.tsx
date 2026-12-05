@@ -54,6 +54,7 @@ export const AiMessages = memo(function AiMessages({
   busyActionId,
   actions,
   fullMeta = false,
+  focusCard = "",
 }: {
   /** The thread the images of its messages are asked for by. */
   threadId: string;
@@ -62,6 +63,8 @@ export const AiMessages = memo(function AiMessages({
   busyActionId: string;
   actions: AiBridgeActions;
   fullMeta?: boolean;
+  /** The action card an address points at, if any. */
+  focusCard?: string;
 }) {
   const statusOf = new Map<string, AiActionStatus>();
   for (const x of items) if (x.role === "action") statusOf.set(x.actionId, x.status);
@@ -100,6 +103,7 @@ export const AiMessages = memo(function AiMessages({
           onUndo={() => actions.undoAction(id)}
           onReview={() => actions.verifyAction(item.title)}
           onCheck={() => actions.checkAction(item.title)}
+          focus={Boolean(id) && id === focusCard}
         />
       );
     }

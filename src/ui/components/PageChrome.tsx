@@ -16,8 +16,12 @@ export const VIEW_PANEL_ID = "view-panel";
 /** The popover name of the header's menu, which holds the actions a phone has no room for. */
 export const PAGE_MENU = "pageMenu";
 
+/** Whether a view has a table that Copy CSV copies: the AI page and the hub have none. */
+const copiesTable = (view: string): boolean => view !== "ai" && view !== "overview";
+
 /** The names a phone's view tabs show when the full names do not fit. */
 const SHORT_VIEW_NAMES: Record<ViewId, string> = {
+  overview: msg("Overview@@short view name"),
   usage: msg("Usage@@short view name"),
   analysis: msg("Analysis@@short view name"),
   requests: msg("Requests@@short view name"),
@@ -107,7 +111,7 @@ export const PageHeader = memo(function PageHeader({
               <span className="btn-txt">{t("Refresh")}</span>
             </button>
           )}
-          {!isAi && (
+          {copiesTable(current) && (
             <button
               type="button"
               className="text in-menu"
@@ -164,6 +168,7 @@ export const PageHeader = memo(function PageHeader({
 export function PageMenu({
   anchor,
   steps,
+  view,
   isAi,
   hasAdmin,
   onStep,
@@ -174,6 +179,8 @@ export function PageMenu({
 }: {
   anchor: PopAnchor;
   steps: StepAvailability;
+  /** The view shown, or the one loading. */
+  view: string;
   isAi: boolean;
   hasAdmin: boolean;
   onStep: (delta: -1 | 1) => void;
@@ -240,7 +247,7 @@ export function PageMenu({
       {item(t("Back"), <ArrowIcon dir="left" size={14} />, () => onStep(-1), !steps.back)}
       {item(t("Forward"), <ArrowIcon dir="right" size={14} />, () => onStep(1), !steps.forward)}
       {!isAi && item(t("Refresh"), <RefreshIcon />, onRefresh)}
-      {!isAi &&
+      {copiesTable(view) &&
         item(t("Copy CSV"), <CopyIcon />, () => {
           const btn = opener();
           if (btn) onCopyTable(btn);

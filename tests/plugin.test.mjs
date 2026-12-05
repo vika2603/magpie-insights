@@ -1060,11 +1060,14 @@ test("JSON endpoint checks the random token and omits lists by their version; wi
     assert.equal(denied.status, 403);
     assert.equal(denied.headers["access-control-allow-origin"], undefined);
 
-    const page = await fetchRaw("/");
+    // Usage, a view with filters: the hub, which an address without a view opens, sends no option lists.
+    const page = await fetchRaw("/?view=usage");
     const state = JSON.parse(page.body.match(/<script id="state" type="application\/json">([\s\S]*?)<\/script>/)[1]);
     assert.ok(state.token);
 
-    const ok = await fetchRaw(`/?format=json&token=${state.token}&ls=${state.lists.version}`, { Origin: "null" });
+    const ok = await fetchRaw(`/?view=usage&format=json&token=${state.token}&ls=${state.lists.version}`, {
+      Origin: "null",
+    });
     assert.equal(ok.status, 200);
     assert.equal(ok.headers["access-control-allow-origin"], "null");
     const json = JSON.parse(ok.body);

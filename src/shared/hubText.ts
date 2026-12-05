@@ -6,7 +6,12 @@ import { forecastText } from "./accountState.ts";
 import { attentionWho, CAUSES, itemWhenText } from "./causes.ts";
 import { fmtClock } from "./format.ts";
 import type { HubEvent, HubScope, NeedItem } from "./hub.ts";
-import { t } from "./i18n.ts";
+import { msg, t } from "./i18n.ts";
+
+/** The AI's quick prompt of a full checkup, which the hub's quiet strip puts in the AI dock unsent. */
+export const CHECKUP_PROMPT = msg(
+  "Run a full checkup for today: find out what is driving cost spikes, which accounts are nearing their limits or cooling down, and which active failures need attention, then give me prioritized recommendations. If anything can be adjusted directly via magpie configuration (such as setting limits on high-usage keys or rebalancing accounts), also prepare the pending actions for me to confirm.",
+);
 
 export interface HubTextOptions {
   names?: AccountNames | null;
@@ -17,6 +22,8 @@ export interface HubTextOptions {
   periodName?: (period: string) => string;
   /** Who an item or event is about; hubWho by default. */
   who?: (scope: HubScope, model: string) => string;
+  /** A reset's or a cooldown's end as shown; fmtClock by default. */
+  clock?: (iso: string | null | undefined) => string;
 }
 
 const same = (s: string): string => s;
@@ -35,7 +42,7 @@ export function hubWho(scope: HubScope, names: AccountNames | null | undefined, 
 /** A needs-you item in a line. */
 export function needText(
   x: NeedItem,
-  { names, now = Date.now(), windowName = same, periodName = same, who: whoOf }: HubTextOptions = {},
+  { names, now = Date.now(), windowName = same, periodName = same, who: whoOf, clock = fmtClock }: HubTextOptions = {},
 ): string {
   const who = whoOf ? whoOf(x.scope, x.model || "") : hubWho(x.scope, names, x.model);
   const window = windowName(x.window || "");
@@ -53,20 +60,20 @@ export function needText(
       return `${who} ${short} · ${state}`;
     }
     case "usedUp":
-      return t("{who}: {window} used up, resets {reset}", { who, window, reset: fmtClock(x.reset) });
+      return t("{who}: {window} used up, resets {reset}", { who, window, reset: clock(x.reset) });
     case "runsOut":
       return t("{who}: {window} runs out in {when}", { who, window, when });
     case "failedTries":
       return t("{who}: {n} failed tries in the last hour", { who, n: x.n ?? 0 });
     case "cooling":
-      return t("{who} cooling down until {time}", { who, time: fmtClock(x.at) });
+      return t("{who} cooling down until {time}", { who, time: clock(x.at) });
     case "nearLimit":
       return t("{who}: {window} {pct}% used", { who, window, pct: Math.round(x.pct ?? 0) });
     case "keySpent":
       return t("Gateway key {name}: {period} limit used up, resets {reset}", {
         name,
         period,
-        reset: fmtClock(x.reset),
+        reset: clock(x.reset),
       });
     case "keyRunsOut":
       return t("Gateway key {name}: {period} limit runs out in {when}", { name, period, when });
@@ -102,7 +109,9 @@ export function eventText(
     case "quotaBack":
       return t("{who}: {window} available again", { who, window });
     case "rateLimited":
-      return t("{who} rate-limited {n} times", { who, n: e.n ?? 0 });
+      return e.n === 1
+        ? t("{who} rate-limited once", { who })
+        : t("{who} rate-limited {n} times", { who, n: e.n ?? 0 });
     case "keyLimitHit":
       return t("Gateway key {name}: {period} limit reached, requests blocked", {
         name,

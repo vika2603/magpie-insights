@@ -63,6 +63,8 @@ interface ChartBodyProps {
    * dashboard panel or a panel's dialog does. Other charts ignore it.
    */
   fill?: boolean;
+  /** A trend's height in px without `fill`; 160 by default. */
+  height?: number;
 }
 
 /** A dashboard panel of a kind that is not a chart is drawn by PanelBody. */
@@ -114,7 +116,7 @@ const FOOT_HEIGHT = 18;
  * The trend's columns, drawn at the width they are given so its text keeps its size in a narrow box, and 160px tall,
  * or as tall as its box with `fill`.
  */
-function TrendBody({ chart, hoverIdx, onHover, fill = false }: ChartBodyProps) {
+function TrendBody({ chart, hoverIdx, onHover, fill = false, height = 160 }: ChartBodyProps) {
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [svg, setSvg] = useState<SVGSVGElement | null>(null);
   const size = useSize(box, fill);
@@ -122,7 +124,7 @@ function TrendBody({ chart, hoverIdx, onHover, fill = false }: ChartBodyProps) {
   const items = chart.items;
   const noted = items.filter((x) => NOTED_LABEL.test(x.label)).map((x) => x.label);
   const W = measured ? Math.max(240, measured) : 760;
-  const H = fill && size.h ? Math.max(100, Math.floor(size.h) - (noted.length ? FOOT_HEIGHT : 0) - 1) : 160;
+  const H = fill && size.h ? Math.max(100, Math.floor(size.h) - (noted.length ? FOOT_HEIGHT : 0) - 1) : height;
   const vals = items.map((x) => Math.max(0, Number(x.value) || 0));
   const { top, step } = axisScale(Math.max(0, ...vals), chart.unit);
   const yTexts = [0, 1, 2].map((i) => fmtAxisVal((top * i) / 2, chart.unit, step));
@@ -190,7 +192,7 @@ function TrendBody({ chart, hoverIdx, onHover, fill = false }: ChartBodyProps) {
 }
 
 /** A chart's figure without its head, for a chart on its own in a reply or a dashboard's panel of any kind. */
-export function ChartBody({ chart, hoverIdx, onHover, fill }: AnyChartBodyProps) {
+export function ChartBody({ chart, hoverIdx, onHover, fill, height }: AnyChartBodyProps) {
   if (!isChart(chart)) return <PanelBody panel={chart} fill={fill} />;
   const items = chart.items || [];
 
@@ -382,7 +384,8 @@ export function ChartBody({ chart, hoverIdx, onHover, fill }: AnyChartBodyProps)
     );
   }
 
-  if (chart.kind === "trend") return <TrendBody chart={chart} hoverIdx={hoverIdx} onHover={onHover} fill={fill} />;
+  if (chart.kind === "trend")
+    return <TrendBody chart={chart} hoverIdx={hoverIdx} onHover={onHover} fill={fill} height={height} />;
   return null;
 }
 

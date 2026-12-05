@@ -87,7 +87,7 @@ export function ViewBar({
               {t("Back to previous range")}
             </button>
           )}
-          <i className="sep" />
+          {(own.pick.length > 0 || own.more.length > 0) && <i className="sep" />}
         </>
       )}
       {own.pick.map((name) => {

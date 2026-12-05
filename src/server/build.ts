@@ -1,6 +1,7 @@
 // Page state of one view: the parsed filters, the view's data, the ledger's status, each day's totals
 // for the date picker and, unless the page already has their version, the filter option lists.
 import type { AccountNames } from "../shared/accountNames.ts";
+import type { ViewId } from "../shared/constants.ts";
 import { hubLoading } from "../shared/hub.ts";
 import type { FilterState, LedgerStatus, TimeWindow } from "../shared/types.ts";
 import type { AiStore } from "./ai/index.ts";
@@ -11,7 +12,7 @@ import type { DayClock } from "./util.ts";
 import { attentionSpan } from "./views/attention.ts";
 import { baselineOf, baselineWindow, previousWindow } from "./views/baseline.ts";
 import { hub, hubSpans } from "./views/hub.ts";
-import type { BuiltView, DayOption, FilterOptions, ViewContext, ViewData } from "./views/index.ts";
+import type { DayOption, FilterOptions, ViewContext, ViewData } from "./views/index.ts";
 import {
   accounts,
   analysis,
@@ -65,7 +66,7 @@ export function ledgerSpans(
 ): TimeWindow[] {
   if (view === "accounts") return [{ start: -Infinity, end: Infinity }];
   if (view === "usage") return usageSpans(ui, win, clock, now);
-  if (view === "hub") return hubSpans(ui, win, clock, now);
+  if (view === "overview") return hubSpans(ui, win, clock, now);
   const spans: TimeWindow[] = [{ start: win.start, end: win.end }];
   if (view === "analysis") {
     const prev = baselineWindow(baselineOf(q, clock, now), ui, win, clock, now);
@@ -82,7 +83,7 @@ export function ledgerSpans(
 export async function build(
   magpie: Magpie,
   ledger: Ledger,
-  view: BuiltView,
+  view: ViewId,
   q: URLSearchParams,
   aiStore: AiStore | null = null,
   { omitLists = false, canWrite = false, aiModel = "", whole = false, names = null }: BuildOptions = {},
@@ -93,7 +94,7 @@ export async function build(
   let data: ViewData;
   let partial = false;
   switch (view) {
-    case "hub": {
+    case "overview": {
       const d = await hub(ctx, {
         stuck: ledger.sync.stuck(),
         decisions: aiStore ? (since) => aiStore.decisions(since) : undefined,

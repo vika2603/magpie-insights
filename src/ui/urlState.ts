@@ -31,6 +31,10 @@ export interface LocalUi {
   failOpen: string;
   /** The failures view shows its recently resolved items. */
   failResolved: boolean;
+  /** The failures view's needs-you item to bring into view (`Attention.id`), as the hub links to it; or "". */
+  failItem: string;
+  /** The hub's needs-you strip shows every item, not only the first three. */
+  needsAll: boolean;
   acctState: string;
   /** The accounts view's open row, `a:<account id>` or `k:<key id>`; `row` in the URL, as Usage's `open` is data. */
   open: string;
@@ -47,6 +51,8 @@ export const DEFAULT_LOCAL_UI: LocalUi = {
   keySort: { by: "cost", desc: true },
   failOpen: "",
   failResolved: false,
+  failItem: "",
+  needsAll: false,
   acctState: "all",
   open: "",
   acctSort: "urgent",
@@ -62,6 +68,8 @@ const LOCAL_UI_PARAMS: { [K in keyof LocalUi]: [name: string, text: (value: Loca
   keySort: ["ks", (v) => `${v.by}:${v.desc ? "d" : "a"}`],
   failOpen: ["fo", (v) => v],
   failResolved: ["fr", (v) => (v ? "1" : "")],
+  failItem: ["fi", (v) => v],
+  needsAll: ["nm", (v) => (v ? "1" : "")],
   acctState: ["as", (v) => v],
   open: ["row", (v) => v],
   acctSort: ["asort", (v) => v],
@@ -90,6 +98,8 @@ export function readLocalUi(q: URLSearchParams): LocalUi {
     keySort: oneOf(KEY_SORTS, by) ? { by, desc: dir !== "a" } : d.keySort,
     failOpen: isCause(fo) ? fo : d.failOpen,
     failResolved: get("failResolved") === "1",
+    failItem: get("failItem"),
+    needsAll: get("needsAll") === "1",
     acctState: ACCT_STATES.some(([id]) => id === as) ? as : d.acctState,
     open: /^[ak]:./.test(open) ? open : d.open,
     acctSort: oneOf(ACCOUNT_SORTS, asort) ? asort : d.acctSort,

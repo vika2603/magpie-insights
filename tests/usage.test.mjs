@@ -166,7 +166,7 @@ test("Usage has no alert line and reads no quotas, even while an account needs t
       return { data: [] };
     },
   });
-  const d = (await build(magpie, ledgerOf(held), "usage", new URLSearchParams("period=today"))).data;
+  const d = (await build(magpie, ledgerOf(held), "usage", new URLSearchParams("period=24h"))).data;
   assert.equal(d.kpi.errors, 3);
   assert.equal("alerts" in d, false);
   assert.equal(quotas, 0);

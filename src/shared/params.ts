@@ -31,7 +31,8 @@ export const APPEARANCE_PARAMS = ["theme", "tk", "bc", "lang", "ext", "_o"] as c
  * Page-only state: per-view memory (`m`), scroll (`y`), the tab-switch marker, the place among the
  * page's steps (`hist`, src/ui/navHistory.ts), and controls that sort or show data the page already
  * has (trend metric and split, analysis cells as values or shares, key sort, account state, the failures view's
- * open cause and resolved items, and the accounts view's open row, sort, key tab and disabled accounts).
+ * open cause, resolved items and the item a link points at, the hub's unfolded needs-you strip, and the accounts
+ * view's open row, sort, key tab and disabled accounts).
  */
 export const UI_PARAMS = [
   "m",
@@ -45,14 +46,19 @@ export const UI_PARAMS = [
   "as",
   "fo",
   "fr",
+  "fi",
+  "nm",
   "row",
   "asort",
   "ktab",
   "off",
 ] as const;
 
-/** AI dock and assistant state; only the AI view reads them, and it is never cached. */
-const AI_PARAMS = ["coai", "thread", "am", "shareVision", "showPacket"] as const;
+/**
+ * AI dock and assistant state, and the action card an address points at (`card`, as the hub links to an AI change);
+ * only the AI view reads them, and it is never cached.
+ */
+const AI_PARAMS = ["coai", "thread", "am", "shareVision", "showPacket", "card"] as const;
 
 /**
  * Request mechanics: `ls`, `dv`, `av` and `nv` are the versions of the filter option lists, the date

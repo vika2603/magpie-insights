@@ -1,6 +1,6 @@
 // Failures & retries: what needs the reader now, then the range's health, its failures by what they mean and whether
 // to act, and the full log, folded. The first box ignores the range and the filters; the rest follow them.
-import React, { useState, useSyncExternalStore } from "react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
 import type { CauseId } from "../../shared/causes";
 import {
   adviceText,
@@ -39,6 +39,8 @@ export interface AnomaliesViewProps {
   openCause: string;
   /** Whether the recently resolved items are shown (URL `fr`). */
   showResolved: boolean;
+  /** The needs-you item a link points at (URL `fi`), or "". */
+  focusItem: string;
   onUi: (patch: Partial<LocalUi>) => void;
   onGo: (changes: UrlChanges) => void;
   onAskAi: (prompt: string) => void;
@@ -50,6 +52,7 @@ export function AnomaliesView({
   state,
   openCause,
   showResolved,
+  focusItem,
   onUi,
   onGo,
   onAskAi,
@@ -59,7 +62,7 @@ export function AnomaliesView({
   const d = state.data;
   return (
     <>
-      <NowBox data={d} showResolved={showResolved} onUi={onUi} onGo={onGo} />
+      <NowBox data={d} showResolved={showResolved} focusItem={focusItem} onUi={onUi} onGo={onGo} />
       <HealthCard
         health={d.health}
         open={d.now.open}
@@ -145,16 +148,23 @@ function requestsOf(a: Attention): UrlChanges {
 function NowBox({
   data: d,
   showResolved,
+  focusItem,
   onUi,
   onGo,
 }: {
   data: FailuresData;
   showResolved: boolean;
+  focusItem: string;
   onUi: (patch: Partial<LocalUi>) => void;
   onGo: (changes: UrlChanges) => void;
 }) {
   const { open, resolved, at } = d.now;
-  const [showAll, setShowAll] = useState(false);
+  // An item a link points at past the first few shows with the rest; a resolved one unfolds the resolved items.
+  const [showAll, setShowAll] = useState(() => open.findIndex((a) => a.id === focusItem) >= FIRST_ITEMS);
+  const focusResolved = Boolean(focusItem) && resolved.some((a) => a.id === focusItem);
+  useEffect(() => {
+    if (focusResolved && !showResolved) onUi({ failResolved: true });
+  }, [focusResolved]);
   const n = open.length;
   const shown = showAll ? open : open.slice(0, FIRST_ITEMS);
   const checked = <span className="faint fail-checked">{t("Checked {time}", { time: shortStamp(at) })}</span>;
@@ -169,7 +179,7 @@ function NowBox({
           </div>
           <ul className="fail-items">
             {shown.map((a) => (
-              <NowItem key={a.id} a={a} onGo={onGo} />
+              <NowItem key={a.id} a={a} focus={a.id === focusItem} onGo={onGo} />
             ))}
           </ul>
           {n > shown.length && (
@@ -207,7 +217,7 @@ function NowBox({
           {showResolved && (
             <ul className="fail-resolved-list">
               {resolved.map((a) => (
-                <li key={a.id}>
+                <li key={a.id} className={a.id === focusItem ? "is-focus" : undefined}>
                   <span className="who" title={whoTip(a)}>
                     {attentionWho(a, pageNames())}
                   </span>{" "}
@@ -228,9 +238,10 @@ function NowBox({
   );
 }
 
-function NowItem({ a, onGo }: { a: Attention; onGo: (changes: UrlChanges) => void }) {
+/** An open item; `focus` when a link points at it, which marks it for a moment and opens it on a phone. */
+function NowItem({ a, focus, onGo }: { a: Attention; focus: boolean; onGo: (changes: UrlChanges) => void }) {
   const narrow = useSyncExternalStore(watchNarrow, isNarrow, () => false);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(focus);
   const cause = CAUSES[a.cause];
   const who = attentionWho(a, pageNames());
   const action = t(cause.action);
@@ -268,7 +279,7 @@ function NowItem({ a, onGo }: { a: Attention; onGo: (changes: UrlChanges) => voi
   // On a phone the action sentence waits behind a tap on the item's head.
   const head = narrow ? { ...pressable(() => setOpen((o) => !o)), "aria-expanded": open } : {};
   return (
-    <li className={`fail-item${open ? " open" : ""}`} title={explain}>
+    <li className={`fail-item${open ? " open" : ""}${focus ? " is-focus" : ""}`} title={explain}>
       <div className="fi-head" {...head}>
         <span className="advice fix open">
           <AlertIcon />

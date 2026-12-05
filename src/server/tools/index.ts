@@ -1,6 +1,6 @@
 // The AI assistant's tool registry. Schemas, labels, tool sets and dispatch are all derived from the specs in
-// read.ts, readRequests.ts, readLive.ts, sessionContent.ts, readSystem.ts, readCatalog.ts, chart.ts and write/, so a
-// tool is defined in exactly one place.
+// read.ts, readRequests.ts, readLive.ts, sessionContent.ts, readSystem.ts, readCatalog.ts, readSql.ts, chart.ts and
+// write/, so a tool is defined in exactly one place.
 import type { AccountNames } from "../../shared/accountNames.ts";
 import { t } from "../../shared/i18n.ts";
 import type { AiDashboardItem, VisualPayload } from "../../shared/types.ts";
@@ -15,6 +15,7 @@ import { READ_TOOL_SPECS } from "./read.ts";
 import { CATALOG_READ_TOOL_SPECS } from "./readCatalog.ts";
 import { LIVE_TOOL_SPECS } from "./readLive.ts";
 import { REQUEST_TOOL_SPECS } from "./readRequests.ts";
+import { SQL_TOOL } from "./readSql.ts";
 import { SYSTEM_TOOL_SPECS } from "./readSystem.ts";
 import { SESSION_CONTENT_TOOL } from "./sessionContent.ts";
 import type { ChartRendered, DashboardRendered, DrawToolSpec, ToolArgs, ToolContext, ToolSpec } from "./types.ts";
@@ -36,6 +37,7 @@ export const TOOL_REGISTRY: readonly ToolSpec[] = [
   SESSION_CONTENT_TOOL,
   ...SYSTEM_TOOL_SPECS,
   ...CATALOG_READ_TOOL_SPECS,
+  SQL_TOOL,
   CHART_TOOL,
   DASHBOARD_TOOL,
   ...WRITE_TOOL_SPECS,

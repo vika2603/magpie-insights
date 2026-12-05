@@ -1,6 +1,5 @@
 // The hub (Overview): what needs the reader, right now, the range's figures as the other views count them, recent
-// events, and its panels while magpie is slow, unreadable or without an admin key. The hub is built under the id `hub`
-// until it takes over `overview`.
+// events, and its panels while magpie is slow, unreadable or without an admin key. The hub is the view `overview`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AiStore } from "../src/server/ai/index.ts";
@@ -22,7 +21,7 @@ const ON_HOLD =
   "Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai/restricted";
 
 const hubOf = async (magpie, ledger, query = "period=today", aiStore = null) =>
-  (await build(magpie, ledger, "hub", new URLSearchParams(query), aiStore)).data;
+  (await build(magpie, ledger, "overview", new URLSearchParams(query), aiStore)).data;
 
 /* ------------------------------ Needs ------------------------------ */
 
@@ -474,14 +473,14 @@ test("a hub answer still waiting for magpie is not kept by the service's view ca
     configStore: null,
     onUrlChanged: null,
   });
-  const view = async () => (await ops.table.view({ q: new URLSearchParams("view=hub&period=today") })).body;
+  const view = async () => (await ops.table.view({ q: new URLSearchParams("view=overview&period=today") })).body;
   const first = await view();
-  assert.deepEqual([first.view, first.partial, first.data.accounts.load], ["hub", true, "loading"]);
+  assert.deepEqual([first.view, first.partial, first.data.accounts.load], ["overview", true, "loading"]);
   release();
   await gate;
   const second = await view();
   assert.deepEqual([second.partial, second.data.accounts.load], [undefined, "ok"]);
-  assert.deepEqual(MAGPIE_SOURCES.hub, [
+  assert.deepEqual(MAGPIE_SOURCES.overview, [
     "quotas",
     "quotas/history",
     "trace",
@@ -510,7 +509,7 @@ test("a trace still being read leaves right now and the accounts' cooldowns load
     configStore: null,
     onUrlChanged: null,
   });
-  const view = async () => (await ops.table.view({ q: new URLSearchParams("view=hub&period=today") })).body;
+  const view = async () => (await ops.table.view({ q: new URLSearchParams("view=overview&period=today") })).body;
   const first = await view();
   assert.deepEqual(
     [first.partial, first.data.now.load, first.data.now.inFlight, first.data.accounts.load, first.data.needsLoad],
@@ -551,7 +550,7 @@ test("unreadable quotas make the accounts unavailable and the health line say so
   );
 });
 
-test("the service serves the hub under view=hub for the state and version operations, and has no table of it to copy", async (ctx) => {
+test("the service serves the hub at view=overview for the state and version operations, and has no table of it to copy; an old Overview address with a key filter is Usage's", async (ctx) => {
   atNoon(ctx);
   const now = Date.now();
   const { rows, magpie } = accountsFixture(now);
@@ -567,13 +566,18 @@ test("the service serves the hub under view=hub for the state and version operat
     configStore: null,
     onUrlChanged: null,
   });
-  const state = (await ops.table.view({ q: new URLSearchParams("view=hub&period=today") })).body;
-  assert.deepEqual([state.view, Array.isArray(state.data.needs)], ["hub", true]);
+  const state = (await ops.table.view({ q: new URLSearchParams("view=overview&period=today") })).body;
+  assert.deepEqual([state.view, Array.isArray(state.data.needs)], ["overview", true]);
   const changed = async (view) =>
     (await ops.table.version({ q: new URLSearchParams(`view=${view}&period=today&lv=${ledger.version}&mv=1`) })).body
       .changed;
-  assert.deepEqual([await changed("hub"), await changed("usage"), await changed("overview")], [true, false, false]);
-  assert.equal((await ops.table.export({ q: new URLSearchParams("view=hub&period=today") })).status, 400);
+  assert.deepEqual(
+    [await changed("overview"), await changed("usage"), await changed("overview&callerKey=k1")],
+    [true, false, false],
+  );
+  const old = (await ops.table.view({ q: new URLSearchParams("view=overview&period=today&model=m1") })).body;
+  assert.equal(old.view, "usage");
+  assert.equal((await ops.table.export({ q: new URLSearchParams("view=overview&period=today") })).status, 400);
 });
 
 test("health: records more than 2 minutes behind, or a stuck sync, show how far behind; a fresh poll shows nothing", async (ctx) => {
@@ -769,8 +773,8 @@ test("AI threads say how many cards wait, and the hub's snapshot lists them amon
   const now = Date.now();
   const { rows, magpie, store } = eventsFixture(now);
   assert.equal(store.list()[0].pending, 1);
-  const state = await build(magpie, ledgerOf(rows), "hub", new URLSearchParams("period=today"), store);
-  const snap = withLang("en", () => buildViewportContext({ view: "hub", ...state, threads: store.list() }));
+  const state = await build(magpie, ledgerOf(rows), "overview", new URLSearchParams("period=today"), store);
+  const snap = withLang("en", () => buildViewportContext({ view: "overview", ...state, threads: store.list() }));
   const lines = snap.summary.split("\n");
   assert.ok(lines.includes("[Needs you now: 2]"), snap.summary);
   assert.ok(lines.includes("- AI: 1 changes wait for you · Raise B's budget → AI assistant"), snap.summary);

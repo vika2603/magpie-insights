@@ -137,9 +137,31 @@ export function parseGroups(text: string): { groups: CliGroup[]; notes: string[]
   return { groups, notes };
 }
 
+export interface GroupHead {
+  name: string;
+  id: string;
+  /** magpie made the group from the providers that serve a model; changing it makes it the user's own. */
+  found: boolean;
+  /** The group is removed (hidden); `magpie group restore <id>` brings it back. */
+  removed: boolean;
+}
+
+/**
+ * The first line of `magpie group show <id>`: the group's name and `group/<id>`, followed, for a group magpie found
+ * or one removed, by magpie's note saying so (showGroup in magpie's internal/cli/groups_cli.go).
+ */
+export function parseGroupHead(line: string): GroupHead | null {
+  const m = /^\s*(.*?)\s+group\/(\S+)(?:\s+(.*?))?\s*$/.exec(line);
+  if (!m) return null;
+  const note = m[3] || "";
+  return { name: m[1], id: m[2], found: /\bfound by magpie\b/.test(note), removed: /\bremoved\b/.test(note) };
+}
+
 export interface CliGroupShown {
   name: string;
   id: string;
+  found?: boolean;
+  removed?: boolean;
   fields: Record<string, string>;
   members: (CliGroupMember & { detail?: string })[];
 }
@@ -147,7 +169,7 @@ export interface CliGroupShown {
 /** `magpie group <id>`: its fields (routing, stays, context …) and each member with what it is or why it is not served. */
 export function parseGroupShown(text: string): CliGroupShown | null {
   const all = text.split("\n");
-  const head = /^\s*(.*?)\s+group\/(\S+)\s*$/.exec(all[0] || "");
+  const head = parseGroupHead(all[0] || "");
   if (!head) return null;
   const fields: Record<string, string> = {};
   const members: CliGroupShown["members"] = [];
@@ -167,7 +189,14 @@ export function parseGroupShown(text: string): CliGroupShown | null {
       );
     } else if (field && section !== "models" && rest) fields[section] = rest.trim();
   }
-  return { name: head[1], id: head[2], fields, members };
+  return {
+    name: head.name,
+    id: head.id,
+    ...(head.found ? { found: true } : {}),
+    ...(head.removed ? { removed: true } : {}),
+    fields,
+    members,
+  };
 }
 
 export interface CliAgent {

@@ -101,6 +101,8 @@ export function describeToolCall(name: string, args: ToolArgs, label: string): s
         : t("List the agents' recent sessions");
     case "read_session_content":
       return describeSessionContent(args);
+    case "query_sql":
+      return args.describe === true ? t("Read the ledger's SQL tables") : t("Query the ledger with SQL");
     default:
       return label;
   }

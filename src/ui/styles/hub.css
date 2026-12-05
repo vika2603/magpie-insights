@@ -1,0 +1,639 @@
+/* The hub (Overview, HubView.tsx): the health line when something is wrong, what needs the reader, right now, and the
+   panels. Above 1100px the panels take two of three columns beside the recent events; down to 721px they take the
+   width, two to a row, with the events below; on a phone one column. Each panel spans the columns HubView gives it
+   (--span-2, rowSpans). Only magpie's colours are used, so both themes follow; text on a tinted strip takes the
+   tint's ink or --fg, which reach 4.5:1 on it. */
+.hub {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+.hub .subscription-card {
+  margin: 0;
+}
+.hub button {
+  font: inherit;
+}
+/* The "›" a link ends with */
+.hub-go {
+  flex: none;
+  margin-left: auto;
+  padding-left: 6px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* ---- Health: magpie unreachable, or the records behind ---- */
+.hub-health {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+.hub-health svg {
+  flex: none;
+}
+.hub-health-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.hub-health button {
+  margin-left: auto;
+  flex: none;
+}
+.hub-health.danger {
+  background: var(--red-soft);
+  color: var(--red-ink);
+}
+.hub-health.warn {
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+}
+.hub-health.danger button {
+  color: var(--red-ink);
+}
+
+/* ---- What needs the reader: its count and "n more" beside up to three items, a line each ---- */
+.hub-needs {
+  display: grid;
+  grid-template-columns: minmax(150px, max-content) minmax(0, 1fr);
+  align-items: start;
+  gap: 2px 18px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+.hub-needs.danger {
+  border-color: color-mix(in srgb, var(--red) 35%, var(--line));
+  background: var(--red-soft);
+}
+.hub-needs.warn {
+  border-color: color-mix(in srgb, var(--amber) 35%, var(--line));
+  background: var(--amber-soft);
+}
+/* While the accounts are read, the strip keeps the room of three items, so the panels below it stay where they are */
+.hub-needs.loading .hub-needs-items {
+  min-height: calc(3 * 24px);
+}
+.hub-needs-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding-top: 4px;
+}
+.hub-needs-head b {
+  font-size: 13px;
+  font-weight: 600;
+}
+.hub-needs.danger .hub-needs-head b,
+.hub-needs.danger .hub-more {
+  color: var(--red-ink);
+}
+.hub-needs.warn .hub-needs-head b,
+.hub-needs.warn .hub-more {
+  color: var(--amber-ink);
+}
+.hub-more {
+  padding: 0;
+  font-size: 12px;
+}
+.hub-needs-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.hub-need {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 24px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.hub-need-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hub-need:hover .hub-need-text {
+  text-decoration: underline;
+}
+.hub-need-icon {
+  display: inline-flex;
+  flex: none;
+}
+.hub-need-icon.danger {
+  color: var(--red-ink);
+}
+.hub-need-icon.warn {
+  color: var(--amber-ink);
+}
+/* Outside a card magpie's --muted is too faint for text */
+.hub-needs .hub-go,
+.hub-now .hub-go {
+  color: var(--fg-2);
+}
+.hub-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 4px;
+  color: var(--red-ink);
+}
+.hub-live .dot {
+  width: 6px;
+  height: 6px;
+  margin: 0;
+  border-radius: 50%;
+  background: var(--red);
+}
+.hub-when {
+  margin-left: 4px;
+  color: var(--fg-2);
+}
+.hub-needs-wait {
+  color: var(--fg-2);
+  font-size: 12px;
+}
+/* Nothing needs the reader: one calm line, and the AI's checkup */
+.hub-needs.quiet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.hub-needs.quiet b {
+  font-size: 13px;
+  font-weight: 600;
+}
+.hub-quiet-sub {
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.hub-ok {
+  display: inline-flex;
+  flex: none;
+  color: var(--green-ink);
+}
+
+/* ---- Right now: one thin line that opens the live requests ---- */
+.hub-now {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 2px;
+  max-width: 100%;
+  min-height: 20px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.hub-now:hover .hub-now-text {
+  text-decoration: underline;
+}
+.hub-now .hub-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.hub-now .live-pulse {
+  flex: none;
+}
+.hub-now-text {
+  min-width: 0;
+}
+
+/* ---- The grid: the panels on a grid of two beside the events, which take the third column ---- */
+.hub-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.hub-main {
+  grid-column: span 2;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.hub-cell {
+  grid-column: span var(--span-2);
+  display: flex;
+  min-width: 0;
+}
+.hub-cell > .hub-panel {
+  flex: 1;
+}
+.hub-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.hub-panel > .subscription-head {
+  margin: -4px -4px 4px;
+}
+.hub-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  text-align: left;
+}
+button.hub-head {
+  cursor: pointer;
+}
+button.hub-head:hover {
+  background: var(--pill);
+}
+.hub-head b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hub-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+/* The head's note: the Usage panel's month, or the trend's bar under the pointer */
+.hub-note {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hub-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--pill);
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.hub-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.hub-big {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  color: var(--fg);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.hub-big .hub-ok {
+  align-self: center;
+}
+.hub-big.bad {
+  color: var(--red-ink);
+}
+.hub-big .dot {
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  margin: 0;
+  border-radius: 50%;
+  background: var(--red);
+}
+.hub-sub {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.hub-line {
+  color: var(--fg-2);
+  font-size: 12px;
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.hub-line.bad {
+  color: var(--red-ink);
+}
+.hub-line.warn {
+  color: var(--amber-ink);
+}
+.hub-error {
+  overflow-wrap: anywhere;
+}
+.hub-link {
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  color: var(--accent-ink);
+  font-size: 12px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hub-link:hover {
+  text-decoration: underline;
+}
+
+/* Bars: Accounts' and Keys' panels keep room for three, so a panel keeps its height as they come and go. Each bar is
+   one line: the name, its window or limit, the bar and the share used, the bars of a panel lined up. */
+.hub-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-self: stretch;
+  min-height: calc(3 * 24px + 2 * 2px);
+  margin-top: 4px;
+}
+.hub-bar {
+  display: block;
+  min-height: 24px;
+  padding: 2px 4px;
+  margin: 0 -4px;
+  width: calc(100% + 8px);
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.hub-bar:hover {
+  background: var(--pill);
+}
+.hub-bar .ai-vis-bar-row {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) minmax(48px, 24%) 3.2em;
+  align-items: center;
+  column-gap: 8px;
+}
+.hub-bar .ai-vis-bar-top {
+  display: contents;
+}
+.hub-bar .ai-vis-bar-top .k {
+  grid-area: 1 / 1;
+}
+.hub-bar .ai-vis-bar-top .s {
+  grid-area: 1 / 2;
+}
+.hub-bar .ai-vis-track {
+  grid-area: 1 / 3;
+}
+.hub-bar .ai-vis-bar-top .v {
+  grid-area: 1 / 4;
+  margin: 0;
+  text-align: right;
+}
+/* A skeleton line takes the height of the line it stands for: a headline 22px, a line 17px */
+.hub-sk-big {
+  width: 46%;
+  height: 14px;
+  margin: 4px 0;
+}
+.hub-sk-line {
+  width: 62%;
+  height: 9px;
+  margin: 4px 0;
+}
+.hub-sk-bar {
+  display: block;
+  height: 16px;
+  margin: 4px 0;
+}
+
+/* ---- Usage: three figures, the cost trend, the month ---- */
+.hub-usage .ai-vis-kpis {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.hub-usage .ai-vis-trend {
+  margin-top: 4px;
+}
+
+/* ---- Recent events: time, icon, text and "›" in columns shared by every row ---- */
+.hub-events {
+  display: flex;
+  flex-direction: column;
+}
+.hub-ev-list {
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, 1fr) max-content;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hub-ev-list > li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.hub-ev {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  column-gap: 8px;
+  min-height: 30px;
+  padding: 5px 4px;
+  margin: 0 -4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.hub-ev:hover {
+  background: var(--pill);
+}
+.hub-ev-time {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hub-ev-icon {
+  display: inline-flex;
+  align-self: center;
+  color: var(--muted);
+}
+.hub-ev-icon .dot {
+  width: 6px;
+  height: 6px;
+  margin: 0 3px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.hub-ev-icon.danger {
+  color: var(--red-ink);
+}
+.hub-ev-icon.warn {
+  color: var(--amber-ink);
+}
+.hub-ev-icon.ok {
+  color: var(--green-ink);
+}
+.hub-ev-icon.accent {
+  color: var(--accent-ink);
+}
+.hub-ev-text {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.hub-ev .hub-go {
+  align-self: center;
+}
+.hub-earlier {
+  flex: none;
+}
+
+@media (max-width: 1100px) {
+  .hub-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hub-main {
+    grid-column: auto;
+  }
+}
+
+/* A phone: one column, each link a finger's height; a panel shows its headline, a line and one bar, and the events
+   their first five */
+@media (max-width: 720px) {
+  .hub-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hub-cell {
+    grid-column: auto;
+  }
+  .hub-needs {
+    display: block;
+  }
+  .hub-needs-head {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 10px;
+    min-height: 30px;
+    padding: 0;
+  }
+  .hub-more {
+    min-height: 44px;
+  }
+  .hub-needs-wait {
+    flex-basis: 100%;
+    order: 1;
+  }
+  .hub-need {
+    min-height: 44px;
+  }
+  .hub-need-text {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .hub-needs.loading .hub-needs-items {
+    min-height: calc(3 * 44px);
+  }
+  .hub-now {
+    align-self: stretch;
+    min-height: 44px;
+  }
+  .hub-head,
+  .hub-bar,
+  .hub-ev,
+  .hub-link,
+  .hub-ask,
+  .hub-health button {
+    min-height: 44px;
+  }
+  .hub-link {
+    display: flex;
+    align-items: center;
+  }
+  .hub-ev {
+    align-items: center;
+  }
+  .hub-bars {
+    min-height: 0;
+  }
+  .hub-bar {
+    display: flex;
+    align-items: center;
+  }
+  .hub-bar > * {
+    flex: 1;
+    min-width: 0;
+  }
+  .hub-note,
+  .hub-bars > :nth-child(n + 2),
+  .hub-extra,
+  .hub-usage .ai-vis-kpi:nth-child(3) {
+    display: none;
+  }
+  .hub-usage .ai-vis-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hub-ev-list > li:nth-child(n + 6) {
+    display: none;
+  }
+}
+
+/* The trend is a glance into Usage, whose own trend copies and saves itself as an image */
+.hub-usage .chart-tools {
+  display: none;
+}
+.hub-link.hub-wrap {
+  white-space: normal;
+}
+
+/* Where the hub's links land: an AI page's action card the address names (`card`), marked for two seconds */
+.ai-action.is-focus {
+  animation: hub-card-mark 2s var(--ease-out);
+}
+@keyframes hub-card-mark {
+  from,
+  50% {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+}

@@ -84,12 +84,12 @@ const VIEW_BUDGETS = {
   "accounts, all days": ["view=accounts&period=all", 2, 410, 0.6],
   "anomalies, all days": ["view=anomalies&period=all", 1.6, 75],
   "anomalies, all days, records open": ["view=anomalies&period=all&records=1", 1.6, 95],
-  // The hub, built under its own id until it takes over `overview`; without an admin key, so with no gateway keys.
-  "hub, 30 days": ["view=hub&period=30d&lang=en", 1, 40, 0.2],
-  "hub, all days": ["view=hub&period=all", 1.8, 40, 0.2],
+  // The hub, without an admin key, so with no gateway keys.
+  "hub, 30 days": ["view=overview&period=30d&lang=en", 1, 40, 0.2],
+  "hub, all days": ["view=overview&period=all", 1.8, 40, 0.2],
   // The saved copy ends yesterday, so the last 24 hours have rows today has not; its previous period is of days kept as
   // rows, so it reads back no rolled-up day that the views after it in a round would have to roll up again.
-  "hub, 24 hours": ["view=hub&period=24h&lang=en", 1, 40],
+  "hub, 24 hours": ["view=overview&period=24h&lang=en", 1, 40],
 };
 /**
  * A session's first page read from magpie's recordings (budget-harness.mjs readSession), the day's 81 MiB of files
@@ -281,7 +281,7 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
   const views = Object.entries(VIEW_BUDGETS).map(([name, [query, , , again]]) => [
     name,
     query,
-    { again: again !== undefined, bare: new URLSearchParams(query).get("view") === "hub" },
+    { again: again !== undefined, bare: new URLSearchParams(query).get("view") === "overview" },
   ]);
   const child = spawn(BUN, [HARNESS, SERVER, JSON.stringify(views)], {
     stdio: ["pipe", "pipe", "pipe"],

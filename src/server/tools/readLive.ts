@@ -278,7 +278,13 @@ const explainRouting = defineReadTool({
     const shown = groupText ? parseGroupShown(groupText) : null;
     if (shown) {
       members = shown.members;
-      groupInfo = { id: shown.id, name: shown.name, ...shown.fields };
+      groupInfo = {
+        id: shown.id,
+        name: shown.name,
+        ...(shown.found ? { foundByMagpie: true } : {}),
+        ...(shown.removed ? { removed: true } : {}),
+        ...shown.fields,
+      };
     } else if (isGroup && magpie.hasAdmin) {
       const res = await magpie
         .adminRead<{

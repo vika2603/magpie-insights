@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseKeyList, parseRoutingGroup } from "../src/server/tools/change.ts";
+import { parseGroupHead, parseGroupShown } from "../src/server/tools/configCli.ts";
 import { describeToolCall } from "../src/server/tools/index.ts";
 import { setLangSource } from "../src/shared/i18n.ts";
 
@@ -103,4 +104,57 @@ test("a routing group is read from the CLI's view of it: its own models, groups 
     patterns: ["nomi-1/claude/claude-haiku-*", "nomi-1/codex/gpt-6*"],
   });
   assert.equal(parseRoutingGroup("magpie: no group fast"), null);
+});
+
+test("a group magpie found, or one removed, is read past the note magpie prints after its id", () => {
+  // as showGroup in magpie's internal/cli/groups_cli.go prints them
+  const found = [
+    "  Claude Sonnet 5.5  group/auto-claude-sonnet-5-5  found by magpie — changing it makes it yours",
+    "  routing   smart",
+    "  stays     session",
+    "  models    1 claude/claude-sonnet-5-5  Claude Code · Claude Sonnet 5.5",
+    "            2 copilot/claude-sonnet-5.5  Copilot · Claude Sonnet 5.5",
+  ].join("\n");
+  const removed = [
+    "  Fast  group/fast  removed · magpie group restore fast",
+    "  routing   order",
+    "  stays     auto",
+    "  models    1 codex/gpt-6.2-sol  ChatGPT · GPT-6.2-Sol",
+  ].join("\n");
+  assert.deepEqual(parseGroupHead(found.split("\n")[0]), {
+    name: "Claude Sonnet 5.5",
+    id: "auto-claude-sonnet-5-5",
+    found: true,
+    removed: false,
+  });
+  assert.deepEqual(parseRoutingGroup(found), {
+    id: "auto-claude-sonnet-5-5",
+    name: "Claude Sonnet 5.5",
+    routing: "smart",
+    stays: "session",
+    models: ["claude/claude-sonnet-5-5", "copilot/claude-sonnet-5.5"],
+    patterns: [],
+  });
+  const shown = parseGroupShown(removed);
+  assert.deepEqual(
+    shown && {
+      id: shown.id,
+      name: shown.name,
+      found: shown.found,
+      removed: shown.removed,
+      routing: shown.fields.routing,
+    },
+    { id: "fast", name: "Fast", found: undefined, removed: true, routing: "order" },
+  );
+  assert.deepEqual(
+    shown?.members.map((m) => m.model),
+    ["codex/gpt-6.2-sol"],
+  );
+  assert.deepEqual(parseGroupHead("  Plain  group/plain"), {
+    name: "Plain",
+    id: "plain",
+    found: false,
+    removed: false,
+  });
+  assert.equal(parseGroupHead("magpie: no group fast"), null);
 });

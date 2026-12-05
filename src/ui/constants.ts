@@ -9,6 +9,8 @@ import { msg } from "../shared/i18n";
  * `narrow` buttons stay; the rest join "More" while unset.
  */
 export const VIEW_FILTERS: Record<Exclude<ViewId, "ai">, { pick: FilterKey[]; more: FilterKey[]; narrow?: number }> = {
+  // The hub has a range and no filters: a view of everything has nothing to narrow.
+  overview: { pick: [], more: [] },
   usage: {
     pick: ["callerKey", "model", "provider", "agent"],
     more: [

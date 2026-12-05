@@ -40,7 +40,7 @@ export function isLoaded<V extends ViewId>(state: PageState, view: V): state is 
 export const hasData = (state: PageState): state is AnyLoadedPage => state.data !== undefined;
 
 /** Address parameters that name a part of the page to bring into view, marked `.is-focus`, once it is shown. */
-const FOCUS_PARAMS = ["cell", "msg", "cause", "page"] as const;
+const FOCUS_PARAMS = ["cell", "msg", "cause", "page", "fi"] as const;
 
 /**
  * Whether this document was loaded afresh, not by a reload or by Back or Forward to its entry, whose reader expects

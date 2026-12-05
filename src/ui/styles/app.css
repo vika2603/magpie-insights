@@ -1815,6 +1815,20 @@ td.sess-cell .folder-tag {
   padding: 9px 0 10px;
   border-top: 1px solid var(--line-2);
 }
+/* The item a link points at (`fi`), marked for two seconds across the card's width */
+.fail-item.is-focus,
+.fail-resolved-list > li.is-focus {
+  animation: fail-item-mark 2s var(--ease-out);
+}
+@keyframes fail-item-mark {
+  from,
+  50% {
+    background: var(--sel);
+    box-shadow:
+      -12px 0 0 var(--sel),
+      12px 0 0 var(--sel);
+  }
+}
 .fi-head {
   display: flex;
   align-items: center;

@@ -25,8 +25,15 @@ async function pageModule() {
   return import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`);
 }
 
-test("an address without a view, or with an overview of only a range, opens the default view", () => {
-  for (const search of ["", "view=overview", "period=7d", "view=overview&period=7d&lang=en&theme=dark"]) {
+test("an address without a view, or with an overview of only a range, opens the default view, the hub", () => {
+  assert.equal(DEFAULT_VIEW, "overview");
+  for (const search of [
+    "",
+    "view=overview",
+    "period=7d",
+    "view=overview&period=7d&lang=en&theme=dark",
+    "view=overview&nm=1&fi=x",
+  ]) {
     assert.equal(resolveView(q(search)), DEFAULT_VIEW, search);
   }
   assert.equal(resolveView(q("view=nothing")), DEFAULT_VIEW);
@@ -52,7 +59,7 @@ test("an overview address that carries a parameter of Usage opens Usage", () => 
 });
 
 test("every other view keeps its view, whatever it carries", () => {
-  for (const view of VIEW_IDS) {
+  for (const view of VIEW_IDS.filter((v) => v !== "overview")) {
     assert.equal(resolveView(q(`view=${view}&callerKey=k1&td=model&open=k1`)), view);
   }
 });

@@ -68,6 +68,20 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
     }
   }, [items.length, streamText, statusText, snapshot.scrollForceSeq, snapshot.thread?.id]);
 
+  // The card an address points at (`card`, as the hub's event of an AI change links to it) is brought into view once
+  // its thread shows, in place of the thread's end.
+  const focusCard = new URLSearchParams(window.location.search).get("card") || "";
+  const focusedRef = useRef("");
+  useEffect(() => {
+    const key = `${snapshot.thread?.id}|${focusCard}`;
+    if (!focusCard || focusedRef.current === key) return;
+    const el = scrollRef.current?.querySelector(".ai-action.is-focus");
+    if (!el) return;
+    focusedRef.current = key;
+    autoScrollRef.current = false;
+    el.scrollIntoView({ block: "center" });
+  }, [snapshot.thread?.id, focusCard, items.length]);
+
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (e.deltaY < 0) autoScrollRef.current = false;
   };
@@ -174,6 +188,7 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
                 busyActionId={snapshot.busyActionId}
                 actions={actions}
                 fullMeta
+                focusCard={focusCard}
               />
 
               {pendingCount >= 2 && (!running || waiting) && (

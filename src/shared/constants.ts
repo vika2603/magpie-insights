@@ -131,6 +131,7 @@ export type RangeKind = Period | "hours" | "days" | "custom";
 
 /** The views in tab order; keys 1 to 9 open them in this order, and the first opens by default. */
 export const VIEWS = [
+  ["overview", msg("Overview")],
   ["usage", msg("Usage")],
   ["analysis", msg("Analysis")],
   ["requests", msg("Requests & sessions")],

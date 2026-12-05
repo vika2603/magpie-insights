@@ -1,12 +1,13 @@
 // Read tools of the AI assistant about magpie itself: its version, updates, plugins and health (get_magpie_status),
-// and the subscriptions' quotas over time with their reset and credits policies (inspect_quotas). What magpie's API
-// does not answer comes from the local magpie CLI and from magpie's own state files that hold no secret. Neither tool
-// asks magpie's update server or a vendor unless the call says so.
+// its release notes (read_magpie_release_notes), and the subscriptions' quotas over time with their reset and credits
+// policies (inspect_quotas). What magpie's API does not answer comes from the local magpie CLI and from magpie's own
+// state files that hold no secret. No tool asks magpie's update server or a vendor unless the call says so; the
+// release notes are read from magpie's site, as magpie's What's new reads them.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { msg, t } from "../../shared/i18n.ts";
+import { currentLang, msg, t } from "../../shared/i18n.ts";
 import { CONFIG_SECTIONS, type ConfigItem, type ConfigSection, configHistory } from "../configHistory.ts";
 import { loadLookup } from "../lookup.ts";
 import type { QuotaEntry, QuotaHistoryEntry, QuotasHistoryResponse, QuotasResponse } from "../magpie.ts";
@@ -247,6 +248,179 @@ const getMagpieStatus = defineReadTool({
       ? t("magpie {version} · up {hours} h", { version, hours })
       : t("magpie {version}", { version });
   },
+});
+
+/**
+ * Where magpie's What's new reads release notes (update.NotesFeed in magpie's internal/update/notes.go): a list of
+ * releases, newest first, asked by `after`, `upto`, `limit` and `lang`. MAGPIE_NOTES_FEED points it elsewhere, as it
+ * does magpie's.
+ */
+const notesFeed = (): string => process.env.MAGPIE_NOTES_FEED || "https://usemagpie.ai/api/notes";
+
+/** A release's page on GitHub, where its notes are when magpie's site can't give them. */
+const releasePage = (version: string): string =>
+  `https://github.com/yetone/magpie-releases/releases/tag/v${version.replace(/^v/, "")}`;
+
+/** Releases one call gives at most, as many as magpie's What's new shows (update.MaxNotes). */
+const NOTES_MAX = 40;
+const NOTES_WHICH = ["current", "lastUpdate", "newer", "latest"] as const;
+/** Where a release's notes in English end and its Chinese ones begin (update.InLang in magpie). */
+const ZH_MARKER = "<!-- lang:zh -->";
+
+/** A release's notes in `lang`, as magpie cuts notes that hold both languages. */
+function inLang(md: string, lang: string): string {
+  const i = md.indexOf(ZH_MARKER);
+  if (i < 0) return md;
+  const zh = md.slice(i + ZH_MARKER.length).trim();
+  return lang === "zh" && zh ? zh : md.slice(0, i).trim();
+}
+
+/** A release's notes without their Install section, which says the same for every release. */
+export function withoutInstall(md: string): string {
+  const out: string[] = [];
+  // The level of the Install heading being left out, 0 when none is.
+  let skip = 0;
+  for (const line of md.split("\n")) {
+    const h = /^(#{1,6})\s+(.*?)\s*$/.exec(line);
+    if (h && skip && h[1].length <= skip) skip = 0;
+    // The heading in English or in Chinese, written as code points: the source holds no Chinese text.
+    if (h && !skip && /^(install|\u5b89\u88c5)$/i.test(h[2])) {
+      skip = h[1].length;
+      continue;
+    }
+    if (!skip) out.push(line);
+  }
+  return out.join("\n").trim();
+}
+
+interface ReleaseNotesResult {
+  asked: string;
+  which: string;
+  /** The version of the local magpie, null when it can't be read here. */
+  running: string | null;
+  lastUpdate?: { version: string; from: string };
+  /** Releases the site gave for the call, before `count` kept the newest. */
+  total: number;
+  releases: { version: string; notes: string; url: string }[];
+  notes?: string[];
+}
+
+const readReleaseNotes = defineReadTool({
+  name: "read_magpie_release_notes",
+  kind: "read",
+  label: msg("Read magpie's release notes"),
+  schema: toolSchema(
+    "read_magpie_release_notes",
+    "Read magpie's release notes, newest first, from magpie's site (usemagpie.ai), as magpie's own What's new does: what each release added, improved and fixed. It sends the site only versions and the language. Use it whenever the user asks what changed in magpie, what a version or an update brought, or what updating would bring; never describe magpie's changes from memory.",
+    {
+      type: "object",
+      properties: {
+        which: {
+          type: "string",
+          enum: [...NOTES_WHICH],
+          description:
+            "current: the running version's notes and those just before it (default). lastUpdate: every release the last update installed. newer: the releases after the running version, what updating would bring. latest: the newest releases out, whatever runs here.",
+        },
+        version: {
+          type: "string",
+          description:
+            "A version such as 0.1.5655, read in place of the running one: current gives its notes and those before it, newer those after it.",
+        },
+        count: {
+          type: "integer",
+          description: `Releases to give at most, newest first; 10 by default, ${NOTES_MAX} at most.`,
+        },
+      },
+    },
+  ),
+  async execute(args, { magpie, bin }): Promise<ReleaseNotesResult | ToolError> {
+    const which = str(args.which) || "current";
+    if (!(NOTES_WHICH as readonly string[]).includes(which))
+      return { error: `Unknown which: ${which}. Use ${NOTES_WHICH.join(", ")}` };
+    const version = str(args.version).trim().replace(/^v/, "");
+    if (version && !/^\d+(\.\d+)*$/.test(version))
+      return { error: `Not a version: ${version}. Give one such as 0.1.5655` };
+    const count = Math.min(NOTES_MAX, Math.max(1, Math.floor(Number(args.count) || 10)));
+    const lang = currentLang();
+
+    let running: string | null = null;
+    let last: { version: string; from: string } | null = null;
+    if (!magpie.remote && bin) {
+      const status = await runMagpieCli(["status", "--json"], { bin, json: true });
+      const s = isRecord(status.data) ? status.data : {};
+      running = str(s.version) || null;
+      const f = str(s.file) ? stateFile(path.dirname(str(s.file)), "whatsnew-last-update.json") : null;
+      if (isRecord(f) && str(f.version)) last = { version: str(f.version), from: str(f.after) };
+    }
+    const base = version || running;
+    const notes: string[] = [];
+    const q = new URLSearchParams();
+    let shown = which;
+    if (which === "lastUpdate" && last) {
+      q.set("upto", last.version);
+      if (last.from) q.set("after", last.from);
+    } else if (which === "newer" && base) q.set("after", base);
+    else if ((which === "current" || which === "lastUpdate") && base) {
+      if (which === "lastUpdate")
+        notes.push("magpie keeps no record of its last update here: the running version's notes are given");
+      shown = "current";
+      q.set("upto", base);
+      q.set("limit", String(count));
+    } else {
+      if (which !== "latest")
+        notes.push(`magpie's version can't be read here (${NOT_LOCAL}): the newest releases are given`);
+      shown = "latest";
+      q.set("limit", String(count));
+    }
+    q.set("lang", lang);
+
+    const failed = (why: string): ToolError & { releasePage?: string } => ({
+      error: `magpie's site did not give the release notes: ${why}`,
+      ...(base ? { releasePage: releasePage(base) } : {}),
+    });
+    let body: unknown;
+    try {
+      const res = await fetch(`${notesFeed()}?${q}`, {
+        headers: { "user-agent": "magpie-insights" },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) return failed(`it answered ${res.status}`);
+      body = await res.json();
+    } catch (e) {
+      return failed(safeErrorMessage(e));
+    }
+    const list = isRecord(body) && Array.isArray(body.releases) ? body.releases : null;
+    if (!list) return failed("its answer holds no release list");
+    const all = list.flatMap((r) =>
+      isRecord(r) && str(r.version)
+        ? [
+            {
+              version: str(r.version),
+              notes: withoutInstall(inLang(str(r.notes), lang)),
+              url: str(r.url) || releasePage(str(r.version)),
+            },
+          ]
+        : [],
+    );
+    const releases = all.slice(0, count);
+    if (all.length > releases.length)
+      notes.push(
+        `${all.length - releases.length} older releases left out: ask with a larger count, up to ${NOTES_MAX}`,
+      );
+    return {
+      asked: "magpie's site (usemagpie.ai), just now, as magpie's What's new asks it",
+      which: shown,
+      running,
+      ...(shown === "lastUpdate" && last ? { lastUpdate: last } : {}),
+      total: all.length,
+      releases,
+      ...(notes.length ? { notes } : {}),
+    };
+  },
+  summarize: (res) =>
+    res.releases.length === 1
+      ? t("magpie {version}'s release notes", { version: res.releases[0].version })
+      : t("Release notes of {n} magpie versions", { n: res.releases.length }),
 });
 
 /** Points kept per window line of the quota history; the latest ones, with every reset in them. */
@@ -539,4 +713,9 @@ const configChanges = defineReadTool({
 });
 
 /** In the order of the schemas sent to the model. */
-export const SYSTEM_TOOL_SPECS: readonly ReadToolSpec[] = [getMagpieStatus, inspectQuotas, configChanges];
+export const SYSTEM_TOOL_SPECS: readonly ReadToolSpec[] = [
+  getMagpieStatus,
+  readReleaseNotes,
+  inspectQuotas,
+  configChanges,
+];

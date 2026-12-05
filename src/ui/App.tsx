@@ -38,10 +38,12 @@ import {
 import { useAiController } from "./useAiController";
 import { hasData, isLoaded, usePageNav } from "./usePageNav";
 import { useShortcuts } from "./useShortcuts";
+import { viewKey } from "./viewCache";
 import { AccountsView } from "./views/AccountsView";
 import { AiChatView } from "./views/AiChatView";
 import { AnalysisView } from "./views/AnalysisView";
 import { AnomaliesView } from "./views/AnomaliesView";
+import { HubView } from "./views/HubView";
 import { RequestsView } from "./views/RequestsView";
 import { UsageView } from "./views/UsageView";
 
@@ -52,8 +54,13 @@ const AccountsPane = memo(AccountsView);
 const AnomaliesPane = memo(AnomaliesView);
 const AiChatPane = memo(AiChatView);
 const UsagePane = memo(UsageView);
+const HubPane = memo(HubView);
 
 const ViewBarPane = memo(ViewBar);
+
+/** A view built while magpie's reads were still loading is asked for again after this long, at most REASK_TRIES times. */
+const REASK_MS = 1000;
+const REASK_TRIES = 10;
 
 export function App() {
   const [localUi, setLocalUi] = useState(() => readLocalUi(new URLSearchParams(window.location.search)));
@@ -174,7 +181,12 @@ export function App() {
     toast: showToast,
     refreshData: () => void goRef.current({ sync: 1 }, { auto: true }),
     scopeParams: () => scopeParams(queryRef.current),
-    viewport: () => buildViewportContext({ ...stateRef.current, share: queryRef.current.get("share") }).summary,
+    viewport: () =>
+      buildViewportContext({
+        ...stateRef.current,
+        share: queryRef.current.get("share"),
+        threads: aiRef.current?.threads,
+      }).summary,
     listsVersion,
     copyText,
     closePacket: () => void goRef.current({ showPacket: null }),
@@ -488,8 +500,11 @@ export function App() {
 
   // The full snapshot is built only while the dock shows it; it is built again when a question is sent.
   const viewportCtx = useMemo(
-    () => (ai.dockOpen ? buildViewportContext({ ...state, share: localUi.share }) : viewportLabel(state)),
-    [ai.dockOpen, state, localUi.share],
+    () =>
+      ai.dockOpen
+        ? buildViewportContext({ ...state, share: localUi.share, threads: ai.threads })
+        : viewportLabel(state),
+    [ai.dockOpen, state, localUi.share, ai.threads],
   );
 
   /* ------------------------------ Page body rendering ------------------------------ */
@@ -507,6 +522,49 @@ export function App() {
     [loadingSearch],
   );
   const shownFilter = pendingFilter || state.filter;
+
+  // A view built while some of magpie's reads were still loading (`partial`) is asked for again each second, at most
+  // REASK_TRIES times; its panels then say magpie is slow, and the version poll brings the rest.
+  const reaskRef = useRef({ key: "", tries: 0 });
+  const [magpieSlow, setMagpieSlow] = useState(false);
+  useEffect(() => {
+    const r = reaskRef.current;
+    if (!state.partial) {
+      r.key = "";
+      r.tries = 0;
+      setMagpieSlow(false);
+      return;
+    }
+    const key = viewKey(`?${queryRef.current}`);
+    if (r.key !== key) {
+      r.key = key;
+      r.tries = 0;
+    }
+    let stopped = false;
+    let timer = 0;
+    const next = () => {
+      if (r.tries >= REASK_TRIES) {
+        setMagpieSlow(true);
+        return;
+      }
+      timer = window.setTimeout(async () => {
+        // A page loaded as a document cannot ask without loading itself again.
+        if ((await mode()) !== "fetch") {
+          if (!stopped) setMagpieSlow(true);
+          return;
+        }
+        r.tries += 1;
+        await refreshShown();
+        // A new answer runs this effect anew; an ask that brought none is followed by the next.
+        if (!stopped) next();
+      }, REASK_MS);
+    };
+    next();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [state, refreshShown, queryRef]);
 
   const dataNotices = <DataNotices ledger={state.ledger} filter={shownFilter} />;
 
@@ -688,11 +746,32 @@ export function App() {
             state={state}
             openCause={localUi.failOpen}
             showResolved={localUi.failResolved}
+            focusItem={localUi.failItem}
             onUi={updateLocalUi}
             onGo={onGo}
             onAskAi={onAskAi}
             onShowTip={showTip}
             onHideTip={hideTip}
+          />
+        </div>
+      );
+    }
+
+    if (isLoaded(state, "overview")) {
+      return (
+        <div {...stageProps()} key="overview">
+          {viewBar("overview")}
+          {dataNotices}
+          <HubPane
+            state={state}
+            threads={ai.threads}
+            slow={magpieSlow}
+            needsAll={localUi.needsAll}
+            onUi={updateLocalUi}
+            onGo={onGo}
+            onFillAi={onFillAi}
+            onOpenSettings={onOpenSettings}
+            onRefresh={onRefresh}
           />
         </div>
       );
@@ -792,6 +871,7 @@ export function App() {
         <PageMenu
           anchor={popAnchor}
           steps={steps}
+          view={loading?.view || state.view}
           isAi={isAi}
           hasAdmin={state.hasAdmin}
           onStep={onStep}

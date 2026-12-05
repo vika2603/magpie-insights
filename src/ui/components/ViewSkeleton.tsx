@@ -68,6 +68,67 @@ function Usage() {
   );
 }
 
+/** The hub's strip, right-now line and panels, in the hub's own boxes (hub.css). */
+function Hub() {
+  const panel = (lines: number, bars = 0) => (
+    <section className="subscription-card hub-panel">
+      <Head title={110} note={40} />
+      <div className="hub-body">
+        <Bar w="46%" h={15} />
+        {Array.from({ length: lines }, (_, i) => (
+          <Bar key={i} w={`${72 - i * 14}%`} />
+        ))}
+        {bars > 0 && (
+          <div className="hub-bars">
+            {Array.from({ length: bars }, (_, i) => (
+              <span key={i} className="skeleton hub-sk-bar" />
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+  return (
+    <div className="hub">
+      <section className="subscription-card hub-needs sk-needs">
+        <Bar w={180} h={13} />
+        <Bar w="64%" />
+        <Bar w="52%" />
+      </section>
+      <div className="hub-now">
+        <Bar w={320} />
+      </div>
+      <div className="hub-grid">
+        <div className="hub-main">
+          <div className="hub-cell" style={{ "--span-2": 2 } as React.CSSProperties}>
+            <section className="subscription-card hub-panel">
+              <Head title={90} note={40} />
+              <div className="sk-stats">
+                {[0, 1, 2].map((i) => (
+                  <span key={i}>
+                    <Bar w={64} h={9} />
+                    <Bar w={96} h={17} />
+                  </span>
+                ))}
+              </div>
+              <Bar w="100%" h={96} />
+            </section>
+          </div>
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="hub-cell" style={{ "--span-2": 1 } as React.CSSProperties}>
+              {panel(1, i === 0 || i === 3 ? 3 : 0)}
+            </div>
+          ))}
+        </div>
+        <section className="subscription-card hub-panel hub-events">
+          <Head title={110} />
+          <Rows n={8} cols={2} />
+        </section>
+      </div>
+    </div>
+  );
+}
+
 function Requests() {
   return (
     <>
@@ -185,6 +246,7 @@ function Assistant() {
 }
 
 const SHAPES: Record<string, () => React.ReactNode> = {
+  overview: Hub,
   usage: Usage,
   analysis: Analysis,
   requests: Requests,
