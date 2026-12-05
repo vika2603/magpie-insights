@@ -56,6 +56,7 @@ magpie plugin add ./magpie-insights
 | `url`              | 空     | 另一台电脑上 magpie 的地址。留空表示本机 magpie。                                                                                        |
 | `aiModel`          | 空     | AI 助手的默认模型。留空时，洞察从内置优先列表中选择第一个可用模型，否则选择 magpie 提供的第一个模型。                                    |
 | `showConversation` | `true` | 在明细与会话中展开会话时是否显示其对话；为 `false` 时只显示其请求。                                                                      |
+| `autoCompact`      | `true` | AI 对话的历史接近模型窗口留给它的空间时，是否由模型把较早的轮次总结成摘要；为 `false` 时直接截掉它们。                                   |
 | `port`             | `4311` | 插件本地服务的端口（只能在插件选项中设置）。若 `4311` 被占用请修改此项。                                                                 |
 
 为本机 magpie 创建管理 key（magpie 只会打印一次该 key）：

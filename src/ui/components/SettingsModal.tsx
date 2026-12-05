@@ -206,6 +206,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
   const [urlInput, setUrlInput] = useState("");
   const [aiModelInput, setAiModelInput] = useState("");
   const [showConversation, setShowConversation] = useState(true);
+  const [autoCompact, setAutoCompact] = useState(true);
 
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [pickerRect, setPickerRect] = useState<DOMRect | null>(null);
@@ -238,6 +239,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
       setUrlInput(initCfg.url || "");
       setAiModelInput(initCfg.aiModel || "");
       setShowConversation(initCfg.showConversation !== false);
+      setAutoCompact(initCfg.autoCompact !== false);
     }
     setLoading(true);
     try {
@@ -261,6 +263,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
       setUrlInput(data.config.url || "");
       setAiModelInput(data.config.aiModel || "");
       setShowConversation(data.config.showConversation !== false);
+      setAutoCompact(data.config.autoCompact !== false);
     } catch (e) {
       if (tokenExpired(e)) return;
       setLoadError(
@@ -349,6 +352,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
         url,
         aiModel: aiModelInput.trim(),
         showConversation,
+        autoCompact,
         key: keySet ? keyInput.trim() : (current.key ?? ""),
         savedAt: now,
         ...(keySet ? { keySavedAt: now } : {}),
@@ -387,6 +391,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             clearKey,
             aiModel: aiModelInput.trim(),
             showConversation,
+            autoCompact,
           },
         },
       );
@@ -601,6 +606,27 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
           <p className="cfg-help">
             {t(
               "A session opened in Requests & sessions shows what was asked and answered, as magpie on this machine keeps it. When off, it shows only the session's requests.",
+            )}
+          </p>
+        </div>
+
+        <div className="cfg-field">
+          <div className="cfg-label-row">
+            <label className="cfg-label cfg-check" htmlFor="cfg-compact">
+              <input
+                id="cfg-compact"
+                type="checkbox"
+                checked={autoCompact}
+                onChange={(e) => setAutoCompact(e.target.checked)}
+                disabled={loading || saving}
+              />
+              {t("Compact long AI chats automatically")}
+            </label>
+            {config && <span className="cfg-source">{sourceLabel(config.source.compact)}</span>}
+          </div>
+          <p className="cfg-help">
+            {t(
+              "When a chat's history nears what the model's window leaves for it, the AI summarises the earlier conversation and goes on from the summary. When off, the earliest results and turns are cut instead.",
             )}
           </p>
         </div>

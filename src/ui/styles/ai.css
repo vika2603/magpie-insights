@@ -258,6 +258,24 @@ body.is-ai header.bar .page-head {
   white-space: pre-wrap;
   word-break: break-word;
 }
+/* A line about the conversation itself (AiNoticeItem): as quiet as a tool row, and left in the stream's flow */
+.ai-notice {
+  align-self: flex-start;
+  max-width: 100%;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+/* The summary a compaction left: the tool row's fold, its text read as a reply's (.ai-output) */
+.ai-tool-body.ai-compacted-body {
+  max-height: 320px;
+  padding-right: 6px;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: normal;
+  color: var(--fg);
+}
 .ai-msg-bot {
   padding: 2px 0;
 }
@@ -374,6 +392,56 @@ body.is-ai header.bar .page-head {
   border-color: transparent;
   background: var(--pill);
   color: var(--fg);
+}
+
+/* The meter, Stop and Send keep together at the right, on the bar's last row when it wraps on a phone */
+.ai-box-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+/* The context meter (AiContext.tsx): the history's rough tokens against its budget, as quiet as the model button, a
+   thin bar with a tick where the chat compacts on its own; amber once past it */
+.ai-box-bar .ai-ctx {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 6px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.ai-ctx-bar {
+  position: relative;
+  width: 28px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-2);
+}
+.ai-ctx-bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 2px;
+  background: currentColor;
+}
+.ai-ctx-bar b {
+  position: absolute;
+  top: -2px;
+  width: 1px;
+  height: 8px;
+  background: var(--muted);
+}
+.ai-box-bar .ai-ctx.near {
+  color: var(--amber-ink);
+}
+.ai-ctx-note {
+  margin: 6px 10px 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  white-space: normal;
 }
 
 /* Images attached to the message being written */

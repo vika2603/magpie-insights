@@ -2274,4 +2274,27 @@ export const ZH: Record<string, string> = {
   "Search the web for {query}": "搜索网页：{query}",
   "Read {url}": "读取 {url}",
   "Read {url} from character {offset}": "从第 {offset} 个字符起读取 {url}",
+  reasoning: "推理",
+  "This reply stopped at the model's length limit. Ask to continue for the rest.":
+    "这条回复达到了模型的单次回复长度上限而中断，可以让它继续写完其余内容。",
+  "The model answered with no summary.": "模型没有给出摘要。",
+  "Wait for the reply to finish, or stop it, before compacting the conversation.":
+    "请等回复结束或先停止它，再压缩对话。",
+  "Nothing to compact yet: the conversation holds only its last exchange.": "暂无可压缩的内容：对话只有最近一轮。",
+  "Compacting the conversation…": "正在压缩对话…",
+  "Earlier conversation compacted": "较早的对话已压缩",
+  "{before} → {after} tokens": "{before} → {after} Token",
+  "Couldn't compact the earlier conversation, so it was left as it was: {error}":
+    "未能压缩较早的对话，已保持原样：{error}",
+  "Compact now": "立即压缩",
+  "Compact long AI chats automatically": "自动压缩较长的 AI 对话",
+  "When a chat's history nears what the model's window leaves for it, the AI summarises the earlier conversation and goes on from the summary. When off, the earliest results and turns are cut instead.":
+    "对话历史接近模型上下文窗口留给它的空间时，AI 会把较早的对话总结成摘要，并在摘要的基础上继续。关闭后，改为直接截掉最早的结果和轮次。",
+  "Model's default": "模型默认",
+  "Default effort": "默认强度",
+  "Reasoning effort: {effort}": "推理强度：{effort}",
+  "About {tokens} tokens of this chat go with each request, of the {budget} the model's window leaves for it after the tools and the reply. Near {at}, the earlier conversation is compacted into a summary.":
+    "这个对话每次请求约带上 {tokens} Token，模型窗口扣除工具和回复后留给它 {budget}。接近 {at} 时，较早的对话会被压缩成摘要。",
+  "About {tokens} tokens of this chat go with each request, of the {budget} the model's window leaves for it after the tools and the reply. Automatic compaction is off: near the end, the earliest results and turns are cut.":
+    "这个对话每次请求约带上 {tokens} Token，模型窗口扣除工具和回复后留给它 {budget}。自动压缩已关闭：接近上限时，最早的结果和轮次会被截掉。",
 };

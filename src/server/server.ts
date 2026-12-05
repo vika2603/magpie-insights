@@ -104,6 +104,7 @@ const FETCH_OPS: Record<string, OpName> = {
   "ai-chat": "ask",
   "ai-image": "image",
   "ai-stop": "stop",
+  "ai-compact": "compact",
   "ai-delete": "delete",
   "ai-action": "action",
   "ai-batch-action": "batch",
@@ -133,7 +134,7 @@ interface NavOp {
 const NAV_OPS: NavOp[] = [
   {
     ai: true,
-    params: ["run", "ask", "shareVision"],
+    params: ["run", "ask", "ae", "shareVision"],
     when: (q) => q.get("run") === "1" && Boolean((q.get("ask") || "").trim()),
     run: async (ops, q) => {
       const result = await ops.table.ask({ q, body: { coView: resolveView(q) } });
@@ -146,6 +147,15 @@ const NAV_OPS: NavOp[] = [
     when: (q) => q.get("stop") === "1",
     run: async (ops, q) => {
       await ops.table.stop({ q });
+    },
+  },
+  {
+    ai: true,
+    params: ["compact"],
+    when: (q) => q.get("compact") === "1",
+    // A refusal leaves the thread as it was on the page the redirect loads.
+    run: async (ops, q) => {
+      await ops.table.compact({ q });
     },
   },
   {

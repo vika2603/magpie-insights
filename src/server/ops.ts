@@ -25,9 +25,11 @@ import type {
 } from "../shared/types.ts";
 import { buildViewportContext } from "../shared/viewport.ts";
 import type { DayOption } from "../shared/views.ts";
+import { factsOf, modelEntries } from "./ai/context.ts";
 import type { AiThread, IncomingImage } from "./ai/index.ts";
 import {
   type AiStore,
+  compactNow,
   continueAfterActions,
   parseImages,
   pickDefaultModel,
@@ -90,6 +92,7 @@ export type OpName =
   | "ask"
   | "image"
   | "stop"
+  | "compact"
   | "delete"
   | "action"
   | "batch"
@@ -269,6 +272,7 @@ export function createOps(options: OpsOptions): Ops {
   let aiModel = options.aiModel;
   // Changes go through magpie's management API with the admin key; without one, only the local CLI can make them.
   const canWrite = (): boolean => magpie.hasAdmin || (!magpie.remote && Boolean(magpieBin));
+  const autoCompact = (): boolean => configStore?.effective().compact !== "off";
   const sourceLabel = (): string => source || t("Local magpie");
   const settingsView = (): ConfigPublicView =>
     configStore
@@ -279,7 +283,8 @@ export function createOps(options: OpsOptions): Ops {
           hasKey: magpie.hasAdmin,
           keyMasked: magpie.hasAdmin ? "••••" : "",
           showConversation: true,
-          source: { url: "none", key: "none", aiModel: "none", conversation: "none" },
+          autoCompact: true,
+          source: { url: "none", key: "none", aiModel: "none", conversation: "none", compact: "none" },
           configPath: "",
         };
 
@@ -373,13 +378,20 @@ export function createOps(options: OpsOptions): Ops {
       // that has filters, and the lists are not worked out again after each poll only for the hub.
       const omitLists = view === "overview" || (ledger.ready && held.lists === filterOptions(ledger).version);
       const names = await currentNames(magpie);
-      const [{ days, ...built }, models, imageModels] = await Promise.all([
+      const [{ days, ...built }, models, imageModels, entries] = await Promise.all([
         loadView(view, q, omitLists, names),
         listModels(magpie),
         listImageModels(magpie),
+        modelEntries(magpie),
       ]);
       const threads = aiStore.list();
-      const aiMeta = { model: pickDefaultModel(models, aiModel), models, imageModels, threads };
+      const aiMeta = {
+        model: pickDefaultModel(models, aiModel),
+        models,
+        imageModels,
+        facts: factsOf(entries, canWrite()),
+        threads,
+      };
       const aiVersion = versionOf(aiMeta);
       const { daysVersion, today } = daysPart(days, localDate(0, Date.now(), ledger.clock));
       const running = view !== "ai" ? threads.find((x) => x.running) : null;
@@ -441,6 +453,7 @@ export function createOps(options: OpsOptions): Ops {
       canWrite: canWrite(),
       bin: magpieBin,
       sessions: readSession,
+      autoCompact: autoCompact(),
     };
     const thread = continueAfterActions(opts);
     return thread ? { thread: aiStore.serialize(thread) } : {};
@@ -487,6 +500,11 @@ export function createOps(options: OpsOptions): Ops {
           : ok({ error: t("This conversation has expired. Please start a new one."), code: "no_thread" }, 404);
       }
       const model = arg(input, "am").trim() || aiModel;
+      // The page names the effort its message asks for, "default" for the model's own; without one the thread keeps its.
+      const pickedEffort = arg(input, "ae").trim().toLowerCase();
+      let effort: string | undefined;
+      if (pickedEffort === "default") effort = "";
+      else if (/^[a-z][a-z0-9_-]{0,19}$/.test(pickedEffort)) effort = pickedEffort;
       const withImages = images.length > 0 || kept.length > 0;
       const readers = withImages ? await listImageModels(magpie) : [];
       // The model a new turn asks when neither the page nor the thread names one, as runTurn settles it.
@@ -551,12 +569,14 @@ export function createOps(options: OpsOptions): Ops {
         userText: text,
         images: refs,
         model,
+        effort,
         scope,
         scopeLabel,
         canWrite: canWrite(),
         bin: magpieBin,
         sessions: readSession,
         viewport,
+        autoCompact: autoCompact(),
       });
       return { follow: thread };
     },
@@ -574,6 +594,22 @@ export function createOps(options: OpsOptions): Ops {
       const thread = aiStore.get(arg(input, "thread"));
       if (thread) stopTurn(thread);
       return ok({ ok: true });
+    },
+
+    // Compacts a thread's history now, as the page's "Compact now" asks, in a turn the page follows until it ends.
+    compact: async (input) => {
+      const result = compactNow({
+        magpie,
+        ledger,
+        store: aiStore,
+        threadId: arg(input, "thread"),
+        canWrite: canWrite(),
+        bin: magpieBin,
+        sessions: readSession,
+        autoCompact: autoCompact(),
+      });
+      if ("error" in result) return ok({ error: result.error }, 409);
+      return ok({ thread: aiStore.serialize(result.thread), threads: aiStore.list() });
     },
 
     delete: async (input) => ok({ ok: aiStore.remove(arg(input, "thread")), threads: aiStore.list() }),
@@ -730,6 +766,7 @@ export function createOps(options: OpsOptions): Ops {
           clearKey: body.clearKey === true,
           aiModel: body.aiModel === undefined ? undefined : str(body.aiModel),
           showConversation: typeof body.showConversation === "boolean" ? body.showConversation : undefined,
+          autoCompact: typeof body.autoCompact === "boolean" ? body.autoCompact : undefined,
         });
         if (typeof magpie.configure === "function") magpie.configure({ url: eff.url, key: eff.key });
         else magpie.clear?.();

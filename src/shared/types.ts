@@ -25,6 +25,8 @@ export interface ConfigValues {
   aiModel: string;
   /** "off" shows sessions' requests without their conversation; anything else shows it. */
   conversation: string;
+  /** "off" leaves an AI chat's history to be cut as it fills; anything else compacts it as it nears its budget. */
+  compact: string;
 }
 
 /** Body of a settings save. An empty `key` keeps the stored key; `clearKey` removes it. */
@@ -34,6 +36,7 @@ export interface ConfigPatch {
   aiModel?: string;
   clearKey?: boolean;
   showConversation?: boolean;
+  autoCompact?: boolean;
 }
 
 /** Settings as shown to the page; the key itself is never included. */
@@ -44,6 +47,8 @@ export interface ConfigPublicView {
   keyMasked: string;
   /** The setting "Show conversation content". */
   showConversation: boolean;
+  /** The setting "Compact long AI chats automatically". */
+  autoCompact: boolean;
   source: Record<keyof ConfigValues, ConfigSource>;
   configPath: string;
 }
@@ -517,7 +522,31 @@ export interface AiAssistantItem {
   usage?: AiUsage | null;
 }
 
-export type AiItem = AiUserItem | AiToolItem | VisualPayload | AiDashboardItem | AiActionItem | AiAssistantItem;
+/**
+ * A line about the conversation rather than a message in it: its earlier part was compacted into `summary`, a
+ * compaction failed and left it as it was, or a reply stopped at its length limit.
+ */
+export interface AiNoticeItem {
+  role: "notice";
+  kind: "compacted" | "compact_failed" | "cut";
+  /** The summary that took the earlier conversation's place. */
+  summary?: string;
+  /** Why the compaction failed. */
+  error?: string;
+  /** Rough tokens of the conversation before and after the compaction. */
+  before?: number;
+  after?: number;
+  at: string;
+}
+
+export type AiItem =
+  | AiUserItem
+  | AiToolItem
+  | VisualPayload
+  | AiDashboardItem
+  | AiActionItem
+  | AiAssistantItem
+  | AiNoticeItem;
 
 export interface AiQuickPrompt {
   id: string;
@@ -531,6 +560,10 @@ export interface AiThreadView {
   id: string;
   title: string;
   model: string;
+  /** The reasoning effort its messages ask for; empty for the model's default. */
+  effort: string;
+  /** Rough tokens of its history, the system prompt included, as its next request carries it before any cut. */
+  context: number;
   scope: FilterState | null;
   scopeLabel: string;
   running: boolean;
@@ -541,6 +574,20 @@ export interface AiThreadView {
   error: string;
   items: AiItem[];
   updatedAt: string;
+}
+
+/** What magpie's /v1/models says of a model the assistant may use; 0 or empty where it says nothing. */
+export interface AiModelFacts {
+  /** Tokens of its window. */
+  window: number;
+  /** Tokens a reply may hold at most. */
+  maxOutput: number;
+  /** Whether it reasons before it answers. */
+  reasoning: boolean;
+  /** The reasoning efforts it takes. */
+  levels: string[];
+  /** Rough tokens of a chat's history a request to it carries at most (the service's historyBudget). */
+  budget: number;
 }
 
 export interface AiThreadSummary {
@@ -566,6 +613,7 @@ export type AiEventName =
   | "tool"
   | "visual"
   | "action"
+  | "notice"
   | "error"
   | "done";
 
@@ -604,7 +652,15 @@ interface PageBase {
    * The AI models, those of them that read images, and the threads; `version` changes only with them, and JSON answers
    * leave them out while the page has it.
    */
-  aiMeta?: { model: string; models: string[]; imageModels: string[]; threads: AiThreadSummary[]; version: string };
+  aiMeta?: {
+    model: string;
+    models: string[];
+    imageModels: string[];
+    /** What the listing says of each model, by id. */
+    facts: Record<string, AiModelFacts>;
+    threads: AiThreadSummary[];
+    version: string;
+  };
   /** The dock's thread on a data view: the one in the URL, else a running one. */
   coAiThread?: AiThreadView;
   /** The view's full table a page document was asked for with `export=csv` (navigation transport). */

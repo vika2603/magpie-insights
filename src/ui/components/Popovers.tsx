@@ -5,8 +5,9 @@ import { rowsMatched, type Share, sortFits } from "../../shared/analysisTable";
 import type { Metric } from "../../shared/constants";
 import { API_DIMS, FILTERS, METRIC_GROUPS, METRIC_NAMES, RATIO_METRICS } from "../../shared/constants";
 import { filterText, formatFilterValue, optionsOf, parseFilterValue } from "../../shared/filters";
+import { fmtTokens } from "../../shared/format";
 import { t } from "../../shared/i18n";
-import type { AiThreadSummary, PageState } from "../../shared/types";
+import type { AiModelFacts, AiThreadSummary, PageState } from "../../shared/types";
 import type { UrlChanges } from "../urlState";
 import { SegGroup } from "./Controls";
 import { dimLabel, filterParam, isFilter, useFilterSlots, valueName } from "./filterSlots";
@@ -29,6 +30,13 @@ export interface PickerItem {
   also?: string;
   /** The heading the item is listed under. */
   group?: string;
+}
+
+/** An AI model's window and whether it reasons, as its picker row shows them: "1M · reasoning". */
+export function modelFactsText(facts: AiModelFacts | undefined): string | undefined {
+  if (!facts) return undefined;
+  const parts = [facts.window ? fmtTokens(facts.window) : "", facts.reasoning ? t("reasoning") : ""].filter(Boolean);
+  return parts.length ? parts.join(" · ") : undefined;
 }
 
 /** Focuses the search box of a picker that just opened, except on touch screens where it raises a keyboard. */
@@ -117,6 +125,13 @@ type PickerPopProps = {
   state: PageState;
   aiModel: string;
   aiModels?: string[];
+  /** What magpie's model list says of each AI model, by id. */
+  aiFacts?: Record<string, AiModelFacts>;
+  /** The AI model the next message goes to, whose levels the effort picker offers. */
+  aiModelInUse?: string;
+  /** The reasoning effort the next message asks for; empty for the model's default. */
+  aiEffort?: string;
+  onPickAiEffort?: (effort: string) => void;
   aiThreads: AiThreadSummary[];
   activeThreadId: string;
   onClose: () => void;
@@ -152,6 +167,10 @@ function ListPickerPop({
   state,
   aiModel,
   aiModels,
+  aiFacts,
+  aiModelInUse = "",
+  aiEffort = "",
+  onPickAiEffort,
   aiThreads,
   activeThreadId,
   onClose,
@@ -264,7 +283,20 @@ function ListPickerPop({
       return {
         placeholder: t("Search magpie models"),
         current: aiModel || ai?.model || state.aiMeta?.model || "",
-        items: models.filter(Boolean).map((id) => ({ value: String(id), name: String(id) })),
+        items: models
+          .filter(Boolean)
+          .map((id) => ({ value: String(id), name: String(id), sub: modelFactsText(aiFacts?.[id]) })),
+        pick: null,
+      };
+    }
+    if (name === "aiEffort") {
+      return {
+        placeholder: t("Reasoning effort"),
+        current: aiEffort,
+        items: [
+          { value: "", name: t("Model's default") },
+          ...(aiFacts?.[aiModelInUse]?.levels || []).map((level) => ({ value: level, name: level })),
+        ],
         pick: null,
       };
     }
@@ -282,7 +314,7 @@ function ListPickerPop({
       sub: filterText(filterParam(f, k), valueName(state.lists, k)),
     }));
     return { placeholder: t("Select filter dimension"), current: "", items, pick: null };
-  }, [name, state, slots, aiModel, aiModels, aiThreads, activeThreadId]);
+  }, [name, state, slots, aiModel, aiModels, aiFacts, aiModelInUse, aiEffort, aiThreads, activeThreadId]);
 
   const [query, setQuery] = useState("");
   const shown = useMemo(() => matchItems(spec.items, query), [query, spec.items]);
@@ -320,6 +352,10 @@ function ListPickerPop({
       onPickAiModel(item.value);
       return;
     }
+    if (name === "aiEffort") {
+      onPickAiEffort?.(item.value);
+      return;
+    }
     if (name === "aiThreads" && onPickAiThread) {
       onPickAiThread(item.value);
       return;
@@ -342,7 +378,7 @@ function ListPickerPop({
   };
 
   const width = name === "model" || name === "account" || name === "aiModel" || name === "aiThreads" ? 360 : 300;
-  const style = popStyle(anchor.rect, width, name === "aiModel");
+  const style = popStyle(anchor.rect, width, name === "aiModel" || name === "aiEffort");
 
   return (
     <div

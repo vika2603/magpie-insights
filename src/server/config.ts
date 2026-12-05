@@ -42,7 +42,7 @@ export function normalizeUrl(raw: unknown): string {
   return s.replace(/\/+$/, "");
 }
 
-const KEYS = ["url", "key", "aiModel", "conversation"] as const satisfies readonly (keyof ConfigValues)[];
+const KEYS = ["url", "key", "aiModel", "conversation", "compact"] as const satisfies readonly (keyof ConfigValues)[];
 
 /** When the settings form last saved the options through magpie's window: all of them, and the key. */
 export interface FormSaves {
@@ -61,6 +61,7 @@ function fingerprints(v: ConfigValues, saves: FormSaves): Fingerprints {
     key: digest(v.key),
     aiModel: digest(v.aiModel),
     conversation: digest(v.conversation),
+    compact: digest(v.compact),
     savedAt: saves.all,
     keySavedAt: saves.key,
   };
@@ -91,6 +92,7 @@ export class ConfigStore {
       key: String(defaults.key || "").trim(),
       aiModel: String(defaults.aiModel || "").trim(),
       conversation: defaults.conversation === "off" ? "off" : "",
+      compact: defaults.compact === "off" ? "off" : "",
     };
     this.load();
   }
@@ -110,6 +112,7 @@ export class ConfigStore {
     if (typeof src.key === "string") next.key = src.key.trim();
     if (typeof src.aiModel === "string") next.aiModel = src.aiModel.trim();
     if (typeof src.conversation === "string") next.conversation = src.conversation === "off" ? "off" : "";
+    if (typeof src.compact === "string") next.compact = src.compact === "off" ? "off" : "";
     const seen = src.optionsSeen as Partial<Fingerprints> | undefined;
     const now = fingerprints(this.defaults, this.formSaves);
     let changed = !seen;
@@ -134,7 +137,13 @@ export class ConfigStore {
   effective(): ConfigValues {
     const pick = (k: keyof ConfigValues): string =>
       Object.hasOwn(this.overrides, k) ? (this.overrides[k] ?? "") : this.defaults[k];
-    return { url: pick("url"), key: pick("key"), aiModel: pick("aiModel"), conversation: pick("conversation") };
+    return {
+      url: pick("url"),
+      key: pick("key"),
+      aiModel: pick("aiModel"),
+      conversation: pick("conversation"),
+      compact: pick("compact"),
+    };
   }
 
   sourceOf(k: keyof ConfigValues): ConfigSource {
@@ -151,6 +160,7 @@ export class ConfigStore {
       hasKey: Boolean(eff.key),
       keyMasked: maskKey(eff.key),
       showConversation: eff.conversation !== "off",
+      autoCompact: eff.compact !== "off",
       source: Object.fromEntries(KEYS.map((k) => [k, this.sourceOf(k)])) as Record<keyof ConfigValues, ConfigSource>,
       configPath: this.file || "",
     };
@@ -168,6 +178,7 @@ export class ConfigStore {
         .slice(0, 120);
     }
     if (patch.showConversation !== undefined) next.conversation = patch.showConversation ? "" : "off";
+    if (patch.autoCompact !== undefined) next.compact = patch.autoCompact ? "" : "off";
     const hasNewKey = typeof patch.key === "string" && patch.key.trim() !== "";
     // The stored key belongs to the stored address; never carry it over to a different one.
     const urlChanged = patch.url !== undefined && next.url !== prevUrl;

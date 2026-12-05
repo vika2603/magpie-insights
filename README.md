@@ -56,6 +56,7 @@ You can change settings in two places: the Settings button at the top right of t
 | `url`              | empty   | Address of a magpie on another computer. Empty means the local magpie.                                                                                           |
 | `aiModel`          | empty   | Default model for the AI assistant. When empty, Insights picks the first available model from a built-in preference list, or else the first model magpie offers. |
 | `showConversation` | `true`  | Whether a session opened in Requests & sessions shows its conversation; `false` shows only its requests.                                                         |
+| `autoCompact`      | `true`  | Whether an AI chat whose history nears the room the model's window leaves for it is compacted into the model's summary of its earlier turns; `false` cuts them.  |
 | `port`             | `4311`  | Port of the plugin's local service (plugin options only). Change it if `4311` is taken.                                                                          |
 
 To create an admin key for the local magpie (magpie prints the key once):

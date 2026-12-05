@@ -1,11 +1,12 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Share } from "../shared/analysisTable";
-import { FILTERS } from "../shared/constants";
+import { AI_HISTORY_TOKENS, FILTERS } from "../shared/constants";
 import { filterCondition, filterValueOf } from "../shared/filters";
 import { currentLang, resolveLang, t } from "../shared/i18n";
 import type { AiAssistantItem, AiThreadSummary, AiUserItem, SettingsSaveResponse, TableExport } from "../shared/types";
 import { buildViewportContext, viewportLabel } from "../shared/viewport";
 import { useFileDropGuard } from "./components/AiAttach";
+import { ContextMenu } from "./components/AiContext";
 import { AiSidebar, SIDE_ID, useSideDrawer } from "./components/AiSidebar";
 import { CalendarPop } from "./components/CalendarPop";
 import { tabIdOf } from "./components/Controls";
@@ -59,6 +60,11 @@ const AiSidePane = memo(AiSidebar);
 const HubPane = memo(HubView);
 
 const ViewBarPane = memo(ViewBar);
+
+/** The popover of the AI composer's context meter. */
+const AI_CONTEXT_MENU = "aiContext";
+/** The levels of a model whose listing names none, kept as one array so the AI snapshot stays the same. */
+const NO_LEVELS: string[] = [];
 
 /** A view built while magpie's reads were still loading is asked for again after this long, at most REASK_TRIES times. */
 const REASK_MS = 1000;
@@ -203,6 +209,8 @@ export function App() {
     closePacket: () => void goRef.current({ showPacket: null }),
     clearScope: () => void goRef.current({ ...Object.fromEntries(FILTERS.map((x) => [x, null])), scoped: null }),
     openModelPicker: (btn) => openPickerAt("aiModel", btn),
+    openEffortPicker: (btn) => openPickerAt("aiEffort", btn),
+    openContextMenu: (btn) => openPickerAt(AI_CONTEXT_MENU, btn),
   });
   aiRef.current = ai;
 
@@ -475,6 +483,16 @@ export function App() {
 
   const aiData = state.view === "ai" ? state.data : undefined;
   const aiModelInUse = ai.model || aiData?.model || "";
+  const aiLevels = ai.facts[aiModelInUse]?.levels || NO_LEVELS;
+  // An effort the model in use does not take leaves it at its default, as the service sends it.
+  const aiEffort = aiLevels.includes(ai.effort) ? ai.effort : "";
+  const aiTokens = ai.thread?.id ? ai.thread.context || 0 : 0;
+  const aiBudget = ai.facts[aiModelInUse]?.budget || AI_HISTORY_TOKENS;
+  const autoCompact = state.settings?.autoCompact !== false;
+  const aiContext = useMemo(
+    () => (aiTokens ? { tokens: aiTokens, budget: aiBudget, auto: autoCompact } : null),
+    [aiTokens, aiBudget, autoCompact],
+  );
   const aiSnapshot: AiBridgeSnapshot = useMemo(
     () => ({
       active: isAi && !state.error && Boolean(aiData),
@@ -491,6 +509,9 @@ export function App() {
       canAttach: ai.canAttach,
       readsImages: ai.imageModels.includes(aiModelInUse),
       imageModel: ai.imageModel,
+      effort: aiEffort,
+      levels: aiLevels,
+      context: aiContext,
     }),
     [
       isAi,
@@ -506,6 +527,9 @@ export function App() {
       ai.canAttach,
       ai.imageModels,
       ai.imageModel,
+      aiEffort,
+      aiLevels,
+      aiContext,
     ],
   );
 
@@ -528,6 +552,8 @@ export function App() {
     [ai.threads, ai.gone, pageThreads],
   );
   const hasActiveThreadItems = Boolean(ai.thread?.items?.length);
+  // A chat of two exchanges or more has an earlier conversation to compact; the service says when it has none.
+  const canCompact = !ai.running && (ai.thread?.items.filter((x) => x.role === "user").length ?? 0) >= 2;
 
   // The conversation list takes the shown thread's state from the thread itself, which is newer than the list's, and
   // lists a thread started on this page before the service's list names it.
@@ -976,16 +1002,32 @@ export function App() {
           onRefresh={onRefresh}
           onCopyTable={onCopyTable}
           onOpenSettings={onOpenSettings}
+          onCompact={ai.thread?.id ? ai.actions.compact : undefined}
+          canCompact={canCompact}
           onClose={closePop}
         />
       )}
 
-      {popAnchor && !["calendar", "vsCalendar", PAGE_MENU].includes(popAnchor.name) && (
+      {popAnchor?.name === AI_CONTEXT_MENU && aiContext && (
+        <ContextMenu
+          anchor={popAnchor}
+          context={aiContext}
+          canCompact={canCompact}
+          onCompact={ai.actions.compact}
+          onClose={closePop}
+        />
+      )}
+
+      {popAnchor && !["calendar", "vsCalendar", PAGE_MENU, AI_CONTEXT_MENU].includes(popAnchor.name) && (
         <PickerPop
           anchor={popAnchor}
           state={state}
           aiModel={ai.model}
           aiModels={ai.models}
+          aiFacts={ai.facts}
+          aiModelInUse={aiModelInUse}
+          aiEffort={aiEffort}
+          onPickAiEffort={ai.pickEffort}
           aiThreads={allThreads}
           activeThreadId={ai.thread?.id || ""}
           onClose={closePop}

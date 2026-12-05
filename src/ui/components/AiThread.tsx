@@ -1,8 +1,9 @@
 // The assistant's thread as the AI page and the dock show it: the finished messages and the bar that confirms or
 // cancels every pending action at once.
 import React, { memo } from "react";
+import { fmtTokens } from "../../shared/format";
 import { t } from "../../shared/i18n";
-import type { AiActionStatus, AiItem, AiToolItem } from "../../shared/types";
+import type { AiActionStatus, AiItem, AiNoticeItem, AiToolItem } from "../../shared/types";
 import { fmtCompact, fmtMs } from "../format";
 import type { AiBridgeActions } from "../types";
 import { ActionCard } from "./ActionCard";
@@ -39,6 +40,39 @@ function ToolRow({ item }: { item: AiToolItem }) {
       {summary}
       <pre className="ai-tool-body">{raw}</pre>
     </details>
+  );
+}
+
+/**
+ * A line about the conversation itself: its earlier part compacted, which unfolds to the summary that took its place;
+ * a compaction that failed; or a reply cut at its length limit.
+ */
+function NoticeRow({ item }: { item: AiNoticeItem }) {
+  if (item.kind === "compacted")
+    return (
+      <details className="ai-tool ai-compacted">
+        <summary>
+          <b>{t("Earlier conversation compacted")}</b>
+          {item.before !== undefined && item.after !== undefined && (
+            <span>
+              {t("{before} → {after} tokens", { before: fmtTokens(item.before), after: fmtTokens(item.after) })}
+            </span>
+          )}
+          {item.at && <span className="faint">{item.at}</span>}
+        </summary>
+        <div className="ai-tool-body ai-compacted-body ai-output">
+          <MarkdownView text={item.summary || ""} />
+        </div>
+      </details>
+    );
+  const text =
+    item.kind === "compact_failed"
+      ? t("Couldn't compact the earlier conversation, so it was left as it was: {error}", { error: item.error || "" })
+      : t("This reply stopped at the model's length limit. Ask to continue for the rest.");
+  return (
+    <div className={`ai-notice${item.kind === "compact_failed" ? " bad" : ""}`} role="note">
+      {text}
+    </div>
   );
 }
 
@@ -87,6 +121,9 @@ export const AiMessages = memo(function AiMessages({
     }
     if (item.role === "dashboard") {
       return <DashboardView key={idx} dashboard={item} />;
+    }
+    if (item.role === "notice") {
+      return <NoticeRow key={idx} item={item} />;
     }
     if (item.role === "action") {
       const id = item.actionId;

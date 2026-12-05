@@ -375,10 +375,52 @@ export interface RouteEventsSnapshot {
 
 /* ------------------------------ Models ------------------------------ */
 
-/** A model of /v1/models and whether it reads images. */
+/** A model of /v1/models as the assistant uses it. */
 export interface ModelEntry {
   id: string;
+  /** Whether it reads images (readsImages). */
   images: boolean;
+  /** Tokens of its window; 0 when the listing names none. */
+  window: number;
+  /** Tokens a reply may hold at most; 0 when the listing names none. */
+  maxOutput: number;
+  /** Whether it reasons before it answers. */
+  reasoning: boolean;
+  /** The reasoning efforts it takes, in the listing's order; empty when it names none. */
+  levels: string[];
+}
+
+const positive = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+
+/**
+ * A model of /v1/models as magpie lists it (modelObject in its gateway): the window as `context_window`,
+ * `context_length` or `max_input_tokens`, the reply limit as `max_output_tokens` (`max_tokens` in Anthropic's shape),
+ * and the efforts as the flat `reasoning_levels` or the objects of `supported_reasoning_levels`. Null without an id.
+ */
+export function modelEntryOf(raw: unknown): ModelEntry | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as Record<string, unknown>;
+  const id = typeof m.id === "string" ? m.id : "";
+  if (!id) return null;
+  const window = positive(m.context_window) || positive(m.context_length) || positive(m.max_input_tokens);
+  const maxOutput = positive(m.max_output_tokens) || positive(m.max_tokens);
+  const named = (list: unknown): string[] =>
+    Array.isArray(list)
+      ? list.flatMap((x) => {
+          const effort = x && typeof x === "object" && "effort" in x ? x.effort : x;
+          return typeof effort === "string" && effort.trim() ? [effort.trim()] : [];
+        })
+      : [];
+  const flat = named(m.reasoning_levels);
+  const levels = [...new Set(flat.length ? flat : named(m.supported_reasoning_levels))];
+  return {
+    id,
+    images: readsImages(m),
+    window,
+    maxOutput,
+    reasoning: m.reasoning === true || levels.length > 0,
+    levels,
+  };
 }
 
 /**
@@ -424,6 +466,11 @@ export interface ChatStreamOptions {
   messages: ChatMessage[];
   tools?: ToolDefinition[] | null;
   maxTokens?: number;
+  /**
+   * The reasoning effort asked for, one of the levels the model's listing names; magpie reads a chat request's from
+   * `reasoning_effort`. Empty leaves the model at its default.
+   */
+  effort?: string;
   signal?: AbortSignal | null;
   onDelta?: (text: string) => void;
 }
@@ -857,13 +904,18 @@ export class Magpie {
     return this.cached("__v1_models__", 300000, async () => {
       const headers = { Accept: "application/json", ...this.authHeader(false) };
       const { status, text } = await this.httpGet(`${this.base}/v1/models`, headers, 15000);
-      const body = answerOf<{ data?: { id?: string }[] }>(status, text, "/v1/models");
-      return (body.data || []).flatMap((m) => (m?.id ? [{ id: m.id, images: readsImages(m) }] : []));
+      const body = answerOf<{ data?: unknown }>(status, text, "/v1/models");
+      return (Array.isArray(body.data) ? body.data : []).flatMap((m) => modelEntryOf(m) ?? []);
     });
   }
 
   async models(): Promise<string[]> {
     return (await this.modelList()).map((m) => m.id);
+  }
+
+  /** The offered models with what their listing says of them. */
+  modelEntries(): Promise<ModelEntry[]> {
+    return this.modelList();
   }
 
   /** The offered models that read images, by readsImages. */
@@ -889,6 +941,7 @@ export class Magpie {
     messages,
     tools = null,
     maxTokens = 4096,
+    effort = "",
     signal = null,
     onDelta = () => {},
   }: ChatStreamOptions): Promise<ChatResult> {
@@ -904,6 +957,7 @@ export class Magpie {
         messages,
       };
       if (tools?.length) reqBody.tools = tools;
+      if (effort) reqBody.reasoning_effort = effort;
       const payload = JSON.stringify(reqBody);
       const headers: Record<string, string | number> = {
         "Content-Type": "application/json",

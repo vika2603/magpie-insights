@@ -43,6 +43,11 @@ export const THEME_TOKENS = [
  * Cloudflare Access refuses a preflight, which never carries its cookie. A `settings` GET only reads.
  */
 export const WRITE_FORMATS: readonly string[] = ["ai-action", "ai-batch-action", "ai-undo", "settings"];
+
+/** Rough tokens of an AI chat's history a request carries for a model whose window magpie does not name. */
+export const AI_HISTORY_TOKENS = 90_000;
+/** The share of its budget an AI chat's history reaches before it is compacted on its own. */
+export const AI_COMPACT_AT = 0.8;
 export const TOKEN_FIELD = "pageToken";
 
 /** Filterable dimensions; parameter names match magpie's request API where the API supports them. */

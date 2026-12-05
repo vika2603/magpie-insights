@@ -7,7 +7,7 @@ import { firstDay, fmtCount } from "../format";
 import type { StepAvailability } from "../navHistory";
 import { ledgerLoading } from "../usePageNav";
 import { NavTabs } from "./Controls";
-import { ArrowIcon, CopyIcon, MoreIcon, RefreshIcon, SettingsIcon } from "./Icons";
+import { ArrowIcon, CompactIcon, CopyIcon, MoreIcon, RefreshIcon, SettingsIcon } from "./Icons";
 import { keepTabInside, type PopAnchor, popStyle } from "./Popovers";
 
 export const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -175,6 +175,8 @@ export function PageMenu({
   onRefresh,
   onCopyTable,
   onOpenSettings,
+  onCompact,
+  canCompact = false,
   onClose,
 }: {
   anchor: PopAnchor;
@@ -187,6 +189,10 @@ export function PageMenu({
   onRefresh: () => void;
   onCopyTable: (btn: HTMLElement) => void;
   onOpenSettings: () => void;
+  /** Compacts the AI chat shown; the menu offers it on the AI page only. */
+  onCompact?: () => void;
+  /** The chat shown has an earlier conversation to compact and no reply running. */
+  canCompact?: boolean;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -247,6 +253,7 @@ export function PageMenu({
       {item(t("Back"), <ArrowIcon dir="left" size={14} />, () => onStep(-1), !steps.back)}
       {item(t("Forward"), <ArrowIcon dir="right" size={14} />, () => onStep(1), !steps.forward)}
       {!isAi && item(t("Refresh"), <RefreshIcon />, onRefresh)}
+      {isAi && onCompact && item(t("Compact now"), <CompactIcon />, onCompact, !canCompact)}
       {copiesTable(view) &&
         item(t("Copy CSV"), <CopyIcon />, () => {
           const btn = opener();

@@ -86,6 +86,7 @@
       "url": "",
       "aiModel": "",
       "showConversation": true,
+      "autoCompact": true,
       "port": 4311
     },
     "actions": [

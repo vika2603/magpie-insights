@@ -560,6 +560,10 @@ const E2E_TABLES = [
   "Tables end here.",
 ].join("\n");
 
+/** What the stub model answers a compaction with. */
+const E2E_SUMMARY =
+  "1. Asked: the costs.\n2. Found: **key k-1** spent $12.30.\n3. Decided or changed: nothing.\n4. Open: the cap.";
+
 function makeStubMagpie(rows: RawRequestRow[]): Magpie {
   let tracing = 0;
   const stub = {
@@ -580,8 +584,11 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     fixture: null as AccountsFixture | null,
     /** A test sets this to give magpie's account list, without the rest of the fixture. */
     accountList: null as AccountRecord[] | null,
-    /** Requests sent to the AI model so far. */
+    /** Requests sent to the AI model so far, and of them the summaries a compaction asked for. */
     chatCalls: 0,
+    summaries: 0,
+    /** The reasoning effort the last chat request asked for; "" for the model's default. */
+    lastEffort: "",
     /** Reads of the live trace so far, the most at once, and how long each takes. */
     traceCalls: 0,
     traceMostAtOnce: 0,
@@ -698,14 +705,36 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     async imageModels() {
       return ["claude-sonnet-5-5"];
     },
+    /** What the listing says of each model: claude-sonnet-5-5 reasons at three levels in a 1M window. */
+    async modelEntries() {
+      return [
+        {
+          id: "claude-sonnet-5-5",
+          images: true,
+          window: 1_000_000,
+          maxOutput: 64_000,
+          reasoning: true,
+          levels: ["low", "medium", "high"],
+        },
+        { id: "claude-opus-5-5", images: false, window: 200_000, maxOutput: 32_000, reasoning: false, levels: [] },
+      ];
+    },
     async chatStream({
       messages,
       onDelta,
+      effort = "",
     }: {
       messages?: { role?: string; content?: unknown; tool_call_id?: string }[];
       onDelta?: (chunk: string) => void;
+      effort?: string;
     }) {
       stub.chatCalls++;
+      stub.lastEffort = effort;
+      // A compaction asks for a summary of the earlier conversation; it is not the thread's next step.
+      if (String(messages?.[0]?.content || "").startsWith("You summarise")) {
+        stub.summaries++;
+        return { text: E2E_SUMMARY, toolCalls: [], usage: { prompt_tokens: 300, completion_tokens: 40 } };
+      }
       stub.lastMessages = messages || [];
       const last = messages?.at(-1);
       if (last?.role === "user" && Array.isArray(last.content)) {
@@ -1243,6 +1272,8 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     fixture: AccountsFixture | null;
     accountList: AccountRecord[] | null;
     chatCalls: number;
+    summaries: number;
+    lastEffort: string;
     lifted: Record<string, string>;
     routes: Record<string, unknown>[];
     traceCalls: number;
@@ -1467,7 +1498,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
                 if (e.source !== document.getElementById("pf").contentWindow || !m || m.magpie !== 1) return;
                 if (m.method === "image.copy" || m.method === "image.save") {
                   const png = m.params.png;
-                  const bmp = await createImageBitmap(png);
+                  window.__asked = (window.__asked || []).concat([[m.method, png && png.type, png && png.size]]);
+                  const bmp = await createImageBitmap(png).catch((err) => {
+                    window.__asked.push(["decode failed", String(err)]);
+                    throw err;
+                  });
                   const c = new OffscreenCanvas(bmp.width, bmp.height).getContext("2d");
                   c.drawImage(bmp, 0, 0);
                   window.__images.push({ method: m.method, type: png.type, w: bmp.width, h: bmp.height, name: m.params.name || "",
@@ -7877,6 +7912,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         key: "mstats-e2e-key-0001",
         aiModel: first.aiModel,
         showConversation: true,
+        autoCompact: true,
         savedAt: first.savedAt,
         keySavedAt: first.savedAt,
       });
@@ -8268,14 +8304,27 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
           ),
         8000,
       );
+      // Every text the note shows is kept, as an error's lasts only 6 s, and with the desktop window's record of what
+      // it was asked, a run that times out says which step it stopped at.
+      await evalIn(
+        `(() => {
+          const n = document.querySelector("#trend .chart-tools-note");
+          const t0 = performance.now();
+          window.__notes = [];
+          new MutationObserver(() => window.__notes.push([Math.round(performance.now() - t0), n.textContent])).observe(n, {
+            childList: true, characterData: true, subtree: true,
+          });
+        })()`,
+        sid,
+      );
       await evalIn(`document.querySelector('#trend .chart-tools button[aria-label="Copy as an image"]').click()`, sid);
-      // magpie is asked first and the note shows once it answers, so each is waited for apart: a run that times out
-      // says which step it stopped at and what the chart's tools showed then.
-      const tools = () =>
-        evalIn<unknown>(
-          `(() => { const n = document.querySelector("#trend .chart-tools-note"); return { note: n ? n.textContent : null, tools: document.querySelectorAll("#trend .chart-tools").length }; })()`,
+      const tools = async () => ({
+        frame: await evalIn<unknown>(
+          `(() => { const n = document.querySelector("#trend .chart-tools-note"); return { doc: window.__notes ? "same" : "replaced", note: n ? n.textContent : null, notes: window.__notes, svg: Boolean(document.querySelector("#trend .chart-tools").parentElement.querySelector(":scope > svg, :scope svg[role=img]")) }; })()`,
           sid,
-        );
+        ),
+        asked: await evalIn<unknown>(`window.__asked || []`),
+      });
       await waitFor(async () => (await evalIn<unknown[]>(`window.__images`)).length === 1).catch(async (e) => {
         throw new Error(`magpie was not asked to copy the image: ${e.message}; ${JSON.stringify(await tools())}`);
       });
@@ -12762,6 +12811,286 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       assert.deepEqual(await composer("#coai-win", sid), { names: [], note: reason, loaded: true });
     } finally {
       blockCrossOriginFetch = false;
+    }
+  });
+
+  test("the AI model picker shows each model's window and whether it reasons, in English and Chinese, wide and on a phone", async () => {
+    const cases = [
+      { w: 1316, h: 900, mobile: false, lang: "en", reasoning: "reasoning" },
+      { w: 390, h: 844, mobile: true, lang: "zh", reasoning: "\u63a8\u7406" },
+      { w: 390, h: 844, mobile: true, lang: "en", reasoning: "reasoning" },
+      { w: 1316, h: 900, mobile: false, lang: "zh", reasoning: "\u63a8\u7406" },
+    ];
+    for (const c of cases) {
+      const at = `${c.w} ${c.lang}`;
+      await setViewport(c.w, c.h, c.mobile);
+      clearErrors();
+      await goto(
+        `http://127.0.0.1:${pluginPort}/?view=ai&lang=${c.lang}&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
+      );
+      await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-model-btn"))`));
+      await evalIn(`document.getElementById("ai-model-btn").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".pop [role=option]"))`));
+      const rows = await evalIn<{ name: string; sub: string; inside: boolean }[]>(`(() => {
+        const pop = document.querySelector(".pop").getBoundingClientRect();
+        return [...document.querySelectorAll(".pop [role=option]")].map((li) => {
+          const sub = li.querySelector(".n");
+          const r = sub?.getBoundingClientRect();
+          return {
+            name: li.querySelector(".name").textContent,
+            sub: sub?.textContent || "",
+            inside: !r || (r.left >= pop.left - 0.5 && r.right <= pop.right + 0.5),
+          };
+        });
+      })()`);
+      assert.deepEqual(
+        rows,
+        [
+          { name: "claude-sonnet-5-5", sub: `1M \u00b7 ${c.reasoning}`, inside: true },
+          { name: "claude-opus-5-5", sub: "200K", inside: true },
+        ],
+        at,
+      );
+      await shot(`ai-model-facts-${c.w}-${c.lang}`);
+      assert.deepEqual(pageErrors, [], at);
+      assert.deepEqual(consoleErrors, [], at);
+    }
+  });
+
+  /** Opens a new AI chat in `lang` and asks two questions, each answered before the next. */
+  const twoExchanges = async (lang: string, theme = "light"): Promise<void> => {
+    const tk = theme === "light" ? LIGHT_TK : DARK_TK;
+    await goto(`http://127.0.0.1:${pluginPort}/?view=ai&lang=${lang}&theme=${theme}&tk=${encodeURIComponent(tk)}`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
+    for (const [n, q] of ["What did key k-1 spend today?", "And yesterday?"].entries()) {
+      await typeAndSend("#ai-input", q);
+      await waitFor(
+        () =>
+          evalIn<boolean>(
+            `document.querySelectorAll(".ai-stream .ai-msg-bot").length === ${n + 1} && Boolean(document.querySelector("[data-ai-send]"))`,
+          ),
+        8000,
+      );
+    }
+  };
+
+  /** The compaction lines the thread shows: their head, whether open, and their summary's text. */
+  const compactedLines = () =>
+    evalIn<
+      { head: string; open: boolean; body: string }[]
+    >(`[...document.querySelectorAll(".ai-stream .ai-compacted")].map((d) => ({
+      head: d.querySelector("summary b").textContent,
+      open: d.open,
+      body: d.querySelector(".ai-compacted-body").textContent,
+    }))`);
+
+  test("Compact now in the AI page's menu on a phone replaces the earlier conversation with the model's summary, shown as a line that unfolds to it, in English and Chinese", async () => {
+    await setViewport(390, 844, true);
+    for (const [lang, head, item] of [
+      ["en", "Earlier conversation compacted", "Compact now"],
+      ["zh", "\u8f83\u65e9\u7684\u5bf9\u8bdd\u5df2\u538b\u7f29", "\u7acb\u5373\u538b\u7f29"],
+    ]) {
+      clearErrors();
+      assert.ok(magpieStub);
+      const before = magpieStub.summaries;
+      await twoExchanges(lang);
+      await evalIn(`document.querySelector(".head-more").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".page-menu"))`));
+      const items = await evalIn<{ text: string; disabled: boolean }[]>(
+        `[...document.querySelectorAll(".page-menu [role=menuitem]")].map((b) => ({ text: b.textContent, disabled: b.disabled }))`,
+      );
+      assert.deepEqual(
+        items.find((x) => x.text === item),
+        { text: item, disabled: false },
+        `${lang}: the menu offers it`,
+      );
+      await evalIn(
+        `[...document.querySelectorAll(".page-menu [role=menuitem]")].find((b) => b.textContent === ${JSON.stringify(item)}).click()`,
+      );
+      await waitFor(async () => (await compactedLines()).length === 1, 8000);
+      assert.equal(magpieStub.summaries, before + 1, `${lang}: the model was asked once for a summary`);
+      const [line] = await compactedLines();
+      assert.deepEqual([line.head, line.open], [head, false], `${lang}: a folded line`);
+      await evalIn(`document.querySelector(".ai-stream .ai-compacted summary").click()`);
+      const open = (await compactedLines())[0];
+      assert.equal(open.open, true);
+      assert.match(open.body, /key k-1 spent \$12\.30/, `${lang}: it unfolds to the summary`);
+      const fits = await evalIn<boolean>(`(() => {
+        const r = document.querySelector(".ai-stream .ai-compacted").getBoundingClientRect();
+        return r.right <= document.documentElement.clientWidth + 0.5 && document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1;
+      })()`);
+      assert.equal(fits, true, `${lang}: the line fits the phone`);
+      await shot(`ai-compacted-390-${lang}`);
+      // The next question goes on from the summary, the earlier exchange no longer sent as it was.
+      await typeAndSend("#ai-input", "What is left?");
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ai-stream .ai-msg-bot").length === 3`), 8000);
+      const sent = magpieStub.lastMessages.map((m) => String(m.content));
+      assert.ok(sent.some((c) => c.startsWith("[System notice] The conversation before this point was compacted")));
+      assert.ok(!sent.includes("What did key k-1 spend today?"), `${lang}: the first exchange is summarised`);
+      assert.deepEqual(pageErrors, [], lang);
+      assert.deepEqual(consoleErrors, [], lang);
+    }
+  });
+
+  test("the AI page offers the model's reasoning levels beside its picker and sends the one picked, keeps it with the chat, and hides it for a model without levels, in English and Chinese, wide and on a phone", async () => {
+    const cases = [
+      { w: 1316, h: 900, mobile: false, lang: "en", def: "Default effort", modelDefault: "Model's default" },
+      {
+        w: 390,
+        h: 844,
+        mobile: true,
+        lang: "zh",
+        def: "\u9ed8\u8ba4\u5f3a\u5ea6",
+        modelDefault: "\u6a21\u578b\u9ed8\u8ba4",
+      },
+      { w: 390, h: 844, mobile: true, lang: "en", def: "Default effort", modelDefault: "Model's default" },
+      {
+        w: 1316,
+        h: 900,
+        mobile: false,
+        lang: "zh",
+        def: "\u9ed8\u8ba4\u5f3a\u5ea6",
+        modelDefault: "\u6a21\u578b\u9ed8\u8ba4",
+      },
+    ];
+    const effortText = () => evalIn<string | null>(`document.getElementById("ai-effort-btn")?.textContent ?? null`);
+    for (const c of cases) {
+      const at = `${c.w} ${c.lang}`;
+      await setViewport(c.w, c.h, c.mobile);
+      clearErrors();
+      assert.ok(magpieStub);
+      await goto(
+        `http://127.0.0.1:${pluginPort}/?view=ai&lang=${c.lang}&theme=dark&tk=${encodeURIComponent(DARK_TK)}&am=claude-sonnet-5-5`,
+      );
+      await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-effort-btn"))`));
+      assert.equal(await effortText(), c.def, `${at}: the model's default at first`);
+      await evalIn(`document.getElementById("ai-effort-btn").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".pop [role=option]"))`));
+      assert.deepEqual(
+        await evalIn<string[]>(`[...document.querySelectorAll(".pop [role=option] .name")].map((x) => x.textContent)`),
+        [c.modelDefault, "low", "medium", "high"],
+        at,
+      );
+      const inView = await evalIn<boolean>(`(() => {
+        const r = document.querySelector(".pop").getBoundingClientRect();
+        return r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5;
+      })()`);
+      assert.equal(inView, true, `${at}: the picker is in view`);
+      await evalIn(
+        `[...document.querySelectorAll(".pop [role=option]")].find((x) => x.querySelector(".name").textContent === "high").click()`,
+      );
+      await waitFor(async () => (await effortText()) === "high");
+      const overflow = await evalIn<boolean>(
+        `document.documentElement.scrollWidth > document.documentElement.clientWidth + 1`,
+      );
+      assert.equal(overflow, false, `${at}: nothing spills out`);
+      await shot(`ai-effort-${c.w}-${c.lang}`);
+      await typeAndSend("#ai-input", "Think hard about key k-1.");
+      await waitFor(
+        () =>
+          evalIn<boolean>(
+            `Boolean(document.querySelector(".ai-stream .ai-msg-bot")) && Boolean(document.querySelector("[data-ai-send]"))`,
+          ),
+        8000,
+      );
+      assert.equal(magpieStub.lastEffort, "high", `${at}: sent with the message`);
+      // The chat keeps it: opened again, it shows the effort its messages asked for.
+      const thread = await evalIn<string>(`new URLSearchParams(location.search).get("thread")`);
+      assert.ok(thread);
+      await goto(
+        `http://127.0.0.1:${pluginPort}/?view=ai&lang=${c.lang}&theme=dark&tk=${encodeURIComponent(DARK_TK)}&am=claude-sonnet-5-5&thread=${thread}`,
+      );
+      await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-effort-btn"))`));
+      assert.equal(await effortText(), "high", `${at}: kept with the chat`);
+      // A model that lists no levels has no effort to pick.
+      await evalIn(`document.getElementById("ai-model-btn").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".pop [role=option]"))`));
+      await evalIn(
+        `[...document.querySelectorAll(".pop [role=option]")].find((x) => x.textContent.includes("claude-opus-5-5")).click()`,
+      );
+      await waitFor(async () => (await effortText()) === null);
+      assert.deepEqual(pageErrors, [], at);
+      assert.deepEqual(consoleErrors, [], at);
+    }
+  });
+
+  test("the composer's context meter shows the chat's tokens against its budget, says where it compacts, and its menu compacts it now, in English and Chinese, wide and on a phone, light and dark", async () => {
+    const cases = [
+      { w: 1316, h: 900, mobile: false, lang: "en", theme: "light", near: "Near 128K", item: "Compact now" },
+      { w: 390, h: 844, mobile: true, lang: "zh", theme: "dark", near: "128K", item: "\u7acb\u5373\u538b\u7f29" },
+      { w: 390, h: 844, mobile: true, lang: "en", theme: "light", near: "Near 128K", item: "Compact now" },
+      { w: 1316, h: 900, mobile: false, lang: "zh", theme: "dark", near: "128K", item: "\u7acb\u5373\u538b\u7f29" },
+    ];
+    for (const c of cases) {
+      const at = `${c.w} ${c.lang} ${c.theme}`;
+      await setViewport(c.w, c.h, c.mobile);
+      clearErrors();
+      assert.ok(magpieStub);
+      const tk = c.theme === "light" ? LIGHT_TK : DARK_TK;
+      await goto(
+        `http://127.0.0.1:${pluginPort}/?view=ai&lang=${c.lang}&theme=${c.theme}&tk=${encodeURIComponent(tk)}`,
+      );
+      await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
+      assert.equal(
+        await evalIn(`Boolean(document.getElementById("ai-context"))`),
+        false,
+        `${at}: none before the chat`,
+      );
+      await twoExchanges(c.lang, c.theme);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-context"))`));
+      const meter = await evalIn<{
+        text: string;
+        title: string;
+        near: boolean;
+        inside: boolean;
+        overflow: boolean;
+        sendAtRight: boolean;
+      }>(`(() => {
+        const b = document.getElementById("ai-context");
+        const r = b.getBoundingClientRect();
+        const box = document.querySelector(".ai-dock .ai-box").getBoundingClientRect();
+        const bar = document.querySelector(".ai-dock .ai-box-bar").getBoundingClientRect();
+        const send = document.querySelector("[data-ai-send]").getBoundingClientRect();
+        return {
+          text: b.querySelector(".ai-ctx-n").textContent,
+          title: b.title,
+          near: b.classList.contains("near"),
+          inside: r.left >= box.left - 0.5 && r.right <= box.right + 0.5,
+          overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+          sendAtRight: Math.abs(send.right - bar.right) <= 1 && Math.abs(send.top - r.top) <= 6,
+        };
+      })()`);
+      assert.match(meter.text, /^\d+(\.\d+)?K? \/ 160K$/, `${at}: rough tokens against the 1M model's capped budget`);
+      assert.ok(meter.title.includes(c.near), `${at}: the tooltip says where it compacts: ${meter.title}`);
+      assert.deepEqual(
+        [meter.near, meter.inside, meter.overflow, meter.sendAtRight],
+        [false, true, false, true],
+        `${at}: quiet, inside the composer, beside Send at its right however the bar wraps`,
+      );
+      await shot(`ai-context-meter-${c.w}-${c.lang}-${c.theme}`);
+
+      await evalIn(`document.getElementById("ai-context").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-ctx-menu"))`));
+      const menu = await evalIn<{ note: string; item: string; disabled: boolean; inView: boolean }>(`(() => {
+        const m = document.querySelector(".ai-ctx-menu");
+        const r = m.getBoundingClientRect();
+        const b = m.querySelector("[role=menuitem]");
+        return {
+          note: m.querySelector(".ai-ctx-note").textContent,
+          item: b.textContent,
+          disabled: b.disabled,
+          inView: r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5,
+        };
+      })()`);
+      assert.equal(menu.note, meter.title, `${at}: the menu says what the tooltip says, for a phone`);
+      assert.deepEqual([menu.item, menu.disabled, menu.inView], [c.item, false, true], at);
+      await shot(`ai-context-menu-${c.w}-${c.lang}-${c.theme}`);
+      const before = magpieStub.summaries;
+      await evalIn(`document.querySelector(".ai-ctx-menu [role=menuitem]").click()`);
+      await waitFor(async () => (await compactedLines()).length === 1, 8000);
+      assert.equal(magpieStub.summaries, before + 1, `${at}: compacted from the meter's menu`);
+      assert.deepEqual(pageErrors, [], at);
+      assert.deepEqual(consoleErrors, [], at);
     }
   });
 

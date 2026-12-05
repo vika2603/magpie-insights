@@ -11,6 +11,8 @@ import type {
   AiEventName,
   AiImageRef,
   AiItem,
+  AiModelFacts,
+  AiNoticeItem,
   AiThreadSummary,
   AiThreadView,
   AiToolItem,
@@ -42,6 +44,7 @@ interface AiEventData {
   tool: AiToolItem;
   visual: VisualPayload | AiDashboardItem;
   action: AiActionItem;
+  notice: AiNoticeItem;
   error: { message: string };
   done: { thread: AiThreadView | null; threads: AiThreadSummary[] };
 }
@@ -93,6 +96,8 @@ export interface AiHost {
   closePacket(): void;
   clearScope(): void;
   openModelPicker(btn: HTMLElement): void;
+  openEffortPicker(btn: HTMLElement): void;
+  openContextMenu(btn: HTMLElement): void;
 }
 
 /**
@@ -106,6 +111,7 @@ function aiFromPage(state: PageState, query: URLSearchParams) {
     model: query.get("am") || (state.view === "ai" ? state.data?.model : "") || meta?.model || "",
     models: meta?.models || [],
     imageModels: meta && (meta.imageModels || []),
+    facts: meta && (meta.facts || {}),
     defaultModel: meta?.model,
     threads: meta?.threads,
     version: meta?.version,
@@ -154,17 +160,38 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
   }, []);
   const [imageModels, setImageModels] = useState<string[]>(() => aiFromPage(initial, initialQuery).imageModels || []);
   const [defaultModel, setDefaultModel] = useState(() => aiFromPage(initial, initialQuery).defaultModel || "");
-  /** Takes the models that read images and the default one from an AI meta the answer carried. */
-  const takeMeta = useCallback((ai: { imageModels?: string[]; defaultModel?: string }) => {
-    if (ai.imageModels) setImageModels(ai.imageModels);
-    if (ai.defaultModel !== undefined) setDefaultModel(ai.defaultModel);
-  }, []);
+  const [facts, setFacts] = useState<Record<string, AiModelFacts>>(() => aiFromPage(initial, initialQuery).facts || {});
+  /** Takes the models that read images, what the listing says of each and the default one from an AI meta the answer carried. */
+  const takeMeta = useCallback(
+    (ai: { imageModels?: string[]; facts?: Record<string, AiModelFacts>; defaultModel?: string }) => {
+      if (ai.imageModels) setImageModels(ai.imageModels);
+      if (ai.facts) setFacts(ai.facts);
+      if (ai.defaultModel !== undefined) setDefaultModel(ai.defaultModel);
+    },
+    [],
+  );
   const [transport, setTransport] = useState<Mode | null>(knownMode);
   useEffect(() => {
     void mode().then(setTransport);
   }, []);
 
   const [thread, setThreadState] = useState<AiThread | null>(() => initialThreadOf(initial));
+  /**
+   * The reasoning effort the next message asks for, "" for the model's default. Each thread keeps the one its messages
+   * asked for, which shows again when the thread does; a new chat keeps the one last picked.
+   */
+  const [effort, setEffortState] = useState(() => initialThreadOf(initial)?.effort || "");
+  const effortRef = useRef(effort);
+  const setEffort = useCallback((e: string) => {
+    effortRef.current = e;
+    setEffortState(e);
+  }, []);
+  const shownId = thread?.id || "";
+  const shownEffort = thread?.effort;
+  // Only another thread shown brings its effort; the same thread's answers leave the one picked.
+  useEffect(() => {
+    if (shownId) setEffort(shownEffort || "");
+  }, [shownId, setEffort]);
   const threadRef = useRef(thread);
   const setThread = useCallback((next: AiThread | null | ((prev: AiThread | null) => AiThread | null)) => {
     const value = typeof next === "function" ? next(threadRef.current) : next;
@@ -210,7 +237,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
             ? withCards(prev, [card])
             : { id: "", ...prev, items: [...(prev?.items || []), card] },
         );
-      } else if (ev.name === "tool" || ev.name === "visual" || ev.name === "user") {
+      } else if (ev.name === "tool" || ev.name === "visual" || ev.name === "user" || ev.name === "notice") {
         const item = ev.data;
         setThread((prev) => ({ id: "", ...prev, items: [...(prev?.items || []), item] }));
       } else if (ev.name === "assistant_done") {
@@ -325,7 +352,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         const list = meta ? meta.models : modelsRef.current;
         if (meta) {
           if (list.length) setModels(list);
-          takeMeta({ imageModels: meta.imageModels || [], defaultModel: meta.model });
+          takeMeta({ imageModels: meta.imageModels || [], facts: meta.facts || {}, defaultModel: meta.model });
           setThreads(meta.threads);
           metaVersionRef.current = meta.version;
         }
@@ -393,6 +420,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
             run: 1,
             ask: text.slice(0, NAV_ASK_MAX),
             am: m,
+            ae: effortRef.current || "default",
             thread: fresh ? null : threadRef.current?.id || null,
             shareVision: onDataView && !vision ? "0" : null,
             showPacket: null,
@@ -424,6 +452,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
               body: {
                 thread: before?.id || "",
                 am: m,
+                ae: effortRef.current || "default",
                 ask: text,
                 coView: h.view,
                 shareVision: vision,
@@ -621,6 +650,22 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     [applyResult, navOp],
   );
 
+  /** Compacts the shown thread's history now; the page follows the turn that does it as it follows a reply. */
+  const compact = useCallback(async () => {
+    const id = threadRef.current?.id || "";
+    if (!id) return;
+    if ((await mode()) === "navigate") {
+      hostRef.current.navigate(navOp({ compact: 1, thread: id }));
+      return;
+    }
+    try {
+      applyResult(await call<{ thread?: AiThread; threads?: AiThreadSummary[] }>("ai-compact", { thread: id }));
+    } catch (e) {
+      const message = failureMessage(e);
+      if (message) hostRef.current.toast(message);
+    }
+  }, [applyResult, navOp]);
+
   // Follows the shown thread while its turn runs, unless this page already receives it.
   useEffect(() => {
     const id = thread?.id;
@@ -817,6 +862,9 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     [setModel],
   );
 
+  /** Picks the reasoning effort the next message asks for; "" for the model's default. */
+  const pickEffort = useCallback((e: string) => setEffort(e), [setEffort]);
+
   /** A question about something on a data view: a new thread in the dock, with the view shared. */
   const askAbout = useCallback(
     async (prompt: string) => {
@@ -852,14 +900,18 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       closePacket: () => hostRef.current.closePacket(),
       clearScope: () => hostRef.current.clearScope(),
       openModelPicker: (btn) => hostRef.current.openModelPicker(btn),
+      openEffortPicker: (btn) => hostRef.current.openEffortPicker(btn),
+      openContextMenu: (btn) => hostRef.current.openContextMenu(btn),
+      compact: () => void compact(),
     }),
-    [send, pickModel, stop, resolveAction, resolveBatch, undo],
+    [send, pickModel, stop, resolveAction, resolveBatch, undo, compact],
   );
 
   return {
     canAttach: transport === "fetch",
     imageModels,
     imageModel: imageModelOf(imageModels, defaultModel),
+    facts,
     dockOpen,
     setDockOpen,
     openDock,
@@ -870,6 +922,8 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     model,
     models,
     pickModel,
+    effort,
+    pickEffort,
     thread,
     threads: shownThreads,
     gone,

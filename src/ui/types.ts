@@ -8,6 +8,10 @@ export interface AiThread {
   id: string;
   title?: string;
   model?: string;
+  /** The reasoning effort its messages ask for; empty for the model's default. */
+  effort?: string;
+  /** Rough tokens of its history, as the service last counted them. */
+  context?: number;
   running?: boolean;
   /** The running turn waits for the user to confirm or cancel an action card. */
   waiting?: boolean;
@@ -15,6 +19,13 @@ export interface AiThread {
   streamingText?: string;
   error?: string;
   items: AiItem[];
+}
+
+/** The composer's context meter: rough tokens of the chat's history, its budget, and whether it compacts on its own. */
+export interface AiContextMeter {
+  tokens: number;
+  budget: number;
+  auto: boolean;
 }
 
 export interface AiBridgeSnapshot {
@@ -36,6 +47,12 @@ export interface AiBridgeSnapshot {
   readsImages: boolean;
   /** A configured model that reads images, to offer when the one in use does not; "" when there is none. */
   imageModel: string;
+  /** The reasoning effort the next message asks for; empty for the model's default. */
+  effort: string;
+  /** The reasoning efforts the model in use takes, as magpie lists them; empty when it names none. */
+  levels: string[];
+  /** The chat's history against its budget; null before the chat has one. */
+  context: AiContextMeter | null;
 }
 
 export interface AiBridgeActions {
@@ -57,4 +74,8 @@ export interface AiBridgeActions {
   closePacket: () => void;
   clearScope: () => void;
   openModelPicker: (btn: HTMLElement) => void;
+  openEffortPicker: (btn: HTMLElement) => void;
+  openContextMenu: (btn: HTMLElement) => void;
+  /** Compacts the shown thread's history now: the model summarises its earlier conversation. */
+  compact: () => void;
 }

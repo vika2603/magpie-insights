@@ -26,6 +26,18 @@ export function fmtCompact(n: number | null | undefined): string {
   return String(Math.round(v));
 }
 
+/**
+ * A count of tokens as models' windows are named: 200K, 128K for 131,072, 1M for 1,000,000 or 1,048,576, 1.05M. A
+ * power of two counts in binary thousands, as windows of 2^n tokens are named.
+ */
+export function fmtTokens(n: number): string {
+  const v = Math.max(0, Math.round(n));
+  const binary = v >= 1024 && Number.isInteger(Math.log2(v));
+  if (v >= 999_500) return `${Number((binary ? v / 1_048_576 : v / 1e6).toFixed(2))}M`;
+  if (v >= 1000) return `${Math.round(binary ? v / 1024 : v / 1000)}K`;
+  return String(v);
+}
+
 export function fmtMoney(n: number | null | undefined): string {
   const v = missing(n) ? 0 : Number(n);
   const a = Math.abs(v);

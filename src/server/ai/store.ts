@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { AI_HISTORY_TOKENS } from "../../shared/constants.ts";
 import { localeTag, msg, t } from "../../shared/i18n.ts";
 import type {
   AiDashboardItem,
@@ -25,14 +26,19 @@ import { AiImages, IMAGE_BUDGET_BYTES, IMAGE_GRACE_MS, type IncomingImage } from
 /** Threads a store keeps, the least recently updated evicted first; every one is listed. */
 export const MAX_THREADS = 50;
 /** Messages kept in a thread's model history at most; trimming always starts at a user message. */
-const MAX_MESSAGES = 400;
+export const MAX_MESSAGES = 400;
 /**
- * Rough tokens of model history a request carries at most: within the window of the models the assistant is offered,
- * with room left for the system prompt, the tool schemas and the answer. Over it, long tool results are cut to their
- * start, oldest first, then the earliest turns are dropped (trimMessages).
+ * Rough tokens of model history a request carries at most for a model whose window magpie does not name; with a named
+ * window, the budget is sized to it (historyBudget in context.ts). Over it, long tool results are cut to their start,
+ * oldest first, then the earliest turns are dropped (trimMessages).
  */
-export const HISTORY_TOKENS = 90_000;
-/** Characters an earlier turn's tool result keeps once the history is over HISTORY_TOKENS. */
+export const HISTORY_TOKENS = AI_HISTORY_TOKENS;
+/**
+ * The most rough tokens of history a request carries, however large the model's window: each step of a turn sends it
+ * again. A thread is kept and saved within it, as the model of its next turn may have that much room.
+ */
+export const HISTORY_CAP = 160_000;
+/** Characters an earlier turn's tool result keeps once the history is over its budget. */
 const OLD_RESULT_KEEP = 800;
 /** Starts a tool result cut by trimMessages, so it is cut only once. */
 const CUT_MARK = "[An earlier result, cut";
@@ -110,6 +116,8 @@ export interface AiThread {
   id: string;
   title: string;
   model: string;
+  /** The reasoning effort its turns ask for, as the page last picked it; empty for the model's default. */
+  effort: string;
   /** Page filters attached when the thread started; null when it covers everything. */
   scope: FilterState | null;
   scopeLabel: string;
@@ -130,6 +138,11 @@ export interface AiThread {
   wait: CardWait | null;
   /** Abort controller of the running turn; a turn whose controller was replaced stops writing. */
   ac: AbortController | null;
+  /**
+   * Set while Compact now runs: `owed` once a card's outcome was noted meanwhile for the model to answer, which it
+   * answers when the compaction ends (continueAfterActions). Kept in memory only.
+   */
+  compacting?: { owed: boolean };
   listeners: Set<AiListener>;
 }
 
@@ -149,6 +162,7 @@ interface SavedThread {
   id?: string;
   title?: string;
   model?: string;
+  effort?: string;
   scope?: FilterState | null;
   scopeLabel?: string;
   createdAt?: number;
@@ -385,13 +399,14 @@ export class AiStore {
         const actions = new Map<string, AiAction>();
         for (const a of s.actions || []) if (a?.actionId) actions.set(a.actionId, fromSaved(a));
         const items = Array.isArray(s.items) ? s.items : [];
-        const messages = trimMessages(Array.isArray(s.messages) ? s.messages : []);
+        const messages = trimMessages(Array.isArray(s.messages) ? s.messages : [], MAX_MESSAGES, HISTORY_CAP);
         settleCutOff(actions, items, messages);
         const open = [...actions.values()].some((a) => a.status === "pending" && !a.undoOf);
         this.threads.set(s.id, {
           id: s.id,
           title: s.title || NEW_TITLE,
           model: s.model || "",
+          effort: typeof s.effort === "string" ? s.effort : "",
           scope: s.scope || null,
           scopeLabel: s.scopeLabel || "",
           createdAt: Number(s.createdAt) || Date.now(),
@@ -568,13 +583,14 @@ export class AiStore {
           id: t.id,
           title: t.title,
           model: t.model,
+          effort: t.effort,
           scope: t.scope,
           scopeLabel: t.scopeLabel,
           createdAt: t.createdAt,
           updatedAt: t.updatedAt,
           running: t.running,
           error: t.error,
-          messages: trimMessages(t.messages),
+          messages: trimMessages(t.messages, MAX_MESSAGES, HISTORY_CAP),
           ...savedCards(t),
         }),
       );
@@ -609,6 +625,7 @@ export class AiStore {
       id,
       title: NEW_TITLE,
       model,
+      effort: "",
       scope,
       scopeLabel,
       createdAt: Date.now(),
@@ -662,6 +679,8 @@ export class AiStore {
       id: t.id,
       title: shown(t.title),
       model: t.model,
+      effort: t.effort,
+      context: historyTokens(t.messages),
       scope: t.scope,
       scopeLabel: t.scopeLabel,
       running: t.running,

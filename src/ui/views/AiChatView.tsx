@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { useLiveText } from "../aiLive";
 import { AttachButton, AttachTray, canSendImages, useAttachments } from "../components/AiAttach";
+import { ContextMeter } from "../components/AiContext";
 import { AiBatchBar, AiMessages, pendingCards } from "../components/AiThread";
 import { ArrowIcon, ChevronIcon } from "../components/Icons";
 import { MarkdownView } from "../components/MarkdownView";
@@ -270,6 +271,23 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
                 {snapshot.model || t("Select model")}
                 <ChevronIcon />
               </button>
+              {snapshot.levels.length > 0 && (
+                <button
+                  type="button"
+                  className="text action"
+                  id="ai-effort-btn"
+                  title={t("Reasoning effort")}
+                  aria-label={t("Reasoning effort: {effort}", { effort: snapshot.effort || t("Model's default") })}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    actions.openEffortPicker(e.currentTarget);
+                  }}
+                >
+                  {snapshot.effort || t("Default effort")}
+                  <ChevronIcon />
+                </button>
+              )}
               <span id="ai-scope-wrap">
                 {snapshot.scopeLabel && (
                   <span className="chip">
@@ -286,24 +304,27 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
                 </span>
               )}
               <span className="grow" />
-              {running && (
-                <button type="button" className="btn-stop" data-ai-stop onClick={actions.stop}>
-                  {t("Stop")}
-                </button>
-              )}
-              {(!running || waiting) && (
-                <span id="ai-send-wrap">
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    data-ai-send
-                    disabled={!snapshot.model || !canSendImages(att, snapshot)}
-                    onClick={submitPrompt}
-                  >
-                    {t("Send")}
+              <span className="ai-box-end">
+                {snapshot.context && <ContextMeter context={snapshot.context} onOpen={actions.openContextMenu} />}
+                {running && (
+                  <button type="button" className="btn-stop" data-ai-stop onClick={actions.stop}>
+                    {t("Stop")}
                   </button>
-                </span>
-              )}
+                )}
+                {(!running || waiting) && (
+                  <span id="ai-send-wrap">
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      data-ai-send
+                      disabled={!snapshot.model || !canSendImages(att, snapshot)}
+                      onClick={submitPrompt}
+                    >
+                      {t("Send")}
+                    </button>
+                  </span>
+                )}
+              </span>
             </div>
           </div>
         </div>

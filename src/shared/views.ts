@@ -12,7 +12,7 @@ import type {
   ViewId,
 } from "./constants.ts";
 import type { HubData } from "./hub.ts";
-import type { AiQuickPrompt, AiThreadSummary, AiThreadView, Stat, TimeWindow } from "./types.ts";
+import type { AiModelFacts, AiQuickPrompt, AiThreadSummary, AiThreadView, Stat, TimeWindow } from "./types.ts";
 
 /* ------------------------------ Series and pivots ------------------------------ */
 
@@ -857,6 +857,8 @@ export interface AiViewData {
   models: string[];
   /** The models whose listing says they read images (Magpie.imageModels). */
   imageModels: string[];
+  /** What the listing says of each model, by id. */
+  facts: Record<string, AiModelFacts>;
   modelsError: string;
   model: string;
   canWrite: boolean;

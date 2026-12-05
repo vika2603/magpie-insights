@@ -19,6 +19,8 @@ interface PluginOptions {
   aiModel?: unknown;
   /** The setting "Show conversation content": false (or "off") hides sessions' conversations. */
   showConversation?: unknown;
+  /** The setting "Compact long AI chats automatically": false (or "off") turns it off. */
+  autoCompact?: unknown;
   port?: unknown;
   savedAt?: unknown;
   keySavedAt?: unknown;
@@ -104,6 +106,7 @@ export function serviceProcess(
       MAGPIE_INSIGHTS_AI_MODEL: option(options?.aiModel),
       MAGPIE_INSIGHTS_CONVERSATION:
         options?.showConversation === false || options?.showConversation === "off" ? "off" : "",
+      MAGPIE_INSIGHTS_COMPACT: options?.autoCompact === false || options?.autoCompact === "off" ? "off" : "",
       MAGPIE_INSIGHTS_SAVED_AT: option(options?.savedAt),
       MAGPIE_INSIGHTS_KEY_SAVED_AT: option(options?.keySavedAt),
     };

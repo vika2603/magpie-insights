@@ -3,6 +3,7 @@ import type { AiViewData } from "../../shared/views.ts";
 import { safeErrorMessage } from "../util.ts";
 import type { ViewContext } from "../views/index.ts";
 import { buildCopyPacket } from "../views/index.ts";
+import { factsOf, modelEntries } from "./context.ts";
 import { pickDefaultModel, quickPrompts } from "./prompt.ts";
 import type { AiStore } from "./store.ts";
 
@@ -38,6 +39,7 @@ export async function aiView(
   return {
     models,
     imageModels,
+    facts: factsOf(await modelEntries(ctx.magpie), canWrite),
     modelsError,
     model: active?.model || pickDefaultModel(models, model || configuredModel),
     canWrite,
