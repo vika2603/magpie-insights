@@ -3205,34 +3205,35 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(pageErrors, []);
   });
 
-  test("the cost tile projects the month's spend to its end in a note of one line that makes the tiles' row no taller, and says what the projection rests on", async () => {
+  test("the cost tile's popover projects the month's spend to its end on one line, and says what the projection rests on", async () => {
     clearErrors();
     for (const [width, lang, words] of [
       [820, "en", /^Month-end ≈ \$[\d,.]+$/],
-      [1280, "zh", /^预计月底 \$[\d,.]+$/],
+      [1280, "zh", /^预计月底 ≈ \$[\d,.]+$/],
     ] as const) {
       await setViewport(width, 900, false);
       await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=${lang}&theme=light`);
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card .kpi-head .faint"))`));
-      const tile = await evalIn<{ text: string; title: string; lines: number; head: number; others: number }>(`(() => {
-        const [head, ...rest] = [...document.querySelectorAll(".kpi-card .kpi-head")];
-        const note = head.querySelector(".faint");
-        // a flex item is one box however many lines its text takes; the text's own boxes give the lines
-        const text = document.createRange();
-        text.selectNodeContents(note);
-        return {
-          text: note.textContent,
-          title: note.title,
-          lines: new Set([...text.getClientRects()].map((r) => Math.round(r.top))).size,
-          head: head.offsetHeight,
-          others: Math.max(...rest.map((h) => h.offsetHeight)),
-        };
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".kpi-card").length === 5`));
+      await evalIn(`document.querySelector(".kpi-card .kpi-open").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-pop .kpi-pop-note"))`));
+      const pop = await evalIn<{ text: string; note: string; lines: number }>(`(() => {
+        const pop = document.querySelector(".kpi-pop");
+        const line = [...pop.querySelectorAll("li .kv")].find((x) => /≈/.test(x.textContent));
+        // the line's label and figure are flex items, each one box however many lines it takes; their text's own
+        // boxes give the lines
+        const tops = new Set();
+        const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+          if (!n.textContent.trim()) continue;
+          const text = document.createRange();
+          text.selectNodeContents(n);
+          for (const r of text.getClientRects()) tops.add(Math.round(r.top));
+        }
+        return { text: line.textContent, note: pop.querySelector(".kpi-pop-note").textContent, lines: tops.size };
       })()`);
-      assert.match(tile.text, words, `${width}`);
-      assert.match(tile.title, lang === "en" ? /so far this month.* days left at .* a day/ : /本月至今.*剩余.*日均/);
-      assert.equal(tile.lines, 1, `${width}: ${JSON.stringify(tile)}`);
-      // beside magpie's sidebar the other tiles' notes already take a second line; this one adds no height to the row
-      assert.ok(tile.head <= tile.others, `${width}: ${JSON.stringify(tile)}`);
+      assert.match(pop.text, words, `${width}`);
+      assert.match(pop.note, lang === "en" ? /so far this month.* days left at .* a day/ : /本月至今.*剩余.*日均/);
+      assert.equal(pop.lines, 1, `${width}: ${JSON.stringify(pop)}`);
     }
     assert.deepEqual(pageErrors, []);
   });
@@ -6515,27 +6516,38 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
-  test("TTFT p95 shows beside its average: a second line in the Usage tile that keeps each figure whole and takes one line at 1280px, in the request and selected cell figures, and as a column of the analysis table", async () => {
+  test("TTFT p95 shows beside its average: the Usage tile's sub-line, whole on one line, with the duration's p95 in the tile's popover, in the request and selected cell figures, and as a column of the analysis table", async () => {
     clearErrors();
     const url = (q: string) =>
       `http://127.0.0.1:${pluginPort}/?${q}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`;
+    // The text of each of `sel`'s figures, and the lines its text takes
+    const figures = (sel: string) => `[...document.querySelectorAll(${JSON.stringify(sel)})].map((f) => {
+      const tops = new Set();
+      const walk = document.createTreeWalker(f, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        if (!n.textContent.trim()) continue;
+        const text = document.createRange();
+        text.selectNodeContents(n);
+        for (const r of text.getClientRects()) tops.add(Math.round(r.top));
+      }
+      return f.textContent + " " + tops.size;
+    })`;
     for (const width of [820, 1000, 1280]) {
       await setViewport(width, 800, false);
       await goto(url("view=usage&period=7d"));
       await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".kpi-card").length === 5`));
-      // The lines each of the p95 line's two figures takes, and the lines the two take together
-      const ttft = await evalIn<{ text: string; boxes: number[]; tops: number }>(`(() => {
-        const card = document.querySelectorAll(".kpi-card")[4];
-        const figures = [...[...card.querySelectorAll(".kpi-sub")].at(-1).querySelectorAll(":scope > span")];
-        return {
-          text: card.innerText.replace(/\\s+/g, " "),
-          boxes: figures.map((f) => new Set([...f.getClientRects()].map((r) => Math.round(r.top))).size),
-          tops: new Set(figures.map((f) => Math.round(f.getBoundingClientRect().top))).size,
-        };
-      })()`);
-      assert.match(ttft.text, /TTFT p95 .+ · Duration p95 /, `${width}`);
-      assert.deepEqual(ttft.boxes, [1, 1], `${width}: a p95 figure is split`);
-      if (width === 1280) assert.equal(ttft.tops, 1, "the p95 line wraps at 1280px");
+      const sub = await evalIn<string[]>(figures(".kpi-card:nth-child(5) .kpi-sub .kv"));
+      assert.equal(sub.length, 1, `${width}: ${sub}`);
+      assert.match(sub[0], /^TTFT p95 \S.* 1$/, `${width}: the p95 figure is split`);
+      await evalIn(`document.querySelectorAll(".kpi-open")[4].click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-pop li"))`));
+      const pop = await evalIn<string[]>(figures(".kpi-pop li .kv"));
+      for (const name of ["TTFT p95", "Duration p95"]) {
+        assert.ok(
+          pop.some((x) => x.startsWith(`${name} `) && x.endsWith(" 1")),
+          `${width}: ${name} whole on one line in ${pop}`,
+        );
+      }
     }
     await setViewport(1280, 800, false);
     await goto(url("view=requests&period=7d&mode=records"));
@@ -14935,6 +14947,70 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
+  test("at the page's end nothing is under the AI ball, the last row's last cell included, where it rests by default and where the reader dragged it", async () => {
+    assert.ok(ledger && cdp);
+    const client = cdp;
+    clearErrors();
+    const now = Date.now();
+    ledger.merge(prefixedRows(now));
+    // What lies under the ball, and whether the last table's last row's last cell meets it
+    const under = `(() => {
+      const b = document.getElementById("coai-fab");
+      const r = b.getBoundingClientRect();
+      const out = new Set();
+      for (const fx of [0.1, 0.5, 0.9]) for (const fy of [0.1, 0.5, 0.9]) {
+        for (const el of document.elementsFromPoint(r.left + r.width * fx, r.top + r.height * fy)) {
+          if (b.contains(el) || el === document.body || el === document.documentElement || el.id === "app") continue;
+          out.add(el.tagName + "." + String(el.className).split(" ")[0]);
+        }
+      }
+      const cell = [...document.querySelectorAll(".view-stage tbody tr:last-child td:last-child")].at(-1).getBoundingClientRect();
+      const meets = cell.right > r.left && cell.left < r.right && cell.bottom > r.top && cell.top < r.bottom;
+      return { under: [...out], cellMeetsBall: meets };
+    })()`;
+    const dragBall = async (dy: number) => {
+      const at = await evalIn<{ x: number; y: number }>(
+        `(() => { const r = document.getElementById("coai-fab").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
+      );
+      await client.send(
+        "Input.dispatchMouseEvent",
+        { type: "mousePressed", ...at, button: "left", clickCount: 1 },
+        pageSession,
+      );
+      for (let i = 1; i <= 5; i++) {
+        const y = at.y + (dy * i) / 5;
+        await client.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x, y, button: "left" }, pageSession);
+      }
+      await client.send(
+        "Input.dispatchMouseEvent",
+        { type: "mouseReleased", x: at.x, y: at.y + dy, button: "left", clickCount: 1 },
+        pageSession,
+      );
+      await new Promise((r) => setTimeout(r, 250));
+    };
+    try {
+      for (const [width, height, mobile] of [
+        [1316, 480, false],
+        [1316, 900, false],
+        [390, 844, true],
+      ] as const) {
+        await setViewport(width, height, mobile);
+        await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=light`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr"))`));
+        await wheel(20000);
+        assert.deepEqual(await evalIn(under), { under: [], cellMeetsBall: false }, `${width}x${height}`);
+        await dragBall(-120);
+        await wheel(20000);
+        assert.deepEqual(await evalIn(under), { under: [], cellMeetsBall: false }, `${width}x${height} dragged up`);
+        await evalIn(`localStorage.removeItem("magpie_coai_geom_v3")`);
+      }
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      await evalIn(`localStorage.removeItem("magpie_coai_geom_v3")`);
+      dropPrefixed(now);
+    }
+  });
+
   test("the AI ball stays on the page's edge while a turn runs or its result is unread, and comes back whenever its window opens or closes", async () => {
     assert.ok(ledger && magpieStub);
     clearErrors();
@@ -15239,8 +15315,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         await setViewport(1316, 900, false);
         await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=light`);
         await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr"))`));
+        // the requests tile's Rejected link is in its popover
+        await evalIn(`document.querySelectorAll(".kpi-open")[1].click()`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-pop .inline-link"))`));
         const sizes = await evalIn<number[]>(
-          `[".kpi-sub .inline-link", ".kpi-head .kpi-link", ".view-stage thead .th-sort"].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().height))`,
+          `[".kpi-pop .inline-link", ".kpi-head .kpi-link", ".view-stage thead .th-sort"].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().height))`,
         );
         assert.ok(
           sizes.every((h) => h < 20),
@@ -15251,6 +15330,104 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     } finally {
       dropPrefixed(now);
     }
+  });
+
+  test("a Usage tile's chevron opens all its figures on a click, Enter or a tap, Escape closes them and gives the chevron its focus back, and the popover fits a 390px phone", async () => {
+    assert.ok(cdp);
+    const client = cdp;
+    clearErrors();
+    const press = async (name: "Enter" | "Escape") => {
+      for (const type of ["keyDown", "keyUp"]) {
+        const code = { Enter: 13, Escape: 27 }[name];
+        // a key's text, which Enter has, is what presses a focused button
+        const text = type === "keyDown" && name === "Enter" ? "\r" : undefined;
+        await client.send(
+          "Input.dispatchKeyEvent",
+          { type, key: name, code: name, windowsVirtualKeyCode: code, text },
+          pageSession,
+        );
+      }
+    };
+    const clickOn = async (sel: string) => {
+      const at = await evalIn<{ x: number; y: number }>(
+        `(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
+      );
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await client.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 }, pageSession);
+      }
+    };
+    const opener = ".kpi-card:nth-child(2) .kpi-open";
+    const state = `(() => {
+      const pop = document.querySelector(".kpi-pop");
+      const opener = document.querySelector(${JSON.stringify(opener)});
+      return {
+        open: Boolean(pop),
+        expanded: opener.getAttribute("aria-expanded"),
+        focus: pop?.contains(document.activeElement) ? "popover" : document.activeElement === opener ? "chevron" : "elsewhere",
+      };
+    })()`;
+    const isOpen = (open: boolean) =>
+      waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-pop")) === ${open}`));
+    const page = `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=light`;
+
+    await setViewport(1316, 900, false);
+    await goto(page);
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".kpi-card").length === 5`));
+    await clickOn(opener);
+    await isOpen(true);
+    assert.deepEqual(await evalIn(state), { open: true, expanded: "true", focus: "popover" });
+    const text = await evalIn<string>(`document.querySelector(".kpi-pop").innerText`);
+    for (const words of [/Active keys/, /Interrupted/, /Retry/, /Rejected\s+\d/]) assert.match(text, words);
+    // Every line's value ends at the popover's right edge, the link to the failures view too.
+    const rights = await evalIn<number[]>(
+      `[...document.querySelectorAll(".kpi-pop-lines li")].map((li) => Math.round(li.lastElementChild.lastElementChild.getBoundingClientRect().right))`,
+    );
+    assert.ok(Math.max(...rights) - Math.min(...rights) <= 1, `values end at ${rights.join(", ")}`);
+    await press("Escape");
+    await isOpen(false);
+    assert.deepEqual(await evalIn(state), { open: false, expanded: "false", focus: "chevron" });
+    await press("Enter");
+    await isOpen(true);
+    assert.deepEqual(await evalIn(state), { open: true, expanded: "true", focus: "popover" });
+    await press("Escape");
+    await isOpen(false);
+    assert.equal((await evalIn<{ focus: string }>(state)).focus, "chevron");
+    // a click beside it closes it too
+    await clickOn(opener);
+    await isOpen(true);
+    await clickOn(".kpi-card:nth-child(1) .kpi-label");
+    await isOpen(false);
+
+    // On a phone each tile's popover opens on a tap, lies wholly on the screen and shows each line whole
+    await setViewport(390, 844, true);
+    await fingers(true);
+    try {
+      await goto(page);
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".kpi-card").length === 5`));
+      for (let i = 1; i <= 5; i++) {
+        const chevron = `.kpi-card:nth-child(${i}) .kpi-open`;
+        await evalIn(`document.querySelector(${JSON.stringify(chevron)}).scrollIntoView({ block: "center" })`);
+        // the scroll's event lands before the tap, as a scroll closes an open popover
+        await new Promise((r) => setTimeout(r, 200));
+        await tapOn(chevron);
+        await isOpen(true);
+        const fit = await evalIn<Record<string, boolean>>(`(() => {
+          const pop = document.querySelector(".kpi-pop");
+          const r = pop.getBoundingClientRect();
+          return {
+            onScreen: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+            cut: pop.scrollHeight > pop.clientHeight + 1 || [...pop.querySelectorAll("li")].some((li) => li.scrollWidth > li.clientWidth + 1),
+          };
+        })()`);
+        assert.deepEqual(fit, { onScreen: true, cut: false }, `tile ${i}`);
+        await tapOn(chevron);
+        await isOpen(false);
+      }
+    } finally {
+      await fingers(false);
+    }
+    await setViewport(1280, 800, false);
+    assert.deepEqual(pageErrors, []);
   });
 
   /* ------------------------------ Account aliases ------------------------------ */

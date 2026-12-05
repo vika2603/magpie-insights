@@ -10,6 +10,7 @@ import { AccountName } from "../components/AccountName";
 import { type BarStackBucket, BarStackChart, TREND_METRIC_NAMES } from "../components/Charts";
 import { SegGroup } from "../components/Controls";
 import { ArrowIcon, ChevronIcon, ExpandCaret, SearchIcon } from "../components/Icons";
+import { KpiTile } from "../components/KpiTile";
 import { LimitWindow } from "../components/Meters";
 import {
   Badge,
@@ -112,6 +113,46 @@ function Kv({ label, bad, children }: { label: string; bad?: boolean; children: 
     <span className="kv">
       {label} <strong className={bad ? "bad" : undefined}>{children}</strong>
     </span>
+  );
+}
+
+/** A line of a tile's popover: a label and its figure. */
+function PopKv(props: { label: string; bad?: boolean; children: React.ReactNode }) {
+  return (
+    <li>
+      <Kv {...props} />
+    </li>
+  );
+}
+
+/** A figure of a tile's sub-line: its label, its value, and whether the value is bad news. */
+type SubFig = [label: string, value: string, bad?: boolean];
+
+/**
+ * A tile's sub-line. It keeps to one line, cut short in a narrow tile with the whole in its title, so the tiles' row
+ * keeps its height whatever the period's figures are; the tile's popover shows each of them whole.
+ */
+function KpiSub({ figs }: { figs: SubFig[] }) {
+  return (
+    <div className="kpi-sub" title={figs.map(([label, value]) => `${label} ${value}`).join(" · ")}>
+      {figs.map(([label, value, bad], i) => (
+        <React.Fragment key={label}>
+          {i > 0 && " · "}
+          <Kv label={label} bad={bad}>
+            {value}
+          </Kv>
+        </React.Fragment>
+      ))}
+    </div>
+  );
+}
+
+/** A line of words in a tile's popover, such as what its figures rest on. */
+function PopNote({ children }: { children: React.ReactNode }) {
+  return (
+    <li>
+      <span className="kpi-pop-note">{children}</span>
+    </li>
   );
 }
 
@@ -296,19 +337,19 @@ export function UsageView({
     ["top", t("Model"), null, t("Primary model")],
   ];
 
-  let costSub: React.ReactNode;
+  let costFigs: SubFig[];
   if (d.split) {
-    costSub = (
-      <>
-        <Kv label={t("Evening")}>{fmtMoney(d.split.evening)}</Kv> ·{" "}
-        <Kv label={t("After midnight")}>{fmtMoney(d.split.night)}</Kv>
-      </>
-    );
+    costFigs = [
+      [t("Evening"), fmtMoney(d.split.evening)],
+      [t("After midnight"), fmtMoney(d.split.night)],
+    ];
   } else if (days > 1.5) {
-    costSub = <Kv label={t("Daily avg")}>{fmtMoney(k.cost / days)}</Kv>;
+    costFigs = [[t("Daily avg"), fmtMoney(k.cost / days)]];
   } else {
-    costSub = <Kv label={t("Avg cost per request")}>{fmtMoney(k.avgCost)}</Kv>;
+    costFigs = [[t("Avg cost per request"), fmtMoney(k.avgCost)]];
   }
+  const unpricedText = k.unpriced > 0 ? t("{n} unpriced excluded", { n: fmtCount(k.unpriced) }) : "";
+  const unpriced = unpricedText && <span className="warn-text">{unpricedText}</span>;
 
   // A range without requests shows one message; the trend and tables would only repeat it.
   if (!k.calls && !k.rejected) {
@@ -330,33 +371,48 @@ export function UsageView({
   return (
     <>
       <div className="kpis">
-        <Card className="kpi-card">
-          <div className="kpi-value">{fmtMoney(k.cost)}</div>
+        <KpiTile
+          name={t("Estimated cost")}
+          value={fmtMoney(k.cost)}
+          detail={
+            <>
+              {d.split && (
+                <>
+                  <PopKv label={t("Evening")}>{fmtMoney(d.split.evening)}</PopKv>
+                  <PopKv label={t("After midnight")}>{fmtMoney(d.split.night)}</PopKv>
+                </>
+              )}
+              {!d.split && days > 1.5 && <PopKv label={t("Daily avg")}>{fmtMoney(k.cost / days)}</PopKv>}
+              <PopKv label={t("Avg cost per request")}>{fmtMoney(k.avgCost)}</PopKv>
+              {d.month.projected > 0 && (
+                <>
+                  <PopKv label={t("Month-end")}>≈ {fmtMoney(d.month.projected)}</PopKv>
+                  <PopNote>
+                    {t(
+                      "{spent} so far this month; the {left} {left:day|days} left at {rate} a day, the average of the last {days} {days:day|days}",
+                      {
+                        spent: fmtMoney(d.month.spent),
+                        left: fmtDays(d.month.daysLeft),
+                        rate: fmtMoney(d.month.dailyRate),
+                        days: fmtDays(d.month.rateDays),
+                      },
+                    )}
+                  </PopNote>
+                </>
+              )}
+              {unpriced && <li>{unpriced}</li>}
+            </>
+          }
+        >
           <div className="kpi-head">
             <span className="kpi-label">{t("Estimated cost")}</span>
-            {d.month.projected > 0 && (
-              <span
-                className="faint"
-                style={{ fontSize: 10.5 }}
-                title={t(
-                  "{spent} so far this month; the {left} {left:day|days} left at {rate} a day, the average of the last {days} {days:day|days}",
-                  {
-                    spent: fmtMoney(d.month.spent),
-                    left: fmtDays(d.month.daysLeft),
-                    rate: fmtMoney(d.month.dailyRate),
-                    days: fmtDays(d.month.rateDays),
-                  },
-                )}
-              >
-                {t("Month-end ≈ {cost}", { cost: fmtMoney(d.month.projected) })}
-              </span>
-            )}
           </div>
-          <div className="kpi-sub">{costSub}</div>
-          {k.unpriced > 0 && (
-            <div className="kpi-sub" style={{ marginTop: 3 }}>
-              <span className="warn-text">{t("{n} unpriced excluded", { n: fmtCount(k.unpriced) })}</span>
+          {unpriced ? (
+            <div className="kpi-sub" title={unpricedText}>
+              {unpriced}
             </div>
+          ) : (
+            <KpiSub figs={costFigs} />
           )}
           {(c &&
             vsPill(k.cost, c.kpi.cost, fmtMoney(c.kpi.cost), {
@@ -364,74 +420,88 @@ export function UsageView({
               short: c.kpi.cost >= 1000 ? `$${fmtCompact(c.kpi.cost)}` : undefined,
             })) ||
             noFoot}
-        </Card>
+        </KpiTile>
 
-        <Card className="kpi-card">
-          <div className="kpi-value">{fmtCount(k.calls)}</div>
+        <KpiTile
+          name={t("Valid requests")}
+          value={fmtCount(k.calls)}
+          detail={
+            <>
+              <PopKv label={t("Active keys")}>
+                {fmtCount(d.activeKeys)}
+                {d.totalKeys ? `/${fmtCount(d.totalKeys)}` : ""}
+              </PopKv>
+              <PopKv label={t("Failed")} bad={k.errors > 0}>
+                {fmtCount(k.errors)}
+              </PopKv>
+              <PopKv label={t("Interrupted")}>{fmtCount(k.canceled)}</PopKv>
+              <PopKv label={t("Retry")}>
+                {fmtCount(k.retried)}
+                {k.retried > 0 && ` · ${t("{n} answered", { n: fmtCount(k.retriedOk) })}`}
+              </PopKv>
+              <PopKv label={t("Rejected")}>
+                <button
+                  type="button"
+                  className={`inline-link${k.rejected ? " warn-text" : ""}`}
+                  onClick={() => onGo({ view: "anomalies" })}
+                >
+                  {fmtCount(k.rejected)}
+                </button>
+              </PopKv>
+            </>
+          }
+        >
           <div className="kpi-head">
             <span className="kpi-label">{t("Valid requests")}</span>
-            <span className="faint" style={{ fontSize: 10.5 }}>
-              {t("Active keys: {n}", {
-                n: `${fmtCount(d.activeKeys)}${d.totalKeys ? `/${fmtCount(d.totalKeys)}` : ""}`,
-              })}
-            </span>
           </div>
-          <div className="kpi-sub">
-            <Kv label={t("Failed")} bad={k.errors > 0}>
-              {fmtCount(k.errors)}
-            </Kv>{" "}
-            · <Kv label={t("Interrupted")}>{fmtCount(k.canceled)}</Kv> ·{" "}
-            <Kv label={t("Retry")}>{fmtCount(k.retried)}</Kv>
-            {k.retried > 0 && (
-              <>
-                {" · "}
-                <span className="kv">{t("{n} answered", { n: fmtCount(k.retriedOk) })}</span>
-              </>
-            )}
-            {" · "}
-            <button
-              type="button"
-              className={`inline-link${k.rejected ? " warn-text" : ""}`}
-              onClick={() => onGo({ view: "anomalies" })}
-            >
-              {t("Rejected: {n}", { n: fmtCount(k.rejected) })}
-            </button>
-          </div>
+          <KpiSub figs={[[t("Failed"), fmtCount(k.errors), k.errors > 0]]} />
           {(c &&
             vsPill(k.calls, c.kpi.calls, fmtCount(c.kpi.calls), {
               neutral: true,
               short: c.kpi.calls >= 1000 ? fmtCompact(c.kpi.calls) : undefined,
             })) ||
             noFoot}
-        </Card>
+        </KpiTile>
 
-        <Card className="kpi-card">
-          <div className="kpi-value">{fmtCompact(k.tokens)}</div>
+        <KpiTile
+          name={t("Total tokens")}
+          value={fmtCompact(k.tokens)}
+          detail={
+            <>
+              <PopKv label={t("Input")}>{fmtCompact(k.input)}</PopKv>
+              <PopKv label={t("Output")}>{fmtCompact(k.output)}</PopKv>
+              <PopKv label={t("Cache read")}>{fmtCompact(k.cacheRead)}</PopKv>
+              <PopKv label={t("Cache write")}>{fmtCompact(k.cacheWrite)}</PopKv>
+              {d.bigWrite && <PopKv label={t("Peak cache write")}>{fmtCompact(d.bigWrite.tokens)}</PopKv>}
+              {k.overheadShare !== null && (
+                <PopKv label={t("System + tools share")}>{fmtPct(k.overheadShare, 0)}</PopKv>
+              )}
+            </>
+          }
+        >
           <div className="kpi-head">
             <span className="kpi-label">{t("Total tokens")}</span>
-            {k.overheadShare !== null && (
-              <span className="faint" style={{ fontSize: 10.5 }}>
-                {t("System + tools {pct}", { pct: fmtPct(k.overheadShare, 0) })}
-              </span>
-            )}
           </div>
-          <div className="kpi-sub">
-            <Kv label={t("in")}>{fmtCompact(k.input)}</Kv> · <Kv label={t("out")}>{fmtCompact(k.output)}</Kv> ·{" "}
-            <Kv label={t("Cache read")}>{fmtCompact(k.cacheRead)}</Kv> ·{" "}
-            <Kv label={t("write")}>{fmtCompact(k.cacheWrite)}</Kv>
-          </div>
-          {d.bigWrite && (
-            <div className="kpi-sub" style={{ marginTop: 3 }}>
-              <Kv label={t("Peak cache write")}>{fmtCompact(d.bigWrite.tokens)}</Kv>
-            </div>
-          )}
+          <KpiSub
+            figs={[
+              [t("in"), fmtCompact(k.input)],
+              [t("out"), fmtCompact(k.output)],
+            ]}
+          />
           {(c && vsPill(k.tokens, c.kpi.tokens, fmtCompact(c.kpi.tokens), { neutral: true })) || noFoot}
-        </Card>
+        </KpiTile>
 
-        <Card className="kpi-card">
-          <div className="kpi-value">
-            <HitRate value={k.hitRate} />
-          </div>
+        <KpiTile
+          name={t("Cache hit rate")}
+          value={<HitRate value={k.hitRate} />}
+          detail={
+            <>
+              <PopNote>{t("Cache read ÷ total input")}</PopNote>
+              <PopKv label={t("Cache read")}>{fmtCompact(k.cacheRead)}</PopKv>
+              <PopKv label={t("Avg cost per request")}>{fmtMoney(k.avgCost)}</PopKv>
+            </>
+          }
+        >
           <div className="kpi-head">
             <span className="kpi-label">{t("Cache hit rate")}</span>
             <button
@@ -446,10 +516,7 @@ export function UsageView({
               <ArrowIcon dir="right" />
             </button>
           </div>
-          <div className="kpi-sub">
-            <span className="kv">{t("Cache read ÷ total input")}</span> ·{" "}
-            <Kv label={t("Avg cost per request")}>{fmtMoney(k.avgCost)}</Kv>
-          </div>
+          <KpiSub figs={[[t("Cache read"), fmtCompact(k.cacheRead)]]} />
           {(c &&
             k.hitRate !== null &&
             c.kpi.hitRate !== null &&
@@ -458,28 +525,31 @@ export function UsageView({
               higherIsBetter: true,
             })) ||
             noFoot}
-        </Card>
+        </KpiTile>
 
-        <Card className="kpi-card">
-          <div className="kpi-value">{fmtMs(k.avgTtft)}</div>
+        <KpiTile
+          name={t("TTFT")}
+          value={fmtMs(k.avgTtft)}
+          detail={
+            <>
+              <PopNote>{t("Successful requests only")}</PopNote>
+              <PopKv label={t("TTFT p95")}>{fmtMs(k.p95Ttft)}</PopKv>
+              <PopKv label={t("Avg duration")}>{fmtMs(k.avgMs)}</PopKv>
+              <PopKv label={t("Duration p95")}>{fmtMs(k.p95Ms)}</PopKv>
+              <PopKv label={t("Output")}>{fmtMetric("tps", k.tps)}</PopKv>
+            </>
+          }
+        >
           <div className="kpi-head">
             <span className="kpi-label">{t("TTFT")}</span>
-            <span className="faint" style={{ fontSize: 10.5 }}>
-              {t("Successful requests only")}
-            </span>
           </div>
-          <div className="kpi-sub">
-            <Kv label={t("Avg duration")}>{fmtMs(k.avgMs)}</Kv> · <Kv label={t("Output")}>{fmtMetric("tps", k.tps)}</Kv>
-          </div>
-          <div className="kpi-sub" style={{ marginTop: 3 }}>
-            <Kv label={t("TTFT p95")}>{fmtMs(k.p95Ttft)}</Kv> · <Kv label={t("Duration p95")}>{fmtMs(k.p95Ms)}</Kv>
-          </div>
+          <KpiSub figs={[[t("TTFT p95"), fmtMs(k.p95Ttft)]]} />
           {(c &&
             k.avgTtft !== null &&
             c.kpi.avgTtft !== null &&
             vsPill(k.avgTtft, c.kpi.avgTtft, fmtMs(c.kpi.avgTtft), { higherIsBetter: false })) ||
             noFoot}
-        </Card>
+        </KpiTile>
       </div>
 
       <Card

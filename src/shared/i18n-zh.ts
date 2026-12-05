@@ -791,7 +791,8 @@ export const ZH: Record<string, string> = {
   "{n} unpriced excluded": "{n} 次未定价未计入",
   "no price known": "未定价",
   "magpie knows no price for this model": "magpie 没有这个模型的价格",
-  "Month-end ≈ {cost}": "预计月底 {cost}",
+  "Month-end": "预计月底",
+  "All figures of {name}": "{name}的全部数据",
   "magpie's window is not known to this page": "此页面不知道 magpie 窗口的地址",
   "magpie's window did not answer": "magpie 窗口没有响应",
   "Settings cannot be saved from this page here; change the plugin's options on magpie's Plugins page.":
@@ -841,7 +842,7 @@ export const ZH: Record<string, string> = {
   "No matching gateway keys": "没有匹配的网关 Key",
   "No data": "没有数据",
   "No cost limit": "没有费用限额",
-  "Active keys: {n}": "活跃 Key {n}",
+  "Active keys": "活跃 Key",
   "Active hours: {span}": "活跃时段 {span}",
   "Click a bar to drill into that period; hover an item on the right to highlight its bar segments":
     "点柱子下钻时段，悬停右侧项高亮对应柱段",
@@ -851,7 +852,6 @@ export const ZH: Record<string, string> = {
   "View sessions": "看会话",
   "View session details": "看会话明细",
   "View costliest requests": "看最贵请求",
-  "System + tools {pct}": "系统+工具 {pct}",
   "Cache read ÷ total input": "缓存读 ÷ 总输入",
   "Gateway key usage ranking": "网关 Key 用量排行",
   "Settings & limits": "设置与限额",

@@ -242,6 +242,19 @@ export function FloatingAiDock({
     };
   }, []);
 
+  // The page's end leaves room under the ball wherever it rests, so the last of the page scrolls out from under it
+  // (body in app.css).
+  const room = (document.documentElement.clientHeight || window.innerHeight) - ballTop(place) + GAP;
+  useEffect(() => {
+    document.documentElement.style.setProperty("--coai-room", `${room}px`);
+  }, [room]);
+  useEffect(
+    () => () => {
+      document.documentElement.style.removeProperty("--coai-room");
+    },
+    [],
+  );
+
   // A wheel over the window never scrolls the page under it. Its scrolling parts hold the wheel at their ends
   // (overscroll-behavior in floating-ai.css); over the parts that do not scroll, such as the title bar and the
   // input row, it stops here, since WebKit ignores overscroll-behavior on the window, which clips but does not scroll.

@@ -84,10 +84,12 @@ html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
+/* --coai-room: from the AI ball's top to the screen's bottom (FloatingAiDock), so the page's end clears it; a ball
+   dragged high leaves at most half a screen empty */
 body {
   max-width: 1440px;
   margin: 0 auto;
-  padding: 0 16px 64px;
+  padding: 0 16px max(64px, min(var(--coai-room, 0px), 50vh));
 }
 .grow {
   flex: 1;
@@ -769,6 +771,68 @@ td .brand-inline {
   .kpi-vs-short {
     display: inline;
   }
+}
+/* The tile's chevron, at the end of its figure's line, opens every figure of the tile (KpiTile) */
+.kpi-card {
+  position: relative;
+}
+.kpi-card > .kpi-value {
+  padding-right: 22px;
+}
+/* a tile's sub-line keeps to one line, whatever the period's figures (KpiSub) */
+.kpi-card > .kpi-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kpi-card > .kpi-sub .kv {
+  display: inline;
+}
+.kpi-open {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+}
+.kpi-open[aria-expanded="true"] {
+  color: var(--fg);
+  background: var(--pill);
+}
+.kpi-pop {
+  padding-top: 10px;
+  outline: none;
+}
+.kpi-pop-name {
+  padding: 0 15px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.pop .kpi-pop-lines li {
+  justify-content: space-between;
+  color: var(--fg-2);
+}
+.kpi-pop-lines .kv {
+  display: flex;
+  flex: 1;
+  justify-content: space-between;
+  gap: 12px;
+}
+.kpi-pop-lines strong {
+  color: var(--fg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+/* a line of words, such as what a figure rests on, wraps in the popover's width */
+.pop .kpi-pop-lines li:has(> .kpi-pop-note) {
+  height: auto;
+  padding-top: 2px;
+  padding-bottom: 6px;
+  white-space: normal;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
 }
 .delta-pill {
   display: inline-flex;
@@ -2726,7 +2790,7 @@ a:hover {
   }
   body {
     max-width: 100%;
-    padding: 0 12px calc(76px + env(safe-area-inset-bottom, 0px));
+    padding: 0 12px max(calc(76px + env(safe-area-inset-bottom, 0px)), min(var(--coai-room, 0px), 50vh));
     overflow-x: clip;
     box-sizing: border-box;
   }

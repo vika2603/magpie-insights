@@ -15,6 +15,7 @@ async function loadUsage() {
       loader: "ts",
     },
     bundle: true,
+    loader: { ".css": "empty" },
     format: "esm",
     platform: "neutral",
     mainFields: ["module", "main"],
