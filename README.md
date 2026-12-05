@@ -24,7 +24,7 @@ If the plugin is off, turn it on in magpie's Plugins page.
 - **Requests & sessions**: the costliest sessions and their conversations, single requests, and live traffic with each routing decision.
 - **Accounts & limits**: every account's quota windows, resets and cooldowns, with a forecast of when it runs out.
 - **Failures & retries**: failures grouped by cause, each one saying whether you need to act.
-- **AI assistant**: ask in plain words. It reads usage, logs, sessions and configuration, and can search the web. A change to magpie's configuration shows up as a card and runs only after you confirm it. On any data view, Cmd+K (Ctrl+K) opens it in a floating window that sees what the view shows.
+- **AI assistant**: ask in plain words. It reads usage, logs, sessions and configuration, and, once you allow it in Settings (`webTools`), searches the web. A change to magpie's configuration shows up as a card and runs only after you confirm it. On any data view, Cmd+K (Ctrl+K) opens it in a floating window that sees what the view shows.
 
 Right-clicking a provider or an agent in magpie opens Insights filtered to it. The interface follows magpie's language, English or Simplified Chinese.
 
@@ -48,6 +48,7 @@ Use the Settings button at the top right of the page, or the plugin's options in
 | `aiModel`          | empty   | The AI assistant's default model. Empty means Insights picks one.                                    |
 | `showConversation` | `true`  | Whether a session shows its conversation; `false` shows only its requests.                           |
 | `autoCompact`      | `true`  | Whether a long AI chat is summarised as it nears the model's window; `false` drops its oldest turns. |
+| `webTools`         | `false` | Whether the AI assistant may search the web and read web pages.                                      |
 | `port`             | `4311`  | The port of the plugin's local service (plugin options only).                                        |
 
 To create an admin key for the local magpie (magpie prints the key once):
@@ -64,7 +65,8 @@ Without an admin key, the assistant makes its changes through the local `magpie`
 
 - Insights keeps a copy of magpie's request records, up to 366 days, on this computer: in `~/Library/Caches/magpie-insights/` on macOS and `~/.cache/magpie-insights/` elsewhere.
 - It reads a session's conversation only when you or the assistant open that session, and never from a magpie on another computer.
-- The AI assistant runs only when you send it a message. It sends the conversation, with the data its tools read, to the model you choose through magpie. For release notes, commits and web pages, it reaches `usemagpie.ai`, GitHub and public sites, and it refuses to send keys, account emails or session text.
+- The AI assistant runs only when you send it a message. It sends the conversation, a text snapshot of the view it was opened on and the data its tools read to the model you choose, through magpie's gateway. For magpie's release notes and commits it reads `usemagpie.ai` and `api.github.com`.
+- Web search and reading web pages are off until you turn them on in Settings (`webTools`). When on, the search words and addresses the assistant writes leave this computer. A guard refuses ones that hold a key, an account's email or a long passage copied from a session, but it does not stop other data, such as folder, key or account names, figures, or session text that is short or reworded.
 - Nothing in magpie changes until you confirm a change, which then goes through magpie's own API or `magpie` command. Insights writes no magpie file itself; its own settings are in `~/.config/magpie/magpie-insights/config.json`.
 
 ## Troubleshooting
