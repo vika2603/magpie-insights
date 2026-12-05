@@ -41,14 +41,14 @@ Right-clicking a provider or an agent in magpie opens Insights filtered to it. T
 
 Use the Settings button at the top right of the page, or the plugin's options in magpie (Plugins › Installed › Insights › Options).
 
-| Option             | Default | Meaning                                                                                        |
-| ------------------ | ------- | ---------------------------------------------------------------------------------------------- |
-| `key`              | empty   | A magpie admin gateway key. It is needed for gateway-key limits and account groups.             |
-| `url`              | empty   | The address of a magpie on another computer. Empty means the local magpie.                     |
-| `aiModel`          | empty   | The AI assistant's default model. Empty means Insights picks one.                               |
-| `showConversation` | `true`  | Whether a session shows its conversation; `false` shows only its requests.                     |
+| Option             | Default | Meaning                                                                                              |
+| ------------------ | ------- | ---------------------------------------------------------------------------------------------------- |
+| `key`              | empty   | A magpie admin gateway key. It is needed for gateway-key limits and account groups.                  |
+| `url`              | empty   | The address of a magpie on another computer. Empty means the local magpie.                           |
+| `aiModel`          | empty   | The AI assistant's default model. Empty means Insights picks one.                                    |
+| `showConversation` | `true`  | Whether a session shows its conversation; `false` shows only its requests.                           |
 | `autoCompact`      | `true`  | Whether a long AI chat is summarised as it nears the model's window; `false` drops its oldest turns. |
-| `port`             | `4311`  | The port of the plugin's local service (plugin options only).                                   |
+| `port`             | `4311`  | The port of the plugin's local service (plugin options only).                                        |
 
 To create an admin key for the local magpie (magpie prints the key once):
 
