@@ -293,6 +293,118 @@ export function withoutInstall(md: string): string {
   return out.join("\n").trim();
 }
 
+/**
+ * magpie's source repository on GitHub's API, whose tags are its releases' versions (v0.1.5655). MAGPIE_SOURCE_API
+ * points it elsewhere, for tests.
+ */
+const sourceApi = (): string => process.env.MAGPIE_SOURCE_API || "https://api.github.com/repos/yetone/magpie";
+const SOURCE_PAGE = "https://github.com/yetone/magpie";
+
+/** Commits one call lists at most, oldest first. */
+const COMMITS_MAX = 40;
+/** Lines and characters of a commit's body kept. */
+const BODY_LINES = 3;
+const BODY_CHARS = 400;
+
+interface CommitLine {
+  sha: string;
+  subject: string;
+  /** The first lines of its body, its first paragraph at most. */
+  body?: string;
+}
+
+interface CommitsAnswer {
+  asked: string;
+  range: string;
+  /** The comparison's page on GitHub, to cite. */
+  url: string;
+  total: number;
+  list: CommitLine[];
+  note?: string;
+}
+
+/** A commit's subject, and the first lines of its body's first paragraph. */
+export function commitLine(sha: string, message: string): CommitLine {
+  const [subject = "", ...rest] = message.replace(/\r\n/g, "\n").split("\n");
+  const para =
+    rest
+      .join("\n")
+      .trim()
+      .split(/\n\s*\n/)[0] ?? "";
+  const lines = para.split("\n").slice(0, BODY_LINES).join(" ").replace(/\s+/g, " ").trim();
+  const body = lines.length > BODY_CHARS ? `${lines.slice(0, BODY_CHARS - 1)}…` : lines;
+  return { sha: sha.slice(0, 10), subject: subject.trim(), ...(body ? { body } : {}) };
+}
+
+/** The commits of magpie's source after release `from` up to release `to`, from GitHub's compare API. */
+async function releaseCommits(from: string, to: string): Promise<CommitsAnswer | ToolError> {
+  const range = `v${from}...v${to}`;
+  const url = `${SOURCE_PAGE}/compare/${range}`;
+  const failed = (why: string): ToolError & { url: string } => ({
+    error: `GitHub did not give the commits: ${why}`,
+    url,
+  });
+  let res: Response;
+  try {
+    res = await fetch(`${sourceApi()}/compare/${range}?per_page=100`, {
+      headers: { accept: "application/vnd.github+json", "user-agent": "magpie-insights" },
+      signal: AbortSignal.timeout(20000),
+    });
+  } catch (e) {
+    return failed(safeErrorMessage(e));
+  }
+  if (res.status === 403 || res.status === 429) {
+    const reset = Number(res.headers.get("x-ratelimit-reset"));
+    const when = Number.isFinite(reset) && reset > 0 ? `; it resets at ${new Date(reset * 1000).toISOString()}` : "";
+    return failed(
+      `it answered ${res.status}: without a token GitHub answers 60 requests an hour from this address, and they are used up${res.headers.get("x-ratelimit-remaining") === "0" ? "" : " or it refused for another reason"}${when}. Give the user the comparison's page instead`,
+    );
+  }
+  if (res.status === 404) return failed(`it has no tag v${from} or v${to} in yetone/magpie (404)`);
+  if (!res.ok) return failed(`it answered ${res.status}`);
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch (e) {
+    return failed(safeErrorMessage(e));
+  }
+  const commits = isRecord(body) && Array.isArray(body.commits) ? body.commits : null;
+  if (!isRecord(body) || !commits) return failed("its answer holds no commit list");
+  const total = typeof body.total_commits === "number" ? body.total_commits : commits.length;
+  const list = commits.flatMap((c) =>
+    isRecord(c) && isRecord(c.commit) ? [commitLine(str(c.sha), str(c.commit.message))] : [],
+  );
+  const kept = list.slice(0, COMMITS_MAX);
+  return {
+    asked: "GitHub's compare API for magpie's source, just now: it answers 60 requests an hour without a token",
+    range,
+    url,
+    total,
+    list: kept,
+    note: `${
+      total > kept.length
+        ? `The oldest ${kept.length} of ${total} commits are listed: ask a narrower range (a later since, or count 1) for the rest. `
+        : ""
+    }A commit's page is ${SOURCE_PAGE}/commit/<sha>.`,
+  };
+}
+
+/** The release just before `version` in magpie's notes feed, null when there is none or the feed can't say. */
+async function releaseBefore(version: string): Promise<string | null> {
+  try {
+    const res = await fetch(`${notesFeed()}?${new URLSearchParams({ upto: version, limit: "2", lang: "en" })}`, {
+      headers: { "user-agent": "magpie-insights" },
+      signal: AbortSignal.timeout(15000),
+    });
+    const body: unknown = res.ok ? await res.json() : null;
+    const list = isRecord(body) && Array.isArray(body.releases) ? body.releases : [];
+    const before = list.find((r) => isRecord(r) && str(r.version) && str(r.version) !== version);
+    return isRecord(before) ? str(before.version) : null;
+  } catch {
+    return null;
+  }
+}
+
 interface ReleaseNotesResult {
   asked: string;
   which: string;
@@ -303,6 +415,7 @@ interface ReleaseNotesResult {
   total: number;
   releases: { version: string; notes: string; url: string }[];
   notes?: string[];
+  commits?: CommitsAnswer | ToolError;
 }
 
 const readReleaseNotes = defineReadTool({
@@ -311,7 +424,7 @@ const readReleaseNotes = defineReadTool({
   label: msg("Read magpie's release notes"),
   schema: toolSchema(
     "read_magpie_release_notes",
-    "Read magpie's release notes, newest first, from magpie's site (usemagpie.ai), as magpie's own What's new does: what each release added, improved and fixed. It sends the site only versions and the language. Use it whenever the user asks what changed in magpie, what a version or an update brought, or what updating would bring; never describe magpie's changes from memory.",
+    "Read magpie's release notes, newest first, from magpie's site (usemagpie.ai), as magpie's own What's new does: what each release added, improved and fixed. It sends the site only versions and the language. Use it whenever the user asks what changed in magpie, what a version or an update brought, or what updating would bring; never describe magpie's changes from memory. The notes give a line per change; with commits, it also lists the commits of magpie's source behind those releases, whose messages say what a change does and why.",
     {
       type: "object",
       properties: {
@@ -330,6 +443,15 @@ const readReleaseNotes = defineReadTool({
           type: "integer",
           description: `Releases to give at most, newest first; 10 by default, ${NOTES_MAX} at most.`,
         },
+        commits: {
+          type: "boolean",
+          description: `Also list the commits of magpie's source (github.com/yetone/magpie), each with its subject and the first lines of its message, from the release before the oldest one given (or since) to the newest one given; with count 1, those of one release. Asks GitHub's API, which answers 60 requests an hour without a token; ${COMMITS_MAX} commits at most. Default false`,
+        },
+        since: {
+          type: "string",
+          description:
+            "With commits: the release the commits start after, such as 0.1.5550, for a range up to the newest release given",
+        },
       },
     },
   ),
@@ -340,6 +462,8 @@ const readReleaseNotes = defineReadTool({
     const version = str(args.version).trim().replace(/^v/, "");
     if (version && !/^\d+(\.\d+)*$/.test(version))
       return { error: `Not a version: ${version}. Give one such as 0.1.5655` };
+    const since = str(args.since).trim().replace(/^v/, "");
+    if (since && !/^\d+(\.\d+)*$/.test(since)) return { error: `Not a version: ${since}. Give one such as 0.1.5550` };
     const count = Math.min(NOTES_MAX, Math.max(1, Math.floor(Number(args.count) || 10)));
     const lang = currentLang();
 
@@ -407,6 +531,22 @@ const readReleaseNotes = defineReadTool({
       notes.push(
         `${all.length - releases.length} older releases left out: ask with a larger count, up to ${NOTES_MAX}`,
       );
+    let commits: CommitsAnswer | ToolError | undefined;
+    if (args.commits === true && releases.length) {
+      const newest = releases[0].version;
+      const oldest = releases[releases.length - 1].version;
+      // The release before the oldest one given: the next one the site listed, else the one newer was asked after,
+      // else the one the last update came from, else the site's release before it.
+      const from =
+        since ||
+        all[releases.length]?.version ||
+        (shown === "newer" ? base : null) ||
+        (shown === "lastUpdate" ? last?.from : null) ||
+        (await releaseBefore(oldest));
+      commits = from
+        ? await releaseCommits(from, newest)
+        : { error: `magpie's site names no release before ${oldest}: give since to set where the commits start` };
+    }
     return {
       asked: "magpie's site (usemagpie.ai), just now, as magpie's What's new asks it",
       which: shown,
@@ -415,12 +555,19 @@ const readReleaseNotes = defineReadTool({
       total: all.length,
       releases,
       ...(notes.length ? { notes } : {}),
+      ...(commits ? { commits } : {}),
     };
   },
-  summarize: (res) =>
-    res.releases.length === 1
-      ? t("magpie {version}'s release notes", { version: res.releases[0].version })
-      : t("Release notes of {n} magpie versions", { n: res.releases.length }),
+  summarize: (res) => {
+    const notes =
+      res.releases.length === 1
+        ? t("magpie {version}'s release notes", { version: res.releases[0].version })
+        : t("Release notes of {n} magpie versions", { n: res.releases.length });
+    if (!res.commits || !("list" in res.commits)) return notes;
+    return res.commits.total === 1
+      ? t("{notes} · 1 commit", { notes })
+      : t("{notes} · {n} commits", { notes, n: res.commits.total });
+  },
 });
 
 /** Points kept per window line of the quota history; the latest ones, with every reset in them. */

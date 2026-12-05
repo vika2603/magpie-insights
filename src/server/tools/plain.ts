@@ -42,6 +42,18 @@ const dim = (v: unknown, fallback: DimensionId): string =>
 const metric = (v: unknown): string =>
   inSentence(t(METRIC_NAMES[(str(v) in METRIC_NAMES ? str(v) : "cost") as Metric]));
 
+/** A URL as its host and path, shortened to fit a line. */
+function shortUrl(raw: string): string {
+  let s = raw;
+  try {
+    const u = new URL(raw);
+    s = `${u.host}${u.pathname === "/" ? "" : u.pathname}${u.search}`;
+  } catch {
+    // Not a URL: shown as given.
+  }
+  return s.length > 80 ? `${s.slice(0, 79)}…` : s;
+}
+
 const SECTIONS: Record<string, string> = {
   keys: msg("Read the gateway keys' settings"),
   accounts: msg("Read the upstream accounts and their quotas"),
@@ -103,6 +115,18 @@ export function describeToolCall(name: string, args: ToolArgs, label: string): s
       return describeSessionContent(args);
     case "query_sql":
       return args.describe === true ? t("Read the ledger's SQL tables") : t("Query the ledger with SQL");
+    case "web_search":
+      return str(args.query) ? t("Search the web for {query}", { query: str(args.query) }) : label;
+    case "fetch_url": {
+      const url = shortUrl(str(args.url));
+      if (!url) return label;
+      const offset = Number(args.offset) || 0;
+      return offset > 0
+        ? t("Read {url} from character {offset}", { url, offset: offset.toLocaleString("en-US") })
+        : t("Read {url}", { url });
+    }
+    case "read_magpie_release_notes":
+      return args.commits === true ? t("Read magpie's release notes and the commits behind them") : label;
     default:
       return label;
   }

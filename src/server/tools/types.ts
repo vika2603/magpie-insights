@@ -12,6 +12,7 @@ import type {
 import type { Ledger, LedgerReader } from "../ledger.ts";
 import type { Magpie, ToolDefinition } from "../magpie.ts";
 import type { SessionReader } from "../sessions.ts";
+import type { FetchOptions } from "../web/fetch.ts";
 import type { FitOptions } from "./fit.ts";
 import type { ImpactQuery } from "./impact.ts";
 import type { ActionStep } from "./steps.ts";
@@ -31,6 +32,8 @@ export interface ToolContext {
   bin: string;
   /** The session panel's reader, whose recordings read_session_content reads; absent, no recording is read. */
   sessions?: SessionReader;
+  /** How fetch_url reaches the web; tests resolve names and allow addresses with it. */
+  web?: FetchOptions;
 }
 
 export interface WritePlanContext {

@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { withLang } from "../src/server/lang.ts";
-import { executeReadTool } from "../src/server/tools/index.ts";
+import { executeReadTool, summarizeToolResult } from "../src/server/tools/index.ts";
 import { withoutInstall } from "../src/server/tools/readSystem.ts";
 import { ledgerOf, stubMagpie } from "./fixtures.mjs";
 
@@ -141,4 +141,122 @@ test("a version that is not one, or a feed that fails, is an error naming the re
   const down = await executeReadTool("read_magpie_release_notes", {}, ctx);
   assert.match(down.error, /did not give the release notes/);
   assert.equal(down.releasePage, "https://github.com/yetone/magpie-releases/releases/tag/v0.1.11");
+});
+
+/** A commit message as magpie's are written: a subject, then paragraphs. */
+const message = (n) =>
+  `gateway: change ${n} (#${n})\n\nThe first line of why.\nThe second line of why.\nThe third line.\nA fourth line left out.\n\nA second paragraph left out.`;
+
+/**
+ * GitHub's API for magpie's source, answering compare with `commits` commits (or `status` and `headers`), and keeping
+ * each path it was asked.
+ */
+async function source(t, { commits = 2, total = commits, status = 200, headers = {} } = {}) {
+  const asked = [];
+  const server = http.createServer((req, res) => {
+    asked.push(req.url);
+    res.writeHead(status, { "content-type": "application/json", ...headers });
+    if (status !== 200) return res.end(JSON.stringify({ message: "API rate limit exceeded" }));
+    res.end(
+      JSON.stringify({
+        status: "ahead",
+        total_commits: total,
+        commits: Array.from({ length: commits }, (_, i) => ({
+          sha: `${String(i).padStart(4, "0")}abcdef0123456789`,
+          commit: { message: message(i + 1) },
+        })),
+        files: [{ filename: "internal/gateway/gateway.go", patch: "@@ -1 +1 @@" }],
+      }),
+    );
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const before = process.env.MAGPIE_SOURCE_API;
+  process.env.MAGPIE_SOURCE_API = `http://127.0.0.1:${server.address().port}/repos/yetone/magpie`;
+  t.after(() => {
+    server.close();
+    if (before === undefined) delete process.env.MAGPIE_SOURCE_API;
+    else process.env.MAGPIE_SOURCE_API = before;
+  });
+  return asked;
+}
+
+test("with commits, a release's commits come from GitHub's compare between the release before it and it", async (t) => {
+  const feedAsked = await feed(t);
+  const asked = await source(t);
+  const ctx = fakeMagpie(t, "0.1.12");
+  const res = await withLang("en", () =>
+    executeReadTool("read_magpie_release_notes", { version: "0.1.11", count: 1, commits: true }, ctx),
+  );
+  assert.deepEqual(
+    res.releases.map((r) => r.version),
+    ["0.1.11"],
+  );
+  assert.deepEqual(feedAsked.at(-1), { upto: "0.1.11", limit: "2", lang: "en" });
+  assert.deepEqual(asked, ["/repos/yetone/magpie/compare/v0.1.10...v0.1.11?per_page=100"]);
+  assert.equal(res.commits.range, "v0.1.10...v0.1.11");
+  assert.equal(res.commits.url, "https://github.com/yetone/magpie/compare/v0.1.10...v0.1.11");
+  assert.equal(res.commits.total, 2);
+  assert.deepEqual(res.commits.list[0], {
+    sha: "0000abcdef",
+    subject: "gateway: change 1 (#1)",
+    body: "The first line of why. The second line of why. The third line.",
+  });
+  assert.match(res.commits.asked, /60 requests an hour without a token/);
+  assert.match(res.commits.note, /https:\/\/github\.com\/yetone\/magpie\/commit\/<sha>/);
+  assert.equal(
+    await withLang("en", () => summarizeToolResult("read_magpie_release_notes", res)),
+    "magpie 0.1.11's release notes · 2 commits",
+  );
+});
+
+test("commits over what updating would bring start after the running version, or after since for a range", async (t) => {
+  await feed(t);
+  const asked = await source(t);
+  const ctx = fakeMagpie(t, "0.1.10");
+  const all = await executeReadTool("read_magpie_release_notes", { which: "newer", commits: true }, ctx);
+  assert.equal(all.commits.range, "v0.1.10...v0.1.12");
+  const one = await executeReadTool("read_magpie_release_notes", { which: "newer", count: 1, commits: true }, ctx);
+  assert.equal(one.commits.range, "v0.1.11...v0.1.12");
+  const range = await executeReadTool(
+    "read_magpie_release_notes",
+    { version: "0.1.12", count: 1, since: "0.1.9", commits: true },
+    ctx,
+  );
+  assert.equal(range.commits.range, "v0.1.9...v0.1.12");
+  assert.equal(asked.length, 3);
+  const bad = await executeReadTool("read_magpie_release_notes", { since: "main", commits: true }, ctx);
+  assert.match(bad.error, /Not a version: main/);
+});
+
+test("the commits are capped at 40 and say when they were cut", async (t) => {
+  await feed(t);
+  await source(t, { commits: 60, total: 75 });
+  const ctx = fakeMagpie(t, "0.1.12");
+  const many = await executeReadTool("read_magpie_release_notes", { count: 1, commits: true }, ctx);
+  assert.equal(many.commits.list.length, 40);
+  assert.equal(many.commits.total, 75);
+  assert.match(many.commits.note, /The oldest 40 of 75 commits are listed: ask a narrower range/);
+});
+
+test("a 403 from GitHub says its 60 requests an hour are used up, and the release notes still come", async (t) => {
+  await feed(t);
+  await source(t, { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1796461530" } });
+  const ctx = fakeMagpie(t, "0.1.12");
+  const res = await executeReadTool("read_magpie_release_notes", { count: 1, commits: true }, ctx);
+  assert.deepEqual(
+    res.releases.map((r) => r.version),
+    ["0.1.12"],
+  );
+  assert.match(res.commits.error, /answered 403: without a token GitHub answers 60 requests an hour/);
+  assert.match(res.commits.error, /are used up; it resets at 2026-/);
+  assert.equal(res.commits.url, "https://github.com/yetone/magpie/compare/v0.1.11...v0.1.12");
+});
+
+test("without commits the tool asks GitHub nothing and answers as before", async (t) => {
+  await feed(t);
+  const asked = await source(t);
+  const ctx = fakeMagpie(t, "0.1.11");
+  const res = await executeReadTool("read_magpie_release_notes", { count: 2 }, ctx);
+  assert.equal(res.commits, undefined);
+  assert.deepEqual(asked, []);
 });

@@ -1,6 +1,6 @@
 // The AI assistant's tool registry. Schemas, labels, tool sets and dispatch are all derived from the specs in
-// read.ts, readRequests.ts, readLive.ts, sessionContent.ts, readSystem.ts, readCatalog.ts, readSql.ts, chart.ts and
-// write/, so a tool is defined in exactly one place.
+// read.ts, readRequests.ts, readLive.ts, sessionContent.ts, readSystem.ts, readCatalog.ts, readSql.ts, readWeb.ts,
+// chart.ts and write/, so a tool is defined in exactly one place.
 import type { AccountNames } from "../../shared/accountNames.ts";
 import { t } from "../../shared/i18n.ts";
 import type { AiDashboardItem, VisualPayload } from "../../shared/types.ts";
@@ -8,6 +8,7 @@ import { currentNames } from "../lookup.ts";
 import type { ToolDefinition } from "../magpie.ts";
 import type { DayClock } from "../util.ts";
 import { modelStamp } from "../util.ts";
+import { noteSessionText } from "../web/privacy.ts";
 import { CHART_TOOL, DASHBOARD_TOOL } from "./chart.ts";
 import { fitResult } from "./fit.ts";
 import { bindQueries, showDashboard } from "./panels.ts";
@@ -17,6 +18,7 @@ import { LIVE_TOOL_SPECS } from "./readLive.ts";
 import { REQUEST_TOOL_SPECS } from "./readRequests.ts";
 import { SQL_TOOL } from "./readSql.ts";
 import { SYSTEM_TOOL_SPECS } from "./readSystem.ts";
+import { WEB_TOOL_SPECS } from "./readWeb.ts";
 import { SESSION_CONTENT_TOOL } from "./sessionContent.ts";
 import type { ChartRendered, DashboardRendered, DrawToolSpec, ToolArgs, ToolContext, ToolSpec } from "./types.ts";
 import { WRITE_TOOL_SPECS } from "./write/index.ts";
@@ -38,6 +40,7 @@ export const TOOL_REGISTRY: readonly ToolSpec[] = [
   ...SYSTEM_TOOL_SPECS,
   ...CATALOG_READ_TOOL_SPECS,
   SQL_TOOL,
+  ...WEB_TOOL_SPECS,
   CHART_TOOL,
   DASHBOARD_TOOL,
   ...WRITE_TOOL_SPECS,
@@ -131,6 +134,9 @@ function withModelTimes(v: unknown, clock: DayClock): unknown {
   return v;
 }
 
+/** Tools whose answers hold sessions' conversation, which the web tools must not send out (web/privacy.ts). */
+const SESSION_TEXT_TOOLS: ReadonlySet<string> = new Set(["read_session_content", "inspect_agent_sessions"]);
+
 /**
  * Runs a read tool and returns compact JSON for the model, or `{ error }`. Times are wall-clock times
  * of magpie's day clock with their offset, and `now` says when the answer was built. An answer longer than
@@ -141,6 +147,7 @@ export async function executeReadTool(name: string, args: ToolArgs = {}, ctx: To
   if (spec?.kind !== "read") throw new Error(t("Unknown read-only tool: {name}", { name }));
   const { clock } = ctx.ledger;
   const result = withModelTimes(await spec.execute(args, ctx), clock);
+  if (SESSION_TEXT_TOOLS.has(name)) noteSessionText(result);
   if (!result || typeof result !== "object" || Array.isArray(result) || errorOf(result)) return result;
   return fitResult({ now: modelStamp(Date.now(), clock), ...result }, spec.fit);
 }
