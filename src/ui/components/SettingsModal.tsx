@@ -207,6 +207,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
   const [aiModelInput, setAiModelInput] = useState("");
   const [showConversation, setShowConversation] = useState(true);
   const [autoCompact, setAutoCompact] = useState(true);
+  const [webTools, setWebTools] = useState(false);
 
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [pickerRect, setPickerRect] = useState<DOMRect | null>(null);
@@ -240,6 +241,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
       setAiModelInput(initCfg.aiModel || "");
       setShowConversation(initCfg.showConversation !== false);
       setAutoCompact(initCfg.autoCompact !== false);
+      setWebTools(initCfg.webTools === true);
     }
     setLoading(true);
     try {
@@ -264,6 +266,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
       setAiModelInput(data.config.aiModel || "");
       setShowConversation(data.config.showConversation !== false);
       setAutoCompact(data.config.autoCompact !== false);
+      setWebTools(data.config.webTools === true);
     } catch (e) {
       if (tokenExpired(e)) return;
       setLoadError(
@@ -353,6 +356,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
         aiModel: aiModelInput.trim(),
         showConversation,
         autoCompact,
+        webTools,
         key: keySet ? keyInput.trim() : (current.key ?? ""),
         savedAt: now,
         ...(keySet ? { keySavedAt: now } : {}),
@@ -392,6 +396,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             aiModel: aiModelInput.trim(),
             showConversation,
             autoCompact,
+            webTools,
           },
         },
       );
@@ -627,6 +632,27 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
           <p className="cfg-help">
             {t(
               "When a chat's history nears what the model's window leaves for it, the AI summarises the earlier conversation and goes on from the summary. When off, the earliest results and turns are cut instead.",
+            )}
+          </p>
+        </div>
+
+        <div className="cfg-field">
+          <div className="cfg-label-row">
+            <label className="cfg-label cfg-check" htmlFor="cfg-web-tools">
+              <input
+                id="cfg-web-tools"
+                type="checkbox"
+                checked={webTools}
+                onChange={(e) => setWebTools(e.target.checked)}
+                disabled={loading || saving}
+              />
+              {t("Let the AI assistant search the web and read web pages")}
+            </label>
+            {config && <span className="cfg-source">{sourceLabel(config.source.webTools)}</span>}
+          </div>
+          <p className="cfg-help">
+            {t(
+              "When on, the search words and web addresses the assistant writes leave this computer. A guard stops keys, account emails and long passages of session text, but not other data the assistant has read.",
             )}
           </p>
         </div>

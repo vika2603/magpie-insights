@@ -35,7 +35,7 @@ const MODEL_TEXT = [
 
 const toolAnswer = (text, isError = false) => JSON.stringify({ content: [{ type: "text", text }], isError }, null, 2);
 
-const ctxOf = (magpie, bin = "") => ({ magpie, ledger: ledgerOf([]), bin });
+const ctxOf = (magpie, bin = "") => ({ magpie, ledger: ledgerOf([]), bin, webTools: true });
 
 test("magpie's search answers are read as hits with title, URL and text, or the searcher's answer with its sources", () => {
   assert.deepEqual(parseSearchText(API_TEXT), {

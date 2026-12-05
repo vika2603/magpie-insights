@@ -27,6 +27,8 @@ export interface ConfigValues {
   conversation: string;
   /** "off" leaves an AI chat's history to be cut as it fills; anything else compacts it as it nears its budget. */
   compact: string;
+  /** "on" offers the AI assistant web_search and fetch_url; anything else leaves them out. */
+  webTools: string;
 }
 
 /** Body of a settings save. An empty `key` keeps the stored key; `clearKey` removes it. */
@@ -37,6 +39,7 @@ export interface ConfigPatch {
   clearKey?: boolean;
   showConversation?: boolean;
   autoCompact?: boolean;
+  webTools?: boolean;
 }
 
 /** Settings as shown to the page; the key itself is never included. */
@@ -49,6 +52,8 @@ export interface ConfigPublicView {
   showConversation: boolean;
   /** The setting "Compact long AI chats automatically". */
   autoCompact: boolean;
+  /** The setting "Let the AI assistant search the web and read web pages". */
+  webTools: boolean;
   source: Record<keyof ConfigValues, ConfigSource>;
   configPath: string;
 }

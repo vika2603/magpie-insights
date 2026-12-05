@@ -21,6 +21,8 @@ interface PluginOptions {
   showConversation?: unknown;
   /** The setting "Compact long AI chats automatically": false (or "off") turns it off. */
   autoCompact?: unknown;
+  /** The setting "Let the AI assistant search the web and read web pages": true (or "on") turns it on. */
+  webTools?: unknown;
   port?: unknown;
   savedAt?: unknown;
   keySavedAt?: unknown;
@@ -107,6 +109,7 @@ export function serviceProcess(
       MAGPIE_INSIGHTS_CONVERSATION:
         options?.showConversation === false || options?.showConversation === "off" ? "off" : "",
       MAGPIE_INSIGHTS_COMPACT: options?.autoCompact === false || options?.autoCompact === "off" ? "off" : "",
+      MAGPIE_INSIGHTS_WEB_TOOLS: options?.webTools === true || options?.webTools === "on" ? "on" : "",
       MAGPIE_INSIGHTS_SAVED_AT: option(options?.savedAt),
       MAGPIE_INSIGHTS_KEY_SAVED_AT: option(options?.keySavedAt),
     };

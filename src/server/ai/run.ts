@@ -33,6 +33,8 @@ export interface TurnRun {
   ctx: TurnContext;
   canWrite: boolean;
   autoCompact: boolean;
+  /** Whether the turn offers and runs web_search and fetch_url (the webTools setting). */
+  webTools: boolean;
   /** The turn's own controller: once the thread holds another, a newer turn owns it. */
   ac: AbortController;
   /** When the turn started, for the time its replies took. */
@@ -65,14 +67,15 @@ export interface TurnRun {
 
 /** A turn's state as it starts, sized for a model whose window is unknown until the turn reads its listing. */
 export function newRun(th: AiThread, ctx: TurnContext, ac: AbortController): TurnRun {
-  const { canWrite = false, autoCompact = true } = ctx;
-  const tools = getToolSchemas(canWrite);
+  const { canWrite = false, autoCompact = true, webTools = false } = ctx;
+  const tools = getToolSchemas(canWrite, webTools);
   const { budget, maxTokens } = sizing(undefined, 0);
   return {
     th,
     ctx,
     canWrite,
     autoCompact,
+    webTools,
     ac,
     t0: Date.now(),
     tools,

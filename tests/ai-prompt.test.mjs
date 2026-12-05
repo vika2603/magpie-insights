@@ -6,7 +6,7 @@ import { buildSystemPrompt, diagnosisRules } from "../src/server/ai/prompt.ts";
 import { withLang } from "../src/server/lang.ts";
 import { getToolSchemas } from "../src/server/tools/index.ts";
 
-const prompt = (canWrite) => withLang("en", () => buildSystemPrompt(canWrite, ""));
+const prompt = (canWrite, webTools = false) => withLang("en", () => buildSystemPrompt(canWrite, "", webTools));
 
 /** Every enum value of the parameters of `schemas`, such as a mode a rule names (read_session_content's user_text). */
 function enumValues(v, out = new Set()) {
@@ -19,18 +19,19 @@ function enumValues(v, out = new Set()) {
   return out;
 }
 
-test("every tool the prompt names is offered, with or without write tools", async () => {
-  for (const canWrite of [true, false]) {
-    const schemas = getToolSchemas(canWrite);
-    const names = new Set([...schemas.map((s) => s.function.name), ...enumValues(schemas)]);
-    const text = await prompt(canWrite);
-    const named = [...new Set(text.match(/\b[a-z]+(?:_[a-z]+)+\b/g))];
-    assert.deepEqual(
-      named.filter((n) => !names.has(n)),
-      [],
-      `tools named but not offered (canWrite ${canWrite})`,
-    );
-  }
+test("every tool the prompt names is offered, with or without write tools and web tools", async () => {
+  for (const canWrite of [true, false])
+    for (const webTools of [true, false]) {
+      const schemas = getToolSchemas(canWrite, webTools);
+      const names = new Set([...schemas.map((s) => s.function.name), ...enumValues(schemas)]);
+      const text = await prompt(canWrite, webTools);
+      const named = [...new Set(text.match(/\b[a-z]+(?:_[a-z]+)+\b/g))];
+      assert.deepEqual(
+        named.filter((n) => !names.has(n)),
+        [],
+        `tools named but not offered (canWrite ${canWrite}, webTools ${webTools})`,
+      );
+    }
 });
 
 test("the prompt states the rules for unreadable sections, keyless traffic, log rows, context and its own model", async () => {
@@ -47,7 +48,7 @@ test("the prompt states the rules for unreadable sections, keyless traffic, log 
 });
 
 test("the prompt sends details of magpie's changes to the commits, and treats web content as untrusted data", async () => {
-  const text = await prompt(true);
+  const text = await prompt(true, true);
   assert.match(text, /18\. What magpie added, .* when the user asks for details, .* read them again with commits/);
   assert.match(
     text,

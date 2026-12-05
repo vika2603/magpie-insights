@@ -2283,6 +2283,9 @@ export const ZH: Record<string, string> = {
   "Compact long AI chats automatically": "自动压缩较长的 AI 对话",
   "When a chat's history nears what the model's window leaves for it, the AI summarises the earlier conversation and goes on from the summary. When off, the earliest results and turns are cut instead.":
     "对话历史接近模型上下文窗口留给它的空间时，AI 会把较早的对话总结成摘要，并在摘要的基础上继续。关闭后，改为直接截掉最早的结果和轮次。",
+  "Let the AI assistant search the web and read web pages": "允许 AI 助手搜索网页和读取网页",
+  "When on, the search words and web addresses the assistant writes leave this computer. A guard stops keys, account emails and long passages of session text, but not other data the assistant has read.":
+    "开启后，助手写出的搜索词和网址会离开这台电脑。防护会拦下 Key、账号邮箱和较长的会话原文，但拦不住助手读到的其他数据。",
   "Model's default": "模型默认",
   "Default effort": "默认强度",
   "Reasoning effort: {effort}": "推理强度：{effort}",

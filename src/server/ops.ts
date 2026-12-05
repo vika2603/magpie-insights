@@ -278,6 +278,7 @@ export function createOps(options: OpsOptions): Ops {
   // Changes go through magpie's management API with the admin key; without one, only the local CLI can make them.
   const canWrite = (): boolean => magpie.hasAdmin || (!magpie.remote && Boolean(magpieBin));
   const autoCompact = (): boolean => configStore?.effective().compact !== "off";
+  const webTools = (): boolean => configStore?.effective().webTools === "on";
   const sourceLabel = (): string => source || t("Local magpie");
   const settingsView = (): ConfigPublicView =>
     configStore
@@ -289,7 +290,15 @@ export function createOps(options: OpsOptions): Ops {
           keyMasked: magpie.hasAdmin ? "••••" : "",
           showConversation: true,
           autoCompact: true,
-          source: { url: "none", key: "none", aiModel: "none", conversation: "none", compact: "none" },
+          webTools: false,
+          source: {
+            url: "none",
+            key: "none",
+            aiModel: "none",
+            conversation: "none",
+            compact: "none",
+            webTools: "none",
+          },
           configPath: "",
         };
 
@@ -459,6 +468,7 @@ export function createOps(options: OpsOptions): Ops {
       bin: magpieBin,
       sessions: readSession,
       autoCompact: autoCompact(),
+      webTools: webTools(),
     };
     const thread = continueAfterActions(opts);
     return thread ? { thread: aiStore.serialize(thread) } : {};
@@ -582,6 +592,7 @@ export function createOps(options: OpsOptions): Ops {
         sessions: readSession,
         viewport,
         autoCompact: autoCompact(),
+        webTools: webTools(),
       });
       return { follow: thread };
     },
@@ -615,6 +626,7 @@ export function createOps(options: OpsOptions): Ops {
         bin: magpieBin,
         sessions: readSession,
         autoCompact: autoCompact(),
+        webTools: webTools(),
       });
       if ("error" in result) return ok({ error: result.error }, 409);
       return ok({ thread: aiStore.serialize(result.thread), threads: aiStore.list() });
@@ -783,6 +795,7 @@ export function createOps(options: OpsOptions): Ops {
           aiModel: body.aiModel === undefined ? undefined : str(body.aiModel),
           showConversation: typeof body.showConversation === "boolean" ? body.showConversation : undefined,
           autoCompact: typeof body.autoCompact === "boolean" ? body.autoCompact : undefined,
+          webTools: typeof body.webTools === "boolean" ? body.webTools : undefined,
         });
         if (typeof magpie.configure === "function") magpie.configure({ url: eff.url, key: eff.key });
         else magpie.clear?.();

@@ -95,7 +95,7 @@ const net = (names) => ({
   blocked: (ip) => (ip === "127.0.0.1" ? null : blockedAddress(ip)),
 });
 
-const ctxOf = (web, magpie = stubMagpie()) => ({ magpie, ledger: ledgerOf([]), bin: "", web });
+const ctxOf = (web, magpie = stubMagpie()) => ({ magpie, ledger: ledgerOf([]), bin: "", web, webTools: true });
 
 const PAGE = `<!doctype html><html><head><title>Release &amp; notes</title><style>body{color:red}</style>
 <script>alert("hi <b>")</script></head><body><nav><a href="/home">Home</a></nav>

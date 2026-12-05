@@ -132,12 +132,13 @@ interface Call {
 async function readTool(run: TurnRun, { tc, name, args, label }: Call): Promise<boolean> {
   const { th, ctx } = run;
   const { magpie, ledger, bin, sessions, store } = ctx;
+  const { webTools } = run;
   const st0 = Date.now();
   th.statusText = t("Running: {label}…", { label });
   store.emit(th, "status", { text: th.statusText });
   let result: unknown;
   try {
-    result = await executeReadTool(name, args, { magpie, ledger, bin, sessions });
+    result = await executeReadTool(name, args, { magpie, ledger, bin, sessions, webTools });
   } catch (e) {
     result = { error: safeErrorMessage(e) };
   }

@@ -2,7 +2,7 @@
 // read.ts, readRequests.ts, readLive.ts, sessionContent.ts, readSystem.ts, readCatalog.ts, readSql.ts, readWeb.ts,
 // chart.ts and write/, so a tool is defined in exactly one place.
 import type { AccountNames } from "../../shared/accountNames.ts";
-import { t } from "../../shared/i18n.ts";
+import { msg, t } from "../../shared/i18n.ts";
 import type { AiDashboardItem, VisualPayload } from "../../shared/types.ts";
 import { currentNames } from "../lookup.ts";
 import type { ToolDefinition } from "../magpie.ts";
@@ -73,11 +73,22 @@ const namesOf = (kind: ToolSpec["kind"]): ReadonlySet<string> =>
 export const READ_TOOLS = namesOf("read");
 export const UI_TOOLS = namesOf("chart");
 export const WRITE_TOOLS = namesOf("write");
+/** The read tools that send what the model writes off this computer, offered only with the webTools setting on. */
+export const WEB_TOOLS: ReadonlySet<string> = new Set(WEB_TOOL_SPECS.map((s) => s.name));
 
-/** Schemas offered to the model; write tools only when this connection may change magpie. */
-export function getToolSchemas(canWrite: boolean): ToolDefinition[] {
-  return TOOL_REGISTRY.filter((s) => canWrite || s.kind !== "write").map((s) => s.schema);
+/** Schemas offered to the model; write tools only when this connection may change magpie, web tools only when on. */
+export function getToolSchemas(canWrite: boolean, webTools = false): ToolDefinition[] {
+  return TOOL_REGISTRY.filter((s) => (canWrite || s.kind !== "write") && (webTools || !WEB_TOOLS.has(s.name))).map(
+    (s) => s.schema,
+  );
 }
+
+/** The Settings checkbox that turns the web tools on, as the user sees it. */
+export const WEB_TOOLS_SETTING = msg("Let the AI assistant search the web and read web pages");
+
+/** What a web tool answers while the webTools setting is off, as from a conversation that started with it on. */
+const webToolsOff = (): string =>
+  `Web search and reading web pages are turned off in Insights' settings, so nothing was searched or read. Tell the user that they can turn on "${t(WEB_TOOLS_SETTING)}" in Settings, and answer from what the other tools read without guessing what the web would say.`;
 
 function errorOf(result: unknown): string {
   if (!result || typeof result !== "object" || !("error" in result) || !result.error) return "";
@@ -145,6 +156,7 @@ const SESSION_TEXT_TOOLS: ReadonlySet<string> = new Set(["read_session_content",
 export async function executeReadTool(name: string, args: ToolArgs = {}, ctx: ToolContext): Promise<unknown> {
   const spec = BY_NAME.get(name);
   if (spec?.kind !== "read") throw new Error(t("Unknown read-only tool: {name}", { name }));
+  if (WEB_TOOLS.has(name) && !ctx.webTools) return { error: webToolsOff() };
   const { clock } = ctx.ledger;
   const result = withModelTimes(await spec.execute(args, ctx), clock);
   if (SESSION_TEXT_TOOLS.has(name)) noteSessionText(result);

@@ -117,11 +117,13 @@ export interface AgentTurnOptions {
   viewport?: string;
   /** Whether the history is compacted on its own as it nears its budget (the setting); on unless turned off. */
   autoCompact?: boolean;
+  /** Whether the model is offered web_search and fetch_url (the setting); off unless turned on. */
+  webTools?: boolean;
 }
 
 export type TurnContext = Pick<
   AgentTurnOptions,
-  "magpie" | "ledger" | "store" | "canWrite" | "bin" | "sessions" | "autoCompact"
+  "magpie" | "ledger" | "store" | "canWrite" | "bin" | "sessions" | "autoCompact" | "webTools"
 >;
 
 /**
@@ -146,6 +148,7 @@ export function startAgentTurn({
   sessions,
   viewport = "",
   autoCompact,
+  webTools = false,
 }: AgentTurnOptions): AiThread {
   const text = String(userText || "")
     .trim()
@@ -179,12 +182,12 @@ export function startAgentTurn({
   th.items.push(userItem(text, images));
 
   if (th.messages.length === 0) {
-    th.messages.push({ role: "system", content: buildSystemPrompt(canWrite, th.scopeLabel) });
+    th.messages.push({ role: "system", content: buildSystemPrompt(canWrite, th.scopeLabel, webTools) });
   }
   ensurePairedMessages(th.messages);
   declineOpenCards(store, th);
   pushUserMessage(th, message);
-  runTurn(th, { magpie, ledger, store, canWrite, bin, sessions, autoCompact });
+  runTurn(th, { magpie, ledger, store, canWrite, bin, sessions, autoCompact, webTools });
   return th;
 }
 

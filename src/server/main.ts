@@ -50,6 +50,7 @@ function main(): void {
       aiModel: (process.env.MAGPIE_INSIGHTS_AI_MODEL || "").trim(),
       conversation: (process.env.MAGPIE_INSIGHTS_CONVERSATION || "").trim(),
       compact: (process.env.MAGPIE_INSIGHTS_COMPACT || "").trim(),
+      webTools: (process.env.MAGPIE_INSIGHTS_WEB_TOOLS || "").trim(),
     },
     formSaves: {
       all: (process.env.MAGPIE_INSIGHTS_SAVED_AT || "").trim(),

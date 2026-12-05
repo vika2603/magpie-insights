@@ -34,6 +34,8 @@ export interface ToolContext {
   sessions?: SessionReader;
   /** How fetch_url reaches the web; tests resolve names and allow addresses with it. */
   web?: FetchOptions;
+  /** Whether web_search and fetch_url may run (the webTools setting); they refuse unless it is true. */
+  webTools?: boolean;
 }
 
 export interface WritePlanContext {

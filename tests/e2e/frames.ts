@@ -318,6 +318,7 @@ export function registerFramesTests(): void {
         aiModel: first.aiModel,
         showConversation: true,
         autoCompact: true,
+        webTools: false,
         savedAt: first.savedAt,
         keySavedAt: first.savedAt,
       });
