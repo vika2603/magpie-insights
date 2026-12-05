@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
+import { AiStore } from "../src/server/ai/index.ts";
 import { ApiError, TextError } from "../src/server/magpie.ts";
 import { createServer } from "../src/server/server.ts";
 import { ledgerOf, requireBuild, stubMagpie } from "./fixtures.mjs";
@@ -51,6 +52,24 @@ test("views, AI and API requests with the page's token, and page loads, keep the
   assert.equal(seen, 3);
   assert.equal((await get("/?view=usage")).status, 200);
   assert.equal(seen, 4);
+});
+
+test("a deleted AI chat comes back once by ai-restore with the page's token; a stale token is refused", async (t) => {
+  const aiStore = new AiStore();
+  const th = aiStore.create({ model: "m" });
+  th.items.push({ role: "user", text: "question" });
+  const get = await listen(t, { magpie: stubMagpie({ models: async () => [] }), ledger: ledgerOf([]), aiStore });
+  assert.equal((await get(`/?format=ai-delete&thread=${th.id}&token=${TOKEN}`)).status, 200);
+  assert.equal((await get(`/?format=ai-restore&thread=${th.id}&token=stale`)).status, 403);
+  const back = await get(`/?format=ai-restore&thread=${th.id}&token=${TOKEN}`);
+  assert.equal(back.status, 200);
+  assert.deepEqual(
+    JSON.parse(back.body).threads.map((x) => x.id),
+    [th.id],
+  );
+  const again = await get(`/?format=ai-restore&thread=${th.id}&token=${TOKEN}`);
+  assert.equal(again.status, 410);
+  assert.ok(JSON.parse(again.body).error);
 });
 
 const stateIn = (html) => JSON.parse(html.match(/<script id="state" type="application\/json">([\s\S]*?)<\/script>/)[1]);

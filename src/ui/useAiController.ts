@@ -4,6 +4,7 @@
 // `applyEvent`.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { AI_UNDO_DELETE_MS } from "../shared/constants";
 import { t } from "../shared/i18n";
 import type {
   AiActionItem,
@@ -64,11 +65,6 @@ const NAV_ASK_MAX = 1500;
 const REATTACH_TRIES = 5;
 /** A streamed page that ended without `done` loads again to follow the turn, at most this often. */
 const RELOAD_FOLLOW_MS = 3000;
-/**
- * How long a deleted thread can be brought back. The service is asked to delete it only after this, when another
- * thread is deleted, or when the page is left, since it keeps no deleted thread to restore.
- */
-const UNDO_DELETE_MS = 6000;
 
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
@@ -775,47 +771,49 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
   );
 
   /**
-   * Threads deleted on this page, or waiting out their Undo, which no list shows again: a list the service sent
-   * before the delete still names them.
+   * Threads deleted on this page, which no list shows again unless restored: a list the service sent before the
+   * delete still names them.
    */
   const [gone, setGone] = useState<string[]>([]);
-  /** The delete Undo can still take back; the service has not been asked yet. */
-  const undoableRef = useRef<{ id: string; timer: number; shown: boolean } | null>(null);
 
-  const deleteNow = useCallback(async (id: string) => {
+  /** Asks the service to delete a thread; a refusal puts it back in the lists and says why. */
+  const deleteNow = useCallback(async (id: string): Promise<boolean> => {
     try {
       const out = await call<{ threads?: AiThreadSummary[] }>("ai-delete", { thread: id });
       if (Array.isArray(out.threads)) setThreads(out.threads);
+      return true;
     } catch (e) {
       setGone((prev) => prev.filter((x) => x !== id));
       const message = failureMessage(e);
       if (message) hostRef.current.toast(t("Failed to delete: {message}", { message }));
+      return false;
     }
   }, []);
 
-  /** Asks the service to delete the thread whose Undo is still offered. */
-  const settleDelete = useCallback(() => {
-    const held = undoableRef.current;
-    if (!held) return;
-    undoableRef.current = null;
-    window.clearTimeout(held.timer);
-    void deleteNow(held.id);
-  }, [deleteNow]);
+  /** Asks the service to restore a thread it deleted moments ago, and shows it again if it was shown. */
+  const undoDelete = useCallback(
+    async (id: string, shown: boolean, deleted: Promise<boolean>) => {
+      // The service restores only a thread it has deleted, so a delete still on its way is waited for.
+      if (!(await deleted)) return;
+      try {
+        const out = await call<{ threads?: AiThreadSummary[] }>("ai-restore", { thread: id });
+        if (Array.isArray(out.threads)) setThreads(out.threads);
+      } catch (e) {
+        const message = failureMessage(e);
+        if (message) hostRef.current.toast(t("Failed to restore: {message}", { message }));
+        return;
+      }
+      setGone((prev) => prev.filter((x) => x !== id));
+      hostRef.current.toast(t("Chat restored"));
+      // The thread comes back on screen unless another one was opened or started meanwhile.
+      if (!shown || threadRef.current?.id || threadRef.current?.items.length) return;
+      if (hostRef.current.view === "ai") hostRef.current.openThread(id);
+      else void pickThread(id);
+    },
+    [pickThread],
+  );
 
-  const undoDelete = useCallback(() => {
-    const held = undoableRef.current;
-    if (!held) return;
-    undoableRef.current = null;
-    window.clearTimeout(held.timer);
-    setGone((prev) => prev.filter((x) => x !== held.id));
-    hostRef.current.toast(t("Chat restored"));
-    // The thread comes back on screen unless another one was opened or started meanwhile.
-    if (!held.shown || threadRef.current?.id || threadRef.current?.items.length) return;
-    if (hostRef.current.view === "ai") hostRef.current.openThread(held.id);
-    else void pickThread(held.id);
-  }, [pickThread]);
-
-  /** Deletes a thread at once on screen; the service deletes it once its Undo is no longer offered. */
+  /** Deletes a thread at once, and offers Undo while the service keeps it to restore. */
   const remove = useCallback(
     async (id: string) => {
       if (!id) return;
@@ -824,33 +822,18 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         hostRef.current.navigate(navOp({ delThread: id, thread: current === id ? null : current || null }));
         return;
       }
-      settleDelete();
       const shown = threadRef.current?.id === id;
       if (shown) clearThread();
       setGone((prev) => [...prev, id]);
-      undoableRef.current = { id, shown, timer: window.setTimeout(settleDelete, UNDO_DELETE_MS) };
-      hostRef.current.toast(t("Chat deleted"), { label: t("Undo"), run: undoDelete }, UNDO_DELETE_MS);
+      const deleted = deleteNow(id);
+      hostRef.current.toast(
+        t("Chat deleted"),
+        { label: t("Undo"), run: () => void undoDelete(id, shown, deleted) },
+        AI_UNDO_DELETE_MS,
+      );
     },
-    [clearThread, navOp, settleDelete, undoDelete],
+    [clearThread, deleteNow, navOp, undoDelete],
   );
-
-  // A page left while an Undo is offered deletes the thread on its way out: on beforeunload, which comes before a
-  // reload asks for the page again, so that the new page no longer lists it, and on pagehide where that never came.
-  useEffect(() => {
-    const leave = () => {
-      const held = undoableRef.current;
-      if (!held) return;
-      undoableRef.current = null;
-      window.clearTimeout(held.timer);
-      void call("ai-delete", { thread: held.id }, { keepalive: true }).catch(() => {});
-    };
-    window.addEventListener("beforeunload", leave);
-    window.addEventListener("pagehide", leave);
-    return () => {
-      window.removeEventListener("beforeunload", leave);
-      window.removeEventListener("pagehide", leave);
-    };
-  }, []);
 
   const shownThreads = useMemo(() => threads.filter((x) => !gone.includes(x.id)), [threads, gone]);
 

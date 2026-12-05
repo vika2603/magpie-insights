@@ -94,6 +94,7 @@ export type OpName =
   | "stop"
   | "compact"
   | "delete"
+  | "restore"
   | "action"
   | "batch"
   | "undo"
@@ -620,6 +621,11 @@ export function createOps(options: OpsOptions): Ops {
     },
 
     delete: async (input) => ok({ ok: aiStore.remove(arg(input, "thread")), threads: aiStore.list() }),
+
+    restore: async (input) =>
+      aiStore.restore(arg(input, "thread"))
+        ? ok({ ok: true, threads: aiStore.list() })
+        : ok({ error: t("The chat is deleted for good: its Undo ran out or the service restarted") }, 410),
 
     action: async (input) => {
       try {

@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { AI_HISTORY_TOKENS } from "../../shared/constants.ts";
+import { AI_HISTORY_TOKENS, AI_UNDO_DELETE_MS } from "../../shared/constants.ts";
 import { localeTag, msg, t } from "../../shared/i18n.ts";
 import type {
   AiDashboardItem,
@@ -356,9 +356,13 @@ function savedCards(t: AiThread): Pick<SavedThread, "items" | "actions"> {
   return { items, actions };
 }
 
+/** How long a deleted thread can be restored: the page's Undo window and a margin for its request to arrive. */
+const RESTORE_MS = AI_UNDO_DELETE_MS + 30_000;
+
 /** Threads in memory, at most `max`, least recently updated evicted first; optionally saved to a 0600 file. */
 export class AiStore {
   max: number;
+  restoreMs = RESTORE_MS;
   filePath: string | null;
   threads = new Map<string, AiThread>();
   private saveTimer: NodeJS.Timeout | null = null;
@@ -380,6 +384,8 @@ export class AiStore {
   readonly images: AiImages;
   /** Threads whose images a send is saving, with how many sends are. */
   private saving = new Map<string, number>();
+  /** Deleted threads restore() can still bring back, in memory only, so a restart makes a delete final. */
+  private deleted = new Map<string, { thread: AiThread; timer: NodeJS.Timeout }>();
   /** Resolves once the images that no thread in the file names at load are removed. */
   readonly swept: Promise<void>;
   /**
@@ -477,7 +483,7 @@ export class AiStore {
     await this.images.keepWithin(IMAGE_BUDGET_BYTES, (d) => {
       const held = this.threads.get(d.id);
       const filed = onDisk.get(d.id);
-      if (this.saving.has(d.id) || held?.running) return null;
+      if (this.saving.has(d.id) || held?.running || this.deleted.has(d.id)) return null;
       const used = Math.max(d.changed, held?.updatedAt ?? 0, Number(filed?.updatedAt) || 0);
       if (filed?.running && now - used < RUNNING_MARK_MS) return null;
       return now - used < IMAGE_GRACE_MS ? null : used;
@@ -620,12 +626,32 @@ export class AiStore {
     return this.threads.get(safeThreadId(id)) || null;
   }
 
+  /**
+   * Takes a thread out of every list and the file at once and stops its turn; restore() brings it back within
+   * restoreMs, after which its images go.
+   */
   remove(id: unknown): boolean {
     const t = this.get(id);
     if (!t) return false;
     if (t.running) t.ac?.abort();
     this.threads.delete(t.id);
-    void this.images.remove(t.id);
+    const timer = setTimeout(() => {
+      this.deleted.delete(t.id);
+      void this.images.remove(t.id);
+    }, this.restoreMs);
+    timer.unref?.();
+    this.deleted.set(t.id, { thread: t, timer });
+    this.save(true);
+    return true;
+  }
+
+  /** Puts a thread deleted within restoreMs back as it was; false later, or after a restart. */
+  restore(id: unknown): boolean {
+    const held = this.deleted.get(safeThreadId(id));
+    if (!held) return false;
+    clearTimeout(held.timer);
+    this.deleted.delete(held.thread.id);
+    this.threads.set(held.thread.id, held.thread);
     this.save(true);
     return true;
   }

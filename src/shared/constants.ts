@@ -44,6 +44,9 @@ export const THEME_TOKENS = [
  */
 export const WRITE_FORMATS: readonly string[] = ["ai-action", "ai-batch-action", "ai-undo", "settings"];
 
+/** How long the page offers Undo for a deleted AI chat. */
+export const AI_UNDO_DELETE_MS = 6000;
+
 /** Rough tokens of an AI chat's history a request carries for a model whose window magpie does not name. */
 export const AI_HISTORY_TOKENS = 90_000;
 /** The share of its budget an AI chat's history reaches before it is compacted on its own. */

@@ -106,6 +106,7 @@ const FETCH_OPS: Record<string, OpName> = {
   "ai-stop": "stop",
   "ai-compact": "compact",
   "ai-delete": "delete",
+  "ai-restore": "restore",
   "ai-action": "action",
   "ai-batch-action": "batch",
   "ai-undo": "undo",

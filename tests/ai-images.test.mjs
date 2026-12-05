@@ -335,6 +335,7 @@ test("images are kept beside the threads file, a directory per thread; they go w
     assert.ok((await store.images.read(a.id, ra)).equals(data));
     assert.equal(await store.images.read(a.id, { id: "../../../etc", type: "image/png" }), null);
 
+    store.restoreMs = 20;
     store.remove(a.id);
     await until(() => !fs.existsSync(path.join(imgDir, a.id)), "the deleted thread's images are gone");
 

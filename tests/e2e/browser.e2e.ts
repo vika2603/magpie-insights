@@ -9119,15 +9119,31 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         evalIn<boolean>(`Boolean(document.querySelector(".ai-stream")?.textContent.includes("Reply 2"))`),
       );
 
-      // A delete the page is left during is done on the way out: the page loaded again no longer lists it.
-      await evalIn(`${sideRow(sideTitle(5))}.querySelector(".ai-side-del").click()`);
-      await waitFor(async () => !(await sideTitles()).includes(sideTitle(5)));
+      // The service deletes a conversation before it answers the delete, so a reload while its Undo is offered, once
+      // that answer is on its way, no longer lists it: the page sends nothing on its way out.
+      let answered = 0;
+      onFetchPaused = (requestId, sid) => {
+        answered++;
+        void cdp?.send("Fetch.continueRequest", { requestId }, sid).catch(() => {});
+      };
+      await cdp?.send(
+        "Fetch.enable",
+        { patterns: [{ urlPattern: "*format=ai-delete*", requestStage: "Response" }] },
+        pageSession,
+      );
+      try {
+        await evalIn(`${sideRow(sideTitle(5))}.querySelector(".ai-side-del").click()`);
+        await waitFor(async () => !(await sideTitles()).includes(sideTitle(5)));
+        await waitFor(async () => answered > 0);
+      } finally {
+        await cdp?.send("Fetch.disable", {}, pageSession);
+      }
       await goto(base);
       await waitFor(async () => (await sideTitles()).length > 0);
       assert.ok(!(await sideTitles()).includes(sideTitle(5)), `${look}: a delete left by a reload`);
 
       if (lang === "en" && theme === "dark") {
-        // A delete whose Undo runs out is done then.
+        // A delete whose Undo ran out stays done.
         await evalIn(`${sideRow(sideTitle(6))}.querySelector(".ai-side-del").click()`);
         await waitFor(async () => !(await sideTitles()).includes(sideTitle(6)));
         await waitFor(() => evalIn<boolean>(`!document.querySelector("#toast")`), 9000);
@@ -9262,13 +9278,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
-  test("a delete the service refuses once its Undo runs out puts the conversation back in its place in the list and says why in a toast, wide and in a phone's drawer", async () => {
+  test("a delete or an Undo the service refuses says why in a toast: a refused delete puts the conversation back in its place, a refused Undo leaves it deleted, wide and in a phone's drawer", async () => {
     assert.ok(cdp);
     const client = cdp;
     const why = "The conversations could not be saved";
-    let refused = 0;
-    onFetchPaused = (requestId, sid) => {
-      refused++;
+    const refuse = (requestId: string, sid?: string) =>
       void client
         .send(
           "Fetch.fulfillRequest",
@@ -9281,12 +9295,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
           sid,
         )
         .catch(() => {});
-    };
-    await client.send(
-      "Fetch.enable",
-      { patterns: [{ urlPattern: "*format=ai-delete*", requestStage: "Request" }] },
-      pageSession,
-    );
+    const toast = () => evalIn<string>(`document.querySelector("#toast")?.textContent || ""`);
+    const toastSays = (want: string, width: number) =>
+      waitFor(async () => (await toast()) === want).catch(async () => assert.fail(`${width}: toast ${await toast()}`));
     try {
       for (const [width, height, mobile] of [
         [1316, 900, false],
@@ -9294,28 +9305,61 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       ] as const) {
         await setViewport(width, height, mobile);
         await seedSidebar();
-        await goto(`http://127.0.0.1:${pluginPort}/?view=ai&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
-        if (mobile) {
+        const page = `http://127.0.0.1:${pluginPort}/?view=ai&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`;
+        const openList = async () => {
           await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-side-toggle"))`));
+          if (!mobile) return;
           const at = await middleOf(".ai-side-toggle");
           await tapAt(at.x, at.y);
-        }
+        };
+        await goto(page);
+        await openList();
         await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ai-side-row").length === 10`));
         const before = await sideTitles();
+
+        // The delete is held back until the row is seen gone, then refused.
+        const held: [string, string | undefined][] = [];
+        onFetchPaused = (requestId, sid) => {
+          held.push([requestId, sid]);
+        };
+        await client.send(
+          "Fetch.enable",
+          { patterns: [{ urlPattern: "*format=ai-delete*", requestStage: "Request" }] },
+          pageSession,
+        );
         await evalIn(`${sideRow(sideTitle(3))}.querySelector(".ai-side-del").click()`);
         await waitFor(async () => !(await sideTitles()).includes(sideTitle(3)));
-        await waitFor(
-          async () =>
-            (await evalIn<string>(`document.querySelector("#toast")?.textContent || ""`)) ===
-            `Failed to delete: ${why}`,
-          9000,
-        ).catch(async () =>
-          assert.fail(`${width}: toast ${await evalIn<string>(`document.querySelector("#toast")?.textContent || ""`)}`),
-        );
+        await waitFor(async () => held.length > 0);
+        refuse(...held[0]);
+        await toastSays(`Failed to delete: ${why}`, width);
         assert.deepEqual(await sideTitles(), before, `${width}: the refused conversation is back in its place`);
         await shot(`ai-delete-refused-${width}-dark-en`);
+
+        // A delete the service does, whose Undo it refuses: the conversation stays deleted, after a reload too.
+        let restores = 0;
+        onFetchPaused = (requestId, sid) => {
+          restores++;
+          refuse(requestId, sid);
+        };
+        await client.send(
+          "Fetch.enable",
+          { patterns: [{ urlPattern: "*format=ai-restore*", requestStage: "Request" }] },
+          pageSession,
+        );
+        await evalIn(`${sideRow(sideTitle(4))}.querySelector(".ai-side-del").click()`);
+        await waitFor(async () => !(await sideTitles()).includes(sideTitle(4)));
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#toast .toast-action"))`));
+        await evalIn(`document.querySelector("#toast .toast-action").click()`);
+        await toastSays(`Failed to restore: ${why}`, width);
+        assert.equal(restores, 1, `${width}: one restore asked for`);
+        assert.ok(!(await sideTitles()).includes(sideTitle(4)), `${width}: a refused Undo leaves it deleted`);
+        await shot(`ai-restore-refused-${width}-dark-en`);
+        await client.send("Fetch.disable", {}, pageSession);
+        await goto(page);
+        await openList();
+        await waitFor(async () => (await sideTitles()).length === 9);
+        assert.ok(!(await sideTitles()).includes(sideTitle(4)), `${width}: still deleted after a reload`);
       }
-      assert.equal(refused, 2);
     } finally {
       await client.send("Fetch.disable", {}, pageSession);
       await setViewport(1280, 800, false);

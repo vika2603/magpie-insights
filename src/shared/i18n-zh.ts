@@ -290,6 +290,9 @@ export const ZH: Record<string, string> = {
     "magpie 拒绝了请求：请点击右上角「设置」检查管理 Key。读取其他电脑上的 magpie 时，Key 不能限制模型、账号或预算。",
   "Failed to send: {message}": "发送失败：{message}",
   "Failed to delete: {message}": "删除失败：{message}",
+  "Failed to restore: {message}": "恢复失败：{message}",
+  "The chat is deleted for good: its Undo ran out or the service restarted":
+    "这段对话已彻底删除：撤销时限已过或服务已重启",
   Refresh: "刷新",
   "History ({n})": "历史 ({n})",
   "Copy chat": "复制对话",
