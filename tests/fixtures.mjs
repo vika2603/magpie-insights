@@ -17,6 +17,12 @@ export function requireBuild() {
 export const HOUR = 3600000;
 export const DAY = 24 * HOUR;
 
+/**
+ * Runs a test on a clock stopped at noon. A test that stamps rows minutes or hours before now and reads
+ * them as today needs that time to have passed today, which it has not just after midnight.
+ */
+export const atNoon = (ctx) => ctx.mock.timers.enable({ apis: ["Date"], now: new Date().setHours(12, 0, 0, 0) });
+
 let seq = 0;
 /** One row from the requests endpoint. */
 export const req = (t, o = {}) => ({

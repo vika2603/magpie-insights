@@ -33,7 +33,7 @@ import {
   quotaBurn,
 } from "../src/server/views/index.ts";
 import { t } from "../src/shared/i18n.ts";
-import { daySeries, requireBuild } from "./fixtures.mjs";
+import { atNoon, daySeries, requireBuild } from "./fixtures.mjs";
 
 requireBuild();
 
@@ -113,11 +113,6 @@ const recentToday = (ago = HOUR) => {
   midnight.setHours(0, 0, 0, 0);
   return Math.max(Date.now() - ago, midnight.getTime());
 };
-/**
- * Runs a test on a clock stopped at noon. A test that stamps rows of today some seconds apart needs
- * those seconds to have passed today, which they have not just after midnight.
- */
-const atNoon = (ctx) => ctx.mock.timers.enable({ apis: ["Date"], now: new Date().setHours(12, 0, 0, 0) });
 const at = (day, hh = 12, mm = 0) =>
   new Date(`${day}T${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:00`).getTime();
 let seq = 0;

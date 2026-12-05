@@ -5,7 +5,7 @@ import { REJECTED } from "../src/server/ledger.ts";
 import { LOCAL_CLOCK } from "../src/server/util.ts";
 import { pace, quotaBurn } from "../src/server/views/index.ts";
 import { t } from "../src/shared/i18n.ts";
-import { DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
+import { atNoon, DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 
 const iso = (ms) => new Date(ms).toISOString();
 const accountsOf = async (magpie, rows, query = "period=7d") =>
@@ -609,7 +609,8 @@ test("accounts: each account carries its cost in the previous period under the s
   assert.deepEqual(await byId("period=all"), { "claude/x@a": null, "claude/gone@a": null });
 });
 
-test("accounts: an account refused behind failover counts its failed tries among its errors and carries Failures' needs-you item", async () => {
+test("accounts: an account refused behind failover counts its failed tries among its errors and carries Failures' needs-you item", async (ctx) => {
+  atNoon(ctx);
   const now = Date.now();
   const onHold =
     "Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai/restricted";

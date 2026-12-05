@@ -7,7 +7,7 @@ import { CAUSES, searchPhrase } from "../src/shared/causes.ts";
 import { fmtClock } from "../src/shared/format.ts";
 import { t } from "../src/shared/i18n.ts";
 import { buildViewportContext } from "../src/shared/viewport.ts";
-import { DAY, HOUR, ledgerOf, req, requireBuild, stubMagpie } from "./fixtures.mjs";
+import { atNoon, DAY, HOUR, ledgerOf, req, requireBuild, stubMagpie } from "./fixtures.mjs";
 
 requireBuild();
 
@@ -244,7 +244,8 @@ test("criterion 2: with no other account the held request fails, and the item co
   assert.equal(d.health.failed, 1);
 });
 
-test("criterion 3: the item stays whatever the range and filters; only the rest of the page follows them", async () => {
+test("criterion 3: the item stays whatever the range and filters; only the rest of the page follows them", async (ctx) => {
+  atNoon(ctx);
   const now = Date.now();
   const l = ledgerOf([...banRows(now), req(now - 2 * DAY, cc("y@a", { callerKeyId: "k2" }))]);
   const magpie = accountsMagpie(["x@a", "y@a"]);
@@ -610,7 +611,8 @@ function mixed(now) {
   ];
 }
 
-test("criterion 10: the health figures are the sums over the causes, and a cause's log holds its requests and tries", async () => {
+test("criterion 10: the health figures are the sums over the causes, and a cause's log holds its requests and tries", async (ctx) => {
+  atNoon(ctx);
   const now = Date.now();
   const l = ledgerOf(mixed(now));
   const d = await view(l, "period=today");

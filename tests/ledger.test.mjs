@@ -13,7 +13,7 @@ import { allRows, DIMENSIONS, group, OTHER, pivot, select, series, total, window
 import { localDate as dateBy, LOCAL_CLOCK, localStamp } from "../src/server/util.ts";
 import { dayOptions, filterOptions, parseFilter } from "../src/server/views/filter.ts";
 import { t } from "../src/shared/i18n.ts";
-import { daySeries, HOUR, lastHourSeries, zoned } from "./fixtures.mjs";
+import { atNoon, daySeries, HOUR, lastHourSeries, zoned } from "./fixtures.mjs";
 
 /** magpie's date `offset` days after `now` by this process's clock, which a ledger keeps until it reads magpie's. */
 const localDate = (offset = 0, now = Date.now()) => dateBy(offset, now, LOCAL_CLOCK);
@@ -50,12 +50,6 @@ const req = (t, o = {}) => ({
 
 /** A timestamp within today and not later than now, so cases filtered by "today" do not depend on when they run. */
 const recentToday = (ago = 3600000) => Math.max(Date.now() - ago, new Date().setHours(0, 0, 0, 0));
-/**
- * Runs a test on a clock stopped at noon. A test that stamps rows of today some seconds apart needs
- * those seconds to have passed today, which they have not just after midnight.
- */
-const atNoon = (ctx) => ctx.mock.timers.enable({ apis: ["Date"], now: new Date().setHours(12, 0, 0, 0) });
-
 /** A ledger's rows with only the stored fields, as compact() gives them. */
 const stored = (l) => l.records().map(({ day, hour, upKeyLabel, ...r }) => r);
 
