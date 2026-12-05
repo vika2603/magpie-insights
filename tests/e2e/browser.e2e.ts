@@ -16,10 +16,10 @@ import { withLang } from "../../src/server/lang.ts";
 import { Ledger } from "../../src/server/ledger.ts";
 import type { AccountRecord, Magpie, RawRequestRow } from "../../src/server/magpie.ts";
 import { createServer } from "../../src/server/server.ts";
-import { planWriteAction } from "../../src/server/tools/index.ts";
+import { panelFigures, parsePageQuery, planWriteAction } from "../../src/server/tools/index.ts";
 import { dayStart, LOCAL_CLOCK } from "../../src/server/util.ts";
 import { dayOptions } from "../../src/server/views/filter.ts";
-import { fmtClock, fmtCount, fmtMoney } from "../../src/shared/format.ts";
+import { fmtClock, fmtCount, fmtMetric, fmtMoney } from "../../src/shared/format.ts";
 import { ZH } from "../../src/shared/i18n-zh.ts";
 import { type AccountsFixture, makeAccountsFixture, ROUTE_BASE, ROUTE_END } from "./accounts-fixture.ts";
 
@@ -342,6 +342,192 @@ const E2E_PARTIAL_DASHBOARD = {
   ],
 };
 
+/**
+ * The render_dashboard arguments for "draw a ledger dashboard": every panel bound to a query of today, the table's to
+ * team-alpha by its name, which the service keeps by id and names by the key list when it shows the dashboard.
+ */
+const E2E_LEDGER_DASHBOARD = {
+  title: "Today from the ledger",
+  panels: [
+    { kind: "stat", title: "Key figures", query: { metrics: ["cost", "calls", "failureRate", "hitRate"] } },
+    { kind: "stack", title: "Cost by model", query: { col: "model" } },
+    { kind: "donut", title: "Cost by provider", query: { row: "provider" } },
+    { kind: "bar", title: "Cost by gateway key", query: { row: "callerKey" }, span: 2 },
+    {
+      kind: "table",
+      title: "Models of team-alpha",
+      query: { row: "model", metrics: ["cost", "calls", "hitRate", "failureRate", "avgTtft"], callerKey: "team-alpha" },
+      span: 2,
+    },
+    { kind: "trend", title: "Requests by hour", query: { metric: "calls" } },
+    { kind: "note", text: "One request of team-alpha failed on a rate limit.", tone: "warning", span: 1 },
+    {
+      kind: "heatmap",
+      title: "Requests by model and hour",
+      query: { row: "model", col: "hourOfDay", metric: "calls" },
+    },
+  ],
+};
+
+/** The render_dashboard arguments for "draw an account dashboard": accounts ranked, and figures of a key no list has. */
+const E2E_ACCOUNT_DASHBOARD = {
+  title: "Accounts today",
+  panels: [
+    { kind: "bar", title: "Cost by account", query: { row: "account" }, w: 6 },
+    { kind: "table", title: "Accounts", query: { row: "account", metrics: ["cost", "calls"] }, w: 6 },
+    { kind: "stat", title: "A key", query: { metrics: ["cost"], callerKey: "k-e2e-gone" } },
+  ],
+};
+
+/**
+ * The render_dashboard arguments for "draw a sectioned dashboard": three sections, the first with the key figures
+ * across the top and a tall trend beside two panels stacked on each other, the second ending in a note on a row of
+ * its own.
+ */
+const E2E_SECTIONS_DASHBOARD = {
+  title: "Two weeks in sections",
+  subtitle: "Last 14 days",
+  sections: [
+    {
+      title: "Spend",
+      note: "Daily cost and where it went",
+      panels: [
+        {
+          kind: "stat",
+          title: "Key figures",
+          w: 12,
+          items: [
+            { label: "Spend", value: 436.9, valueText: "$436.90", prev: 390, spark: [20, 24, 22, 30, 28, 35, 33] },
+            { label: "Requests", value: 12480, valueText: "12,480", prev: 11020, spark: [8, 9, 9, 10, 11, 12, 12] },
+            { label: "Failure rate", value: 2.4, valueText: "2.4%", prev: 1.8, tone: "warn" },
+          ],
+        },
+        {
+          kind: "trend",
+          title: "Daily spend",
+          unit: "usd",
+          w: 8,
+          h: 2,
+          items: Array.from({ length: 14 }, (_, i) => ({
+            label: new Date(Date.UTC(2026, 10, 21 + i)).toISOString().slice(5, 10),
+            value: 18 + ((i * 7) % 11) * 3,
+          })),
+        },
+        {
+          kind: "kpis",
+          title: "Today",
+          w: 4,
+          items: [
+            { label: "Spend", valueText: "$41.20" },
+            { label: "Requests", valueText: "1,204" },
+          ],
+        },
+        {
+          kind: "bar",
+          title: "Spend by gateway key",
+          unit: "usd",
+          w: 4,
+          items: [
+            { label: "team-alpha", value: 182.4 },
+            { label: "team-beta", value: 96.1 },
+            { label: "ci-runner", value: 61.7 },
+          ],
+        },
+      ],
+    },
+    {
+      title: "Reliability",
+      panels: [
+        {
+          kind: "bar",
+          title: "Failures by account",
+          unit: "count",
+          w: 6,
+          items: [
+            { label: "acct-alpha@example.com", value: 31, tone: "danger" },
+            { label: "acct-beta@example.com", value: 9 },
+          ],
+        },
+        {
+          kind: "progress",
+          title: "Account quotas",
+          w: 6,
+          items: [
+            { label: "Alpha main · 5h window", pct: 84, elapsedPct: 48, tone: "danger" },
+            { label: "Beta backup · 7 days", pct: 35, elapsedPct: 70 },
+          ],
+        },
+        { kind: "note", text: "acct-alpha failed 31 requests on rate limits.", tone: "warning", w: 6, newRow: true },
+      ],
+    },
+    {
+      title: "Limits",
+      panels: [
+        {
+          kind: "table",
+          title: "Daily limits",
+          w: 12,
+          columns: ["Limit", "Used", "Resets"],
+          items: [
+            { label: "team-alpha", cells: ["$50.00", "$42.10", "in 6h"], tone: "warn" },
+            { label: "team-beta", cells: ["$20.00", "$3.40", "in 6h"] },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+/** The second dashboard of that reply: the kinds whose figures only the model has, such as quotas and projections. */
+const E2E_COPIED_DASHBOARD = {
+  title: "Quotas and plans",
+  subtitle: "From the configuration and my estimates",
+  panels: [
+    {
+      kind: "kpis",
+      title: "Limits",
+      items: [
+        { label: "Keys with a limit", valueText: "3 of 5" },
+        { label: "Nearest limit", valueText: "84%", tone: "warn" },
+      ],
+    },
+    {
+      kind: "stat",
+      title: "Projected month",
+      items: [
+        { label: "Month spend", value: 312.4, valueText: "$312.40", prev: 240.1, spark: [8, 9, 11, 10, 12, 14, 13] },
+        {
+          label: "Saved by cache",
+          value: 41.2,
+          valueText: "$41.20",
+          prev: 44,
+          spark: [6, 6, 5, 6, 7, 6, 5],
+          tone: "ok",
+        },
+      ],
+    },
+    {
+      kind: "progress",
+      title: "Account quotas",
+      items: [
+        { label: "Alpha main · 5h window", pct: 84, elapsedPct: 48, sub: "16% left", tone: "danger" },
+        { label: "Beta backup · 7 days", pct: 35, elapsedPct: 70 },
+      ],
+    },
+    {
+      kind: "table",
+      title: "Daily limits",
+      columns: ["Limit", "Used", "Resets"],
+      items: [
+        { label: "team-alpha", cells: ["$50.00", "$42.10", "in 6h"], tone: "warn" },
+        { label: "team-beta", cells: ["$20.00", "$3.40", "in 6h"] },
+      ],
+    },
+    { kind: "note", title: "Good news", text: "Cache hits held above 80% all week.", tone: "good", span: 2 },
+    { kind: "note", text: "team-beta has no weekly limit yet.", span: 2 },
+  ],
+};
+
 /** The stub model's reply to "answer with code in bold": bold runs holding code spans, one of them with markup. */
 const E2E_BOLD_CODE = "Run **the `npm run check` script** first, then **`<b>x</b>` and `y`**.";
 
@@ -557,6 +743,25 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
         const text = "The dashboard shows the day.";
         onDelta?.(text);
         return { text, toolCalls: [], usage: { prompt_tokens: 40, completion_tokens: 8 } };
+      }
+      if (String(messages?.at(-1)?.content || "").includes("draw a ledger dashboard")) {
+        const call = (id: string, args: unknown) => ({
+          id,
+          type: "function",
+          function: { name: "render_dashboard", arguments: JSON.stringify(args) },
+        });
+        return {
+          text: "",
+          toolCalls: [call("tc-ledger", E2E_LEDGER_DASHBOARD), call("tc-copied", E2E_COPIED_DASHBOARD)],
+        };
+      }
+      if (String(messages?.at(-1)?.content || "").includes("draw an account dashboard")) {
+        const call = { name: "render_dashboard", arguments: JSON.stringify(E2E_ACCOUNT_DASHBOARD) };
+        return { text: "", toolCalls: [{ id: "tc-accounts", type: "function", function: call }] };
+      }
+      if (String(messages?.at(-1)?.content || "").includes("draw a sectioned dashboard")) {
+        const call = { name: "render_dashboard", arguments: JSON.stringify(E2E_SECTIONS_DASHBOARD) };
+        return { text: "", toolCalls: [{ id: "tc-sections", type: "function", function: call }] };
       }
       if (String(messages?.at(-1)?.content || "").includes("draw a dashboard of a partial day")) {
         const call = { name: "render_dashboard", arguments: JSON.stringify(E2E_PARTIAL_DASHBOARD) };
@@ -1096,6 +1301,21 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await waitFor(() => evalIn<boolean>(`document.readyState === "complete"`));
     await new Promise((r) => setTimeout(r, 250));
   };
+
+  /**
+   * Waits until every AI dashboard in `scope` has laid its grids out for its own width (12 columns from 800px, 6 from
+   * 520px, else 1): a dashboard measures its width after a resize and lays out again a frame or more later.
+   */
+  const dashSettled = (scope: string): Promise<boolean> =>
+    waitFor(() =>
+      evalIn<boolean>(`(() => {
+        const dashes = [...document.querySelectorAll(${JSON.stringify(`${scope} .ai-dash`)})];
+        const colsFor = (w) => (w >= 800 ? 12 : w >= 520 ? 6 : 1);
+        return dashes.length > 0 && dashes.every((d) =>
+          [...d.querySelectorAll(".ai-dash-grid")].every((g) => Number(g.dataset.cols) === colsFor(d.clientWidth)),
+        );
+      })()`),
+    );
 
   const setUp = async (): Promise<void> => {
     assert.ok(chromePath, "Chrome/Chromium binary not found; set CHROME_PATH to run E2E tests");
@@ -7745,16 +7965,19 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await goto(`http://127.0.0.1:${proxyPort}/host?ext=1`);
     const sid = await waitFor(() => frameWhere(`${tabOn("Usage")} && !document.querySelector("script[src]")`), 8000);
     assert.doesNotMatch(await evalIn<string>(`location.search`, sid), /ext=/);
-    // The script request, then the inline page's startup ping.
-    await waitFor(async () => blockedFetchCount === 2).catch((e: Error) => {
+    // The script request, then the inline page's startup ping. Chrome may ask for the turned-away script twice from
+    // the one page that names it, so a bundle request counts once; the inline page pings once.
+    await waitFor(async () => blockedRequests.some((r) => kind(r) === "empty ping")).catch((e: Error) => {
       throw new Error(`${e.message}\n${seen()}`);
     });
-    assert.deepEqual(blockedRequests.map(kind), ["script bundle", "empty ping"], seen());
+    const kinds = blockedRequests.map(kind);
+    assert.deepEqual([...new Set(kinds)], ["script bundle", "empty ping"], seen());
+    assert.equal(kinds.filter((k) => k === "empty ping").length, 1, seen());
     assert.equal(frameDocLoads, 2, `expected the page with ext=1 and one inline page\n${seen()}`);
     assert.deepEqual(pageErrors, []);
   });
 
-  test("an AI dashboard lays its panels on 4, 2 or 1 columns by its own width, in the AI page and the dock: each panel a card inside the reply, the key figures across their row, nothing wider than its place", async () => {
+  test("an AI dashboard lays its panels on 12, 6 or 1 columns by its own width, in the AI page and the dock: each panel a card inside the reply, the key figures across their row, nothing wider than its place", async () => {
     const theme = `lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`;
     await setViewport(1280, 900, false);
     clearErrors();
@@ -7818,7 +8041,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         const root = document.documentElement;
         return {
           width: dash.clientWidth,
-          cols: getComputedStyle(grid).gridTemplateColumns.split(" ").length,
+          cols: Number(grid.dataset.cols),
           gridWidth: grid.getBoundingClientRect().width,
           panels,
           outside: panels
@@ -7829,12 +8052,13 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         };
       })()`);
     const check = async (where: string, scope: string, cols?: number): Promise<Layout> => {
+      await dashSettled(scope);
       // The trend measures its box once the layout settles.
       await new Promise((r) => setTimeout(r, 200));
       const l = await layout(scope);
-      let expected = 4;
+      let expected = 12;
       if (l.width < 520) expected = 1;
-      else if (l.width < 800) expected = 2;
+      else if (l.width < 800) expected = 6;
       assert.equal(l.cols, expected, `${where}: columns for a dashboard ${l.width}px wide`);
       if (cols) assert.equal(l.cols, cols, `${where}: a dashboard ${l.width}px wide`);
       assert.equal(l.panels.length, E2E_DASHBOARD.panels.length, where);
@@ -7853,7 +8077,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     // After a reload the thread comes back from the service with its dashboard.
     await goto(`http://127.0.0.1:${pluginPort}/?view=ai&thread=${thread}&${theme}`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-stream .ai-dash"))`));
-    const wide = await check("AI page at 1280px", ".ai-stream", 4);
+    const wide = await check("AI page at 1280px", ".ai-stream", 12);
     const [, bar, trend, donut, progress, failures] = wide.panels;
     assert.ok(
       Math.abs(bar.width - wide.gridWidth) < 1,
@@ -7864,7 +8088,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.ok(failures.width > 2.9 * progress.width, "a ranking takes three of the four columns");
 
     await setViewport(820, 900, false);
-    const middle = await check("AI page at 820px", ".ai-stream", 2);
+    const middle = await check("AI page at 820px", ".ai-stream", 6);
     assert.equal(middle.panels[3].top, middle.panels[4].top, "the two narrow panels share a row");
     assert.ok(Math.abs(middle.panels[1].width - middle.gridWidth) < 1, "a wide panel takes both columns");
 
@@ -8408,9 +8632,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         ),
       );
     }
+    const scope = where === "page" ? ".ai-stream" : ".coai-body";
+    await dashSettled(scope);
     // The trend measures its box and its labels once the layout settles.
     await new Promise((r) => setTimeout(r, 200));
-    return where === "page" ? ".ai-stream" : ".coai-body";
+    return scope;
   };
 
   type AxisLabel = { text: string; left: number; right: number; top: number };
@@ -8580,11 +8806,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("dashboard panels keep their order and fill their rows: spans 3+3 and 3+2+1+2 widen each row's last panel, at 4 and at 2 columns", async () => {
+  test("dashboard panels keep their order and fill their rows: spans 3+3 and 3+2+1+2 widen each row's last panel, at 12 and at 6 columns", async () => {
     clearErrors();
     for (const [width, cols] of [
-      [1280, 4],
-      [820, 2],
+      [1280, 12],
+      [820, 6],
     ] as const) {
       await openSpans("page", width);
       const l = await evalIn<{
@@ -8595,7 +8821,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         const grid = document.querySelector(".ai-stream .ai-dash-grid");
         const g = grid.getBoundingClientRect();
         return {
-          cols: getComputedStyle(grid).gridTemplateColumns.split(" ").length,
+          cols: Number(grid.dataset.cols),
           grid: { left: g.left, right: g.right },
           panels: [...grid.children].map((p) => {
             const r = p.getBoundingClientRect();
@@ -8620,7 +8846,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         assert.ok(Math.abs(row[0].left - l.grid.left) < 1, `${width}px: ${names} starts at the grid's left`);
         assert.ok(Math.abs(row.at(-1)!.right - l.grid.right) < 1, `${width}px: ${names} reaches the grid's right`);
       }
-      if (cols === 4) {
+      if (cols === 12) {
         assert.deepEqual(
           rows.map((row) => row.map((p) => p.title)),
           [
@@ -12252,6 +12478,510 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(consoleErrors, []);
   });
 
+  test("a reply with a query-bound dashboard draws the ledger's figures, and its range and filter chips read them again in one request each; it fits a phone in both languages and themes", async () => {
+    clearErrors();
+    const thread = await askAiPage("draw a ledger dashboard", "The dashboard shows the day.");
+    const src = { magpie: magpieStub as unknown as Magpie, ledger: ledger as Ledger };
+    /** What the service reads for a panel of the ledger dashboard over `period`, with or without its key filter. */
+    const figures = (title: string, period: string, keyFilter = true) => {
+      const panel = E2E_LEDGER_DASHBOARD.panels.find((p) => p.title === title);
+      assert.ok(panel?.query);
+      const { kind, query } = parsePageQuery(panel);
+      const filters = keyFilter && query.filters.callerKey ? { callerKey: "k1" } : {};
+      return withLang("en", () => panelFigures(kind, { ...query, period, filters }, src));
+    };
+    const expected = (period: string, keyFilter = true) => ({
+      bars: (figures("Cost by gateway key", period).items ?? []).map((x) => [x.label, fmtMoney(x.value)]),
+      stat: (figures("Key figures", period).items ?? []).map((x) =>
+        withLang("en", () => fmtMetric(x.metric ?? "", x.value)),
+      ),
+      table: (figures("Models of team-alpha", period, keyFilter).rows ?? []).map((r) => r.label),
+    });
+    const dash = `document.querySelector(".ai-stream .ai-dash")`;
+    const read = () =>
+      evalIn<{ range: string; chips: [string, boolean][]; bars: string[][]; stat: string[]; table: string[] }>(`(() => {
+        const d = ${dash};
+        const panel = (title) =>
+          [...d.querySelectorAll(".ai-dash-panel")].find((p) => p.querySelector(".subscription-head b")?.textContent === title);
+        return {
+          range: d.querySelector(".ai-dash-range .opt.on")?.textContent ?? "",
+          chips: [...d.querySelectorAll(".ai-dash-bar .chip")].map((c) => [c.firstChild.textContent, c.classList.contains("off")]),
+          bars: [...panel("Cost by gateway key").querySelectorAll(".ai-vis-bar-top")].map((r) => [r.querySelector(".k").textContent, r.querySelector(".v").textContent]),
+          stat: [...panel("Key figures").querySelectorAll(".ai-stat .v")].map((v) => v.textContent),
+          table: [...panel("Models of team-alpha").querySelectorAll("tbody tr")].map((r) => r.cells[0].firstChild.textContent),
+        };
+      })()`);
+    /** The `ai-dashboard` requests the page made since the counter was set: each one's periods and filters. */
+    const asks = () =>
+      evalIn<{ periods: string[]; filters: Record<string, string>[] }[]>(
+        `window.__dashAsks.map((u) => JSON.parse(new URL(u, location.href).searchParams.get("panels"))).map((ps) => ({ periods: [...new Set(ps.map((p) => p.query.period))], filters: ps.map((p) => p.query.filters) }))`,
+      );
+    const settled = (range: string, n: number) =>
+      waitFor(() =>
+        evalIn<boolean>(
+          `!${dash}.hasAttribute("aria-busy") && ${dash}.querySelector(".ai-dash-range .opt.on")?.textContent === ${JSON.stringify(range)} && window.__dashAsks.length === ${n}`,
+        ),
+      );
+
+    await setViewport(1316, 1000, false);
+    await goto(
+      `http://127.0.0.1:${pluginPort}/?view=ai&thread=${thread}&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
+    );
+    await waitFor(() => evalIn<boolean>(`Boolean(${dash}?.querySelector(".ai-stats .ai-stat"))`));
+    await evalIn(`(() => {
+      window.__dashAsks = [];
+      const f = window.fetch;
+      window.fetch = (u, ...rest) => {
+        if (String(u).includes("format=ai-dashboard")) window.__dashAsks.push(String(u));
+        return f(u, ...rest);
+      };
+    })()`);
+    const today = expected("today");
+    assert.ok(today.bars.length > 0 && today.table.length > 0, "today has requests of team-alpha");
+    assert.deepEqual(await read(), { range: "Today", chips: [["Gateway key: team-alpha", false]], ...today });
+
+    // Another range reads every query again, in one request.
+    await evalIn(
+      `[...${dash}.querySelectorAll(".ai-dash-range .opt")].find((b) => b.textContent === "Yesterday").click()`,
+    );
+    await settled("Yesterday", 1);
+    assert.deepEqual(await read(), {
+      range: "Yesterday",
+      chips: [["Gateway key: team-alpha", false]],
+      ...expected("yesterday"),
+    });
+    const [first] = await asks();
+    assert.deepEqual(first.periods, ["yesterday"]);
+    assert.equal(first.filters.length, 7, "every query-bound panel, the note left out");
+    assert.equal(
+      await evalIn(`[...${dash}.querySelectorAll(".ai-dash-panel .plan")].some((n) => n.textContent === "Yesterday")`),
+      true,
+      "a query-bound panel names the range its figures cover",
+    );
+
+    // Back to the range drawn, the figures the reply came with show again without a request.
+    await evalIn(`[...${dash}.querySelectorAll(".ai-dash-range .opt")].find((b) => b.textContent === "Today").click()`);
+    await settled("Today", 1);
+    assert.deepEqual(await read(), { range: "Today", chips: [["Gateway key: team-alpha", false]], ...today });
+
+    // A filter's chip taken out reads the queries without it; put back, the reply's figures show again.
+    await evalIn(`${dash}.querySelector(".ai-dash-bar .chip .x").click()`);
+    await settled("Today", 2);
+    const anyKey = expected("today", false);
+    assert.ok(anyKey.table.length > today.table.length, "other keys' models come in");
+    assert.deepEqual(await read(), { range: "Today", chips: [["Gateway key: team-alpha", true]], ...anyKey });
+    assert.deepEqual(
+      (await asks())[1].filters.filter((f) => Object.keys(f).length),
+      [],
+    );
+    await evalIn(`${dash}.querySelector(".ai-dash-bar .chip.off").click()`);
+    await settled("Today", 2);
+    assert.deepEqual(await read(), { range: "Today", chips: [["Gateway key: team-alpha", false]], ...today });
+
+    // Every kind, in both languages and themes: 12 columns on a wide page, one on a phone, where a wide table scrolls
+    // sideways in its panel and nothing is wider than the reply.
+    for (const width of [1316, 390]) {
+      for (const lang of ["en", "zh"]) {
+        for (const theme of ["light", "dark"]) {
+          const phone = width === 390;
+          await setViewport(width, phone ? 5600 : 2400, phone);
+          await goto(
+            `http://127.0.0.1:${pluginPort}/?view=ai&thread=${thread}&lang=${lang}&theme=${theme}&tk=${encodeURIComponent(theme === "light" ? LIGHT_TK : DARK_TK)}`,
+          );
+          await waitFor(() =>
+            evalIn<boolean>(
+              `document.querySelectorAll(".ai-stream .ai-dash").length === 2 && Boolean(document.querySelector(".ai-stream .ai-heat .ai-heat-cell"))`,
+            ),
+          );
+          await dashSettled(".ai-stream");
+          await new Promise((r) => setTimeout(r, 300));
+          const where = `${width} ${lang} ${theme}`;
+          const layout = await evalIn<{
+            cols: number[];
+            over: string[];
+            pageWide: boolean;
+            tableScrolls: boolean;
+            range: string;
+          }>(`(() => {
+            const stream = document.querySelector(".ai-stream").getBoundingClientRect();
+            const dashes = [...document.querySelectorAll(".ai-stream .ai-dash")];
+            const table = dashes[0].querySelector(".ai-dash-table");
+            return {
+              cols: dashes.map((d) => Number(d.querySelector(".ai-dash-grid").dataset.cols)),
+              over: [...document.querySelectorAll(".ai-stream .ai-dash-panel")]
+                .filter((p) => { const r = p.getBoundingClientRect(); return r.left < stream.left - 0.5 || r.right > stream.right + 0.5; })
+                .map((p) => p.querySelector(".subscription-head b")?.textContent || p.className),
+              pageWide: document.documentElement.scrollWidth > innerWidth,
+              tableScrolls: table.scrollWidth > table.clientWidth,
+              range: dashes[0].querySelector(".ai-dash-range .opt.on")?.textContent ?? "",
+            };
+          })()`);
+          assert.deepEqual(layout.cols, phone ? [1, 1] : [12, 12], where);
+          assert.deepEqual(layout.over, [], where);
+          assert.equal(layout.pageWide, false, where);
+          if (phone) assert.equal(layout.tableScrolls, true, `${where}: the table scrolls sideways`);
+          assert.equal(layout.range, lang === "zh" ? ZH.Today : "Today", where);
+          await shot(`dashboard-queries-${width}-${lang}-${theme}`);
+        }
+      }
+    }
+
+    // An empty chat in the dock offers dashboards to draw.
+    await setViewport(1316, 900, false);
+    await goto(
+      `http://127.0.0.1:${pluginPort}/?view=usage&coai=1&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
+    );
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll("[data-dash-prompt]").length === 3`));
+    assert.deepEqual(await evalIn(`[...document.querySelectorAll("[data-dash-prompt]")].map((b) => b.textContent)`), [
+      "Dashboard of this week",
+      "Where did spend go",
+      "Failures by account",
+    ]);
+    await shot("dock-dashboard-prompts-en");
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("a dashboard names an account by its alias with its own name in the tooltip and a gateway key no list knows as an unknown key, and keeps its range when reading it again fails", async () => {
+    assert.ok(ledger && magpieStub);
+    const stub = magpieStub;
+    clearErrors();
+    const now = Date.now();
+    const RAW = "e2e-dash-ann@example.com";
+    const rows: RawRequestRow[] = Array.from({ length: 3 }, (_, i) => ({
+      ...makeMockRows()[0],
+      t: new Date(now - (10 + i * 10) * 60_000).toISOString(),
+      route_id: 73000 + i,
+      providerAccount: RAW,
+      session: "",
+      cost: 40,
+    }));
+    try {
+      stub.accountList = [
+        {
+          provider: "anthropic",
+          kind: "account",
+          id: "dann1",
+          pin: "anthropic/dann1",
+          user: RAW,
+          label: "Ann desk",
+          on: true,
+        },
+      ];
+      ledger.merge(rows);
+      const thread = await askAiPage("draw an account dashboard", "The dashboard shows the day.");
+      await setViewport(1316, 1000, false);
+      await goto(
+        `http://127.0.0.1:${pluginPort}/?view=ai&thread=${thread}&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
+      );
+      const dash = `document.querySelector(".ai-stream .ai-dash")`;
+      const named = await waitFor(() =>
+        evalIn<{ text: string; title: string }[] | null>(`(() => {
+          const d = ${dash};
+          const found = [...(d?.querySelectorAll(".ai-vis-bar-top .k, .ai-dash-table td.cell-name") ?? [])]
+            .filter((el) => el.getAttribute("title")?.includes(${JSON.stringify(RAW)}))
+            .map((el) => ({ text: el.textContent.trim(), title: el.getAttribute("title") }));
+          return found.length === 2 && found.every((x) => x.text.startsWith("Ann desk")) ? found : null;
+        })()`),
+      );
+      assert.deepEqual(named[0], { text: "Ann desk", title: `Ann desk · ${RAW}` }, "the bar");
+      assert.ok(named[1].title.startsWith(`Ann desk · ${RAW} · `), `the table: ${named[1].title}`);
+      assert.equal(await evalIn<boolean>(`${dash}.innerText.includes(${JSON.stringify(RAW)})`), false);
+      const look = () =>
+        evalIn<{ range: string; chips: string[]; failed: string; busy: boolean }>(`(() => {
+          const d = ${dash};
+          return {
+            range: d.querySelector(".ai-dash-range .opt.on")?.textContent ?? "",
+            chips: [...d.querySelectorAll(".ai-dash-bar .chip")].map((c) => c.firstChild.textContent),
+            failed: d.querySelector(".ai-dash-failed")?.textContent ?? "",
+            busy: d.hasAttribute("aria-busy"),
+          };
+        })()`);
+      assert.deepEqual(await look(), { range: "Today", chips: ["Gateway key: Unknown key"], failed: "", busy: false });
+
+      // A range whose figures cannot be read leaves the control on the range the panels show.
+      await evalIn(`(() => {
+        const f = window.fetch;
+        window.fetch = (u, ...rest) =>
+          String(u).includes("format=ai-dashboard")
+            ? Promise.resolve(new Response(JSON.stringify({ error: "e2e: the ledger is away" }), { status: 500, headers: { "Content-Type": "application/json" } }))
+            : f(u, ...rest);
+      })()`);
+      await evalIn(
+        `[...${dash}.querySelectorAll(".ai-dash-range .opt")].find((b) => b.textContent === "Yesterday").click()`,
+      );
+      const after = await waitFor(async () => {
+        const l = await look();
+        return l.failed && !l.busy ? l : null;
+      });
+      assert.equal(after.range, "Today");
+      assert.match(after.failed, /the ledger is away/);
+      assert.equal(
+        await evalIn<boolean>(
+          `[...${dash}.querySelectorAll(".ai-dash-panel .plan")].some((n) => n.textContent === "Yesterday")`,
+        ),
+        false,
+        "no panel claims the range it could not read",
+      );
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      stub.accountList = null;
+      ledger.drop(now - 3 * 3600_000, now + 60_000, routeIn(73000, 73100));
+    }
+  });
+
+  test("a sectioned dashboard lays a tall trend beside two stacked panels on a wide page and one column on a phone, and a panel opens full width and gives the focus back when it closes", async () => {
+    clearErrors();
+    const thread = await askAiPage("draw a sectioned dashboard", "The dashboard shows the day.");
+    const pageAt = (lang: string, theme: string) =>
+      `http://127.0.0.1:${pluginPort}/?view=ai&thread=${thread}&lang=${lang}&theme=${theme}&tk=${encodeURIComponent(theme === "light" ? LIGHT_TK : DARK_TK)}`;
+    type Box = { title: string; left: number; right: number; top: number; bottom: number; clipped: boolean };
+    type Shape = {
+      sections: string[];
+      cols: number[];
+      panels: Box[];
+      stream: { left: number; right: number };
+      pageWide: boolean;
+      trendHeight: number;
+      /** Space between the bottom of the trend's chart and its panel's. */
+      trendGap: number;
+    };
+    /** Each section's heading and grid, and every panel's box in reading order, in `scope`. */
+    const shape = (scope: string) =>
+      evalIn<Shape>(`(() => {
+        const dash = document.querySelector(${JSON.stringify(`${scope} .ai-dash`)});
+        const stream = dash.parentElement.getBoundingClientRect();
+        return {
+          sections: [...dash.querySelectorAll(".ai-dash-section-head b")].map((b) => b.textContent),
+          cols: [...dash.querySelectorAll(".ai-dash-grid")].map((g) => Number(g.dataset.cols)),
+          panels: [...dash.querySelectorAll(".ai-dash-panel")].map((p) => {
+            const r = p.getBoundingClientRect();
+            return {
+              title: p.querySelector(".subscription-head b")?.textContent || "note",
+              left: r.left,
+              right: r.right,
+              top: r.top,
+              bottom: r.bottom,
+              clipped: p.scrollWidth > p.clientWidth + 1 || p.scrollHeight > p.clientHeight + 1,
+            };
+          }),
+          stream: { left: stream.left, right: stream.right },
+          pageWide: document.documentElement.scrollWidth > innerWidth,
+          ...(() => {
+            const panel = [...dash.querySelectorAll(".ai-dash-panel")].find(
+              (p) => p.querySelector(".subscription-head b")?.textContent === "Daily spend",
+            );
+            const svg = panel.querySelector(".ai-vis-trend > svg").getBoundingClientRect();
+            return { trendHeight: svg.height, trendGap: panel.getBoundingClientRect().bottom - svg.bottom };
+          })(),
+        };
+      })()`);
+    const byTitle = (l: Shape, title: string): Box => {
+      const box = l.panels.find((p) => p.title === title);
+      assert.ok(box, title);
+      return box;
+    };
+    const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 1, `${what}: ${a} vs ${b}`);
+    const fits = (l: Shape, where: string) => {
+      assert.deepEqual(
+        l.panels.filter((p) => p.clipped).map((p) => p.title),
+        [],
+        `${where}: panels that clip their content`,
+      );
+      assert.deepEqual(
+        l.panels.filter((p) => p.left < l.stream.left - 0.5 || p.right > l.stream.right + 0.5).map((p) => p.title),
+        [],
+        `${where}: panels outside the reply`,
+      );
+      assert.equal(l.pageWide, false, `${where}: the page scrolls sideways`);
+    };
+    const settle = async (scope = ".ai-stream") => {
+      await dashSettled(scope);
+      await new Promise((r) => setTimeout(r, 300));
+    };
+
+    // Wide: 12 columns, the trend two rows tall with the key figures of today over the ranking beside it.
+    await setViewport(1316, 1400, false);
+    await goto(pageAt("en", "light"));
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ai-stream .ai-dash-section").length === 3`));
+    await settle();
+    const wide = await shape(".ai-stream");
+    assert.deepEqual(wide.sections, ["Spend", "Reliability", "Limits"]);
+    assert.deepEqual(wide.cols, [12, 12, 12]);
+    fits(wide, "1316px");
+    const trend = byTitle(wide, "Daily spend");
+    const today = byTitle(wide, "Today");
+    const keys = byTitle(wide, "Spend by gateway key");
+    near(today.top, trend.top, "today's figures start beside the trend");
+    near(keys.left, today.left, "the ranking sits under today's figures");
+    assert.ok(keys.top >= today.bottom, "the ranking comes after today's figures");
+    near(keys.bottom, trend.bottom, "the trend is as tall as the two beside it");
+    assert.ok(today.left > trend.right, "today's figures are right of the trend");
+    assert.ok(wide.trendHeight > 180, `the tall trend's chart is taller than its own 160px (${wide.trendHeight}px)`);
+    assert.ok(wide.trendGap < 20, `the tall trend's chart reaches its panel's bottom (${wide.trendGap}px short)`);
+    const note = byTitle(wide, "note");
+    assert.ok(note.top >= byTitle(wide, "Account quotas").bottom, "the note starts a row of its own");
+    near(note.left, byTitle(wide, "Failures by account").left, "the note starts at the grid's left");
+    assert.ok(
+      note.bottom - note.top < 80,
+      `a row of a note alone is as tall as its text (${note.bottom - note.top}px)`,
+    );
+
+    // Expand: the dialog takes the focus, Escape and Close give it back to the button that opened it.
+    const expand = `[...document.querySelectorAll(".ai-stream .ai-dash-expand")].find((b) => b.getAttribute("aria-label") === "Show Daily spend full width")`;
+    const dialogState = () =>
+      evalIn<{ open: boolean; focus: string; width: number; chart: number }>(`(() => {
+        const d = document.querySelector(".ai-dash-dialog");
+        const a = document.activeElement;
+        return {
+          open: Boolean(d),
+          focus: a?.getAttribute("aria-label") || a?.className || "",
+          width: d ? d.getBoundingClientRect().width : 0,
+          chart: d?.querySelector(".ai-vis-trend > svg")?.getBoundingClientRect().height ?? 0,
+        };
+      })()`);
+    await evalIn(`(() => { const b = ${expand}; b.focus(); b.click(); })()`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-dash-dialog .ai-vis-trend > svg"))`));
+    await settle();
+    const opened = await dialogState();
+    assert.equal(opened.focus, "Close", "the dialog's Close button takes the focus");
+    assert.ok(opened.width > trend.right - trend.left + 200, `the dialog is wider than the panel (${opened.width}px)`);
+    assert.ok(opened.chart > wide.trendHeight, `the dialog's chart is taller (${opened.chart}px)`);
+    await shot("dashboard-sections-dialog-1316-en-light");
+    assert.ok(cdp);
+    for (const type of ["rawKeyDown", "keyUp"] as const)
+      await cdp.send(
+        "Input.dispatchKeyEvent",
+        { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 },
+        pageSession,
+      );
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".ai-dash-dialog")`));
+    assert.equal((await dialogState()).focus, "Show Daily spend full width", "Escape gives the focus back");
+    await evalIn(`(() => { const b = ${expand}; b.focus(); b.click(); })()`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-dash-dialog"))`));
+    await evalIn(`document.querySelector(".ai-dash-dialog-close").click()`);
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".ai-dash-dialog")`));
+    assert.equal((await dialogState()).focus, "Show Daily spend full width", "Close gives the focus back");
+
+    // Medium: 6 columns, panels up to half wide take half, wider ones the whole row, heights kept.
+    await setViewport(820, 1400, false);
+    await settle();
+    const middle = await shape(".ai-stream");
+    assert.deepEqual(middle.cols, [6, 6, 6]);
+    fits(middle, "820px");
+    near(byTitle(middle, "Failures by account").top, byTitle(middle, "Account quotas").top, "two halves share a row");
+
+    // Phone: one column, the panels in reading order, nothing clipped, and touch targets a finger wide.
+    for (const lang of ["en", "zh"]) {
+      for (const theme of ["light", "dark"]) {
+        const where = `390 ${lang} ${theme}`;
+        await setViewport(390, 3200, true);
+        await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, pageSession);
+        try {
+          await goto(pageAt(lang, theme));
+          await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ai-stream .ai-dash-section").length === 3`));
+          await settle();
+          const phone = await shape(".ai-stream");
+          assert.deepEqual(phone.cols, [1, 1, 1], where);
+          fits(phone, where);
+          for (let i = 1; i < phone.panels.length; i++)
+            assert.ok(phone.panels[i].top >= phone.panels[i - 1].bottom, `${where}: ${phone.panels[i].title} follows`);
+          const targets = await evalIn<number[][]>(
+            `[...document.querySelectorAll(".ai-stream .ai-dash-expand")].map((b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; })`,
+          );
+          assert.ok(
+            targets.length && targets.every(([w, h]) => w >= 44 && h >= 44),
+            `${where}: expand targets ${targets}`,
+          );
+          await shot(`dashboard-sections-390-${lang}-${theme}`);
+          if (lang === "en" && theme === "light") {
+            await evalIn(`document.querySelector(".ai-stream .ai-dash-expand").click()`);
+            await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-dash-dialog"))`));
+            const close = await evalIn<number[]>(`(() => {
+              const r = document.querySelector(".ai-dash-dialog-close").getBoundingClientRect();
+              const d = document.querySelector(".ai-dash-dialog").getBoundingClientRect();
+              return [r.width, r.height, r.top - d.top, d.right - r.right];
+            })()`);
+            assert.ok(close[0] >= 44 && close[1] >= 44, `the dialog's Close is ${close[0]}×${close[1]}`);
+            assert.ok(close[2] >= 4 && close[3] >= 4, `the dialog's Close keeps room for its focus ring: ${close}`);
+            await shot("dashboard-sections-dialog-390-en-light");
+            await evalIn(`document.querySelector(".ai-dash-dialog-close").click()`);
+          }
+        } finally {
+          await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false }, pageSession);
+        }
+      }
+    }
+
+    // Wide and in the dock, in both languages and themes, for a look.
+    for (const lang of ["en", "zh"]) {
+      for (const theme of ["light", "dark"]) {
+        await setViewport(1316, 1500, false);
+        await goto(pageAt(lang, theme));
+        await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ai-stream .ai-dash-section").length === 3`));
+        await settle();
+        fits(await shape(".ai-stream"), `1316 ${lang} ${theme}`);
+        await shot(`dashboard-sections-1316-${lang}-${theme}`);
+        await setViewport(1316, 1000, false);
+        await goto(
+          `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&coai=1&thread=${thread}&lang=${lang}&theme=${theme}&tk=${encodeURIComponent(theme === "light" ? LIGHT_TK : DARK_TK)}`,
+        );
+        await waitFor(() =>
+          evalIn<boolean>(
+            `Boolean(document.querySelector(".coai-body .ai-dash-section")) && document.getElementById("coai-win").getAnimations().length === 0`,
+          ),
+        );
+        await settle(".coai-body");
+        // The dock as it opens holds a dashboard under the medium width: one column, as on a phone.
+        const dock = await shape(".coai-body");
+        assert.deepEqual(dock.cols, [1, 1, 1], `dock ${lang} ${theme}`);
+        assert.deepEqual(
+          dock.panels.filter((p) => p.clipped).map((p) => p.title),
+          [],
+          `dock ${lang} ${theme}`,
+        );
+        await shot(`dashboard-sections-dock-${lang}-${theme}`);
+        // Widened, the dock holds a medium dashboard: 6 columns, halves side by side, the tall trend still tall.
+        await evalIn(`document.getElementById("coai-win").style.width = "760px"`);
+        await settle(".coai-body");
+        const wideDock = await shape(".coai-body");
+        assert.deepEqual(wideDock.cols, [6, 6, 6], `wide dock ${lang} ${theme}`);
+        assert.deepEqual(
+          wideDock.panels.filter((p) => p.clipped).map((p) => p.title),
+          [],
+          `wide dock ${lang} ${theme}`,
+        );
+        near(
+          byTitle(wideDock, "Failures by account").top,
+          byTitle(wideDock, "Account quotas").top,
+          `wide dock ${lang} ${theme}: two halves share a row`,
+        );
+        assert.ok(
+          wideDock.trendHeight > 160 && wideDock.trendGap < 20,
+          `wide dock ${lang} ${theme}: the trend fills its two rows (${wideDock.trendHeight}px, ${wideDock.trendGap}px short)`,
+        );
+        await evalIn(`document.querySelector(".coai-body").scrollTop = 0`);
+        await shot(`dashboard-sections-dock-760-${lang}-${theme}`);
+      }
+    }
+
+    // In the dock, Escape closes the dialog and leaves the dock open.
+    await evalIn(`document.querySelector(".coai-body .ai-dash-expand").click()`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-dash-dialog"))`));
+    for (const type of ["rawKeyDown", "keyUp"] as const)
+      await cdp.send(
+        "Input.dispatchKeyEvent",
+        { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 },
+        pageSession,
+      );
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".ai-dash-dialog")`));
+    await settle(".coai-body");
+    assert.equal(await evalIn(`Boolean(document.querySelector(".coai-body .ai-dash"))`), true, "the dock stays open");
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
   /** The AI ball: whether it stepped off the page's edge, and whether a press at its centre lands on it. */
   const ball = `(() => {
     const b = document.getElementById("coai-fab");
@@ -12979,6 +13709,53 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       await fingers(false);
       ledger.drop(now - 24 * 3600_000, now, routeIn(48000, 48288));
       dropPrefixed(now);
+    }
+  });
+
+  test('Analysis keeps a "(none)" row closed until it is picked, then opens that row, and a cell of a "(none)" column, with their figures', async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(1316, 900, false);
+    const now = Date.now();
+    ledger.merge(
+      Array.from({ length: 12 }, (_, i) => ({
+        ...makeMockRows()[0],
+        t: new Date(now - (5 + i) * 60_000).toISOString(),
+        route_id: 76000 + i,
+        model: i < 4 ? "" : "e2e-none-m",
+        callerKeyId: "k-none",
+        callerKeyName: "e2e-none-key",
+        cost: 1,
+      })),
+    );
+    const page = (q: string) =>
+      `http://127.0.0.1:${pluginPort}/?view=analysis&${q}&period=24h&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`;
+    const loaded = `Boolean(document.querySelector(".aa-detail:not([aria-busy=true])"))`;
+    const opened = () => evalIn<number>(`document.querySelectorAll(".aa-detail").length`);
+    try {
+      // A (none) row is no open row: it shows no details until it is picked.
+      await goto(page("rows=model&cols=callerKey"));
+      const noneRow = `[...document.querySelectorAll(".aa-table > .scroll tbody tr:not(.aa-fold, .sub)")].find((tr) => tr.querySelector(".aa-name")?.textContent.trim().startsWith("(none)"))`;
+      await waitFor(() => evalIn<boolean>(`Boolean(${noneRow})`));
+      assert.equal(await opened(), 0, "nothing is open before a pick");
+      await evalIn(`${noneRow}.querySelector(".aa-name").click()`);
+      await waitFor(() => evalIn<boolean>(loaded));
+      assert.equal(await evalIn<string>(`new URLSearchParams(location.search).get("cell")`), "\u001e");
+      await evalIn(`document.querySelector(".aa-detail .aa-close").click()`);
+      await waitFor(async () => (await opened()) === 0);
+
+      // A cell of a (none) column opens and loads.
+      await goto(page("rows=callerKey&cols=model"));
+      const noneCell = `[...document.querySelectorAll("td.aa-cell")].find((td) => td.getAttribute("aria-label")?.startsWith("e2e-none-key · (none)"))`;
+      await waitFor(() => evalIn<boolean>(`Boolean(${noneCell})`));
+      assert.equal(await opened(), 0, "nothing is open before a pick");
+      await evalIn(`${noneCell}.click()`);
+      await waitFor(() => evalIn<boolean>(loaded));
+      assert.equal(await evalIn<boolean>(`${noneCell}.classList.contains("picked-cell")`), true);
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      ledger.drop(now - 3600_000, now + 60_000, routeIn(76000, 76100));
     }
   });
 });

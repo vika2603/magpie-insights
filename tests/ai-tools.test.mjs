@@ -18,7 +18,7 @@ const itemsDescription = (toolName) => {
 
 test("chart tools: each kind takes exactly the number of items its description states, and a trend a month of days", () => {
   const description = itemsDescription("render_chart");
-  assert.equal(itemsDescription("render_dashboard"), description);
+  assert.ok(itemsDescription("render_dashboard").startsWith(description), "a panel's items take a chart's limits");
   const items = (n) => Array.from({ length: n }, (_, i) => ({ label: `d${i + 1}`, value: i, pct: 10 }));
   for (const kind of VISUAL_KINDS) {
     const stated = description.match(new RegExp(`\\b${kind} (\\d+)\\b`));

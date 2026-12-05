@@ -707,7 +707,7 @@ function analysisSnapshot(d: AnalysisData, { share, names }: ViewportInput): Vie
   if (d.cell) {
     const c = d.cell;
     const rowName = named(d.rowDim, { id: c.row, name: c.rowName || c.row });
-    const colName = c.colName ? named(d.colDim, { id: c.col, name: c.colName }) : "";
+    const colName = c.colName ? named(d.colDim, { id: c.col ?? "", name: c.colName }) : "";
     lines.push(
       `\n${t("[Selected pivot cell: {cell}]", { cell: `${rowName}${colName ? ` × ${colName}` : ""}` })}`,
       `- ${t("Cost {cost} · requests {calls} · tokens {tokens} · hit {hitRate} · TTFT {ttft} · failed {errors}", {

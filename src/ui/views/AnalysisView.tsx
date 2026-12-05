@@ -14,6 +14,7 @@ import {
   totalChange,
   unmatchedReason,
 } from "../../shared/analysisTable";
+import { cellParam } from "../../shared/cellParam";
 import type { Metric } from "../../shared/constants";
 import { EFFICIENCY, METRIC_NAMES, OTHER, RATIO_METRICS, tableColumns } from "../../shared/constants";
 import { t } from "../../shared/i18n";
@@ -195,11 +196,8 @@ function SentencePick({
   );
 }
 
-/** The URL's `cell` of a selected row or cell. */
-const cellIdOf = (c: AnalysisCell | undefined): string => {
-  if (!c) return "";
-  return c.col ? `${c.row}${SEP}${c.col}` : c.row;
-};
+/** The page's key of an open row, or of an open cell: its row and column ids joined by SEP. */
+const cellKey = (row: string, col?: string): string => (col === undefined ? row : `${row}${SEP}${col}`);
 
 /** Text around a picker, from a sentence such as "rows by {dim}". */
 const around = (text: string, slot: string): [string, string] => {
@@ -241,17 +239,24 @@ export function AnalysisView({
   const fmtValue = (k: string, v: number | null | undefined) => (phone ? fmtShort(k, v) : fmtMetric(k, v));
 
   /* ---- The open details: a pick shows at once, before the page with its figures arrives ---- */
-  const loadedId = cellIdOf(d.cell);
-  // null follows the URL; "" is a close and an id a pick, both until the page they asked for arrives.
-  const [pending, setPending] = useState<string | null>(null);
+  // null when nothing is open: a row's id may be empty, as a dimension's "(none)" row is.
+  const loadedId = d.cell ? cellKey(d.cell.row, d.cell.col) : null;
+  // undefined follows the URL; null is a close and a key a pick, both until the page they asked for arrives.
+  const [pending, setPending] = useState<string | null | undefined>(undefined);
   // Each page that arrives settles a pick.
-  useEffect(() => setPending(null), [d]);
-  const openId = pending ?? loadedId;
-  const [openRow, openCol = ""] = openId ? openId.split(SEP) : [""];
-  const toggle = (id: string) => {
-    const next = openId === id ? "" : id;
+  useEffect(() => setPending(undefined), [d]);
+  const openId = pending === undefined ? loadedId : pending;
+  const sepAt = openId === null ? -1 : openId.indexOf(SEP);
+  const openRow = sepAt < 0 ? openId : (openId?.slice(0, sepAt) ?? null);
+  const openCol = sepAt < 0 ? undefined : openId?.slice(sepAt + 1);
+  const toggle = (row: string, col?: string) => {
+    const next = openId === cellKey(row, col) ? null : cellKey(row, col);
     setPending(next);
-    onGo({ cell: next || null }, { replace: true });
+    onGo({ cell: next === null ? null : cellParam(row, col) }, { replace: true });
+  };
+  const close = () => {
+    setPending(null);
+    onGo({ cell: null }, { replace: true });
   };
 
   /* ---- Row order: kept while the details are open or the pointer is on the table, so a refresh moves nothing ---- */
@@ -597,7 +602,7 @@ export function AnalysisView({
   };
 
   const detailRow = (r: AnalysisRow) => {
-    const col = openCol ? d.columns.find((c) => c.id === openCol) : undefined;
+    const col = openCol === undefined ? undefined : d.columns.find((c) => c.id === openCol);
     const cell = d.cell && loadedId === openId ? d.cell : undefined;
     return (
       <tr key={`${r.id}${SEP}detail`} className="sub aa-detail-row">
@@ -606,13 +611,13 @@ export function AnalysisView({
             d={d}
             cell={cell}
             rowName={dimName(d.rowDim, r)}
-            colName={col ? dimName(d.colDim, col) : openCol}
-            prev={prevOf(d, openCol ? openId : openRow, Boolean(openCol))}
+            colName={col ? dimName(d.colDim, col) : (openCol ?? "")}
+            prev={prevOf(d, openId ?? "", openCol !== undefined)}
             deltaText={deltaText}
             phone={phone}
             totalCost={totalCost}
             onGo={onGo}
-            onClose={() => toggle(openId)}
+            onClose={close}
             onOpenPicker={onOpenPicker}
             onShowTip={onShowTip}
             onHideTip={onHideTip}
@@ -626,8 +631,13 @@ export function AnalysisView({
     const open = openRow === r.id;
     const delta = cmp ? rowDelta(r) : null;
     return (
-      <tr key={r.id} className={open && !openCol ? "picked" : undefined} aria-expanded={open || undefined}>
-        <td className="aa-name" role="button" aria-pressed={open && !openCol} {...pressable(() => toggle(r.id))}>
+      <tr key={r.id} className={open && openCol === undefined ? "picked" : undefined} aria-expanded={open || undefined}>
+        <td
+          className="aa-name"
+          role="button"
+          aria-pressed={open && openCol === undefined}
+          {...pressable(() => toggle(r.id))}
+        >
           {rowName(r)}
         </td>
         <td className="n aa-total">
@@ -648,7 +658,7 @@ export function AnalysisView({
               </td>
             );
           }
-          const id = `${r.id}${SEP}${c.id}`;
+          const id = cellKey(r.id, c.id);
           const v = shownValue(r, c);
           const step = heat.get(id);
           const label = x.calls ? fmtShown(v) : t("Rejected {n} times", { n: fmtCount(x.rejected) });
@@ -661,7 +671,7 @@ export function AnalysisView({
               aria-label={`${dimName(d.rowDim, r)} · ${dimName(d.colDim, c)}: ${label}`}
               onMouseMove={(e) => onShowTip(tipFor(r, c, x, id), e)}
               onMouseLeave={onHideTip}
-              {...pressable(() => toggle(id))}
+              {...pressable(() => toggle(r.id, c.id))}
             >
               {label}
             </td>

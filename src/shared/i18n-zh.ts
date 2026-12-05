@@ -124,6 +124,26 @@ export const ZH: Record<string, string> = {
   "Draw data chart": "绘制数据图表",
   "Draw dashboard": "绘制仪表盘",
   "Dashboard · {title} · {n} panels": "仪表盘 · {title} · {n} 个面板",
+  "Range of the dashboard's figures": "仪表盘数据的时间范围",
+  "As drawn": "按原样",
+  "Put this filter back": "恢复此筛选",
+  "Show {title} full width": "全宽查看 {title}",
+  "Could not read the dashboard again": "无法重新读取仪表盘",
+  "Unknown key": "未知 Key",
+  "Could not read this panel's figures": "无法读取此面板的数据",
+  "This dashboard's panels could not be read": "无法读取此仪表盘的面板",
+  "A heatmap by {dim} has too many cells for this range; pick a shorter range":
+    "按{dim}的热力图在这段时间内格子太多，请选更短的时间范围",
+  "Draw a dashboard": "绘制仪表盘",
+  "Dashboard of this week": "本周仪表盘",
+  "Where did spend go": "花费去哪了",
+  "Failures by account": "各账号的失败",
+  "Draw a dashboard of the last 7 days: the key figures with their change, daily cost stacked by model, the costliest gateway keys, and when requests come in by weekday and hour.":
+    "绘制最近 7 天的仪表盘：关键指标及其变化、按模型堆叠的每日费用、花费最高的网关 Key，以及按星期和小时分布的请求时段。",
+  "Draw a dashboard of where the spend of the last 7 days went: cost by gateway key, by model and by provider, daily cost stacked by model, and a table of the costliest keys with their requests, cache hit rate and cost per request. Then tell me what drove it.":
+    "绘制最近 7 天花费去向的仪表盘：按网关 Key、模型和供应商的费用，按模型堆叠的每日费用，以及花费最高的 Key 的请求数、缓存命中率和单次费用表。然后告诉我花费的主要来源。",
+  "Draw a dashboard of failures by upstream account over the last 7 days: failed requests and failure rate per account, and failures over time stacked by account. Then tell me what to do about the worst one.":
+    "绘制最近 7 天各上游账号失败情况的仪表盘：每个账号的失败请求数和失败率，以及按账号堆叠的失败趋势。然后告诉我最严重的那个该怎么处理。",
   "Local magpie executable not found ({path})": "未找到本机 magpie 可执行文件（{path}）",
   Done: "完成",
   "Unknown read-only tool: {name}": "未知只读工具：{name}",

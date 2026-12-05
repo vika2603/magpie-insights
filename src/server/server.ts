@@ -111,6 +111,7 @@ const FETCH_OPS: Record<string, OpName> = {
   "ai-packet": "packet",
   "export-table": "export",
   session: "session",
+  "ai-dashboard": "dashboard",
   settings: "settings",
   ping: "ping",
   version: "version",

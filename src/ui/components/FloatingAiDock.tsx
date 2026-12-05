@@ -1,6 +1,6 @@
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
+import { msg, t } from "../../shared/i18n";
 import type { ViewportContext } from "../../shared/viewport";
 import { useLiveText } from "../aiLive";
 import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
@@ -50,6 +50,28 @@ interface WinBox {
 
 /** The window's edges away from the ball: the left one sets its width, the far one its height, the corner both. */
 type ResizeEdge = "w" | "far" | "corner";
+
+/** Dashboards an empty chat offers to draw, whatever the page shows; marked with msg() and shown through t(). */
+const DASHBOARD_PROMPTS: readonly { title: string; prompt: string }[] = [
+  {
+    title: msg("Dashboard of this week"),
+    prompt: msg(
+      "Draw a dashboard of the last 7 days: the key figures with their change, daily cost stacked by model, the costliest gateway keys, and when requests come in by weekday and hour.",
+    ),
+  },
+  {
+    title: msg("Where did spend go"),
+    prompt: msg(
+      "Draw a dashboard of where the spend of the last 7 days went: cost by gateway key, by model and by provider, daily cost stacked by model, and a table of the costliest keys with their requests, cache hit rate and cost per request. Then tell me what drove it.",
+    ),
+  },
+  {
+    title: msg("Failures by account"),
+    prompt: msg(
+      "Draw a dashboard of failures by upstream account over the last 7 days: failed requests and failure rate per account, and failures over time stacked by account. Then tell me what to do about the worst one.",
+    ),
+  },
+];
 
 const STORAGE_KEY = "magpie_coai_geom_v3";
 const BALL = 44;
@@ -639,6 +661,22 @@ export function FloatingAiDock({
                   }}
                 >
                   <span>{s.title}</span>
+                  <ArrowIcon dir="upRight" />
+                </button>
+              ))}
+              <div className="coai-empty-tip coai-empty-group">{t("Draw a dashboard")}</div>
+              {DASHBOARD_PROMPTS.map((s) => (
+                <button
+                  key={s.title}
+                  type="button"
+                  className="coai-suggest"
+                  data-dash-prompt
+                  onClick={() => {
+                    autoScrollRef.current = true;
+                    actions.send(t(s.prompt));
+                  }}
+                >
+                  <span>{t(s.title)}</span>
                   <ArrowIcon dir="upRight" />
                 </button>
               ))}

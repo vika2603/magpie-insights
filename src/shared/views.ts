@@ -330,7 +330,8 @@ export interface CellPart {
 
 export type AnalysisCell = Stat & {
   row: string;
-  col: string;
+  /** The open cell's column; absent when a row is open. Either id may be empty: a dimension's "(none)". */
+  col?: string;
   rowName: string;
   colName: string;
   bucket: Bucket;

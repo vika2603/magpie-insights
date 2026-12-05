@@ -312,6 +312,21 @@ export type VisualKind = (typeof VISUAL_KINDS)[number];
 export const VISUAL_TONES = ["default", "ok", "warn", "danger"] as const;
 export type VisualTone = (typeof VISUAL_TONES)[number];
 
+/**
+ * Kinds of a dashboard panel: a chart's, then a stacked trend, a heatmap, a table of several metrics, key figures
+ * each with a sparkline and its change against the previous period, and a short note.
+ */
+export const PANEL_KINDS = [...VISUAL_KINDS, "stack", "heatmap", "table", "stat", "note"] as const;
+export type PanelKind = (typeof PANEL_KINDS)[number];
+
+/** Panel kinds whose figures come only from a ledger query. */
+export const QUERY_ONLY_KINDS: readonly PanelKind[] = ["stack", "heatmap"];
+/** Panel kinds that may draw a ledger query; quotas (progress), copied key figures (kpis) and notes may not. */
+export const QUERY_KINDS: readonly PanelKind[] = ["bar", "donut", "trend", "stack", "heatmap", "table", "stat"];
+
+export const NOTE_TONES = ["info", "warning", "good"] as const;
+export type NoteTone = (typeof NOTE_TONES)[number];
+
 /** Gateway-key id used for requests made without a gateway key. */
 export const NONE_KEY = "none";
 

@@ -12,6 +12,7 @@ import type {
   AiThreadView,
   ConfigPublicView,
   ConfigValues,
+  DashboardQueryResponse,
   FilterState,
   PageState,
   SettingsFetchResponse,
@@ -48,6 +49,7 @@ import type { MagpieSource } from "./magpie.ts";
 import { ApiError, Magpie, TextError } from "./magpie.ts";
 import { uiBuild } from "./page.ts";
 import { createSessionReader, defaultSessionSources, type SessionSources } from "./sessions.ts";
+import { MAX_PANELS, panelFigures, parsePageQuery, showDashboard } from "./tools/index.ts";
 import { errorCode, localDate, safeErrorMessage } from "./util.ts";
 import { buildCopyPacket, dayOptions, filterOptions, filtersOf, parseFilter, viewContext } from "./views/index.ts";
 
@@ -95,6 +97,7 @@ export type OpName =
   | "packet"
   | "export"
   | "session"
+  | "dashboard"
   | "settings"
   | "test-settings"
   | "save-settings"
@@ -262,6 +265,11 @@ export function createOps(options: OpsOptions): Ops {
   const { magpie, magpieBin, configStore, onUrlChanged } = options;
   let ledger = options.ledger;
   let aiStore = options.aiStore;
+  // Threads are sent with their dashboards' query-bound panels read from the current ledger.
+  const showOn = (store: AiStore): void => {
+    store.showDashboard = (item) => showDashboard(item, { magpie, ledger });
+  };
+  showOn(aiStore);
   let source = options.source;
   let aiModel = options.aiModel;
   // Changes go through magpie's management API with the admin key; without one, only the local CLI can make them.
@@ -640,6 +648,28 @@ export function createOps(options: OpsOptions): Ops {
     // One session's conversation, or its requests where no source has the text (sessions.ts).
     session: async ({ q }) => readSession(q),
 
+    // The figures of a dashboard's query-bound panels, read again with the range and filters the reader set: `panels`
+    // is a JSON list of each panel's kind and query. A query that cannot be read answers its own error.
+    dashboard: async (input) => {
+      let raw: unknown;
+      try {
+        raw = JSON.parse(arg(input, "panels") || "[]");
+      } catch {
+        raw = null;
+      }
+      if (!Array.isArray(raw) || !raw.length || raw.length > MAX_PANELS)
+        return ok({ error: t("This dashboard's panels could not be read") }, 400);
+      const panels = raw.map((x) => {
+        try {
+          const { kind, query } = parsePageQuery(x);
+          return panelFigures(kind, query, { magpie, ledger });
+        } catch (e) {
+          return { items: [], unit: "", error: safeErrorMessage(e) };
+        }
+      });
+      return ok({ panels } satisfies DashboardQueryResponse);
+    },
+
     settings: async () =>
       ok({
         config: settingsView(),
@@ -714,7 +744,10 @@ export function createOps(options: OpsOptions): Ops {
           if (typeof onUrlChanged === "function") {
             const swapped = onUrlChanged(eff);
             if (swapped?.ledger) ledger = swapped.ledger;
-            if (swapped?.aiStore) aiStore = swapped.aiStore;
+            if (swapped?.aiStore) {
+              aiStore = swapped.aiStore;
+              showOn(aiStore);
+            }
           } else {
             ledger.poll().catch(() => {});
           }

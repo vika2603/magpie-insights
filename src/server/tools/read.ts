@@ -71,22 +71,31 @@ function makeQueryParams(args: ToolArgs): { q: URLSearchParams; days: number | n
 }
 
 /** A filter argument: the page's parameter syntax, or a list of values of which any matches. */
-function filterArg(v: unknown): FilterSpec | null {
+export function filterArg(v: unknown): FilterSpec | null {
   if (!Array.isArray(v)) return parseFilterValue(v);
   const values = v.filter((x) => typeof x === "string" || typeof x === "number").map(String);
   return parseFilterValue(formatFilterValue(values));
 }
 
-/** View context for the tool's filters; gateway keys may be given by name. */
-async function viewContext(args: ToolArgs, { magpie, ledger }: ToolContext): Promise<ViewContext> {
-  const resolved = { ...args };
+/** The `callerKey` filter of `args` with each gateway key given by name turned into its id; null without one. */
+export async function keyFilterIds(args: ToolArgs, { magpie, ledger }: Pick<ToolContext, "magpie" | "ledger">) {
   const keys = filterArg(args.callerKey);
-  if (keys) {
-    const ids = await Promise.all(keys.values.map(async (v) => (await resolveKey(v, magpie, ledger)).id));
-    resolved.callerKey = formatFilterValue(ids, keys.exclude);
-  }
-  const { q, days } = makeQueryParams(resolved);
-  const now = Date.now();
+  if (!keys) return null;
+  const ids = await Promise.all(keys.values.map(async (v) => (await resolveKey(v, magpie, ledger)).id));
+  return formatFilterValue(ids, keys.exclude);
+}
+
+/**
+ * View context for a period and filters as the usage tools take them, gateway keys by id; throws naming the accepted
+ * values when the period is not one.
+ */
+export function periodContext(
+  args: ToolArgs,
+  magpie: ToolContext["magpie"],
+  ledger: ToolContext["ledger"],
+  now = Date.now(),
+): ViewContext {
+  const { q, days } = makeQueryParams(args);
   const ctx = queryContext(magpie, ledger, q, now);
   if (days !== null) {
     const ui: FilterState = { ...ctx.ui, range: "days", days };
@@ -100,6 +109,12 @@ async function viewContext(args: ToolArgs, { magpie, ledger }: ToolContext): Pro
       ),
     );
   return ctx;
+}
+
+/** View context for the tool's filters; gateway keys may be given by name. */
+async function viewContext(args: ToolArgs, toolCtx: ToolContext): Promise<ViewContext> {
+  const keys = await keyFilterIds(args, toolCtx);
+  return periodContext(keys === null ? args : { ...args, callerKey: keys }, toolCtx.magpie, toolCtx.ledger);
 }
 
 /** The range and filters a tool's answer covers, with the window's start and end. */
@@ -125,7 +140,7 @@ const filterProp = (what: string) => ({
 });
 
 /** Filters of the usage tools. */
-const FILTER_PROPERTIES = {
+export const FILTER_PROPERTIES = {
   callerKey: filterProp("gateway key ID or name"),
   model: filterProp("model name"),
   provider: filterProp("provider ID"),
@@ -134,7 +149,7 @@ const FILTER_PROPERTIES = {
   status: filterProp("HTTP status code"),
 };
 
-const PERIOD_PROPERTY = {
+export const PERIOD_PROPERTY = {
   type: "string",
   description: `Time range, default today: today, yesterday, tonight (since the latest 18:00), 24h, 7d or 30d (from midnight 6 or 29 days ago until now), all; <n>h for the last n hours until now (up to ${MAX_HOURS}), such as 36h; <n>d for n whole days ending today so far, from midnight as 7d and 30d (up to ${MAX_DAYS}), such as 14d; or whole days from..to such as 2026-12-01..2026-12-03`,
 };
@@ -236,7 +251,7 @@ const queryUsage = defineReadTool({
     }),
 });
 
-const PIVOT_DIMS: readonly string[] = [...FILTERS, ...TIME_DIMS];
+export const PIVOT_DIMS: readonly string[] = [...FILTERS, ...TIME_DIMS];
 const METRIC_UNITS: Partial<Record<Metric, string>> = {
   cost: "USD",
   avgCost: "USD per priced request",

@@ -136,9 +136,15 @@ export interface NamesSource {
  * until then, and while it cannot be reached, accounts keep their own names, and a later call has the aliases.
  */
 export async function currentNames(magpie: NamesSource | null | undefined): Promise<AccountNames> {
-  if (typeof magpie?.latest === "function") return accountNames(magpie.latest<AccountsResponse>("accounts")?.data);
+  const latest = latestNames(magpie);
+  if (latest) return latest;
   const res = magpie?.accounts ? await magpie.accounts().catch(() => null) : null;
   return accountNames(res?.data);
+}
+
+/** currentNames without waiting: null from a client that keeps no answers, as a test's stub may be. */
+export function latestNames(magpie: NamesSource | null | undefined): AccountNames | null {
+  return typeof magpie?.latest === "function" ? accountNames(magpie.latest<AccountsResponse>("accounts")?.data) : null;
 }
 
 export interface AccountInfo {

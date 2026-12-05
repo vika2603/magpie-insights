@@ -8,6 +8,7 @@ import { createOps } from "../src/server/ops.ts";
 import { OTHER } from "../src/server/stats.ts";
 import { executeReadTool, summarizeToolResult } from "../src/server/tools/index.ts";
 import { rowChange } from "../src/shared/analysisTable.ts";
+import { cellParam, parseCellParam } from "../src/shared/cellParam.ts";
 import { setLangSource } from "../src/shared/i18n.ts";
 import { tableCsv } from "../src/shared/tableExport.ts";
 import { atNoon, DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
@@ -167,6 +168,55 @@ test("analysis: a cell breaks down by the one dimension asked for, else the firs
   assert.deepEqual(offAxes.cell.partDims, ["model"]);
   const axis = await pivotOf(rows, "period=7d&rows=provider&cols=account&cell=claude%1Fx%40a&parts=account");
   assert.deepEqual(axis.cell.partDims, ["agent"], "an axis is no breakdown");
+});
+
+test('analysis: a "(none)" row or column opens like any other, and an open row carries no column', async () => {
+  const now = Date.now() - HOUR;
+  const rows = [
+    req(now, { model: "", cost: 1 }),
+    req(now + 1, { model: "", callerKeyId: "k2", callerKeyName: "K2", cost: 2 }),
+    req(now + 2, { cost: 4 }),
+    req(now + 3, { callerKeyId: "k2", callerKeyName: "K2", cost: 8 }),
+  ];
+  const byModel = "period=7d&rows=model&cols=callerKey";
+  const byKey = "period=7d&rows=callerKey&cols=model";
+  const listed = await pivotOf(rows, byModel);
+  assert.ok(
+    listed.rows.some((r) => r.id === ""),
+    "the rows have a (none) row",
+  );
+  assert.equal(listed.cell, undefined, "nothing is open without a cell");
+  assert.ok(
+    (await pivotOf(rows, byKey)).columns.some((c) => c.id === ""),
+    "the columns have a (none) column",
+  );
+
+  const open = (query, cell) => pivotOf(rows, `${query}&cell=${encodeURIComponent(cell)}`);
+  const noneRow = await open(byModel, cellParam(""));
+  assert.deepEqual([noneRow.cell.row, "col" in noneRow.cell, noneRow.cell.calls, noneRow.cell.cost], ["", false, 2, 3]);
+  const noneCell = await open(byModel, cellParam("", "k2"));
+  assert.deepEqual([noneCell.cell.row, noneCell.cell.col, noneCell.cell.calls, noneCell.cell.cost], ["", "k2", 1, 2]);
+  const noneCol = await open(byKey, cellParam("k1", ""));
+  assert.deepEqual([noneCol.cell.row, noneCol.cell.col, noneCol.cell.calls, noneCol.cell.cost], ["k1", "", 1, 1]);
+  const row = await open(byModel, cellParam("m1"));
+  assert.deepEqual([row.cell.row, "col" in row.cell, row.cell.calls], ["m1", false, 2]);
+  // an address written before empty ids were marked keeps naming the (none) column
+  const old = await open(byKey, "k1\u001f");
+  assert.deepEqual([old.cell.col, old.cell.calls], ["", 1]);
+
+  assert.equal(parseCellParam(""), null);
+  for (const [r, c] of [
+    ["", undefined],
+    ["m1", undefined],
+    ["", ""],
+    ["m1", ""],
+    ["", "k1"],
+    ["m1", "k1"],
+  ]) {
+    const back = parseCellParam(cellParam(r, c));
+    assert.deepEqual([back.row, back.col], [r, c], JSON.stringify([r, c]));
+    assert.ok(cellParam(r, c), "a parameter that names something is never empty");
+  }
 });
 
 test("analysis: a date compares with the date as far before it as the baseline lies", async () => {

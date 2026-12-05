@@ -1,6 +1,16 @@
 // Data shapes exchanged between the service and the page.
 import type { AccountNames } from "./accountNames.ts";
-import type { FilterKey, RangeKind, ViewId, VisualKind, VisualTone } from "./constants.ts";
+import type {
+  DimensionId,
+  FilterKey,
+  Metric,
+  NoteTone,
+  PanelKind,
+  RangeKind,
+  ViewId,
+  VisualKind,
+  VisualTone,
+} from "./constants.ts";
 import type { PageClock } from "./days.ts";
 import type { DayOption, FilterOptions, ViewDataMap } from "./views.ts";
 
@@ -191,6 +201,16 @@ export interface VisualDataPoint {
   valueText: string;
   sub: string;
   tone: VisualTone;
+  /** A stat panel's figure in the previous period, which its change is against; null when it had none. */
+  prev?: number | null;
+  /** A stat panel's sparkline: the figure in each bucket of its range, oldest first. */
+  spark?: (number | null)[];
+  /** The metric a query-bound panel's figure is, which the page formats it by. */
+  metric?: Metric;
+  /** A query-bound panel's row as filters take it (OTHER for the merged rest), which the page names accounts by. */
+  id?: string;
+  /** The page's tooltip of the label where it says more, as an account's alias with its own name. */
+  tip?: string;
 }
 
 /** Declarative chart; plain data, never HTML or script. */
@@ -207,9 +227,112 @@ export interface VisualPayload extends VisualChart {
   role: "visual";
 }
 
-/** A chart in a dashboard, with the columns it takes of a wide dashboard's 4; a narrower dashboard caps it at its own. */
-export interface DashboardPanel extends VisualChart {
+/**
+ * The ledger query a dashboard panel draws, in pivot_usage's terms. The service runs it each time the reply is shown,
+ * so the figures are the ledger's.
+ */
+export interface PanelQuery {
+  /**
+   * The bars, slices or table rows; a heatmap's rows; the time axis of a trend or stacked trend (hour, day or week),
+   * "" to follow the range.
+   */
+  row: DimensionId | "";
+  /** A stacked trend's series or a heatmap's columns; "" for none. */
+  col: DimensionId | "";
+  metric: Metric;
+  /** A table's columns or a stat panel's figures; just `metric` for the other kinds. */
+  metrics: Metric[];
+  /** Order of the rows as pivot_usage takes it; "" ranks them by the metric. */
+  sort: string;
+  /** Rows listed; the rest are merged into one Other row. */
+  limit: number;
+  /** pivot_usage's period, such as today, 7d, 36h or 2026-12-01..2026-12-03. */
+  period: string;
+  /** Filters in the page's parameter syntax; gateway keys by id. */
+  filters: Partial<Record<FilterKey, string>>;
+}
+
+/** A row or column of a query-bound panel: `id` as filters take it (OTHER for the merged rest), `label` as shown. */
+export interface PanelAxisItem {
+  id: string;
+  label: string;
+  /** A second part of the name, such as an account's provider. */
+  extra?: string;
+  /** The page's tooltip of the label where it says more, as an account's alias with its own name. */
+  tip?: string;
+}
+
+/** A table panel's column: a metric's figures when query-bound, or text copied by the model. */
+export interface PanelColumn {
+  label: string;
+  metric?: Metric;
+}
+
+export interface PanelTableRow {
+  label: string;
+  /** Present on a query-bound table, as filters take it. */
+  id?: string;
+  extra?: string;
+  /** The page's tooltip of the label where it says more, as an account's alias with its own name. */
+  tip?: string;
+  /** By `columns`: a figure of the column's metric, text copied by the model, or null for none. */
+  cells: (number | string | null)[];
+  tone?: VisualTone;
+}
+
+/** A stacked trend's figures: one value per bucket of `x` in each series, the merged rest last. */
+export interface PanelStack {
+  /** Buckets of the range in time order, each a date, an hour (YYYY-MM-DDTHH:00) or a week's Monday. */
+  x: string[];
+  hourly: boolean;
+  series: (PanelAxisItem & { values: number[] })[];
+}
+
+/** A heatmap's figures: `cells[r][c]` is row r's value in column c, null without requests. */
+export interface PanelHeat {
+  rows: PanelAxisItem[];
+  cols: PanelAxisItem[];
+  cells: (number | null)[][];
+}
+
+/**
+ * A panel of a dashboard. A panel of a chart kind is the chart; the other kinds carry their own figures. A query-bound
+ * panel carries its `query`, and its figures are filled from the ledger whenever the reply is shown, never kept. Its
+ * place on a wide dashboard's grid is its width of 12 columns, its height in row units and whether it starts a row;
+ * the page fits it to a narrower dashboard (shared/dashLayout.ts).
+ */
+export interface DashboardPanel extends Omit<VisualChart, "kind"> {
+  kind: PanelKind;
+  /** Its width as a quarter of a wide dashboard, the only width of a reply drawn before `w`. */
   span: 1 | 2 | 3 | 4;
+  /** Columns of 12, 1 to 12; absent on a reply drawn before it, which `span` gives three times. */
+  w?: number;
+  /** Row units, 1 to 4; absent on a reply drawn before it, which is 1. */
+  h?: number;
+  /** Starts a fresh row, below every panel before it. */
+  newRow?: true;
+  query?: PanelQuery;
+  /** Why a query-bound panel has no figures this time, in the reader's language. */
+  error?: string;
+  /** The range a query-bound panel's figures cover, as the page names it. */
+  range?: string;
+  /** What its figures are compared with, as the page names it; "" without a comparison. */
+  compare?: string;
+  /** A table's columns and rows. */
+  columns?: PanelColumn[];
+  rows?: PanelTableRow[];
+  stack?: PanelStack;
+  heat?: PanelHeat;
+  /** A note panel's text and tone. */
+  text?: string;
+  noteTone?: NoteTone;
+}
+
+/** A heading over the next `count` panels of a dashboard, which have a grid of their own. */
+export interface DashboardSection {
+  title: string;
+  note: string;
+  count: number;
 }
 
 /** Related charts laid out as one dashboard, produced by the `render_dashboard` tool. */
@@ -217,7 +340,26 @@ export interface AiDashboardItem {
   role: "dashboard";
   title: string;
   subtitle: string;
+  /** Every panel in reading order, those of all sections. */
   panels: DashboardPanel[];
+  /** The sections the panels fall in, in order; absent on a dashboard of one grid. */
+  sections?: DashboardSection[];
+  /**
+   * Names of the gateway keys its queries filter by, by id, as the key list has them when the dashboard is shown;
+   * never kept in the thread.
+   */
+  keyNames?: Record<string, string>;
+}
+
+/** The figures of a query-bound panel as its query reads them from the ledger, which replace the panel's own. */
+export type PanelFigures = Pick<
+  DashboardPanel,
+  "unit" | "items" | "error" | "range" | "compare" | "columns" | "rows" | "stack" | "heat"
+>;
+
+/** Answer of the `ai-dashboard` operation: the figures of each query it was given, in its order. */
+export interface DashboardQueryResponse {
+  panels: PanelFigures[];
 }
 
 /**

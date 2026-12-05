@@ -8,6 +8,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { localeTag, msg, t } from "../../shared/i18n.ts";
 import type {
+  AiDashboardItem,
   AiEventName,
   AiImageRef,
   AiItem,
@@ -262,6 +263,11 @@ export class AiStore {
   private saving = new Map<string, number>();
   /** Resolves once the images that no thread in the file names at load are removed. */
   readonly swept: Promise<void>;
+  /**
+   * A dashboard as the page is sent it: its query-bound panels with their figures read now. The thread keeps the
+   * dashboard as drawn, so the figures are never stored. Without it a dashboard is sent as drawn.
+   */
+  showDashboard: ((item: AiDashboardItem) => AiDashboardItem) | null = null;
 
   constructor(max = 20, filePath: string | null = null) {
     this.max = max;
@@ -554,6 +560,11 @@ export class AiStore {
     }
   }
 
+  /** An item of a thread as the page is sent it; see showDashboard. */
+  shown(item: AiItem): AiItem {
+    return item.role === "dashboard" && this.showDashboard ? this.showDashboard(item) : item;
+  }
+
   serialize(t: AiThread | null | undefined): AiThreadView | null {
     if (!t) return null;
     return {
@@ -567,7 +578,7 @@ export class AiStore {
       statusText: t.statusText,
       streamingText: t.streamingText,
       error: shown(t.error),
-      items: t.items,
+      items: this.showDashboard ? t.items.map((x) => this.shown(x)) : t.items,
       updatedAt: new Date(t.updatedAt).toLocaleTimeString(localeTag(), { hour12: false }),
     };
   }

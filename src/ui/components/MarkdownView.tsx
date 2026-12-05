@@ -44,10 +44,10 @@ function numberColumns(head: string[], rows: string[][]): boolean[] {
 }
 
 /**
- * A reply's table. Its text cells wrap, so it fits a phone unless its columns are too many or a word too long; then
- * it scrolls sideways in its box, with the right edge fading while columns lie out of view there.
+ * A box that scrolls its table sideways when the table is wider than it, marking the sides that have columns out of
+ * view (`more-left`, `more-right`) for its fade.
  */
-function MdTable({ head, rows }: { head: string[]; rows: string[][] }) {
+export function EdgeScroll({ className, children }: { className: string; children: React.ReactNode }) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [more, setMore] = useState("");
   const markEdges = () => {
@@ -66,10 +66,22 @@ function MdTable({ head, rows }: { head: string[]; rows: string[][] }) {
     if (box.firstElementChild) ro.observe(box.firstElementChild);
     return () => ro.disconnect();
   }, []);
+  return (
+    <div ref={boxRef} className={`scroll ${className}${more}`} onScroll={markEdges}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * A reply's table. Its text cells wrap, so it fits a phone unless its columns are too many or a word too long; then
+ * it scrolls sideways in its box, with the right edge fading while columns lie out of view there.
+ */
+function MdTable({ head, rows }: { head: string[]; rows: string[][] }) {
   const num = numberColumns(head, rows);
   const n = (ci: number) => (num[ci] ? "n" : undefined);
   return (
-    <div ref={boxRef} className={`scroll md-table${more}`} onScroll={markEdges}>
+    <EdgeScroll className="md-table">
       <table>
         <thead>
           <tr>
@@ -92,7 +104,7 @@ function MdTable({ head, rows }: { head: string[]; rows: string[][] }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </EdgeScroll>
   );
 }
 

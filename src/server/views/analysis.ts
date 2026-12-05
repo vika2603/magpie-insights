@@ -4,6 +4,7 @@
 
 import { type AccountNames, accountName } from "../../shared/accountNames.ts";
 import { sortFits } from "../../shared/analysisTable.ts";
+import { parseCellParam } from "../../shared/cellParam.ts";
 import type { DimensionId, Metric } from "../../shared/constants.ts";
 import { DAY, HOUR, METRIC_GROUPS, METRICS, RATIO_METRICS } from "../../shared/constants.ts";
 import { t } from "../../shared/i18n.ts";
@@ -61,7 +62,7 @@ export interface AnalysisOptions {
   /** Column dimension; an empty string means no columns, undefined the default. */
   col?: string;
   metric?: string;
-  /** Selected cell: row id, then U+001F and the column id when there are columns. */
+  /** Selected row or cell, as the `cell` parameter names it (shared/cellParam.ts). */
   cell?: string;
   /** Lists every row and column (up to a ceiling) instead of the top 40 and 8, and keeps fine time columns. */
   all?: boolean;
@@ -111,7 +112,7 @@ function cellOut(s: Stat, m: Metric): PivotCell {
  * The order named by `sort` (see AnalysisOptions), or null for the ranking. `prev` holds each row's
  * metric in the previous period; a delta needs it. `nameOf` is a row's name as the page shows it.
  */
-function orderOf(
+export function orderOf(
   sort: string,
   m: Metric,
   prev: Map<string, number | null> | null,
@@ -152,7 +153,7 @@ function orderOf(
  * which has no counterpart there. Null when the windows do not line up so; any other dimension's values stay as they
  * are.
  */
-function shiftOf(
+export function shiftOf(
   dim: DimensionId | "",
   win: TimeWindow,
   prev: TimeWindow,
@@ -197,6 +198,22 @@ function shiftOf(
     }
     return out;
   };
+}
+
+/** The baseline's metric of each row of `rowDim`, by the id of the row it is compared with (shiftOf), which a change sorts by. */
+export function baselineByRow(
+  prevRows: Rows,
+  rowDim: DimensionId,
+  m: Metric,
+  shiftRow: (id: string) => string | null,
+  latency: boolean,
+): Map<string, number | null> {
+  return new Map(
+    group(prevRows, rowDim, "", latency).flatMap((x): [string, number | null][] => {
+      const id = shiftRow(x.id);
+      return id === null ? [] : [[id, metricOf(x.stat, m)]];
+    }),
+  );
 }
 
 /**
@@ -323,12 +340,7 @@ export function analysis(
     sortFits(sort, { metric: m, split: Boolean(asked), compare: Boolean(prevWin), rowsMatched: Boolean(shiftRow) });
   const prevByRow =
     fits && /^-?delta$/.test(sort) && prevRows && shiftRow
-      ? new Map(
-          group(prevRows, rowDim, "", latency).flatMap((x): [string, number | null][] => {
-            const id = shiftRow(x.id);
-            return id === null ? [] : [[id, metricOf(x.stat, m)]];
-          }),
-        )
+      ? baselineByRow(prevRows, rowDim, m, shiftRow, latency)
       : null;
   const nameOf =
     rowDim === "account" && names ? (r: PivotRowView) => accountName(names, r.id, r.name, true) : undefined;
@@ -400,8 +412,9 @@ export function analysis(
       bytes = JSON.stringify(data).length;
     }
   }
-  if (!cell) return data;
-  const [rid, cid] = cell.split("\u001f") as [string, string | undefined];
+  const picked = parseCellParam(cell);
+  if (!picked) return data;
+  const { row: rid, col: cid } = picked;
   // OTHER stands for the values not listed on their own.
   const shownRows = new Set(p.rows.map((x) => x.id));
   const shownCols = new Set(p.columns.map((x) => x.id));
@@ -425,7 +438,7 @@ export function analysis(
   const partDims = partDim ? [partDim] : [];
   data.cell = {
     row: rid,
-    col: cid ?? "",
+    ...(cid === undefined ? {} : { col: cid }),
     rowName: p.rows.find((x) => x.id === rid)?.name || rid,
     colName: p.columns.find((x) => x.id === cid)?.name || "",
     ...st,

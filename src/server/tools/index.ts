@@ -1,18 +1,23 @@
 // The AI assistant's tool registry. Schemas, labels, tool sets and dispatch are all derived from
 // the specs in read.ts, sessionContent.ts, chart.ts and write/, so a tool is defined in exactly one place.
+import type { AccountNames } from "../../shared/accountNames.ts";
 import { t } from "../../shared/i18n.ts";
 import type { AiDashboardItem, VisualPayload } from "../../shared/types.ts";
+import { currentNames } from "../lookup.ts";
 import type { ToolDefinition } from "../magpie.ts";
 import type { DayClock } from "../util.ts";
 import { modelStamp } from "../util.ts";
 import { CHART_TOOL, DASHBOARD_TOOL } from "./chart.ts";
+import { bindQueries, showDashboard } from "./panels.ts";
 import { READ_TOOL_SPECS } from "./read.ts";
 import { SESSION_CONTENT_TOOL } from "./sessionContent.ts";
 import type { ChartRendered, DashboardRendered, DrawToolSpec, ToolArgs, ToolContext, ToolSpec } from "./types.ts";
 import { WRITE_TOOL_SPECS } from "./write/index.ts";
 
-export { buildChartView, buildDashboardView } from "./chart.ts";
+export { buildChartView, buildDashboardView, MAX_PANELS } from "./chart.ts";
 export { findMagpieBin } from "./cli.ts";
+export type { PanelSource } from "./panels.ts";
+export { panelFigures, parsePageQuery, showDashboard } from "./panels.ts";
 export { describeToolCall } from "./plain.ts";
 export type * from "./types.ts";
 export { executePendingAction, planWriteAction } from "./write/index.ts";
@@ -74,14 +79,26 @@ export function summarizeToolResult(name: string, result: unknown): string {
 }
 
 /**
- * Builds the thread item a chart tool draws and what the model is told about it; throws with a
- * readable message when the arguments are invalid.
+ * Builds the thread item a chart tool draws, the item as the page is sent it, and what the model is told about it;
+ * throws with a readable message when the arguments are invalid. A dashboard's query-bound panels keep their queries in
+ * the item, with gateway keys by id, and are sent and told with their figures read now.
  */
-export function drawChart(name: string, args: ToolArgs = {}): { item: Drawn; reply: DrawnReply } {
+export async function drawChart(
+  name: string,
+  args: ToolArgs,
+  ctx: ToolContext,
+): Promise<{ item: Drawn; shown: Drawn; reply: DrawnReply }> {
   const spec = DRAW_TOOLS.get(name);
   if (!spec) throw new Error(`Unknown chart tool: ${name}`);
-  const item = spec.build(args);
-  return { item, reply: spec.rendered(item) };
+  let item = spec.build(args);
+  let shown = item;
+  let names: AccountNames | null = null;
+  if (item.role === "dashboard" && item.panels.some((p) => p.query)) {
+    item = await bindQueries(item, ctx);
+    shown = showDashboard(item, ctx);
+    names = await currentNames(ctx.magpie);
+  }
+  return { item, shown, reply: spec.rendered(shown, names) };
 }
 
 /** A time with its zone, as magpie and the views write times. */

@@ -1,11 +1,19 @@
-import { useLayoutEffect, useState } from "react";
+import { useState } from "react";
+import { VISUAL_KINDS } from "../../shared/constants";
 import { t } from "../../shared/i18n";
-import type { VisualChart } from "../../shared/types";
+import type { DashboardPanel, VisualChart } from "../../shared/types";
 import { axisScale, fmtAxisVal, fmtChartVal, VIS_COLORS } from "../format";
+import { useSize } from "../useSize";
 import { ChartImageTools, insideX, useTextWidths } from "./Charts";
+import { PanelBody } from "./PanelBodies";
+
+/** A chart, or a dashboard panel of any kind. */
+type AnyChart = VisualChart | DashboardPanel;
+
+const isChart = (chart: AnyChart): chart is VisualChart => (VISUAL_KINDS as readonly string[]).includes(chart.kind);
 
 /** The chart's hovered item, and the note its head shows: the hovered item of a trend or donut, else the subtitle. */
-export function useChartHover(chart: VisualChart) {
+export function useChartHover(chart: AnyChart) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const item = hoverIdx !== null ? chart.items[hoverIdx] : null;
   const note =
@@ -13,20 +21,6 @@ export function useChartHover(chart: VisualChart) {
       ? `${item.label} · ${fmtChartVal(item.value, chart.unit, item.valueText)}${item.sub ? ` (${item.sub})` : ""}`
       : chart.subtitle;
   return { hoverIdx, setHoverIdx, note };
-}
-
-/** The element's width, following its resizes; 0 until it is measured. */
-function useWidth(el: HTMLElement | null): number {
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    if (!el) return;
-    const update = () => setWidth(el.clientWidth);
-    update();
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
-    ro?.observe(el);
-    return () => ro?.disconnect();
-  }, [el]);
-  return width;
 }
 
 /** Arc length kept clear between two slices of a donut, and the least a slice shows however small it is. */
@@ -64,7 +58,15 @@ interface ChartBodyProps {
   chart: VisualChart;
   hoverIdx: number | null;
   onHover: (idx: number | null) => void;
+  /**
+   * A trend or a stacked trend takes the height of its box instead of its own; the box's parent sets it, as a tall
+   * dashboard panel or a panel's dialog does. Other charts ignore it.
+   */
+  fill?: boolean;
 }
+
+/** A dashboard panel of a kind that is not a chart is drawn by PanelBody. */
+type AnyChartBodyProps = Omit<ChartBodyProps, "chart"> & { chart: AnyChart };
 
 /** Space kept between two x labels, and between an axis label and the columns. */
 const LABEL_GAP = 6;
@@ -105,19 +107,26 @@ function axisText(label: string): string {
   return m ? `${cut}*` : cut;
 }
 
-/** The trend's columns, drawn at the width they are given so its text keeps its size in a narrow box. */
-function TrendBody({ chart, hoverIdx, onHover }: ChartBodyProps) {
+/** The height of a noted trend's foot under its columns, in px (.ai-vis-foot in ai.css). */
+const FOOT_HEIGHT = 18;
+
+/**
+ * The trend's columns, drawn at the width they are given so its text keeps its size in a narrow box, and 160px tall,
+ * or as tall as its box with `fill`.
+ */
+function TrendBody({ chart, hoverIdx, onHover, fill = false }: ChartBodyProps) {
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [svg, setSvg] = useState<SVGSVGElement | null>(null);
-  const measured = useWidth(box);
+  const size = useSize(box, fill);
+  const measured = size.w;
   const items = chart.items;
+  const noted = items.filter((x) => NOTED_LABEL.test(x.label)).map((x) => x.label);
   const W = measured ? Math.max(240, measured) : 760;
-  const H = 160;
+  const H = fill && size.h ? Math.max(100, Math.floor(size.h) - (noted.length ? FOOT_HEIGHT : 0) - 1) : 160;
   const vals = items.map((x) => Math.max(0, Number(x.value) || 0));
   const { top, step } = axisScale(Math.max(0, ...vals), chart.unit);
   const yTexts = [0, 1, 2].map((i) => fmtAxisVal((top * i) / 2, chart.unit, step));
   const xTexts = items.map((x) => axisText(x.label));
-  const noted = items.filter((x) => NOTED_LABEL.test(x.label)).map((x) => x.label);
   const widthOf = useTextWidths(svg, [...yTexts, ...xTexts]);
   const m = { t: 16, r: 10, b: 24, l: Math.ceil(Math.max(...yTexts.map((_, i) => widthOf(i)))) + LABEL_GAP + 2 };
   const iw = W - m.l - m.r;
@@ -180,8 +189,9 @@ function TrendBody({ chart, hoverIdx, onHover }: ChartBodyProps) {
   );
 }
 
-/** A chart's figure without its head, for a chart on its own in a reply or a dashboard's panel. */
-export function ChartBody({ chart, hoverIdx, onHover }: ChartBodyProps) {
+/** A chart's figure without its head, for a chart on its own in a reply or a dashboard's panel of any kind. */
+export function ChartBody({ chart, hoverIdx, onHover, fill }: AnyChartBodyProps) {
+  if (!isChart(chart)) return <PanelBody panel={chart} fill={fill} />;
   const items = chart.items || [];
 
   if (chart.kind === "kpis") {
@@ -216,7 +226,7 @@ export function ChartBody({ chart, hoverIdx, onHover }: ChartBodyProps) {
           return (
             <div key={i} className="ai-vis-bar-row">
               <div className="ai-vis-bar-top">
-                <span className="k" title={x.label}>
+                <span className="k" title={x.tip || x.label}>
                   {x.label}
                 </span>
                 {x.sub && (
@@ -254,7 +264,7 @@ export function ChartBody({ chart, hoverIdx, onHover }: ChartBodyProps) {
           return (
             <div key={i} className="ai-vis-bar-row">
               <div className="ai-vis-bar-top">
-                <span className="k" title={x.label}>
+                <span className="k" title={x.tip || x.label}>
                   {x.label}
                 </span>
                 {x.sub && (
@@ -353,7 +363,7 @@ export function ChartBody({ chart, hoverIdx, onHover }: ChartBodyProps) {
                 onMouseLeave={() => onHover(null)}
               >
                 <i className="dot" style={{ background: VIS_COLORS[i % VIS_COLORS.length] }} />
-                <span className="k" title={x.label}>
+                <span className="k" title={x.tip || x.label}>
                   {x.label}
                 </span>
                 {x.sub && (
@@ -372,7 +382,7 @@ export function ChartBody({ chart, hoverIdx, onHover }: ChartBodyProps) {
     );
   }
 
-  if (chart.kind === "trend") return <TrendBody chart={chart} hoverIdx={hoverIdx} onHover={onHover} />;
+  if (chart.kind === "trend") return <TrendBody chart={chart} hoverIdx={hoverIdx} onHover={onHover} fill={fill} />;
   return null;
 }
 

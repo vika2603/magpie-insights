@@ -1,6 +1,7 @@
 // Types of the AI assistant's tool registry. Every tool is one declarative spec; the registry in
 // index.ts derives the OpenAI schemas, labels and dispatch from the specs.
 
+import type { AccountNames } from "../../shared/accountNames.ts";
 import type {
   ActionChange,
   ActionImpactLine,
@@ -83,6 +84,10 @@ export interface DashboardRendered {
   status: "rendered";
   title: string;
   panels: number;
+  /** Sections the panels fall in, when there are any. */
+  sections?: number;
+  /** What each query-bound panel shows, in brief (panels.ts panelDigest). */
+  queries?: Record<string, unknown>[];
   note: string;
 }
 
@@ -91,7 +96,8 @@ export interface DrawToolSpec<I, R> extends ToolSpecBase {
   kind: "chart";
   /** Validates and normalizes the arguments; throws with a readable message when invalid. */
   build(args: ToolArgs): I;
-  rendered(item: I): R;
+  /** `names` names the accounts of a dashboard's query-bound panels; null without such panels. */
+  rendered(item: I, names: AccountNames | null): R;
   summarize(result: R): string;
 }
 

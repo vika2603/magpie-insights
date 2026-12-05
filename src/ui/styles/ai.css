@@ -901,9 +901,9 @@ body.is-ai header.bar .page-head {
   font-size: 10.5px;
 }
 
-/* AI dashboards: related charts as cards on a grid of 1, 2 or 4 columns by the dashboard's own width, since the same
-   reply shows in the AI page and in the narrow dock. Panels keep their order, and each takes the columns
-   DashboardView gives it for the grid's count (--span-2, --span-4), which fill every row. */
+/* AI dashboards: related charts as cards on a grid of 12, 6 or 1 columns by the dashboard's own width, since the same
+   reply shows in the AI page, the dock and on a phone. DashboardView places every panel on its grid
+   (shared/dashLayout.ts) and sets the grid's columns and rows. */
 .ai-dash {
   container: ai-dash / inline-size;
 }
@@ -933,20 +933,138 @@ body.is-ai header.bar .page-head {
   container: ai-panel / inline-size;
   margin: 0;
 }
-@container ai-dash (min-width: 520px) {
-  .ai-dash-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+/* A section: its heading over a grid of its own */
+.ai-dash-section + .ai-dash-section,
+.ai-dash-grid + .ai-dash-section,
+.ai-dash-section + .ai-dash-grid {
+  margin-top: 16px;
+}
+.ai-dash-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-bottom: 8px;
+}
+.ai-dash-section-head b {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.ai-dash-section-head span {
+  font-size: 11px;
+  color: var(--muted);
+}
+/* A tall panel's trend takes the height its rows give it: the box grows into the card, and the chart inside it is
+   out of the flow, so it never holds the rows up itself (ChartBody's fill) */
+.ai-dash-panel.fills {
+  display: flex;
+  flex-direction: column;
+}
+.ai-dash-fill {
+  position: relative;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+.ai-dash-fill.trend {
+  min-height: 140px;
+}
+.ai-dash-fill.stack {
+  min-height: 160px;
+}
+.ai-dash-fill > * {
+  position: absolute;
+  inset: 0;
+}
+/* The button that shows a panel full width, after the head's note */
+.ai-dash-expand {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -4px -4px -4px auto;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.subscription-head > .plan + .ai-dash-expand {
+  margin-left: 0;
+}
+.ai-dash-expand:hover,
+.ai-dash-expand:focus-visible {
+  background: var(--pill);
+  color: var(--fg);
+}
+/* A panel full width over the page */
+.ai-dash-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 940;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 16, 22, 0.42);
+  backdrop-filter: blur(4px);
+}
+.ai-dash-dialog {
+  container: ai-panel / inline-size;
+  width: min(1100px, 100%);
+  max-height: 100%;
+  margin: 0;
+  padding: 14px 16px 16px;
+  overflow: auto;
+  box-shadow: var(--shadow);
+}
+.ai-dash-dialog .ai-dash-fill {
+  height: min(56vh, 440px);
+}
+.ai-dash-dialog-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: -4px -4px -4px auto;
+  border: 0;
+  border-radius: 7px;
+  background: var(--pill);
+  color: var(--fg-2);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.subscription-head > .plan + .ai-dash-dialog-close {
+  margin-left: 4px;
+}
+.ai-dash-dialog-close:hover {
+  background: var(--pill-hover);
+}
+/* A finger's target is 44px: a panel's button grows into negative margins, so its head keeps its height; the
+   dialog's Close stays inside the dialog's padding, which would cut its focus ring */
+@media (hover: none), (pointer: coarse) {
+  .ai-dash-expand {
+    width: 44px;
+    height: 44px;
+    margin-block: -14px;
+    margin-right: -12px;
   }
-  .ai-dash-panel {
-    grid-column: span var(--span-2);
+  .ai-dash-dialog-close {
+    width: 44px;
+    height: 44px;
+    margin-block: -8px;
+    margin-right: -8px;
   }
 }
-@container ai-dash (min-width: 800px) {
-  .ai-dash-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .ai-dash-panel {
-    grid-column: span var(--span-4);
+@media (max-width: 680px) {
+  .ai-dash-backdrop {
+    padding: 10px;
   }
 }
 /* A panel's title gives way to the card's width; texts and figures longer than the panel end in an ellipsis */
@@ -971,6 +1089,261 @@ body.is-ai header.bar .page-head {
 .ai-dash-panel .ai-vis-kpi .s {
   overflow-wrap: anywhere;
 }
+/* A dashboard bound to the ledger: its range and the chips of its queries' filters under its title. A chip taken out
+   stays, struck through, to put back. While the figures are read again the panels fade a little. */
+.ai-dash-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: -2px 0 10px;
+}
+.ai-dash-bar .segs {
+  align-self: center;
+}
+.ai-dash-bar .chip.off {
+  padding-right: 10px;
+  color: var(--muted);
+  text-decoration: line-through;
+  border-style: dashed;
+}
+.ai-dash-bar .chip.off:hover {
+  text-decoration: none;
+}
+.ai-dash-range-text {
+  padding-right: 10px;
+  color: var(--fg-2);
+}
+.ai-dash-failed {
+  font-size: 11px;
+  color: var(--red-ink);
+}
+.ai-dash-grid.busy > .ai-dash-panel {
+  opacity: 0.55;
+  transition: opacity 0.2s;
+}
+.ai-dash-error {
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--red-soft);
+  color: var(--red-ink);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ai-dash-empty {
+  padding: 24px 12px;
+  font-size: 12px;
+}
+
+/* A note: one or two sentences on a tint of its tone */
+.ai-dash-note.info {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+}
+.ai-dash-note.warning {
+  background: var(--amber-soft);
+  border-color: color-mix(in srgb, var(--amber) 35%, var(--line));
+}
+.ai-dash-note.good {
+  background: var(--green-soft);
+  border-color: color-mix(in srgb, var(--green) 35%, var(--line));
+}
+.ai-dash-note .subscription-head {
+  margin-bottom: 4px;
+}
+.ai-note-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+/* Key figures, each with its change against the previous period and a sparkline of its range */
+.ai-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px 16px;
+}
+.ai-stat {
+  min-width: 0;
+}
+.ai-stat .k {
+  font-size: 11px;
+  color: var(--muted);
+}
+.ai-stat .v {
+  margin-top: 2px;
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+.ai-stat.ok .v {
+  color: var(--green-ink);
+}
+.ai-stat.warn .v {
+  color: var(--amber-ink);
+}
+.ai-stat.danger .v {
+  color: var(--red-ink);
+}
+.ai-stat :is(.k, .v) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-stat-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-height: 18px;
+  margin-top: 3px;
+}
+.ai-stat-foot .s {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.ai-spark {
+  display: block;
+  width: 100%;
+  height: 28px;
+  margin-top: 6px;
+}
+.ai-spark polyline {
+  fill: none;
+  stroke: var(--s1);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.ai-spark polygon {
+  fill: color-mix(in srgb, var(--s1) 14%, transparent);
+}
+
+/* A table of several metrics scrolls sideways in its panel, fading on each side with columns out of view */
+.ai-dash-table table {
+  width: 100%;
+}
+.ai-dash-table th.n,
+.ai-dash-table td.n {
+  white-space: nowrap;
+}
+.ai-dash-table .cell-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-dash-table tr.tone-danger td.n {
+  color: var(--red-ink);
+}
+.ai-dash-table tr.tone-warn td.n {
+  color: var(--amber-ink);
+}
+.ai-dash-table tr.tone-ok td.n {
+  color: var(--green-ink);
+}
+.ai-dash-table.more-right {
+  mask-image: linear-gradient(to left, transparent, #000 24px);
+}
+.ai-dash-table.more-left {
+  mask-image: linear-gradient(to right, transparent, #000 24px);
+}
+.ai-dash-table.more-left.more-right {
+  mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent);
+}
+
+/* A stacked trend and its series */
+.ai-stack-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--fg-2);
+}
+.ai-stack-legend > span {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A heatmap: a grid of cells tinted by their share of the highest, its row names on the left */
+.ai-heat {
+  display: grid;
+  gap: 2px;
+  align-items: center;
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.ai-heat-col {
+  min-width: 0;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* With many columns only some are named: each label is centred on its column and reaches over its neighbours,
+   whose labels are hidden */
+.ai-heat.sparse .ai-heat-col {
+  justify-self: center;
+  overflow: visible;
+}
+.ai-heat-col.skip {
+  visibility: hidden;
+}
+.ai-heat-row {
+  max-width: 120px;
+  padding-right: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-heat-cell {
+  display: block;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--pill);
+}
+.ai-heat-cell.v {
+  background: color-mix(in srgb, var(--seq) var(--a), var(--card));
+}
+.ai-heat-cell:hover {
+  outline: 1.5px solid var(--fg-2);
+  outline-offset: -1px;
+}
+.ai-heat-scale {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.ai-heat-scale i {
+  width: 72px;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, color-mix(in srgb, var(--seq) 8%, var(--card)), var(--seq));
+}
+@container ai-panel (max-width: 420px) {
+  .ai-heat-col.m3 {
+    visibility: hidden;
+  }
+  .ai-heat-row {
+    max-width: 72px;
+  }
+}
+
 /* In a narrow panel a bar's note goes under its name, and a donut's legend under its ring (the card's note: app.css) */
 @container ai-panel (max-width: 300px) {
   .ai-vis-bar-top {

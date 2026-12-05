@@ -474,9 +474,10 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
           } else if (UI_TOOLS.has(fnName)) {
             let toolResp: ChartRendered | DashboardRendered | { error: string };
             try {
-              const { item, reply } = drawChart(fnName, fnArgs);
+              const { item, shown, reply } = await drawChart(fnName, fnArgs, { magpie, ledger, bin });
+              if (!isCurrent()) break;
               th.items.push(item);
-              store.emit(th, "visual", item);
+              store.emit(th, "visual", shown);
               toolResp = reply;
             } catch (e) {
               toolResp = { error: safeErrorMessage(e) };
