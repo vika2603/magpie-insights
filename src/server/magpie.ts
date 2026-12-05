@@ -298,6 +298,27 @@ export interface TraceResponse {
   routes?: TraceRoute[];
 }
 
+/* ------------------------------ Models ------------------------------ */
+
+/** A model of /v1/models and whether it reads images. */
+export interface ModelEntry {
+  id: string;
+  images: boolean;
+}
+
+/**
+ * Whether a model of /v1/models reads images: magpie lists what a model takes as `modalities.input`, such as
+ * ["text", "image", "pdf"]. A model listed without it, or a magpie that lists none, is taken not to: an image sent to
+ * a model that cannot read it is refused upstream or, worse, dropped without a word, while one left unsent is
+ * reported to the user, who can pick a model that reads it.
+ */
+export function readsImages(model: unknown): boolean {
+  if (!model || typeof model !== "object" || !("modalities" in model)) return false;
+  const { modalities } = model;
+  if (!modalities || typeof modalities !== "object" || !("input" in modalities)) return false;
+  return Array.isArray(modalities.input) && modalities.input.includes("image");
+}
+
 /* ------------------------------ Chat completions ------------------------------ */
 
 export interface ToolCall {
@@ -311,9 +332,15 @@ export interface ToolDefinition {
   function: { name: string; description?: string; parameters?: Record<string, unknown> };
 }
 
+/**
+ * A part of a user message as OpenAI's chat API writes it. In a thread's history an image's URL is a reference to the
+ * kept image (ai/images.ts), which becomes a data URL only in the request sent.
+ */
+export type ChatContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+
 export type ChatMessage =
   | { role: "system"; content: string }
-  | { role: "user"; content: string }
+  | { role: "user"; content: string | ChatContentPart[] }
   | { role: "assistant"; content: string; tool_calls?: ToolCall[] }
   | { role: "tool"; tool_call_id: string; content: string };
 
@@ -701,13 +728,22 @@ export class Magpie {
   }
 
   /** Models currently offered by the gateway (/v1/models), stale-while-revalidate with 5-minute TTL. */
-  models(): Promise<string[]> {
+  private modelList(): Promise<ModelEntry[]> {
     return this.cached("__v1_models__", 300000, async () => {
       const headers = { Accept: "application/json", ...this.authHeader(false) };
       const { status, text } = await this.httpGet(`${this.base}/v1/models`, headers, 15000);
       const body = answerOf<{ data?: { id?: string }[] }>(status, text, "/v1/models");
-      return (body.data || []).map((m) => m.id).filter((id): id is string => Boolean(id));
+      return (body.data || []).flatMap((m) => (m?.id ? [{ id: m.id, images: readsImages(m) }] : []));
     });
+  }
+
+  async models(): Promise<string[]> {
+    return (await this.modelList()).map((m) => m.id);
+  }
+
+  /** The offered models that read images, by readsImages. */
+  async imageModels(): Promise<string[]> {
+    return (await this.modelList()).filter((m) => m.images).map((m) => m.id);
   }
 
   /** Pre-populates frequently read upstream caches in the background so first view switches never block. */

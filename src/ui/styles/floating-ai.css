@@ -320,6 +320,10 @@
   padding: 2px 0;
   font-size: 13px;
 }
+.coai-body .ai-msg-image {
+  height: 72px;
+  max-width: min(160px, 100%);
+}
 .coai-body .ai-output {
   font-size: 13px;
   line-height: 1.62;

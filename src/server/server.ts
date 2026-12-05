@@ -13,6 +13,7 @@ import crypto from "node:crypto";
 import type http from "node:http";
 import { createServer as createHttpServer } from "node:http";
 import zlib from "node:zlib";
+import { AI_IMAGE_MAX_BYTES, AI_IMAGE_MAX_COUNT } from "../shared/aiImages.ts";
 import { TOKEN_FIELD, WRITE_FORMATS } from "../shared/constants.ts";
 import { localeTag, t } from "../shared/i18n.ts";
 import type { ConfigValues } from "../shared/types.ts";
@@ -63,6 +64,9 @@ function compress(body: string, enc: Encoding, done: (err: Error | null, out: Bu
 
 const SCRIPT_PATH = /^\/ui\.[0-9a-f]+\.js$/;
 
+/** An AI message's body: its images in base64 (AI_IMAGE_MAX_COUNT of AI_IMAGE_MAX_BYTES at most), text and snapshot. */
+const AI_CHAT_BODY_MAX = AI_IMAGE_MAX_COUNT * Math.ceil(AI_IMAGE_MAX_BYTES / 3) * 4 + 256 * 1024;
+
 function readJsonBody(req: http.IncomingMessage, limitBytes = 65536): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     // Stream events run outside the request's language context, so the messages are made here.
@@ -97,6 +101,7 @@ function readJsonBody(req: http.IncomingMessage, limitBytes = 65536): Promise<Re
 const FETCH_OPS: Record<string, OpName> = {
   json: "view",
   "ai-chat": "ask",
+  "ai-image": "image",
   "ai-stop": "stop",
   "ai-delete": "delete",
   "ai-action": "action",
@@ -308,8 +313,10 @@ export function createServer({
       }
       let body: Record<string, unknown> = {};
       if (req.method === "POST") {
+        // Only a page that holds the token may send a message with images.
+        const images = format === "ai-chat" && sameToken(q.get("token") || "", apiToken);
         try {
-          body = await readJsonBody(req);
+          body = await readJsonBody(req, images ? AI_CHAT_BODY_MAX : undefined);
         } catch (e) {
           return sendJson(400, { error: safeErrorMessage(e) });
         }

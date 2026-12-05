@@ -1625,4 +1625,31 @@ export const ZH: Record<string, string> = {
   "Newest first, including tries that finished on another account; click a row to open its session":
     "最新的在前，含换账号后完成的尝试；点一行打开所在会话",
   "Finished on another account": "已换账号完成",
+  "A message takes up to {n} images": "一条消息最多附带 {n} 张图片",
+  "{name} is larger than {size}": "{name} 大于 {size}",
+  "{name} is not a PNG, JPEG, WebP or GIF image": "{name} 不是 PNG、JPEG、WebP 或 GIF 图片",
+  "{model} can't read images. Pick a model that can, or remove the images.":
+    "{model} 不能读图片。请换一个能读图片的模型，或移除图片。",
+  "The reply waiting for your decision uses {model}, which can't read images. Confirm or cancel its card first, or remove the images.":
+    "等待你决定的这次回复使用 {model}，它不能读图片。请先确认或取消其卡片，或移除图片。",
+  "This image is no longer kept": "这张图片已不再保留",
+  "Could not keep the images: {error}": "图片保存失败：{error}",
+  "Images can't be attached here: this page reaches the Insights service by page loads only":
+    "此页面不能添加图片：它只能通过整页加载连接洞察服务",
+  "{name} was not attached: only PNG, JPEG, WebP and GIF images can be sent":
+    "{name} 未添加：只能发送 PNG、JPEG、WebP 和 GIF 图片",
+  "{name} was not attached: it is larger than {size}": "{name} 未添加：文件大于 {size}",
+  "{name} was not attached: it could not be read as an image": "{name} 未添加：无法读取为图片",
+  "{name} was not attached: it is still larger than {size} after shrinking": "{name} 未添加：缩小后仍大于 {size}",
+  "A message takes up to {n} images; {k} not attached": "一条消息最多附带 {n} 张图片，有 {k} 张未添加",
+  "Attach images, or paste or drop them here": "添加图片，也可以粘贴或拖到这里",
+  "{model} can't read images": "{model} 不能读图片",
+  "{model} can't read images, and no configured model can": "{model} 不能读图片，已配置的模型也都不能",
+  "Attach images": "添加图片",
+  "Drop images to attach": "松开即可添加图片",
+  "Switch to {model}": "换用 {model}",
+  "Attached images": "已添加的图片",
+  "Remove {name}": "移除 {name}",
+  "Images show only where this page reaches the service directly": "图片只在能直接连接服务的页面上显示",
+  "Open {name}": "查看 {name}",
 };

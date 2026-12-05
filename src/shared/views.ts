@@ -831,6 +831,8 @@ export interface FailuresData {
 
 export interface AiViewData {
   models: string[];
+  /** The models whose listing says they read images (Magpie.imageModels). */
+  imageModels: string[];
   modelsError: string;
   model: string;
   canWrite: boolean;

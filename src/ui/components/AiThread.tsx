@@ -6,6 +6,7 @@ import type { AiActionStatus, AiItem, AiToolItem } from "../../shared/types";
 import { fmtCompact, fmtMs } from "../format";
 import type { AiBridgeActions } from "../types";
 import { ActionCard } from "./ActionCard";
+import { UserImages } from "./AiAttach";
 import { ChartView } from "./ChartView";
 import { DashboardView } from "./DashboardView";
 import { MarkdownView } from "./MarkdownView";
@@ -47,12 +48,15 @@ function ToolRow({ item }: { item: AiToolItem }) {
  * in the time it came.
  */
 export const AiMessages = memo(function AiMessages({
+  threadId,
   items,
   running,
   busyActionId,
   actions,
   fullMeta = false,
 }: {
+  /** The thread the images of its messages are asked for by. */
+  threadId: string;
   items: AiItem[];
   running: boolean;
   busyActionId: string;
@@ -65,6 +69,9 @@ export const AiMessages = memo(function AiMessages({
     if (item.role === "user") {
       return (
         <div key={idx} className="ai-msg-user">
+          {item.images?.length ? (
+            <UserImages threadId={threadId} images={item.images} withText={Boolean(item.text)} />
+          ) : null}
           {item.text}
         </div>
       );

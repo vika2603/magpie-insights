@@ -1,4 +1,5 @@
-import type { AiItem, AiQuickPrompt } from "../shared/types";
+import type { AiImageRef, AiItem, AiQuickPrompt } from "../shared/types";
+import type { PendingImage } from "./aiImages";
 import type { LiveStream } from "./aiLive";
 
 export type { AiActionItem, AiToolItem } from "../shared/types";
@@ -29,10 +30,21 @@ export interface AiBridgeSnapshot {
   live: LiveStream;
   busyActionId: string;
   scrollForceSeq: number;
+  /** Images can be sent from this page: it reaches the service by fetch, not by page loads only. */
+  canAttach: boolean;
+  /** The model in use reads images, as magpie's model list says. */
+  readsImages: boolean;
+  /** A configured model that reads images, to offer when the one in use does not; "" when there is none. */
+  imageModel: string;
 }
 
 export interface AiBridgeActions {
-  send: (text: string) => void;
+  /**
+   * Sends a message with its images: new ones carry their bytes, and references to images the thread already has are
+   * sent again. Resolves false when it was not sent.
+   */
+  send: (text: string, images?: readonly (PendingImage | AiImageRef)[]) => Promise<boolean>;
+  switchModel: (model: string) => void;
   stop: () => void;
   approveAction: (actionId: string, approve: boolean) => void;
   batchAction: (approve: boolean) => void;

@@ -26,15 +26,18 @@ export async function aiView(
   { threadId = "", model = "", configuredModel = "", canWrite = false, includePacket = false }: AiViewOptions = {},
 ): Promise<AiViewData> {
   let models: string[] = [];
+  let imageModels: string[] = [];
   let modelsError = "";
   try {
     models = typeof ctx.magpie.models === "function" ? await ctx.magpie.models() : [];
+    imageModels = typeof ctx.magpie.imageModels === "function" ? await ctx.magpie.imageModels() : [];
   } catch (e) {
     modelsError = safeErrorMessage(e);
   }
   const active = threadId && store ? store.get(threadId) : null;
   return {
     models,
+    imageModels,
     modelsError,
     model: active?.model || pickDefaultModel(models, model || configuredModel),
     canWrite,

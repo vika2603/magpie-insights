@@ -2,6 +2,7 @@ import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { useLiveText } from "../aiLive";
+import { AttachButton, AttachTray, canSendImages, useAttachments } from "../components/AiAttach";
 import { AiBatchBar, AiMessages, pendingCards } from "../components/AiThread";
 import { ArrowIcon, ChevronIcon } from "../components/Icons";
 import { MarkdownView } from "../components/MarkdownView";
@@ -15,6 +16,7 @@ interface AiChatViewProps {
 
 export function AiChatView({ snapshot, actions }: AiChatViewProps) {
   const [draft, setDraft] = useState("");
+  const att = useAttachments(snapshot);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const autoScrollRef = useRef(true);
@@ -79,10 +81,17 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
 
   const submitPrompt = () => {
     const text = draft.trim();
-    if (!text) return;
+    if (!text && !att.images.length) return;
+    if (!canSendImages(att, snapshot)) {
+      att.showModel();
+      return;
+    }
     setDraft("");
     autoScrollRef.current = true;
-    actions.send(text);
+    const images = att.take();
+    void actions.send(text, images).then((sent) => {
+      if (!sent) att.restore(images);
+    });
   };
 
   return (
@@ -94,6 +103,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
         onWheel={handleWheel}
         onTouchStart={handleTouchStart}
         onScroll={handleScroll}
+        {...att.dropProps}
       >
         <div className="ai-inner" id="ai-inner">
           {snapshot.packetText && (
@@ -151,6 +161,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
           ) : (
             <div className="ai-stream">
               <AiMessages
+                threadId={snapshot.thread?.id || ""}
                 items={items}
                 running={running}
                 busyActionId={snapshot.busyActionId}
@@ -186,7 +197,11 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
                   <span>{t("Error: {error}", { error: snapshot.thread.error })}</span>
                   <span className="grow" />
                   {lastUser && lastUser.role === "user" && !running && canRetry && (
-                    <button type="button" className="text action" onClick={() => actions.send(lastUser.text)}>
+                    <button
+                      type="button"
+                      className="text action"
+                      onClick={() => actions.send(lastUser.text, lastUser.images)}
+                    >
                       {t("Retry")}
                     </button>
                   )}
@@ -197,9 +212,10 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
         </div>
       </div>
 
-      <div className="ai-dock">
+      <div className="ai-dock" {...att.dropProps}>
         <div className="ai-dock-inner">
-          <div className="ai-box">
+          <div className={`ai-box${att.dragging ? " dropping" : ""}`}>
+            <AttachTray att={att} snapshot={snapshot} actions={actions} />
             <textarea
               ref={inputRef}
               className="ai-textarea"
@@ -207,6 +223,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
               rows={1}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
+              onPaste={att.onPaste}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !imeKey(e.nativeEvent)) {
                   e.preventDefault();
@@ -216,6 +233,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
               placeholder={t("Ask about your data, or request magpie config changes")}
             />
             <div className="ai-box-bar">
+              <AttachButton att={att} snapshot={snapshot} />
               <button
                 type="button"
                 className="text action"
@@ -257,7 +275,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
                     type="button"
                     className="btn-primary"
                     data-ai-send
-                    disabled={!snapshot.model}
+                    disabled={!snapshot.model || !canSendImages(att, snapshot)}
                     onClick={submitPrompt}
                   >
                     {t("Send")}

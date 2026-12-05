@@ -244,6 +244,19 @@ export function EyeIcon({ size = 14 }: { size?: number }) {
   );
 }
 
+/** A framed picture: an image to attach or one attached. */
+export function ImageIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg className="image-icon" viewBox="0 0 16 16" width={size} height={size} aria-hidden="true">
+      <g fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
+        <circle cx="5.6" cy="6.3" r="1.1" />
+        <path d="m2.5 12 3.6-3.4 2.4 2.1 2.6-2.8 3 3.1" />
+      </g>
+    </svg>
+  );
+}
+
 /** Small marks before the failures view's figures: failed, blocked, retried, cancelled. */
 const FIGURES = {
   failed: <path d="M5 5l6 6M11 5l-6 6" />,

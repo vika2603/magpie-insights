@@ -7,6 +7,7 @@ import { fmtRangeName } from "../shared/format.ts";
 import { currentLang, localeTag, t } from "../shared/i18n.ts";
 import { viewDataKey } from "../shared/params.ts";
 import type {
+  AiImageRef,
   AiThreadView,
   ConfigPublicView,
   ConfigValues,
@@ -22,16 +23,18 @@ import type {
 } from "../shared/types.ts";
 import { buildViewportContext } from "../shared/viewport.ts";
 import type { DayOption } from "../shared/views.ts";
-import type { AiThread } from "./ai/index.ts";
+import type { AiThread, IncomingImage } from "./ai/index.ts";
 import {
   type AiStore,
   continueAfterActions,
+  parseImages,
   pickDefaultModel,
   resolveAction,
   resolveBatchActions,
   startAgentTurn,
   stopTurn,
   undoAction,
+  waitsForUser,
 } from "./ai/index.ts";
 import type { ViewState } from "./build.ts";
 import { build, ledgerSpans } from "./build.ts";
@@ -80,6 +83,7 @@ export type OpName =
   | "view"
   | "sync"
   | "ask"
+  | "image"
   | "stop"
   | "delete"
   | "action"
@@ -168,6 +172,14 @@ function failureStatus(e: unknown): number {
 async function listModels(magpie: Magpie): Promise<string[]> {
   return typeof magpie.models === "function" ? magpie.models().catch((): string[] => []) : [];
 }
+
+async function listImageModels(magpie: Magpie): Promise<string[]> {
+  return typeof magpie.imageModels === "function" ? magpie.imageModels().catch((): string[] => []) : [];
+}
+
+/** The images a thread's messages carry. */
+const imagesOf = (thread: AiThread | null): AiImageRef[] =>
+  thread?.items.flatMap((x) => (x.role === "user" ? x.images || [] : [])) || [];
 
 /** The gateway key list (views/common.ts gatewayKeys) reads the account list too. */
 const KEY_SOURCES: readonly MagpieSource[] = ["admin/gateway-keys", "admin/account-groups", "accounts"];
@@ -339,9 +351,13 @@ export function createOps(options: OpsOptions): Ops {
     try {
       if (view !== "ai") await ledger.freshen(FRESH_MS, FRESH_WAIT_MS);
       const omitLists = ledger.ready && held.lists === filterOptions(ledger).version;
-      const [{ days, ...built }, models] = await Promise.all([loadView(view, q, omitLists), listModels(magpie)]);
+      const [{ days, ...built }, models, imageModels] = await Promise.all([
+        loadView(view, q, omitLists),
+        listModels(magpie),
+        listImageModels(magpie),
+      ]);
       const threads = aiStore.list();
-      const aiMeta = { model: pickDefaultModel(models, aiModel), models, threads };
+      const aiMeta = { model: pickDefaultModel(models, aiModel), models, imageModels, threads };
       const aiVersion = versionOf(aiMeta);
       const { daysVersion, today } = daysPart(days, localDate(0, Date.now(), ledger.clock));
       const running = view !== "ai" ? threads.find((x) => x.running) : null;
@@ -416,37 +432,108 @@ export function createOps(options: OpsOptions): Ops {
       return ok({ ok: true });
     },
 
-    // Without a question, follows the thread's running turn (or reports the finished thread).
+    // Without a question or images, follows the thread's running turn (or reports the finished thread). Images come as
+    // `images` (parseImages), and `keep` names images of the thread's earlier messages to send again, as a retry does.
     ask: async (input) => {
       const { q, body } = input;
       const text = arg(input, "ask").trim();
       const threadId = arg(input, "thread").trim();
-      if (!text) {
-        const thread = aiStore.get(threadId);
-        return thread
-          ? { follow: thread }
+      const existing = aiStore.get(threadId);
+      const keep = new Set(Array.isArray(body?.keep) ? body.keep.map(str) : []);
+      const kept = imagesOf(existing).filter((r) => keep.delete(r.id));
+      let images: IncomingImage[];
+      try {
+        images = parseImages(body?.images, kept.length);
+      } catch (e) {
+        return ok({ error: safeErrorMessage(e), code: "bad_image" }, 400);
+      }
+      if (keep.size) return ok({ error: t("This image is no longer kept"), code: "no_image" }, 404);
+      if (!text && !images.length && !kept.length) {
+        return existing
+          ? { follow: existing }
           : ok({ error: t("This conversation has expired. Please start a new one."), code: "no_thread" }, 404);
       }
+      const model = arg(input, "am").trim() || aiModel;
+      const withImages = images.length > 0 || kept.length > 0;
+      const readers = withImages ? await listImageModels(magpie) : [];
+      // The model a new turn asks when neither the page nor the thread names one, as runTurn settles it.
+      const fallback = withImages && !model && !existing?.model ? pickDefaultModel(await listModels(magpie)) : "";
+      /**
+       * The refusal of a message with images that the turn it goes to cannot read, else null. While the turn waits for
+       * a card, the message goes to that turn, which keeps the model it started with; else a new turn starts, as
+       * startAgentTurn settles it. Checked again right before the turn starts, as the wait may begin or end meanwhile.
+       */
+      const refusal = (thread: AiThread | null): OpResult | null => {
+        if (!withImages) return null;
+        const waiting = thread && waitsForUser(thread) ? thread.model : "";
+        const asked = waiting || model || thread?.model || fallback;
+        if (readers.includes(asked)) return null;
+        const error = waiting
+          ? t(
+              "The reply waiting for your decision uses {model}, which can't read images. Confirm or cancel its card first, or remove the images.",
+              { model: asked },
+            )
+          : t("{model} can't read images. Pick a model that can, or remove the images.", { model: asked });
+        return ok({ error, code: "no_image_input" }, 400);
+      };
+      const refused = refusal(existing);
+      if (refused) return refused;
       const { ui } = parseFilter(q, ledger.clock);
       const scoped = hasScopeFilter(q, ui);
+      const scope = scoped ? ui : null;
+      const scopeLabel = scoped ? scopeText(ui) : "";
       let viewport = str(body?.viewport).trim();
       const coView = arg(input, "coView").trim();
       const shareVision = body?.shareVision !== false && q.get("shareVision") !== "0";
       if (!viewport && shareVision && isView(coView) && coView !== "ai") viewport = await serverViewport(coView, q);
+      let target = existing;
+      let refs = kept;
+      if (images.length) {
+        target ??= aiStore.create({ model, scope, scopeLabel });
+        try {
+          refs = [...kept, ...(await aiStore.putImages(target, images))];
+        } catch (e) {
+          return ok({ error: t("Could not keep the images: {error}", { error: safeErrorMessage(e) }) }, 500);
+        }
+      } else if (target && kept.length) {
+        // Marks them used as saving does, so another instance leaves them until this turn's requests read them.
+        await aiStore.images.touch(target.id);
+      }
+      const late = refusal(target);
+      if (late) {
+        if (target) {
+          const named = new Set(imagesOf(target).map((r) => r.id));
+          await aiStore.images.discard(
+            target.id,
+            refs.filter((r) => !named.has(r.id)),
+          );
+        }
+        return late;
+      }
       const thread = startAgentTurn({
         magpie,
         ledger,
         store: aiStore,
-        threadId,
+        threadId: target?.id || threadId,
         userText: text,
-        model: arg(input, "am").trim() || aiModel,
-        scope: scoped ? ui : null,
-        scopeLabel: scoped ? scopeText(ui) : "",
+        images: refs,
+        model,
+        scope,
+        scopeLabel,
         canWrite: canWrite(),
         bin: magpieBin,
         viewport,
       });
       return { follow: thread };
+    },
+
+    // One image of a thread's messages, as base64, for the page to show.
+    image: async (input) => {
+      const thread = aiStore.get(arg(input, "thread"));
+      const ref = imagesOf(thread).find((r) => r.id === arg(input, "image"));
+      const bytes = thread && ref ? await aiStore.images.read(thread.id, ref).catch(() => null) : null;
+      if (!ref || !bytes) return ok({ error: t("This image is no longer kept"), code: "no_image" }, 404);
+      return ok({ type: ref.type, data: bytes.toString("base64") });
     },
 
     stop: async (input) => {

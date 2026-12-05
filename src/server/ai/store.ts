@@ -1,22 +1,37 @@
 // The AI assistant's threads: in memory, at most `max`, least recently updated evicted first, and
-// optionally saved to a 0600 file so they survive a restart. A turn (turn.ts) writes to its thread and
-// pushes each step to the thread's listeners, which the SSE endpoint and the streamed HTML page both
-// consume.
+// optionally saved to a 0600 file so they survive a restart, with the images of their messages in a
+// directory beside it (images.ts). A turn (turn.ts) writes to its thread and pushes each step to the
+// thread's listeners, which the SSE endpoint and the streamed HTML page both consume.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { localeTag, msg, t } from "../../shared/i18n.ts";
-import type { AiEventName, AiItem, AiThreadSummary, AiThreadView, FilterState } from "../../shared/types.ts";
+import type {
+  AiEventName,
+  AiImageRef,
+  AiItem,
+  AiThreadSummary,
+  AiThreadView,
+  FilterState,
+} from "../../shared/types.ts";
 import type { ChatMessage } from "../magpie.ts";
 import type { PendingActionPlan } from "../tools/index.ts";
 import type { ActionStep } from "../tools/steps.ts";
 import { errorCode } from "../util.ts";
+import { AiImages, IMAGE_BUDGET_BYTES, IMAGE_GRACE_MS, type IncomingImage } from "./images.ts";
 
 /** Messages kept in a thread's model history; trimming always starts at a user message. */
 const MAX_MESSAGES = 40;
 /** Items kept per thread when saved to disk. */
 const MAX_SAVED_ITEMS = 80;
+
+/**
+ * How long the file's mark that a thread is running keeps its images after the thread was last updated or used: a
+ * turn waiting for a card updates neither for up to 10 minutes (CONFIRM_WAIT_MS), and an instance stopped mid-turn
+ * leaves the mark behind.
+ */
+const RUNNING_MARK_MS = 3 * IMAGE_GRACE_MS;
 
 /**
  * A planned write action. `running` while its steps execute, so a second confirmation is a no-op; `interrupted` when
@@ -45,9 +60,10 @@ export type ActionOutcome =
   | { status: "declined"; message?: string }
   | { status: "stopped" };
 
-/** A message the user sent while the turn waited, with the screen snapshot sent along with it. */
+/** A message the user sent while the turn waited, with its images and the screen snapshot sent along with it. */
 export interface HeldMessage {
   text: string;
+  images?: AiImageRef[];
   viewport: string;
 }
 
@@ -125,13 +141,18 @@ interface SavedThread {
 // Kept untranslated on the thread, which is saved and loaded at startup outside any request, and
 // translated when the thread is sent to the page.
 const NEW_TITLE = msg("New chat");
+/** The title of a thread whose first message is images only. */
+export const IMAGE_TITLE = msg("Image");
 const INTERRUPTED = msg("The service restarted and interrupted this reply. You can send a follow-up to continue.");
 // A follow-up would decline the open card, so the thread goes on through the card instead.
 const INTERRUPTED_WAIT = msg(
   "The service restarted while this reply waited for your decision. Confirm or cancel the open card to continue.",
 );
 const shown = (text: string): string =>
-  text === NEW_TITLE || text === INTERRUPTED || text === INTERRUPTED_WAIT ? t(text) : text;
+  text === NEW_TITLE || text === IMAGE_TITLE || text === INTERRUPTED || text === INTERRUPTED_WAIT ? t(text) : text;
+
+/** The directory of a threads file's images: beside it, named after it. */
+export const imagesDirOf = (file: string): string => `${file.replace(/\.json$/, "")}-images`;
 
 /** Thread ids are 8 hex digits (see `AiStore.create`); anything else from a request is ignored. */
 export function safeThreadId(v: unknown): string {
@@ -230,21 +251,33 @@ export class AiStore {
   private changed = false;
   /** Ids of the threads this store loaded or created; the file's other threads were written by another service. */
   private known = new Set<string>();
+  /** The images of the threads' messages. */
+  readonly images: AiImages;
+  /** Threads whose images a send is saving, with how many sends are. */
+  private saving = new Map<string, number>();
+  /** Resolves once the images that no thread in the file names at load are removed. */
+  readonly swept: Promise<void>;
 
   constructor(max = 20, filePath: string | null = null) {
     this.max = max;
     this.filePath = filePath;
-    if (filePath) this.load();
+    this.images = new AiImages(filePath ? imagesDirOf(filePath) : null);
+    this.swept = filePath ? this.load() : Promise.resolve();
   }
 
-  load(): void {
+  /** Reads the threads file, and removes in the background the images of threads it does not name. */
+  load(): Promise<void> {
+    // The threads the file names, whose images are kept; null while it does not parse, which keeps every image.
+    let named: Set<string> | null = new Set();
     try {
-      if (!this.filePath || !fs.existsSync(this.filePath)) return;
+      if (!this.filePath || !fs.existsSync(this.filePath)) return this.images.sweep(named).catch(() => {});
       const text = fs.readFileSync(this.filePath, "utf8");
       this.written = text;
+      named = null;
       const raw = JSON.parse(text) as { threads?: unknown };
-      if (!Array.isArray(raw?.threads)) return;
-      for (const s of raw.threads.slice(-this.max) as SavedThread[]) {
+      const saved: SavedThread[] = Array.isArray(raw?.threads) ? raw.threads : [];
+      named = new Set(saved.flatMap((s) => (s?.id ? [s.id] : [])));
+      for (const s of saved.slice(-this.max)) {
         if (!s?.id) continue;
         this.known.add(s.id);
         const actions = new Map<string, AiAction>();
@@ -277,6 +310,59 @@ export class AiStore {
       }
     } catch {
       /* a corrupt file starts over with no threads */
+    }
+    return named ? this.images.sweep(named).catch(() => {}) : Promise.resolve();
+  }
+
+  /** Keeps a message's images for `thread`, then keeps all threads' images within IMAGE_BUDGET_BYTES. */
+  async putImages(thread: AiThread, images: readonly IncomingImage[]): Promise<AiImageRef[]> {
+    this.saving.set(thread.id, (this.saving.get(thread.id) ?? 0) + 1);
+    try {
+      const refs = await this.images.put(thread.id, images);
+      await this.keepImagesWithin().catch(() => {});
+      return refs;
+    } finally {
+      const left = (this.saving.get(thread.id) ?? 1) - 1;
+      if (left) this.saving.set(thread.id, left);
+      else this.saving.delete(thread.id);
+    }
+  }
+
+  /**
+   * Removes images past IMAGE_BUDGET_BYTES, the threads used longest ago first, of none that an instance may still use:
+   * not while a send saves a thread's images, nor a thread running here, nor one the file marks as running that was
+   * updated or used within RUNNING_MARK_MS, nor any that this or another instance saved, showed, sent or updated
+   * within IMAGE_GRACE_MS. While the file cannot be read, nothing goes.
+   */
+  private async keepImagesWithin(): Promise<void> {
+    const saved = await this.threadsOnDisk();
+    if (!saved) return;
+    const onDisk = new Map(saved.flatMap((s) => (s?.id ? [[s.id, s] as const] : [])));
+    const now = Date.now();
+    await this.images.keepWithin(IMAGE_BUDGET_BYTES, (d) => {
+      const held = this.threads.get(d.id);
+      const filed = onDisk.get(d.id);
+      if (this.saving.has(d.id) || held?.running) return null;
+      const used = Math.max(d.changed, held?.updatedAt ?? 0, Number(filed?.updatedAt) || 0);
+      if (filed?.running && now - used < RUNNING_MARK_MS) return null;
+      return now - used < IMAGE_GRACE_MS ? null : used;
+    });
+  }
+
+  /** The threads the file holds now: none without a file, null when it cannot be read or does not parse. */
+  private async threadsOnDisk(): Promise<SavedThread[] | null> {
+    if (!this.filePath) return [];
+    let text: string;
+    try {
+      text = await fsp.readFile(this.filePath, "utf8");
+    } catch (e) {
+      return errorCode(e) === "ENOENT" ? [] : null;
+    }
+    try {
+      const raw = JSON.parse(text) as { threads?: unknown };
+      return Array.isArray(raw?.threads) ? (raw.threads as SavedThread[]) : [];
+    } catch {
+      return null;
     }
   }
 
@@ -402,6 +488,7 @@ export class AiStore {
     if (!t) return false;
     if (t.running) t.ac?.abort();
     this.threads.delete(t.id);
+    void this.images.remove(t.id);
     this.save(true);
     return true;
   }
@@ -445,6 +532,8 @@ export class AiStore {
         if (!victim || cand.updatedAt < victim.updatedAt) victim = cand;
       }
       if (!victim) break;
+      // Its images stay for another instance that may hold it; once the file drops it, they go as a thread's that no
+      // instance uses (keepImagesWithin, AiImages.sweep).
       this.threads.delete(victim.id);
     }
     return t;

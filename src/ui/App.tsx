@@ -6,6 +6,7 @@ import { filterCondition, filterValueOf, optionsOf } from "../shared/filters";
 import { currentLang, resolveLang, t } from "../shared/i18n";
 import type { AiAssistantItem, AiUserItem, SettingsSaveResponse, TableExport } from "../shared/types";
 import { buildViewportContext, viewportLabel } from "../shared/viewport";
+import { useFileDropGuard } from "./components/AiAttach";
 import { CalendarPop } from "./components/CalendarPop";
 import { SegGroup, tabIdOf } from "./components/Controls";
 import { FloatingAiDock } from "./components/FloatingAiDock";
@@ -190,7 +191,11 @@ export function App() {
     (btn: HTMLElement | null) => {
       const msgs = (aiRef.current?.thread?.items || [])
         .filter((x): x is AiUserItem | AiAssistantItem => x.role === "user" || x.role === "assistant")
-        .map((x) => (x.role === "user" ? `### ${t("User")}\n\n${x.text}` : x.text))
+        .map((x) => {
+          if (x.role !== "user") return x.text;
+          const images = (x.images || []).map((img) => `[${t("Image")}: ${img.name}]`);
+          return [`### ${t("User")}`, ...images, x.text].filter(Boolean).join("\n\n");
+        })
         .join("\n\n---\n\n");
       if (!msgs) {
         showToast(t("No messages in this chat yet"));
@@ -377,6 +382,7 @@ export function App() {
     [setUiParam],
   );
 
+  useFileDropGuard();
   useShortcuts({
     view: () => stateRef.current.view,
     query: () => queryRef.current,
@@ -444,12 +450,13 @@ export function App() {
   }, [state]);
 
   const aiData = state.view === "ai" ? state.data : undefined;
+  const aiModelInUse = ai.model || aiData?.model || "";
   const aiSnapshot: AiBridgeSnapshot = useMemo(
     () => ({
       active: isAi && !state.error && Boolean(aiData),
       thread: ai.thread,
       running: ai.running,
-      model: ai.model || aiData?.model || "",
+      model: aiModelInUse,
       modelsError: aiData?.modelsError || "",
       scopeLabel: aiScopeLabel,
       quickPrompts: aiData?.quickPrompts || [],
@@ -457,8 +464,25 @@ export function App() {
       live: ai.live,
       busyActionId: ai.busyActionId,
       scrollForceSeq: ai.scrollForceSeq,
+      canAttach: ai.canAttach,
+      readsImages: ai.imageModels.includes(aiModelInUse),
+      imageModel: ai.imageModel,
     }),
-    [isAi, state, aiData, aiScopeLabel, ai.thread, ai.running, ai.model, ai.live, ai.busyActionId, ai.scrollForceSeq],
+    [
+      isAi,
+      state,
+      aiData,
+      aiScopeLabel,
+      ai.thread,
+      ai.running,
+      aiModelInUse,
+      ai.live,
+      ai.busyActionId,
+      ai.scrollForceSeq,
+      ai.canAttach,
+      ai.imageModels,
+      ai.imageModel,
+    ],
   );
 
   // The full snapshot is built only while the dock shows it; it is built again when a question is sent.

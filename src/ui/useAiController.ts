@@ -9,6 +9,7 @@ import type {
   AiActionItem,
   AiDashboardItem,
   AiEventName,
+  AiImageRef,
   AiItem,
   AiThreadSummary,
   AiThreadView,
@@ -18,8 +19,9 @@ import type {
   PageState,
   VisualPayload,
 } from "../shared/types";
+import { isPending, type PendingImage, seedImage } from "./aiImages";
 import { createLiveStream } from "./aiLive";
-import { call, failureMessage, HttpError, mode, pageToken, stream } from "./transport";
+import { call, failureMessage, HttpError, knownMode, type Mode, mode, pageToken, stream } from "./transport";
 import type { AiBridgeActions, AiThread } from "./types";
 import type { UrlChanges } from "./urlState";
 
@@ -86,17 +88,24 @@ export interface AiHost {
 
 /**
  * The AI model, model list and threads a page state gives, and the version of its AI meta. The model is the
- * one the address names (`am`), else the AI view's, else the default one.
+ * one the address names (`am`), else the AI view's, else the default one. The models that read images and the
+ * default one are absent when the state leaves the meta out.
  */
 function aiFromPage(state: PageState, query: URLSearchParams) {
   const meta = state.aiMeta;
   return {
     model: query.get("am") || (state.view === "ai" ? state.data?.model : "") || meta?.model || "",
     models: meta?.models || [],
+    imageModels: meta && (meta.imageModels || []),
+    defaultModel: meta?.model,
     threads: meta?.threads,
     version: meta?.version,
   };
 }
+
+/** The model to offer when the one in use does not read images: the default one if it does, else the first that does. */
+const imageModelOf = (imageModels: readonly string[], defaultModel: string): string =>
+  imageModels.includes(defaultModel) ? defaultModel : imageModels[0] || "";
 
 function initialThreadOf(state: PageState): AiThread | null {
   return ((state.view === "ai" ? state.data?.activeThread : state.coAiThread) as AiThread | undefined) || null;
@@ -133,6 +142,17 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
   const setModels = useCallback((list: string[]) => {
     modelsRef.current = list;
     setModelsState(list);
+  }, []);
+  const [imageModels, setImageModels] = useState<string[]>(() => aiFromPage(initial, initialQuery).imageModels || []);
+  const [defaultModel, setDefaultModel] = useState(() => aiFromPage(initial, initialQuery).defaultModel || "");
+  /** Takes the models that read images and the default one from an AI meta the answer carried. */
+  const takeMeta = useCallback((ai: { imageModels?: string[]; defaultModel?: string }) => {
+    if (ai.imageModels) setImageModels(ai.imageModels);
+    if (ai.defaultModel !== undefined) setDefaultModel(ai.defaultModel);
+  }, []);
+  const [transport, setTransport] = useState<Mode | null>(knownMode);
+  useEffect(() => {
+    void mode().then(setTransport);
   }, []);
 
   const [thread, setThreadState] = useState<AiThread | null>(() => initialThreadOf(initial));
@@ -296,6 +316,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         const list = meta ? meta.models : modelsRef.current;
         if (meta) {
           if (list.length) setModels(list);
+          takeMeta({ imageModels: meta.imageModels || [], defaultModel: meta.model });
           setThreads(meta.threads);
           metaVersionRef.current = meta.version;
         }
@@ -313,7 +334,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         return modelRef.current;
       }
     },
-    [live, setModel, setModels, setThread],
+    [live, setModel, setModels, setThread, takeMeta],
   );
 
   /**
@@ -331,21 +352,28 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     [navTarget],
   );
 
-  /** `fresh` starts a new thread instead of continuing the shown one. */
+  /**
+   * `fresh` starts a new thread instead of continuing the shown one. `images` are new ones, which carry their bytes,
+   * and references to images of the thread's earlier messages to send again. Resolves false when nothing was sent.
+   */
   const send = useCallback(
-    async (raw: string, fresh = false) => {
+    async (raw: string, fresh = false, images: readonly (PendingImage | AiImageRef)[] = []): Promise<boolean> => {
       const text = String(raw || "").trim();
-      if (!text) return;
+      if (!text && !images.length) return false;
       const h = hostRef.current;
       const transport = await mode();
       let m = modelRef.current;
       if (!m && transport === "fetch") m = await load();
       if (!m) {
         h.toast(t("Please select a model first"));
-        return;
+        return false;
       }
       const onDataView = h.view !== "ai";
       const vision = onDataView && shareVisionRef.current;
+      if (transport === "navigate" && images.length) {
+        h.toast(t("Images can't be attached here: this page reaches the Insights service by page loads only"));
+        return false;
+      }
       if (transport === "navigate") {
         if (text.length > NAV_ASK_MAX)
           h.toast(
@@ -361,30 +389,22 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
             showPacket: null,
           }),
         );
-        return;
+        return true;
       }
       const before = fresh ? null : threadRef.current;
+      const added = images.filter(isPending);
+      for (const img of added) seedImage(img);
+      const refs = images.map(({ id, name, type, bytes, w, h: height }) => ({ id, name, type, bytes, w, h: height }));
+      const item: AiUserItem = { role: "user", text, at: "", ...(refs.length ? { images: refs } : {}) };
       setThread(
         before
-          ? {
-              ...before,
-              running: true,
-              waiting: false,
-              error: "",
-              items: [...(before.items || []), { role: "user", text, at: "" }],
-            }
-          : {
-              id: "",
-              title: text.slice(0, 24),
-              model: m,
-              running: true,
-              error: "",
-              items: [{ role: "user", text, at: "" }],
-            },
+          ? { ...before, running: true, waiting: false, error: "", items: [...(before.items || []), item] }
+          : { id: "", title: text.slice(0, 24), model: m, running: true, error: "", items: [item] },
       );
       live.set({ text: "", status: t("Connecting to {model}…", { model: m }) });
       setScrollForceSeq((n) => n + 1);
       const viewport = vision ? h.viewport() : "";
+      const kept = images.filter((img) => !isPending(img)).map((img) => img.id);
       try {
         await runStream((signal) =>
           stream(
@@ -399,6 +419,10 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
                 coView: h.view,
                 shareVision: vision,
                 ...(viewport ? { viewport } : {}),
+                ...(added.length
+                  ? { images: added.map(({ id, name, data, w, h: height }) => ({ id, name, data, w, h: height })) }
+                  : {}),
+                ...(kept.length ? { keep: kept } : {}),
               },
             },
             applyEvent,
@@ -406,12 +430,14 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         );
       } catch (e) {
         // A stream this page dropped, as for a message sent while the turn waits for a confirmation, failed nothing.
-        if ((e as { name?: string }).name === "AbortError") return;
+        if ((e as { name?: string }).name === "AbortError") return true;
         setThread(before);
         live.set({ status: "" });
         const message = failureMessage(e);
         if (message) h.toast(t("Failed to send: {message}", { message }));
+        return false;
       }
+      return true;
     },
     [applyEvent, live, load, navOp, runStream, setThread],
   );
@@ -652,6 +678,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       const ai = aiFromPage(next, nextQuery);
       const list = ai.models;
       if (list.length) setModels(list);
+      takeMeta(ai);
       if (ai.model && (!modelRef.current || (list.length && !list.includes(modelRef.current)))) setModel(ai.model);
       const takeThreads = (): void => {
         if (!ai.threads) return;
@@ -672,7 +699,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         live.set({ text: shown?.streamingText || "", status: shown?.statusText || "" });
       }
     },
-    [dropStream, live, setModel, setModels, setThread],
+    [dropStream, live, setModel, setModels, setThread, takeMeta],
   );
 
   const openDock = useCallback(() => {
@@ -741,7 +768,8 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
 
   const actions: AiBridgeActions = useMemo(
     () => ({
-      send: (text) => void send(text),
+      send: (text, images) => send(text, false, images),
+      switchModel: (m) => pickModel(m),
       stop: () => void stop(),
       approveAction: (id, approve) => void resolveAction(id, approve),
       batchAction: (approve) => void resolveBatch(approve),
@@ -757,10 +785,13 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       clearScope: () => hostRef.current.clearScope(),
       openModelPicker: (btn) => hostRef.current.openModelPicker(btn),
     }),
-    [send, stop, resolveAction, resolveBatch, undo],
+    [send, pickModel, stop, resolveAction, resolveBatch, undo],
   );
 
   return {
+    canAttach: transport === "fetch",
+    imageModels,
+    imageModel: imageModelOf(imageModels, defaultModel),
     dockOpen,
     setDockOpen,
     openDock,

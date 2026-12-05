@@ -219,10 +219,27 @@ export interface AiDashboardItem {
   panels: DashboardPanel[];
 }
 
+/**
+ * An image attached to a user message. The service keeps its bytes beside the threads file; the thread holds only
+ * this, and the page loads the bytes by `id` when it shows the image.
+ */
+export interface AiImageRef {
+  /** 16 hex digits. */
+  id: string;
+  name: string;
+  /** One of AI_IMAGE_TYPES. */
+  type: string;
+  bytes: number;
+  /** Pixel size as sent; 0 when not known. */
+  w: number;
+  h: number;
+}
+
 export interface AiUserItem {
   role: "user";
   text: string;
   at?: string;
+  images?: AiImageRef[];
 }
 
 export interface AiToolItem {
@@ -411,8 +428,11 @@ interface PageBase {
   at?: string;
   /** API token of the page document; JSON answers leave it out. */
   token?: string;
-  /** The AI models and threads; `version` changes only with them, and JSON answers leave them out while the page has it. */
-  aiMeta?: { model: string; models: string[]; threads: AiThreadSummary[]; version: string };
+  /**
+   * The AI models, those of them that read images, and the threads; `version` changes only with them, and JSON answers
+   * leave them out while the page has it.
+   */
+  aiMeta?: { model: string; models: string[]; imageModels: string[]; threads: AiThreadSummary[]; version: string };
   /** The dock's thread on a data view: the one in the URL, else a running one. */
   coAiThread?: AiThreadView;
   /** The view's full table a page document was asked for with `export=csv` (navigation transport). */

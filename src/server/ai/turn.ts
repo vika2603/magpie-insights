@@ -3,7 +3,7 @@
 // A write call shows its card and waits, outside any model request, until the user decides; its result
 // then carries the outcome and the turn goes on. Every step is pushed to the thread's listeners.
 import { localeTag, t } from "../../shared/i18n.ts";
-import type { AiActionItem, AiToolItem, AiUsage, AiUserItem, FilterState } from "../../shared/types.ts";
+import type { AiActionItem, AiImageRef, AiToolItem, AiUsage, AiUserItem, FilterState } from "../../shared/types.ts";
 import type { Ledger } from "../ledger.ts";
 import type { ChatMessage, ChatResult, Magpie, ToolDefinition } from "../magpie.ts";
 import type { ChartRendered, DashboardRendered, ToolArgs } from "../tools/index.ts";
@@ -21,9 +21,10 @@ import {
 } from "../tools/index.ts";
 import { maskKeys, safeErrorMessage } from "../util.ts";
 import { cancelWaitingCards, declineOpenCards } from "./actions.ts";
+import { hasImages, userContent } from "./images.ts";
 import { buildSystemPrompt, pickDefaultModel } from "./prompt.ts";
 import type { ActionOutcome, AiAction, AiStore, AiThread, CardWait, HeldMessage } from "./store.ts";
-import { trimMessages, waitsForUser } from "./store.ts";
+import { IMAGE_TITLE, trimMessages, waitsForUser } from "./store.ts";
 
 /** Model calls per turn before a forced tool-free summary. */
 const MAX_STEPS = 6;
@@ -135,6 +136,8 @@ export interface AgentTurnOptions {
   store: AiStore;
   threadId?: string;
   userText: unknown;
+  /** Images the message carries, already kept for the thread (AiStore.putImages). */
+  images?: AiImageRef[];
   model?: string;
   scope?: FilterState | null;
   scopeLabel?: string;
@@ -147,11 +150,19 @@ export interface AgentTurnOptions {
 
 type TurnContext = Pick<AgentTurnOptions, "magpie" | "ledger" | "store" | "canWrite" | "bin">;
 
-/** Adds a user message to the model's history, after the snapshot of the screen it was sent from. */
-function pushUserMessage(th: AiThread, text: string, viewport: string): void {
+/** Adds a user message and its images to the model's history, after the snapshot of the screen it was sent from. */
+function pushUserMessage(th: AiThread, { text, images, viewport }: HeldMessage): void {
   if (viewport) th.messages.push({ role: "system", content: `[User's current screen snapshot]\n${viewport}` });
-  th.messages.push({ role: "user", content: text });
+  th.messages.push({ role: "user", content: userContent(text, images) });
 }
+
+/** A user item of the thread, with its images when it has any. */
+const userItem = (text: string, images: AiImageRef[]): AiUserItem => ({
+  role: "user",
+  text,
+  at: clock(),
+  ...(images.length ? { images } : {}),
+});
 
 /**
  * Starts a turn in the background and returns its thread at once. A new turn on a running thread
@@ -165,6 +176,7 @@ export function startAgentTurn({
   store,
   threadId = "",
   userText,
+  images = [],
   model = "",
   scope = null,
   scopeLabel = "",
@@ -176,17 +188,21 @@ export function startAgentTurn({
     .trim()
     .slice(0, 12000);
   let thread = threadId ? store.get(threadId) : null;
-  if (!text) return thread || store.create({ model, scope, scopeLabel });
+  if (!text && !images.length) return thread || store.create({ model, scope, scopeLabel });
   if (!thread) thread = store.create({ model, scope, scopeLabel });
-  const cleanViewport = viewport ? maskKeys(String(viewport)).trim().slice(0, 8000) : "";
+  const message: HeldMessage = {
+    text,
+    viewport: viewport ? maskKeys(String(viewport)).trim().slice(0, 8000) : "",
+    ...(images.length ? { images } : {}),
+  };
   const wait = waitsForUser(thread) ? thread.wait : null;
   if (wait) {
-    const item: AiUserItem = { role: "user", text, at: clock() };
+    const item = userItem(text, images);
     thread.items.push(item);
     // Another page following the turn shows the message where it was sent, before any answer.
     store.emit(thread, "user", item);
     thread.updatedAt = Date.now();
-    wait.messages.push({ text, viewport: cleanViewport });
+    wait.messages.push(message);
     wait.wake();
     store.save();
     return thread;
@@ -195,15 +211,15 @@ export function startAgentTurn({
   const th = thread;
 
   if (model) th.model = model;
-  if (th.items.length === 0) th.title = text.slice(0, 24) + (text.length > 24 ? "…" : "");
-  th.items.push({ role: "user", text, at: clock() });
+  if (th.items.length === 0) th.title = text ? text.slice(0, 24) + (text.length > 24 ? "…" : "") : IMAGE_TITLE;
+  th.items.push(userItem(text, images));
 
   if (th.messages.length === 0) {
     th.messages.push({ role: "system", content: buildSystemPrompt(canWrite, th.scopeLabel) });
   }
   ensurePairedMessages(th.messages);
   declineOpenCards(store, th);
-  pushUserMessage(th, text, cleanViewport);
+  pushUserMessage(th, message);
   runTurn(th, { magpie, ledger, store, canWrite, bin });
   return th;
 }
@@ -268,6 +284,9 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
     const isCurrent = (): boolean => th.ac === ac;
     const stopped = (): boolean => !isCurrent() || ac.signal.aborted;
     const idle: Pick<ChatResult, "text" | "toolCalls"> = { text: "", toolCalls: [] };
+    /** The thread's images as data URLs, read once per turn. */
+    const imageUrls = new Map<string, string | null>();
+    let readable: Promise<boolean> | null = null;
     try {
       if (!usedModel) {
         const list = typeof magpie.models === "function" ? await magpie.models().catch((): string[] => []) : [];
@@ -276,6 +295,17 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
       }
       if (!usedModel)
         throw new Error(t("No models are available in magpie. Enable at least one provider or model in magpie first."));
+      // An answer may name the model otherwise, as a dated id; the listing names the one asked for.
+      const asked = usedModel;
+
+      /** The history as the request sends it: with the images in it when the model reads them. */
+      const requestMessages = async (): Promise<ChatMessage[]> => {
+        if (!hasImages(th.messages)) return th.messages;
+        readable ??= (typeof magpie.imageModels === "function" ? magpie.imageModels() : Promise.resolve([]))
+          .then((list) => list.includes(asked))
+          .catch(() => false);
+        return store.images.inline(th.id, th.messages, await readable, imageUrls);
+      };
 
       const runModelStep = async (
         stepTools: ToolDefinition[] | null,
@@ -286,9 +316,11 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
         th.streamingText = "";
         store.emit(th, "status", { text: th.statusText, model: usedModel });
         th.messages = trimMessages(th.messages);
+        const messages = await requestMessages();
+        if (stopped()) return idle;
         const res = await magpie.chatStream({
           model: usedModel,
-          messages: th.messages,
+          messages,
           tools: stepTools,
           signal: ac.signal,
           onDelta: (delta) => {
@@ -345,7 +377,7 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
             });
             if (stopped()) cancelWaitingCards(store, th, wait, { status: "stopped" });
             else if (!executing && wait.messages.length) {
-              const message = wait.messages.map((m) => m.text).join("\n\n");
+              const message = wait.messages.map((m) => m.text || "(images only)").join("\n\n");
               cancelWaitingCards(store, th, wait, { status: "declined", message });
             }
             answer();
@@ -510,7 +542,7 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
         if (!isCurrent()) break;
         if (ac.signal.aborted) {
           if (wait.dropped.length) {
-            for (const m of wait.dropped) th.messages.push({ role: "user", content: m.text });
+            for (const m of wait.dropped) th.messages.push({ role: "user", content: userContent(m.text, m.images) });
             const what = wait.dropped.length > 1 ? "messages above were" : "message above was";
             th.messages.push({
               role: "user",
@@ -520,7 +552,7 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
           carried = wait.messages;
           break;
         }
-        for (const m of wait.messages) pushUserMessage(th, m.text, m.viewport);
+        for (const m of wait.messages) pushUserMessage(th, m);
         if (expired) break;
         lastWaited = true;
       }
@@ -551,7 +583,7 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
           // The stopped turn has settled; the messages sent since are a new request, answered without a break in
           // the thread's stream.
           declineOpenCards(store, th);
-          for (const m of carried) pushUserMessage(th, m.text, m.viewport);
+          for (const m of carried) pushUserMessage(th, m);
           runTurn(th, ctx);
         } else {
           store.save(true);

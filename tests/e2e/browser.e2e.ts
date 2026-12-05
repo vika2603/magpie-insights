@@ -10,6 +10,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
+import zlib from "node:zlib";
 import { ConfigStore } from "../../src/server/config.ts";
 import { withLang } from "../../src/server/lang.ts";
 import { Ledger } from "../../src/server/ledger.ts";
@@ -281,6 +282,38 @@ const E2E_SPANS_DASHBOARD = {
   ],
 };
 
+/** A w × h RGB PNG of one colour; it compresses to a few KB however large it is. */
+function solidPng(w: number, h: number, rgb: [number, number, number]): Buffer {
+  const row = Buffer.alloc(w * 3 + 1);
+  for (let x = 0; x < w; x++) row.set(rgb, 1 + x * 3);
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(zlib.crc32(body));
+    return Buffer.concat([len, body, sum]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", zlib.deflateSync(Buffer.concat(Array.from({ length: h }, () => row)))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+/** The pixel size a PNG's header gives. */
+const pngSize = (png: Buffer): [number, number] => [png.readUInt32BE(16), png.readUInt32BE(20)];
+
+/** Page expression: a File of `bytes`, as a paste or a drop brings one. */
+const fileExpr = (name: string, type: string, bytes: Buffer): string =>
+  `new File([Uint8Array.from(atob(${JSON.stringify(bytes.toString("base64"))}), (c) => c.charCodeAt(0))], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} })`;
+
 /** The stub model's reply to "answer with code in bold": bold runs holding code spans, one of them with markup. */
 const E2E_BOLD_CODE = "Run **the `npm run check` script** first, then **`<b>x</b>` and `y`**.";
 
@@ -298,6 +331,8 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     lifted: {} as Record<string, string>,
     /** The live trace's routes, as magpie sends them. */
     routes: [] as Record<string, unknown>[],
+    /** The messages of the last chat request, as the model got them. */
+    lastMessages: [] as { role?: string; content?: unknown }[],
     /** A test sets this to read magpie's quotas, their history, its accounts and gateway keys from the fixture. */
     fixture: null as AccountsFixture | null,
     /** Requests sent to the AI model so far. */
@@ -411,15 +446,26 @@ function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     async models() {
       return ["claude-sonnet-5-5", "claude-opus-5-5"];
     },
+    /** As if magpie listed only claude-sonnet-5-5 with image input. */
+    async imageModels() {
+      return ["claude-sonnet-5-5"];
+    },
     async chatStream({
       messages,
       onDelta,
     }: {
-      messages?: { role?: string; content?: string; tool_call_id?: string }[];
+      messages?: { role?: string; content?: unknown; tool_call_id?: string }[];
       onDelta?: (chunk: string) => void;
     }) {
       stub.chatCalls++;
+      stub.lastMessages = messages || [];
       const last = messages?.at(-1);
+      if (last?.role === "user" && Array.isArray(last.content)) {
+        const n = last.content.filter((p) => p?.type === "image_url").length;
+        const text = `I see ${n} image${n === 1 ? "" : "s"}.`;
+        onDelta?.(text);
+        return { text, toolCalls: [], usage: { prompt_tokens: 900, completion_tokens: 6 } };
+      }
       if (last?.role === "tool" && last.tool_call_id === "tc-cap") {
         const ran = JSON.parse(String(last.content)).status === "succeeded";
         const text = ran ? "Concurrency of team-alpha is now 2." : "Left team-alpha as it was.";
@@ -915,6 +961,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     traceCalls: number;
     traceMostAtOnce: number;
     traceDelayMs: number;
+    lastMessages: { role?: string; content?: unknown }[];
   };
   let magpieStub: MagpieStub | null = null;
   let chromeProc: ChildProcess | null = null;
@@ -10699,6 +10746,389 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       assert.deepEqual(consoleErrors, []);
     } finally {
       restore();
+    }
+  });
+
+  /** Gives a file field of the page `paths`, as the file picker does. */
+  const setFiles = async (selector: string, paths: string[], sid = pageSession): Promise<void> => {
+    assert.ok(cdp);
+    const doc = await cdp.send("DOM.getDocument", { depth: -1, pierce: true }, sid);
+    const root = (doc.root as { nodeId: number }).nodeId;
+    const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root, selector }, sid);
+    assert.ok(nodeId, `no ${selector}`);
+    await cdp.send("DOM.setFileInputFiles", { nodeId, files: paths }, sid);
+  };
+  /** Pastes `files` (fileExpr expressions) into the element `target` selects. */
+  const pasteFiles = (target: string, files: string[], sid = pageSession) =>
+    evalIn(
+      `(() => {
+        const dt = new DataTransfer();
+        for (const f of [${files.join(",")}]) dt.items.add(f);
+        document.querySelector(${JSON.stringify(target)}).dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+      })()`,
+      sid,
+    );
+  /**
+   * Drags `files` over the element `target` selects and drops them there; with `hover` it only drags them over, and
+   * gives the drop hint's text after the next frame.
+   */
+  const dragFiles = (target: string, files: string[], hover = false) =>
+    evalIn<string>(`(async () => {
+      const dt = new DataTransfer();
+      for (const f of [${files.join(",")}]) dt.items.add(f);
+      const el = document.querySelector(${JSON.stringify(target)});
+      el.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true }));
+      if (!${hover}) {
+        el.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+        return "";
+      }
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+      return document.querySelector(".ai-drop-hint")?.textContent || "";
+    })()`);
+  /** The composer's attached images by name, whether each has loaded, and what its note says. */
+  const composer = (scope: string, sid = pageSession) =>
+    evalIn<{ names: string[]; note: string; loaded: boolean }>(
+      `(() => {
+        const box = document.querySelector(${JSON.stringify(scope)});
+        const items = [...box.querySelectorAll(".ai-attach-item")];
+        return {
+          names: items.map((li) => li.title.split(" · ")[0]),
+          note: box.querySelector(".ai-attach-note-text")?.textContent || "",
+          loaded: items.every((li) => li.querySelector("img").naturalWidth > 0),
+        };
+      })()`,
+      sid,
+    );
+  /** Waits until the composer shows `n` attached images, each loaded. */
+  const attached = (scope: string, n: number) =>
+    waitFor(async () => {
+      const c = await composer(scope);
+      return c.names.length === n && c.loaded;
+    });
+  const typeAndSend = (box: string, text: string) =>
+    evalIn(`(() => {
+      const box = document.querySelector(${JSON.stringify(box)});
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, ${JSON.stringify(text)});
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    })()`);
+  const lastUserParts = (): { type: string; text?: string; image_url?: { url: string } }[] => {
+    const user = magpieStub?.lastMessages.findLast((m) => m.role === "user");
+    assert.ok(Array.isArray(user?.content), "the last user message has parts");
+    return user.content;
+  };
+
+  test("the AI page takes images by its button, a paste and a drop, shows each as a thumbnail to remove, takes up to 4 PNG, JPEG, WebP or GIF images, shrinks a large one, and sends them as the gateway's image parts; after a reload the message shows them, larger on a click", async () => {
+    await setViewport(1316, 900, false);
+    clearErrors();
+    const url = `http://127.0.0.1:${pluginPort}/?view=ai&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`;
+    await goto(url);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
+    const newChat = await evalIn<boolean>(`(() => {
+      const btn = [...document.querySelectorAll(".ai-subbar button")].find((b) => b.textContent.includes("New chat"));
+      btn?.click();
+      return Boolean(btn);
+    })()`);
+    if (newChat) await waitFor(() => evalIn<boolean>(`!document.querySelector(".ai-stream")`));
+
+    const red = solidPng(40, 30, [220, 30, 30]);
+    const redPath = path.join(tmpDir, "red.png");
+    fs.writeFileSync(redPath, red);
+    assert.deepEqual(
+      await evalIn(`(() => {
+        const b = document.querySelector(".ai-dock [data-ai-attach]");
+        return { disabled: b.disabled, aria: b.getAttribute("aria-disabled"), label: b.getAttribute("aria-label") };
+      })()`),
+      { disabled: false, aria: null, label: "Attach images" },
+    );
+    await setFiles(".ai-dock input[data-ai-file]", [redPath]);
+    await attached(".ai-dock", 1);
+
+    await pasteFiles("#ai-input", [fileExpr("blue.png", "image/png", solidPng(30, 30, [30, 60, 220]))]);
+    await attached(".ai-dock", 2);
+
+    // A drag over the conversation shows where to drop; the drop attaches.
+    const green = fileExpr("green.png", "image/png", solidPng(30, 30, [30, 200, 60]));
+    assert.equal(await dragFiles(".ai-main", [green], true), "Drop images to attach");
+    await dragFiles(".ai-main", [green]);
+    await attached(".ai-dock", 3);
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".ai-drop-hint")`));
+
+    await evalIn(`document.querySelector('.ai-attach-x[aria-label="Remove blue.png"]').click()`);
+    await waitFor(async () => (await composer(".ai-dock")).names.join() === "red.png,green.png");
+
+    // A file of another type is not attached, and the composer says why.
+    await dragFiles(".ai-box", [fileExpr("notes.txt", "text/plain", Buffer.from("hello"))]);
+    await waitFor(async () => (await composer(".ai-dock")).note.includes("notes.txt was not attached"));
+    assert.equal(
+      (await composer(".ai-dock")).note,
+      "notes.txt was not attached: only PNG, JPEG, WebP and GIF images can be sent",
+    );
+
+    // A large image is drawn smaller before it is sent; past 4 images the rest are left out, saying how many.
+    await pasteFiles("#ai-input", [fileExpr("wide.png", "image/png", solidPng(3000, 1500, [250, 200, 0]))]);
+    await attached(".ai-dock", 3);
+    await pasteFiles("#ai-input", [
+      fileExpr("four.png", "image/png", solidPng(20, 20, [0, 0, 0])),
+      fileExpr("five.png", "image/png", solidPng(20, 20, [255, 255, 255])),
+    ]);
+    await attached(".ai-dock", 4);
+    assert.deepEqual(await composer(".ai-dock"), {
+      names: ["red.png", "green.png", "wide.png", "four.png"],
+      note: "A message takes up to 4 images; 1 not attached",
+      loaded: true,
+    });
+    await shot("ai-attach-1316-dark");
+
+    await typeAndSend("#ai-input", "what do these show?");
+    await waitFor(
+      () =>
+        evalIn<boolean>(
+          `document.querySelector(".ai-stream")?.textContent.includes("I see 4 images.") && Boolean(document.querySelector("[data-ai-send]"))`,
+        ),
+      8000,
+    );
+    const parts = lastUserParts();
+    assert.deepEqual(parts[0], { type: "text", text: "what do these show?" });
+    assert.equal(parts.length, 5);
+    assert.ok(
+      parts.slice(1).every((p) => p.type === "image_url" && p.image_url?.url.startsWith("data:image/png;base64,")),
+    );
+    const sent = parts.slice(1).map((p) => Buffer.from(String(p.image_url?.url).split(",")[1], "base64"));
+    assert.ok(sent[0].equals(red), "a small image is sent as it is");
+    assert.deepEqual(pngSize(sent[2]), [2000, 1000], "a large image is drawn 2000 px wide");
+    assert.deepEqual(await composer(".ai-dock"), { names: [], note: "", loaded: true });
+    assert.equal(await evalIn(`document.querySelectorAll(".ai-msg-user .ai-msg-image img").length`), 4);
+
+    // After a reload the message's images come from the service, one by one, and are not in the page's state.
+    const thread = await waitFor(() => evalIn<string>(`new URLSearchParams(location.search).get("thread") || ""`));
+    await goto(`${url}&thread=${thread}`);
+    await waitFor(() =>
+      evalIn<boolean>(
+        `(() => { const imgs = [...document.querySelectorAll(".ai-msg-user .ai-msg-image img")]; return imgs.length === 4 && imgs.every((i) => i.complete && i.naturalWidth > 0); })()`,
+      ),
+    );
+    const state = await evalIn<string>(`document.getElementById("state").textContent`);
+    assert.ok(!state.includes(red.toString("base64")), "the page state carries no image bytes");
+    assert.ok(state.includes('"images":[{"id"'), "the page state names the message's images");
+
+    await evalIn(`document.querySelectorAll(".ai-msg-user .ai-msg-image")[2].click()`);
+    await waitFor(() => evalIn<boolean>(`document.querySelector(".ai-viewer img")?.naturalWidth > 0`));
+    assert.deepEqual(
+      await evalIn(`({
+        w: document.querySelector(".ai-viewer img").naturalWidth,
+        name: document.querySelector(".ai-viewer-name").textContent,
+        focus: document.activeElement?.className,
+      })`),
+      { w: 2000, name: "wide.png", focus: "ai-viewer-close" },
+    );
+    await shot("ai-image-viewer-1316-dark");
+    await cdp?.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" }, pageSession);
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".ai-viewer")`));
+    assert.match(await evalIn<string>(`location.search`), /view=ai/);
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("a file dropped beside the drop zones, on the AI page's header or on a data view outside the dock, leaves the page and the message being written as they were", async () => {
+    await setViewport(1316, 900, false);
+    clearErrors();
+    const file = path.join(tmpDir, "dropped.png");
+    fs.writeFileSync(file, solidPng(20, 20, [10, 120, 200]));
+    const theme = `lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`;
+    const cases = [
+      { name: "AI page header", url: `?view=ai&${theme}`, input: "#ai-input", target: "header.bar", scope: ".ai-dock" },
+      {
+        name: "data view beside the dock",
+        url: `?view=overview&${theme}&coai=1`,
+        input: "#coai-input",
+        target: ".view-stage",
+        scope: "#coai-win",
+      },
+    ];
+    for (const c of cases) {
+      await goto(`http://127.0.0.1:${pluginPort}/${c.url}`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(${JSON.stringify(c.input)}))`));
+      await evalIn(`(() => {
+        const box = document.querySelector(${JSON.stringify(c.input)});
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, "a message being written");
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+        window.__E2E_STAY = 1;
+      })()`);
+      // The browser opens a dropped file in place of the page unless its dragover and drop are canceled.
+      assert.deepEqual(
+        await evalIn(`(() => {
+          const el = document.querySelector(${JSON.stringify(c.target)});
+          const dt = new DataTransfer();
+          dt.items.add(${fileExpr("dropped.png", "image/png", solidPng(4, 4, [10, 120, 200]))});
+          const over = new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true });
+          const canceled = { dragover: !el.dispatchEvent(over), effect: dt.dropEffect };
+          const drop = new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true });
+          return { ...canceled, drop: !el.dispatchEvent(drop) };
+        })()`),
+        { dragover: true, effect: "none", drop: true },
+        c.name,
+      );
+      const at = await evalIn<{ x: number; y: number }>(`(() => {
+        const r = document.querySelector(${JSON.stringify(c.target)}).getBoundingClientRect();
+        return { x: r.left + 40, y: r.top + Math.min(r.height / 2, 60) };
+      })()`);
+      // Then a drop as the mouse makes it.
+      const data = { items: [], files: [file], dragOperationsMask: 1 };
+      for (const type of ["dragEnter", "dragOver", "drop"]) {
+        await cdp?.send("Input.dispatchDragEvent", { type, x: at.x, y: at.y, data }, pageSession);
+      }
+      await new Promise((r) => setTimeout(r, 800));
+      const after = await evalIn<{ stay: unknown; draft: string; path: string }>(`({
+        stay: window.__E2E_STAY,
+        draft: document.querySelector(${JSON.stringify(c.input)})?.value,
+        path: location.pathname,
+      })`);
+      assert.deepEqual(after, { stay: 1, draft: "a message being written", path: "/" }, c.name);
+      assert.deepEqual((await composer(c.scope)).names, [], `${c.name}: nothing is attached`);
+    }
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("with a model that does not read images the attach button says so and offers one that does, and an image already attached holds the send; a page that reaches the service by page loads only disables the button with the reason", async () => {
+    await setViewport(1316, 900, false);
+    clearErrors();
+    await goto(
+      `http://127.0.0.1:${pluginPort}/?view=ai&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}&am=claude-opus-5-5`,
+    );
+    await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
+    const button = () =>
+      evalIn<{ disabled: boolean; aria: string | null; title: string }>(`(() => {
+        const b = document.querySelector(".ai-dock [data-ai-attach]");
+        return { disabled: b.disabled, aria: b.getAttribute("aria-disabled"), title: b.title };
+      })()`);
+    assert.deepEqual(await button(), {
+      disabled: false,
+      aria: "true",
+      title: "claude-opus-5-5 can't read images",
+    });
+    const red = fileExpr("red.png", "image/png", solidPng(10, 10, [220, 30, 30]));
+    await pasteFiles("#ai-input", [red]);
+    await waitFor(async () => (await composer(".ai-dock")).note !== "");
+    assert.deepEqual(await composer(".ai-dock"), {
+      names: [],
+      note: "claude-opus-5-5 can't read images",
+      loaded: true,
+    });
+    assert.equal(
+      await evalIn(`document.querySelector(".ai-attach-switch")?.textContent`),
+      "Switch to claude-sonnet-5-5",
+    );
+    await shot("ai-attach-no-vision-1316-light");
+
+    await evalIn(`document.querySelector(".ai-attach-switch").click()`);
+    await waitFor(() =>
+      evalIn<boolean>(`document.getElementById("ai-model-btn").textContent.includes("claude-sonnet-5-5")`),
+    );
+    assert.deepEqual(await button(), {
+      disabled: false,
+      aria: null,
+      title: "Attach images, or paste or drop them here",
+    });
+    await pasteFiles("#ai-input", [red]);
+    await attached(".ai-dock", 1);
+
+    // Back on the model that cannot read it, the image stays, the composer says why, and Send waits.
+    await evalIn(`document.getElementById("ai-model-btn").click()`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".pop [role=option]"))`));
+    await evalIn(
+      `[...document.querySelectorAll(".pop [role=option]")].find((x) => x.textContent.includes("claude-opus-5-5")).click()`,
+    );
+    await waitFor(() =>
+      evalIn<boolean>(`document.getElementById("ai-model-btn").textContent.includes("claude-opus-5-5")`),
+    );
+    assert.deepEqual(await composer(".ai-dock"), {
+      names: ["red.png"],
+      note: "claude-opus-5-5 can't read images",
+      loaded: true,
+    });
+    assert.equal(
+      await evalIn(`document.querySelector(".ai-attach-switch")?.textContent`),
+      "Switch to claude-sonnet-5-5",
+    );
+    assert.equal(await evalIn(`document.querySelector("[data-ai-send]").disabled`), true);
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+
+    // Where fetch does not reach the service, nothing can be uploaded: the button is off and says why.
+    blockCrossOriginFetch = true;
+    try {
+      await goto(`http://127.0.0.1:${proxyPort}/host`);
+      const sid = await waitFor(() => frameWhere(`Boolean(document.querySelector(".coai-fab"))`), 8000);
+      await evalIn(`document.querySelector(".coai-fab").click()`, sid);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#coai-win [data-ai-attach]"))`, sid));
+      const reason = "Images can't be attached here: this page reaches the Insights service by page loads only";
+      assert.deepEqual(
+        await evalIn(
+          `(() => {
+          const b = document.querySelector("#coai-win [data-ai-attach]");
+          return { disabled: b.disabled, title: b.title };
+        })()`,
+          sid,
+        ),
+        { disabled: true, title: reason },
+      );
+      await pasteFiles("#coai-input", [red], sid);
+      await waitFor(async () => (await composer("#coai-win", sid)).note !== "");
+      assert.deepEqual(await composer("#coai-win", sid), { names: [], note: reason, loaded: true });
+    } finally {
+      blockCrossOriginFetch = false;
+    }
+  });
+
+  test("the dock takes and sends images too, and a composer holding images and a note fits a 390px phone and a 1316px window, light and dark, its text at 4.5:1", async () => {
+    const cases = [
+      { w: 390, h: 844, mobile: true, theme: `theme=light&tk=${encodeURIComponent(LIGHT_TK)}`, name: "390-light" },
+      { w: 1316, h: 900, mobile: false, theme: `theme=dark&tk=${encodeURIComponent(DARK_TK)}`, name: "1316-dark" },
+      { w: 390, h: 844, mobile: true, theme: `theme=dark&tk=${encodeURIComponent(DARK_TK)}`, name: "390-dark" },
+      { w: 1316, h: 900, mobile: false, theme: `theme=light&tk=${encodeURIComponent(LIGHT_TK)}`, name: "1316-light" },
+    ];
+    for (const c of cases) {
+      await setViewport(c.w, c.h, c.mobile);
+      clearErrors();
+      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&lang=en&${c.theme}&coai=1`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#coai-win #coai-input"))`));
+      await pasteFiles("#coai-input", [
+        fileExpr(
+          "a-screenshot-with-a-rather-long-name-from-the-clipboard.png",
+          "image/png",
+          solidPng(400, 300, [90, 90, 200]),
+        ),
+        fileExpr("photo.png", "image/png", solidPng(300, 400, [200, 90, 90])),
+        fileExpr("notes.txt", "text/plain", Buffer.from("x")),
+      ]);
+      await attached("#coai-win", 2);
+      await waitFor(async () => (await composer("#coai-win")).note !== "");
+      const fit = await evalIn<{ page: boolean; outside: string[] }>(`(() => {
+        const win = document.getElementById("coai-win").getBoundingClientRect();
+        const outside = [...document.querySelectorAll("#coai-win .ai-attach-note, #coai-win .ai-attach-note *, #coai-win .ai-attach-list, #coai-win .ai-attach-item")]
+          .filter((el) => { const r = el.getBoundingClientRect(); return r.left < win.left - 0.5 || r.right > win.right + 0.5; })
+          .map((el) => el.className);
+        return { page: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1, outside };
+      })()`);
+      assert.deepEqual(fit, { page: false, outside: [] }, c.name);
+      const inNote = LOW_CONTRAST_TEXT.replace(
+        'document.querySelectorAll("body *")',
+        'document.querySelectorAll("#coai-win .ai-attach-note *")',
+      );
+      assert.notEqual(inNote, LOW_CONTRAST_TEXT);
+      assert.deepEqual(await evalIn<string[]>(inNote), [], c.name);
+      await shot(`dock-attach-${c.name}`);
+      await typeAndSend("#coai-input", "and these?");
+      await waitFor(
+        () => evalIn<boolean>(`document.querySelector(".coai-body")?.textContent.includes("I see 2 images.")`),
+        8000,
+      );
+      assert.equal(lastUserParts().filter((p) => p.type === "image_url").length, 2, c.name);
+      assert.equal(await evalIn(`document.querySelectorAll(".coai-body .ai-msg-user .ai-msg-image img").length`), 2);
+      assert.deepEqual(pageErrors, [], c.name);
+      assert.deepEqual(consoleErrors, [], c.name);
     }
   });
 });

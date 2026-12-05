@@ -4,6 +4,7 @@ import { t } from "../../shared/i18n";
 import type { ViewportContext } from "../../shared/viewport";
 import { useLiveText } from "../aiLive";
 import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
+import { AttachButton, AttachTray, canSendImages, useAttachments } from "./AiAttach";
 import { AiBatchBar, AiMessages, pendingCards } from "./AiThread";
 import { ArrowIcon, ChevronIcon, SparkleIcon } from "./Icons";
 import { MarkdownView } from "./MarkdownView";
@@ -158,6 +159,7 @@ export function FloatingAiDock({
   const [, setViewportTick] = useState(0);
   const [previewVision, setPreviewVision] = useState(false);
   const [draft, setDraft] = useState("");
+  const att = useAttachments(snapshot);
 
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -428,10 +430,17 @@ export function FloatingAiDock({
   const handleSubmit = () => {
     if (running && !waiting) return;
     const text = draft.trim();
-    if (!text) return;
+    if (!text && !att.images.length) return;
+    if (!canSendImages(att, snapshot)) {
+      att.showModel();
+      return;
+    }
     setDraft("");
     autoScrollRef.current = true;
-    actions.send(text);
+    const images = att.take();
+    void actions.send(text, images).then((sent) => {
+      if (!sent) att.restore(images);
+    });
   };
 
   let launcherTitle = t("Screen-sharing AI ({label})", { label: viewport.label });
@@ -477,6 +486,7 @@ export function FloatingAiDock({
         onAnimationEnd={(e) => {
           if (e.target === e.currentTarget && closing) finishClosing();
         }}
+        {...att.dropProps}
       >
         {!isMobile && (
           <>
@@ -584,7 +594,13 @@ export function FloatingAiDock({
             </div>
           ) : (
             <div className="ai-stream">
-              <AiMessages items={items} running={running} busyActionId={snapshot.busyActionId} actions={actions} />
+              <AiMessages
+                threadId={snapshot.thread?.id || ""}
+                items={items}
+                running={running}
+                busyActionId={snapshot.busyActionId}
+                actions={actions}
+              />
 
               {pendingCount >= 2 && (!running || waiting) && (
                 <AiBatchBar count={pendingCount} high={highCount} busy={batchBusy} actions={actions} />
@@ -616,12 +632,14 @@ export function FloatingAiDock({
         </div>
 
         <div className="coai-dock">
-          <div className="ai-box">
+          <div className={`ai-box${att.dragging ? " dropping" : ""}`}>
+            <AttachTray att={att} snapshot={snapshot} actions={actions} />
             <textarea
               ref={inputRef}
               id="coai-input"
               className="ai-textarea"
               rows={1}
+              onPaste={att.onPaste}
               placeholder={
                 shareVision
                   ? t("Ask about anything shown in {view}…", { view: viewport.viewName })
@@ -643,6 +661,7 @@ export function FloatingAiDock({
               }}
             />
             <div className="ai-box-bar">
+              <AttachButton att={att} snapshot={snapshot} />
               <button
                 type="button"
                 className="text action"
@@ -659,7 +678,12 @@ export function FloatingAiDock({
                 </button>
               )}
               {(!running || waiting) && (
-                <button type="button" className="btn-primary" disabled={!draft.trim()} onClick={handleSubmit}>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={(!draft.trim() && !att.images.length) || !canSendImages(att, snapshot)}
+                  onClick={handleSubmit}
+                >
                   {t("Send")}
                 </button>
               )}
