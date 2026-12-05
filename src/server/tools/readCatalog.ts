@@ -587,7 +587,7 @@ export const inspectProvider = defineReadTool({
     return providerDetail(pid, ctx, args.models === true);
   },
   summarize: (res) => {
-    if ("providers" in res) return t("{n} providers", { n: res.providers.length });
+    if ("providers" in res) return t("{n} {n:provider|providers}", { n: res.providers.length });
     const p = res.provider;
     return t("{provider} · {state}", {
       provider: String(p.name ?? p.id),
@@ -965,10 +965,10 @@ export const inspectModelsTool = defineReadTool({
   ),
   execute: inspectModels,
   summarize: (res) => {
-    if (res.what === "catalog") return t("{n} models", { n: res.total ?? res.models?.length ?? 0 });
+    if (res.what === "catalog") return t("{n} {n:model|models}", { n: res.total ?? res.models?.length ?? 0 });
     if (res.what === "visibility" && res.agent)
-      return t("{agent} is shown {n} models", { agent: res.agent, n: res.shown?.length ?? 0 });
-    if (res.what === "disabled") return t("{n} disabled model rules", { n: res.disabled?.length ?? 0 });
+      return t("{agent} is shown {n} {n:model|models}", { agent: res.agent, n: res.shown?.length ?? 0 });
+    if (res.what === "disabled") return t("{n} disabled model {n:rule|rules}", { n: res.disabled?.length ?? 0 });
     return t("Model settings read");
   },
 });

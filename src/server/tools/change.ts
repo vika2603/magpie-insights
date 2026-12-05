@@ -402,13 +402,17 @@ export function capLabel(period: string, metric: "cost" | "tokens"): string {
   if (period === "account") return cost ? t("Account window spend limit") : t("Account window token limit");
   const m = /^(\d+)([dh])$/.exec(period);
   if (m?.[2] === "d")
-    return cost ? t("Spend limit per {n} days", { n: m[1] }) : t("Token limit per {n} days", { n: m[1] });
+    return cost
+      ? t("Spend limit per {n} {n:day|days}", { n: m[1] })
+      : t("Token limit per {n} {n:day|days}", { n: m[1] });
   if (m?.[2] === "h")
-    return cost ? t("Spend limit per {n} hours", { n: m[1] }) : t("Token limit per {n} hours", { n: m[1] });
+    return cost
+      ? t("Spend limit per {n} {n:hour|hours}", { n: m[1] })
+      : t("Token limit per {n} {n:hour|hours}", { n: m[1] });
   return cost ? t("Spend limit per {period}", { period }) : t("Token limit per {period}", { period });
 }
 
-export const tokensText = (n: number): string => t("{n} tokens", { n: fmtCompact(n) });
+export const tokensText = (n: number): string => t("{n} {n:token|tokens}", { n: fmtCompact(n) });
 
 /** "per day", "per 7 days", "in total": a limit's period after its amount. */
 export function perPeriod(period: string): string {
@@ -418,8 +422,8 @@ export function perPeriod(period: string): string {
   if (period === "total") return t("in total");
   if (period === "account") return t("per account window");
   const m = /^(\d+)([dh])$/.exec(period);
-  if (m?.[2] === "d") return t("per {n} days", { n: m[1] });
-  if (m?.[2] === "h") return t("per {n} hours", { n: m[1] });
+  if (m?.[2] === "d") return t("per {n} {n:day|days}", { n: m[1] });
+  if (m?.[2] === "h") return t("per {n} {n:hour|hours}", { n: m[1] });
   return period;
 }
 

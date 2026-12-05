@@ -8967,7 +8967,10 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         {
           label: said(lang, "Conversations"),
           times: [said(lang, "Just now"), said(lang, "{n}m ago", { n: 1 }), said(lang, "{n}m ago", { n: 2 })],
-          waiting: said(lang, "{n} changes wait for you", { n: 1 }),
+          waiting:
+            lang === "zh"
+              ? said(lang, "{n} {n:change waits|changes wait} for you", { n: 1 })
+              : "1 change waits for you",
           marks: 1,
           del: said(lang, "Delete {title}", { title: sideTitle(0) }),
           search: said(lang, "Search chat history"),
@@ -9256,6 +9259,66 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
 
       assert.deepEqual(pageErrors, [], look);
       assert.deepEqual(consoleErrors, [], look);
+    }
+  });
+
+  test("a delete the service refuses once its Undo runs out puts the conversation back in its place in the list and says why in a toast, wide and in a phone's drawer", async () => {
+    assert.ok(cdp);
+    const client = cdp;
+    const why = "The conversations could not be saved";
+    let refused = 0;
+    onFetchPaused = (requestId, sid) => {
+      refused++;
+      void client
+        .send(
+          "Fetch.fulfillRequest",
+          {
+            requestId,
+            responseCode: 500,
+            responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+            body: Buffer.from(JSON.stringify({ error: why })).toString("base64"),
+          },
+          sid,
+        )
+        .catch(() => {});
+    };
+    await client.send(
+      "Fetch.enable",
+      { patterns: [{ urlPattern: "*format=ai-delete*", requestStage: "Request" }] },
+      pageSession,
+    );
+    try {
+      for (const [width, height, mobile] of [
+        [1316, 900, false],
+        [390, 844, true],
+      ] as const) {
+        await setViewport(width, height, mobile);
+        await seedSidebar();
+        await goto(`http://127.0.0.1:${pluginPort}/?view=ai&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
+        if (mobile) {
+          await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-side-toggle"))`));
+          const at = await middleOf(".ai-side-toggle");
+          await tapAt(at.x, at.y);
+        }
+        await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ai-side-row").length === 10`));
+        const before = await sideTitles();
+        await evalIn(`${sideRow(sideTitle(3))}.querySelector(".ai-side-del").click()`);
+        await waitFor(async () => !(await sideTitles()).includes(sideTitle(3)));
+        await waitFor(
+          async () =>
+            (await evalIn<string>(`document.querySelector("#toast")?.textContent || ""`)) ===
+            `Failed to delete: ${why}`,
+          9000,
+        ).catch(async () =>
+          assert.fail(`${width}: toast ${await evalIn<string>(`document.querySelector("#toast")?.textContent || ""`)}`),
+        );
+        assert.deepEqual(await sideTitles(), before, `${width}: the refused conversation is back in its place`);
+        await shot(`ai-delete-refused-${width}-dark-en`);
+      }
+      assert.equal(refused, 2);
+    } finally {
+      await client.send("Fetch.disable", {}, pageSession);
+      await setViewport(1280, 800, false);
     }
   });
 
@@ -11212,7 +11275,13 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
             const span = lang === "zh" ? `${day} 20:53 至 21:16` : `From ${day} 20:53 to 21:16`;
             assert.ok(page.item.includes(span), `${where}: ${page.item}`);
             const retried = say(lang, "Succeeded on retry {n}").replace("{n}", "1");
-            for (const want of [say(lang, "No failures"), say(lang, "1 open issue from yesterday"), retried]) {
+            for (const want of [
+              say(lang, "No failures"),
+              lang === "zh"
+                ? ZH["{n} open {n:issue|issues} from yesterday"].replace("{n}", "1")
+                : "1 open issue from yesterday",
+              retried,
+            ]) {
               assert.ok(page.health.includes(want), `${where}: ${want} in ${page.health}`);
             }
             // The one request retried is 1 in request terms and its two tries other accounts finished are 2 wherever

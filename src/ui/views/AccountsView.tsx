@@ -259,7 +259,7 @@ function RowBadge({ m }: { m: RowModel }) {
     case "failing":
       return <Badge kind="danger">{t("1h errors: {n}", { n: fmtCount(m.errors) })}</Badge>;
     case "hits":
-      return <Badge kind="warn">{t("{n} limit hits", { n: m.hits })}</Badge>;
+      return <Badge kind="warn">{t("{n} limit {n:hit|hits}", { n: m.hits })}</Badge>;
     case "stale":
       return <Badge kind="off">{t("Stale reading")}</Badge>;
     default:
@@ -548,8 +548,11 @@ function AccountPanel({
   if (a.resets) {
     meta.push(
       a.resets.until
-        ? t("{n} limit resets, first expires {date}", { n: a.resets.count, date: fmtClock(a.resets.until).slice(0, 5) })
-        : t("{n} limit resets", { n: a.resets.count }),
+        ? t("{n} limit {n:reset|resets}, first expires {date}", {
+            n: a.resets.count,
+            date: fmtClock(a.resets.until).slice(0, 5),
+          })
+        : t("{n} limit {n:reset|resets}", { n: a.resets.count }),
     );
   }
   if (meta.length) lines.push(<div key="meta">{meta.join(" · ")}</div>);

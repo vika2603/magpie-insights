@@ -588,7 +588,7 @@ export function AnalysisView({
   const notes = [
     t("A retried request counts once; a failed try handed on to another account adds its tokens and cost only."),
     d.rowsCut > 0
-      ? t("{n} more rows are merged into Other to keep this page small; Copy CSV has every row.", {
+      ? t("{n} more {n:row is|rows are} merged into Other to keep this page small; Copy CSV has every row.", {
           n: fmtCount(d.rowsCut),
         })
       : "",
@@ -756,7 +756,7 @@ export function AnalysisView({
           const id = cellKey(r.id, c.id);
           const v = shownValue(r, c);
           const step = heat.get(id);
-          const label = x.calls ? fmtShown(v) : t("Rejected {n} times", { n: fmtCount(x.rejected) });
+          const label = x.calls ? fmtShown(v) : t("Rejected {n} {n:time|times}", { n: fmtCount(x.rejected) });
           return (
             <td
               key={c.id}
@@ -1116,7 +1116,7 @@ function CellDetail({
                 onGo({ view: "requests", ...fr, ...(fc || {}), cell: null, parts: null, mode: "records", sort: "cost" })
               }
             >
-              {t("View {n} requests", { n: fmtCount(c.calls) })}
+              {t("View {n} {n:request|requests}", { n: fmtCount(c.calls) })}
               <ArrowIcon dir="right" />
             </button>
           )}

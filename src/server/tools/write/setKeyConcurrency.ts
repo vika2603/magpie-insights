@@ -98,11 +98,14 @@ export const setKeyConcurrency: WriteToolSpec = {
     }
     const title =
       c && s
-        ? t("Set key {name}'s caps to {requests} requests and {sessions} conversations at once", {
-            name: k.name,
-            requests: capText(capOf(c, "concurrency")),
-            sessions: capText(capOf(s, "session count")),
-          })
+        ? t(
+            "Set key {name}'s caps to {requests} {requests:request|requests} and {sessions} {sessions:conversation|conversations} at once",
+            {
+              name: k.name,
+              requests: capText(capOf(c, "concurrency")),
+              sessions: capText(capOf(s, "session count")),
+            },
+          )
         : titles[0];
     return {
       title,

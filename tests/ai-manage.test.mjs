@@ -77,7 +77,7 @@ test("update installs the newest release with a high-risk card that ends the tur
   assert.deepEqual(p.change.rows, [{ label: "Version", before: "0.1.50", after: "The newest release" }]);
   assert.match(p.change.effect, /waiting up to 10 minutes/);
   assert.ok(p.change.impact.some((l) => l.tone === "danger" && /this reply ends once you confirm/.test(l.text)));
-  assert.ok(p.change.impact.some((l) => l.text === "1 requests are in flight now."));
+  assert.ok(p.change.impact.some((l) => l.text === "1 request is in flight now."));
   const forced = await plan("manage_magpie", { action: "update", force: true }, magpie, bin);
   assert.deepEqual(cliOf(forced), [["update", "--force"]]);
   assert.match(forced.change.effect, /at once, cutting the requests in flight/);

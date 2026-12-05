@@ -35,12 +35,17 @@ export function localeTag(lang: Lang = currentLang()): string {
 
 function fill(text: string, params?: Params): string {
   if (!params) return text;
-  return text.replace(/\{(\w+)\}/g, (whole, name: string) =>
-    Object.hasOwn(params, name) ? String(params[name]) : whole,
-  );
+  return text.replace(/\{(\w+)(?::([^{}|]+)\|([^{}|]+))?\}/g, (whole, name: string, one?: string, other?: string) => {
+    if (!Object.hasOwn(params, name)) return whole;
+    const value = String(params[name]);
+    if (other === undefined) return value;
+    return value === "1" ? (one as string) : other;
+  });
 }
 
-/** Text in the current language; `{name}` placeholders are filled from `params`. English text that needs a
+/** Text in the current language; `{name}` placeholders are filled from `params`. A count's English forms are
+ * written `{name:one|other}`, as in "{n} {n:request|requests}": the first shows when `params[name]` is 1 (or a
+ * formatted "1"), the second otherwise; a Chinese entry has one form and no such selector. English text that needs a
  * second translation is keyed with a context after "@@", such as "Analysis@@short view name"; the context is never
  * shown. */
 export function t(text: string, params?: Params): string {

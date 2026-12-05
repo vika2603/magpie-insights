@@ -21,7 +21,7 @@ function rangeName(period: string): string {
   const hours = /^last:(\d+)h$|^(\d+)h$/.exec(period);
   if (hours) return t("Last {n}h", { n: hours[1] || hours[2] });
   const days = /^(\d+)d$/.exec(period);
-  if (days) return t("Last {n} days", { n: days[1] });
+  if (days) return t("Last {n} {n:day|days}", { n: days[1] });
   if (period in PERIOD_NAMES) return t(PERIOD_NAMES[period as Period]);
   const [from, to] = period.split("..");
   return to ? t("{from} to {to}", { from, to }) : period;

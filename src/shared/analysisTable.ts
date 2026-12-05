@@ -208,12 +208,12 @@ export function rowsNote(
     const n = fmtCount(shownN);
     if (shownN === d.rowCount) {
       caption = d.sort
-        ? t("{n} rows in the order chosen", { n: total })
-        : t("{n} rows by {metric}", { n: total, metric });
+        ? t("{n} {n:row|rows} in the order chosen", { n: total })
+        : t("{n} {n:row|rows} by {metric}", { n: total, metric });
     } else {
       caption = d.sort
-        ? t("{total} rows in the order chosen: {n} shown", { total, n })
-        : t("{total} rows by {metric}: {n} shown", { total, metric, n });
+        ? t("{total} {total:row|rows} in the order chosen: {n} shown", { total, n })
+        : t("{total} {total:row|rows} by {metric}: {n} shown", { total, metric, n });
     }
     if (foldedN) caption += t(", {n} folded", { n: fmtCount(foldedN) });
     if (merged) caption += t(", {n} merged into Other", { n: fmtCount(merged) });
@@ -222,10 +222,14 @@ export function rowsNote(
     rank,
     folded.reduce((a, r) => a + finite(r.stat[rank]), 0),
   );
-  let fold = t("{n} more rows · {value}", { n: fmtCount(foldedN), value });
+  let fold = t("{n} more {n:row|rows} · {value}", { n: fmtCount(foldedN), value });
   if (folded.length > foldedN) {
     fold = foldedN
-      ? t("{n} more rows and Other ({m} merged) · {value}", { n: fmtCount(foldedN), m: fmtCount(merged), value })
+      ? t("{n} more {n:row|rows} and Other ({m} merged) · {value}", {
+          n: fmtCount(foldedN),
+          m: fmtCount(merged),
+          value,
+        })
       : t("Other ({m} merged) · {value}", { m: fmtCount(merged), value });
   }
   return { caption, fold };

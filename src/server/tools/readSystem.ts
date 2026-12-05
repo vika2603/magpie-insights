@@ -564,9 +564,7 @@ const readReleaseNotes = defineReadTool({
         ? t("magpie {version}'s release notes", { version: res.releases[0].version })
         : t("Release notes of {n} magpie versions", { n: res.releases.length });
     if (!res.commits || !("list" in res.commits)) return notes;
-    return res.commits.total === 1
-      ? t("{notes} · 1 commit", { notes })
-      : t("{notes} · {n} commits", { notes, n: res.commits.total });
+    return t("{notes} · {n} {n:commit|commits}", { notes, n: res.commits.total });
   },
 });
 
@@ -753,8 +751,8 @@ const inspectQuotas = defineReadTool({
   },
   summarize: (res) =>
     res.refreshed
-      ? t("{n} accounts · read from the vendor again", { n: res.accounts.length })
-      : t("{n} accounts", { n: res.accounts.length }),
+      ? t("{n} {n:account|accounts} · read from the vendor again", { n: res.accounts.length })
+      : t("{n} {n:account|accounts}", { n: res.accounts.length }),
 });
 
 /** The management API's reads the configuration history keeps, by their path under admin/. */
@@ -856,7 +854,8 @@ const configChanges = defineReadTool({
       note: "magpie keeps no history: a change happened after `since` and by `seenAt`. Insights reads keys and account groups whenever its pages show them, and the other sections when the assistant reads them; nothing before a section's firstReading is known. A change beside a confirmed card was likely made by it; others were made in the magpie app, the CLI or another client.",
     };
   },
-  summarize: (res) => t("{n} configuration changes in {days} days", { n: res.changes.length, days: res.days }),
+  summarize: (res) =>
+    t("{n} configuration {n:change|changes} in {days} {days:day|days}", { n: res.changes.length, days: res.days }),
 });
 
 /** In the order of the schemas sent to the model. */

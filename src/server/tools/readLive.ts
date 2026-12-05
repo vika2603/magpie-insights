@@ -575,8 +575,8 @@ const explainRouting = defineReadTool({
   },
   summarize: (res) =>
     res.target
-      ? t("Routing of {target} · {n} findings", { target: res.target, n: res.findings.length })
-      : t("{n} findings", { n: res.findings.length }),
+      ? t("Routing of {target} · {n} {n:finding|findings}", { target: res.target, n: res.findings.length })
+      : t("{n} {n:finding|findings}", { n: res.findings.length }),
 });
 
 /* ------------------------------ Log ------------------------------ */
@@ -811,7 +811,7 @@ const searchMagpieLog = defineReadTool({
       ...(notes.length ? { notes } : {}),
     };
   },
-  summarize: (res) => t("{n} of {total} matching log lines", { n: res.lines.length, total: res.matched }),
+  summarize: (res) => t("{n} of {total} matching log {total:line|lines}", { n: res.lines.length, total: res.matched }),
   // The newest lines are last; a shortened answer keeps them.
   fit: { tail: ["lines"] },
 });

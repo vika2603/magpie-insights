@@ -184,7 +184,7 @@ interface ViewSnapshot {
 function usageSnapshot(d: UsageData, { names }: ViewportInput): ViewSnapshot {
   const lines: string[] = [];
   const k = d.kpi;
-  const unpriced = k.unpriced ? t(", {n} unpriced requests not included", { n: fmtCount(k.unpriced) }) : "";
+  const unpriced = k.unpriced ? t(", {n} unpriced {n:request|requests} not included", { n: fmtCount(k.unpriced) }) : "";
   const overhead =
     k.overheadShare !== null && k.overheadShare !== undefined
       ? t(", system + tools share {share}", {
@@ -249,7 +249,7 @@ function usageSnapshot(d: UsageData, { names }: ViewportInput): ViewSnapshot {
     const p = d.month;
     lines.push(
       `- ${t(
-        "This month ({month}): {spent} so far; at {rate} a day over the last {days} days, about {projected} by its end",
+        "This month ({month}): {spent} so far; at {rate} a day over the last {days} {days:day|days}, about {projected} by its end",
         {
           month: p.month,
           spent: fmtMoney(p.spent),
@@ -421,7 +421,7 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
   const live =
     n.inFlight === 0 && n.lastAt
       ? t("Nothing in flight · last request {ago}", { ago: fmtClock(n.lastAt) })
-      : t("{n} requests in flight · {s} active sessions · ≈ {r} requests/min", {
+      : t("{n} {n:request|requests} in flight · {s} active {s:session|sessions} · ≈ {r} requests/min", {
           n: n.inFlight === null ? "—" : fmtCount(n.inFlight),
           s: fmtCount(n.activeSessions),
           r: n.perMin,
@@ -440,7 +440,7 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
   if (p)
     lines.push(
       `- ${t(
-        "vs {label} ({cost}, {calls} requests, {tokens} tokens): cost {costChange}, requests {callsChange}, tokens {tokensChange}",
+        "vs {label} ({cost}, {calls} {calls:request|requests}, {tokens} {tokens:token|tokens}): cost {costChange}, requests {callsChange}, tokens {tokensChange}",
         {
           label: p.label,
           cost: fmtMoney(p.cost),
@@ -454,7 +454,7 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
     );
   lines.push(
     `- ${t(
-      "This month ({month}): {spent} so far; at {rate} a day over the last {days} days, about {projected} by its end",
+      "This month ({month}): {spent} so far; at {rate} a day over the last {days} {days:day|days}, about {projected} by its end",
       {
         month: u.month.month,
         spent: fmtMoney(u.month.spent),
@@ -464,7 +464,8 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
       },
     )}`,
   );
-  if (u.kpi.unpriced) lines.push(`- ${t("{n} unpriced requests not counted", { n: fmtCount(u.kpi.unpriced) })}`);
+  if (u.kpi.unpriced)
+    lines.push(`- ${t("{n} unpriced {n:request|requests} not counted", { n: fmtCount(u.kpi.unpriced) })}`);
   const peaks = u.trend
     .filter((b) => b.cost > 0)
     .sort((a, b) => b.cost - a.cost)
@@ -482,7 +483,7 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
   if (a.load === "loading") accountsLine = t("Reading account states…");
   else if (a.load === "unavailable") accountsLine = `${t("Can't read magpie's account data")} ${a.error || ""}`.trim();
   else
-    accountsLine = t("{on} on, {off} off, {cooling} cooling down, {n} need attention", {
+    accountsLine = t("{on} on, {off} off, {cooling} cooling down, {n} {n:needs|need} attention", {
       on: a.on,
       off: a.off,
       cooling: a.cooling,
@@ -515,10 +516,10 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
     );
 
   const se = d.sessions;
-  const sessionParts = [t("{n} sessions", { n: fmtCount(se.count) })];
+  const sessionParts = [t("{n} {n:session|sessions}", { n: fmtCount(se.count) })];
   if (se.costliest)
     sessionParts.push(
-      t("costliest {name} {cost} ({n} requests)", {
+      t("costliest {name} {cost} ({n} {n:request|requests})", {
         name: se.costliest.name || se.costliest.agent || se.costliest.id.slice(0, 8),
         cost: fmtMoney(se.costliest.cost),
         n: fmtCount(se.costliest.calls),
@@ -526,7 +527,7 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
     );
   if (se.noSession.calls)
     sessionParts.push(
-      t("{n} requests without a session ID ({cost})", {
+      t("{n} {n:request|requests} without a session ID ({cost})", {
         n: fmtCount(se.noSession.calls),
         cost: fmtMoney(se.noSession.cost),
       }),
@@ -539,7 +540,7 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
   else if (k.load === "loading") keysLine = t("Reading gateway keys…");
   else if (k.load === "unavailable") keysLine = t("Failed to read gateway keys: {error}", { error: k.error || "" });
   else {
-    keysLine = t("{n} keys · {m} with limits", { n: k.total, m: k.limited });
+    keysLine = t("{n} {n:key|keys} · {m} with limits", { n: k.total, m: k.limited });
     if (k.limited) keysLine += ` · ${k.near ? t("{n} near their limit", { n: k.near }) : t("none near its limit")}`;
   }
   lines.push(`${t("[Gateway keys · now]")} ${keysLine}`);
@@ -1078,7 +1079,7 @@ function anomaliesSnapshot(d: FailuresData, { filter, names }: ViewportInput): V
   const { open, resolved } = d.now;
   const n = open.length;
   let head = t("Nothing needs you right now");
-  if (n) head = n === 1 ? t("1 thing needs you") : t("{n} things need you", { n });
+  if (n) head = t("{n} {n:thing needs|things need} you", { n });
   lines.push(`\n[${t("Now")}] ${head}`);
   for (const a of open) {
     lines.push(

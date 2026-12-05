@@ -293,7 +293,7 @@ function NeedsStrip({
         </button>
       </section>
     );
-  const head = n === 1 ? t("1 thing needs you now") : t("{n} things need you now", { n });
+  const head = t("{n} {n:thing needs|things need} you now", { n });
   const shown = all ? items : items.slice(0, FIRST_NEEDS);
   const open = (x: NeedItem) => {
     const link = needLink(x);
@@ -350,7 +350,7 @@ function NowLine({ now: n, onGo }: { now: HubNow; onGo: (changes: UrlChanges) =>
   const rate = n.perMin >= 10 ? Math.round(n.perMin) : Math.round(n.perMin * 10) / 10;
   const text = quiet
     ? t("Nothing in flight · last request {ago}", { ago: fmtAgo(n.lastAt) })
-    : t("{n} requests in flight · {s} active sessions · ≈ {r} requests/min", {
+    : t("{n} {n:request|requests} in flight · {s} active {s:session|sessions} · ≈ {r} requests/min", {
         n: n.inFlight === null ? "—" : fmtCount(n.inFlight),
         s: fmtCount(n.activeSessions),
         r: rate,
@@ -477,7 +477,9 @@ function UsagePanel({
       <ChartBody chart={figures} hoverIdx={null} onHover={() => {}} />
       <ChartBody chart={trend} hoverIdx={hoverIdx} onHover={setHoverIdx} height={narrow ? 72 : 96} />
       {u.kpi.unpriced > 0 && (
-        <div className="hub-line warn">{t("{n} unpriced requests not counted", { n: fmtCount(u.kpi.unpriced) })}</div>
+        <div className="hub-line warn">
+          {t("{n} unpriced {n:request|requests} not counted", { n: fmtCount(u.kpi.unpriced) })}
+        </div>
       )}
     </Panel>
   );
@@ -593,14 +595,14 @@ function AccountsPanel({
         {a.attention > 0 ? (
           <div className="hub-big bad">
             <i className="dot" />
-            {a.attention === 1 ? t("1 account needs attention") : t("{n} accounts need attention", { n: a.attention })}
+            {t("{n} {n:account needs|accounts need} attention", { n: a.attention })}
           </div>
         ) : (
           <div className="hub-big">
             <span className="hub-ok">
               <CheckIcon />
             </span>
-            {t("All {n} accounts are fine", { n: a.on })}
+            {t("All {n} {n:account is|accounts are} fine", { n: a.on })}
           </div>
         )}
         <div className="hub-line">{line.join(" · ")}</div>
@@ -651,10 +653,10 @@ function KeysPanel({
     );
   else {
     let headline: string;
-    if (k.near > 0) headline = k.near === 1 ? t("1 key near its limit") : t("{n} keys near their limit", { n: k.near });
+    if (k.near > 0) headline = t("{n} {n:key near its limit|keys near their limit}", { n: k.near });
     else if (!k.limited) headline = t("No key has a limit");
     else headline = t("No key is near its limit");
-    const line = [t("{n} keys · {m} with limits", { n: k.total, m: k.limited })];
+    const line = [t("{n} {n:key|keys} · {m} with limits", { n: k.total, m: k.limited })];
     if (k.off) line.push(t("{n} off", { n: k.off }));
     body = (
       <div className="hub-body">
@@ -784,7 +786,7 @@ function SessionsPanel({
       onOpen={() => onGo({ view: "requests", mode: "sessions", sort: "cost" })}
     >
       <div className="hub-body">
-        <div className="hub-big">{t("{n} sessions", { n: fmtCount(s.count) })}</div>
+        <div className="hub-big">{t("{n} {n:session|sessions}", { n: fmtCount(s.count) })}</div>
         {top && (
           <button
             type="button"
@@ -792,7 +794,7 @@ function SessionsPanel({
             title={[top.name, top.agent].filter(Boolean).join(" · ")}
             onClick={() => onGo({ view: "requests", mode: "records", session: filterValueOf(top.id), sort: "recent" })}
           >
-            {t("Costliest: {name} · {cost} · {n} requests", {
+            {t("Costliest: {name} · {cost} · {n} {n:request|requests}", {
               name: sessionName(top),
               cost: fmtMoney(top.cost),
               n: fmtCount(top.calls),
@@ -802,7 +804,7 @@ function SessionsPanel({
         )}
         {loose && (
           <div className="hub-line hub-extra">
-            {t("{n} requests without a session ID ({cost})", {
+            {t("{n} {n:request|requests} without a session ID ({cost})", {
               n: fmtCount(s.noSession.calls),
               cost: fmtMoney(s.noSession.cost),
             })}

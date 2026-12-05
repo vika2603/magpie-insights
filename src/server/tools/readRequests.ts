@@ -175,7 +175,7 @@ const findRequests = defineReadTool({
     };
   },
   summarize: (res) =>
-    t("{n} of {total} requests", { n: res.records.length, total: res.total }) +
+    t("{n} of {total} {total:request|requests}", { n: res.records.length, total: res.total }) +
     (res.kinds.error ? ` · ${t("{n} failed", { n: res.kinds.error })}` : ""),
 });
 

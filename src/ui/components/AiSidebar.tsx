@@ -54,7 +54,7 @@ function Mark({ thread }: { thread: AiThreadSummary }) {
     return <span className="ai-side-mark is-running" role="img" aria-label={t("Replying")} title={t("Replying")} />;
   }
   if (!thread.pending) return null;
-  const label = t("{n} changes wait for you", { n: thread.pending });
+  const label = t("{n} {n:change waits|changes wait} for you", { n: thread.pending });
   return (
     <span className="ai-side-mark is-waiting" role="img" aria-label={label} title={label}>
       {thread.pending}

@@ -269,7 +269,7 @@ export function App() {
         if (share) q.set("share", share);
         const out = await call<TableExport>("export-table", q);
         if ("error" in out) showToast(t("Failed to copy the table: {message}", { message: out.error }));
-        else copyText(out.text, btn, t(" {n} rows", { n: fmtCount(out.rows) }));
+        else copyText(out.text, btn, t(" {n} {n:row|rows}", { n: fmtCount(out.rows) }));
       } catch (e) {
         const message = failureMessage(e);
         if (message) showToast(t("Failed to copy the table: {message}", { message }));

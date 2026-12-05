@@ -173,7 +173,7 @@ function NowBox({
       {n > 0 ? (
         <>
           <div className="subscription-head">
-            <b>{n === 1 ? t("1 thing needs you") : t("{n} things need you", { n })}</b>
+            <b>{t("{n} {n:thing needs|things need} you", { n })}</b>
             <span className="grow" />
             {checked}
           </div>
@@ -656,7 +656,7 @@ function CausePanel({
             className="text action"
             onClick={() => onGo({ cause: g.cause, msg: null, records: 1, page: null })}
           >
-            {t("{n} more errors ›", { n: g.messageTotal - g.messages.length })}
+            {t("{n} more {n:error|errors} ›", { n: g.messageTotal - g.messages.length })}
           </button>
         )}
         <span className="grow" />

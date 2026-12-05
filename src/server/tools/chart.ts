@@ -484,5 +484,5 @@ If the user explicitly asks for plain text or a specific format, follow that.`,
         : "The dashboard has been drawn on the page. Keep the reply focused on brief conclusions and recommended actions; do not list the detailed numbers shown in its panels again.",
     };
   },
-  summarize: (result) => t("Dashboard · {title} · {n} panels", { title: result.title, n: result.panels }),
+  summarize: (result) => t("Dashboard · {title} · {n} {n:panel|panels}", { title: result.title, n: result.panels }),
 };

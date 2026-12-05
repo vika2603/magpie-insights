@@ -305,7 +305,7 @@ const queryUsage = defineReadTool({
     };
   },
   summarize: (res) =>
-    t("{cost} · {requests} requests · {errors} final failures", {
+    t("{cost} · {requests} {requests:request|requests} · {errors} final {errors:failure|failures}", {
       cost: `$${res.kpi?.costUsd ?? 0}`,
       requests: res.kpi?.requests ?? 0,
       errors: res.kpi?.failedRequests ?? 0,
@@ -407,7 +407,7 @@ const pivotUsage = defineReadTool({
     };
   },
   summarize: (res) =>
-    t("{n} rows by {dims}", {
+    t("{n} {n:row|rows} by {dims}", {
       n: res.rows?.length ?? 0,
       dims: [res.row, res.col]
         .filter((x) => x && isDimension(x))
@@ -516,8 +516,8 @@ const inspectSessions = defineReadTool({
   },
   summarize: (res) =>
     "session" in res
-      ? t("Session {id} · {n} records", { id: res.session.slice(0, 8), n: res.records.length })
-      : t("{n} sessions", { n: res.totalSessions ?? 0 }),
+      ? t("Session {id} · {n} {n:record|records}", { id: res.session.slice(0, 8), n: res.records.length })
+      : t("{n} {n:session|sessions}", { n: res.totalSessions ?? 0 }),
 });
 
 const getLiveTrace = defineReadTool({
@@ -633,7 +633,7 @@ const getLiveTrace = defineReadTool({
     };
   },
   summarize: (res) =>
-    t("{inFlight} in progress · {cooling} cooling down · {samples} prompt samples", {
+    t("{inFlight} in progress · {cooling} cooling down · {samples} prompt {samples:sample|samples}", {
       inFlight: res.inFlightCount ?? 0,
       cooling: Object.keys(res.cooldownAccounts || {}).length,
       samples: res.promptBreakdowns?.length || 0,
@@ -924,7 +924,7 @@ const readMagpieLog = defineReadTool({
     if (flt) lines = lines.filter((l) => l.toLowerCase().includes(flt));
     return { lineCount: lines.length, lines: lines.slice(-120).join("\n").slice(0, 12000) };
   },
-  summarize: (res) => t("{n} log lines", { n: res.lineCount ?? 0 }),
+  summarize: (res) => t("{n} log {n:line|lines}", { n: res.lineCount ?? 0 }),
   fit: { tail: ["lines"] },
 });
 

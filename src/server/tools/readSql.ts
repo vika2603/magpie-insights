@@ -151,7 +151,8 @@ export const SQL_TOOL = defineReadTool({
   execute: (args, ctx) => runSql(args, ctx),
   summarize(res) {
     if (!("columns" in res)) return t("Tables and columns");
-    if (res.rowCount > res.rows.length) return t("{n} of {total} rows", { n: res.rows.length, total: res.rowCount });
-    return t("{n} rows", { n: res.rowCount });
+    if (res.rowCount > res.rows.length)
+      return t("{n} of {total} {total:row|rows}", { n: res.rows.length, total: res.rowCount });
+    return t("{n} {n:row|rows}", { n: res.rowCount });
   },
 });

@@ -132,7 +132,7 @@ async function planUpdate(args: ToolArgs, ctx: WritePlanContext): Promise<Planne
           ? [
               {
                 tone: force ? ("danger" as const) : ("warn" as const),
-                text: t("{n} requests are in flight now.", { n: inFlight }),
+                text: t("{n} {n:request is|requests are} in flight now.", { n: inFlight }),
               },
             ]
           : []),

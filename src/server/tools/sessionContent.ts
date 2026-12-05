@@ -1140,10 +1140,13 @@ export const SESSION_CONTENT_TOOL: ReadToolSpec<Result> = {
       const start = ref ? ref.k : from;
       if (start >= total)
         return {
-          error: t("Request {n} is past the end: this session has {total} recorded requests, numbered from 0.", {
-            n: start,
-            total,
-          }),
+          error: t(
+            "Request {n} is past the end: this session has {total} recorded {total:request|requests}, numbered from 0.",
+            {
+              n: start,
+              total,
+            },
+          ),
         };
       if (mode === "user_text") return await userText(c, start, ref?.i ?? 0);
       if (mode === "find") return await find(c, words, from);
@@ -1159,22 +1162,31 @@ export const SESSION_CONTENT_TOOL: ReadToolSpec<Result> = {
     switch (res.mode) {
       case "suspension":
         return res.account
-          ? t("{account} · {n} sessions before its suspension", { account: res.account, n: res.sessionCount ?? 0 })
-          : t("{n} suspended accounts", { n: res.suspendedAccountCount ?? 0 });
+          ? t("{account} · {n} {n:session|sessions} before its suspension", {
+              account: res.account,
+              n: res.sessionCount ?? 0,
+            })
+          : t("{n} suspended {n:account|accounts}", { n: res.suspendedAccountCount ?? 0 });
       case "signals":
-        return t("Session {id} · {refusals} content refusals · {stops} refusal stops", {
+        return t("Session {id} · {refusals} content {refusals:refusal|refusals} · {stops} refusal {stops:stop|stops}", {
           id: res.session.id.slice(0, 8),
           refusals: res.contentRefusalCount,
           stops: res.refusalStopCount,
         });
       case "user_text":
-        return t("Session {id} · user text of {n} requests", { id: res.session.id.slice(0, 8), n: res.entries.length });
+        return t("Session {id} · user text of {n} {n:request|requests}", {
+          id: res.session.id.slice(0, 8),
+          n: res.entries.length,
+        });
       case "find":
-        return t("Session {id} · {n} hits", { id: res.session.id.slice(0, 8), n: res.hits });
+        return t("Session {id} · {n} {n:hit|hits}", { id: res.session.id.slice(0, 8), n: res.hits });
       case "page":
         return res.part
           ? t("Session {id} · one part", { id: res.session.id.slice(0, 8) })
-          : t("Session {id} · {n} requests read", { id: res.session.id.slice(0, 8), n: res.entries?.length ?? 0 });
+          : t("Session {id} · {n} {n:request|requests} read", {
+              id: res.session.id.slice(0, 8),
+              n: res.entries?.length ?? 0,
+            });
     }
   },
 };

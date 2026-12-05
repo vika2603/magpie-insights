@@ -216,10 +216,7 @@ const webSearch = defineReadTool({
       ...(hits.length ? {} : { text: result.text }),
     });
   },
-  summarize: (res) =>
-    res.hits.length === 1
-      ? t("1 result for {query}", { query: res.query })
-      : t("{n} results for {query}", { n: res.hits.length, query: res.query }),
+  summarize: (res) => t("{n} {n:result|results} for {query}", { n: res.hits.length, query: res.query }),
 });
 
 /* ------------------------------ fetch_url ------------------------------ */
@@ -375,7 +372,7 @@ const fetchUrl = defineReadTool({
   },
   summarize: (res) =>
     res.nextOffset === undefined && res.offset === 0
-      ? t("{chars} characters", { chars: res.totalChars.toLocaleString("en-US") })
+      ? t("{chars} {chars:character|characters}", { chars: res.totalChars.toLocaleString("en-US") })
       : t("Characters {from} to {to} of {chars}", {
           from: res.offset.toLocaleString("en-US"),
           to: (res.nextOffset ?? res.totalChars).toLocaleString("en-US"),

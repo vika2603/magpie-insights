@@ -314,10 +314,13 @@ export const DataNotices = memo(function DataNotices({
   const loadingNotice = ledgerLoading(l) && (
     <div className="notice">
       {total
-        ? t("Reading request records from magpie: {done} of {total} days. Figures cover the days read so far.", {
-            done,
-            total,
-          })
+        ? t(
+            "Reading request records from magpie: {done} of {total} {total:day|days}. Figures cover the days read so far.",
+            {
+              done,
+              total,
+            },
+          )
         : t("Reading request records from magpie. Figures cover the days read so far.")}
     </div>
   );

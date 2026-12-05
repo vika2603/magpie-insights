@@ -339,7 +339,7 @@ export function UsageView({
                 className="faint"
                 style={{ fontSize: 10.5 }}
                 title={t(
-                  "{spent} so far this month; the {left} days left at {rate} a day, the average of the last {days} days",
+                  "{spent} so far this month; the {left} {left:day|days} left at {rate} a day, the average of the last {days} {days:day|days}",
                   {
                     spent: fmtMoney(d.month.spent),
                     left: fmtDays(d.month.daysLeft),

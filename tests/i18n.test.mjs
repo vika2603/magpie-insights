@@ -47,6 +47,18 @@ test("every interface string has Chinese, the dictionary has no unused entries, 
   assert.deepEqual(mismatched, [], "placeholders differ from the source text");
 });
 
+test("a count's English forms each have both forms, and its Chinese entry has one", () => {
+  const malformed = [];
+  const inChinese = [];
+  for (const [k, file] of sourceKeys()) {
+    for (const [sel] of k.matchAll(/\{\w+:[^}]*\}/g))
+      if (!/^\{\w+:[^{}|]+\|[^{}|]+\}$/.test(sel)) malformed.push(`${file}: ${k}`);
+    if (Object.hasOwn(ZH, k) && /\{\w+:/.test(ZH[k])) inChinese.push(k);
+  }
+  assert.deepEqual(malformed, [], "a {name:one|other} selector lacks one of its two forms");
+  assert.deepEqual(inChinese, [], "a Chinese entry holds a plural selector");
+});
+
 test("only the Chinese dictionary holds Chinese text", () => {
   const han = /\p{Script=Han}/u;
   const found = [];
@@ -77,10 +89,16 @@ test("language resolution, placeholder filling and fallback for a missing entry"
     setLangSource(() => "en");
     assert.equal(localeTag(), "en-US");
     assert.equal(t("Last {n}h", { n: 5 }), "Last 5h");
+    const inFlight = "{n} {n:request|requests} in flight · {s} active {s:session|sessions}";
+    assert.equal(t(inFlight, { n: 1, s: "1" }), "1 request in flight · 1 active session");
+    assert.equal(t(inFlight, { n: 0, s: "1,000" }), "0 requests in flight · 1,000 active sessions");
+    assert.equal(t("{n} {n:request|requests}", { n: "1.5K" }), "1.5K requests");
+    assert.equal(t("{n} {n:request|requests}", {}), "{n} {n:request|requests}");
   } finally {
     setLangSource(() => "zh");
   }
   assert.equal(t("Last {n}h", { n: 5 }), ZH["Last {n}h"].replace("{n}", "5"));
+  assert.equal(t("{n} {n:request|requests}", { n: 1 }), ZH["{n} {n:request|requests}"].replace("{n}", "1"));
 });
 
 test("a key with a context after @@ shows its own Chinese entry, and in English and without an entry the text before @@", () => {

@@ -74,11 +74,10 @@ const line = (tone: ActionTone, text: string): ActionImpactLine => ({ tone, text
 const join = (a: string, b: string): string => t("{a}; {b}", { a, b });
 
 /** A number of requests: "1 request", "3 requests". */
-const requests = (n: number): string =>
-  n === 1 ? t("{n} request", { n: fmtCount(n) }) : t("{n} requests", { n: fmtCount(n) });
+const requests = (n: number): string => t("{n} {n:request|requests}", { n: fmtCount(n) });
 
 const noTraffic = (days: number): ActionImpactLine =>
-  line("ok", t("No traffic from this key in the last {days} days", { days }));
+  line("ok", t("No traffic from this key in the last {days} {days:day|days}", { days }));
 
 /** "a (12), b (3) and 2 more", most first. */
 function topList(counts: Map<string, number>, max = 3): string {
@@ -134,13 +133,13 @@ function limitLine(
   const { n } = p;
   let head = t("Last 7 days: {avg} a day on average", { avg });
   if (p.unit === "week") head = t("Last 4 weeks: {avg} a week on average", { avg });
-  else if (p.unit === "h") head = t("Last 7 days: {avg} per {n} hours on average", { avg, n });
-  else if (p.unit === "d" && p.days === 7) head = t("Last 7 days: {avg} per {n} days on average", { avg, n });
-  else if (p.unit === "d") head = t("Last 30 days: {avg} per {n} days on average", { avg, n });
+  else if (p.unit === "h") head = t("Last 7 days: {avg} per {n} {n:hour|hours} on average", { avg, n });
+  else if (p.unit === "d" && p.days === 7) head = t("Last 7 days: {avg} per {n} {n:day|days} on average", { avg, n });
+  else if (p.unit === "d") head = t("Last 30 days: {avg} per {n} {n:day|days} on average", { avg, n });
   if (!over) return line("ok", join(head, t("never over {limit}", { limit })));
-  let tail = t("{over} of {blocks} periods over {limit}", { over, blocks, limit });
-  if (p.unit === "day") tail = t("{over} of {blocks} days over {limit}", { over, blocks, limit });
-  else if (p.unit === "week") tail = t("{over} of {blocks} weeks over {limit}", { over, blocks, limit });
+  let tail = t("{over} of {blocks} {blocks:period|periods} over {limit}", { over, blocks, limit });
+  if (p.unit === "day") tail = t("{over} of {blocks} {blocks:day|days} over {limit}", { over, blocks, limit });
+  else if (p.unit === "week") tail = t("{over} of {blocks} {blocks:week|weeks} over {limit}", { over, blocks, limit });
   return line(over * 2 >= blocks ? "danger" : "warn", join(head, tail));
 }
 

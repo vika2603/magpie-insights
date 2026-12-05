@@ -339,7 +339,7 @@ const point = (label: string, value: number | null, more: Partial<VisualDataPoin
 
 /** The range as the page names it; N whole days, which only the AI's tools ask for, as "Last N days". */
 const rangeName = (ui: FilterState): string =>
-  ui.range === "days" ? t("Last {n} days", { n: ui.days ?? 1 }) : fmtRangeName(ui);
+  ui.range === "days" ? t("Last {n} {n:day|days}", { n: ui.days ?? 1 }) : fmtRangeName(ui);
 
 const byDelta = (q: PanelQuery): boolean => /^-?delta$/.test(q.sort);
 const byAccountName = (q: PanelQuery): boolean => q.row === "account" && /^-?name$/.test(q.sort);

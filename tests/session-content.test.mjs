@@ -395,10 +395,7 @@ test("read_session_content: signals count content refusals, suspensions and refu
     assert.equal(res.refusalStopCount, 2, "a stop both the ledger and the recording note counts once");
     assert.deepEqual([res.recording.requests, res.recording.stopReasonsNoted], [6, 2]);
     assert.ok(!JSON.stringify(res).includes("q1"), "no text is read");
-    assert.equal(
-      summarizeToolResult("read_session_content", res),
-      "Session sig · 1 content refusals · 2 refusal stops",
-    );
+    assert.equal(summarizeToolResult("read_session_content", res), "Session sig · 1 content refusal · 2 refusal stops");
   }));
 
 test("read_session_content: suspension lists suspended accounts, and the sessions on one in a window before its latest suspension", () =>
@@ -443,7 +440,7 @@ test("read_session_content: suspension lists suspended accounts, and the session
       stillSuspended: true,
       earlierSuspensions: 1,
     });
-    assert.equal(summarizeToolResult("read_session_content", list), "1 suspended accounts");
+    assert.equal(summarizeToolResult("read_session_content", list), "1 suspended account");
 
     const res = await call({ mode: "suspension", account: "claude/x@a" });
     assert.deepEqual([res.account, res.suspendedAt, res.earlierSuspensions], ["x@a", stamp(0), [stamp(-30)]]);

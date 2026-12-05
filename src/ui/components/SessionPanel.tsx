@@ -252,11 +252,15 @@ function PartTail({ part, onLoad }: { part: SessionPart; onLoad: (ref: string) =
             onLoad(part.ref as string);
           }}
         >
-          {busy ? t("Loading…") : t("Show the rest ({n} characters)", { n: fmtCompact(part.cut) })}
+          {busy ? t("Loading…") : t("Show the rest ({n} {n:character|characters})", { n: fmtCompact(part.cut) })}
         </button>
       )}
-      {part.cut && !part.ref ? <span>{t("{n} more characters not shown", { n: fmtCompact(part.cut) })}</span> : null}
-      {part.gone ? <span>{t("{n} characters were not recorded", { n: fmtCompact(part.gone) })}</span> : null}
+      {part.cut && !part.ref ? (
+        <span>{t("{n} more {n:character|characters} not shown", { n: fmtCompact(part.cut) })}</span>
+      ) : null}
+      {part.gone ? (
+        <span>{t("{n} {n:character was|characters were} not recorded", { n: fmtCompact(part.gone) })}</span>
+      ) : null}
     </div>
   );
 }
@@ -375,10 +379,10 @@ function MoreParts({ part, onLoad }: { part: SessionPart; onLoad: (ref: string) 
             onLoad(part.ref as string);
           }}
         >
-          {busy ? t("Loading…") : t("Show {n} more parts", { n: fmtCount(part.hidden ?? 0) })}
+          {busy ? t("Loading…") : t("Show {n} more {n:part|parts}", { n: fmtCount(part.hidden ?? 0) })}
         </button>
       ) : (
-        <span>{t("{n} more parts not shown", { n: fmtCount(part.hidden ?? 0) })}</span>
+        <span>{t("{n} more {n:part|parts} not shown", { n: fmtCount(part.hidden ?? 0) })}</span>
       )}
     </div>
   );
@@ -437,7 +441,7 @@ const PartRow = memo(function PartRow({ row, hit, onLoad }: { row: Row; hit: boo
         kind="think"
         keyOf={row.key}
         name={t("Thinking")}
-        line={t("{n} characters", { n: fmtCompact(p.text.length + (p.cut || 0)) })}
+        line={t("{n} {n:character|characters}", { n: fmtCompact(p.text.length + (p.cut || 0)) })}
       >
         <div className="sp-plain">{p.text}</div>
         <PartTail part={p} onLoad={onLoad} />
@@ -449,7 +453,10 @@ const PartRow = memo(function PartRow({ row, hit, onLoad }: { row: Row; hit: boo
         kind="context"
         keyOf={row.key}
         name={p.kind === "context" ? t("Context") : t("System")}
-        line={[p.name, t("{n} characters", { n: fmtCompact(p.text.length + (p.cut || 0) + (p.gone || 0)) })]
+        line={[
+          p.name,
+          t("{n} {n:character|characters}", { n: fmtCompact(p.text.length + (p.cut || 0) + (p.gone || 0)) }),
+        ]
           .filter(Boolean)
           .join(" · ")}
       >

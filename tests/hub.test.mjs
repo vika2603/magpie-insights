@@ -777,7 +777,7 @@ test("AI threads say how many cards wait, and the hub's snapshot lists them amon
   const snap = withLang("en", () => buildViewportContext({ view: "overview", ...state, threads: store.list() }));
   const lines = snap.summary.split("\n");
   assert.ok(lines.includes("[Needs you now: 2]"), snap.summary);
-  assert.ok(lines.includes("- AI: 1 changes wait for you · Raise B's budget → AI assistant"), snap.summary);
+  assert.ok(lines.includes("- AI: 1 change waits for you · Raise B's budget → AI assistant"), snap.summary);
   assert.ok(
     lines.some((l) => l.startsWith("- Antigravity · v@a Suspended") && l.endsWith("→ Failures & retries")),
     snap.summary,

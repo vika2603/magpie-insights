@@ -64,7 +64,7 @@ export function needText(
     case "runsOut":
       return t("{who}: {window} runs out in {when}", { who, window, when });
     case "failedTries":
-      return t("{who}: {n} failed tries in the last hour", { who, n: x.n ?? 0 });
+      return t("{who}: {n} failed {n:try|tries} in the last hour", { who, n: x.n ?? 0 });
     case "cooling":
       return t("{who} cooling down until {time}", { who, time: clock(x.at) });
     case "nearLimit":
@@ -80,7 +80,7 @@ export function needText(
     case "keyNear":
       return t("Gateway key {name}: {period} limit {pct}% used", { name, period, pct: Math.round(x.pct ?? 0) });
     case "aiCards":
-      return t("AI: {n} changes wait for you · {title}", { n: x.n ?? 0, title: name });
+      return t("AI: {n} {n:change waits|changes wait} for you · {title}", { n: x.n ?? 0, title: name });
   }
 }
 

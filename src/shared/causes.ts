@@ -273,27 +273,24 @@ export function failingText(
  * Tries handed on to another account, named as tries: one request may hand several on, and "Succeeded on retry"
  * counts the requests.
  */
-export const triesText = (n: number): string =>
-  n === 1 ? t("1 try finished on another account") : t("{n} tries finished on another account", { n: fmtCount(n) });
+export const triesText = (n: number): string => t("{n} {n:try|tries} finished on another account", { n: fmtCount(n) });
 
 /** What an item did: the requests that failed and the tries another account finished, or the requests a key blocked. */
 export function impactText(a: { scope: { kind: "account" | "key" }; failed: number; rescued: number }): string {
   if (a.scope.kind === "key") {
     const n = a.failed + a.rescued;
-    return n === 1 ? t("1 request blocked") : t("{n} requests blocked", { n: fmtCount(n) });
+    return t("{n} {n:request|requests} blocked", { n: fmtCount(n) });
   }
   if (a.failed && a.rescued) {
     const tries = triesText(a.rescued);
-    return a.failed === 1
-      ? t("1 request failed, {tries}", { tries })
-      : t("{failed} requests failed, {tries}", { failed: fmtCount(a.failed), tries });
+    return t("{failed} {failed:request|requests} failed, {tries}", { failed: fmtCount(a.failed), tries });
   }
   if (a.rescued) return triesText(a.rescued);
-  return a.failed === 1 ? t("1 request failed") : t("{n} requests failed", { n: fmtCount(a.failed) });
+  return t("{n} {n:request|requests} failed", { n: fmtCount(a.failed) });
 }
 
 /** How many requests the range had. */
-export const requestsText = (n: number): string => (n === 1 ? t("1 request") : t("{n} requests", { n: fmtCount(n) }));
+export const requestsText = (n: number): string => t("{n} {n:request|requests}", { n: fmtCount(n) });
 
 /** A key of the local day a time falls on. */
 const localDay = (ms: number): string => {
@@ -312,11 +309,10 @@ export function openIssuesText(open: readonly { last: string }[], now = Date.now
   const [day] = days;
   const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);
-  if (days.size > 1 || day === localDay(now)) return n === 1 ? t("1 open issue") : t("{n} open issues", { n });
-  if (day === localDay(yesterday.getTime()))
-    return n === 1 ? t("1 open issue from yesterday") : t("{n} open issues from yesterday", { n });
+  if (days.size > 1 || day === localDay(now)) return t("{n} open {n:issue|issues}", { n });
+  if (day === localDay(yesterday.getTime())) return t("{n} open {n:issue|issues} from yesterday", { n });
   const date = fmtClock(open[0].last).slice(0, 5);
-  return n === 1 ? t("1 open issue from {date}", { date }) : t("{n} open issues from {date}", { n, date });
+  return t("{n} open {n:issue|issues} from {date}", { n, date });
 }
 
 /**

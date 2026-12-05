@@ -111,12 +111,12 @@ const VALUE_SETTINGS: Partial<Record<Action, ValueSetting>> = {
       /no limit on requests a minute/.test(l[0] || "")
         ? "off"
         : (/at most (\d+) requests/.exec(l[0] || "")?.[1] ?? null),
-    shown: (v) => (v === "off" ? t("No limit") : t("{n} requests a minute", { n: v })),
+    shown: (v) => (v === "off" ? t("No limit") : t("{n} {n:request|requests} a minute", { n: v })),
     effect: (v) =>
       v === "off"
         ? t("Each account or key sends the vendor as many requests a minute as it is asked.")
         : t(
-            "Each account or key sends the vendor at most {n} requests in any minute; one more waits for room up to 2 minutes, then is turned away with a 429.",
+            "Each account or key sends the vendor at most {n} {n:request|requests} in any minute; one more waits for room up to 2 minutes, then is turned away with a 429.",
             { n: v },
           ),
   },
@@ -129,12 +129,12 @@ const VALUE_SETTINGS: Partial<Record<Action, ValueSetting>> = {
       /no limit on conversations at once/.test(l[0] || "")
         ? "off"
         : (/at most (\d+) conversations/.exec(l[0] || "")?.[1] ?? null),
-    shown: (v) => (v === "off" ? t("No limit") : t("{n} conversations at once", { n: v })),
+    shown: (v) => (v === "off" ? t("No limit") : t("{n} {n:conversation|conversations} at once", { n: v })),
     effect: (v) =>
       v === "off"
         ? t("Each account or key serves any number of conversations at once.")
         : t(
-            "Each account or key serves at most {n} conversations at once; a new one past them goes to the next account or key, and one idle for 30 minutes frees its place.",
+            "Each account or key serves at most {n} {n:conversation|conversations} at once; a new one past them goes to the next account or key, and one idle for 30 minutes frees its place.",
             { n: v },
           ),
   },
@@ -145,12 +145,12 @@ const VALUE_SETTINGS: Partial<Record<Action, ValueSetting>> = {
     cli: providerCmd("first-token"),
     parse: (l) =>
       /no first-token wait/.test(l[0] || "") ? "off" : (/asked after (\d+)s/.exec(l[0] || "")?.[1] ?? null),
-    shown: (v) => (v === "off" ? t("None of its own") : t("{n} seconds", { n: v })),
+    shown: (v) => (v === "off" ? t("None of its own") : t("{n} {n:second|seconds}", { n: v })),
     effect: (v) =>
       v === "off"
         ? t("A streamed reply is waited for as long as it takes to begin, unless a routing group sets a wait.")
         : t(
-            "When a streamed reply hasn't begun after {n} seconds, the next account or key is asked; the last one is waited for.",
+            "When a streamed reply hasn't begun after {n} {n:second|seconds}, the next account or key is asked; the last one is waited for.",
             { n: v },
           ),
   },
@@ -357,7 +357,7 @@ async function planModels(args: ToolArgs, p: Target, ctx: WritePlanContext): Pro
   const view = shown ? parseProviderShow(shown.join("\n")) : null;
   const summary = view?.summary;
   const beforeText = summary
-    ? t("{exposed} of {listed} models", { exposed: summary.exposed, listed: summary.listed })
+    ? t("{exposed} of {listed} {listed:model|models}", { exposed: summary.exposed, listed: summary.listed })
     : null;
   const adds = delta ? list.filter((m) => m.startsWith("+")).map(full) : [];
   const drops = delta ? list.filter((m) => m.startsWith("-")).map(full) : [];
@@ -772,7 +772,9 @@ async function planTest(args: ToolArgs, p: Target, ctx: WritePlanContext): Promi
         {
           tone: "warn",
           text: count
-            ? t("This spends {n} real requests, billed or counted against the quota as any request is.", { n: count })
+            ? t("This spends {n} real {n:request|requests}, billed or counted against the quota as any request is.", {
+                n: count,
+              })
             : t("This spends real requests, billed or counted against the quota as any request is."),
         },
       ],
