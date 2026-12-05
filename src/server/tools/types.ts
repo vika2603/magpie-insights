@@ -51,6 +51,9 @@ export interface WritePlanContext {
    * a tool call from the model may not.
    */
   undo?: boolean;
+  /** The model this assistant's own requests ask for in the thread the change is planned in; its card says when the
+   * change can stop them (write/self.ts). */
+  model?: string;
 }
 
 /** How a planned change reaches magpie: its management API with the admin key, or the local magpie CLI. */

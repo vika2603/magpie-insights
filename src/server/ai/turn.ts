@@ -97,8 +97,8 @@ function openResult(action: AiAction): Record<string, unknown> {
 }
 
 /**
- * Whether a card that ran restarted magpie or Insights, which end the turn (ActionChange.endsTurn), by what its command
- * printed: an update that found nothing newer restarted nothing.
+ * Whether a card that ran restarted magpie or Insights, or cut off this assistant's own model, which end the turn
+ * (ActionChange.endsTurn), by what its command printed: an update that found nothing newer restarted nothing.
  */
 export function restartedBy(action: Pick<AiAction, "change">, outcome: ActionOutcome | undefined): boolean {
   const ends = action.change?.endsTurn;
@@ -106,6 +106,15 @@ export function restartedBy(action: Pick<AiAction, "change">, outcome: ActionOut
   const matches = (pattern: string | undefined): boolean =>
     Boolean(pattern) && new RegExp(pattern as string, "i").test(outcome.output);
   return (!ends.when || matches(ends.when)) && !matches(ends.unless);
+}
+
+/** What a write tool's result tells the model about a card that ran. */
+function decidedNote(action: AiAction, outcome: ActionOutcome): string {
+  if (!restartedBy(action, outcome))
+    return "The user confirmed this action and it ran. Verify the change where that is cheap, then go on with the rest of the task.";
+  if (action.change?.endsTurn?.cutOff)
+    return "The user confirmed this action and it ran; it stopped what served the model this assistant's requests go through, so this turn ended without another answer. When the user writes again, check the change with the read tools before saying what changed.";
+  return "The user confirmed this action and it ran; magpie or Insights restarts with it, so this turn ended without another answer. When the user writes again, check magpie's state (get_magpie_status) before saying what changed.";
 }
 
 /** A write tool's result once the user decided on its card. */
@@ -116,9 +125,7 @@ function decidedResult(action: AiAction, outcome: ActionOutcome): Record<string,
         status: "succeeded",
         command: action.commandPreview,
         output: outcome.output,
-        note: restartedBy(action, outcome)
-          ? "The user confirmed this action and it ran; magpie or Insights restarts with it, so this turn ended without another answer. When the user writes again, check magpie's state (get_magpie_status) before saying what changed."
-          : "The user confirmed this action and it ran. Verify the change where that is cheap, then go on with the rest of the task.",
+        note: decidedNote(action, outcome),
       };
     case "failed":
       return {
@@ -508,6 +515,7 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
                 cli: !magpie.remote && Boolean(bin),
                 bin,
                 ledger,
+                model: usedModel,
               });
               if (!isCurrent()) break;
               const action: AiAction = { ...planned, toolCallId: tc.id };

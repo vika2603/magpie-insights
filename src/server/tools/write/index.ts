@@ -20,6 +20,8 @@ import { manageAccount } from "./manageAccount.ts";
 import { manageAccountGroup } from "./manageAccountGroup.ts";
 import { manageGatewayKey } from "./manageGatewayKey.ts";
 import { manageMagpie } from "./manageMagpie.ts";
+import { manageModel } from "./manageModel.ts";
+import { manageProvider } from "./manageProvider.ts";
 import { manageQuota } from "./manageQuota.ts";
 import { manageRoutingGroup } from "./manageRoutingGroup.ts";
 import { assertRunnable, writeRoute } from "./route.ts";
@@ -42,6 +44,8 @@ export const WRITE_TOOL_SPECS: readonly WriteToolSpec[] = [
   manageRoutingGroup,
   manageAccount,
   setProviderFallback,
+  manageProvider,
+  manageModel,
   setAgentModel,
   setMagpieSetting,
   manageMagpie,

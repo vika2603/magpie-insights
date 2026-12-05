@@ -98,7 +98,7 @@ function replace(action: AiAction, plan: PendingActionPlan): void {
  * before cards described their change has nothing to compare and runs as it is.
  */
 async function recheck(
-  { magpie, bin, ledger }: Pick<ResolveActionOptions, "magpie" | "bin" | "ledger">,
+  { magpie, bin, ledger, model }: Pick<ResolveActionOptions, "magpie" | "bin" | "ledger"> & { model?: string },
   action: AiAction,
 ): Promise<{ kind: "same" } | { kind: "stale"; plan: PendingActionPlan } | { kind: "gone"; error: string }> {
   if (!action.args || !action.change || action.basis === undefined) return { kind: "same" };
@@ -109,6 +109,7 @@ async function recheck(
       bin,
       ledger,
       undo: Boolean(action.undoOf),
+      model,
     });
     return plan.basis === action.basis ? { kind: "same" } : { kind: "stale", plan };
   } catch (e) {
@@ -210,7 +211,7 @@ async function execute(
   action.rechecking = true;
   let check: Awaited<ReturnType<typeof recheck>>;
   try {
-    check = await recheck({ magpie, bin, ledger }, action);
+    check = await recheck({ magpie, bin, ledger, model: thread.model }, action);
   } finally {
     delete action.rechecking;
   }
@@ -379,7 +380,7 @@ export async function undoAction({
     plan = await planWriteAction(
       undo.tool,
       { ...undo.args, reason: "" },
-      { magpie, cli: !magpie.remote && Boolean(bin), bin, ledger, undo: true },
+      { magpie, cli: !magpie.remote && Boolean(bin), bin, ledger, undo: true, model: thread.model },
     );
   } finally {
     undoing.delete(claim);

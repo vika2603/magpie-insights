@@ -16,6 +16,8 @@ import { fmtCmd, runMagpieCli } from "./cli.ts";
 export type ActionStep =
   /** POST /v1/magpie/admin/<call> with `body`. */
   | { call: string; body: Record<string, unknown> }
+  /** GET /v1/magpie/admin/<show> after a change, its answer the step's output: what magpie has now. */
+  | { show: string }
   /** A key's limit added after its present ones: a limit sent without an index replaces them all. */
   | { addLimit: { key: string; limit: Record<string, unknown> } }
   /** An account group, by its name or id: created, its members set, renamed or removed. */
@@ -46,6 +48,7 @@ const json = (v: unknown): string => JSON.stringify(v);
 /** What a step does, shown on the action's card and told to the model. */
 export function stepPreview(s: ActionStep): string {
   if ("call" in s) return `admin ${s.call} ${json(s.body)}`;
+  if ("show" in s) return `admin GET ${s.show}`;
   if ("addLimit" in s) return `admin gateway-keys/limit-key ${json({ key: s.addLimit.key, limit: s.addLimit.limit })}`;
   if ("accountGroup" in s) {
     const { action, ref, name, accounts } = s.accountGroup;
@@ -92,6 +95,7 @@ async function runStep(s: ActionStep, ctx: StepContext): Promise<string> {
     await ctx.magpie.admin(s.call, s.body);
     return "";
   }
+  if ("show" in s) return JSON.stringify(await ctx.magpie.adminRead(s.show));
   if ("addLimit" in s) {
     const { keys = [] } = await ctx.magpie.adminRead<GatewayKeysResponse>("gateway-keys");
     const k = keys.find((x) => x.id === s.addLimit.key);

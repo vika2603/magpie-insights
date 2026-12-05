@@ -77,16 +77,18 @@ export function quickPrompts(): AiQuickPrompt[] {
 const offered = (name: string): boolean => TOOL_REGISTRY.some((s) => s.name === name);
 
 /**
- * The order of diagnosis for failures, slowness, a provider that may be down, routing and spend. `has` says whether a
- * tool is offered.
+ * The order of diagnosis for failures, slowness, a provider that may be down, routing, spend, models and prices. `has`
+ * says whether a tool is offered; a write tool is named only with `canWrite`, as only then is it offered.
  *
  * MARKED PART: this names tools that parallel branches add (group A: find_requests, search_magpie_log,
- * get_concurrency, explain_routing, forecast_spend; group B: inspect_provider, inspect_models, manage_provider). A line
+ * get_concurrency, explain_routing, forecast_spend; group B: inspect_provider, inspect_models, manage_provider,
+ * manage_model). A line
  * or wording that needs one of them appears only while it is registered, and the tools on main stand in otherwise, so
  * it reads right before and after those branches merge; adjust the wording here when they do.
  */
 export function diagnosisRules(canWrite: boolean, has: (name: string) => boolean = offered): string[] {
   const pick = (name: string, use: string, otherwise: string): string => (has(name) ? use : otherwise);
+  const writes = (name: string): boolean => canWrite && has(name);
   const paged = [
     ...(has("find_requests") ? ["nextOffset (find_requests)"] : []),
     ...(has("search_magpie_log") ? ["nextUntil (search_magpie_log)"] : []),
@@ -101,12 +103,24 @@ export function diagnosisRules(canWrite: boolean, has: (name: string) => boolean
     has("get_concurrency")
       ? "- Is a request queued, or an account or key at its limit: get_concurrency. A phase of slot or rpm means magpie is holding the request; upstream means the vendor is slow."
       : "",
-    `- A provider that may be down: failures by provider over the last hour (pivot_usage row=provider, metric failureRate, period 1h), cooldowns (get_live_trace), the log, then the provider's state (${pick("inspect_provider", "inspect_provider", "list_magpie_config section=providers")}); ${canWrite && has("manage_provider") ? "offer a manage_provider test card before turning it off" : "give the magpie provider test command"}.`,
+    `- A provider that may be down: failures by provider over the last hour (pivot_usage row=provider, metric failureRate, period 1h), cooldowns (get_live_trace), the log, then the provider's state (${pick("inspect_provider", "inspect_provider", "list_magpie_config section=providers")}); ${writes("manage_provider") ? "offer a manage_provider test card before turning it off; a test sends real requests, billed or counted against the quota, so offer it only for a provider you suspect is down, and say so" : "give the magpie provider test command"}.`,
+    has("inspect_provider")
+      ? "- A routing group member or a model missing from a list: inspect_provider for its provider tells one switched off, not exposed or disabled from one gone; only a model in neither its exposed nor its hidden models is no longer listed by the vendor. Never propose removing a member or a model before that."
+      : "",
+    has("inspect_provider") && writes("manage_provider")
+      ? "- To cap traffic that uses no gateway key: manage_provider action=spend-cap for an API key, account-cap or pool for a subscription account; inspect_provider's notApplicable says which of them the provider has."
+      : "",
     `- Which account a request goes to, or why a key can't use a model: ${pick("explain_routing", "explain_routing with the model or group/<id> and the key; quote its findings and the rejection message", "get_live_trace's recent routing decisions with the key's and the group's settings")}.`,
-    `- Context window questions: ${pick("inspect_models", "inspect_models", "say what cannot be read here and give the magpie model and group commands that show it")}.`,
+    `- Context window questions: ${pick("inspect_models", "inspect_models what=settings with the model (and the agent, for its own window), or model=group/<id> for a group", "say what cannot be read here and give the magpie model and group commands that show it")}${writes("manage_model") ? "; change a window with manage_model action=context (a model, or provider/* for all of a provider's) or manage_routing_group context, never with compact, which is where agents compact" : ""}.`,
+    has("inspect_models")
+      ? "- A price to confirm, or costs of one request or session that differ between the provider's bill, magpie's usage and a client's estimate: inspect_models what=prices with the model; it says which price magpie applies and what changes it."
+      : "",
     `- Spend forecasts: ${pick("forecast_spend", "forecast_spend; quote its projection with its range and basis, and never extrapolate by hand", "pivot_usage by hour over the last 24h, extrapolated and marked as an estimate")}.`,
     paged.length
       ? `- Follow ${paged.join(" or ")} to the end before saying a request or a log line does not exist.`
+      : "",
+    writes("manage_provider") || writes("manage_model")
+      ? "- A card that says this reply may stop: write your findings and propose the other cards first, and that card last; once it runs and stops what serves your model, the turn ends without another answer."
       : "",
   ].filter(Boolean);
 }

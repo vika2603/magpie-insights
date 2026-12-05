@@ -412,6 +412,7 @@ export type ActionSubjectKind =
   | "routingGroup"
   | "account"
   | "provider"
+  | "model"
   | "agent"
   | "setting"
   | "magpie"
@@ -457,8 +458,10 @@ export interface ActionChange {
    * The change may restart magpie, through which this assistant's own requests go, or Insights itself: once it has run,
    * the turn ends instead of asking the model again, unless its output shows nothing restarted. `when` and `unless` are
    * case-insensitive patterns of that output: it restarted when `when` (if given) matches and `unless` does not.
+   * `cutOff`: the change restarts nothing but stops what serves this assistant's own model (its provider switched off,
+   * the model disabled), so the turn ends the same way, and a restart while it ran is not its doing.
    */
-  endsTurn?: { when?: string; unless?: string };
+  endsTurn?: { when?: string; unless?: string; cutOff?: boolean };
 }
 
 /** A note on a card. `{time}` in its text is `time` (ISO 8601), shown by the page in the reader's zone. */

@@ -42,6 +42,7 @@ const SUBJECTS: Record<ActionSubjectKind, string> = {
   routingGroup: msg("Routing group"),
   account: msg("Account"),
   provider: msg("Provider"),
+  model: msg("Model"),
   agent: msg("Agent"),
   setting: msg("magpie setting"),
   magpie: msg("magpie"),
@@ -278,7 +279,7 @@ function Output({ item }: { item: AiActionItem }) {
   if (item.status === "interrupted")
     return (
       <div className="ac-out">
-        {item.change?.endsTurn
+        {item.change?.endsTurn && !item.change.endsTurn.cutOff
           ? t("magpie or Insights restarted while this ran, as an update does: check magpie's version.")
           : t("The service restarted while this ran; magpie's state was not checked.")}
       </div>

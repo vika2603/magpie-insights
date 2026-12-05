@@ -22,7 +22,9 @@ export type ImpactQuery =
   /** Every model request of a key, which read-only access stops. */
   | { kind: "key"; key: string }
   /** Requests that asked for a model id, such as a routing group's group/<id>. */
-  | { kind: "asked"; model: string };
+  | { kind: "asked"; model: string }
+  /** Requests a provider served, `name` as the card names it. */
+  | { kind: "provider"; provider: string; name: string };
 
 type Reader = Pick<LedgerReader, "rowsFor">;
 
@@ -331,6 +333,34 @@ function askedImpact(q: Extract<ImpactQuery, { kind: "asked" }>, ledger: Reader,
   ];
 }
 
+function providerImpact(
+  q: Extract<ImpactQuery, { kind: "provider" }>,
+  ledger: Reader,
+  now: number,
+): ActionImpactLine[] {
+  const { tb, from, to } = lastDays(ledger, 7, now);
+  const id = tb.provider.index.get(q.provider);
+  let n = 0;
+  let cost = 0;
+  if (id !== undefined)
+    for (let i = from; i < to; i++) {
+      if (tb.provider.ids[i] !== id || !isUsage(tb, i)) continue;
+      if (isRequest(tb, i)) n += tb.weight(i);
+      cost += tb.cost[i];
+    }
+  if (!n) return [line("ok", t("No request went through {provider} in the last 7 days", { provider: q.name }))];
+  return [
+    line(
+      "warn",
+      t("Last 7 days: {requests} ({cost}) went through {provider}", {
+        requests: requests(n),
+        cost: fmtMoney(cost),
+        provider: q.name,
+      }),
+    ),
+  ];
+}
+
 /** The impact lines of a change on the last 7 or 30 days of traffic. */
 export function changeImpact(q: ImpactQuery, ledger: Reader, now = Date.now()): ActionImpactLine[] {
   switch (q.kind) {
@@ -346,5 +376,7 @@ export function changeImpact(q: ImpactQuery, ledger: Reader, now = Date.now()): 
       return keyImpact(q, ledger, now);
     case "asked":
       return askedImpact(q, ledger, now);
+    case "provider":
+      return providerImpact(q, ledger, now);
   }
 }

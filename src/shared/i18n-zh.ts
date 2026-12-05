@@ -1936,4 +1936,251 @@ export const ZH: Record<string, string> = {
   "Unknown source: {source}. Use all, app or service": "未知来源：{source}。可用的值：all、app、service",
   "{n} of {total} matching log lines": "匹配的日志 {n} / {total} 行",
   "Unknown cause: {causes}. Use {values}": "未知原因：{causes}。可用的值：{values}",
+  // Providers and models: the assistant's tools and cards
+  "Read a provider's state, models and routing settings": "读取供应商状态、模型与路由设置",
+  "Read models, prices and context windows": "读取模型、价格与上下文窗口",
+  "{n} providers": "{n} 个供应商",
+  "{provider} · {state}": "{provider} · {state}",
+  "{n} models": "{n} 个模型",
+  "{agent} is shown {n} models": "{agent} 可见 {n} 个模型",
+  "{n} disabled model rules": "{n} 条模型停用规则",
+  "Model settings read": "已读取模型设置",
+  "magpie's default": "magpie 默认值",
+  "Requests a minute per account or key": "每个账号或 Key 每分钟请求数",
+  "{n} requests a minute": "每分钟 {n} 个请求",
+  "Each account or key sends the vendor as many requests a minute as it is asked.":
+    "每个账号或 Key 每分钟向厂商发送的请求数不受限制。",
+  "Each account or key sends the vendor at most {n} requests in any minute; one more waits for room up to 2 minutes, then is turned away with a 429.":
+    "每个账号或 Key 任意一分钟内最多向厂商发送 {n} 个请求；多出的请求最多等待 2 分钟，仍无空位则以 429 拒绝。",
+  "Conversations at once per account or key": "每个账号或 Key 同时会话数",
+  "{n} conversations at once": "同时 {n} 个会话",
+  "Each account or key serves any number of conversations at once.": "每个账号或 Key 同时服务的会话数不受限制。",
+  "Each account or key serves at most {n} conversations at once; a new one past them goes to the next account or key, and one idle for 30 minutes frees its place.":
+    "每个账号或 Key 同时最多服务 {n} 个会话；超出的新会话转到下一个账号或 Key，会话空闲 30 分钟后释放名额。",
+  "First-token wait": "首 token 等待",
+  "None of its own": "无自身设置",
+  "{n} seconds": "{n} 秒",
+  "A streamed reply is waited for as long as it takes to begin, unless a routing group sets a wait.":
+    "流式回复开始前一直等待，除非路由组设了等待时间。",
+  "When a streamed reply hasn't begun after {n} seconds, the next account or key is asked; the last one is waited for.":
+    "流式回复 {n} 秒内未开始即改问下一个账号或 Key；最后一个会一直等待。",
+  Patience: "耐心等待",
+  "A request to it alone gets its error at once while it is busy or rate limited.":
+    "它繁忙或被限速时，单独发给它的请求立即收到错误。",
+  "A request to it alone (not through a routing group) waits up to a minute while it is busy or briefly rate limited.":
+    "它繁忙或短暂限速时，单独发给它（不经路由组）的请求最多等待一分钟。",
+  "A request to it alone (not through a routing group) waits up to {v} while it is busy or briefly rate limited, asking again after a pause.":
+    "它繁忙或短暂限速时，单独发给它（不经路由组）的请求最多等待 {v}，间隔一段时间后重试。",
+  "Longest rest after failures": "失败后最长休息",
+  "A key or account that keeps failing sits out at most 10 minutes, 30 when rate limited, its rest doubling each time from a minute.":
+    "持续失败的 Key 或账号最多休息 10 分钟，被限速时 30 分钟，休息时长从一分钟起逐次翻倍。",
+  "A key or account that fails without saying why doesn't rest; one out of quota, refused or rate limited still does.":
+    "无原因失败的 Key 或账号不休息；额度用尽、被拒或被限速的仍会休息。",
+  "A key or account that keeps failing or being rate limited sits out at most {v}, its rest doubling each time from a minute.":
+    "持续失败或被限速的 Key 或账号最多休息 {v}，休息时长从一分钟起逐次翻倍。",
+  "Rest when out of allowance": "额度用尽后休息",
+  "A key out of its allowance, with no word of when it is back, sits out 15 minutes.":
+    "额度用尽且未告知恢复时间的 Key 休息 15 分钟。",
+  "A key out of its allowance, with no word of when it is back, sits out {v}.":
+    "额度用尽且未告知恢复时间的 Key 休息 {v}。",
+  "Requests spread over its keys or accounts by {routing} routing.": "请求按 {routing} 路由分配到它的各个 Key 或账号。",
+  "Set provider {provider}'s {setting} to {value}": "将供应商 {provider} 的{setting}设为 {value}",
+  "magpie's current value couldn't be read in a form the card can set back.":
+    "无法以卡片可还原的形式读取 magpie 的当前值。",
+  "Switch off provider {provider}": "关闭供应商 {provider}",
+  "Switch on provider {provider}": "开启供应商 {provider}",
+  State: "状态",
+  "magpie keeps the provider but no agent or request uses it: its models leave the model lists, routing groups skip them, and requests that name them fail or go to their fallbacks. Its settings and models stay for when it is switched on again.":
+    "magpie 保留该供应商，但任何 Agent 和请求都不再使用它：它的模型从模型列表中移除，路由组跳过这些模型，指定这些模型的请求失败或转到备用。它的设置和模型保留，重新开启后恢复。",
+  "Agents and requests can use the provider again: its exposed models are back in the model lists and routing groups.":
+    "Agent 和请求可以再次使用该供应商：它开放的模型重新出现在模型列表和路由组中。",
+  "Routing groups with its models: {groups}; each goes on with its other members that are on, if it has any.":
+    "含有它的模型的路由组：{groups}；各组改用其他已开启的成员（如有）。",
+  "{exposed} of {listed} models": "开放 {exposed} / {listed} 个模型",
+  "Every model it lists": "它列出的全部模型",
+  "None (its balance and usage still shown)": "不开放（仍显示余额和用量）",
+  "The newest of each family it lists": "每个系列中最新的模型",
+  "Only those it lists free": "仅它标为免费的模型",
+  "The card can't name every model the provider exposed before, so it can't put that list back.":
+    "卡片无法列出该供应商之前开放的全部模型，因此无法还原该列表。",
+  "Change which models provider {provider} exposes": "更改供应商 {provider} 开放的模型",
+  "Exposed models": "开放的模型",
+  "Agents, gateway keys and routing groups see only the exposed models. A model taken out is not removed: it stays in the provider's list and can be exposed again.":
+    "Agent、网关 Key 和路由组只能看到开放的模型。不开放的模型并未删除：它仍在供应商的列表中，可以重新开放。",
+  "{amount} in all from now": "从现在起共 {amount}",
+  "{amount} a month": "每月 {amount}",
+  "{amount} a day": "每天 {amount}",
+  "Remove the spend cap of key {key} of provider {provider}": "移除供应商 {provider} 的 Key {key} 的花费上限",
+  "Cap key {key} of provider {provider} at {cap}": "将供应商 {provider} 的 Key {key} 的花费上限设为 {cap}",
+  "Spend cap of key {key}": "Key {key} 的花费上限",
+  "magpie no longer stops the key at an amount; the vendor's own balance or limits still apply.":
+    "magpie 不再按金额停用该 Key；厂商自身的余额或限额仍然有效。",
+  "magpie counts the key's spend as its Usage page prices the calls. Once it reaches the cap, routing takes the key for used up and goes on to the provider's other keys and the fallbacks; with none of them left, requests are refused.":
+    "magpie 按用量页的计价统计该 Key 的花费。达到上限后，路由视该 Key 为已用尽，改用该供应商的其他 Key 和备用模型；都不可用时请求被拒绝。",
+  "magpie's current cap couldn't be read in a form the card can set back.":
+    "无法以卡片可还原的形式读取 magpie 的当前上限。",
+  "The account's cap": "跟随账号上限",
+  "{pct}% of each usage window": "每个用量窗口的 {pct}%",
+  "Cap of account {account}'s {window} window": "账号 {account} 的 {window} 窗口上限",
+  "Cap of account {account}": "账号 {account} 的上限",
+  "Set account {account}'s cap at provider {provider} to {cap}":
+    "将供应商 {provider} 的账号 {account} 的上限设为 {cap}",
+  "Routing uses the account up to the vendor's own limit.": "路由使用该账号直到厂商自身的限额。",
+  "Routing uses the account up to its cap of each usage window; at it, the account counts as used up until the window renews.":
+    "路由使用该账号直到每个用量窗口的上限；到达上限后，该账号视为已用尽，直到窗口重置。",
+  "Accounts in use, in order": "使用中的账号（按顺序）",
+  "Cap of each account": "每个账号的上限",
+  "Stop at the caps": "到达上限即停止",
+  "Check usage near a cap": "接近上限时复查用量",
+  "Only these accounts take requests, in this order, for {for}; then the others are used again.":
+    "在 {for} 内只按此顺序使用这些账号；之后其他账号恢复使用。",
+  "Only these accounts take requests, in this order; the others are kept but not used.":
+    "只按此顺序使用这些账号；其他账号保留但不使用。",
+  "Each account in use is used up to the cap of each usage window.": "每个使用中的账号用到每个用量窗口的上限为止。",
+  "At the caps magpie answers 429 instead of going on to the fallbacks.": "到达上限时 magpie 返回 429，不再转到备用。",
+  "At the caps a request goes on to the fallbacks.": "到达上限时请求转到备用。",
+  "Near a cap magpie reads the account's usage again, holding a request while it can't.":
+    "接近上限时 magpie 重新读取账号用量，读不到时暂缓请求。",
+  "Routing goes by the last usage reading, read again each minute.": "路由依据最近一次用量读数，每分钟重新读取。",
+  "Change provider {provider}'s account pool": "更改供应商 {provider} 的账号池",
+  "The card can set back only the accounts in use and the two switches, as magpie showed them.":
+    "卡片只能按 magpie 显示的内容还原使用中的账号和两个开关。",
+  "1, the default": "1（默认）",
+  "The provider's": "跟随供应商",
+  "{n} at once": "同时 {n} 个",
+  "Weight of {who}": "{who} 的权重",
+  "Requests at once of {who}": "{who} 的同时请求数",
+  "Weigh {who} at provider {provider} as {value}": "将供应商 {provider} 的 {who} 的权重设为 {value}",
+  "Set the requests at once of {who} at provider {provider} to {value}":
+    "将供应商 {provider} 的 {who} 的同时请求数设为 {value}",
+  "With routing=weight, an account weighing 3 takes three requests for each one an account weighing 1 takes; other routings ignore weights.":
+    "路由方式为 weight 时，权重 3 的账号每承接 3 个请求，权重 1 的账号承接 1 个；其他路由方式忽略权重。",
+  "At most this many of its requests are out at once over every model, routing group and agent; the rest wait their turn.":
+    "它在所有模型、路由组和 Agent 上同时进行的请求最多为此数量；其余请求排队等待。",
+  "Have magpie only switch {provider}'s sign-in, serving none of its requests":
+    "让 magpie 只切换 {provider} 的登录账号，不再承接它的请求",
+  "Have magpie serve {provider}'s requests again": "让 magpie 重新承接 {provider} 的请求",
+  "Switch only": "仅切换账号",
+  "magpie serves no requests on these accounts: it only switches the agent's own sign-in to an account with room, and the agent's requests go straight to the vendor. magpie's routing, caps and usage records no longer see them.":
+    "magpie 不再用这些账号承接请求：只把 Agent 自身的登录切换到有余量的账号，Agent 的请求直接发往厂商。magpie 的路由、上限和用量记录都看不到这些请求。",
+  "magpie serves requests on these accounts again, failing over between them.":
+    "magpie 重新用这些账号承接请求，并在账号间故障切换。",
+  "Test provider {provider} with real requests": "用真实请求测试供应商 {provider}",
+  "Test requests": "测试请求",
+  "One to each of {models}": "向 {models} 各发一个",
+  "One through each endpoint": "每个端点各发一个",
+  "magpie sends a tiny request and says whether each answered; nothing in its settings changes.":
+    "magpie 发送一个很小的请求并报告是否有响应；设置不会改变。",
+  "This spends {n} real requests, billed or counted against the quota as any request is.":
+    "这会消耗 {n} 个真实请求，与普通请求一样计费或计入额度。",
+  "This spends real requests, billed or counted against the quota as any request is.":
+    "这会消耗真实请求，与普通请求一样计费或计入额度。",
+  "A test changes no setting; the requests it sends are spent.": "测试不改变任何设置；发出的请求已消耗。",
+  "Manage a provider's state, models and routing limits": "管理供应商的开关、模型与路由限制",
+  "Fetch provider {provider}'s model list again": "重新获取供应商 {provider} 的模型列表",
+  "Model list": "模型列表",
+  "Fetched {when}": "获取于 {when}",
+  "Fetched again": "重新获取",
+  "magpie asks the vendor for its model list again; a model it newly lists is exposed as the provider's picks say.":
+    "magpie 重新向厂商获取模型列表；新列出的模型按该供应商的选择规则开放。",
+  "Nothing to undo: which models it exposes stays as set.": "无需撤销：开放哪些模型保持原有设置。",
+  "This assistant answers through {model}; if {provider} serves it, this reply may stop once this runs.":
+    "本助手通过 {model} 回答；如果它由 {provider} 提供，执行后本次回复可能中断。",
+  "This assistant answers through {model}, which only {provider} serves: once this runs, this reply may stop.":
+    "本助手通过 {model} 回答，而它只由 {provider} 提供：执行后本次回复可能中断。",
+  "This assistant answers through {model}, which {provider} serves among others: its requests go to the others, and this reply may stop if they can't take them.":
+    "本助手通过 {model} 回答，{provider} 是它的提供方之一：请求会转到其他提供方，若它们无法承接，本次回复可能中断。",
+  "This assistant's own requests go through {provider} too: this change holds or moves them as well, and if it leaves them nowhere to go, this reply may stop.":
+    "本助手自己的请求也经过 {provider}：此改动同样会限制或转移这些请求，若请求无处可去，本次回复可能中断。",
+  "This assistant answers through {model}, which this change stops: once this runs, this reply may stop.":
+    "本助手通过 {model} 回答，而此改动会停用它：执行后本次回复可能中断。",
+  "This assistant answers through {model}; this change stops {models} of it, so its requests go to the rest, and this reply may stop if they can't take them.":
+    "本助手通过 {model} 回答；此改动停用其中的 {models}，请求会转到其余成员，若它们无法承接，本次回复可能中断。",
+  "No request went through {provider} in the last 7 days": "近 7 天没有请求经过 {provider}",
+  "Last 7 days: {requests} ({cost}) went through {provider}": "近 7 天：{requests}（{cost}）经过 {provider}",
+  "Context window": "上下文窗口",
+  "Its largest model's": "跟随其中最大的模型",
+  "Its smallest model's": "跟随其中最小的模型",
+  "Agents are told requests to the group may be this long; where they compact a conversation (compact) stays as it is.":
+    "Agent 被告知发往该组的请求最长可达此长度；它们压缩对话的位置（compact）不变。",
+  "Reasoning levels": "推理档位",
+  "Those every model has": "所有模型共有的档位",
+  "Agents are offered these reasoning levels; a model without the one asked is sent its nearest.":
+    "Agent 可选这些推理档位；模型没有所选档位时按最接近的档位发送。",
+  Weights: "权重",
+  "Every model 1": "每个模型均为 1",
+  "With routing=weight, each model takes its share of the requests by its weight.":
+    "路由方式为 weight 时，各模型按权重分担请求。",
+  "Fast mode models": "快速模式模型",
+  "No member is sent in its vendor's fast mode.": "没有成员使用厂商的快速模式。",
+  "These members are sent in their vendor's fast mode, which costs more.": "这些成员使用厂商的快速模式发送，费用更高。",
+  "Review member": "审核成员",
+  "No member checks the others' answers.": "没有成员审核其他成员的回答。",
+  "This member checks the others' final answers before the agent has them and answers again one it finds wrong; those answers don't stream and cost a second request.":
+    "该成员在 Agent 收到前审核其他成员的最终回答，发现错误时重新作答；这些回答不流式输出，并多消耗一次请求。",
+  "Members listed on their own": "成员单独列出",
+  "No, only through the group": "否，只通过该组提供",
+  Yes: "是",
+  "Its models leave the lists agents see, offered through the group alone.":
+    "它的模型从 Agent 可见的列表中移除，只通过该组提供。",
+  "Its models are listed on their own again too.": "它的模型重新单独列出。",
+  "Copy routing group {id}": "复制路由组 {id}",
+  "{name} copy": "{name} 副本",
+  "A new group with the same models, routing and rules is listed after it, picked by its own id; nothing that uses this group changes.":
+    "在它之后新建一个模型、路由和规则相同的组，以自己的 ID 选用；使用原组的设置都不变。",
+  "The card doesn't delete the copy; it can be deleted as any group is.":
+    "卡片不会删除副本；副本可以像其他组一样删除。",
+  "Bring back routing group {id}": "恢复路由组 {id}",
+  Group: "组",
+  "Listed and served again": "重新列出并提供",
+  "A group magpie found by itself that was removed is listed and served again.":
+    "magpie 自动发现但已被移除的组重新列出并提供。",
+  "manual: {model}": "手动：{model}",
+  "Route every request of routing group {id} to {model}": "将路由组 {id} 的所有请求发往 {model}",
+  "Every request to the group goes to {model} alone: the other members and the rules wait, with no failover to them, until another is picked or the group is routed otherwise.":
+    "发往该组的请求全部只发给 {model}：其他成员和规则暂停，不会故障切换到它们，直到选择其他成员或改用其他路由方式。",
+  "This assistant answers through group/{id}: its requests too go to {model} alone, and if that model can't answer, this reply may stop.":
+    "本助手通过 group/{id} 回答：它的请求也只发往 {model}，若该模型无法回答，本次回复可能中断。",
+  "magpie didn't show this setting's value before, so the card can't set it back.":
+    "magpie 未显示该设置之前的值，卡片无法还原。",
+  "Codex and Claude Code compact a conversation on it at this size; the context window agents are told stays as it is.":
+    "Codex 和 Claude Code 在该组上的对话达到此长度时压缩；告知 Agent 的上下文窗口不变。",
+  "Manage a model's price, window and availability": "管理模型的价格、窗口与可用性",
+  "Price per 1M tokens": "每百万 token 价格",
+  "Usage and session totals price the model's requests at this from now on; what agents see and how requests route doesn't change, and requests already counted keep their price.":
+    "此后用量和会话合计按此价格计算该模型的请求；Agent 看到的内容和请求路由不变，已计入的请求保持原价。",
+  "Agents and the gateway's model list are told the model takes requests this long; where an agent compacts a conversation is a separate setting and stays as it is.":
+    "Agent 和网关模型列表被告知该模型可接受这么长的请求；Agent 压缩对话的位置是另一项设置，保持不变。",
+  "Max output": "最大输出",
+  "Agents are told the model's replies hold at most this many tokens, and magpie asks for no more.":
+    "Agent 被告知该模型的回复最多这么多 token，magpie 也不会请求更多。",
+  "Reasoning levels offered": "提供的推理档位",
+  "Agents are offered only these reasoning levels for the model; off sends it no reasoning field. The vendor is still asked at any level it has.":
+    "Agent 只能为该模型选择这些推理档位；off 表示不发送推理字段。厂商仍可按其支持的任何档位请求。",
+  "magpie, the gateway's model list and the agents' lists show the model by this name; requests still name its id.":
+    "magpie、网关模型列表和 Agent 的列表都以此名称显示该模型；请求仍使用它的 ID。",
+  "Counted under": "计入",
+  "Usage, Sessions and the usage summaries count the model's requests under this id; each is still priced by the id it was made under, and requests and routing don't change.":
+    "用量、会话和用量汇总将该模型的请求计入此 ID；每个请求仍按发出时的 ID 计价，请求和路由不变。",
+  "magpie's own value": "magpie 自身的值",
+  "The value before couldn't be read in a form the card can set back.": "无法以卡片可还原的形式读取之前的值。",
+  "Take your {setting} off model {model}": "移除模型 {model} 上你设置的{setting}",
+  "Set model {model}'s {setting} to {value}": "将模型 {model} 的{setting}设为 {value}",
+  "magpie goes back to a value set for every model of the provider, else the vendor's list or models.dev.":
+    "magpie 改用为该供应商所有模型设置的值，没有则用厂商列表或 models.dev。",
+  "The vendor's list": "厂商列表",
+  Vision: "视觉",
+  "Change model {model}'s spec": "更改模型 {model} 的规格",
+  "What you set wins over the vendor's list and models.dev wherever magpie reads them: the gateway's model list, image handling and the lists it writes into the agents; auto goes back to the vendor's.":
+    "你设置的值在 magpie 读取的所有地方优先于厂商列表和 models.dev：网关模型列表、图片处理以及写入 Agent 的列表；auto 恢复为厂商的值。",
+  "Disable model {model} everywhere": "在所有地方停用模型 {model}",
+  "Enable model {model} again": "重新启用模型 {model}",
+  "The gateway refuses the model on every route with a 403, for every agent, gateway key and routing group: it leaves every model list and routing group, and requests that name it fail.":
+    "网关在所有路径上以 403 拒绝该模型，对所有 Agent、网关 Key 和路由组都是如此：它从所有模型列表和路由组中移除，指定它的请求失败。",
+  "The model is back in the lists and routing groups it was in, and the gateway serves it again.":
+    "该模型回到原来所在的列表和路由组，网关重新提供它。",
+  "magpie's disabled list couldn't be read, so the card can't tell what to set back.":
+    "无法读取 magpie 的停用列表，卡片无法判断如何还原。",
+  "A glob turns off every model it matches now and later.": "通配符会停用现在及以后匹配到的所有模型。",
+  "Count model {model}'s usage under {value}": "将模型 {model} 的用量计入 {value}",
 };

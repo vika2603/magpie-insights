@@ -68,9 +68,11 @@ export interface CliProvider {
 /** `magpie providers`: on (●) or off (○), its models' summary and the agents that use it. */
 export function parseProviders(text: string): CliProvider[] {
   return lines(text).flatMap((l) => {
-    const [name, id, host, state = "", models, extra = ""] = cellsOf(l);
+    const [name, id, host, state = "", models, ...after] = cellsOf(l);
     if (!host || !/^[●○]/.test(state)) return [];
     const on = state.startsWith("●");
+    // A switched-off provider's "magpie provider on <id>" comes before the agents that use it.
+    const usedBy = after.find((c) => c.startsWith("←"));
     return [
       {
         name,
@@ -79,7 +81,7 @@ export function parseProviders(text: string): CliProvider[] {
         on,
         ...(on ? {} : { state: state.slice(1).trim() }),
         ...(models ? { models } : {}),
-        ...(extra.startsWith("←") ? { usedBy: extra.slice(1).trim() } : {}),
+        ...(usedBy ? { usedBy: usedBy.slice(1).trim() } : {}),
       },
     ];
   });

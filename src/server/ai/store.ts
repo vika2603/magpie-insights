@@ -207,8 +207,8 @@ function settleCutOff(actions: Map<string, AiAction>, items: AiItem[], messages:
     for (const x of items) if (x.role === "action" && x.actionId === action.actionId) x.status = action.status;
     if (action.status === "pending") continue;
     const result = messages.find((m) => m.role === "tool" && m.tool_call_id && m.tool_call_id === action.toolCallId);
-    // An update restarts magpie, and Insights with it, so the restart is likely its own doing.
-    const restarts = Boolean(action.change?.endsTurn);
+    // An update restarts magpie, and Insights with it, so the restart is likely its own doing; a cut-off restarts nothing.
+    const restarts = Boolean(action.change?.endsTurn && !action.change.endsTurn.cutOff);
     if (result) {
       result.content = JSON.stringify({
         status: "interrupted",

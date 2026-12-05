@@ -335,8 +335,12 @@ const BOTH_ROUTES = [
     [
       { call: "routing-groups/update", body: { id: "fast", note: "for work" } },
       { groupMembers: { id: "fast", add: ["nomi/claude/claude-opus-5-5"], remove: [] } },
+      { show: "routing-groups/fast" },
     ],
-    [["group", "set", "fast", "models+=claude/claude-opus-5-5", "note=for work"]],
+    [
+      ["group", "set", "fast", "models+=claude/claude-opus-5-5", "note=for work"],
+      ["group", "show", "fast"],
+    ],
   ],
 ];
 
