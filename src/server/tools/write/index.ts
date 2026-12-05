@@ -19,6 +19,8 @@ import type {
 import { manageAccount } from "./manageAccount.ts";
 import { manageAccountGroup } from "./manageAccountGroup.ts";
 import { manageGatewayKey } from "./manageGatewayKey.ts";
+import { manageMagpie } from "./manageMagpie.ts";
+import { manageQuota } from "./manageQuota.ts";
 import { manageRoutingGroup } from "./manageRoutingGroup.ts";
 import { assertRunnable, writeRoute } from "./route.ts";
 import { setAgentModel } from "./setAgentModel.ts";
@@ -42,6 +44,8 @@ export const WRITE_TOOL_SPECS: readonly WriteToolSpec[] = [
   setProviderFallback,
   setAgentModel,
   setMagpieSetting,
+  manageMagpie,
+  manageQuota,
 ];
 
 const WRITE_BY_NAME = new Map(WRITE_TOOL_SPECS.map((s) => [s.name, s]));

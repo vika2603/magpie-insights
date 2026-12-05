@@ -498,6 +498,32 @@ test("the model is told an account by its alias with a reference, as pivot_usage
   assert.doesNotMatch(JSON.stringify(reply), /ann@mail\.test/);
 });
 
+test("a panel's account filter takes the account as the tools name it and keeps its id; an unknown one names the panel", async (t) => {
+  atNoon(t);
+  const ctx = accountSource(Date.now());
+  const args = {
+    title: "Accounts",
+    panels: [
+      { kind: "bar", title: "Work", query: { row: "model", account: "work (claude/work)" } },
+      { kind: "bar", title: "Not work", query: { row: "model", filters: { account: "!claude/work" } } },
+    ],
+  };
+  const { item, reply } = await withLang("en", () => drawChart("render_dashboard", args, ctx));
+  assert.deepEqual(
+    item.panels.map((p) => p.query.filters.account),
+    ["claude/ann@mail.test", "!claude/ann@mail.test"],
+  );
+  assert.deepEqual(
+    reply.queries.map((q) => q.top),
+    [[["m1", 1]], [["m2", 2]]],
+  );
+  const unknown = { title: "x", panels: [{ kind: "bar", title: "x", query: { row: "model", account: "claude/6" } }] };
+  await assert.rejects(
+    withLang("en", () => drawChart("render_dashboard", unknown, ctx)),
+    /panels\[0\]\.query is invalid: No account is named "claude\/6"/,
+  );
+});
+
 test("accounts sorted by name follow the names shown, as in pivot_usage and Analysis", async (t) => {
   atNoon(t);
   const ctx = accountSource(Date.now());

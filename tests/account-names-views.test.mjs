@@ -261,6 +261,100 @@ test("the AI's tools name accounts by alias with a reference, and keep the id th
   assert.equal(usage.needsYou[0].who, "Claude · work (claude/work)");
 });
 
+/** A request of each account of the fixture list, the upstream key and an account magpie no longer lists, each its own cost. */
+function everyAccount(now = Date.now()) {
+  const on = (provider, providerName, providerAccount, cost, o = {}) =>
+    req(now - HOUR - cost, { provider, providerName, providerAccount, cost, ...o });
+  return [
+    on("claude", "Claude", "ann@mail.test", 1),
+    on("claude", "Claude", "bob@mail.test", 2),
+    on("codex", "ChatGPT", "ann@mail.test", 4),
+    on("claude", "Claude", "dan.one@mail.test", 8),
+    on("claude", "Claude", "dave@mail.test", 16),
+    on("codex", "ChatGPT", "cat@mail.test", 32),
+    on("workbuddy", "WorkBuddy", "Cat", 64),
+    on("anthropic", "Anthropic", "", 128, { providerKeyId: "fp1" }),
+    on("claude", "Claude", "gone@mail.test", 256),
+  ];
+}
+
+test("an account filter of the AI's tools takes the account by id, by alias, by provider/alias, by provider/id and by the name the tools give it", async () => {
+  const magpie = stubMagpie({ accounts: async () => ({ data: ACCOUNTS }) });
+  const ctx = { magpie, ledger: ledgerOf(everyAccount()), bin: "" };
+  const cost = async (account) =>
+    (await withLang("en", () => executeReadTool("query_usage", { period: "7d", account }, ctx))).kpi.costUsd;
+  const rowIds = async (account) =>
+    (await withLang("en", () => executeReadTool("pivot_usage", { period: "7d", row: "account", account }, ctx))).rows
+      .map((r) => r.id)
+      .sort();
+
+  // An account with an alias, by each name the tools give it.
+  for (const name of [ANN, "work", "claude/work", "Claude/Work", "claude/c1", "work (claude/work)"]) {
+    assert.deepEqual(await rowIds(name), [ANN], name);
+    assert.equal(await cost(name), 1, name);
+  }
+  // One without, by its id and by magpie's id of it.
+  for (const name of ["claude/bob@mail.test", "claude/c2"]) {
+    assert.deepEqual(await rowIds(name), ["claude/bob@mail.test"], name);
+    assert.equal(await cost(name), 2, name);
+  }
+  // One alias in two providers, and twice in one: each by its reference or its name with it.
+  assert.equal(await cost("codex/tn"), 32);
+  assert.equal(await cost("workbuddy/tn"), 64);
+  assert.equal(await cost("tn · ChatGPT (codex/tn)"), 32);
+  assert.equal(await cost("claude/c3"), 8);
+  assert.equal(await cost("team · dav… (claude/c4)"), 16);
+  // An upstream key by its label or its id, and an account only the ledger has by its id.
+  assert.equal(await cost("prod key"), 128);
+  assert.equal(await cost("anthropic/fp1"), 128);
+  assert.equal(await cost("claude/gone@mail.test"), 256);
+
+  // Lists and exclusions.
+  assert.deepEqual(await rowIds("work,codex/tn"), [ANN, "codex/cat@mail.test"]);
+  assert.equal(await cost(["work", "claude/c3"]), 9);
+  assert.equal(await cost("!work,claude/c3"), 511 - 1 - 8);
+  const left = await withLang("en", () =>
+    executeReadTool("pivot_usage", { period: "7d", row: "account", account: "!claude/work" }, ctx),
+  );
+  assert.ok(!left.rows.some((r) => r.id === ANN));
+  assert.equal(left.scope.account, `!${ANN}`, "the scope names the account by the id the page's filters take");
+});
+
+test("an account filter that names no account or several is an error naming the candidates by alias and reference, never by email", async () => {
+  const magpie = stubMagpie({ accounts: async () => ({ data: ACCOUNTS }) });
+  const ctx = { magpie, ledger: ledgerOf(everyAccount()), bin: "" };
+  const pivot = (account) =>
+    withLang("en", () => executeReadTool("pivot_usage", { period: "7d", row: "account", account }, ctx));
+  const usage = (account) => withLang("en", () => executeReadTool("query_usage", { period: "7d", account }, ctx));
+  const noEmail = (e) => {
+    assert.doesNotMatch(e.message, /@mail\.test/);
+    return true;
+  };
+
+  for (const call of [pivot, usage]) {
+    await assert.rejects(call("team"), (e) => {
+      assert.match(e.message, /"team" names 2 accounts: team · dan… \(claude\/c3\), team · dav… \(claude\/c4\)/);
+      return noEmail(e);
+    });
+    await assert.rejects(call("claude/team"), /names 2 accounts/);
+    await assert.rejects(call("tn"), (e) => {
+      assert.match(e.message, /tn · ChatGPT \(codex\/tn\)/);
+      assert.match(e.message, /tn · WorkBuddy \(workbuddy\/tn\)/);
+      return noEmail(e);
+    });
+    await assert.rejects(call("claude/6 · 12-30"), (e) => {
+      assert.match(e.message, /No account is named "claude\/6 · 12-30"/);
+      assert.match(e.message, /work \(claude\/work\)/, "the provider's accounts are the candidates");
+      assert.match(e.message, /claude\/c2/, "one without an alias by magpie's id of it");
+      assert.doesNotMatch(e.message, /codex\//);
+      return noEmail(e);
+    });
+    await assert.rejects(call("!work,nobody"), /No account is named "nobody"/);
+  }
+  // The same email on two providers is two accounts.
+  await assert.rejects(pivot("ann@mail.test"), /names 2 accounts: work \(claude\/work\), codex\/x1/);
+});
+
 test("payload: the names go once per version, a few hundred bytes for a list as large as a real gateway's", async () => {
   // The shape observed on a real gateway: 19 accounts, 10 signed-in ones with an alias, 4 without, 5 upstream keys.
   const observed = [

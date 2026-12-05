@@ -7948,6 +7948,51 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(consoleErrors, []);
   });
 
+  test("a trend whose keys spill into Other is copied as an image too, though Other's id holds a character XML cannot", async () => {
+    assert.ok(ledger && cdp);
+    blockCrossOriginFetch = false;
+    clearErrors();
+    await setViewport(1280, 900, false);
+    const now = Date.now();
+    // 12 keys, more than the trend draws on their own, so the rest is drawn as one Other series.
+    ledger.merge(
+      Array.from({ length: 24 }, (_, i) => ({
+        ...makeMockRows()[0],
+        t: new Date(now - (5 + i) * 60_000).toISOString(),
+        route_id: 77000 + i,
+        callerKeyId: `k-oth-${i % 12}`,
+        callerKeyName: `e2e-other-${i % 12}`,
+        cost: 20 - (i % 12),
+      })),
+    );
+    try {
+      await goto(`http://127.0.0.1:${proxyPort}/desktop?bridge=1&view=usage&period=today`);
+      const sid = await waitFor(
+        () =>
+          frameWhere(
+            `[...document.querySelectorAll("#trend svg [data-series]")].some((x) => x.dataset.series.startsWith("\\u0000"))`,
+          ),
+        8000,
+      );
+      await evalIn(`document.querySelector('#trend .chart-tools button[aria-label="Copy as an image"]').click()`, sid);
+      await waitFor(() => evalIn<string>(`document.querySelector("#trend .chart-tools-note").textContent`, sid));
+      const note = await evalIn<{ text: string; bad: boolean }>(
+        `(() => { const n = document.querySelector("#trend .chart-tools-note"); return { text: n.textContent, bad: n.classList.contains("bad") }; })()`,
+        sid,
+      );
+      assert.deepEqual(note, { text: "Copied as an image", bad: false });
+      const images = await evalIn<{ method: string; type: string }[]>(`window.__images`);
+      assert.deepEqual(
+        images.map((x) => [x.method, x.type]),
+        [["image.copy", "image/png"]],
+      );
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      ledger.drop(now - 3600_000, now + 60_000, routeIn(77000, 77100));
+    }
+  });
+
   test("cookie proxy and a page with ext=1: the turned-away script loads the page once more with the bundle inline", async () => {
     blockCrossOriginFetch = true;
     blockedFetchCount = 0;

@@ -10,7 +10,10 @@ import type { CliResult } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
 
-/** Settings the assistant may read and change; everything else (keys, addresses) stays hidden. */
+/**
+ * Settings the assistant may read and change. OPERATIONAL_SETTINGS may only be read; everything else (keys, addresses)
+ * stays hidden.
+ */
 export const SAFE_SETTINGS: ReadonlySet<string> = new Set([
   "usageAlert",
   "balanceAlert",
@@ -28,6 +31,71 @@ export const SAFE_SETTINGS: ReadonlySet<string> = new Set([
   "trayNoCost",
   "trayUsageEvery",
 ]);
+
+/**
+ * Operational settings the assistant may read but not change: retries and patience, the gateway's fallback, what the
+ * gateway records and keeps, update policy, whether redaction is on (never its words), warm-ups and check-ins, and the
+ * models magpie uses for its own work.
+ */
+export const OPERATIONAL_SETTINGS: ReadonlySet<string> = new Set([
+  "refusalRetries",
+  "retryAfterCap",
+  "groupFirstToken",
+  "groupPatience",
+  "groupSink",
+  "fallback",
+  "classifyTimeout",
+  "imageTimeout",
+  "noLoopGuard",
+  "conciseOutput",
+  "replyModel",
+  "claudeLeanPrompt",
+  "claudeNoExtraUsage",
+  "claudeRegionHold",
+  "gatewayKeepDays",
+  "gatewayKeepMB",
+  "hideRequestText",
+  "noUsageStats",
+  "redact",
+  "redactPersonal",
+  "redactShape",
+  "maskAlert",
+  "timeZone",
+  "updateChannel",
+  "updateEvery",
+  "noAutoUpdate",
+  "noAutoDownload",
+  "autoRestart",
+  "updateSource",
+  "codexWarmup",
+  "claudeWarmup",
+  "codexWarmAt",
+  "claudeWarmAt",
+  "workbuddyCheckin",
+  "traeCheckin",
+  "minimaxCheckin",
+  "qoderCheckin",
+  "checkinAt",
+  "vision",
+  "imageGen",
+  "videoGen",
+  "translate",
+  "searcher",
+  "searcherThen",
+  "searchFirst",
+]);
+
+/**
+ * Settings that can hold credentials, sign-in details inside an address, or private words: proxies, OpenTelemetry's
+ * endpoint and headers, the redaction words, and any key-like name. Never read, whatever a list says.
+ */
+const SECRET_SETTING =
+  /proxy|otel|redactWords|secret|passw|cookie|credential|cert|webhook|^token$|(?:api|auth|access)token|keys?$/i;
+
+/** Whether the assistant may read a setting: on one of the two lists, and not one that may hold a secret. */
+export function readableSetting(name: string): boolean {
+  return (SAFE_SETTINGS.has(name) || OPERATIONAL_SETTINGS.has(name)) && !SECRET_SETTING.test(name);
+}
 
 export const SAFE_AGENTS: ReadonlySet<string> = new Set([
   "claude",

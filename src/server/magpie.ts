@@ -548,6 +548,11 @@ export class Magpie {
   version = 0;
   /** For each cached path, the version at which its answer last changed, and a digest of that answer. */
   changedAt = new Map<string, { version: number; digest: string }>();
+  /**
+   * Told each answer magpie gives a read, by its path and the address it was sent to; the configuration history keeps
+   * what it describes.
+   */
+  onAnswer: ((path: string, body: unknown, from: string) => void) | null = null;
 
   constructor({
     url = "",
@@ -644,8 +649,15 @@ export class Magpie {
 
   private async fetchBody<T>(path: string, admin: boolean): Promise<{ body: T; text: string }> {
     const headers = { Accept: "application/json", ...this.authHeader(admin) };
-    const { status, text } = await this.httpGet(`${this.base}/v1/magpie/${path}`, headers, 60000);
-    return { body: answerOf<T>(status, text, path), text };
+    const base = this.base;
+    const { status, text } = await this.httpGet(`${base}/v1/magpie/${path}`, headers, 60000);
+    const body = answerOf<T>(status, text, path);
+    try {
+      this.onAnswer?.(path, body, base);
+    } catch {
+      // Keeping a history never fails a read.
+    }
+    return { body, text };
   }
 
   /**
@@ -667,6 +679,14 @@ export class Magpie {
    */
   issueKey(body: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.postJson(`${this.base}/v1/magpie/keys`, false, body, "keys");
+  }
+
+  /**
+   * Lifts an account's rest (POST /v1/magpie/unrest), `key` naming it as the trace's cooldowns do. magpie takes it only
+   * from its own computer, over loopback, and with no key held to a budget, models or accounts, so it is sent without one.
+   */
+  unrest(body: { key: string }): Promise<unknown> {
+    return this.postJson(`${this.base}/v1/magpie/unrest`, false, body, "unrest");
   }
 
   private async postJson<T>(url: string, admin: boolean, body: Record<string, unknown>, path: string): Promise<T> {

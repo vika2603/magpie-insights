@@ -155,18 +155,58 @@ const SHAPES = [
     },
   ],
   ["modelMissing", { status: 404, err: "Antigravity: Requested entity was not found." }],
+  // A provider's safety refusal, as magpie writes it (gateway.go refusedError, upstream_said.go refusalTold,
+  // fallback.go refusedNote and highRiskRefusal).
   [
     "refused",
     { status: 400, err: "claude-sonnet-5-5 refused this request (safety filter: content_filter) via Claude Code" },
   ],
-  ["refused", { status: 400, err: "Prompt is too long" }],
-  ["refused", { status: 400, err: "Codex: input_image image_url could not parse image: Format error" }],
-  ["refused", { status: 400, err: "WorkBuddy: Invalid request parameters" }],
   [
     "refused",
     {
+      status: 400,
+      err: "claude-opus-5-5 refused this request (safety filter: refusal (category cyber: This request triggered cyber-related safeguards.)) via Claude Code",
+    },
+  ],
+  [
+    "refused",
+    {
+      status: 400,
+      err: "Codex: Invalid prompt (HTTP 400, code cyber_policy)\nmagpie: gpt-6-astra refused this request (safety filter: cyber_policy) via Codex",
+    },
+  ],
+  ["refused", { status: 200, err: "safety filter: content_filter" }],
+  ["refused", { status: 400, err: "The request was rejected because it was considered high risk" }],
+  // A request the provider or the client could not take as sent, whatever its content.
+  ["badRequest", { status: 400, err: "Prompt is too long" }],
+  [
+    "badRequest",
+    {
+      status: 400,
+      err: "Prompt is too long (Claude Code's own check, before Anthropic was asked: it holds a conversation to its own limit for the account, 200K once Anthropic has said the account needs extra usage for long context. Compact the conversation, or turn on extra usage for the Claude account.)",
+    },
+  ],
+  [
+    "badRequest",
+    {
+      status: 400,
+      err: "OpenAI: This model's maximum context length is 272000 tokens. However, your messages resulted in 301234 tokens.",
+    },
+  ],
+  ["badRequest", { status: 400, err: "Codex: input_image image_url could not parse image: Format error" }],
+  ["badRequest", { status: 400, err: "WorkBuddy: Invalid request parameters" }],
+  [
+    "badRequest",
+    {
       status: 413,
       err: "Anthropic: Anthropic answered an empty reply; a proxy in front of it answers so for a request larger than it takes",
+    },
+  ],
+  [
+    "badRequest",
+    {
+      status: 413,
+      err: "Anthropic: Request Entity Too Large (HTTP 413: the request is 40.2 MB, over the 32 MB Anthropic takes in one request, it has no earlier image to leave out)",
     },
   ],
   ["canceled", { status: 499, err: "the agent canceled the request", canceled: true }],
@@ -720,7 +760,7 @@ test("causes come in the page's order: open items first, then watch, then fixes 
       ["connection", "watch", 0],
       ["clientSetup", "fix", 0],
       ["signedOut", "fix", 0],
-      ["refused", "none", 0],
+      ["badRequest", "none", 0],
       ["canceled", "none", 0],
     ],
   );

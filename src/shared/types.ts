@@ -406,7 +406,16 @@ export type ActionRisk = "low" | "medium" | "high";
 export type ActionTone = "ok" | "warn" | "danger";
 
 /** What a change acts on. */
-export type ActionSubjectKind = "key" | "accountGroup" | "routingGroup" | "account" | "provider" | "agent" | "setting";
+export type ActionSubjectKind =
+  | "key"
+  | "accountGroup"
+  | "routingGroup"
+  | "account"
+  | "provider"
+  | "agent"
+  | "setting"
+  | "magpie"
+  | "plugin";
 
 /** One field a change sets, in plain words. */
 export interface ActionChangeRow {
@@ -444,6 +453,12 @@ export interface ActionChange {
   blocked?: string;
   /** Through magpie's management API, or the local magpie CLI. */
   route: "api" | "cli";
+  /**
+   * The change may restart magpie, through which this assistant's own requests go, or Insights itself: once it has run,
+   * the turn ends instead of asking the model again, unless its output shows nothing restarted. `when` and `unless` are
+   * case-insensitive patterns of that output: it restarted when `when` (if given) matches and `unless` does not.
+   */
+  endsTurn?: { when?: string; unless?: string };
 }
 
 /** A note on a card. `{time}` in its text is `time` (ISO 8601), shown by the page in the reader's zone. */

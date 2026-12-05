@@ -19,6 +19,7 @@ export const CAUSE_IDS = [
   "modelMissing",
   "other",
   "refused",
+  "badRequest",
   "yourLimits",
   "canceled",
 ] as const;
@@ -133,7 +134,16 @@ export const CAUSES: Record<CauseId, CauseText> = {
     advice: "none",
     label: msg("Request refused for its content"),
     explain: msg(
-      "The provider refused the request itself (safety filter, conversation too long and the like); the gateway and accounts are fine.",
+      "The provider's safety filter refused the request for what it asked or what the reply would have said; the gateway and accounts are fine.",
+    ),
+    short: "",
+    action: "",
+  },
+  badRequest: {
+    advice: "none",
+    label: msg("Request too large or malformed"),
+    explain: msg(
+      "The provider or the client could not take the request as sent: too long for the model's context, too large, an image it could not read, or parameters it does not accept. Nothing in it was refused for its content, and the gateway and accounts are fine.",
     ),
     short: "",
     action: "",
@@ -198,9 +208,12 @@ export const FAILED_PATTERNS: readonly [CauseId, RegExp][] = [
   ["toolOutdated", /is older than .*update/i],
   ["keySetup", /gateway key .* may not use/i],
   ["clientSetup", /knows no model|\u6ca1\u6709\u8fd9\u4e2a\u8def\u5f84|no such (path|route)/i],
+  // magpie writes a provider's safety refusal as "<model> refused this request (safety filter: <reason>) via
+  // <provider>"; a vendor's own words for it are matched where they arrive unwrapped.
+  ["refused", /refused this request|safety filter:|content_filter|content_policy_violation|considered high risk/i],
   [
-    "refused",
-    /refused this request|prompt is too long|could not parse image|invalid request parameters|defer_loading|context.?length|larger than it takes/i,
+    "badRequest",
+    /prompt is too long|prompt too long|input is too long|context.?(length|window)|maximum context|could not parse image|invalid request parameters|defer_loading|larger than it takes|takes in one request/i,
   ],
   ["modelMissing", /unavailable to this .*account|issue with the selected model|entity was not found|is not served/i],
   ["limitHit", /rate.?limit|usage limit|hit your .*limit|quota reached|exhausted your capacity/i],

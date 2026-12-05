@@ -207,17 +207,23 @@ function settleCutOff(actions: Map<string, AiAction>, items: AiItem[], messages:
     for (const x of items) if (x.role === "action" && x.actionId === action.actionId) x.status = action.status;
     if (action.status === "pending") continue;
     const result = messages.find((m) => m.role === "tool" && m.tool_call_id && m.tool_call_id === action.toolCallId);
+    // An update restarts magpie, and Insights with it, so the restart is likely its own doing.
+    const restarts = Boolean(action.change?.endsTurn);
     if (result) {
       result.content = JSON.stringify({
         status: "interrupted",
         title: action.title,
         command: action.commandPreview,
-        note: "The user confirmed this action, but the service restarted while it ran. Its outcome is unknown and magpie's state was not checked: check the current configuration before saying whether it took effect, and do not run it again unless the user asks.",
+        note: restarts
+          ? "The user confirmed this action, and magpie or Insights restarted while it ran, as an update does. Check magpie's version and plugins (get_magpie_status) before saying whether it took effect, and do not run it again unless the user asks."
+          : "The user confirmed this action, but the service restarted while it ran. Its outcome is unknown and magpie's state was not checked: check the current configuration before saying whether it took effect, and do not run it again unless the user asks.",
       });
     } else {
       messages.push({
         role: "user",
-        content: `[System notice] The service restarted while the action "${action.title}" (${action.commandPreview}) was running. Its outcome is unknown and magpie's state was not checked; do not assume it took effect.`,
+        content: restarts
+          ? `[System notice] magpie or Insights restarted while the action "${action.title}" (${action.commandPreview}) ran, as an update does. Check magpie's version and plugins before saying whether it took effect.`
+          : `[System notice] The service restarted while the action "${action.title}" (${action.commandPreview}) was running. Its outcome is unknown and magpie's state was not checked; do not assume it took effect.`,
       });
     }
   }

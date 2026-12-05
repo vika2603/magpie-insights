@@ -1,0 +1,542 @@
+// Read tools of the AI assistant about magpie itself: its version, updates, plugins and health (get_magpie_status),
+// and the subscriptions' quotas over time with their reset and credits policies (inspect_quotas). What magpie's API
+// does not answer comes from the local magpie CLI and from magpie's own state files that hold no secret. Neither tool
+// asks magpie's update server or a vendor unless the call says so.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { msg, t } from "../../shared/i18n.ts";
+import { CONFIG_SECTIONS, type ConfigItem, type ConfigSection, configHistory } from "../configHistory.ts";
+import { loadLookup } from "../lookup.ts";
+import type { QuotaEntry, QuotaHistoryEntry, QuotasHistoryResponse, QuotasResponse } from "../magpie.ts";
+import { maskDeep, round, safeErrorMessage } from "../util.ts";
+import { assertPositional, readableSetting, runMagpieCli } from "./cli.ts";
+import type { CliResult, ReadToolSpec, ToolError } from "./types.ts";
+import { toolSchema } from "./types.ts";
+
+const defineReadTool = <R>(spec: ReadToolSpec<R>): ReadToolSpec<R> => spec;
+
+const NOT_LOCAL =
+  "This is read with the magpie CLI, which runs only on magpie's own computer: Insights is connected to a remote magpie, or magpie is not installed here. It is unknown, not absent.";
+
+const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** A path with the home folder written as ~. */
+export const tildify = (p: string): string => {
+  const home = os.homedir();
+  return home && p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p;
+};
+
+/** A JSON file of magpie's state folder, or null when it is missing or does not parse. */
+function stateFile(dir: string, name: string): unknown {
+  if (!dir) return null;
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** This plugin's package name, as npm and magpie's plugin list name it. */
+export const OWN_PACKAGE = "magpie-insights";
+
+/** The folder Insights runs from, that of the package.json above the running file (dist/ or src/), and its version. */
+function ownRoot(): { dir: string; version: string } | null {
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  for (let i = 0; i < 5; i++) {
+    const pkg = stateFile(dir, "package.json");
+    if (isRecord(pkg) && pkg.name === OWN_PACKAGE) return { dir, version: str(pkg.version) };
+    dir = path.dirname(dir);
+  }
+  return null;
+}
+
+/** This plugin's name and version, and the folder it runs from. */
+export function ownPlugin(): { name: string; version: string; folder: string } {
+  const root = ownRoot();
+  return { name: `${OWN_PACKAGE} (Insights)`, version: root?.version ?? "", folder: root ? tildify(root.dir) : "" };
+}
+
+const realPath = (p: string): string => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+
+/** Whether a plugin spec is a folder on this computer, rather than a package or a repository. */
+export const isPathSpec = (spec: string): boolean => /^(?:[/~.]|[A-Za-z]:[\\/])/.test(spec.trim());
+
+/**
+ * Whether a plugin spec of magpie's list names Insights: its folder for a path install; its package name for one from
+ * npm (`magpie-insights`, `npm:magpie-insights@0.2.0`) or a repository of that name.
+ */
+export function isOwnSpec(spec: string): boolean {
+  const s = spec.trim();
+  if (isPathSpec(s)) {
+    const root = ownRoot();
+    const full = s.startsWith("~") ? path.join(os.homedir(), s.slice(1)) : s;
+    return Boolean(root) && realPath(full) === realPath(root?.dir ?? "");
+  }
+  let name = s.replace(/^npm:/, "").replace(/#.*$/, "");
+  if (name.includes("://")) {
+    try {
+      name = new URL(name).pathname;
+    } catch {
+      return false;
+    }
+  }
+  // The version after a package's name, after its scope's @ when it has one.
+  name = name.startsWith("@") ? `@${name.slice(1).split("@")[0]}` : name.split("@")[0];
+  return (
+    name === OWN_PACKAGE ||
+    name
+      .replace(/\.git$/, "")
+      .split(/[/:]/)
+      .pop() === OWN_PACKAGE
+  );
+}
+
+/** The value of each setting of `keys` in `magpie settings list --json`; only those keys are kept. */
+function settingValues(r: CliResult, keys: readonly string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!Array.isArray(r.data)) return out;
+  for (const e of r.data) if (isRecord(e) && keys.includes(str(e.key))) out[str(e.key)] = e.value;
+  return out;
+}
+
+const UPDATE_SETTINGS = [
+  "updateChannel",
+  "noAutoUpdate",
+  "updateEvery",
+  "noAutoDownload",
+  "autoRestart",
+  "updateSource",
+];
+
+/** A plugin of `magpie plugin list --json`: never its options, which may hold its keys. */
+interface PluginState {
+  spec: string;
+  on: boolean;
+  loaded: boolean;
+  autoUpdate?: string;
+}
+
+function pluginOf(p: unknown, loaded: ReadonlySet<string>): PluginState | null {
+  if (!isRecord(p) || !str(p.spec)) return null;
+  return {
+    spec: tildify(str(p.spec)),
+    on: p.off !== true,
+    loaded: loaded.has(str(p.spec)),
+    ...(str(p.autoUpdate) ? { autoUpdate: str(p.autoUpdate) } : {}),
+  };
+}
+
+/** Plugin updates magpie has found and made, from its state file plugin-updates.json. */
+function pluginUpdates(dir: string): Record<string, unknown> | null {
+  const f = stateFile(dir, "plugin-updates.json");
+  if (!isRecord(f)) return null;
+  const pick = (x: unknown, keys: string[]) =>
+    isRecord(x) ? Object.fromEntries(keys.flatMap((k) => (str(x[k]) ? [[k, str(x[k])]] : []))) : null;
+  // A package named by a git address may carry its credentials.
+  return maskDeep({
+    lastChecked: str(f.checked) || null,
+    waiting: (Array.isArray(f.waiting) ? f.waiting : []).map((x) => pick(x, ["package", "version", "latest"])),
+    latestUpdates: (Array.isArray(f.updated) ? f.updated : [])
+      .slice(-5)
+      .map((x) => pick(x, ["package", "from", "to", "at"])),
+  }) as Record<string, unknown>;
+}
+
+interface StatusResult {
+  plugin: ReturnType<typeof ownPlugin> & { inMagpie?: boolean; installedAs?: string };
+  magpie: Record<string, unknown> | null;
+  unreadable?: string;
+  [k: string]: unknown;
+}
+
+const getMagpieStatus = defineReadTool({
+  name: "get_magpie_status",
+  kind: "read",
+  label: msg("Read magpie's version, updates, plugins and health"),
+  schema: toolSchema(
+    "get_magpie_status",
+    "Read the local magpie's version, role, start time and uptime, whether its gateway answers, its update channel and auto-update policy, the last update it installed, its plugins (on/off, pending updates) and built-in plugins, and this plugin's own version. Whether a newer magpie release is out is not known unless checkUpdate is true.",
+    {
+      type: "object",
+      properties: {
+        checkUpdate: {
+          type: "boolean",
+          description:
+            "Ask magpie's update server whether a newer release is out (magpie update check). It contacts the update server: set it only when the user asks whether an update is available, and say that it was asked. Default false",
+        },
+      },
+    },
+  ),
+  async execute(args, { magpie, bin }): Promise<StatusResult> {
+    const plugin = ownPlugin();
+    if (magpie.remote || !bin) return { plugin, magpie: null, unreadable: NOT_LOCAL };
+    const [status, health, list, builtin, settings, check] = await Promise.all([
+      runMagpieCli(["status", "--json"], { bin, json: true }),
+      runMagpieCli(["healthcheck"], { bin, timeoutMs: 10000 }),
+      runMagpieCli(["plugin", "list", "--json"], { bin, json: true }),
+      runMagpieCli(["plugin", "builtin"], { bin }),
+      runMagpieCli(["settings", "list", "--json"], { bin, json: true }),
+      args.checkUpdate === true ? runMagpieCli(["update", "check"], { bin, timeoutMs: 30000 }) : null,
+    ]);
+    const s = isRecord(status.data) ? status.data : {};
+    // gateway.json lies in magpie's state folder, wherever `magpie data` moved it.
+    const dir = str(s.file) ? path.dirname(str(s.file)) : "";
+    const started = Date.parse(str(s.started));
+    const policy = settingValues(settings, UPDATE_SETTINGS);
+    const last = stateFile(dir, "whatsnew-last-update.json");
+    const lists = isRecord(list.data) ? list.data : {};
+    const loaded = new Set(
+      (Array.isArray(lists.loaded) ? lists.loaded : []).map((x) => (isRecord(x) ? str(x.spec) : "")),
+    );
+    const listed = Array.isArray(lists.plugins) ? lists.plugins : [];
+    const plugins = listed.flatMap((p) => pluginOf(p, loaded) ?? []);
+    const own = listed.find((p) => isRecord(p) && isOwnSpec(str(p.spec)));
+    const onNewRelease = policy.noAutoDownload === true ? "notify" : "download";
+    return {
+      plugin: {
+        ...plugin,
+        inMagpie: Boolean(own),
+        ...(isRecord(own) ? { installedAs: tildify(str(own.spec)) } : {}),
+      },
+      magpie: status.ok
+        ? {
+            version: str(s.version) || null,
+            running: s.running !== false,
+            role: str(s.role) || null,
+            listen: str(s.addr) || null,
+            started: str(s.started) || null,
+            uptimeHours: Number.isFinite(started) ? Math.round((Date.now() - started) / 360000) / 10 : null,
+          }
+        : { error: status.stderr || "magpie status failed" },
+      gateway: health.ok ? { answers: true } : { answers: false, detail: health.stderr || health.stdout },
+      update: {
+        channel: settings.ok ? str(policy.updateChannel) || "every" : null,
+        autoCheck: settings.ok ? policy.noAutoUpdate !== true : null,
+        checkEveryMinutes: typeof policy.updateEvery === "number" ? policy.updateEvery : null,
+        onNewRelease: settings.ok ? onNewRelease : null,
+        autoRestart: settings.ok ? policy.autoRestart === true : null,
+        lastInstalled:
+          isRecord(last) && str(last.version) ? { version: str(last.version), from: str(last.after) } : null,
+        newerRelease: check
+          ? {
+              asked: "magpie update check asked magpie's update server just now",
+              answer: (check.ok ? check.stdout : check.stderr || check.stdout).slice(0, 800),
+            }
+          : "not asked: set checkUpdate to ask magpie's update server",
+      },
+      plugins: list.ok ? plugins : { error: list.stderr || "magpie plugin list failed" },
+      pluginUpdates: pluginUpdates(dir),
+      builtinPlugins: builtin.ok ? builtin.stdout.slice(0, 1500) : null,
+    };
+  },
+  summarize: (res) => {
+    const version = res.magpie && typeof res.magpie.version === "string" ? res.magpie.version : "";
+    if (!version) return t("magpie's version can't be read here");
+    const hours = res.magpie?.uptimeHours;
+    return typeof hours === "number"
+      ? t("magpie {version} · up {hours} h", { version, hours })
+      : t("magpie {version}", { version });
+  },
+});
+
+/** Points kept per window line of the quota history; the latest ones, with every reset in them. */
+const HISTORY_POINTS = 60;
+
+/** Whether a quota entry is the account or provider the call names. */
+export function matches(e: { provider?: string; user?: string; alias?: string; name?: string }, want: string): boolean {
+  const w = want.toLowerCase();
+  const p = (e.provider || "").toLowerCase();
+  return [e.user, e.alias, e.name]
+    .filter((x): x is string => Boolean(x))
+    .some((x) => x.toLowerCase() === w || `${p}/${x.toLowerCase()}` === w);
+}
+
+/** The latest HISTORY_POINTS readings of a line as [time, percent left], and how many readings it has. */
+function historyLine(line: NonNullable<QuotaHistoryEntry["lines"]>[number]) {
+  const points = line.points || [];
+  return {
+    window: line.name,
+    readings: points.length,
+    points: points.slice(-HISTORY_POINTS).map((p) => [p.at, p.left]),
+  };
+}
+
+/** The quota policies `magpie quota` prints for every account, each as the sentence it prints. */
+const POLICIES: Record<string, string[]> = {
+  autoReset: ["quota", "auto-reset"],
+  autoResetLead: ["quota", "auto-reset", "lead"],
+  autoResetDays: ["quota", "auto-reset", "days"],
+  autoResetWait: ["quota", "auto-reset", "wait"],
+  credits: ["quota", "credits"],
+  alerts: ["quota", "alert"],
+};
+
+interface QuotasResult {
+  accounts: Record<string, unknown>[];
+  refreshed?: Record<string, unknown>;
+  policies?: Record<string, string> | string;
+  [k: string]: unknown;
+}
+
+const inspectQuotas = defineReadTool({
+  name: "inspect_quotas",
+  kind: "read",
+  label: msg("Read quota history and reset policies"),
+  schema: toolSchema(
+    "inspect_quotas",
+    "Read the subscriptions' and plans' quota windows as magpie last read them, each window's readings over time (percent left, kept 45 days), the Codex rate-limit reset credits each account holds and when they expire, and the policies for using them: auto-reset, credits, and usage and balance alerts. Readings are magpie's latest, about a minute old; refresh reads one card from the vendor again.",
+    {
+      type: "object",
+      properties: {
+        account: {
+          type: "string",
+          description: "Optional account: its alias, email or provider/account. Omit for every account",
+        },
+        provider: { type: "string", description: "Optional provider id, such as codex or claude" },
+        days: { type: "integer", description: "Days of history (1 to 45, default 7)" },
+        history: { type: "boolean", description: "Include each window's readings over the days (default true)" },
+        refresh: {
+          type: "boolean",
+          description:
+            "Read the named provider's or account's card from the vendor again now (magpie quota refresh). For a Claude account it runs Claude Code's /usage, which spends a request of that account. Only when the user asks for a fresh reading; needs provider or account. Default false",
+        },
+      },
+    },
+  ),
+  async execute(args, { magpie, bin }): Promise<QuotasResult | ToolError> {
+    const account = String(args.account ?? "").trim();
+    const provider = String(args.provider ?? "").trim();
+    const days = Math.min(45, Math.max(1, Math.round(Number(args.days) || 7)));
+    const local = !magpie.remote && Boolean(bin);
+    let refreshed: Record<string, unknown> | undefined;
+    if (args.refresh === true) {
+      if (!account && !provider) return { error: "refresh needs a provider or an account" };
+      if (!local) return { error: `Refreshing a quota card: ${NOT_LOCAL}` };
+      // The card to read again: the provider's, or the one account the quotas name, by its email, alias or
+      // provider/account; the CLI takes the provider and the account's email.
+      let who = provider;
+      let user = "";
+      if (account) {
+        const known = await magpie.quotas().catch((): QuotasResponse => ({}));
+        const hits = (known.data || []).filter((e) => (!provider || e.provider === provider) && matches(e, account));
+        if (hits.length !== 1)
+          return {
+            error: hits.length
+              ? `${account} names ${hits.length} accounts (${hits.map((e) => `${e.provider}/${e.user}`).join(", ")}): give the provider too`
+              : `No quota entry is named ${account}: give the account's email, its alias or provider/account as inspect_quotas lists them`,
+          };
+        if (hits[0].from)
+          return { error: `${account} belongs to the remote magpie ${hits[0].from}: its card is read again there` };
+        who = hits[0].provider;
+        user = hits[0].user || "";
+        if (!user) return { error: `${account} has no account to name to magpie quota refresh` };
+      }
+      const cli = [
+        "quota",
+        "refresh",
+        assertPositional(who, "provider"),
+        ...(user ? [assertPositional(user, "account")] : []),
+      ];
+      const r = await runMagpieCli([...cli, "--json"], { bin, timeoutMs: 90000, json: true });
+      refreshed = {
+        asked: `${cli.join(" ")}: read from the vendor just now`,
+        ...(who.toLowerCase().includes("claude")
+          ? { spent: "Reading a Claude account runs Claude Code's /usage, which spent a request of that account" }
+          : {}),
+        ...(r.ok ? {} : { error: r.stderr || "magpie quota refresh failed" }),
+      };
+    }
+    const quotas = await (refreshed ? magpie.fetchJson<QuotasResponse>("quotas", false) : magpie.quotas()).catch(
+      (e: unknown) => ({ error: safeErrorMessage(e) }),
+    );
+    if ("error" in quotas) return { error: String(quotas.error) };
+    const want = (e: QuotaEntry): boolean =>
+      (!provider || e.provider === provider) && (!account || matches(e, account));
+    const entries = (quotas.data || []).filter(want);
+    let lines: QuotaHistoryEntry[] = [];
+    if (args.history !== false && entries.length) {
+      const q = new URLSearchParams({ days: String(days) });
+      if (provider) q.set("provider", provider);
+      const res = await magpie
+        .get<QuotasHistoryResponse>(`quotas/history?${q}`, { ttlMs: 120000 })
+        .catch((): QuotasHistoryResponse => ({}));
+      lines = (res.data || []).filter((h) =>
+        entries.some((e) => e.provider === h.provider && (e.user || "") === (h.user || "")),
+      );
+    }
+    const lookup = await loadLookup(magpie);
+    const accounts = entries.map((e) => {
+      const info = lookup.byUser.get(`${e.provider}/${e.user || ""}`.toLowerCase());
+      const hist = lines.find((h) => h.provider === e.provider && (h.user || "") === (e.user || ""));
+      return {
+        account: info?.human || e.alias || e.user || e.name || e.provider,
+        cliRef: info?.cliName || `${e.provider}/${e.alias || e.user || ""}`,
+        provider: e.provider,
+        kind: e.kind || undefined,
+        plan: e.plan || undefined,
+        balance: e.balance || undefined,
+        readAt: e.readAt || null,
+        keptReading: e.asOf ? `magpie returned a kept reading of ${e.asOf}` : undefined,
+        planUntil: e.until || undefined,
+        renew: e.renew || undefined,
+        lastServedAt: e.lastServedAt || undefined,
+        windows: (e.windows || []).map((w) => ({
+          name: w.name,
+          ...(w.text ? { text: w.display } : { usedPct: round(w.used, 1) }),
+          resetsAt: w.resetsAt || null,
+          ...(w.unlimited ? { unlimited: true } : {}),
+          ...(w.aside ? { aside: true } : {}),
+          ...(w.amount !== undefined ? { amount: w.amount, limit: w.limit, unit: w.unit } : {}),
+          ...(w.runsOutAt ? { creditsExpire: { at: w.runsOutAt, amount: w.runsOut } } : {}),
+          ...(w.holdsWhy && w.holdsWhy !== "none" ? { held: w.holdsWhy } : {}),
+        })),
+        ...(e.resets?.count
+          ? {
+              resetCredits: {
+                count: e.resets.count,
+                soonestExpires: e.resets.until || null,
+                expires: (e.resets.each || []).map((x) => x.until || null),
+              },
+            }
+          : {}),
+        ...(hist ? { history: (hist.lines || []).map(historyLine) } : {}),
+      };
+    });
+    let policies: QuotasResult["policies"] = NOT_LOCAL;
+    if (local) {
+      const read = await Promise.all(
+        Object.entries(POLICIES).map(async ([k, cli]) => {
+          const r = await runMagpieCli(cli, { bin, timeoutMs: 10000 });
+          return [k, r.ok ? r.stdout : `unreadable: ${r.stderr || r.stdout}`] as const;
+        }),
+      );
+      policies = Object.fromEntries(read);
+    }
+    return {
+      ...(refreshed ? { refreshed } : {}),
+      historyDays: args.history === false ? 0 : days,
+      accounts,
+      ...(account && !accounts.length ? { note: `No quota entry matches ${account}` } : {}),
+      policies,
+    };
+  },
+  summarize: (res) =>
+    res.refreshed
+      ? t("{n} accounts · read from the vendor again", { n: res.accounts.length })
+      : t("{n} accounts", { n: res.accounts.length }),
+});
+
+/** The management API's reads the configuration history keeps, by their path under admin/. */
+const ADMIN_SOURCES = ["gateway-keys", "account-groups", "routing-groups", "providers"];
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+interface ChangesResult {
+  days: number;
+  changes: Record<string, unknown>[];
+  [k: string]: unknown;
+}
+
+const configChanges = defineReadTool({
+  name: "config_changes",
+  kind: "read",
+  label: msg("Read recent configuration changes"),
+  schema: toolSchema(
+    "config_changes",
+    "What changed in magpie's configuration recently: gateway keys, account groups, routing groups, providers and the readable settings, field by field, newest first, beside the action cards the user confirmed in that time. magpie keeps no history, so Insights compares its own readings: a change is seen between two readings. Everything is read again first, so a change made just now shows.",
+    {
+      type: "object",
+      properties: {
+        days: { type: "integer", description: "How many days back (1 to 60, default 7)" },
+        section: { type: "string", enum: CONFIG_SECTIONS, description: "Optional: one section only" },
+      },
+    },
+  ),
+  async execute(args, { magpie, bin }): Promise<ChangesResult> {
+    const days = Math.min(60, Math.max(1, Math.round(Number(args.days) || 7)));
+    const section = CONFIG_SECTIONS.find((x) => x === args.section);
+    const history = configHistory();
+    // The address the reads go to, which a settings save may change while they run.
+    const sentTo = typeof magpie.base === "string" ? magpie.base : undefined;
+    const unread: string[] = [];
+    const reads: Promise<void>[] = [];
+    if (magpie.hasAdmin)
+      for (const p of ADMIN_SOURCES)
+        reads.push(
+          magpie
+            .adminRead(p)
+            .then((body) => history.noteAnswer(`admin/${p}`, body, { from: sentTo }))
+            .catch((e: unknown) => {
+              unread.push(`${p}: ${safeErrorMessage(e)}`);
+            }),
+        );
+    else
+      unread.push(
+        "keys, account groups, routing groups and providers: Insights has no admin key, so only earlier readings are compared",
+      );
+    if (!magpie.remote && bin)
+      reads.push(
+        runMagpieCli(["settings", "list", "--json"], { bin, json: true }).then((r) => {
+          if (!Array.isArray(r.data)) {
+            unread.push(`settings: ${r.stderr || "not readable"}`);
+            return;
+          }
+          const items: Record<string, ConfigItem> = {};
+          for (const e of r.data)
+            if (isRecord(e) && readableSetting(str(e.key)))
+              items[str(e.key)] = { name: str(e.key), fields: { value: e.value } };
+          history.record("settings", items);
+        }),
+      );
+    else unread.push(`settings: ${NOT_LOCAL}`);
+    await Promise.all(reads);
+    const from = Date.now() - days * 86_400_000;
+    const changes = history
+      .changes(from, Date.now(), section)
+      .reverse()
+      .map((c) => ({
+        section: c.section,
+        item: c.item,
+        ...(c.id !== c.item ? { id: c.id } : {}),
+        change: c.change,
+        seenAt: iso(c.seenAt),
+        since: iso(c.since),
+        ...(c.fields?.length ? { fields: c.fields } : {}),
+      }));
+    const coverage = Object.fromEntries(
+      Object.entries(history.coverage()).map(([s, c]) => [s, { firstReading: iso(c.first), lastReading: iso(c.last) }]),
+    ) as Partial<Record<ConfigSection, unknown>>;
+    return {
+      days,
+      ...(unread.length ? { unread } : {}),
+      changes,
+      cardsConfirmed: history
+        .decisions(from)
+        .reverse()
+        .map((d) => ({
+          at: iso(d.at),
+          title: d.title,
+          status: d.status,
+          subject: d.subject,
+          tool: d.tool,
+          ...(d.undo ? { undoneFromCard: true } : {}),
+        })),
+      coverage,
+      note: "magpie keeps no history: a change happened after `since` and by `seenAt`. Insights reads keys and account groups whenever its pages show them, and the other sections when the assistant reads them; nothing before a section's firstReading is known. A change beside a confirmed card was likely made by it; others were made in the magpie app, the CLI or another client.",
+    };
+  },
+  summarize: (res) => t("{n} configuration changes in {days} days", { n: res.changes.length, days: res.days }),
+});
+
+/** In the order of the schemas sent to the model. */
+export const SYSTEM_TOOL_SPECS: readonly ReadToolSpec[] = [getMagpieStatus, inspectQuotas, configChanges];

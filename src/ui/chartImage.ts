@@ -33,6 +33,19 @@ const SCALE = 2;
 const PAD = 16;
 const TITLE_H = 26;
 const LEGEND_ROW = 20;
+/**
+ * `s` without the characters XML 1.0 cannot hold. XMLSerializer writes them as they are, and one of them, such as the
+ * U+0000 that starts the "Other" series' id in a `data-series` attribute, leaves the whole SVG unreadable as an image.
+ */
+function xmlSafe(s: string): string {
+  let out = "";
+  for (const ch of s) {
+    const c = ch.codePointAt(0) ?? 0;
+    if (c === 9 || c === 10 || c === 13 || (c >= 0x20 && c <= 0xd7ff) || (c >= 0xe000 && c <= 0xfffd) || c >= 0x10000)
+      out += ch;
+  }
+  return out;
+}
 
 /** `color` as the browser computes it where `within` is, so variables resolve as on the page. */
 function computedColor(color: string, within: Element): string {
@@ -91,7 +104,7 @@ export async function chartPng(
   copy.setAttribute("width", String(w));
   copy.setAttribute("height", String(h));
   const img = await loadImage(
-    `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`,
+    `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xmlSafe(new XMLSerializer().serializeToString(copy)))}`,
   );
 
   const card = svg.closest(".subscription-card, .ai-vis") || document.body;

@@ -3,7 +3,7 @@
 // reasons, and the sessions that ran on an account before it was suspended. The recordings are read through the
 // session panel's reader (sessions.ts), so its setting, index, joins, masking and cuts apply; this module decides how
 // much of them one answer holds, as a long coding session would otherwise fill the model's context.
-import { type AccountNames, accountForAi, aliasOf } from "../../shared/accountNames.ts";
+import { type AccountNames, accountForAi } from "../../shared/accountNames.ts";
 import { CAUSES } from "../../shared/causes.ts";
 import { HOUR } from "../../shared/constants.ts";
 import { filterValueOf } from "../../shared/filters.ts";
@@ -21,14 +21,16 @@ import {
   sessionTurns,
 } from "../sessions.ts";
 import { DIMENSIONS, isFailed, isProbe, isRejected, isRequest, select } from "../stats.ts";
-import { type DayClock, localStamp } from "../util.ts";
+import { type DayClock, localStamp, safeErrorMessage } from "../util.ts";
 import { classify } from "../views/attention.ts";
+import { HISTORY_CHARS } from "./fit.ts";
+import { toolAccountRefs } from "./read.ts";
 import type { ReadToolSpec, ToolArgs, ToolContext, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
 
 /**
- * Characters and bytes of an answer's JSON. turn.ts cuts a tool result's JSON at 24,000 characters, and the times in
- * an answer grow by a character each when they are written for the model, so an answer stays well below that.
+ * Characters and bytes of an answer's JSON. A tool result's JSON is shortened past HISTORY_CHARS (fit.ts), and the
+ * times in an answer grow by a character each when they are written for the model, so an answer stays well below that.
  */
 export const ANSWER_CHARS = 20_000;
 export const ANSWER_BYTES = 48_000;
@@ -814,7 +816,7 @@ async function signals(ctx: ToolContext, id: string, names: AccountNames): Promi
       refusalStops: refusalStops.slice(0, LIST_ITEMS).map(item),
       recordedRefusalStops: recorded.slice(0, LIST_ITEMS),
       recording,
-      note: `Content refusals are requests whose failure cause is "${CAUSES.refused.label}"; their message tells a safety refusal from other reasons, such as a prompt too long. refusalStops are from the ledger, recordedRefusalStops from the recording. recordedRequest is the request mode page and find read from.`,
+      note: `Content refusals are requests the provider's safety filter refused (cause "${CAUSES.refused.label}"). Requests that failed as "${CAUSES.badRequest.label}", such as a prompt too long for the model's context or an image it could not read, are not content signals: they count only in failuresByCause. refusalStops are from the ledger, recordedRefusalStops from the recording. recordedRequest is the request mode page and find read from.`,
     };
     for (const [key, n] of [
       ["contentRefusals", refused.length],
@@ -885,19 +887,6 @@ function suspendedAccounts(tb: RowTable): Map<string, Suspended> {
     else run.failed++;
   }
   return out;
-}
-
-/** Whether `query` names the account: its id, own name, alias, the reference the other tools give, or "alias (ref)". */
-function namesAccount(query: string, s: Suspended, names: AccountNames): boolean {
-  const asked = [query];
-  const both = /^(.*\S)\s*\((.+)\)$/.exec(query);
-  if (both) asked.push(both[1], both[2]);
-  const a = aliasOf(names, s.id);
-  const provider = s.id.slice(0, s.id.indexOf("/"));
-  const known = [s.id, s.raw, `${provider}/${s.raw}`, a?.name, a?.alone, a?.ref]
-    .filter((x): x is string => Boolean(x))
-    .map((x) => x.toLowerCase());
-  return asked.some((x) => known.includes(x.toLowerCase()));
 }
 
 interface WindowSession {
@@ -983,7 +972,11 @@ function windowUse(ledger: Ledger, id: string, start: number, end: number) {
  * Without `account`, the accounts with "Account suspended" failures; with it, when its latest suspension began and
  * the sessions that ran on it in the `hours` before.
  */
-function suspension(ctx: ToolContext, args: ToolArgs, names: AccountNames): SuspensionResult | ToolError {
+async function suspension(
+  ctx: ToolContext,
+  args: ToolArgs,
+  names: AccountNames,
+): Promise<SuspensionResult | ToolError> {
   const { ledger } = ctx;
   const stamp = (ms: number) => localStamp(ms, ledger.clock);
   const all = suspendedAccounts(ledger.rowsFor([]));
@@ -1012,10 +1005,17 @@ function suspension(ctx: ToolContext, args: ToolArgs, names: AccountNames): Susp
     fitLists(out, ["suspendedAccounts"]);
     return out;
   }
-  const matched = [...all.values()]
-    .filter((s) => namesAccount(query, s, names))
-    .sort((a, b) => b.runs[b.runs.length - 1].last - a.runs[a.runs.length - 1].last);
-  const s = matched[0];
+  let id: string;
+  try {
+    const refs = await toolAccountRefs(
+      ctx,
+      [...all.values()].map((x) => ({ id: x.id, name: x.raw })),
+    );
+    id = refs.resolve(query);
+  } catch (e) {
+    return { error: safeErrorMessage(e) };
+  }
+  const s = all.get(id);
   if (!s)
     return {
       error: t('No "Account suspended" failure of account {account} is in the local copy of request records.', {
@@ -1041,7 +1041,6 @@ function suspension(ctx: ToolContext, args: ToolArgs, names: AccountNames): Susp
     triesHandedOn: run.rescued,
     stillSuspended: run.open,
     earlierSuspensions: s.runs.slice(0, -1).map((r) => stamp(r.start)),
-    ...(matched.length > 1 ? { alsoMatched: matched.slice(1).map((x) => accountForAi(names, x.id, x.raw)) } : {}),
     window: { start: stamp(start), end: stamp(run.start), hours },
     requests: use.requests,
     requestsWithoutSession: use.noSession,
@@ -1075,8 +1074,8 @@ const DESCRIPTION = [
   'Recordings are read only while the plugin setting "Show conversation content" is on and magpie runs on this computer and records gateway conversations (its setting gatewayConversations); otherwise the tool says which is missing. Keys in texts are masked.',
   `Recorded requests are numbered from 0 in time order, the main agent's and its subagents' together. An answer holds at most about ${ANSWER_CHARS} characters; one that stops before the end gives next, the from of the next call, and one that stops within a request gives nextPart, the part of the next call that reads that request on; its note says what was left out.`,
   "Modes:",
-  `- suspension (reads no text): without account, the accounts with "${CAUSES.blocked.label}" failures and when; with account, when its latest suspension began (suspendedAt) and the sessions that ran on it in the hours before (default ${WINDOW_HOURS}), each with its gateway key, agent, request count, time span and content signals, and the keys and agents that used the account then.`,
-  `- signals (reads no text): one session's requests refused for their content and content-filter errors (cause "${CAUSES.refused.label}"; the message tells a safety refusal from e.g. a prompt too long), its "${CAUSES.blocked.label}" answers, its stop reasons, and refusal stop reasons (refusal, content_filter, safety and the like) in the ledger and the recording.`,
+  `- suspension (reads no text): without account, the accounts with "${CAUSES.blocked.label}" failures and when; with account, when its latest suspension began (suspendedAt) and the sessions that ran on it in the hours before (default ${WINDOW_HOURS}), each with its gateway key, agent, request count, time span and content signals (content refusals and refusal stops, not requests that failed as "${CAUSES.badRequest.label}"), and the keys and agents that used the account then.`,
+  `- signals (reads no text): one session's requests the provider's safety filter refused (content refusals, cause "${CAUSES.refused.label}"), its "${CAUSES.blocked.label}" answers, its stop reasons, and refusal stop reasons (refusal, content_filter, safety and the like) in the ledger and the recording. Requests that failed as "${CAUSES.badRequest.label}" (a prompt too long for the model's context, an image it could not read, parameters it does not accept) are no content signal and appear only among the failures by cause.`,
   `- user_text: only what the user or the calling client wrote (user text parts, each cut to ${USER_TEXT_CHARS} characters), in order, with each request's time, model, account, stop reason and failure; requests with none of these are left out. part=<request>.<part>- reads a request's user text from that part on.`,
   `- find: passages of up to ${PASSAGE_CHARS} characters on each side of each place the words of find occur, as one phrase in any case, in any part of the requests; at most ${MAX_HITS} hits an answer.`,
   `- page: the full recorded conversation from from, each part cut to ${PAGE_PART_CHARS} characters; with part, a ref such as 12.3 from any answer reads that one part up to ${PART_CHARS} characters, and one such as 12.3- reads request 12 from its part 3 on.`,
@@ -1154,6 +1153,8 @@ export const SESSION_CONTENT_TOOL: ReadToolSpec<Result> = {
       await opened.close();
     }
   },
+  // Its answers keep within ANSWER_CHARS by themselves; RESULT_CHARS would cut a page or a part short.
+  fit: { max: HISTORY_CHARS },
   summarize(res) {
     switch (res.mode) {
       case "suspension":

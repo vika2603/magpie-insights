@@ -31,11 +31,13 @@ export type ActionStep =
   | { groupMembers: { id: string; add: string[]; remove: string[] } }
   /** A short-lived key (POST /v1/magpie/keys). */
   | { issue: Record<string, unknown> }
-  /** A run of the local magpie CLI. */
-  | { cli: string[] };
+  /** An account's rest lifted (POST /v1/magpie/unrest), by magpie's name of the rest, provider@user. */
+  | { unrest: { key: string } }
+  /** A run of the local magpie CLI; `timeoutMs` for a command that runs longer than reading or saving a setting. */
+  | { cli: string[]; timeoutMs?: number };
 
 export interface StepContext {
-  magpie: Pick<Magpie, "admin" | "adminRead" | "issueKey" | "clear">;
+  magpie: Pick<Magpie, "admin" | "adminRead" | "issueKey" | "clear"> & Partial<Pick<Magpie, "unrest">>;
   bin: string;
 }
 
@@ -55,6 +57,7 @@ export function stepPreview(s: ActionStep): string {
     return `admin routing-groups/update ${json({ id, ...(add.length ? { add } : {}), ...(remove.length ? { remove } : {}) })}`;
   }
   if ("issue" in s) return `keys ${json(s.issue)}`;
+  if ("unrest" in s) return `unrest ${json(s.unrest)}`;
   return fmtCmd(s.cli);
 }
 
@@ -134,7 +137,12 @@ async function runStep(s: ActionStep, ctx: StepContext): Promise<string> {
       .filter(Boolean)
       .join(" · ");
   }
-  const res = await runMagpieCli(s.cli, { bin: ctx.bin });
+  if ("unrest" in s) {
+    if (!ctx.magpie.unrest) throw new Error(t("Execution failed"));
+    await ctx.magpie.unrest(s.unrest);
+    return "";
+  }
+  const res = await runMagpieCli(s.cli, { bin: ctx.bin, ...(s.timeoutMs ? { timeoutMs: s.timeoutMs } : {}) });
   if (!res.ok) throw new Error(res.stderr || t("Execution failed"));
   return res.stdout;
 }

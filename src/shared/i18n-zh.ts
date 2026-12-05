@@ -939,6 +939,10 @@ export const ZH: Record<string, string> = {
   "Unknown dimension: {name}": "未知维度：{name}",
   "Unknown metric: {name}": "未知指标：{name}",
   "Rows and columns need different dimensions": "行和列需要使用不同维度",
+  '"{name}" names {n} accounts: {accounts}. Give the reference of one of them.':
+    "“{name}”对应 {n} 个账号：{accounts}。请给出其中一个的引用。",
+  'No account is named "{name}". Name one by its alias, its reference or its id as pivot_usage gives it: {accounts}':
+    "没有名为“{name}”的账号。请用别名、引用或 pivot_usage 给出的 ID 指定账号：{accounts}",
   "Session {id} · {n} records": "会话 {id} · {n} 条记录",
   "{n} sessions": "{n} 个会话",
   "Unable to read /v1/magpie/trace": "无法读取 /v1/magpie/trace",
@@ -1599,8 +1603,11 @@ export const ZH: Record<string, string> = {
   "Other errors": "其他错误",
   "Errors that fit no other group; open to read them.": "没法归类的错误，展开看原文。",
   "Request refused for its content": "请求内容被拒",
-  "The provider refused the request itself (safety filter, conversation too long and the like); the gateway and accounts are fine.":
-    "上游因为请求本身拒绝了它（被安全策略拦下、对话太长等），网关和账号都没问题。",
+  "The provider's safety filter refused the request for what it asked or what the reply would have said; the gateway and accounts are fine.":
+    "上游的安全策略因请求所问或回复将要说的内容拒绝了它，网关和账号都没问题。",
+  "Request too large or malformed": "请求过大或格式有误",
+  "The provider or the client could not take the request as sent: too long for the model's context, too large, an image it could not read, or parameters it does not accept. Nothing in it was refused for its content, and the gateway and accounts are fine.":
+    "上游或客户端无法按原样接受这个请求：超出模型上下文、请求过大、图片无法读取或参数不被接受。它没有因内容被拒，网关和账号都没问题。",
   "Stopped by your limits": "按你的限额设置拦下",
   "The accounts reached the limits you set, so magpie refused the request as configured.":
     "账号都到了你设的使用上限，magpie 按设置拒绝了请求。",
@@ -1776,4 +1783,129 @@ export const ZH: Record<string, string> = {
   "Accounts before they run out": "账号用尽前",
   "Which accounts or keys run out before they reset, and what can I do about it?":
     "哪些账号或 Key 会在重置前用尽？我能做什么？",
+  // The AI assistant's system, quota and settings tools, its configuration history, and the snapshot's row counts.
+  "Rows on this page: {rows}, all of them (one page); listed below: {listed}":
+    "本页行数：{rows}，即全部（只有一页）；下方列出：{listed}",
+  "Rows on this page: {rows} of {total} (page {page} of {pages}, {size} per page); listed below: {listed}":
+    "本页行数：{rows}，共 {total}（第 {page}/{pages} 页，每页 {size}）；下方列出：{listed}",
+  "Read magpie's version, updates, plugins and health": "读取 magpie 版本、更新、插件与健康状态",
+  "magpie's version can't be read here": "此处无法读取 magpie 版本",
+  "magpie {version} · up {hours} h": "magpie {version} · 已运行 {hours} 小时",
+  "magpie {version}": "magpie {version}",
+  "Read quota history and reset policies": "读取额度历史与重置策略",
+  "{n} accounts · read from the vendor again": "{n} 个账号 · 已向供应商重新读取",
+  "{n} accounts": "{n} 个账号",
+  "Every request through magpie stops while it restarts, this assistant's own included: this reply ends once you confirm. Ask again when magpie is back.":
+    "magpie 重启期间，经过它的所有请求都会中断，包括本助手自己的请求：确认后本次回复随即结束。magpie 恢复后请再提问。",
+  "Update magpie and restart it at once": "更新 magpie 并立即重启",
+  "Update magpie and restart it": "更新 magpie 并重启",
+  Version: "版本",
+  "The newest release": "最新版本",
+  "If a newer release is out, magpie installs it and restarts into it at once, cutting the requests in flight.":
+    "如有新版本，magpie 会安装并立即重启到新版本，正在进行的请求会被中断。",
+  "If a newer release is out, magpie installs it and restarts into it, waiting up to 10 minutes for the requests in flight to finish.":
+    "如有新版本，magpie 会安装并重启到新版本，重启前最多等待 10 分钟让正在进行的请求完成。",
+  "{n} requests are in flight now.": "当前有 {n} 个请求正在进行。",
+  "The card can't go back to the version before.": "卡片无法退回之前的版本。",
+  "Have magpie's updates offer the {channel} channel": "让 magpie 更新使用 {channel} 渠道",
+  "Update channel": "更新渠道",
+  "Updates offer the versions of this channel: stable once a week, daily once a day after its tests, every as each comes out. Nothing is installed now.":
+    "更新只提供该渠道的版本：stable 每周一个，daily 每天一个且已通过测试，every 每个版本发布即提供。现在不会安装任何版本。",
+  "Only say it is out": "只提示有新版本",
+  "Download it at once": "立即下载",
+  "Look for updates by itself": "自动检查更新",
+  "A new release": "有新版本时",
+  "How often it looks": "检查间隔",
+  "Have magpie look for updates by itself": "让 magpie 自动检查更新",
+  "Stop magpie looking for updates by itself": "停止 magpie 自动检查更新",
+  "The magpie app looks for a newer release by itself; nothing is installed now.":
+    "magpie 应用会自动检查新版本；现在不会安装任何版本。",
+  "The magpie app no longer looks for a newer release; magpie update still installs one.":
+    "magpie 应用不再自动检查新版本；magpie update 仍可手动安装。",
+  "Turn on plugin {name}": "启用插件 {name}",
+  "Turn off plugin {name}": "停用插件 {name}",
+  Plugin: "插件",
+  "magpie starts the plugin: what it adds (providers, sign-ins, pages, gateway hooks) works again.":
+    "magpie 启动该插件：它提供的供应商、登录、页面和网关钩子恢复工作。",
+  "magpie stops the plugin: the providers, sign-ins, pages and gateway hooks it adds stop at once.":
+    "magpie 停止该插件：它提供的供应商、登录、页面和网关钩子立即停止。",
+  "This is Insights itself: turning it off from its own assistant ends this page and the assistant at once. Run magpie plugin off in a terminal if you mean it.":
+    "这是洞察插件本身：在它自己的助手里停用它，会立即关闭本页面和助手。如确需停用，请在终端运行 magpie plugin off。",
+  "Manage magpie: cooldowns, updates and plugins": "管理 magpie：冷却、更新与插件",
+  "End account {account}'s cooldown now": "立即结束账号 {account} 的冷却",
+  Cooldown: "冷却",
+  "It cools down until {time} now.": "它目前冷却到 {time}。",
+  "magpie sends the account requests again at once. If the vendor still turns it away, magpie rests it again by itself.":
+    "magpie 会立即重新向该账号发送请求。如果供应商仍然拒绝，magpie 会自动让它再次冷却。",
+  "magpie rests the account again by itself if the vendor turns it away again.":
+    "如果供应商再次拒绝，magpie 会自动让该账号再次冷却。",
+  "Update magpie's community plugins": "更新 magpie 的社区插件",
+  "Every community plugin": "所有社区插件",
+  "magpie installs the newest version of each plugin it installed from npm or git, and restarts those it updates; a request one of them serves at that moment may fail.":
+    "magpie 会为每个从 npm 或 git 安装的插件安装最新版本，并重启被更新的插件；此时由它们处理的请求可能失败。",
+  "The card can't put back the versions before.": "卡片无法恢复之前的版本。",
+  "Spent once the allowance is used up": "额度用完后使用",
+  "Spent before moving to another account": "先用完再换账号",
+  "Spent after everything else": "其他都不可用时才使用",
+  "Never spent": "从不使用",
+  "Once a window is used up, the vendor answers on the account's credits, so the task goes on.":
+    "窗口用完后，供应商会消耗该账号的点数继续响应，任务不中断。",
+  "While the account holds credits, routing keeps it and spends them before moving to an account with room.":
+    "账号还有点数时，路由会继续使用它，先用完点数再换到有余量的账号。",
+  "Once a window is used up, the account is tried after every other account, key and fallback, and then on its credits.":
+    "窗口用完后，该账号排在其他所有账号、Key 和备用模型之后，最后才消耗点数。",
+  "Once a window is used up, routing holds the account until the window renews: its requests go to other accounts or are refused.":
+    "窗口用完后，路由会暂停该账号直到窗口刷新：请求转到其他账号，或被拒绝。",
+  "Reset credits held": "持有的重置次数",
+  "Spends one reset credit: the account's window number {n} to run out starts again now.":
+    "消耗一次重置：该账号第 {n} 个将用完的窗口立即重新开始。",
+  "Spends one reset credit: the account's window that runs out first starts again now.":
+    "消耗一次重置：该账号最先用完的窗口立即重新开始。",
+  "This spends a reset credit, which can't be got back.": "这会消耗一次重置次数，无法收回。",
+  "A reset credit spent is gone; nothing puts the window back.": "重置次数用掉就没有了，窗口也无法恢复原状。",
+  "This account holds no reset credit now.": "该账号当前没有重置次数。",
+  "Spend a reset credit on Codex account {account}": "为 Codex 账号 {account} 使用一次重置",
+  "magpie spends none of this account's reset credits by itself.": "magpie 不会自动使用该账号的重置次数。",
+  "magpie may spend one of this account's reset credits when its weekly window is used up and no other account can take a request, at most one a week.":
+    "当该账号的周窗口用完且没有其他账号可接请求时，magpie 可自动使用一次重置，每周最多一次。",
+  "magpie spends this account's reset credit about to expire shortly before it does, so it isn't lost.":
+    "magpie 会在该账号的重置次数即将过期前自动使用，避免浪费。",
+  "magpie may spend this account's reset credits by itself: one when its weekly window is used up and no other account can take a request (at most one a week), and one about to expire shortly before it does.":
+    "magpie 可自动使用该账号的重置次数：周窗口用完且没有其他账号可接请求时使用一次（每周最多一次），以及在即将过期的次数过期前使用。",
+  "Let Codex account {account} spend its reset credits by itself": "允许 Codex 账号 {account} 自动使用重置次数",
+  "Stop Codex account {account} spending reset credits by itself": "停止 Codex 账号 {account} 自动使用重置次数",
+  "Spends reset credits by itself": "自动使用重置次数",
+  "30m (the default)": "30 分钟（默认）",
+  "Any (the default)": "不限（默认）",
+  "Off (the default)": "关闭（默认）",
+  "Change when a reset credit about to expire is spent": "调整即将过期的重置次数何时使用",
+  "Spent before it expires": "过期前多久使用",
+  "A reset credit about to expire is spent this long before it does, for every account; earlier loses what the windows have left then.":
+    "所有账号即将过期的重置次数会提前这么久使用；越早使用，窗口当时剩余的额度损失越多。",
+  "Change which reset credits magpie may spend by itself": "调整 magpie 可自动使用哪些重置次数",
+  "Days left before it expires": "距过期剩余天数",
+  "magpie spends a reset credit by itself, for every account, only while its days left before it expires are in this range.":
+    "对所有账号，只有当重置次数距过期的剩余天数在此范围内时，magpie 才会自动使用。",
+  "Change whether magpie waits for a used-up week that renews soon": "调整周窗口即将刷新时 magpie 是否等待",
+  "Wait for a week that renews within": "周窗口在此时间内刷新则等待",
+  "magpie spends no reset credit for a used-up week that renews within this time: requests are refused, or go on the account's credits, until it does.":
+    "周窗口用完但在此时间内会刷新时，magpie 不使用重置次数：刷新前请求会被拒绝，或消耗该账号的点数。",
+  "Codex reset credits": "Codex 重置次数",
+  "Set how Codex account {account} spends its credits": "设置 Codex 账号 {account} 的点数使用方式",
+  "Usage alert": "用量提醒",
+  "Balance alert": "余额提醒",
+  "Change magpie's quota alerts": "修改 magpie 的额度提醒",
+  "Quota alerts": "额度提醒",
+  "The magpie app notifies when any subscription window reaches this share used, once each time the window runs, and when a balance falls to this amount.":
+    "任一订阅窗口用量达到此比例时（每个窗口周期提醒一次），以及余额降到此金额时，magpie 应用会发出通知。",
+  "Manage reset credits, credits and quota alerts": "管理重置次数、点数与额度提醒",
+  magpie: "magpie",
+  "Read recent configuration changes": "读取近期配置变更",
+  "{n} configuration changes in {days} days": "{days} 天内 {n} 项配置变更",
+  "Insights itself was installed from npm or git, so it is among them: if a newer version is out, its page and this reply restart once you confirm.":
+    "洞察插件本身也是从 npm 或 git 安装的，同样会被更新：如有新版本，确认后它的页面和本次回复都会重启。",
+  "magpie's plugin list couldn't be read, so whether Insights itself restarts is unknown.":
+    "无法读取 magpie 的插件列表，因此不清楚洞察插件本身是否会重启。",
+  "magpie or Insights restarted while this ran, as an update does: check magpie's version.":
+    "执行期间 magpie 或洞察插件已重启（更新时会这样）：请检查 magpie 的版本。",
 };

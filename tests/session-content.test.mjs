@@ -343,7 +343,8 @@ test("read_session_content: signals count content refusals, suspensions and refu
           { status: 403, err: "Your account has been suspended" },
           { stop: "content_filter" },
           {},
-          { callerKeyId: "k2", callerKeyName: "K2" },
+          // Too long for the model's context: a failure, not a content signal.
+          { callerKeyId: "k2", callerKeyName: "K2", status: 400, err: "Prompt is too long" },
         ][k],
     );
     record(
@@ -380,7 +381,9 @@ test("read_session_content: signals count content refusals, suspensions and refu
     assert.deepEqual(res.failuresByCause.map((c) => c.cause).sort(), [
       "Account suspended",
       "Request refused for its content",
+      "Request too large or malformed",
     ]);
+    assert.match(res.note, /"Request too large or malformed".* are not content signals/);
     assert.deepEqual(res.stopReasons, { content_filter: 1 });
     assert.deepEqual(
       res.recordedRefusalStops.map((x) => [x.request, x.stop]),
@@ -410,7 +413,7 @@ test("read_session_content: suspension lists suspended accounts, and the session
       at(-30, { session: "s-old", ...blocked }),
       at(-10, { session: "s-a" }),
       at(-9.5, { session: "s-a" }),
-      at(-9, { session: "s-a" }),
+      at(-9, { session: "s-a", status: 400, err: "Prompt is too long" }),
       at(-5, { session: "s-b", callerKeyId: "k2", callerKeyName: "K2", stop: "refusal" }),
       at(-4.5, {
         session: "s-b",
@@ -463,6 +466,11 @@ test("read_session_content: suspension lists suspended accounts, and the session
       failedRequests: 1,
     });
     assert.deepEqual([res.sessions[1].requests, res.sessions[1].key], [3, "K1"]);
+    assert.deepEqual(
+      [res.sessions[1].contentRefusals, res.sessions[1].failedRequests],
+      [undefined, 1],
+      "a prompt too long is a failure, not a content refusal",
+    );
     assert.deepEqual([res.requests, res.requestsWithoutSession, res.keyCount, res.sessionCount], [8, 1, 2, 4]);
     assert.deepEqual(res.keys, [
       { name: "K1", requests: 6 },
@@ -475,6 +483,10 @@ test("read_session_content: suspension lists suspended accounts, and the session
     assert.match(
       (await call({ mode: "suspension", account: "y@b" })).error,
       /No "Account suspended" failure of account y@b/,
+    );
+    assert.match(
+      (await call({ mode: "suspension", account: "claude/nobody" })).error,
+      /No account is named "claude\/nobody"/,
     );
   }));
 

@@ -1,5 +1,5 @@
 // The AI assistant's tool registry. Schemas, labels, tool sets and dispatch are all derived from
-// the specs in read.ts, sessionContent.ts, chart.ts and write/, so a tool is defined in exactly one place.
+// the specs in read.ts, sessionContent.ts, readSystem.ts, chart.ts and write/, so a tool is defined in exactly one place.
 import type { AccountNames } from "../../shared/accountNames.ts";
 import { t } from "../../shared/i18n.ts";
 import type { AiDashboardItem, VisualPayload } from "../../shared/types.ts";
@@ -8,8 +8,10 @@ import type { ToolDefinition } from "../magpie.ts";
 import type { DayClock } from "../util.ts";
 import { modelStamp } from "../util.ts";
 import { CHART_TOOL, DASHBOARD_TOOL } from "./chart.ts";
+import { fitResult } from "./fit.ts";
 import { bindQueries, showDashboard } from "./panels.ts";
 import { READ_TOOL_SPECS } from "./read.ts";
+import { SYSTEM_TOOL_SPECS } from "./readSystem.ts";
 import { SESSION_CONTENT_TOOL } from "./sessionContent.ts";
 import type { ChartRendered, DashboardRendered, DrawToolSpec, ToolArgs, ToolContext, ToolSpec } from "./types.ts";
 import { WRITE_TOOL_SPECS } from "./write/index.ts";
@@ -26,6 +28,7 @@ export { executePendingAction, planWriteAction } from "./write/index.ts";
 export const TOOL_REGISTRY: readonly ToolSpec[] = [
   ...READ_TOOL_SPECS,
   SESSION_CONTENT_TOOL,
+  ...SYSTEM_TOOL_SPECS,
   CHART_TOOL,
   DASHBOARD_TOOL,
   ...WRITE_TOOL_SPECS,
@@ -121,7 +124,8 @@ function withModelTimes(v: unknown, clock: DayClock): unknown {
 
 /**
  * Runs a read tool and returns compact JSON for the model, or `{ error }`. Times are wall-clock times
- * of magpie's day clock with their offset, and `now` says when the answer was built.
+ * of magpie's day clock with their offset, and `now` says when the answer was built. An answer longer than
+ * RESULT_CHARS, or the tool's own fit.max, is shrunk and says what it left out (fit.ts).
  */
 export async function executeReadTool(name: string, args: ToolArgs = {}, ctx: ToolContext): Promise<unknown> {
   const spec = BY_NAME.get(name);
@@ -129,5 +133,5 @@ export async function executeReadTool(name: string, args: ToolArgs = {}, ctx: To
   const { clock } = ctx.ledger;
   const result = withModelTimes(await spec.execute(args, ctx), clock);
   if (!result || typeof result !== "object" || Array.isArray(result) || errorOf(result)) return result;
-  return { now: modelStamp(Date.now(), clock), ...result };
+  return fitResult({ now: modelStamp(Date.now(), clock), ...result }, spec.fit);
 }

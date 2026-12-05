@@ -9,15 +9,17 @@ import type { FilterSpec } from "../../shared/filters.ts";
 import { formatFilterValue, onlyFilterValue, parseFilterValue } from "../../shared/filters.ts";
 import { msg, t } from "../../shared/i18n.ts";
 import type { FilterState } from "../../shared/types.ts";
-import { currentNames, loadLookup, resolveKey, traceAccount } from "../lookup.ts";
+import type { AccountRefs, SeenAccount } from "../lookup.ts";
+import { accountRefs, currentNames, loadLookup, resolveKey, traceAccount } from "../lookup.ts";
 import { DIMENSIONS, isDimension, windowOf } from "../stats.ts";
 import { activeCooldowns, localDate, maskDeep, modelStamp, pctNum, round, safeErrorMessage } from "../util.ts";
 import { attentionForAi, causeForAi } from "../views/attention.ts";
-import { fetchTrace, traceNames } from "../views/common.ts";
+import { fetchAccounts, fetchTrace, traceNames } from "../views/common.ts";
+import { filterOptions } from "../views/filter.ts";
 import { failedLastHour, hubNeeds, needForAi } from "../views/hub.ts";
 import type { ViewContext } from "../views/index.ts";
 import { accounts, analysis, anomalies, viewContext as queryContext, requestsView, usage } from "../views/index.ts";
-import { runMagpieCli, SAFE_SETTINGS } from "./cli.ts";
+import { readableSetting, runMagpieCli } from "./cli.ts";
 import type { CliResult, ReadToolSpec, ToolArgs, ToolContext, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
 
@@ -86,6 +88,52 @@ export async function keyFilterIds(args: ToolArgs, { magpie, ledger }: Pick<Tool
 }
 
 /**
+ * The accounts the tools may name (lookup.ts accountRefs): magpie's list, the ledger's accounts of the last days and
+ * `seen`, and as an id as it is, `provider/user` of any account the ledger has.
+ */
+export async function toolAccountRefs(
+  { magpie, ledger }: Pick<ToolContext, "magpie" | "ledger">,
+  seen: readonly SeenAccount[] = [],
+): Promise<AccountRefs> {
+  // The row table keeps every day's strings, a rolled-up day's too, while the lists hold the last days' accounts.
+  const tb = ledger.rowsFor([]);
+  const inLedger = (v: string): boolean => {
+    const at = v.indexOf("/");
+    const own = v.slice(at + 1);
+    return at > 0 && tb.provider.has(v.slice(0, at)) && (tb.account.has(own) || tb.upKey.has(own));
+  };
+  return accountRefs(await fetchAccounts(magpie), [...filterOptions(ledger).account, ...seen], inLedger);
+}
+
+/**
+ * The `account` filter of `args` with each account the tools name by alias or reference (accountForAi) turned into the
+ * id the ledger's rows and the page's filters take; null without one. Throws, naming the candidates, for a name of no
+ * account or of several.
+ */
+export async function accountFilterIds(args: ToolArgs, src: Pick<ToolContext, "magpie" | "ledger">) {
+  const accounts = filterArg(args.account);
+  if (!accounts) return null;
+  const refs = await toolAccountRefs(src);
+  return formatFilterValue(
+    accounts.values.map((v) => refs.resolve(v)),
+    accounts.exclude,
+  );
+}
+
+/** The filters of `args` as the views take them: gateway keys and accounts by id, the others as given. */
+export async function filtersById<T extends ToolArgs>(
+  args: T,
+  src: Pick<ToolContext, "magpie" | "ledger">,
+): Promise<T> {
+  const [keys, accounts] = await Promise.all([keyFilterIds(args, src), accountFilterIds(args, src)]);
+  return {
+    ...args,
+    ...(keys === null ? {} : { callerKey: keys }),
+    ...(accounts === null ? {} : { account: accounts }),
+  };
+}
+
+/**
  * View context for a period and filters as the usage tools take them, gateway keys by id; throws naming the accepted
  * values when the period is not one.
  */
@@ -111,10 +159,9 @@ export function periodContext(
   return ctx;
 }
 
-/** View context for the tool's filters; gateway keys may be given by name. */
+/** View context for the tool's filters; gateway keys may be given by name, accounts by alias or reference. */
 async function viewContext(args: ToolArgs, toolCtx: ToolContext): Promise<ViewContext> {
-  const keys = await keyFilterIds(args, toolCtx);
-  return periodContext(keys === null ? args : { ...args, callerKey: keys }, toolCtx.magpie, toolCtx.ledger);
+  return periodContext(await filtersById(args, toolCtx), toolCtx.magpie, toolCtx.ledger);
 }
 
 /** The range and filters a tool's answer covers, with the window's start and end. */
@@ -144,7 +191,9 @@ export const FILTER_PROPERTIES = {
   callerKey: filterProp("gateway key ID or name"),
   model: filterProp("model name"),
   provider: filterProp("provider ID"),
-  account: filterProp("upstream account, format provider/email"),
+  account: filterProp(
+    "upstream account: its id as pivot_usage gives it (provider/user), or as the tools name it: its alias, provider/alias, or the reference in parentheses after its name",
+  ),
   agent: filterProp("agent ID"),
   status: filterProp("HTTP status code"),
 };
@@ -738,7 +787,7 @@ const listMagpieConfig = defineReadTool({
         out.settings = r.ok
           ? r.text
               .split("\n")
-              .filter((l) => SAFE_SETTINGS.has(l.trim().split(/\s+/)[0]))
+              .filter((l) => readableSetting(l.trim().split(/\s+/)[0]))
               .join("\n")
           : r.text;
       }
@@ -777,6 +826,7 @@ const readMagpieLog = defineReadTool({
     return { lineCount: lines.length, lines: lines.slice(-120).join("\n").slice(0, 12000) };
   },
   summarize: (res) => t("{n} log lines", { n: res.lineCount ?? 0 }),
+  fit: { tail: ["lines"] },
 });
 
 type AgentSessionsResult = ({ sessionRef: string } | { days: string }) & ({ data: unknown } | { text: string });

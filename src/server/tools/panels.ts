@@ -39,7 +39,7 @@ import { addDays, hourKey, hourStart, localDate, safeErrorMessage, weekdayOf } f
 import { baselineByRow, orderOf, shiftOf } from "../views/analysis.ts";
 import { previousWindow } from "../views/baseline.ts";
 import { filterOptions, filtersOf } from "../views/filter.ts";
-import { filterArg, keyFilterIds, periodContext } from "./read.ts";
+import { filterArg, filtersById, periodContext } from "./read.ts";
 
 /** What a panel's query is read from. */
 export interface PanelSource {
@@ -176,9 +176,9 @@ export function panelPaths(item: AiDashboardItem): string[] {
 }
 
 /**
- * The panels' queries with each gateway key given by name turned into its id, which the dashboard names by the key
- * list each time it is shown (keyNamesOf), and each period checked against the ledger's clock; throws naming the
- * first panel whose query cannot be read.
+ * The panels' queries with each gateway key given by name and each account by alias or reference turned into its id,
+ * which the dashboard names each time it is shown (keyNamesOf, the account names), and each period checked against the
+ * ledger's clock; throws naming the first panel whose query cannot be read.
  */
 export async function bindQueries(item: AiDashboardItem, src: PanelSource): Promise<AiDashboardItem> {
   const paths = panelPaths(item);
@@ -187,12 +187,7 @@ export async function bindQueries(item: AiDashboardItem, src: PanelSource): Prom
       const q = p.query;
       if (!q) return p;
       try {
-        const keys = q.filters.callerKey;
-        let query = q;
-        if (keys) {
-          const ids = await keyFilterIds({ callerKey: keys }, src);
-          if (ids !== null && ids !== keys) query = { ...q, filters: { ...q.filters, callerKey: ids } };
-        }
+        const query = { ...q, filters: await filtersById(q.filters, src) };
         periodContext({ period: query.period }, src.magpie, src.ledger);
         return { ...p, query };
       } catch (e) {

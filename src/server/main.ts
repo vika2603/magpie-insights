@@ -6,6 +6,7 @@ import path from "node:path";
 import { MAGPIE_LOCAL_ADDR, SERVICE_PORT } from "../shared/constants.ts";
 import { AiStore } from "./ai/index.ts";
 import { ConfigStore } from "./config.ts";
+import { ConfigHistory, configHistory, setConfigHistory } from "./configHistory.ts";
 import { Ledger } from "./ledger.ts";
 import { Magpie } from "./magpie.ts";
 import { createServer } from "./server.ts";
@@ -70,6 +71,11 @@ function main(): void {
     return l;
   };
   const makeAiStore = (targetUrl: string): AiStore => new AiStore(20, `${cachePath(targetUrl, "ai-threads")}.json`);
+  // magpie.configure runs before onUrlChanged, so magpie.base is the address the new history belongs to.
+  const keepHistoryOf = (targetUrl: string): void =>
+    setConfigHistory(new ConfigHistory(`${cachePath(targetUrl, "config-history")}.json`, magpie.base));
+  keepHistoryOf(eff.url);
+  magpie.onAnswer = (p, body, from) => configHistory().noteAnswer(p, body, { from });
 
   let ledger = makeLedger(eff.url);
   let aiStore = makeAiStore(eff.url);
@@ -89,6 +95,7 @@ function main(): void {
       void aiStore.flush();
       ledger = makeLedger(next.url);
       aiStore = makeAiStore(next.url);
+      keepHistoryOf(next.url);
       return { ledger, aiStore };
     },
   });

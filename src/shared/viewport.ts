@@ -751,6 +751,30 @@ function analysisSnapshot(d: AnalysisData, { share, names }: ViewportInput): Vie
   return { lines, suggestions };
 }
 
+/**
+ * How many rows a paged table of the requests view holds on this page and in all, its page size, and how many of this
+ * page's rows the snapshot lists. Every page before the last is full, so the page size follows from any page.
+ */
+function pageRowsLine(d: RequestsData, onPage: number, listed: number): string {
+  const total = d.shownTotal ?? onPage;
+  const pages = d.pages || 1;
+  const page = d.page || 1;
+  if (pages <= 1)
+    return `- ${t("Rows on this page: {rows}, all of them (one page); listed below: {listed}", { rows: onPage, listed })}`;
+  const size = page < pages ? onPage : Math.round((total - onPage) / (pages - 1));
+  return `- ${t(
+    "Rows on this page: {rows} of {total} (page {page} of {pages}, {size} per page); listed below: {listed}",
+    {
+      rows: onPage,
+      total,
+      page,
+      pages,
+      size,
+      listed,
+    },
+  )}`;
+}
+
 function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapshot {
   const lines: string[] = [];
   const account = (x: { account: string; accountId: string } | null | undefined): string =>
@@ -850,6 +874,7 @@ function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapsh
         pages: d.pages || 1,
         total: d.shownTotal ?? d.sessions.length,
       })}`,
+      pageRowsLine(d, d.sessions.length, Math.min(18, d.sessions.length)),
     );
     for (const s of d.sessions.slice(0, 18)) {
       const folder = s.folder ? t(" | folder={folder}", { folder: s.folder }) : "";
@@ -890,6 +915,7 @@ function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapsh
         pages: d.pages || 1,
         total: d.shownTotal ?? d.records.length,
       })}`,
+      pageRowsLine(d, d.records.length, Math.min(18, d.records.length)),
     );
     for (const r of d.records.slice(0, 18)) {
       const usage = t(

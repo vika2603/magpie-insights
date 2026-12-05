@@ -147,6 +147,142 @@ export function latestNames(magpie: NamesSource | null | undefined): AccountName
   return typeof magpie?.latest === "function" ? accountNames(magpie.latest<AccountsResponse>("accounts")?.data) : null;
 }
 
+/** An account the ledger's rows have: its id, as the account dimension gives it, and its own name. */
+export interface SeenAccount {
+  id: string;
+  name: string;
+}
+
+/** An account a name may stand for. */
+interface RefTarget {
+  id: string;
+  /** Its entry in a list of candidates: by alias and reference, never by an email; "" to leave it out. */
+  listed: string;
+}
+
+/** Candidates an error lists at most. */
+const LISTED_ACCOUNTS = 30;
+
+export interface AccountRefs {
+  /** The account dimension's id of the account `ref` names; throws, naming the candidates, for none or several. */
+  resolve: (ref: string) => string;
+}
+
+/**
+ * Reads an account as the AI's tools may name it into the account dimension's id (provider/user, or
+ * provider/fingerprint for an upstream key), which the ledger's rows and the page's filters take. An account is named
+ * by that id, by provider/alias, provider/<magpie's account id> or its pin, by the reference the tools give or the
+ * name the page shows (accountForAi's "name (ref)" or either part), or by a bare alias or user that only it has.
+ * `seen` adds the accounts of the ledger, which magpie's list may lack, and gives the id as the rows spell it.
+ * `isId` takes a name of no account known here as an id as it is, such as one of an account long gone.
+ */
+export function accountRefs(
+  list: readonly AccountRecord[] | null | undefined,
+  seen: readonly SeenAccount[] = [],
+  isId: (v: string) => boolean = () => false,
+): AccountRefs {
+  const names = accountNames(list);
+  const refs = cliRefs(list || []);
+  const byId = new Map<string, RefTarget>();
+  const byName = new Map<string, Set<RefTarget>>();
+  const nameAs = (target: RefTarget, forms: (string | undefined)[]) => {
+    for (const f of forms) {
+      const k = (f || "").trim().toLowerCase();
+      if (!k) continue;
+      const set = byName.get(k);
+      if (set) set.add(target);
+      else byName.set(k, new Set([target]));
+    }
+  };
+  for (const a of list || []) {
+    const provider = a.provider || "";
+    const key = a.kind === "key";
+    const own = key ? a.id || "" : a.user || "";
+    if (!provider || !own) continue;
+    const id = `${provider}/${own}`;
+    const alias = key ? (a.label || "").trim() : aliasIn(a);
+    const shown = key ? undefined : names.byId[id.toLowerCase()];
+    const ref = key ? "" : refs.get(id.toLowerCase()) || "";
+    const byAccountId = a.id ? `${provider}/${a.id}` : "";
+    let listed = byAccountId;
+    if (key) listed = alias ? `${alias} (${id})` : id;
+    else if (alias) {
+      // The reference falls back to the user where the account has no id of magpie's.
+      const safeRef = ref.toLowerCase() === id.toLowerCase() ? byAccountId : ref;
+      listed = safeRef ? `${shown?.alone || shown?.name || alias} (${safeRef})` : "";
+    }
+    const target = { id, listed };
+    byId.set(id.toLowerCase(), target);
+    nameAs(target, [
+      id,
+      a.pin,
+      byAccountId,
+      alias,
+      alias && `${provider}/${alias}`,
+      shown?.name,
+      shown?.alone,
+      ref,
+      key ? "" : own,
+    ]);
+  }
+  for (const s of seen) {
+    if (!s.id) continue;
+    const known = byId.get(s.id.toLowerCase());
+    if (known) {
+      known.id = s.id;
+      continue;
+    }
+    const provider = s.id.slice(0, Math.max(0, s.id.indexOf("/")));
+    const target = { id: s.id, listed: s.id.includes("@") ? "" : s.id };
+    byId.set(s.id.toLowerCase(), target);
+    nameAs(target, [s.id, s.name, provider && s.name && `${provider}/${s.name}`]);
+  }
+
+  const find = (v: string): RefTarget[] => {
+    const k = v.trim().toLowerCase();
+    const exact = byId.get(k);
+    return exact ? [exact] : [...(byName.get(k) || [])];
+  };
+  const listOf = (targets: RefTarget[]): string => {
+    const shown = targets.map((x) => x.listed).filter(Boolean);
+    const more = shown.length > LISTED_ACCOUNTS ? ", …" : "";
+    return shown.length ? shown.slice(0, LISTED_ACCOUNTS).join(", ") + more : "—";
+  };
+  return {
+    resolve(asked: string): string {
+      let hits = find(asked);
+      const both = hits.length ? null : /^(.*\S)\s*\((.+)\)$/.exec(asked.trim());
+      if (both) {
+        hits = find(both[2]);
+        if (!hits.length) hits = find(both[1]);
+      }
+      if (hits.length === 1) return hits[0].id;
+      if (hits.length > 1)
+        throw new Error(
+          t('"{name}" names {n} accounts: {accounts}. Give the reference of one of them.', {
+            name: asked,
+            n: hits.length,
+            accounts: listOf(hits),
+          }),
+        );
+      if (isId(asked.trim())) return asked.trim();
+      const all = [...byId.values()];
+      const slash = asked.indexOf("/");
+      const provider = slash > 0 ? asked.slice(0, slash + 1).toLowerCase() : "";
+      const same = provider ? all.filter((x) => x.id.toLowerCase().startsWith(provider)) : [];
+      throw new Error(
+        t(
+          'No account is named "{name}". Name one by its alias, its reference or its id as pivot_usage gives it: {accounts}',
+          {
+            name: asked,
+            accounts: listOf(same.length ? same : all),
+          },
+        ),
+      );
+    },
+  };
+}
+
 export interface AccountInfo {
   /** `provider/id`, or a pin from accountNames. */
   pin: string;

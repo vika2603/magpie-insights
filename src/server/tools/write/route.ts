@@ -20,7 +20,7 @@ export function writeRoute(ctx: { magpie: { hasAdmin: boolean }; cli: boolean })
 
 /**
  * Throws when the planned steps cannot run here: a CLI step where the CLI cannot run, or a call of the management API
- * without an admin key, except a short-lived key, which a local magpie issues without one.
+ * without an admin key, except a short-lived key or a lifted rest, which a local magpie takes without one.
  */
 export function assertRunnable(steps: readonly ActionStep[], ctx: WritePlanContext): void {
   if (steps.some(usesCli) && !ctx.cli)
@@ -30,7 +30,7 @@ export function assertRunnable(steps: readonly ActionStep[], ctx: WritePlanConte
   if (
     steps.some((x) => !usesCli(x)) &&
     !ctx.magpie.hasAdmin &&
-    !(steps.every((x) => "issue" in x) && !ctx.magpie.remote)
+    !(steps.every((x) => "issue" in x || "unrest" in x) && !ctx.magpie.remote)
   )
     throw new Error(NEEDS_ADMIN_KEY);
 }

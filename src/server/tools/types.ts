@@ -12,6 +12,7 @@ import type {
 import type { Ledger, LedgerReader } from "../ledger.ts";
 import type { Magpie, ToolDefinition } from "../magpie.ts";
 import type { SessionReader } from "../sessions.ts";
+import type { FitOptions } from "./fit.ts";
 import type { ImpactQuery } from "./impact.ts";
 import type { ActionStep } from "./steps.ts";
 
@@ -67,6 +68,11 @@ interface ToolSpecBase {
 export interface ReadToolSpec<R = unknown> extends ToolSpecBase {
   kind: "read";
   execute(args: ToolArgs, ctx: ToolContext): Promise<R | ToolError>;
+  /**
+   * How the answer is shrunk when it is longer than the model reads well (fit.ts); `max` for a tool that budgets its
+   * own answers past RESULT_CHARS.
+   */
+  fit?: FitOptions;
   /** One-line summary of a successful result for the tool step. */
   summarize(result: R): string;
 }

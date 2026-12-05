@@ -44,6 +44,8 @@ const SUBJECTS: Record<ActionSubjectKind, string> = {
   provider: msg("Provider"),
   agent: msg("Agent"),
   setting: msg("magpie setting"),
+  magpie: msg("magpie"),
+  plugin: msg("Plugin"),
 };
 
 const RISKS: Record<ActionRisk, { label: string; badge: string }> = {
@@ -274,7 +276,13 @@ function UndoneNote({ status }: { status: AiActionStatus | undefined }) {
 
 function Output({ item }: { item: AiActionItem }) {
   if (item.status === "interrupted")
-    return <div className="ac-out">{t("The service restarted while this ran; magpie's state was not checked.")}</div>;
+    return (
+      <div className="ac-out">
+        {item.change?.endsTurn
+          ? t("magpie or Insights restarted while this ran, as an update does: check magpie's version.")
+          : t("The service restarted while this ran; magpie's state was not checked.")}
+      </div>
+    );
   if (item.status !== "done" && item.status !== "failed") return null;
   const text = item.output || item.error || "";
   return text ? <div className="ac-out">{text}</div> : null;

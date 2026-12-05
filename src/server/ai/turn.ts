@@ -7,6 +7,7 @@ import type { AiActionItem, AiImageRef, AiToolItem, AiUsage, AiUserItem, FilterS
 import type { Ledger } from "../ledger.ts";
 import type { ChatMessage, ChatResult, Magpie, ToolDefinition } from "../magpie.ts";
 import type { SessionReader } from "../sessions.ts";
+import { jsonWithin } from "../tools/fit.ts";
 import type { ChartRendered, DashboardRendered, ToolArgs } from "../tools/index.ts";
 import {
   describeToolCall,
@@ -95,6 +96,18 @@ function openResult(action: AiAction): Record<string, unknown> {
   };
 }
 
+/**
+ * Whether a card that ran restarted magpie or Insights, which end the turn (ActionChange.endsTurn), by what its command
+ * printed: an update that found nothing newer restarted nothing.
+ */
+export function restartedBy(action: Pick<AiAction, "change">, outcome: ActionOutcome | undefined): boolean {
+  const ends = action.change?.endsTurn;
+  if (!ends || outcome?.status !== "done") return false;
+  const matches = (pattern: string | undefined): boolean =>
+    Boolean(pattern) && new RegExp(pattern as string, "i").test(outcome.output);
+  return (!ends.when || matches(ends.when)) && !matches(ends.unless);
+}
+
 /** A write tool's result once the user decided on its card. */
 function decidedResult(action: AiAction, outcome: ActionOutcome): Record<string, unknown> {
   switch (outcome.status) {
@@ -103,7 +116,9 @@ function decidedResult(action: AiAction, outcome: ActionOutcome): Record<string,
         status: "succeeded",
         command: action.commandPreview,
         output: outcome.output,
-        note: "The user confirmed this action and it ran. Verify the change where that is cheap, then go on with the rest of the task.",
+        note: restartedBy(action, outcome)
+          ? "The user confirmed this action and it ran; magpie or Insights restarts with it, so this turn ended without another answer. When the user writes again, check magpie's state (get_magpie_status) before saying what changed."
+          : "The user confirmed this action and it ran. Verify the change where that is cheap, then go on with the rest of the task.",
       };
     case "failed":
       return {
@@ -283,6 +298,8 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
     let lastHadText = false;
     let lastWaited = false;
     let expired = false;
+    /** A confirmed card restarted magpie, which serves this turn's own requests: no model step follows it. */
+    let restarted = false;
     /** Messages sent after a stop while a confirmed card still ran; the next turn answers them. */
     let carried: HeldMessage[] = [];
     const isCurrent = (): boolean => th.ac === ac;
@@ -469,7 +486,7 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
             th.messages.push({
               role: "tool",
               tool_call_id: tc.id,
-              content: (JSON.stringify(result) ?? "").slice(0, 24000),
+              content: jsonWithin(result),
             });
           } else if (UI_TOOLS.has(fnName)) {
             let toolResp: ChartRendered | DashboardRendered | { error: string };
@@ -558,13 +575,14 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
           break;
         }
         for (const m of wait.messages) pushUserMessage(th, m);
-        if (expired) break;
+        restarted = [...cards.values()].some(({ action }) => restartedBy(action, wait.outcomes.get(action.actionId)));
+        if (expired || restarted) break;
         lastWaited = true;
       }
 
       // The last step called tools without concluding, or waited for the user's decisions on its cards; ask once
       // more without tools, so the outcome and any message sent meanwhile are answered.
-      if (!stopped() && !expired && lastHadToolCalls && (!lastHadText || lastWaited)) {
+      if (!stopped() && !expired && !restarted && lastHadToolCalls && (!lastHadText || lastWaited)) {
         await runModelStep(null, t("Preparing final summary…"));
       }
     } catch (e) {

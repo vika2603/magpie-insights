@@ -8,6 +8,7 @@
 // the inverse change as a new card, which goes through the same confirmation.
 import { msg, t } from "../../shared/i18n.ts";
 import type { ActionChange, ActionStaleField, AiActionItem, AiThreadView } from "../../shared/types.ts";
+import { configHistory } from "../configHistory.ts";
 import type { LedgerReader } from "../ledger.ts";
 import type { Magpie } from "../magpie.ts";
 import { executePendingAction, type PendingActionPlan, planWriteAction } from "../tools/index.ts";
@@ -237,6 +238,8 @@ async function execute(
     thread.statusText = t("Executing: {title}…", { title: action.title });
     store.emit(thread, "status", { text: thread.statusText, waiting: true });
   }
+  // On disk as running before anything runs, so a restart its steps cause, as an update's does, shows it interrupted.
+  store.save(true);
   const res =
     check.kind === "gone"
       ? { ok: false, output: "", error: t("Not run: {error}", { error: check.error }) }
@@ -244,6 +247,14 @@ async function execute(
   const status = res.ok ? "done" : "failed";
   action.status = status;
   action.decidedAt = Date.now();
+  configHistory().noteDecision({
+    at: action.decidedAt,
+    tool: action.tool,
+    title: action.title,
+    status,
+    subject: action.change?.subject.name ?? "",
+    ...(action.undoOf ? { undo: true } : {}),
+  });
   const outText = res.ok ? res.output : res.error;
   if (item) {
     item.status = status;
