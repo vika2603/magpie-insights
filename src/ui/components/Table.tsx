@@ -1,10 +1,19 @@
 // Tables: column headers, the sortable header, TableScroll that lays every table out one way, the empty row and the
 // pager under a paged table.
 import type React from "react";
-import { Children, createContext, isValidElement, useContext, useLayoutEffect, useRef, useState } from "react";
+import {
+  Children,
+  createContext,
+  isValidElement,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { flushSync } from "react-dom";
 import { t } from "../../shared/i18n";
-import { ArrowIcon } from "./Icons";
+import { ArrowIcon, ArrowLeftIcon, ArrowRightIcon } from "./Icons";
 
 /** True inside the copy of a header row that TableScroll keeps in view: its controls stay out of the Tab order. */
 const HeadCopy = createContext(false);
@@ -52,10 +61,15 @@ export function SortTh({
   );
 }
 
-/** How the header row's copy is laid out: the table's width and its shown header cells' widths, as drawn. */
+/**
+ * How the header row's copy is laid out: the table's width and its shown header cells' widths, as drawn; and, for the
+ * name column's switch, the header row's height and the column's right edge from the table's box.
+ */
 interface HeadLayout {
   width: number;
   cols: number[];
+  height: number;
+  edge: number;
 }
 
 const sameLayout = (a: HeadLayout | null, b: HeadLayout | null) =>
@@ -63,13 +77,65 @@ const sameLayout = (a: HeadLayout | null, b: HeadLayout | null) =>
   (a !== null &&
     b !== null &&
     a.width === b.width &&
+    a.height === b.height &&
+    a.edge === b.edge &&
     a.cols.length === b.cols.length &&
     a.cols.every((w, i) => w === b.cols[i]));
+
+// Whether the reader narrowed the name column, one choice for every table, kept on this device.
+const NARROW_NAMES_KEY = "magpie-insights.narrowNames";
+const narrowWatchers = new Set<() => void>();
+let narrowNames: boolean | null = null;
+
+const isNarrowNames = (): boolean => {
+  if (narrowNames === null) {
+    try {
+      narrowNames = window.localStorage.getItem(NARROW_NAMES_KEY) === "1";
+    } catch {
+      narrowNames = false;
+    }
+  }
+  return narrowNames;
+};
+
+const watchNarrowNames = (fn: () => void) => {
+  narrowWatchers.add(fn);
+  return () => {
+    narrowWatchers.delete(fn);
+  };
+};
+
+const setNarrowNames = (on: boolean) => {
+  narrowNames = on;
+  try {
+    if (on) window.localStorage.setItem(NARROW_NAMES_KEY, "1");
+    else window.localStorage.removeItem(NARROW_NAMES_KEY);
+  } catch {
+    /* a sandboxed frame has no storage: the choice lasts while the page is open */
+  }
+  for (const fn of narrowWatchers) fn();
+};
+
+/** Below this width a ranking table (.phone-list in app.css) shows each row's name and ranked figure alone, unscrolled. */
+const RANKING_PHONE = "(max-width: 599.98px)";
+const watchRankingPhone = (fn: () => void) => {
+  const q = window.matchMedia(RANKING_PHONE);
+  q.addEventListener("change", fn);
+  return () => q.removeEventListener("change", fn);
+};
+const isRankingPhone = () => window.matchMedia(RANKING_PHONE).matches;
+
+/** Where the header copy and the bar were last seen or put sideways, so a scroll event that moved neither is known. */
+const placed = new WeakMap<HTMLElement, number>();
 
 /** Scrolls each of `to` sideways to where `from` is. */
 const follow = (from: HTMLElement | null, ...to: (HTMLElement | null)[]) => {
   if (!from) return;
-  for (const el of to) if (el && Math.abs(el.scrollLeft - from.scrollLeft) >= 1) el.scrollLeft = from.scrollLeft;
+  for (const el of to) {
+    if (!el || Math.abs(el.scrollLeft - from.scrollLeft) < 1) continue;
+    el.scrollLeft = from.scrollLeft;
+    placed.set(el, el.scrollLeft);
+  }
 };
 
 /**
@@ -77,13 +143,19 @@ const follow = (from: HTMLElement | null, ...to: (HTMLElement | null)[]) => {
  * card, with a cue on each side that has columns out of view. A copy of its header row lies over the table's own
  * and sticks under the page's header while the rows scroll by. A table wider than its card hides its box's bar and,
  * as magpie's ledger does (.led-hscroll), shows one on the window's bottom edge instead.
+ * A first column of `names` has a switch in the header row, on its right edge, that narrows it for every table at
+ * once, so more columns fit beside it on a phone. It shows while the column is held in view and while the column is
+ * narrowed; a ranking table on a phone, which never scrolls, has none.
  * The child is one <table>; its <thead>, if it has one, has one row.
  */
 export function TableScroll({
   className = "",
+  names = true,
   children,
 }: {
   className?: string;
+  /** False for a first column of short values, such as times, that gains nothing from narrowing. */
+  names?: boolean;
   children: React.ReactElement<{ className?: string; children?: React.ReactNode }>;
 }) {
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -97,6 +169,10 @@ export function TableScroll({
   const [more, setMore] = useState("");
   const [head, setHead] = useState<HeadLayout | null>(null);
   const thead = Children.toArray(children.props.children).find((c) => isValidElement(c) && c.type === "thead");
+  const narrow = useSyncExternalStore(watchNarrowNames, isNarrowNames, () => false);
+  const rankingPhone = useSyncExternalStore(watchRankingPhone, isRankingPhone, () => false);
+  const foldable = names && Boolean(thead) && !(rankingPhone && className.split(" ").includes("phone-list"));
+  const cut = foldable && narrow;
 
   const edges = (box: HTMLElement) => {
     const left = box.scrollLeft > 1;
@@ -109,6 +185,10 @@ export function TableScroll({
   };
   /** Scrolls the box to where the header copy or the bar was scrolled, and marks its edges in the same frame. */
   const lead = (from: HTMLElement | null) => {
+    // After a layout change clamps them, as narrowing the names does, Chrome sends the copy and the bar scroll events
+    // that move neither; the box may have moved since, and following them would drag it back.
+    if (!from || placed.get(from) === from.scrollLeft) return;
+    placed.set(from, from.scrollLeft);
     follow(from, boxRef.current);
     if (boxRef.current) edges(boxRef.current);
   };
@@ -128,10 +208,16 @@ export function TableScroll({
     setWide(width > box.clientWidth + 1 ? width : 0);
     edges(box);
     // a column a narrow box leaves out (.opt-col) is left out of the copy too, which lies in the same container
-    const cols = headCells(box)
-      .filter((th) => th.getClientRects().length > 0)
-      .map((th) => th.getBoundingClientRect().width);
-    const next = cols.length ? { width: table.getBoundingClientRect().width, cols } : null;
+    const shown = headCells(box).filter((th) => th.getClientRects().length > 0);
+    const cols = shown.map((th) => th.getBoundingClientRect().width);
+    const next = cols.length
+      ? {
+          width: table.getBoundingClientRect().width,
+          cols,
+          height: shown[0].getBoundingClientRect().height,
+          edge: parseFloat(pad.paddingLeft) + cols[0],
+        }
+      : null;
     setHead((prev) => (sameLayout(prev, next) ? prev : next));
   };
 
@@ -163,8 +249,24 @@ export function TableScroll({
 
   return (
     <div
-      className={`tbl${wide ? " wide" : ""}${more.includes("l") ? " more-left" : ""}${more.includes("r") ? " more-right" : ""}${className ? ` ${className}` : ""}`}
+      className={`tbl${wide ? " wide" : ""}${more.includes("l") ? " more-left" : ""}${more.includes("r") ? " more-right" : ""}${cut ? " names-cut" : ""}${className ? ` ${className}` : ""}`}
     >
+      {foldable && head && (
+        // Before the table, so the keyboard reaches it first; it sticks with the header row's copy.
+        <div className="name-fold-bar" style={{ height: head.height }}>
+          <button
+            type="button"
+            className="name-fold"
+            style={{ left: head.edge }}
+            aria-expanded={!cut}
+            aria-label={cut ? t("Show names in full") : t("Narrow the name column")}
+            title={cut ? t("Show names in full") : t("Narrow the name column")}
+            onClick={() => setNarrowNames(!cut)}
+          >
+            <span className="name-fold-knob">{cut ? <ArrowRightIcon /> : <ArrowLeftIcon />}</span>
+          </button>
+        </div>
+      )}
       <div
         ref={boxRef}
         className="scroll"

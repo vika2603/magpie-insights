@@ -1075,6 +1075,113 @@ tfoot td {
   background: var(--cell-bg, var(--card));
   box-shadow: inset -1px 0 0 var(--line);
 }
+/* A first column of names the reader narrowed (TableScroll's names-cut, one choice for every table): each cell holds
+   one line cut with an ellipsis, its title whole, so more figures fit beside it. On a phone the column is 80px wide,
+   eight characters of a model id, which tell claude-o… from claude-s…. A cell's max-width alone leaves WebKit's
+   column as wide as before, so the width is set as well. The header's cell keeps room on its right for the switch.
+   The box's left padding moves into the column's cells, which cover it themselves while stuck: they clip the
+   ::before that covers it otherwise. */
+:is(.tbl.names-cut > .scroll, .tbl.names-cut > .tbl-head > .tbl-head-view) {
+  padding-left: 0;
+}
+:is(.tbl.names-cut > .scroll, .tbl.names-cut > .tbl-head > .tbl-head-view)
+  > table
+  > *
+  > tr:not(.sub, .empty-row, .aa-fold)
+  > :first-child {
+  width: 68px;
+  max-width: 68px;
+  padding-left: var(--box-pad, 0px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is(.tbl.names-cut > .scroll, .tbl.names-cut > .tbl-head > .tbl-head-view)
+  > table
+  > thead
+  > tr:not(.sub, .empty-row, .aa-fold)
+  > :first-child {
+  width: 50px;
+  max-width: 50px;
+  padding-right: 26px;
+}
+/* Inline, a name and what follows it on its line share the cell's ellipsis; as boxes of their own, the ellipsis
+   would hide the name whole. */
+.tbl.names-cut > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold) > :first-child span:not(.caret) {
+  display: inline;
+}
+.tbl.names-cut > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold) > :first-child div {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:is(.tbl.names-cut > .scroll, .tbl.names-cut > .tbl-head > .tbl-head-view)
+  > table
+  > thead
+  > tr
+  > :first-child
+  > .th-sort {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+/* an open row's details start where the names do, and stay there as the columns scroll */
+.tbl.names-cut > .scroll > table > tbody > tr.sub > td {
+  padding-left: var(--box-pad, 0px);
+}
+.tbl.wide.names-cut > .scroll > table > tbody > tr.sub > td > * {
+  left: var(--box-pad, 0px);
+}
+/* The switch that narrows the name column or shows it whole: a knob at the column's right end in the header row,
+   2px inside its edge so the next column's header stays whole, sticking as the header row's copy does, so it never
+   lies over a row's figures. It shows while the column is stuck or narrowed. */
+.name-fold-bar {
+  grid-area: 1 / 1;
+  position: sticky;
+  top: var(--bar-h, 0px);
+  z-index: 3;
+  align-self: start;
+  pointer-events: none;
+}
+.name-fold {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ctl-fg);
+  cursor: pointer;
+  translate: calc(-50% - 12px) -50%;
+  visibility: hidden;
+  pointer-events: auto;
+}
+.tbl:is(.more-left, .names-cut) > .name-fold-bar > .name-fold {
+  visibility: visible;
+}
+/* raised as a segmented control's thumb, on the card's shade so a header under it never shows through */
+.name-fold-knob {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: linear-gradient(var(--seg-thumb), var(--seg-thumb)) var(--card);
+  box-shadow: var(--seg-edge);
+}
+.name-fold:hover {
+  color: var(--fg);
+}
+.name-fold:focus-visible {
+  outline: none;
+}
+.name-fold:focus-visible > .name-fold-knob {
+  outline: var(--ring-w) solid var(--accent);
+  outline-offset: var(--ring-off);
+}
 /* Columns cut on the right fade into the card's shade under a band laid over the box's right edge, which stays as
    the columns scroll. A mask on the box would fade them as well, but WebKit composites a mask as tall as the table,
    and drawing it stalls scrolling now and then for hundreds of milliseconds. */
@@ -2547,6 +2654,11 @@ a:hover {
   }
   .acct-summary .acct-jump {
     --tap-y: 2px;
+  }
+  /* the name column's switch takes a finger's 44px around its knob */
+  .name-fold {
+    width: 44px;
+    height: 44px;
   }
   /* A short inline link, such as Chinese "Rejected 0" in Linux's narrower font, can be under 24px wide; it gains 4px
      each side the same way. */

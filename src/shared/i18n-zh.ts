@@ -735,6 +735,8 @@ export const ZH: Record<string, string> = {
   "No failures in this time range": "这段时间没有失败",
   "Previous page": "上一页",
   "Next page": "下一页",
+  "Narrow the name column": "收窄名称列",
+  "Show names in full": "显示完整名称",
   "Error message": "报错内容",
   Error: "报错",
   None: "无",

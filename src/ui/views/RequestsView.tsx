@@ -398,7 +398,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
             </button>
           </div>
 
-          <TableScroll className="live-table">
+          <TableScroll className="live-table" names={false}>
             <table>
               <thead>
                 <tr>
@@ -782,7 +782,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
         }
       >
         {stats}
-        <TableScroll className="phone-list">
+        <TableScroll className="phone-list" names={false}>
           <table>
             <thead>
               <tr>

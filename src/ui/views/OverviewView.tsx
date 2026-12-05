@@ -902,7 +902,9 @@ export function OverviewView({
                 ) : (
                   providersShown.map((x) => (
                     <tr key={x.id} {...pressable(() => onGo({ provider: filterValueOf(x.id) }))}>
-                      <td className="cell-name">{x.name}</td>
+                      <td className="cell-name" title={x.name}>
+                        {x.name}
+                      </td>
                       <td className="n">{fmtMoney(x.cost)}</td>
                       <td className="n">{fmtCount(x.calls)}</td>
                       <td className="n">{fmtCompact(x.tokens)}</td>

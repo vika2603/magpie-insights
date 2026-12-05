@@ -3914,8 +3914,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       return {
         // from the table's left edge
         left: Math.round(r.left - tbl.getBoundingClientRect().left),
-        // a point near the corner's right edge, where the second column's header scrolled under it
-        top: th.contains(document.elementFromPoint(r.right - 4, r.top + r.height / 2)),
+        // a point near the corner's right edge, where the second column's header scrolled under it, clear of the
+        // name column's switch at its right end
+        top: th.contains(document.elementFromPoint(r.right - 32, r.top + r.height / 2)),
         ruled: getComputedStyle(th).boxShadow !== "none",
         body: td.contains(document.elementFromPoint(d.right - 4, d.top + d.height / 2)),
       };
@@ -12567,6 +12568,218 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     } finally {
       stub.accountList = null;
       ledger.drop(now - 3 * 3600_000, now + 60_000, routeIn(72000, 72100));
+    }
+  });
+
+  test("on a phone a table's name column narrows at a switch in its header row, shown once the table scrolls sideways and while narrowed, its header row's copy in step, for every table and after a reload, and widens again", async () => {
+    assert.ok(ledger && cdp);
+    clearErrors();
+    const now = Date.now();
+    ledger.merge([...prefixedRows(now), ...analysisRows(48000, now)]);
+    const KEY = "magpie-insights.narrowNames";
+    const page = (q: string, lang = "en", theme = "light") =>
+      `http://127.0.0.1:${pluginPort}/?${q}&period=7d&lang=${lang}&theme=${theme}&tk=${encodeURIComponent(theme === "light" ? LIGHT_TK : DARK_TK)}`;
+    const overview = (lang = "en", theme = "light") => page("view=overview", lang, theme);
+    const analysis = (lang = "en", theme = "light") => page("view=analysis&rows=model&cols=callerKey", lang, theme);
+    /** The shown table whose first header reads `label`. */
+    const find = (label: string) =>
+      `[...document.querySelectorAll(".view-stage .tbl")].find((x) => x.offsetWidth && x.querySelector(":scope > .scroll > table > thead th")?.textContent.trim() === ${JSON.stringify(label)})`;
+    type Look = {
+      cut: boolean;
+      shown: boolean;
+      expanded: string | null;
+      label: string | null;
+      size: number[];
+      hits: (boolean | string)[];
+      knobInHead: boolean;
+      knobGap: number;
+      name: number;
+      copy: number;
+      cells: number[];
+      aligned: boolean;
+    };
+    const look = (label: string) =>
+      evalIn<Look>(`(() => {
+        const tbl = ${find(label)};
+        const box = tbl.querySelector(":scope > .scroll");
+        const btn = tbl.querySelector(":scope > .name-fold-bar > .name-fold");
+        const b = btn.getBoundingClientRect();
+        const knob = btn.firstElementChild.getBoundingClientRect();
+        const head = tbl.querySelector(":scope > .tbl-head").getBoundingClientRect();
+        const own = [...box.querySelectorAll(":scope > table > thead th")].filter((th) => th.offsetWidth).map((th) => th.getBoundingClientRect());
+        const copy = [...tbl.querySelectorAll(":scope > .tbl-head th")].filter((th) => th.offsetWidth).map((th) => th.getBoundingClientRect());
+        const cx = b.left + b.width / 2;
+        const cy = b.top + b.height / 2;
+        return {
+          cut: tbl.classList.contains("names-cut"),
+          shown: getComputedStyle(btn).visibility === "visible",
+          expanded: btn.getAttribute("aria-expanded"),
+          label: btn.getAttribute("aria-label"),
+          size: [Math.round(b.width), Math.round(b.height)],
+          // a finger 20px off the knob's centre either way still lands on the switch
+          hits: [[0, 0], [-20, 0], [20, 0], [0, -20], [0, 20]].map(([dx, dy]) => {
+            const hit = document.elementFromPoint(cx + dx, cy + dy);
+            return btn.contains(hit) || \`\${hit?.tagName}.\${hit?.className}\`;
+          }),
+          knobInHead: knob.top >= head.top - 0.5 && knob.bottom <= head.bottom + 0.5,
+          // the knob lies within the name column, short of its right edge
+          knobGap: Math.round(own[0].right - knob.right),
+          name: Math.round(own[0].width),
+          copy: Math.round(copy[0].width),
+          cells: [...new Set([...box.querySelectorAll(":scope > table > tbody > tr:not(.sub, .empty-row) > td:first-child")].map((td) => Math.round(td.getBoundingClientRect().width)))],
+          aligned: own.length === copy.length && own.every((r, i) => Math.abs(r.width - copy[i].width) < 1 && Math.abs(r.left - copy[i].left) < 1),
+        };
+      })()`);
+    /**
+     * Brings the table's top 240px below the screen's, its header row clear of the page's header, and scrolls it
+     * sideways to `left`.
+     */
+    const place = (label: string, left: number) =>
+      evalIn(`(() => {
+        const tbl = ${find(label)};
+        window.scrollBy(0, tbl.getBoundingClientRect().top - 240);
+        tbl.querySelector(":scope > .scroll").scrollLeft = ${left};
+      })()`);
+    /** As `place`, then waits for the table to mark whether columns lie to its left. */
+    const scrollTo = async (label: string, left: number) => {
+      await place(label, left);
+      await waitFor(() => evalIn<boolean>(`${find(label)}.classList.contains("more-left") === ${left > 0}`));
+      await new Promise((r) => setTimeout(r, 100));
+    };
+    const ready = (label: string) =>
+      waitFor(() => evalIn<boolean>(`Boolean(${find(label)}?.querySelector(":scope > .tbl-head"))`));
+    const tapSwitch = async (label: string) => {
+      const at = await evalIn<{ x: number; y: number }>(`(() => {
+        const r = ${find(label)}.querySelector(":scope > .name-fold-bar > .name-fold").getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`);
+      await tap(at.x, at.y);
+    };
+    try {
+      await setViewport(390, 844, true);
+      await fingers(true);
+      await goto(overview());
+      await evalIn(`localStorage.removeItem(${JSON.stringify(KEY)})`);
+      await goto(overview());
+      await ready("Model");
+
+      // At the left edge the switch hides; scrolled sideways it shows, and stays once the scroll is over.
+      await scrollTo("Model", 0);
+      const rest = await look("Model");
+      assert.deepEqual([rest.cut, rest.shown], [false, false], JSON.stringify(rest));
+      await scrollTo("Model", 60);
+      await new Promise((r) => setTimeout(r, 400));
+      const wide = await look("Model");
+      assert.deepEqual(
+        [wide.shown, wide.expanded, wide.label, wide.knobInHead, wide.knobGap],
+        [true, "true", "Narrow the name column", true, 2],
+        JSON.stringify(wide),
+      );
+      assert.ok(
+        wide.size.every((x) => x >= 44),
+        `a finger's target: ${wide.size}`,
+      );
+      assert.deepEqual(wide.hits, [true, true, true, true, true], "nothing covers the switch's target");
+      assert.ok(wide.name > 100, `the names show whole first: ${wide.name}`);
+
+      // A tap narrows the column: the table's cells, its header row and the header row's copy alike.
+      await tapSwitch("Model");
+      await waitFor(async () => (await look("Model")).expanded === "false");
+      const cut = await look("Model");
+      assert.deepEqual(
+        [cut.cut, cut.shown, cut.label, cut.knobInHead, cut.knobGap, cut.aligned],
+        [true, true, "Show names in full", true, 2, true],
+        JSON.stringify(cut),
+      );
+      assert.deepEqual([wide.name > 100, cut.name], [true, 80], `narrowed from ${wide.name} to ${cut.name}`);
+      assert.deepEqual([cut.copy, cut.cells], [cut.name, [cut.name]], JSON.stringify(cut));
+      assert.equal(await evalIn<string | null>(`localStorage.getItem(${JSON.stringify(KEY)})`), "1");
+      // narrowed, it shows at the left edge too, and the provider table narrowed with it
+      await scrollTo("Model", 0);
+      assert.equal((await look("Model")).shown, true);
+      const provider = await look("Provider");
+      assert.deepEqual([provider.cut, provider.shown, provider.aligned], [true, true, true], JSON.stringify(provider));
+      assert.equal(provider.name, 80, "provider");
+
+      // After a reload the column stays narrow, with its switch shown at the left edge.
+      await goto(overview());
+      await ready("Model");
+      await scrollTo("Model", 0);
+      const kept = await look("Model");
+      assert.deepEqual(
+        [kept.cut, kept.shown, kept.expanded, kept.copy],
+        [true, true, "false", kept.name],
+        JSON.stringify(kept),
+      );
+      assert.equal(kept.name, 80, "kept narrow");
+
+      // The analysis table narrows too, its total and change held beside the narrowed names.
+      await goto(analysis());
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table.names-cut > .tbl-head"))`));
+      const aa = await evalIn<{ name: number; pin: number; copy: number }>(`(() => {
+        const tbl = document.querySelector(".aa-table");
+        const th = tbl.querySelector(":scope > .scroll > table > thead th");
+        return {
+          name: Math.round(th.getBoundingClientRect().width),
+          pin: Math.round(parseFloat(tbl.style.getPropertyValue("--aa-pin1"))),
+          copy: Math.round(tbl.querySelector(":scope > .tbl-head th").getBoundingClientRect().width),
+        };
+      })()`);
+      assert.deepEqual([aa.name, aa.pin, aa.copy], [80, 80, 80], "analysis");
+
+      // A tap widens it again, everywhere, and at the left edge the switch hides once more.
+      await goto(overview());
+      await ready("Model");
+      await scrollTo("Model", 0);
+      await tapSwitch("Model");
+      await waitFor(async () => (await look("Model")).expanded === "true");
+      const back = await look("Model");
+      assert.deepEqual(
+        [back.cut, back.shown, back.label],
+        [false, false, "Narrow the name column"],
+        JSON.stringify(back),
+      );
+      assert.equal(back.name, wide.name);
+      assert.equal(await evalIn<string | null>(`localStorage.getItem(${JSON.stringify(KEY)})`), null);
+
+      // For the eye: Overview's model table and the analysis, whole and narrowed, light and dark, in both languages.
+      for (const lang of ["en", "zh"]) {
+        const model = say(lang, "Model");
+        for (const theme of ["light", "dark"]) {
+          for (const narrow of [false, true]) {
+            const state = narrow ? "narrow" : "whole";
+            await evalIn(
+              narrow
+                ? `localStorage.setItem(${JSON.stringify(KEY)}, "1")`
+                : `localStorage.removeItem(${JSON.stringify(KEY)})`,
+            );
+            await goto(overview(lang, theme));
+            await ready(model);
+            // a narrowed table may fit its box, with nothing to scroll
+            await place(model, 80);
+            await new Promise((r) => setTimeout(r, 150));
+            assert.equal((await look(model)).aligned, true, `${lang} ${theme} ${state}`);
+            await shot(`name-fold-overview-390-${theme}-${lang}-${state}`);
+            await goto(analysis(lang, theme));
+            await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table > .tbl-head"))`));
+            await evalIn(`(() => {
+              const tbl = document.querySelector(".aa-table");
+              window.scrollBy(0, tbl.getBoundingClientRect().top - 240);
+              tbl.querySelector(":scope > .scroll").scrollLeft = 80;
+            })()`);
+            await waitFor(() => evalIn<boolean>(`document.querySelector(".aa-table").classList.contains("more-left")`));
+            await new Promise((r) => setTimeout(r, 100));
+            await shot(`name-fold-analysis-390-${theme}-${lang}-${state}`);
+          }
+        }
+      }
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      await evalIn(`localStorage.removeItem(${JSON.stringify(KEY)})`);
+      await fingers(false);
+      ledger.drop(now - 24 * 3600_000, now, routeIn(48000, 48288));
+      dropPrefixed(now);
     }
   });
 });

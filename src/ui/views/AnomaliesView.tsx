@@ -746,7 +746,7 @@ function LogTable({ data: d, onGo }: { data: FailuresData; onGo: (changes: UrlCh
     onGo({ view: "requests", mode: "records", session: filterValueOf(session), sort: "recent", page: null });
   return (
     <>
-      <TableScroll>
+      <TableScroll names={false}>
         <table>
           <thead>
             <tr>
