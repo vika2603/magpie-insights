@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { withLang } from "../src/server/lang.ts";
+import { changeOf, fmtChangeOf } from "../src/shared/analysisTable.ts";
 import { buildViewportContext } from "../src/shared/viewport.ts";
 
 /** The page's formatters and language switch, bundled as the page has them. */
@@ -148,12 +149,29 @@ test("the Chinese AI snapshot writes durations, rates, ranges and times as the C
   assert.ok(acc.includes(`冷却至 ${p.fmtClock(a.cooldownUntil)} · ${p.fmtUntil(a.cooldownUntil)}`), acc);
 });
 
-test("a change of ten times or more reads >999%, with its sign, wherever the page compares periods", async () => {
+test("a rise to ten times or more reads as the multiple, and a fall as before, wherever the page compares periods", async () => {
   const p = await pageFormatters();
+  p.setLangSource(() => "en");
   assert.deepEqual(
-    [p.fmtChange(0.268, 1), p.fmtChange(-0.81), p.fmtChange(9.994), p.fmtChange(165.64), p.fmtChange(-10)],
-    ["+26.8%", "−81%", "+999%", "+>999%", "−>999%"],
+    [0.268, -0.81, 8.994, 9, 9.994, 165.64, 1233, -10].map((r) => p.fmtChange(r, r === 0.268 ? 1 : 0)),
+    ["+26.8%", "−81%", "+899%", "×10", "×11", "×167", "×1,234", "−>999%"],
   );
+  p.setLangSource(() => "zh");
+  assert.equal(p.fmtChange(11), "12 倍");
+  p.setLangSource(() => "en");
+});
+
+test("a duration's change reads in the unit and precision of the value it changed to", () => {
+  const ch = (now, prev) => fmtChangeOf("avgTtft", changeOf("avgTtft", now, prev));
+  assert.deepEqual(
+    withLang("en", () => [ch(2100, 1675), ch(900, 475), ch(12400, 11975), ch(1500, 3000), ch(400, 2900)]),
+    ["+0.4s", "+425 ms", "0s", "−1.5s", "−2500 ms"],
+  );
+  assert.equal(
+    withLang("zh", () => ch(2100, 1675)),
+    "+0.4 秒",
+  );
+  assert.equal(fmtChangeOf("avgCost", changeOf("avgCost", 0.25, 0.2)), "+$0.05", "other ratios as before");
 });
 
 test("a cost too small to show in four decimals reads as a bound instead of $0.0000", async () => {

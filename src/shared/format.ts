@@ -37,8 +37,12 @@ export function fmtMoney(n: number | null | undefined): string {
   return `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-/** A relative change as a signed percentage; ten times or more reads >999%, as a longer figure tells no more. */
+/**
+ * A relative change as a signed percentage. A rise to ten times or more reads as the multiple ("×12"), which a
+ * percentage of four digits or more tells less plainly; a fall of ten times the value or more reads −>999%.
+ */
 export function fmtChange(ratio: number, digits = 0): string {
+  if (ratio + 1 >= 10) return t("×{n}@@a rise to n times the value", { n: fmtCount(ratio + 1) });
   const sign = ratio >= 0 ? "+" : "−";
   const a = Math.abs(ratio);
   return `${sign}${a >= 10 ? ">999%" : `${(a * 100).toFixed(digits)}%`}`;
@@ -79,6 +83,15 @@ export function fmtMs(n: number | null | undefined): string {
   if (missing(n)) return "—";
   const v = Number(n);
   return v >= 1000 ? t("{n}s", { n: (v / 1000).toFixed(v >= 10000 ? 0 : 1) }) : t("{n} ms", { n: Math.round(v) });
+}
+
+/**
+ * A duration in the unit and precision fmtMs writes `like` in: a change beside the value it changed reads as that
+ * value does, "+0.4s" beside "2.1s" and not "+425 ms".
+ */
+export function fmtMsLike(v: number, like: number): string {
+  const a = Math.abs(like);
+  return a >= 1000 ? t("{n}s", { n: (v / 1000).toFixed(a >= 10000 ? 0 : 1) }) : t("{n} ms", { n: Math.round(v) });
 }
 
 export function fmtMetric(m: string, v: number | null | undefined): string {

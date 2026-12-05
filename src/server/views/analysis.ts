@@ -9,9 +9,11 @@ import type { DimensionId, Metric } from "../../shared/constants.ts";
 import { DAY, HOUR, METRIC_GROUPS, METRICS, RATIO_METRICS } from "../../shared/constants.ts";
 import { t } from "../../shared/i18n.ts";
 import type { Stat, TimeWindow } from "../../shared/types.ts";
-import type { Acc, Pivot, PivotOrder, PivotRowView, Rows } from "../stats.ts";
+import type { Acc, Group, Pivot, PivotOrder, PivotRowView, Rows } from "../stats.ts";
 import {
   add,
+  addLatency,
+  bucketOf,
   DIMENSIONS,
   emptyAcc,
   filterRows,
@@ -25,12 +27,12 @@ import {
   total,
 } from "../stats.ts";
 import type { DayClock } from "../util.ts";
-import { addDays, dayStart, hourKey, localDate, wallTime } from "../util.ts";
+import { addDays, dayStart, hourKey, hourStart, localDate, wallTime } from "../util.ts";
 import type { BaselineWindow } from "./baseline.ts";
 import { baselineWindow } from "./baseline.ts";
 import { oneOf, sig } from "./common.ts";
 import { filtersOf } from "./filter.ts";
-import type { AnalysisCompare, AnalysisData, CellPart, PivotCell, ViewContext } from "./types.ts";
+import type { AnalysisCompare, AnalysisData, AnalysisTrend, CellPart, PivotCell, ViewContext } from "./types.ts";
 
 /** Metrics only collected for a pivot that shows them; see emptyAcc. */
 const PERCENTILES: readonly Metric[] = ["p50Ttft", "p95Ttft", "p50Ms", "p95Ms"];
@@ -52,8 +54,16 @@ const MAX_BYTES = 200 * 1024;
 const roughBytes = (p: Pivot): number => p.rows.reduce((n, r) => n + 1200 + 250 * Object.keys(r.cells).length, 0);
 const COARSER: Partial<Record<string, string>> = { hour: "day", day: "week" };
 
-/** The breakdown when none is asked for: the first of these that is not an axis. */
+/** The breakdown when none is asked for and no candidate splits the cell: the first of these that is not an axis. */
 const DEFAULT_PARTS: readonly DimensionId[] = ["provider", "account", "agent", "model"];
+/** The breakdown when none is asked for: the first of these off the axes whose largest part holds under SPLIT_SHARE. */
+const PART_CANDIDATES: readonly DimensionId[] = [...DEFAULT_PARTS, "callerKey", "effort"];
+/** A breakdown whose largest part holds this share of the cell's metric or more splits nothing. */
+const SPLIT_SHARE = 0.95;
+/** Buckets of a row's trend at most: a longer range takes several hours or days a bucket. */
+const TREND_BUCKETS = 31;
+/** A ratio has no value in a trend's bucket of fewer requests: so few tell little. */
+const TREND_MIN_CALLS = 10;
 /** Bucket of each dimension of absolute time, by which a baseline is lined up with the window shown. */
 const TIME_BUCKET: Partial<Record<DimensionId, number>> = { hour: HOUR, day: DAY, week: 7 * DAY };
 
@@ -68,7 +78,10 @@ export interface AnalysisOptions {
   all?: boolean;
   /** Every row and column without a ceiling, time columns as asked: the whole pivot, for a copy of it. */
   whole?: boolean;
-  /** Dimension of the selected cell's breakdown, first of these that is not an axis. */
+  /**
+   * Dimension of the selected cell's breakdown, first of these that is not an axis. Without one, the first candidate
+   * that splits the cell (PART_CANDIDATES).
+   */
   parts?: readonly string[];
   /**
    * Row order before the top rows are picked, `-` first for descending: name, total, delta (against
@@ -85,6 +98,8 @@ export interface AnalysisOptions {
   tableSorts?: boolean;
   /** Names of magpie's accounts: a sort by name orders account rows as the page names them. */
   names?: AccountNames | null;
+  /** Gives each row its trend (trendOf) where neither axis is of time, unless every row is asked for. */
+  trend?: boolean;
 }
 
 /** The metric's value of a stat; null when it has none (a ratio without data). */
@@ -305,6 +320,105 @@ function spanOf(dim: DimensionId | "", id: string | undefined, win: TimeWindow, 
   return { start: Math.max(start, win.start), end: Math.min(end, win.end) };
 }
 
+/** group() by each of `dims` at once, reading each row once for all of them; each list by cost, as group() sorts. */
+function groupsOf({ tb, idx }: Rows, dims: readonly DimensionId[]): Group[][] {
+  const D = dims.map((d) => DIMENSIONS[d]);
+  const maps = dims.map(() => new Map<string, { id: string; name: string; extra: string; acc: Acc }>());
+  const to: Acc[] = [];
+  for (let k = 0; k < idx.length; k++) {
+    const i = idx[k];
+    for (let j = 0; j < D.length; j++) {
+      const id = D[j].id(tb, i);
+      let g = maps[j].get(id);
+      if (!g) {
+        g = { id, name: D[j].name(tb, i), extra: D[j].extra?.(tb, i) || "", acc: emptyAcc() };
+        maps[j].set(id, g);
+      }
+      to[j] = g.acc;
+    }
+    add(to, tb, i);
+  }
+  return maps.map((map) =>
+    [...map.values()]
+      .map((g) => ({ id: g.id, name: g.name, extra: g.extra, stat: finish(g.acc) }))
+      .sort((a, b) => b.stat.cost - a.stat.cost || b.stat.calls - a.stat.calls),
+  );
+}
+
+/**
+ * Each row's metric over `win`, "Other" with the rows it holds: by hour for a range of two days or less and by day
+ * beyond, in buckets of as many hours or days as keep them to 31 at most. A ratio has no value in a bucket of fewer
+ * than 10 requests.
+ */
+function trendOf(
+  { tb, idx }: Rows,
+  shown: readonly { id: string }[],
+  rowDim: DimensionId,
+  m: Metric,
+  win: TimeWindow,
+  clock: DayClock,
+): AnalysisTrend {
+  const bucket = bucketOf(win);
+  const hourly = bucket === "hour";
+  // A range without a start ("all") begins at its first row, as series() lays its buckets out.
+  let from = win.start;
+  if (!from) {
+    from = win.end;
+    for (let k = 0; k < idx.length; k++) from = Math.min(from, tb.t[idx[k]]);
+  }
+  const keys: string[] = [];
+  let t = hourly ? hourStart(from, clock) : dayStart(localDate(0, from, clock), clock);
+  for (
+    ;
+    t < win.end && keys.length < 1000;
+    t = hourly ? t + HOUR : dayStart(localDate(1, t + 12 * HOUR, clock), clock)
+  ) {
+    keys.push(hourly ? hourKey(t, clock) : localDate(0, t, clock));
+  }
+  const span = Math.max(1, Math.ceil(keys.length / TREND_BUCKETS));
+  const n = Math.ceil(keys.length / span);
+  const bucketOfKey = new Map(keys.map((k, j) => [k, Math.floor(j / span)]));
+  const R = DIMENSIONS[rowDim];
+  const rowAt = new Map(shown.map((r, j) => [r.id, j]));
+  const other = rowAt.get(OTHER) ?? -1;
+  const latency = PERCENTILES.includes(m);
+  const accs: (Acc | undefined)[] = new Array(shown.length * n);
+  // A row's bucket by its date, or its date and hour, as numbers: few for many rows.
+  const memo: number[] = [];
+  const to: Acc[] = [];
+  for (let k = 0; k < idx.length; k++) {
+    const i = idx[k];
+    const row = rowAt.get(R.id(tb, i)) ?? other;
+    if (row < 0) continue;
+    const key = hourly ? tb.day.ids[i] * 24 + tb.hour[i] : tb.day.ids[i];
+    let b = memo[key];
+    if (b === undefined) b = memo[key] = bucketOfKey.get(hourly ? tb.hourKey(i) : tb.day.at(i)) ?? -1;
+    if (b < 0) continue;
+    const at = row * n + b;
+    let a = accs[at];
+    if (!a) a = accs[at] = emptyAcc(latency);
+    to[0] = a;
+    add(to, tb, i);
+    if (a.latency) addLatency(a.latency, tb, i);
+  }
+  const ratio = RATIO_METRICS.includes(m);
+  const pointOf = (a: Acc | undefined): number | null => {
+    if (!a) return ratio ? null : 0;
+    const st = finish(a);
+    return ratio && st.calls < TREND_MIN_CALLS ? null : sig(metricOf(st, m));
+  };
+  return {
+    bucket,
+    buckets: Array.from({ length: n }, (_, b) => ({
+      from: keys[b * span],
+      to: keys[Math.min(keys.length, (b + 1) * span) - 1],
+    })),
+    rows: Object.fromEntries(
+      shown.map((r, j) => [r.id, Array.from({ length: n }, (_, b) => pointOf(accs[j * n + b]))]),
+    ),
+  };
+}
+
 export function analysis(
   ctx: ViewContext,
   {
@@ -314,11 +428,12 @@ export function analysis(
     cell = "",
     all = false,
     whole = false,
-    parts = DEFAULT_PARTS,
+    parts = [],
     sort = "",
     baseline,
     tableSorts = false,
     names = null,
+    trend = false,
   }: AnalysisOptions = {},
 ): AnalysisData {
   const { ledger, ui, win } = ctx;
@@ -412,6 +527,13 @@ export function analysis(
       bytes = JSON.stringify(data).length;
     }
   }
+  const timeAxis = DIMENSIONS[rowDim].time || (colDim && DIMENSIONS[colDim].time);
+  if (trend && !all && !whole && !timeAxis) {
+    data.trend = trendOf(rows, data.rows, rowDim, m, win, ctx.clock);
+    // Measured only when the rough size with the trend's passes the cap, as the rows are above.
+    const size = JSON.stringify(data.trend).length;
+    if (roughBytes(p) + size > MAX_BYTES && JSON.stringify(data).length > MAX_BYTES) delete data.trend;
+  }
   const picked = parseCellParam(cell);
   if (!picked) return data;
   const { row: rid, col: cid } = picked;
@@ -428,13 +550,26 @@ export function analysis(
   const st = total(mine, true);
   const rowSpan = spanOf(rowDim, rid, win, ctx.clock);
   const s = series(mine, spanOf(colDim, cid, rowSpan, ctx.clock));
+  const free = (d: string): d is DimensionId => isDimension(d) && d !== rowDim && d !== colDim;
+  let partDim: DimensionId | undefined = parts.find(free);
+  let groups: Group[] = [];
+  if (partDim) groups = group(mine, partDim);
+  else {
+    const dims = PART_CANDIDATES.filter(free);
+    const byDim = groupsOf(mine, dims);
+    // Shares of the metric, or of the cost under a ratio or where the cell has none of the metric.
+    const by: Metric = !RATIO_METRICS.includes(m) && (metricOf(st, m) ?? 0) > 0 ? m : "cost";
+    const sum = metricOf(st, by) ?? 0;
+    const largest = (gs: Group[]) => gs.reduce((a, g) => Math.max(a, metricOf(g.stat, by) ?? 0), 0);
+    const at = sum > 0 ? byDim.findIndex((gs) => largest(gs) < sum * SPLIT_SHARE) : -1;
+    partDim = at >= 0 ? dims[at] : DEFAULT_PARTS.find(free);
+    if (partDim) groups = byDim[dims.indexOf(partDim)];
+  }
   const part = (d: DimensionId): CellPart[] =>
-    group(mine, d)
+    groups
       .filter((x) => x.id || d !== "account")
       .slice(0, 8)
       .map((x) => ({ id: x.id, name: x.name, extra: x.extra, cost: x.stat.cost, calls: x.stat.calls }));
-  const free = (d: string): d is DimensionId => isDimension(d) && d !== rowDim && d !== colDim;
-  const partDim = parts.find(free) ?? DEFAULT_PARTS.find(free);
   const partDims = partDim ? [partDim] : [];
   data.cell = {
     row: rid,

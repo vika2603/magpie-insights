@@ -5,7 +5,7 @@ import { type AccountNames, accountName, accountTitle } from "./accountNames.ts"
 import { type Change, changeUnit, flatColumns, rowChange, shareMode, shownCell } from "./analysisTable.ts";
 import { CAUSES } from "./causes.ts";
 import type { Metric, ViewId } from "./constants.ts";
-import { METRIC_NAMES } from "./constants.ts";
+import { METRIC_NAMES, RATIO_METRICS } from "./constants.ts";
 import { fmtPct } from "./format.ts";
 import { t } from "./i18n.ts";
 import type { ViewDataMap } from "./views.ts";
@@ -89,7 +89,7 @@ function tableData(
     return {
       head: [
         ...rowHead,
-        t("Total"),
+        RATIO_METRICS.includes(m) ? t("Overall") : t("Total"),
         ...changeHead,
         ...d.columns.map((c) => colHead(d.colDim === "account" ? accountTitle(names, c.id, c.name) : c.name)),
       ],

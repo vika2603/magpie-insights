@@ -4,10 +4,13 @@ import { createPortal } from "react-dom";
 import {
   changeOf,
   fmtChangeOf,
+  foldRows,
   isTimeDim,
   prevOf,
+  rankMetricOf,
   rowChange,
   rowsMatched,
+  rowsNote,
   type Share,
   shareMode,
   shownCell,
@@ -19,7 +22,14 @@ import type { Metric } from "../../shared/constants";
 import { EFFICIENCY, METRIC_NAMES, OTHER, RATIO_METRICS, tableColumns } from "../../shared/constants";
 import { t } from "../../shared/i18n";
 import type { LoadedPage, Stat } from "../../shared/types";
-import type { AnalysisCell, AnalysisData, AnalysisRow, PivotCell, PivotHeader } from "../../shared/views";
+import type {
+  AnalysisCell,
+  AnalysisData,
+  AnalysisRow,
+  AnalysisTrend,
+  PivotCell,
+  PivotHeader,
+} from "../../shared/views";
 import { dimName, dimTip } from "../accountNames";
 import { type BarStackBucket, BarStackChart } from "../components/Charts";
 import { ArrowIcon, ChevronIcon, ExpandCaret, MoreIcon } from "../components/Icons";
@@ -27,7 +37,18 @@ import { keepTabInside, popStyle } from "../components/Popovers";
 import { Card, type HideTipFn, pressable, type ShowTipFn } from "../components/Primitives";
 import { EmptyRow, SortTh, TableScroll } from "../components/Table";
 import { METRIC_SHORT, MONO_DIMS, PRESETS } from "../constants";
-import { filterOf, fmtCompact, fmtCount, fmtMetric, fmtMoney, fmtMs, fmtPct, fmtShort, warns } from "../format";
+import {
+  filterOf,
+  fmtClock,
+  fmtCompact,
+  fmtCount,
+  fmtMetric,
+  fmtMoney,
+  fmtMs,
+  fmtPct,
+  fmtShort,
+  warns,
+} from "../format";
 import type { UrlChanges } from "../urlState";
 import "../styles/analysis.css";
 
@@ -44,10 +65,6 @@ export interface AnalysisViewProps {
 
 /** Joins a row id and a column id into a cell id, as the URL's `cell` holds it. */
 const SEP = "\u001f";
-/** Rows a table shows before the rest fold. */
-const MAX_ROWS = 15;
-/** Rows below this share of the ranking's total fold too. */
-const FOLD_SHARE = 0.01;
 /** Metrics where a low value is the one to look at, so the darkest shade goes to the lowest. */
 const LOW_IS_NOTABLE: ReadonlySet<string> = new Set(["hitRate", "tps", "readWrite"]);
 /** The series a cell's trend draws for each metric; a ratio or a part of the tokens draws cost or tokens. */
@@ -196,6 +213,100 @@ function SentencePick({
   );
 }
 
+/** A trend's bucket as its tooltip names it: an hour or a date, or the first and last of several. */
+function bucketName(b: AnalysisTrend["buckets"][number], hourly: boolean): string {
+  if (b.from === b.to) return hourly ? fmtClock(b.from) : b.from;
+  if (!hourly) return t("{from} to {to}", { from: b.from, to: b.to });
+  const end = `${String((Number(b.to.slice(11, 13)) + 1) % 24).padStart(2, "0")}:00`;
+  return t("{from} to {to}", { from: fmtClock(b.from), to: end });
+}
+
+/** Size of a row's trend line, in px. */
+const SPARK_W = 80;
+const SPARK_H = 22;
+
+/**
+ * A row's trend as a line in its cell, broken where a ratio has too few requests; the pointer over it marks the
+ * bucket under it and shows its time and value.
+ */
+function TrendLine({
+  trend,
+  values,
+  metric,
+  label,
+  onShowTip,
+  onHideTip,
+}: {
+  trend: AnalysisTrend;
+  values: (number | null)[];
+  metric: Metric;
+  label: string;
+  onShowTip: ShowTipFn;
+  onHideTip: HideTipFn;
+}) {
+  const [hover, setHover] = useState<number | null>(null);
+  const known = values.filter((v): v is number => v !== null);
+  if (!known.length) return null;
+  const n = values.length;
+  const lo = Math.min(0, ...known);
+  const span = Math.max(...known) - lo || 1;
+  const x = (i: number) => (n > 1 ? 2 + (i * (SPARK_W - 4)) / (n - 1) : SPARK_W / 2);
+  const y = (v: number) => SPARK_H - 3 - ((v - lo) / span) * (SPARK_H - 6);
+  // Runs of points between the buckets without a value; a run of one is a dot.
+  const runs: [number, number][][] = [[]];
+  values.forEach((v, i) => {
+    if (v === null) runs.push([]);
+    else runs[runs.length - 1].push([x(i), y(v)]);
+  });
+  const hourly = trend.bucket === "hour";
+  const tip = (i: number) => {
+    const v = values[i];
+    return (
+      <>
+        <b>{bucketName(trend.buckets[i], hourly)}</b>
+        <div>
+          <span>{t(METRIC_NAMES[metric])}</span> {v === null ? t("Fewer than 10 requests") : fmtMetric(metric, v)}
+        </div>
+      </>
+    );
+  };
+  const move = (e: React.MouseEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const i = n > 1 ? Math.round(((e.clientX - r.left - 2) / (r.width - 4)) * (n - 1)) : 0;
+    const at = Math.min(n - 1, Math.max(0, i));
+    setHover(at);
+    onShowTip(tip(at), e);
+  };
+  const on = hover === null ? null : values[hover];
+  return (
+    <svg
+      className="aa-spark"
+      width={SPARK_W}
+      height={SPARK_H}
+      viewBox={`0 0 ${SPARK_W} ${SPARK_H}`}
+      role="img"
+      aria-label={label}
+      onMouseMove={move}
+      onMouseLeave={() => {
+        setHover(null);
+        onHideTip();
+      }}
+    >
+      {runs
+        .filter((run) => run.length)
+        .map((run, k) =>
+          run.length > 1 ? (
+            <polyline key={k} points={run.map(([a, b]) => `${a.toFixed(1)},${b.toFixed(1)}`).join(" ")} />
+          ) : (
+            <circle key={k} cx={run[0][0]} cy={run[0][1]} r="1.5" />
+          ),
+        )}
+      {hover !== null && <line className="aa-spark-at" x1={x(hover)} x2={x(hover)} y1="1" y2={SPARK_H - 1} />}
+      {hover !== null && on !== null && <circle className="aa-spark-dot" cx={x(hover)} cy={y(on)} r="2.5" />}
+    </svg>
+  );
+}
+
 /** The page's key of an open row, or of an open cell: its row and column ids joined by SEP. */
 const cellKey = (row: string, col?: string): string => (col === undefined ? row : `${row}${SEP}${col}`);
 
@@ -222,8 +333,7 @@ export function AnalysisView({
   const cmp = d.compare;
   const phone = useSyncExternalStore(watchPhone, isPhone, () => false);
   const mode = shareMode(d, share);
-  // Rows are ranked, and fold, by the metric, or by cost under a ratio (as the service ranks them).
-  const rankMetric: Metric = additive ? m : "cost";
+  const rankMetric = rankMetricOf(m);
   const mName = t(METRIC_NAMES[m]);
   const timeRows = isTimeDim(d.rowDim);
   // The ranking lights the column it ranks by: the total of an additive metric, else the cost where the table shows
@@ -272,23 +382,11 @@ export function AnalysisView({
   }
   orderRef.current = { key: orderKey, ids: rows.map((r) => r.id) };
 
-  /* ---- Fold: the first rows with at least 1% of the ranking's total; time rows and "show all" never fold ---- */
+  /* ---- Fold: the first rows with at least 1% of the ranking's total (foldRows) ---- */
   const [foldOpen, setFoldOpen] = useState(false);
-  const rankTotal = num(d.total[rankMetric]) ?? 0;
-  let shown = rows;
-  let folded: AnalysisRow[] = [];
-  if (!timeRows && !d.all) {
-    const keep = new Set<AnalysisRow>();
-    for (const r of rows) {
-      if (keep.size >= MAX_ROWS) break;
-      if ((num(r.stat[rankMetric]) ?? 0) >= rankTotal * FOLD_SHARE) keep.add(r);
-    }
-    if (!keep.size) for (const r of rows.slice(0, MAX_ROWS)) keep.add(r);
-    shown = rows.filter((r) => keep.has(r));
-    folded = rows.filter((r) => !keep.has(r));
-  }
+  const { shown, folded } = foldRows(d, rows);
   const foldShown = foldOpen || folded.some((r) => r.id === openRow);
-  const foldSum = folded.reduce((a, r) => a + (num(r.stat[rankMetric]) ?? 0), 0);
+  const rowsCounted = rowsNote(d, shown, folded);
 
   const shownValue = (r: AnalysisRow, c: PivotHeader) => shownCell(d, r, c, mode);
   const fmtShown = (v: number | null) => (mode === "value" ? fmtValue(m, v) : fmtPct(v));
@@ -521,31 +619,27 @@ export function AnalysisView({
         }),
   ].filter(Boolean);
 
-  let caption: string;
-  const listed = rows.filter((r) => r.id !== OTHER).length;
-  if (timeRows && !d.sort && listed < d.rowCount) {
-    caption = t("{dim}: top {n} of {total} by {metric}, in time order; the rest in Other", {
-      n: fmtCount(listed),
-      total: fmtCount(d.rowCount),
-      dim: d.dims[d.rowDim],
-      metric: t(METRIC_NAMES[rankMetric]),
-    });
-  } else if (timeRows && !d.sort)
-    caption = t("{n} {dim} in time order", { n: fmtCount(listed), dim: d.dims[d.rowDim] });
-  else if (d.sort)
-    caption = t("First {n} of {total} in the order chosen", { n: fmtCount(shown.length), total: fmtCount(d.rowCount) });
-  else {
-    caption = t("Top {n} of {total} by {metric}", {
-      n: fmtCount(shown.length),
-      total: fmtCount(d.rowCount),
-      metric: t(METRIC_NAMES[rankMetric]),
-    });
-  }
-
   /* ---- Table ---- */
   const deltaCol = Boolean(cmp) && !phone;
+  const trend = d.trend;
+  const trendTitle = t("{metric} over the range", { metric: mName });
+  const trendCell = (r: AnalysisRow) =>
+    trend && (
+      <td className="aa-trend">
+        {trend.rows[r.id] && (
+          <TrendLine
+            trend={trend}
+            values={trend.rows[r.id]}
+            metric={m}
+            label={`${dimName(d.rowDim, r)}: ${trendTitle}`}
+            onShowTip={onShowTip}
+            onHideTip={onHideTip}
+          />
+        )}
+      </td>
+    );
   const flatCols = split ? [] : tableColumns(m, Boolean(cmp));
-  const colCount = split ? 2 + (deltaCol ? 1 : 0) + d.columns.length : 1 + flatCols.length + (deltaCol ? 1 : 0);
+  const colCount = (split ? 2 + d.columns.length : 1 + flatCols.length) + (deltaCol ? 1 : 0) + (trend ? 1 : 0);
 
   const tipFor = (r: AnalysisRow, c: PivotHeader, x: PivotCell, id: string) => {
     const prev = prevOf(d, id, true);
@@ -649,6 +743,7 @@ export function AnalysisView({
             {delta.text}
           </td>
         )}
+        {trendCell(r)}
         {d.columns.map((c) => {
           const x = r.cells[c.id];
           if (!x || !(x.calls || x.rejected)) {
@@ -706,6 +801,7 @@ export function AnalysisView({
             {delta.text}
           </td>
         )}
+        {trendCell(r)}
         {rest.map((k) => (
           <td key={k} className="n">
             {fig(k)}
@@ -726,7 +822,7 @@ export function AnalysisView({
       <td colSpan={colCount}>
         <button type="button" className="aa-fold-btn" aria-expanded={foldShown} onClick={() => setFoldOpen(!foldShown)}>
           <ExpandCaret open={foldShown} />
-          {t("{n} more rows · {value}", { n: fmtCount(folded.length), value: fmtMetric(rankMetric, foldSum) })}
+          {rowsCounted.fold}
         </button>
       </td>
     </tr>
@@ -749,11 +845,22 @@ export function AnalysisView({
       t("{metric} vs {period}", { metric: mName, period: cmp.label }),
     );
   }
+  const trendHead = trend && (
+    <th className="aa-trend" title={trendTitle}>
+      <span className="th-sort">{t("Trend")}</span>
+    </th>
+  );
   const thead = split ? (
     <tr>
       {sortHead("name", d.dims[d.rowDim], "aa-name")}
-      {sortHead("total", t("Total"), "n aa-total", t("{metric}, total", { metric: mName }))}
+      {sortHead(
+        "total",
+        additive ? t("Total") : t("Overall"),
+        "n aa-total",
+        additive ? t("{metric}, total", { metric: mName }) : t("{metric}, overall", { metric: mName }),
+      )}
       {deltaCol && changeHead}
+      {trendHead}
       {d.columns.map((c) =>
         sortHead(
           colSort(c.id),
@@ -772,18 +879,23 @@ export function AnalysisView({
       {sortHead("name", d.dims[d.rowDim], "aa-name")}
       {sortHead("total", shortName(firstCol), "n aa-total", t(METRIC_NAMES[firstCol]))}
       {deltaCol && changeHead}
+      {trendHead}
       {restCols.map((k) => sortHead(`eff:${k}`, shortName(k), "n", t(METRIC_NAMES[k])))}
     </tr>
   );
 
+  // A ratio's row and column figures are its value over all their requests, not a sum.
+  let totalName = additive ? t("Total") : t("Overall");
+  if (split && additive) totalName = t("Column total");
   const tfoot = (
     <tr>
-      <td>{split ? t("Column total") : t("Total")}</td>
+      <td>{totalName}</td>
       <td className="n aa-total">
         {fmtValue(m, d.total[m])}
         {phone && cmp && <small className="aa-under">{totalDelta()}</small>}
       </td>
       {deltaCol && <td className="n aa-delta">{totalDelta()}</td>}
+      {trend && <td className="aa-trend" />}
       {split
         ? d.columns.map((c) =>
             // A column of rejected requests alone sums nothing, as its cells say, but the rejections it counts.
@@ -856,7 +968,7 @@ export function AnalysisView({
         </TableScroll>
         <div className="aa-caption">
           <span>
-            {caption}
+            {rowsCounted.caption}
             {split && ` · ${darker}`}
             {d.colFrom && (
               <>

@@ -26,10 +26,43 @@ import { cancelWaitingCards, declineOpenCards } from "./actions.ts";
 import { hasImages, userContent } from "./images.ts";
 import { buildSystemPrompt, pickDefaultModel } from "./prompt.ts";
 import type { ActionOutcome, AiAction, AiStore, AiThread, CardWait, HeldMessage } from "./store.ts";
-import { IMAGE_TITLE, trimMessages, waitsForUser } from "./store.ts";
+import { HISTORY_TOKENS, historyTokens, IMAGE_TITLE, trimMessages, waitsForUser } from "./store.ts";
 
-/** Model calls per turn before a forced tool-free summary. */
-const MAX_STEPS = 6;
+/**
+ * Model calls with tools per turn: a guard against a model that keeps calling tools without end, high enough for a
+ * long investigation, as the history cuts its earlier steps' results to make room. A turn that uses them all, or whose
+ * history fills even so (HISTORY_TOKENS), gets one more call without tools that answers from the results and says
+ * what is left, so the user can ask it to go on.
+ */
+export const MAX_STEPS = 50;
+
+/** A reply at most this long, after a turn's tools, may be a progress note rather than an answer. */
+const NOTE_CHARS = 240;
+/**
+ * Words that announce work still to come, as a progress note closes. The Chinese ones are written as code points, as
+ * the source holds no Chinese text: "in the middle of", "now", "next", "below", "at once", "later", "a moment", "then",
+ * "about to" or "I (again, will, shall, come to, first, right away)", within 30 characters of "put together", "sum up",
+ * "analyse", "produce", "look up", "check", "verify", "work out", "write", "list", "give", "output", "prepare" or "draw".
+ */
+const STILL_TO_COME = [
+  /(\u6b63\u5728|\u73b0\u5728|\u63a5\u4e0b\u6765|\u4e0b\u9762|\u9a6c\u4e0a|\u7a0d\u540e|\u7a0d\u7b49|\u968f\u540e|\u7136\u540e|\u5373\u5c06|\u6211(?:\u518d|\u5c06|\u4f1a|\u6765|\u5148|\u8fd9\u5c31))[^\u3002\uff01\uff1f\n]{0,30}(\u6574\u7406|\u6c47\u603b|\u5206\u6790|\u751f\u6210|\u67e5|\u68c0\u67e5|\u6838\u5bf9|\u8ba1\u7b97|\u64b0\u5199|\u5217\u51fa|\u7ed9\u51fa|\u8f93\u51fa|\u51c6\u5907|\u753b|\u7ed8\u5236)/,
+  /\b(now|next|then|let me|i'll|i will|i'm going to|going to)\b[^.!?\n]{0,40}\b(compile|summari[sz]e|put together|organi[sz]e|check|look|analy[sz]e|write|draft|prepare|list|draw|chart)/i,
+];
+
+/**
+ * Whether a reply that ends a turn after its tools reads as a progress note, "now I'll put the list together",
+ * rather than the answer: a short one whose last sentence announces work still to come.
+ */
+export function readsAsProgressNote(text: string): boolean {
+  const reply = text.trim();
+  if (!reply || reply.length > NOTE_CHARS) return false;
+  const last =
+    reply
+      .split(/(?<=[\u3002\uff01\uff1f.!?])\s*/)
+      .filter(Boolean)
+      .at(-1) || reply;
+  return STILL_TO_COME.some((re) => re.test(last));
+}
 
 /**
  * How long a turn waits without a decision on its cards before it ends, so a thread nobody answers does not stay
@@ -302,7 +335,14 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
     const totalUsage = { prompt_tokens: 0, completion_tokens: 0 };
     let usedModel = th.model;
     let lastHadToolCalls = false;
+    // Whether the last step called a tool whose result the model is still to read: anything but a chart.
+    let lastReadsResults = false;
     let lastHadText = false;
+    // Why the turn stopped calling tools before the model was done: its steps ran out, or its history filled.
+    let cutOff: "steps" | "room" | null = null;
+    // Whether the turn has called a tool, and whether it was already asked once to go on past a progress note.
+    let usedTools = false;
+    let nudged = false;
     let lastWaited = false;
     let expired = false;
     /** A confirmed card restarted magpie, which serves this turn's own requests: no model step follows it. */
@@ -438,6 +478,10 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
 
       for (let step = 0; step < MAX_STEPS; step++) {
         if (stopped()) break;
+        if (step > 0 && historyTokens(trimMessages(th.messages)) > HISTORY_TOKENS) {
+          cutOff = "room";
+          break;
+        }
         const label =
           step === 0
             ? t("Waiting for {model} to respond…", { model: usedModel })
@@ -445,9 +489,24 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
         const res = await runModelStep(tools, label);
         if (stopped()) break;
         lastHadToolCalls = Boolean(res.toolCalls?.length);
+        lastReadsResults = (res.toolCalls || []).some((tc) => !UI_TOOLS.has(tc.function.name));
         lastHadText = Boolean(res.text);
+        if (lastHadToolCalls && step === MAX_STEPS - 1) cutOff = "steps";
         lastWaited = false;
-        if (!lastHadToolCalls) break;
+        if (!lastHadToolCalls) {
+          // A model sometimes closes on what it is about to do and stops; once a turn, it is asked to go on.
+          if (usedTools && !nudged && step < MAX_STEPS - 1 && readsAsProgressNote(res.text || "")) {
+            nudged = true;
+            th.messages.push({
+              role: "user",
+              content:
+                "[System notice] Your reply ended the turn but says what you are about to do. Do it now: call the tools you need, or give the whole answer.",
+            });
+            continue;
+          }
+          break;
+        }
+        usedTools = true;
 
         // Each write call's result says its card is open until the user decides, so the history stays paired
         // whenever it is saved; each decision replaces it as it comes in.
@@ -588,9 +647,21 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
         lastWaited = true;
       }
 
-      // The last step called tools without concluding, or waited for the user's decisions on its cards; ask once
-      // more without tools, so the outcome and any message sent meanwhile are answered.
-      if (!stopped() && !expired && !restarted && lastHadToolCalls && (!lastHadText || lastWaited)) {
+      // The last step called tools whose results the model has not read (text beside the calls is no conclusion), or
+      // that drew without a word, or it waited for the user's decisions on its cards: ask once more without tools, so
+      // the results, the outcome and any message sent meanwhile are answered. A turn cut off says so first.
+      if (
+        !stopped() &&
+        !expired &&
+        !restarted &&
+        lastHadToolCalls &&
+        (cutOff || lastReadsResults || !lastHadText || lastWaited)
+      ) {
+        if (cutOff)
+          th.messages.push({
+            role: "user",
+            content: `[System notice] This turn ${cutOff === "steps" ? `has used its ${MAX_STEPS} steps` : "has filled the room the model's window leaves for tool results"}: no tool can be called now. Answer from the results above, say plainly what is still unchecked, and say the user can ask you to continue.`,
+          });
         await runModelStep(null, t("Preparing final summary…"));
       }
     } catch (e) {

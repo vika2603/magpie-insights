@@ -180,6 +180,42 @@ td.aa-delta {
 td.aa-cell {
   cursor: pointer;
 }
+/* A row's trend: a line in the first series colour, the bucket under the pointer marked */
+.tbl.aa-table th.aa-trend,
+.tbl.aa-table td.aa-trend {
+  width: 88px;
+  padding-top: 0;
+  padding-bottom: 0;
+  vertical-align: middle;
+}
+.aa-spark {
+  display: block;
+  overflow: visible;
+}
+.aa-spark polyline {
+  fill: none;
+  stroke: var(--s1);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.aa-spark circle {
+  fill: var(--s1);
+}
+.aa-spark .aa-spark-at {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.aa-spark .aa-spark-dot {
+  stroke: var(--card);
+  stroke-width: 1;
+}
+/* A phone keeps the table to its figures */
+@media (max-width: 599.98px) {
+  .tbl.aa-table .aa-trend {
+    display: none;
+  }
+}
 /* Hours by weekday and the like are 24 rows or fewer: shorter rows keep them on one screen. */
 .tbl.aa-table.aa-compact tbody td {
   padding-top: 3px;

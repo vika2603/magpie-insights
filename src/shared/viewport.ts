@@ -592,6 +592,8 @@ function analysisSnapshot(d: AnalysisData, { share, names }: ViewportInput): Vie
   const rowLabel = dimLabel(d, d.rowDim);
   const colLabel = dimLabel(d, d.colDim);
   const metricName = METRIC_NAMES[metric] ? t(METRIC_NAMES[metric]) : metric;
+  // A ratio's row and column figures are its value over all their requests, not a sum.
+  const ratio = RATIO_METRICS.includes(metric);
   const rowId = d.rowDim || "-";
   lines.push(
     `\n${t("[Pivot settings]")}`,
@@ -671,20 +673,22 @@ function analysisSnapshot(d: AnalysisData, { share, names }: ViewportInput): Vie
           metric === "cost" && mode === "value" && st.calls ? t(" (requests: {n})", { n: fmtCount(st.calls) }) : "";
         cellPairs.push(`${named(d.colDim, c)}=${val}${extra}`);
       }
+      const figures = {
+        name: named(d.rowDim, r),
+        total: fmtMetric(metric, r.stat[metric]),
+        change: changeText(r),
+        cells: cellPairs.slice(0, 8).join(", ") || t("no requests"),
+      };
       lines.push(
-        `- ${t("{name} [total {total}{change}]: {cells}", {
-          name: named(d.rowDim, r),
-          total: fmtMetric(metric, r.stat[metric]),
-          change: changeText(r),
-          cells: cellPairs.slice(0, 8).join(", ") || t("no requests"),
-        })}`,
+        `- ${ratio ? t("{name} [overall {total}{change}]: {cells}", figures) : t("{name} [total {total}{change}]: {cells}", figures)}`,
       );
     }
     const colTotals = cols
       .filter((c) => c.stat.cost || c.stat.calls)
       .map((c) => `${named(d.colDim, c)}=${fmtMetric(metric, c.stat[metric])}`);
     if (colTotals.length) {
-      lines.push(`- ${t("Column totals: {items}", { items: colTotals.join(" · ") })}`);
+      const items = colTotals.join(" · ");
+      lines.push(`- ${ratio ? t("Overall by column: {items}", { items }) : t("Column totals: {items}", { items })}`);
     }
   } else if (rows.length) {
     const [first, ...rest] = flatColumns(d);

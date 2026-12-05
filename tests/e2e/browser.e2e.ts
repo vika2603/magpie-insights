@@ -3336,9 +3336,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         `["rows", "cols"].map((k) => document.querySelector("[data-pick=" + k + "]")?.textContent || "").join(" × ")`,
       );
     const before = await title();
-    // sort by the first column's cells, after the name, total and change
+    // sort by the first column's cells, after the name, total, change and trend
     await evalIn(`(() => {
-      const th = document.querySelector(".aa-table > .scroll thead th:nth-child(4) button");
+      const th = document.querySelector(".aa-table > .scroll thead th.aa-trend + th button");
       th?.click();
     })()`);
     await waitFor(async () => /sort=-?col%3A|sort=-?col:/.test(await evalIn<string>(`location.search`)));
@@ -3428,6 +3428,281 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       assert.deepEqual(pageErrors, []);
     } finally {
       ledger.drop(now - 24 * 3600_000, now, routeIn(32000, 32288));
+    }
+  });
+
+  /** The analysis page at `q` in `lang` and `theme`. */
+  const analysisIn = (q: string, lang: "en" | "zh", theme = "light") =>
+    analysisUrl(q, theme).replace("&lang=en&", `&lang=${lang}&`);
+  const WIDE: [number, number, boolean] = [1316, 1000, false];
+  const PHONE: [number, number, boolean] = [390, 844, true];
+  /** The analysis table's body row named `name`, as an expression. */
+  const aaRow = (name: string) =>
+    `[...document.querySelectorAll(".aa-table > .scroll tbody tr")].find((tr) => tr.querySelector(".aa-name")?.textContent.trim() === ${JSON.stringify(name)})`;
+
+  test("an open row breaks down by the first dimension that splits it, in English and Chinese, wide and on a phone", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    // One provider, agent and effort; a third of each model's requests from a second account.
+    ledger.merge(
+      analysisRows(60000, now).map((r, i) => ({
+        ...r,
+        providerAccount: i % 3 ? "acct-alpha@example.com" : "acct-beta@example.com",
+      })),
+    );
+    try {
+      const cases: ["en" | "zh", [number, number, boolean], string][] = [
+        ["en", WIDE, "Upstream account"],
+        ["zh", WIDE, "上游账号"],
+        ["en", PHONE, "Upstream account"],
+        ["zh", PHONE, "上游账号"],
+      ];
+      for (const [lang, size, dim] of cases) {
+        await setViewport(...size);
+        await goto(analysisIn("rows=model&cols=callerKey&cell=e2e-model-01", lang));
+        await waitFor(() =>
+          evalIn<boolean>(`Boolean(document.querySelector(".aa-detail:not([aria-busy=true]) [data-pick=parts]"))`),
+        );
+        const picked = await evalIn<{ dim: string; parts: number }>(`({
+          dim: document.querySelector(".aa-detail [data-pick=parts]").textContent,
+          parts: document.querySelectorAll(".aa-detail .aa-part").length,
+        })`);
+        assert.deepEqual(picked, { dim, parts: 2 }, `${lang} at ${size[0]}px`);
+      }
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 24 * 3600_000, now, routeIn(60000, 60288));
+    }
+  });
+
+  test("a rise to ten times or more reads as the multiple, and a duration's change in the unit of its cells, in English and Chinese, wide and on a phone", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    // e2e-model-01 cost $48 in 24 requests of 4.2 s; the week before, $1 in one of 3.8 s.
+    ledger.merge([
+      ...analysisRows(61000, now),
+      {
+        ...makeMockRows()[0],
+        t: new Date(now - 8 * 86400_000).toISOString(),
+        route_id: 61300,
+        model: "e2e-model-01",
+        cost: 1,
+        ms: 3800,
+      },
+    ]);
+    try {
+      const change = (wide: boolean) =>
+        evalIn<{ text: string; over: boolean }>(`({
+          text: ${aaRow("e2e-model-01")}?.querySelector(${JSON.stringify(wide ? "td.aa-delta" : ".aa-under")})?.textContent || "",
+          over: [...document.querySelectorAll(".aa-table td.aa-delta, .aa-table .aa-under")].some((x) => x.textContent.includes(">999%")),
+        })`);
+      const cases: ["en" | "zh", [number, number, boolean], string, string][] = [
+        ["en", WIDE, "×48", "+0.4s"],
+        ["zh", WIDE, "48 倍", "+0.4 秒"],
+        ["en", PHONE, "×48", "+0.4s"],
+        ["zh", PHONE, "48 倍", "+0.4 秒"],
+      ];
+      for (const [lang, size, rise, slower] of cases) {
+        const wide = !size[2];
+        await setViewport(...size);
+        await goto(analysisIn("rows=model&cols=callerKey", lang));
+        await waitFor(async () => (await change(wide)).text);
+        assert.deepEqual(await change(wide), { text: rise, over: false }, `${lang} at ${size[0]}px`);
+        await goto(analysisIn("rows=model&cols=none&metric=avgMs", lang));
+        await waitFor(async () => (await change(wide)).text);
+        assert.equal((await change(wide)).text, slower, `${lang} at ${size[0]}px`);
+      }
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 9 * 86400_000, now, routeIn(61000, 61301));
+    }
+  });
+
+  test("a ratio's total column and row are named Overall, a sum's Total, in English and Chinese, wide and on a phone", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    ledger.merge(analysisRows(62000, now));
+    try {
+      const names = () =>
+        evalIn<string[]>(`[
+          document.querySelector(".aa-table > .scroll thead th.aa-total")?.textContent || "",
+          document.querySelector(".aa-table > .scroll tfoot td")?.textContent || "",
+        ]`);
+      const cases: ["en" | "zh", [number, number, boolean], string[], string[]][] = [
+        ["en", WIDE, ["Overall", "Overall"], ["Total", "Column total"]],
+        ["zh", WIDE, ["整体", "整体"], ["合计", "列合计"]],
+        ["en", PHONE, ["Overall", "Overall"], ["Total", "Column total"]],
+        ["zh", PHONE, ["整体", "整体"], ["合计", "列合计"]],
+      ];
+      for (const [lang, size, ratio, sum] of cases) {
+        await setViewport(...size);
+        await goto(analysisIn("rows=model&cols=callerKey&metric=hitRate", lang));
+        await waitFor(async () => (await names()).every(Boolean));
+        assert.deepEqual(await names(), ratio, `${lang} at ${size[0]}px`);
+        await goto(analysisIn("rows=model&cols=callerKey&metric=cost", lang));
+        await waitFor(async () => (await names()).every(Boolean));
+        assert.deepEqual(await names(), sum, `${lang} at ${size[0]}px`);
+      }
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 24 * 3600_000, now, routeIn(62000, 62288));
+    }
+  });
+
+  test("the footnote counts the rows shown, folded and merged into Other as the table holds them, and the fold says it holds Other, in English and Chinese, wide and on a phone", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    // The 12 models of analysisRows, the mock rows' models, and 35 under 1% of the cost: more than 40 rows.
+    ledger.merge([
+      ...analysisRows(62300, now),
+      ...Array.from({ length: 35 }, (_, i) => ({
+        ...makeMockRows()[0],
+        t: new Date(now - (7 + i) * 60_000).toISOString(),
+        route_id: 62600 + i,
+        model: `e2e-tiny-${String(i + 1).padStart(2, "0")}`,
+        cost: 0.001,
+      })),
+    ]);
+    const patterns = {
+      en: {
+        caption: /^(\d+) rows by Estimated cost: (\d+) shown, (\d+) folded, (\d+) merged into Other$/,
+        fold: /^(\d+) more rows and Other \((\d+) merged\) · \$[\d.,]+$/,
+        other: /^Other \((\d+)\)$/,
+      },
+      zh: {
+        caption: /^共 (\d+) 行，按估算费用排序：显示 (\d+) 行，折叠 (\d+) 行，(\d+) 行并入“其他”$/,
+        fold: /^另外 (\d+) 行及“其他”（并入 (\d+) 行） · \$[\d.,]+$/,
+        other: /^其他 (\d+) 项$/,
+      },
+    };
+    try {
+      const rowsShown = `document.querySelectorAll(".aa-table > .scroll tbody tr:not(.aa-fold, .sub)").length`;
+      for (const [lang, size] of [
+        ["en", WIDE],
+        ["zh", PHONE],
+        ["en", PHONE],
+        ["zh", WIDE],
+      ] as const) {
+        const p = patterns[lang];
+        await setViewport(...size);
+        await goto(analysisIn("rows=model&cols=none", lang));
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-fold-btn"))`));
+        const look = await evalIn<{ caption: string; fold: string; rows: number }>(`({
+          caption: document.querySelector(".aa-caption > span").textContent,
+          fold: document.querySelector(".aa-fold-btn").textContent,
+          rows: ${rowsShown},
+        })`);
+        const c = p.caption.exec(look.caption);
+        const f = p.fold.exec(look.fold);
+        assert.ok(c && f, `${lang} at ${size[0]}px: ${JSON.stringify(look)}`);
+        const [total, shown, folded, merged] = c.slice(1).map(Number);
+        assert.equal(shown + folded + merged, total, look.caption);
+        assert.equal(look.rows, shown, "the rows shown");
+        assert.deepEqual(f.slice(1).map(Number), [folded, merged], look.fold);
+        await evalIn(`document.querySelector(".aa-fold-btn").click()`);
+        await waitFor(() => evalIn<boolean>(`${rowsShown} > ${shown}`));
+        const open = await evalIn<{ rows: number; other: string }>(`({
+          rows: ${rowsShown},
+          other: [...document.querySelectorAll(".aa-table > .scroll tbody .aa-name")].at(-1).textContent.trim(),
+        })`);
+        assert.equal(open.rows, shown + folded + 1, "the folded rows and Other");
+        assert.equal(Number(p.other.exec(open.other)?.[1]), merged, open.other);
+      }
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 24 * 3600_000, now, routeIn(62300, 62635));
+    }
+  });
+
+  test("without a time axis each row has its trend after the change, with the bucket and value under the pointer, in both themes and languages, and none on a phone", async () => {
+    assert.ok(ledger && cdp);
+    clearErrors();
+    const now = Date.now();
+    const day = 86400_000;
+    // Three models of two requests a day over the week, each day dearer: on the last, e2e-trend-3 costs $42.
+    ledger.merge(
+      Array.from({ length: 42 }, (_, i) => {
+        const k = (i % 3) + 1;
+        const d = Math.floor(i / 6);
+        return {
+          ...makeMockRows()[0],
+          t: new Date(now - d * day - (10 + (i % 6)) * 60_000).toISOString(),
+          route_id: 63000 + i,
+          model: `e2e-trend-${k}`,
+          cost: k * (7 - d),
+        };
+      }),
+    );
+    const today = new Date(now - 10 * 60_000).toLocaleDateString("sv-SE");
+    try {
+      const look = () =>
+        evalIn<{ head: string; after: boolean; lines: number; stroke: string; s1: string; shown: string }>(`(() => {
+          const head = [...document.querySelectorAll(".aa-table > .scroll thead th")];
+          const at = head.findIndex((th) => th.classList.contains("aa-trend"));
+          const probe = document.body.appendChild(document.createElement("i"));
+          probe.style.color = "var(--s1)";
+          const s1 = getComputedStyle(probe).color;
+          probe.remove();
+          const line = ${aaRow("e2e-trend-3")}?.querySelector(".aa-spark polyline");
+          return {
+            head: head[at]?.textContent || "",
+            after: at > 0 && head[at - 1].classList.contains("aa-delta"),
+            lines: document.querySelectorAll(".aa-table > .scroll tbody .aa-spark").length,
+            stroke: line ? getComputedStyle(line).stroke : "",
+            s1,
+            shown: head[at] ? getComputedStyle(head[at]).display : "",
+          };
+        })()`);
+      const hover = async () => {
+        const at = await evalIn<{ x: number; y: number }>(`(() => {
+          const r = ${aaRow("e2e-trend-3")}.querySelector(".aa-spark").getBoundingClientRect();
+          return { x: r.right - 2, y: r.top + r.height / 2 };
+        })()`);
+        await cdp?.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x, y: at.y }, pageSession);
+        const tip = await waitFor(() => evalIn<string>(`document.getElementById("tip")?.textContent || ""`));
+        await cdp?.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 }, pageSession);
+        return tip;
+      };
+      const cases: ["en" | "zh", string, string, string][] = [
+        ["en", "light", "Trend", "Estimated cost"],
+        ["en", "dark", "Trend", "Estimated cost"],
+        ["zh", "light", "走势", "估算费用"],
+        ["zh", "dark", "走势", "估算费用"],
+      ];
+      await setViewport(...WIDE);
+      for (const [lang, theme, head, metric] of cases) {
+        await goto(analysisIn("rows=model&cols=callerKey", lang, theme));
+        await waitFor(async () => (await look()).lines >= 3);
+        const x = await look();
+        assert.deepEqual([x.head, x.after, x.shown], [head, true, "table-cell"], `${lang} ${theme}`);
+        assert.equal(x.stroke, x.s1, `the line in the first series colour, ${lang} ${theme}`);
+        const tip = await hover();
+        assert.ok(tip.includes(today) && tip.includes(metric) && tip.includes("$42.00"), tip);
+        await shot(`analysis-trend-${lang}-${theme}`);
+      }
+      // A flat table has it after the change too.
+      await goto(analysisIn("rows=model&cols=none", "en"));
+      await waitFor(async () => (await look()).lines >= 3);
+      assert.equal((await look()).after, true);
+
+      await setViewport(...PHONE);
+      await goto(analysisIn("rows=model&cols=callerKey", "en"));
+      await waitFor(async () => (await look()).lines >= 3);
+      assert.equal((await look()).shown, "none", "hidden on a phone");
+      await shot("analysis-trend-phone");
+
+      // A time axis is a trend already.
+      await setViewport(...WIDE);
+      await goto(analysisIn("rows=model&cols=day", "en"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody td.aa-cell"))`));
+      assert.equal(await evalIn<number>(`document.querySelectorAll(".aa-trend").length`), 0);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      ledger.drop(now - 8 * day, now, routeIn(63000, 63042));
     }
   });
 
@@ -3741,7 +4016,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       await evalIn<string[]>(
         `[...document.querySelectorAll(".aa-table > .scroll thead th")].map((th) => th.textContent)`,
       ),
-      ["Model", "Cache hit", "Change", "Cache read", "Cache write", "Read/write", "Cost"],
+      ["Model", "Cache hit", "Change", "Trend", "Cache read", "Cache write", "Read/write", "Cost"],
     );
     assert.equal(
       await evalIn<string>(`document.querySelector(".aa-table > .scroll th[aria-sort=ascending]")?.textContent || ""`),
@@ -3800,7 +4075,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         cost.totals,
         cost.totals.toSorted((a, b) => b - a),
       );
-      assert.match(cost.caption, /^Top \d+ of \d+ by Estimated cost/);
+      assert.match(cost.caption, /^\d+ rows by Estimated cost/);
 
       // An address kept from before opens in the ranking, its column lit.
       await goto(analysisUrl("rows=model&cols=none&metric=cost&sort=-eff:cacheRead"));
@@ -6165,7 +6440,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       `[...document.querySelectorAll(".aa-table > .scroll thead th")].map((th) => th.textContent.trim() + "|" + th.title)`,
     );
     const at = heads.indexOf("TTFT p95|TTFT p95");
-    assert.ok(at > 0 && heads[at - 2].startsWith("TTFT|"), JSON.stringify(heads));
+    assert.deepEqual(
+      heads.slice(1, at + 1).map((h) => h.split("|")[0]),
+      ["TTFT", "Change", "Trend", "TTFT p95"],
+      "the p95 beside the average, after its change and trend",
+    );
     // A selected cell's figures, as the request figures
     await goto(url("view=analysis&period=7d&rows=callerKey&cols=model"));
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("td.heat.aa-cell"))`));
@@ -9466,7 +9745,13 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
               const texts = labels.map((s) => s.firstChild.nodeValue);
               nav.className = "ptabs " + step;
               labels.forEach((s, i) => { s.firstChild.nodeValue = names[i]; });
-              const over = nav.scrollWidth > nav.clientWidth + 1;
+              // Measured as the page measures it (tabsFit in Controls.tsx): the tabs' unrounded widths and the strip's
+              // padding and gaps against its width, with half a pixel of slack. The strip's rounded scrollWidth would
+              // call a strip over by a pixel one that fits, where the page rightly takes the next step.
+              const ns = getComputedStyle(nav);
+              const frame = parseFloat(ns.paddingLeft) + parseFloat(ns.paddingRight) + (parseFloat(ns.columnGap) || 0) * (tabs.length - 1);
+              const need = frame + tabs.reduce((sum, b) => sum + b.getBoundingClientRect().width, 0);
+              const over = need > nav.getBoundingClientRect().width + 0.5;
               nav.className = was;
               labels.forEach((s, i) => { s.firstChild.nodeValue = texts[i]; });
               return over;

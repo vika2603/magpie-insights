@@ -4,7 +4,7 @@ import type React from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { KIND_LABELS, type RecordKind } from "../../shared/constants";
 import { t } from "../../shared/i18n";
-import { fmtCount, fmtMoney, fmtPct } from "../format";
+import { fmtChange, fmtCount, fmtMoney, fmtPct } from "../format";
 
 /* ------------------------------ Brand and semantic color mapping ------------------------------ */
 
@@ -144,7 +144,6 @@ export function CostDelta({ now, prev }: { now: number; prev: number | null | un
   const ratio = diff / prev;
   const cls = diff > 0 ? "up" : "down";
   const sign = diff > 0 ? "+" : "−";
-  const pctStr = Math.abs(ratio) >= 10 ? ">999%" : `${Math.round(Math.abs(ratio) * 100)}%`;
   return (
     <div
       className={`delta ${cls}`}
@@ -154,8 +153,7 @@ export function CostDelta({ now, prev }: { now: number; prev: number | null | un
       })}
     >
       {sign}
-      {fmtMoney(Math.abs(diff))} ({sign}
-      {pctStr})
+      {fmtMoney(Math.abs(diff))} ({fmtChange(ratio)})
     </div>
   );
 }

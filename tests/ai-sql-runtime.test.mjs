@@ -112,7 +112,12 @@ test("every way to write, attach, run a pragma, vacuum or reach files is refused
     "VACUUM",
   ])
     assert.match(b[sql].error, /^sqlite: (.*syntax error|no such table: VACUUM)/, sql);
-  assert.match(b["SELECT load_extension('/tmp/insights-sql-test')"].error, /no such function: load_extension/);
+  // A SQLite built without extension loading has no load_extension function; Bun's own build on Linux has it and
+  // refuses the call. Either way nothing is loaded.
+  assert.match(
+    b["SELECT load_extension('/tmp/insights-sql-test')"].error,
+    /no such function: load_extension|not authorized/,
+  );
   assert.match(b["SELECT readfile('/etc/hosts')"].error, /no such function: readfile/);
   assert.deepEqual(b["SELECT * FROM pragma_query_only"].rows, [[1]]);
   assert.deepEqual(b["SELECT count(*) FROM pragma_database_list"].rows, [[1]], "only main is open");

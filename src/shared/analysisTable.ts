@@ -2,8 +2,8 @@
 // snapshot (viewport.ts) so that they cannot drift: its columns, a cell as a value or a share, a row's change
 // against the baseline, the sorts it offers, and the rows a summary lists.
 import type { DimensionId, Metric } from "./constants.ts";
-import { OTHER, RATIO_METRICS, TIME_DIMS, tableColumns } from "./constants.ts";
-import { fmtChange, fmtMetric } from "./format.ts";
+import { METRIC_NAMES, OTHER, RATIO_METRICS, TIME_DIMS, tableColumns } from "./constants.ts";
+import { fmtChange, fmtCount, fmtMetric, fmtMsLike } from "./format.ts";
 import { msg, t } from "./i18n.ts";
 import type { AnalysisData, AnalysisRow, PivotHeader } from "./views.ts";
 
@@ -50,17 +50,18 @@ export function unmatchedReason(d: AnalysisData): string {
 
 /**
  * A value's change against the baseline, as the table writes it: a relative change of an additive metric ("new"
- * from nothing), percentage points of a rate, or the difference of any other ratio. Null without one.
+ * from nothing), percentage points of a rate, or the difference of any other ratio, with the value it changed to
+ * (`now`). Null without one.
  */
-export type Change = { unit: "pct" | "pp" | "diff"; value: number } | { unit: "new" } | null;
+export type Change = { unit: "pct" | "pp" | "diff"; value: number; now: number } | { unit: "new" } | null;
 
 export function changeOf(m: Metric, cur: number | null | undefined, prev: number | null | undefined): Change {
   if (typeof cur !== "number" || !Number.isFinite(cur) || prev === null || prev === undefined) return null;
   if (isAdditive(m)) {
     if (prev === 0) return cur > 0 ? { unit: "new" } : null;
-    return { unit: "pct", value: (cur - prev) / prev };
+    return { unit: "pct", value: (cur - prev) / prev, now: cur };
   }
-  return { unit: isRate(m) ? "pp" : "diff", value: cur - prev };
+  return { unit: isRate(m) ? "pp" : "diff", value: cur - prev, now: cur };
 }
 
 /** A row's (or, with `cell`, a cell's) baseline value; a missing one is none of an additive metric. */
@@ -81,12 +82,18 @@ export function totalChange(d: AnalysisData): Change {
   return changeOf(d.metric, d.total[d.metric], prev);
 }
 
-/** A change as the table writes it; one that rounds to nothing has no sign. */
+/**
+ * A change as the table writes it; one that rounds to nothing has no sign. A duration's is in the unit and precision
+ * of the value it changed to.
+ */
 export function fmtChangeOf(m: Metric, ch: Change): string {
   if (!ch) return "—";
   if (ch.unit === "new") return t("new");
   if (ch.unit === "pct") return fmtChange(ch.value);
-  const size = ch.unit === "pp" ? (Math.abs(ch.value) * 100).toFixed(1) : fmtMetric(m, Math.abs(ch.value));
+  const a = Math.abs(ch.value);
+  let size = fmtMetric(m, a);
+  if (ch.unit === "pp") size = (a * 100).toFixed(1);
+  else if (CHANGE_UNITS[m] === "ms") size = fmtMsLike(a, ch.now);
   let sign = "";
   if (/[1-9]/.test(size)) sign = ch.value >= 0 ? "+" : "−";
   return ch.unit === "pp" ? t("{delta} pp", { delta: `${sign}${size}` }) : `${sign}${size}`;
@@ -141,6 +148,87 @@ export function sortFits(
   if (kind === "col") return table.split;
   if (kind === "pct") return table.split && isAdditive(table.metric);
   return false;
+}
+
+/** Rows a table shows at most before the rest fold. */
+const FOLD_AFTER = 15;
+/** Rows below this share of the ranking's total fold too. */
+const FOLD_SHARE = 0.01;
+
+const finite = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+/** The metric rows are ranked, and fold, by: the metric, or the cost under a ratio, as the service ranks them. */
+export const rankMetricOf = (m: Metric): Metric => (isAdditive(m) ? m : "cost");
+
+/**
+ * The rows the page's table shows, in the order of `rows`, and those it folds: the first 15 with at least 1% of the
+ * ranking's total, or the first 15 when none has as much. Time rows and "show all" never fold.
+ */
+export function foldRows(d: AnalysisData, rows: AnalysisRow[]): { shown: AnalysisRow[]; folded: AnalysisRow[] } {
+  if (isTimeDim(d.rowDim) || d.all) return { shown: rows, folded: [] };
+  const rank = rankMetricOf(d.metric);
+  const least = finite(d.total[rank]) * FOLD_SHARE;
+  const keep = new Set<AnalysisRow>();
+  for (const r of rows) {
+    if (keep.size >= FOLD_AFTER) break;
+    if (finite(r.stat[rank]) >= least) keep.add(r);
+  }
+  if (!keep.size) for (const r of rows.slice(0, FOLD_AFTER)) keep.add(r);
+  return { shown: rows.filter((r) => keep.has(r)), folded: rows.filter((r) => !keep.has(r)) };
+}
+
+/**
+ * The table's footnote of its rows and its fold's label. The rows shown, folded and merged into Other add up to every
+ * row: Other, shown or folded as any row, counts as the rows it holds, which the service merged past its ceiling or
+ * the page's size.
+ */
+export function rowsNote(
+  d: AnalysisData,
+  shown: AnalysisRow[],
+  folded: AnalysisRow[],
+): { caption: string; fold: string } {
+  const rank = rankMetricOf(d.metric);
+  const metric = t(METRIC_NAMES[rank]);
+  const own = (list: AnalysisRow[]) => list.filter((r) => r.id !== OTHER).length;
+  const shownN = own(shown);
+  const foldedN = own(folded);
+  const merged = d.rowCount - shownN - foldedN;
+  const total = fmtCount(d.rowCount);
+  let caption: string;
+  if (isTimeDim(d.rowDim) && !d.sort) {
+    caption = merged
+      ? t("{dim}: top {n} of {total} by {metric}, in time order; the rest in Other", {
+          n: fmtCount(shownN),
+          total,
+          dim: d.dims[d.rowDim],
+          metric,
+        })
+      : t("{n} {dim} in time order", { n: fmtCount(shownN), dim: d.dims[d.rowDim] });
+  } else {
+    const n = fmtCount(shownN);
+    if (shownN === d.rowCount) {
+      caption = d.sort
+        ? t("{n} rows in the order chosen", { n: total })
+        : t("{n} rows by {metric}", { n: total, metric });
+    } else {
+      caption = d.sort
+        ? t("{total} rows in the order chosen: {n} shown", { total, n })
+        : t("{total} rows by {metric}: {n} shown", { total, metric, n });
+    }
+    if (foldedN) caption += t(", {n} folded", { n: fmtCount(foldedN) });
+    if (merged) caption += t(", {n} merged into Other", { n: fmtCount(merged) });
+  }
+  const value = fmtMetric(
+    rank,
+    folded.reduce((a, r) => a + finite(r.stat[rank]), 0),
+  );
+  let fold = t("{n} more rows · {value}", { n: fmtCount(foldedN), value });
+  if (folded.length > foldedN) {
+    fold = foldedN
+      ? t("{n} more rows and Other ({m} merged) · {value}", { n: fmtCount(foldedN), m: fmtCount(merged), value })
+      : t("Other ({m} merged) · {value}", { m: fmtCount(merged), value });
+  }
+  return { caption, fold };
 }
 
 /** Rows of a time dimension a summary lists whole, in time order; beyond this, the top ones. */

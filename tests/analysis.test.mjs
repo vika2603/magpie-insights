@@ -7,10 +7,11 @@ import { build } from "../src/server/build.ts";
 import { createOps } from "../src/server/ops.ts";
 import { OTHER } from "../src/server/stats.ts";
 import { executeReadTool, summarizeToolResult } from "../src/server/tools/index.ts";
-import { rowChange } from "../src/shared/analysisTable.ts";
+import { foldRows, rowChange, rowsNote } from "../src/shared/analysisTable.ts";
 import { cellParam, parseCellParam } from "../src/shared/cellParam.ts";
 import { setLangSource } from "../src/shared/i18n.ts";
 import { tableCsv } from "../src/shared/tableExport.ts";
+import { buildViewportContext } from "../src/shared/viewport.ts";
 import { atNoon, DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 
 const pivotOf = async (rows, query) =>
@@ -156,18 +157,46 @@ test("analysis: the previous period's values come by the same rows and cells", a
   assert.equal(all.compare, null);
 });
 
-test("analysis: a cell breaks down by the one dimension asked for, else the first of provider, account, agent and model off its axes", async () => {
+test("analysis: a cell breaks down by the one dimension asked for off its axes, else by the first that splits it", async () => {
   const now = Date.now() - HOUR;
   const rows = [req(now, { effort: "high" }), req(now + 1, { effort: "low", callerKeyId: "k2" })];
   const d = await pivotOf(rows, "period=7d&rows=model&cols=none&cell=m1&parts=effort");
   assert.deepEqual(d.cell.partDims, ["effort"]);
   assert.deepEqual(d.cell.parts.effort.map((x) => x.id).sort(), ["high", "low"]);
   const dflt = await pivotOf(rows, "period=7d&rows=model&cols=none&cell=m1");
-  assert.deepEqual(dflt.cell.partDims, ["provider"]);
-  const offAxes = await pivotOf(rows, "period=7d&rows=provider&cols=account&cell=claude%1Fx%40a&parts=model");
-  assert.deepEqual(offAxes.cell.partDims, ["model"]);
-  const axis = await pivotOf(rows, "period=7d&rows=provider&cols=account&cell=claude%1Fx%40a&parts=account");
-  assert.deepEqual(axis.cell.partDims, ["agent"], "an axis is no breakdown");
+  assert.deepEqual(dflt.cell.partDims, ["callerKey"], "provider, account and agent each hold the whole cell");
+  const offAxes = await pivotOf(rows, "period=7d&rows=provider&cols=account&cell=claude%1Fclaude%2Fx%40a&parts=model");
+  assert.deepEqual(offAxes.cell.partDims, ["model"], "one asked for wins though it splits nothing");
+  const axis = await pivotOf(rows, "period=7d&rows=provider&cols=account&cell=claude%1Fclaude%2Fx%40a&parts=account");
+  assert.deepEqual(axis.cell.partDims, ["callerKey"], "an axis is no breakdown");
+});
+
+test("analysis: the default breakdown skips a dimension whose largest part holds 95% of the metric, and falls back to the first off the axes when every one does", async () => {
+  const now = Date.now() - HOUR;
+  // One provider, agent, key and effort hold everything; account a@a holds 99% of the cost and half the requests.
+  const rows = [req(now, { providerAccount: "a@a", cost: 99 }), req(now + 1, { providerAccount: "b@a", cost: 1 })];
+  const open = (q) => pivotOf(rows, `period=7d&rows=model&cols=none&cell=m1&${q}`);
+  assert.deepEqual((await open("metric=calls")).cell.partDims, ["account"], "requests split by account");
+  const byCost = await open("metric=cost");
+  assert.deepEqual(byCost.cell.partDims, ["provider"], "no candidate splits the cost, so the first off the axes");
+  assert.deepEqual((await open("metric=hitRate")).cell.partDims, ["provider"], "a ratio splits by cost");
+
+  rows.push(req(now + 2, { providerAccount: "b@a", cost: 20 }));
+  const split = await open("metric=cost");
+  assert.deepEqual(split.cell.partDims, ["account"], "a@a holds 99 of 120");
+  assert.deepEqual(
+    split.cell.parts.account.map((x) => [x.name, x.cost]),
+    [
+      ["a@a", 99],
+      ["b@a", 21],
+    ],
+  );
+  const asked = await open("metric=cost&parts=provider");
+  assert.deepEqual(asked.cell.partDims, ["provider"], "one asked for wins though it splits nothing");
+  assert.deepEqual(
+    asked.cell.parts.provider.map((x) => x.cost),
+    [120],
+  );
 });
 
 test('analysis: a "(none)" row or column opens like any other, and an open row carries no column', async () => {
@@ -333,7 +362,11 @@ test("analysis: hours of 7 and 30 days compare with the hour a period before at 
     );
     assert.equal(d.compare.rows[OTHER], before, time);
     assert.equal(d.compare.cells[`${OTHER}\u001fm1`], before, time);
-    assert.deepEqual(rowChange(d, other), { unit: "pct", value: (other.stat.cost - before) / before }, time);
+    assert.deepEqual(
+      rowChange(d, other),
+      { unit: "pct", value: (other.stat.cost - before) / before, now: other.stat.cost },
+      time,
+    );
   }
   // In the last hour of the day a custom baseline of the range's 7 days lines up, and one of 8 days does not.
   const rows = [req(wall("2026-12-03T09:30:00"), { cost: 2 }), req(wall("2026-11-26T09:30:00"), { cost: 1 })];
@@ -536,6 +569,124 @@ test("a drill-down filter selects the one value it names, even one with a comma 
   assert.deepEqual(filterOf("model", "a,b"), { model: "a\\,b" });
   assert.deepEqual(filterOf("purpose", "!x"), { purpose: "\\!x" });
   assert.equal(filterOf("model", OTHER), null);
+});
+
+test("a ratio's row and column figures are named overall, a sum's total, in the CSV copy and the AI snapshot", async () => {
+  const now = Date.now() - HOUR;
+  const rows = [req(now), req(now + 1, { model: "m2", callerKeyId: "k2", callerKeyName: "K2" })];
+  const of = (metric) =>
+    inEnglish(async () => {
+      const query = new URLSearchParams(`period=7d&rows=callerKey&cols=model&metric=${metric}`);
+      const state = await build(stubMagpie(), ledgerOf(rows), "analysis", query);
+      return {
+        head: tableCsv({ view: "analysis", data: state.data }).text.split("\n")[0],
+        snapshot: buildViewportContext({ view: "analysis", ...state }).summary,
+      };
+    });
+  const ratio = await of("hitRate");
+  assert.match(ratio.head, /^Gateway key,Overall,/);
+  assert.match(ratio.snapshot, /^- K1 \[overall 80\.0%/m);
+  assert.match(ratio.snapshot, /^- Overall by column: m1=80\.0% · m2=80\.0%$/m);
+  const sum = await of("cost");
+  assert.match(sum.head, /^Gateway key,Total,/);
+  assert.match(sum.snapshot, /^- K1 \[total \$1\.00/m);
+  assert.match(sum.snapshot, /^- Column totals: m1=\$1\.00 · m2=\$1\.00$/m);
+});
+
+test("the footnote counts the rows shown, folded and merged into Other, which add up to every row, and the fold says what it holds", async () => {
+  const now = Date.now() - HOUR;
+  // 4 models over 1% of the cost and 87 under it: 40 rows and Other with 51, as a busy gateway's 30 days by model and date.
+  const rows = Array.from({ length: 91 }, (_, i) =>
+    req(now + i, { model: `m${String(i).padStart(2, "0")}`, cost: i < 4 ? 1000 - i : 0.1 }),
+  );
+  const note = (q) =>
+    inEnglish(async () => {
+      const d = await pivotOf(rows, `period=30d&rows=model&${q}`);
+      const { shown, folded } = foldRows(d, d.rows);
+      return { ...rowsNote(d, shown, folded), shown: shown.length, folded: folded.length };
+    });
+  const byCost = await note("cols=day");
+  assert.equal(byCost.caption, "91 rows by Estimated cost: 4 shown, 36 folded, 51 merged into Other");
+  assert.deepEqual([byCost.shown, byCost.folded], [4, 37]);
+  assert.equal(byCost.fold, "36 more rows and Other (51 merged) · $8.70");
+  const byName = await note("cols=none&sort=name");
+  assert.equal(byName.caption, "91 rows in the order chosen: 4 shown, 36 folded, 51 merged into Other");
+  const all = await note("cols=none&all=1");
+  assert.equal(all.caption, "91 rows by Estimated cost", "show all lists every row and folds none");
+  assert.equal(all.folded, 0);
+
+  // With 15 rows over 1% and Other among the rest, the fold holds Other alone.
+  const many = Array.from({ length: 45 }, (_, i) => req(now + i, { model: `m${String(i).padStart(2, "0")}` }));
+  const d = await pivotOf(many, "period=30d&rows=model&cols=none");
+  const shown = d.rows.slice(0, 40);
+  const held = await inEnglish(() => rowsNote(d, shown, d.rows.slice(40)));
+  assert.equal(held.caption, "45 rows by Estimated cost: 40 shown, 5 merged into Other");
+  assert.equal(held.fold, "Other (5 merged) · $5.00");
+  const zh = rowsNote(d, shown, d.rows.slice(40));
+  assert.equal(zh.caption, "共 45 行，按估算费用排序：显示 40 行，5 行并入“其他”");
+  assert.equal(zh.fold, "“其他”（并入 5 行） · $5.00");
+});
+
+test("analysis: each row has its trend by day, or by hour over two days or less, in 31 buckets at most, and none with a time axis or every row", async (ctx) => {
+  atNoon(ctx);
+  const now = Date.now();
+  const date = (n) => new Date(now - n * DAY).toLocaleDateString("sv-SE");
+  const rows = [
+    req(now - HOUR, { cost: 3 }),
+    req(now - 2 * DAY, { cost: 5 }),
+    req(now - 2 * DAY + 1, { model: "m2", cost: 7 }),
+    // 45 more models: 40 rows show and Other holds the rest.
+    ...Array.from({ length: 45 }, (_, i) =>
+      req(now - HOUR + i, { model: `x${String(i).padStart(2, "0")}`, cost: 0.01 }),
+    ),
+  ];
+  const week = await pivotOf(rows, "period=7d&rows=model&cols=callerKey");
+  assert.equal(week.trend.bucket, "day");
+  assert.deepEqual(
+    week.trend.buckets.map((b) => [b.from, b.to]),
+    [6, 5, 4, 3, 2, 1, 0].map((n) => [date(n), date(n)]),
+  );
+  assert.deepEqual(week.trend.rows.m1, [0, 0, 0, 0, 5, 0, 3]);
+  assert.deepEqual(week.trend.rows.m2, [0, 0, 0, 0, 7, 0, 0]);
+  assert.deepEqual(Object.keys(week.trend.rows).sort(), week.rows.map((r) => r.id).sort());
+  assert.equal(week.trend.rows[OTHER].at(-1), 0.07, "Other holds 7 of the 47 models");
+
+  const day = await pivotOf(rows, "period=24h&rows=model&cols=none");
+  assert.equal(day.trend.bucket, "hour");
+  assert.ok(day.trend.buckets.length >= 23 && day.trend.buckets.length <= 25);
+  const lastHour = `${date(0)}T${String(new Date(now - HOUR).getHours()).padStart(2, "0")}:00`;
+  assert.deepEqual(day.trend.buckets.at(-1), { from: lastHour, to: lastHour });
+  assert.equal(day.trend.rows.m1.at(-1), 3);
+
+  // 91 days in 31 buckets of 3 days, the first from the range's first row.
+  const long = await pivotOf([...rows, req(now - 90 * DAY, { cost: 11 })], "period=all&rows=model&cols=none");
+  assert.equal(long.trend.buckets.length, 31);
+  assert.deepEqual(long.trend.buckets[0], { from: date(90), to: date(88) });
+  assert.equal(long.trend.buckets.at(-1).to, date(0));
+  assert.deepEqual([long.trend.rows.m1[0], long.trend.rows.m1.reduce((a, b) => a + b, 0)], [11, 19]);
+
+  for (const q of [
+    "rows=model&cols=day",
+    "rows=model&cols=hour",
+    "rows=week&cols=model",
+    "rows=model&cols=none&all=1",
+  ]) {
+    const d = await pivotOf(rows, `period=7d&${q}`);
+    assert.equal(d.trend, undefined, q);
+  }
+});
+
+test("analysis: a ratio's trend has no value in a bucket of fewer than 10 requests", async (ctx) => {
+  atNoon(ctx);
+  const now = Date.now();
+  const rows = [
+    ...Array.from({ length: 10 }, (_, i) => req(now - HOUR + i)),
+    ...Array.from({ length: 9 }, (_, i) => req(now - 2 * DAY + i)),
+  ];
+  const d = await pivotOf(rows, "period=7d&rows=model&cols=none&metric=hitRate");
+  assert.deepEqual(d.trend.rows.m1, [null, null, null, null, null, null, 0.8]);
+  const calls = await pivotOf(rows, "period=7d&rows=model&cols=none&metric=calls");
+  assert.deepEqual(calls.trend.rows.m1, [0, 0, 0, 0, 9, 0, 10]);
 });
 
 test("the CSV copy of a pivot writes the columns shown in their order, as plain numbers rounded as shown", async () => {

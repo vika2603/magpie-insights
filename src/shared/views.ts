@@ -386,6 +386,18 @@ export type PivotCell = Pick<Stat, "calls" | "rejected" | "errors" | "cost" | "t
 
 export type AnalysisRow = PivotHeader & { cells: Record<string, PivotCell> };
 
+/**
+ * Each row's metric over the range, where neither axis is of time: by hour for a range of two days or less, else by
+ * day, as many hours or days a bucket as keep the buckets to 31 at most.
+ */
+export interface AnalysisTrend {
+  bucket: Bucket;
+  /** Each bucket's first and last hour ("YYYY-MM-DDTHH:00") or date; the same for a bucket of one. */
+  buckets: { from: string; to: string }[];
+  /** A value per bucket by row id, "Other" included; null where a ratio has fewer than 10 requests. */
+  rows: Record<string, (number | null)[]>;
+}
+
 export interface AnalysisData {
   rows: AnalysisRow[];
   columns: PivotHeader[];
@@ -406,6 +418,8 @@ export interface AnalysisData {
   dims: Record<DimensionId, string>;
   /** Null when the range has no previous period ("all"). */
   compare: AnalysisCompare | null;
+  /** Absent with a time axis, every row asked for, or where it would take the data past its size limit. */
+  trend?: AnalysisTrend;
   cell?: AnalysisCell;
 }
 

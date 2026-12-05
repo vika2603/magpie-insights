@@ -116,6 +116,7 @@ export async function build(
         baseline: baselineWindow(baselineOf(q, ctx.clock), ui, win, ctx.clock),
         tableSorts: true,
         names,
+        trend: true,
       });
       break;
     case "requests":
