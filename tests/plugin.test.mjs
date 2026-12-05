@@ -2239,7 +2239,7 @@ test("SSR tokenCss injects only allowlisted theme variables and filters injected
   assert.doesNotMatch(css, /evil|url\(|<\/style|<script/);
 });
 
-test("CSP allows the Cloudflare Web Analytics beacon, and HTML is gzip-compressed per Accept-Encoding", async () => {
+test("CSP allows no remote script or analytics host, and HTML is gzip-compressed per Accept-Encoding", async () => {
   const s = await listenServer({ magpie: stubMagpie({ models: async () => [] }), ledger: ledgerOf([]) });
   try {
     const tk = Buffer.from(JSON.stringify({ bg: "#161619", fg: "#f4f4f5" })).toString("base64");
@@ -2263,7 +2263,8 @@ test("CSP allows the Cloudflare Web Analytics beacon, and HTML is gzip-compresse
     assert.equal(rawRes.status, 200);
     assert.equal(rawRes.headers["content-encoding"], "gzip");
     const policy = String(rawRes.headers["content-security-policy"]);
-    assert.match(policy, /script-src 'unsafe-inline' https:\/\/static\.cloudflareinsights\.com/);
+    assert.match(policy, /script-src 'unsafe-inline' 'self' /);
+    assert.doesNotMatch(policy, /cloudflareinsights\.com/, "the page loads or reports to no Cloudflare host");
     assert.doesNotMatch(policy, /connect-src[^;]* https:(;| |$)/, "the page may send to any https host");
     const html = zlib.gunzipSync(rawRes.buf).toString("utf8");
     assert.match(html, /--magpie-bg:#161619/);

@@ -179,13 +179,11 @@ export function renderPageFor(state: PageState, q: URLSearchParams): string {
 export function policyFor(port: number): string {
   return [
     "default-src 'none'",
-    // Cloudflare injects its Web Analytics beacon into pages of proxied remote domains; it is allowed, and
-    // the host it reports to, so it does not fill the console with CSP errors. The bundle is on the
-    // service's own origin, named as connect-src names it.
-    `script-src 'unsafe-inline' https://static.cloudflareinsights.com 'self' http://127.0.0.1:${port} http://localhost:${port}`,
+    // The bundle is on the service's own origin, named as connect-src names it.
+    `script-src 'unsafe-inline' 'self' http://127.0.0.1:${port} http://localhost:${port}`,
     "style-src 'unsafe-inline'",
     "img-src data:",
-    `connect-src 'self' http://127.0.0.1:${port} http://localhost:${port} https://cloudflareinsights.com`,
+    `connect-src 'self' http://127.0.0.1:${port} http://localhost:${port}`,
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");
