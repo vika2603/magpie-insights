@@ -129,8 +129,9 @@ export const API_PERIODS = ["today", "7d", "30d", "all"] as const satisfies read
  */
 export type RangeKind = Period | "hours" | "days" | "custom";
 
+/** The views in tab order; keys 1 to 9 open them in this order, and the first opens by default. */
 export const VIEWS = [
-  ["overview", msg("Overview")],
+  ["usage", msg("Usage")],
   ["analysis", msg("Analysis")],
   ["requests", msg("Requests & sessions")],
   ["accounts", msg("Accounts & limits")],
@@ -139,6 +140,8 @@ export const VIEWS = [
 ] as const satisfies readonly (readonly [string, string])[];
 export type ViewId = (typeof VIEWS)[number][0];
 export const VIEW_IDS: readonly ViewId[] = VIEWS.map(([id]) => id);
+/** The view an address without a known view opens (params.ts resolveView). */
+export const DEFAULT_VIEW: ViewId = VIEWS[0][0];
 
 /** Classification of a single ledger record (see views `kindOf`). */
 export type RecordKind = "rejected" | "error" | "canceled" | "retried" | "ok";

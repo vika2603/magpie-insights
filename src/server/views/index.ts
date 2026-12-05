@@ -11,7 +11,7 @@ export { anomalies } from "./anomalies.ts";
 export { previousWindow } from "./baseline.ts";
 export { pace, quotaBurn } from "./common.ts";
 export { dayOptions, filterOptions, filtersOf, parseFilter, viewContext } from "./filter.ts";
-export { overview } from "./overview.ts";
 export { buildCopyPacket } from "./packet.ts";
 export { buildLiveTrace, requestsView } from "./requests.ts";
 export type * from "./types.ts";
+export { usage } from "./usage.ts";

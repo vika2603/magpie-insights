@@ -47,7 +47,7 @@ async function withService(fn, magpie = stubMagpie()) {
 
 test("a page loaded with ext=1 asks for its bundle by content, which the service serves for a year; other pages carry it inline", async () => {
   await withService(async (get, port) => {
-    const page = await get("/?view=overview&lang=en&ext=1");
+    const page = await get("/?view=usage&lang=en&ext=1");
     const html = page.body.toString();
     const name = html.match(/<script src="(ui\.[0-9a-f]{16}\.js)"/)?.[1];
     assert.ok(name, "no script element with a content name");
@@ -68,9 +68,26 @@ test("a page loaded with ext=1 asks for its bundle by content, which the service
     // A page of an earlier build asks for a name that is gone; its element then loads the page inline.
     assert.equal((await get("/ui.0123456789abcdef.js")).status, 404);
 
-    const inline = (await get("/?view=overview&lang=en")).body.toString();
+    const inline = (await get("/?view=usage&lang=en")).body.toString();
     assert.ok(inline.includes(BUNDLE.slice(0, 2000)));
     assert.ok(!inline.includes('<script src="ui.'));
+  });
+});
+
+test("the page document, a view's answer and the version answer name the build the service serves: the id the bundle carries and its file is named by", async () => {
+  const id = BUNDLE.match(/insights-build:([0-9a-f]{16})/)?.[1];
+  assert.ok(id, "the bundle carries no build id");
+  await withService(async (get) => {
+    const page = await get("/?view=usage&lang=en&ext=1");
+    assert.equal(page.body.toString().match(/<script src="ui\.([0-9a-f]{16})\.js"/)?.[1], id);
+    const state = stateOf(page.body.toString());
+    assert.equal(state.build, id);
+    const json = JSON.parse((await get(`/?view=usage&format=json&token=${state.token}`)).body.toString());
+    assert.equal(json.build, id);
+    const version = JSON.parse(
+      (await get(`/?view=usage&format=version&lv=0&mv=0&token=${state.token}`)).body.toString(),
+    );
+    assert.equal(version.build, id);
   });
 });
 

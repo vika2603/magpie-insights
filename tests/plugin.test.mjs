@@ -589,12 +589,12 @@ test("previous window: today compares with the same time yesterday, 7d with the 
 
 test("an unfinished background ledger fetch does not block the page; the normal view uses the records already loaded", async () => {
   const l = new Ledger({ page: async () => ({ rows: [] }) });
-  const s = await build(stubMagpie(), l, "overview", new URLSearchParams());
+  const s = await build(stubMagpie(), l, "usage", new URLSearchParams());
   assert.ok(s.data?.kpi);
   assert.equal(s.ledger.ready, false);
 });
 
-test("overview counts requests from the ledger under any filter: a try handed on to a later try is a try, not a request or a failure", async () => {
+test("Usage counts requests from the ledger under any filter: a try handed on to a later try is a try, not a request or a failure", async () => {
   const t = recentToday();
   const l = ledgerOf([
     req(t, { status: 429, err: "limited", handed_on: true, effort: "high", in: 0, out: 0, cost: 0 }),
@@ -603,7 +603,7 @@ test("overview counts requests from the ledger under any filter: a try handed on
     req(t + 3, { model: "m2" }),
   ]);
   const magpie = stubMagpie({ requests: async () => assert.fail("request counts come from the ledger") });
-  const { kpi } = (await build(magpie, l, "overview", new URLSearchParams("period=7d&effort=high"))).data;
+  const { kpi } = (await build(magpie, l, "usage", new URLSearchParams("period=7d&effort=high"))).data;
   assert.deepEqual(
     [kpi.calls, kpi.tries, kpi.handedOn, kpi.errors, kpi.retried, kpi.failureRate],
     [2, 3, 1, 1, 1, 1 / 2],
@@ -740,14 +740,14 @@ test("tonight starts at the latest 18:00; before 18:00 it starts at 18:00 yester
 });
 
 test("a </script> in page data does not end the script early", () => {
-  const html = renderPage({ view: "overview", error: "</script><script>alert(1)</script>" });
+  const html = renderPage({ view: "usage", error: "</script><script>alert(1)</script>" });
   const state = html.match(/<script id="state" type="application\/json">([\s\S]*?)<\/script>/)[1];
   assert.equal(JSON.parse(state).error, "</script><script>alert(1)</script>");
 });
 
 test("a </style> in base styles does not end the style block, and placeholder text in data is not replaced", () => {
   const css = baseCss(Buffer.from(":where(html){color:red}</style><script>alert(1)</script>").toString("base64"));
-  const html = renderPage({ view: "overview", error: "/*SCRIPT*/" }, css);
+  const html = renderPage({ view: "usage", error: "/*SCRIPT*/" }, css);
   const style = html.match(/<style data-magpie="base">([\s\S]*?)<\/style>/)[1];
   assert.ok(style.startsWith(":where(html){color:red}"));
   assert.ok(!style.includes("<"));
@@ -802,34 +802,21 @@ test("recent failures in single-key detail keep their real kind instead of the a
       err: "the agent canceled the request",
     }),
   ]);
-  const d = (await build(stubMagpie(), l, "overview", new URLSearchParams("period=7d&callerKey=k1"))).data;
+  const d = (await build(stubMagpie(), l, "usage", new URLSearchParams("period=7d&callerKey=k1"))).data;
   assert.deepEqual(
     d.key.failed.map((e) => e.kind),
     ["canceled", "rejected", "error"],
   );
 });
 
-test("overview outputs top alerts and key cost compared with the previous period", async () => {
+test("Usage compares each key's cost with the previous period", async () => {
   const now = Date.now();
   const l = ledgerOf([
     req(now - 36 * HOUR, { callerKeyId: "k1", cost: 4 }),
     req(now - 30 * 60000, { callerKeyId: "k1", cost: 10, status: 502, err: "err" }),
-    req(now - 20 * 60000, { callerKeyId: "k1", cost: 0, status: 502, err: "err" }),
-    req(now - 10 * 60000, { callerKeyId: "k1", cost: 0, status: 502, err: "err" }),
   ]);
-  const magpie = stubMagpie({
-    quotas: async () => ({ data: [{ provider: "claude", user: "a@x", windows: [{ name: "7 days", used: 90 }] }] }),
-  });
-  const d = (await build(magpie, l, "overview", new URLSearchParams("period=24h"))).data;
-  // Failures that no needs-you item names are a warning; the low quota is one too.
-  assert.deepEqual(
-    d.alerts.map((a) => [a.level, a.to.view]),
-    [
-      ["warn", "anomalies"],
-      ["warn", "accounts"],
-    ],
-  );
-  assert.equal(d.alerts[0].text, t("Requests failed in the last hour: {n}", { n: 3 }));
+  const d = (await build(stubMagpie(), l, "usage", new URLSearchParams("period=24h"))).data;
+  assert.equal(d.keys[0].cost, 10);
   assert.equal(d.keys[0].prevCost, 4);
 });
 
@@ -1954,7 +1941,7 @@ test("settings persistence (ConfigStore) and the GET/POST ?format=settings endpo
       assert.equal(denied.status, 403);
 
       // Take the token from the initial page HTML
-      const home = await reqHttp("GET", "/?view=overview");
+      const home = await reqHttp("GET", "/?view=usage");
       const tk = home.body.match(/"token":"([a-f0-9]+)"/)?.[1];
       assert.ok(tk);
 
@@ -2054,7 +2041,7 @@ test("settings connection test against a different address does not send the sav
     const m = new Magpie({ url: `http://${saved.addr}`, key: storedKey });
     const s = await listenServer({ magpie: m, ledger: ledgerOf([]), configStore });
     try {
-      const token = stateOf((await s.request("GET", "/?view=overview")).body).token;
+      const token = stateOf((await s.request("GET", "/?view=usage")).body).token;
       const r = await s.request("POST", "/?format=settings", {
         body: { action: "test", url: `http://${other.addr}`, pageToken: token },
       });
@@ -2247,7 +2234,7 @@ test("CSP allows the Cloudflare Web Analytics beacon, and HTML is gzip-compresse
         {
           hostname: "127.0.0.1",
           port: s.port,
-          path: `/?view=overview&theme=dark&tk=${encodeURIComponent(tk)}`,
+          path: `/?view=usage&theme=dark&tk=${encodeURIComponent(tk)}`,
           headers: { "Accept-Encoding": "gzip, deflate" },
         },
         (res) => {
@@ -2462,7 +2449,7 @@ test("sandboxed iframe (Origin: null) calling the JSON endpoint gets CORS header
     ledger: ledgerOf([req(recentToday(2 * HOUR), { callerKeyName: "team-a", cost: 4.5 })]),
   });
   try {
-    const token = stateOf((await request("GET", "/?view=overview")).body).token;
+    const token = stateOf((await request("GET", "/?view=usage")).body).token;
     const ok = await request("GET", `/?view=anomalies&format=json&token=${token}`, {
       headers: { Origin: "null" },
     });
@@ -2490,14 +2477,14 @@ test("a page keeps working across a service restart when the token is carried ov
   const first = await listenServer(opts());
   let token;
   try {
-    token = stateOf((await first.request("GET", "/?view=overview")).body).token;
+    token = stateOf((await first.request("GET", "/?view=usage")).body).token;
   } finally {
     await first.close();
   }
   assert.equal(token, apiToken);
   const second = await listenServer(opts());
   try {
-    const res = await second.request("GET", `/?view=overview&format=json&token=${token}`, {
+    const res = await second.request("GET", `/?view=usage&format=json&token=${token}`, {
       headers: { Origin: "null" },
     });
     assert.equal(res.status, 200);

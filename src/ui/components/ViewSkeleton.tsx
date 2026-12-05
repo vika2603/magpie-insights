@@ -34,7 +34,7 @@ function Card({ children }: { children: React.ReactNode }) {
   return <section className="subscription-card sk-card">{children}</section>;
 }
 
-function Overview() {
+function Usage() {
   return (
     <>
       <div className="kpis">
@@ -185,7 +185,7 @@ function Assistant() {
 }
 
 const SHAPES: Record<string, () => React.ReactNode> = {
-  overview: Overview,
+  usage: Usage,
   analysis: Analysis,
   requests: Requests,
   accounts: Accounts,
@@ -195,7 +195,7 @@ const SHAPES: Record<string, () => React.ReactNode> = {
 
 /** The body of a view the page has not loaded yet; the view's filter bar is drawn by the caller. */
 export function ViewSkeleton({ view }: { view: string }) {
-  const Shape = SHAPES[view] || Overview;
+  const Shape = SHAPES[view] || Usage;
   return (
     <div className="sk-body" data-skeleton={view}>
       <Shape />

@@ -26,6 +26,8 @@ interface FloatingAiDockProps {
   onNewThread: () => void;
   onOpenHistory: (btn: HTMLElement) => void;
   onExpandFull: () => void;
+  /** Called when the composer comes to hold text or images not sent yet, or no longer does. */
+  onDraft?: (held: boolean) => void;
 }
 
 /** Where the ball sits on the page's right edge and the size of the window it opens; kept between visits. */
@@ -151,6 +153,7 @@ export function FloatingAiDock({
   onNewThread,
   onOpenHistory,
   onExpandFull,
+  onDraft,
 }: FloatingAiDockProps) {
   const [place, setPlace] = useState<DockPlace>(loadPlace);
   const [isMobile, setIsMobile] = useState<boolean>(isNarrowScreen);
@@ -282,6 +285,13 @@ export function FloatingAiDock({
       inputRef.current?.focus({ preventScroll: true });
     }
   }, [prompt]);
+
+  // The draft stays while the window is closed, as the ball.
+  const held = Boolean(draft.trim()) || att.images.length > 0;
+  useEffect(() => {
+    onDraft?.(held);
+    return () => onDraft?.(false);
+  }, [held, onDraft]);
 
   // Auto-size the input height
   useLayoutEffect(() => {

@@ -83,7 +83,10 @@ export type Encoding = "br" | "gzip" | "";
 interface PageScript {
   /** File name the page asks for, `ui.<hash>.js`. */
   name: string;
-  /** Hash of the content; also the response's ETag, so a reload is answered with 304. */
+  /**
+   * The bundle's build id, a hash of its content that scripts/build.mjs writes into it; also the response's ETag, so a
+   * reload is answered with 304, and the build the service tells the page it serves (uiBuild).
+   */
   hash: string;
   text: string;
   encoded: Partial<Record<Encoding, Buffer>>;
@@ -91,16 +94,29 @@ interface PageScript {
 
 let script: (PageScript & { built: string }) | null = null;
 
+/** The build id scripts/build.mjs writes into the bundle, after this mark. */
+const BUILD_ID = /insights-build:([0-9a-f]{16})/;
+
 /** The page bundle as served beside the page; follows a rebuild like readFileCached. */
 export function pageScript(): PageScript {
   const built = readFileCached("ui.js");
   if (script?.built !== built) {
     // Marks the element once the bundle ran, for the page's check in scriptTag.
     const text = `${built}\ndocument.currentScript&&(document.currentScript.dataset.ran="1");\n`;
-    const hash = crypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
+    // A bundle built before ids were written is named by a hash of its content alone.
+    const hash = BUILD_ID.exec(built)?.[1] || crypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
     script = { built, name: `ui.${hash}.js`, hash, text, encoded: {} };
   }
   return script;
+}
+
+/** The build of the page the service serves, which every page state and version answer names; empty without one. */
+export function uiBuild(): string {
+  try {
+    return pageScript().hash;
+  } catch {
+    return "";
+  }
 }
 
 /** The bundle in `enc`, compressed once per build at a level too slow for each page. */

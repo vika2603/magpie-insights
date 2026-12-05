@@ -1,6 +1,6 @@
 // Views, texts and copies name an account by the alias magpie has for it: the names a page state carries, the
-// records and live routing the page names accounts in, the Overview alert, the Failures items, Analysis sorted by
-// name, the CSV copy, the AI snapshot and the AI's tools. Filters and addresses keep the account's own id.
+// records and live routing the page names accounts in, the Failures items, Analysis sorted by name, the CSV copy,
+// the AI snapshot and the AI's tools. Filters and addresses keep the account's own id.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AiStore } from "../src/server/ai/index.ts";
@@ -146,13 +146,8 @@ test("Analysis sorted by name orders account rows by the names the page shows", 
   );
 });
 
-test("the Overview alert and the Failures items name an account by its alias", async () => {
+test("the Failures items name an account by its alias", async () => {
   const ops = opsOf(rows());
-  const overview = await view(ops, "view=overview&period=7d");
-  const [alert] = overview.data.alerts;
-  assert.match(alert.text, /Claude · work/);
-  assert.ok(!alert.text.includes("ann@mail.test"));
-
   const failures = await view(ops, "view=anomalies&period=7d");
   const [item] = failures.data.now.open;
   assert.deepEqual(item.scope, { kind: "account", id: ANN, name: "ann@mail.test", provider: "Claude" });
@@ -208,8 +203,8 @@ test("the Accounts snapshot and the copied packet give an alias with a reference
   assert.match(summary, /- team · dan… \(claude\/c3\) \[Claude\]/);
   assert.ok(!/mail\.test/.test(summary), "no email in the snapshot");
 
-  const packet = (await withLang("en", () => ops.table.packet({ q: new URLSearchParams("view=overview&period=7d") })))
-    .body.prompt;
+  const packet = (await withLang("en", () => ops.table.packet({ q: new URLSearchParams("view=usage&period=7d") }))).body
+    .prompt;
   const json = JSON.parse(packet.slice(packet.indexOf("{"), packet.lastIndexOf("}") + 1));
   assert.deepEqual(json.accounts.map((a) => a.account).sort(), ["team · dan… (claude/c3)", "work (claude/work)"]);
 });
@@ -288,10 +283,10 @@ test("payload: the names go once per version, a few hundred bytes for a list as 
     ...Array.from({ length: 5 }, (_, i) => ({ provider: "anthropic", kind: "key", id: `k${i}`, label: `key ${i}` })),
   ];
   const ops = opsOf(rows(), () => observed);
-  const first = await view(ops, "view=overview&period=7d");
+  const first = await view(ops, "view=usage&period=7d");
   const part = JSON.stringify({ names: first.names }).length;
   assert.equal(Object.keys(first.names.byId).length, 10);
   assert.ok(part < 1000, `the names part is ${part} bytes`);
-  const held = await view(ops, `view=overview&period=7d&nv=${first.names.version}`);
+  const held = await view(ops, `view=usage&period=7d&nv=${first.names.version}`);
   assert.equal(held.names, undefined);
 });

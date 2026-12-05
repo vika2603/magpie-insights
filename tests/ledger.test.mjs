@@ -1210,7 +1210,7 @@ test("costs are summed exactly, so a total does not depend on the order or group
   const rows = select(l.rows, { start: 0, end: Date.now() + 1 });
   assert.equal(total(rows).cost, 0.6);
   assert.equal(pivot(rows, "model", "callerKey").total.cost, 0.6);
-  assert.equal((await view(l, "overview", "period=today")).kpi.cost, 0.6);
+  assert.equal((await view(l, "usage", "period=today")).kpi.cost, 0.6);
 });
 
 test("cost per request leaves out requests with tokens but no price; the unpriced count covers every try", () => {
@@ -1517,7 +1517,7 @@ test("latency percentiles: p50 and p95 of duration and TTFT are within 4.5% of t
   check(byProvider.columns.at(-1).stat, rest, "Other column");
   check(byProvider.rows[0].cells[OTHER], rest, "Other cell");
 
-  check((await view(l, "overview", "period=today")).kpi, rows, "overview key figures");
+  check((await view(l, "usage", "period=today")).kpi, rows, "Usage key figures");
   check((await view(l, "requests", "period=today")).kpi, rows, "requests key figures");
   for (const metric of ["p50Ms", "p95Ms", "p50Ttft", "p95Ttft"]) {
     const d = await view(l, "analysis", `period=7d&rows=provider&cols=model&metric=${metric}`);
@@ -1617,14 +1617,14 @@ test("records pages match a full sort for every order, ties and equal times incl
   }
 });
 
-test("overview: key breakdowns carry only what the key table shows, rounded, and the expanded key keeps its accounts", async () => {
+test("usage: key breakdowns carry only what the key table shows, rounded, and the expanded key keeps its accounts", async () => {
   const t0 = recentToday();
   const l = ledgerOf([
     req(t0, { callerKeyId: "k1", cost: 1 / 3, model: "m1" }),
     req(t0 + 1, { callerKeyId: "k1", cost: 2 / 3, model: "m2", providerAccount: "y@a" }),
     req(t0 + 2, { callerKeyId: "k2", cost: 1 }),
   ]);
-  const d = await view(l, "overview", "period=7d&open=k1");
+  const d = await view(l, "usage", "period=7d&open=k1");
   const b = d.keyBreakdowns.k1;
   assert.deepEqual(Object.keys(b).sort(), ["agents", "bucket", "first", "id", "last", "models", "providers"]);
   assert.deepEqual(Object.keys(b.models[0]).sort(), [
@@ -1656,7 +1656,7 @@ test("overview: key breakdowns carry only what the key table shows, rounded, and
   assert.equal(d.open.models[0].cost, 2 / 3);
 });
 
-test("overview: trend splits keep the keys the chart can draw, the top 8 by cost, requests or tokens, in full", async () => {
+test("usage: trend splits keep the keys the chart can draw, the top 8 by cost, requests or tokens, in full", async () => {
   const t0 = recentToday();
   const small = { in: 100, out: 5, cache_read: 0, cache_write: 0 };
   const raw = [];
@@ -1664,7 +1664,7 @@ test("overview: trend splits keep the keys the chart can draw, the top 8 by cost
   // k10 leads by requests and k11 by tokens; neither costs anything.
   for (let i = 0; i < 20; i++) raw.push(req(t0 + 100 + i, { callerKeyId: "k10", cost: 0, ...small }));
   raw.push(req(t0 + 200, { callerKeyId: "k11", cost: 0, ...small, in: 1000000 }));
-  const d = await view(ledgerOf(raw), "overview", "period=7d");
+  const d = await view(ledgerOf(raw), "usage", "period=7d");
   const ids = new Set(d.buckets.flatMap((b) => Object.keys(b.callerKey)));
   assert.deepEqual([...ids].sort(), ["k0", "k1", "k10", "k11", "k2", "k3", "k4", "k5", "k6", "k7"]);
   const sum = (id, m) => d.buckets.reduce((s, b) => s + (b.callerKey[id]?.[m] || 0), 0);
@@ -1743,42 +1743,32 @@ test("retried counts every request that took more than one try; retriedOk is mag
     req(t0 + 200, { route_id: 10, status: 503, err: "down", handed_on: true }),
     req(t0 + 210, { route_id: 10, tries: 2, status: 499, err_type: "agent_canceled" }),
   ]);
-  const ov = await view(l, "overview", "period=7d");
+  const ov = await view(l, "usage", "period=7d");
   assert.deepEqual([ov.kpi.retried, ov.kpi.retriedOk], [3, 1]);
   const an = await view(l, "anomalies", "period=7d");
   assert.equal(an.health.retriedOk, 1);
 });
 
-test("overview quota alert counts accounts by the window that heads them on the accounts view", async () => {
+test("an account's extra credits and a lane at their limits do not stop it while its own window has room", async () => {
   const l = ledgerOf([req(recentToday())]);
-  // Without failures or gateway keys, every alert here is a quota alert.
-  const quotasOf = (data) => ({ ...stubMagpie(), quotas: async () => ({ data }) });
-  const alertsOf = async (magpie) => (await build(magpie, l, "overview", new URLSearchParams("period=7d"))).data.alerts;
-  // Extra credits and a lane at their limits do not stop the account while its own window has room.
-  const calm = quotasOf([
-    {
-      provider: "claude",
-      user: "x@a",
-      windows: [
-        { name: "5h", used: 20 },
-        { name: "Extra", used: 95, aside: true },
-        { name: "Opus", used: 92, lane: "opus" },
+  const calm = {
+    ...stubMagpie(),
+    quotas: async () => ({
+      data: [
+        {
+          provider: "claude",
+          user: "x@a",
+          windows: [
+            { name: "5h", used: 20 },
+            { name: "Extra", used: 95, aside: true },
+            { name: "Opus", used: 92, lane: "opus" },
+          ],
+        },
       ],
-    },
-  ]);
-  assert.deepEqual(await alertsOf(calm), []);
+    }),
+  };
   const acc = (await build(calm, l, "accounts", new URLSearchParams("period=7d"))).data;
   assert.equal(acc.accounts.find((a) => a.account === "x@a").quota.status, "ok");
-  // Two low windows of one account, read in two entries, are one account.
-  const two = quotasOf([
-    { provider: "claude", user: "x@a", windows: [{ name: "5h", used: 90 }] },
-    { provider: "claude", user: "x@a", windows: [{ name: "7d", used: 97 }] },
-    { provider: "codex", user: "y@b", windows: [{ name: "5h", used: 88 }] },
-  ]);
-  assert.deepEqual(
-    (await alertsOf(two)).map((a) => a.text),
-    [t("Account quota ≤ 15% remaining: {n} ({name} only {left}% left)", { n: 2, name: "x@a", left: 3 })],
-  );
 });
 
 test("a day that fails while catching up stays pending: later days still load, a sweep fetches it again, and a restart does too", async () => {

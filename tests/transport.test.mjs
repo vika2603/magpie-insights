@@ -98,7 +98,7 @@ async function listen(opts) {
 }
 
 test("view data key: page-only, AI and transport parameters do not split a view", () => {
-  const base = viewDataKey(new URLSearchParams("view=overview&period=7d&callerKey=k1"));
+  const base = viewDataKey(new URLSearchParams("view=usage&period=7d&callerKey=k1"));
   for (const extra of [
     "tm=calls",
     "ks=calls:a",
@@ -107,12 +107,12 @@ test("view data key: page-only, AI and transport parameters do not split a view"
     "format=json&token=x&lv=3",
     "nf=2",
   ]) {
-    assert.equal(viewDataKey(new URLSearchParams(`view=overview&period=7d&callerKey=k1&${extra}`)), base, extra);
+    assert.equal(viewDataKey(new URLSearchParams(`view=usage&period=7d&callerKey=k1&${extra}`)), base, extra);
   }
-  assert.notEqual(viewDataKey(new URLSearchParams("view=overview&period=7d&callerKey=k2")), base);
+  assert.notEqual(viewDataKey(new URLSearchParams("view=usage&period=7d&callerKey=k2")), base);
   assert.notEqual(viewDataKey(new URLSearchParams("view=analysis&period=7d&callerKey=k1")), base);
   // `stop` is the stop-reason filter, not an AI parameter.
-  assert.notEqual(viewDataKey(new URLSearchParams("view=overview&period=7d&callerKey=k1&stop=1")), base);
+  assert.notEqual(viewDataKey(new URLSearchParams("view=usage&period=7d&callerKey=k1&stop=1")), base);
   // The analysis pivot's shape and breakdowns are built by the service.
   const pivot = viewDataKey(new URLSearchParams("view=analysis&period=7d&rows=model&cols=day"));
   for (const extra of ["all=1", "parts=account,agent", "cell=m1", "metric=calls", "purpose=compact"]) {
@@ -132,11 +132,11 @@ test("the service builds a view once for URLs that differ only in page-only para
   });
   try {
     const token = stateOf((await s.request("GET", "/?view=accounts")).body).token;
-    const first = await s.request("GET", `/?view=overview&format=json&token=${token}`);
+    const first = await s.request("GET", `/?view=anomalies&format=json&token=${token}`);
     assert.equal(first.status, 200);
     const built = calls;
-    assert.ok(built > 0, "overview asks magpie for quotas");
-    const sorted = await s.request("GET", `/?view=overview&format=json&token=${token}&ks=calls:a&tm=tokens&coai=1`);
+    assert.ok(built > 0, "Failures asks magpie for quotas");
+    const sorted = await s.request("GET", `/?view=anomalies&format=json&token=${token}&fo=blocked&fr=1&coai=1`);
     assert.equal(sorted.status, 200);
     assert.equal(calls, built, "a page-only parameter rebuilt the view");
   } finally {
@@ -196,7 +196,7 @@ test("a client that leaves while its question is being set up leaves no follower
   const reply = gate();
   const aiStore = new AiStore(20, null);
   const magpie = stubMagpie({
-    // The overview snapshot for the question waits on this.
+    // The Failures snapshot for the question waits on this.
     quotas: async () => {
       await quotas.opened;
       return { data: [] };
@@ -222,7 +222,7 @@ test("a client that leaves while its question is being set up leaves no follower
       headers: { Origin: "null", "Content-Type": "text/plain" },
     });
     req.on("error", () => {});
-    req.end(JSON.stringify({ ask: "hello", am: "m1", coView: "overview" }));
+    req.end(JSON.stringify({ ask: "hello", am: "m1", coView: "anomalies" }));
     await new Promise((r) => setTimeout(r, 100));
     req.destroy();
     await new Promise((r) => setTimeout(r, 100));
@@ -317,13 +317,13 @@ test("navigation: `stop=1` on a data view without the dock is the stop-reason fi
   };
   const s = await listen({ magpie: stubMagpie(), ledger });
   try {
-    const filtered = await s.request("GET", "/?view=overview&stop=1");
+    const filtered = await s.request("GET", "/?view=usage&stop=1");
     assert.equal(filtered.status, 200);
     assert.equal(stateOf(filtered.body).filter.stop, "1");
 
-    const stale = await s.request("GET", "/?view=overview&sync=1&token=stale");
+    const stale = await s.request("GET", "/?view=usage&sync=1&token=stale");
     assert.equal(stale.status, 303);
-    assert.equal(stale.headers.location, "?view=overview");
+    assert.equal(stale.headers.location, "?view=usage");
     assert.equal(polled, 0);
   } finally {
     await s.close();
@@ -333,7 +333,7 @@ test("navigation: `stop=1` on a data view without the dock is the stop-reason fi
 test("the AI snapshot lists every active filter, including the gateway key", () => {
   const ctx = withLang("en", () =>
     buildViewportContext({
-      view: "overview",
+      view: "usage",
       filter: { range: "today", callerKey: "k1", effort: "high", status: "429" },
       lists: { callerKey: [{ id: "k1", name: "team-a" }] },
     }),
@@ -341,15 +341,15 @@ test("the AI snapshot lists every active filter, including the gateway key", () 
   assert.match(ctx.summary, /Active filters: Gateway key=team-a, Reasoning effort=high, Status code=429/);
 });
 
-test("the AI snapshot of a built overview has its trend peaks, model and provider ranking and keys' main models", async () => {
+test("the AI snapshot of a built Usage view has its trend peaks, model and provider ranking and keys' main models", async () => {
   const rows = [
     row({ route_id: 101, model: "m1", cost: 1 }),
     row({ route_id: 102, model: "m2", cost: 3, provider: "codex", providerName: "Codex" }),
     row({ route_id: 103, model: "m2", cost: 2, provider: "codex", providerName: "Codex" }),
   ];
   const { summary } = await withLang("en", async () => {
-    const state = await build(stubMagpie(), readyLedger(rows), "overview", new URLSearchParams("period=24h"));
-    return buildViewportContext({ view: "overview", ...state });
+    const state = await build(stubMagpie(), readyLedger(rows), "usage", new URLSearchParams("period=24h"));
+    return buildViewportContext({ view: "usage", ...state });
   });
   assert.match(summary, /\[Trend peaks \(hourly; buckets with traffic: 1\)\]\n- [^\n]+: \$6\.00 · requests 3/);
   assert.match(summary, /\[Top 8 models by cost\]\nm2 \$5\.00 · m1 \$1\.00/);
@@ -362,20 +362,20 @@ test("the AI snapshot gives the active key count alone when the number of keys i
     const state = await build(
       stubMagpie(),
       readyLedger([row({ route_id: 111 })]),
-      "overview",
+      "usage",
       new URLSearchParams("period=24h"),
     );
-    return buildViewportContext({ view: "overview", ...state }).summary;
+    return buildViewportContext({ view: "usage", ...state }).summary;
   });
   assert.equal(unknown.match(/active keys [^)]*\)/)?.[0], "active keys 1)");
   const known = await withLang("en", async () => {
     const state = await build(
       stubMagpie(),
       readyLedger([row({ route_id: 112 })]),
-      "overview",
+      "usage",
       new URLSearchParams("period=24h"),
     );
-    return buildViewportContext({ view: "overview", ...state, data: { ...state.data, totalKeys: 3 } }).summary;
+    return buildViewportContext({ view: "usage", ...state, data: { ...state.data, totalKeys: 3 } }).summary;
   });
   assert.equal(known.match(/active keys [^)]*\)/)?.[0], "active keys 1/3)");
 });
@@ -385,16 +385,16 @@ test("the AI snapshot heads the expanded key with its name", async () => {
     build(
       stubMagpie(),
       readyLedger([row({ route_id: 121, callerKeyId: "k1", callerKeyName: "team-alpha" })]),
-      "overview",
+      "usage",
       new URLSearchParams("period=24h&open=k1"),
     ),
   );
-  const { summary } = withLang("en", () => buildViewportContext({ view: "overview", ...state }));
+  const { summary } = withLang("en", () => buildViewportContext({ view: "usage", ...state }));
   assert.match(summary, /\[Expanded key details: team-alpha\]/);
   // A key that is no longer in the ranking is headed by its id.
   const gone = withLang("en", () =>
     buildViewportContext({
-      view: "overview",
+      view: "usage",
       ...state,
       data: { ...state.data, keys: [], open: { ...state.data.open, id: "k9" } },
     }),
@@ -408,10 +408,10 @@ test("only a Chinese page carries the Chinese dictionary; the page bundle never 
   assert.equal(han.test(fs.readFileSync(new URL("../dist/ui.js", import.meta.url), "utf8")), false);
   const s = await listen({ magpie: stubMagpie() });
   try {
-    const en = await s.request("GET", "/?view=overview&lang=en");
+    const en = await s.request("GET", "/?view=usage&lang=en");
     assert.deepEqual(dictOf(en.body), {});
     assert.equal(han.test(en.body), false);
-    const zh = await s.request("GET", "/?view=overview&lang=zh");
+    const zh = await s.request("GET", "/?view=usage&lang=zh");
     assert.deepEqual(dictOf(zh.body), ZH);
   } finally {
     await s.close();
@@ -509,7 +509,7 @@ test("over page loads, an approved action runs once: the redirect drops it, and 
     // before the redirect arrived or a link to it would.
     assert.equal((await s.request("GET", `/${saved.headers.location}`)).status, 200);
     assert.equal((await s.request("GET", approve)).status, 303);
-    const batch = `/?view=overview&coai=1&thread=${thread.id}&batchAction=approve&token=${token}`;
+    const batch = `/?view=usage&coai=1&thread=${thread.id}&batchAction=approve&token=${token}`;
     const batched = await s.request("GET", batch);
     assert.equal(batched.status, 303);
     assert.ok(!/batchAction|token/.test(batched.headers.location));
@@ -591,7 +591,7 @@ test("the version operation tells a page whether its view's data changed: rows i
 test("the magpie answers each view's build asks for are the ones the version operation checks", async () => {
   const ledger = readyLedger([row()]);
   for (const [view, params] of [
-    ["overview", ""],
+    ["usage", ""],
     ["analysis", ""],
     ["requests", "mode=sessions"],
     ["requests", "mode=live"],

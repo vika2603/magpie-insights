@@ -42,16 +42,16 @@ import { AccountsView } from "./views/AccountsView";
 import { AiChatView } from "./views/AiChatView";
 import { AnalysisView } from "./views/AnalysisView";
 import { AnomaliesView } from "./views/AnomaliesView";
-import { OverviewView } from "./views/OverviewView";
 import { RequestsView } from "./views/RequestsView";
+import { UsageView } from "./views/UsageView";
 
 // The views re-render only when their own props change, not on every AI stream chunk or toast.
-const OverviewPane = memo(OverviewView);
 const AnalysisPane = memo(AnalysisView);
 const RequestsPane = memo(RequestsView);
 const AccountsPane = memo(AccountsView);
 const AnomaliesPane = memo(AnomaliesView);
 const AiChatPane = memo(AiChatView);
+const UsagePane = memo(UsageView);
 
 const ViewBarPane = memo(ViewBar);
 
@@ -70,6 +70,14 @@ export function App() {
   }, []);
 
   const aiRef = useRef<ReturnType<typeof useAiController> | null>(null);
+  /** The AI composers, the dock's and the AI page's, that hold text or images not sent yet. */
+  const draftsRef = useRef({ dock: false, page: false });
+  const onDockDraft = useCallback((held: boolean) => {
+    draftsRef.current.dock = held;
+  }, []);
+  const onPageDraft = useCallback((held: boolean) => {
+    draftsRef.current.page = held;
+  }, []);
   const {
     state,
     setState,
@@ -89,6 +97,8 @@ export function App() {
     setUiParam,
     listsVersion,
     syncIfStale,
+    newBuild,
+    reloadNewBuild,
   } = usePageNav({
     dock: () => {
       const ai = aiRef.current;
@@ -104,6 +114,7 @@ export function App() {
       aiRef.current?.syncFromPage(next, q);
     },
     toast: showToast,
+    aiBusy: () => Boolean(aiRef.current?.running) || draftsRef.current.dock || draftsRef.current.page,
   });
   const goRef = useRef(go);
   goRef.current = go;
@@ -161,7 +172,7 @@ export function App() {
     navigate: (href, newStep = false) => navigate(href, stateRef.current.view, newStep),
     setUiParam,
     toast: showToast,
-    refreshData: () => void goRef.current({ sync: 1 }),
+    refreshData: () => void goRef.current({ sync: 1 }, { auto: true }),
     scopeParams: () => scopeParams(queryRef.current),
     viewport: () => buildViewportContext({ ...stateRef.current, share: queryRef.current.get("share") }).summary,
     listsVersion,
@@ -282,9 +293,9 @@ export function App() {
       }
       if (m.event === "action" && m.data) {
         if (m.data.provider?.id) {
-          void goRef.current({ view: "overview", provider: filterValueOf(m.data.provider.id), agent: null });
+          void goRef.current({ view: "usage", provider: filterValueOf(m.data.provider.id), agent: null });
         } else if (m.data.agent?.id) {
-          void goRef.current({ view: "overview", agent: filterValueOf(m.data.agent.id), provider: null });
+          void goRef.current({ view: "usage", agent: filterValueOf(m.data.agent.id), provider: null });
         }
       }
     };
@@ -409,7 +420,7 @@ export function App() {
         ...(metric !== undefined ? { trendMetric: metric } : {}),
         ...(dim !== undefined ? { trendDim: dim } : {}),
       });
-      // The five quick dimensions are in every overview; only another one needs `trend` and its data.
+      // The five quick dimensions are in every Usage answer; only another one needs `trend` and its data.
       if (dim !== undefined && queryRef.current.has("trend")) void go({ trend: null });
     },
     [go, updateLocalUi],
@@ -611,7 +622,7 @@ export function App() {
               </div>
             </div>
           </div>
-          <AiChatPane snapshot={aiSnapshot} actions={ai.actions} />
+          <AiChatPane snapshot={aiSnapshot} actions={ai.actions} onDraft={onPageDraft} />
         </div>
       );
     }
@@ -687,18 +698,18 @@ export function App() {
       );
     }
 
-    if (!isLoaded(state, "overview")) {
+    if (!isLoaded(state, "usage")) {
       return (
-        <div {...panelProps(state.view)} className="view-stage" aria-busy="true" key="loading-overview">
+        <div {...panelProps(state.view)} className="view-stage" aria-busy="true" key="loading-usage">
           <ViewSkeleton view={state.view} />
         </div>
       );
     }
     return (
-      <div {...stageProps()} key="overview">
-        {viewBar("overview")}
+      <div {...stageProps()} key="usage">
+        {viewBar("usage")}
         {dataNotices}
-        <OverviewPane
+        <UsagePane
           state={state}
           trendMetric={localUi.trendMetric}
           trendDim={localUi.trendDim}
@@ -731,6 +742,8 @@ export function App() {
         onCopyTable={onCopyTable}
         onOpenMenu={onOpenMenu}
         onOpenSettings={onOpenSettings}
+        newBuild={newBuild}
+        onReload={reloadNewBuild}
       />
 
       {renderMainBody()}
@@ -760,6 +773,7 @@ export function App() {
               ai.setDockOpen(false);
               void go({ view: "ai", coai: null, thread: tid, showPacket: null });
             }}
+            onDraft={onDockDraft}
           />
         </>
       )}
@@ -779,9 +793,11 @@ export function App() {
           anchor={popAnchor}
           steps={steps}
           isAi={isAi}
+          hasAdmin={state.hasAdmin}
           onStep={onStep}
           onRefresh={onRefresh}
           onCopyTable={onCopyTable}
+          onOpenSettings={onOpenSettings}
           onClose={closePop}
         />
       )}

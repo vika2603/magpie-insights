@@ -103,8 +103,8 @@ test("the AI snapshot of built request views has each record's tokens and error,
 
 test("the AI snapshot gives TTFT and duration p95 beside their averages, in an analysis when it ranks by latency", async () => {
   const rows = [req(Date.now() - HOUR, { cost: 3, ttft_ms: 800 })];
-  const overview = await snapshotOf(stubMagpie(), rows, "overview", "period=hours&hours=6");
-  assert.match(overview, /TTFT: [^()]+ \(p95 [^()]+\) \(avg duration [^()]+ \(p95 [^()]+\),/);
+  const usage = await snapshotOf(stubMagpie(), rows, "usage", "period=hours&hours=6");
+  assert.match(usage, /TTFT: [^()]+ \(p95 [^()]+\) \(avg duration [^()]+ \(p95 [^()]+\),/);
   const analysis = await snapshotOf(
     stubMagpie(),
     rows,

@@ -1003,6 +1003,9 @@ const LOW_CONTRAST_TEXT = `(() => {
   return out;
 })()`;
 
+/** The view switch's steps above a phone's width, loosest first (Controls.tsx TAB_STEPS). */
+const DESK_TAB_STEPS = ["", "cramped", "crowded", "packed", "cramped short", "packed short"];
+
 describe("browser end-to-end regression (Chrome CDP)", () => {
   const chromePath = findChrome();
   let tmpDir = "";
@@ -1408,7 +1411,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await setViewport(1280, 800, false);
     clearErrors();
     await goto(
-      `http://127.0.0.1:${pluginPort}/?view=overview&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}&bc=${encodeURIComponent(BC)}`,
+      `http://127.0.0.1:${pluginPort}/?view=usage&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}&bc=${encodeURIComponent(BC)}`,
     );
 
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ptabs button.on"))`));
@@ -1421,7 +1424,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     })`);
     assert.equal(init.htmlBg, "rgb(22, 22, 25)");
     assert.equal(init.bodyBg, "rgb(22, 22, 25)");
-    assert.ok(init.overflow <= 1, `horizontal overflow on overview: ${init.overflow}px`);
+    assert.ok(init.overflow <= 1, `horizontal overflow on usage: ${init.overflow}px`);
 
     for (const label of [
       "Analysis",
@@ -1429,7 +1432,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       "Accounts & limits",
       "Failures & retries",
       "AI assistant",
-      "Overview",
+      "Usage",
     ]) {
       await evalIn(`(() => {
         const btn = [...document.querySelectorAll(".ptabs button")].find((b) => b.textContent.includes(${JSON.stringify(label)}));
@@ -1502,7 +1505,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       const at = (days: number) => new Date(Date.now() + 14 * 3600000 + days * 86400000).toISOString().slice(0, 10);
       const today = at(0);
       const yesterday = at(-1);
-      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-bar .range-opt"))`));
       await evalIn(`document.querySelector(".view-bar .range-opt").click()`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".rm-day.today"))`));
@@ -1540,7 +1543,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     clearErrors();
     const pageUrl = (view: string) =>
       `http://127.0.0.1:${pluginPort}/?view=${view}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}&bc=${encodeURIComponent(BC)}`;
-    await goto(pageUrl("overview"));
+    await goto(pageUrl("usage"));
     const openModelPicker = () =>
       evalIn(`(() => {
         const btn = [...document.querySelectorAll(".view-bar .filter-btn")].find((b) => b.textContent.includes("Model"));
@@ -1777,7 +1780,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       [390, 844, true],
     ] as const) {
       await setViewport(width, height, mobile);
-      for (const view of ["overview", "analysis", "requests", "accounts", "anomalies", "ai"]) {
+      for (const view of ["usage", "analysis", "requests", "accounts", "anomalies", "ai"]) {
         clearErrors();
         await goto(`http://127.0.0.1:${pluginPort}/?view=${view}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
         await waitFor(() =>
@@ -1808,7 +1811,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     const client = cdp;
     await setViewport(1280, 800, false);
     clearErrors();
-    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=usage&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ptabs button.on"))`));
 
     // To the page, a service that is restarting looks like a refused request.
@@ -1861,7 +1864,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     const client = cdp;
     await setViewport(1280, 800, false);
     clearErrors();
-    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=usage&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ptabs button.on"))`));
     onFetchPaused = (requestId, sid) => {
       setTimeout(() => void client.send("Fetch.continueRequest", { requestId }, sid).catch(() => {}), 1200);
@@ -1943,7 +1946,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
 
   test("Chinese page: interface text comes from the dictionary the service inlines", async () => {
     clearErrors();
-    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&lang=zh&theme=dark`);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=usage&lang=zh&theme=dark`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ptabs button.on"))`));
     const page = await evalIn<{ lang: string; tab: string; title: string }>(`({
       lang: document.documentElement.lang,
@@ -1951,7 +1954,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       title: document.title,
     })`);
     assert.equal(page.lang, "zh-CN");
-    assert.equal(page.tab, ZH.Overview);
+    assert.equal(page.tab, ZH.Usage);
     assert.equal(page.title, ZH.Insights);
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
@@ -1959,7 +1962,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
 
   test("light theme: correct background and no errors", async () => {
     clearErrors();
-    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&lang=en&theme=light`);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=usage&lang=en&theme=light`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ptabs button.on"))`));
     const bg = await evalIn<string>(`getComputedStyle(document.documentElement).backgroundColor`);
     assert.equal(bg, "rgb(244, 244, 246)");
@@ -2448,7 +2451,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       assert.equal(left, 600);
       await evalIn(`document.querySelector(".acct-panel [data-focus-key=usage]").click()`);
       await waitFor(() =>
-        evalIn<boolean>(`location.search.includes("view=overview") && Boolean(document.querySelector(".kpi-card"))`),
+        evalIn<boolean>(`location.search.includes("view=usage") && Boolean(document.querySelector(".kpi-card"))`),
       );
       await evalIn(`document.querySelectorAll(".head-steps button")[0].click()`);
       await waitFor(() => evalIn<boolean>(`location.search.includes("view=accounts")`));
@@ -2468,7 +2471,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     ledger.merge(manyKeys(46000, now));
     const shown: Record<string, string> = {
       analysis: `Boolean(document.querySelector(".view-stage .aa-table tbody tr"))`,
-      overview: `Boolean(document.querySelector(".view-stage .kpi-card"))`,
+      usage: `Boolean(document.querySelector(".view-stage .kpi-card"))`,
     };
     const tab = async (label: string, view: string) => {
       await evalIn(
@@ -2478,8 +2481,8 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     };
     try {
       for (const [view, other, otherLabel] of [
-        ["analysis", "overview", "Overview"],
-        ["overview", "analysis", "Analysis"],
+        ["analysis", "usage", "Usage"],
+        ["usage", "analysis", "Analysis"],
       ]) {
         await goto(
           `http://127.0.0.1:${pluginPort}/?view=${view}&period=7d&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
@@ -2656,15 +2659,15 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         };
       })()`);
     };
-    const overview = await measure("overview");
+    const usage = await measure("usage");
     const ai = await measure("ai");
-    assert.equal(overview.scrolls, true, "the overview outgrows a 700px window");
+    assert.equal(usage.scrolls, true, "Usage outgrows a 700px window");
     assert.equal(ai.scrolls, false);
-    assert.equal(overview.head, overview.bar, "the header's line and the view bar's line");
+    assert.equal(usage.head, usage.bar, "the header's line and the view bar's line");
     assert.deepEqual(
       { client: ai.client, tab: ai.tab, head: ai.head, bar: ai.bar },
-      { client: overview.client, tab: overview.tab, head: overview.head, bar: overview.bar },
-      "the AI view, which does not scroll, against the overview, which does",
+      { client: usage.client, tab: usage.tab, head: usage.head, bar: usage.bar },
+      "the AI view, which does not scroll, against Usage, which does",
     );
     assert.deepEqual(pageErrors, []);
   });
@@ -2673,7 +2676,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.ok(cdp);
     clearErrors();
     await setViewport(1280, 700, false);
-    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=24h&lang=en&theme=light`);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=24h&lang=en&theme=light`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".coai-fab"))`));
     await evalIn(`document.querySelector(".coai-fab").click()`);
     // Until it has grown out of the ball, the window takes the pointer only inside the circle drawn so far.
@@ -2726,7 +2729,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     const session = pageSession;
     clearErrors();
     await setViewport(1280, 800, false);
-    const url = `http://127.0.0.1:${pluginPort}/?view=overview&period=24h&lang=en&theme=light`;
+    const url = `http://127.0.0.1:${pluginPort}/?view=usage&period=24h&lang=en&theme=light`;
     await goto(url);
     type Box = { top: number; right: number; bottom: number; left: number };
     const box = (sel: string) =>
@@ -2832,7 +2835,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   test("an open row and its details are one block of one shade: no rule at their edge, and a table inside takes the shade", async () => {
     clearErrors();
     await setViewport(1280, 900, false);
-    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=24h&lang=en&theme=light`);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=24h&lang=en&theme=light`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr[tabindex]"))`));
     await evalIn(`document.querySelector("#key-tbody tr[tabindex]").click()`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr.sub table td"))`));
@@ -2948,7 +2951,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       [1280, "zh", /^预计月底 \$[\d,.]+$/],
     ] as const) {
       await setViewport(width, 900, false);
-      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=${lang}&theme=light`);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=${lang}&theme=light`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card .kpi-head .faint"))`));
       const tile = await evalIn<{ text: string; title: string; lines: number; head: number; others: number }>(`(() => {
         const [head, ...rest] = [...document.querySelectorAll(".kpi-card .kpi-head")];
@@ -2976,7 +2979,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   test("Back and Forward step through views, filters and drill-downs without a page load, with the browser's keys, and a refresh is not a step", async () => {
     clearErrors();
     await setViewport(1280, 900, false);
-    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=24h&lang=en&theme=light`);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=24h&lang=en&theme=light`);
     // Model and provider rows filter; a key row opens in place.
     const filterRow = ".view-stage tbody:not(#key-tbody) tr[tabindex]";
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(${JSON.stringify(filterRow)}))`));
@@ -3016,7 +3019,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(await steps(), {
       back: false,
       forward: true,
-      search: "?view=overview&period=24h&lang=en&theme=light",
+      search: "?view=usage&period=24h&lang=en&theme=light",
     });
 
     // The browser's keys: ⌘] on a Mac, Alt+→ elsewhere.
@@ -3042,7 +3045,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       .map((s) => s.closest(".subscription-card")?.querySelector(".subscription-head b")?.textContent + ": " + s.scrollWidth + " > " + s.clientWidth)`;
     await setViewport(1000, 800, false);
     for (const q of [
-      "view=overview&period=7d",
+      "view=usage&period=7d",
       "view=requests&mode=records",
       "view=requests&mode=sessions",
       "view=anomalies",
@@ -3054,7 +3057,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
 
     await setViewport(820, 800, false);
     await goto(
-      `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+      `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
     );
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpis"))`));
     const tiles = await evalIn<number[]>(
@@ -3494,10 +3497,10 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
-  test("Overview's cache hit tile opens each model's cache figures in Analysis, the lowest hit rate first", async () => {
+  test("Usage's cache hit tile opens each model's cache figures in Analysis, the lowest hit rate first", async () => {
     clearErrors();
     await setViewport(1280, 800, false);
-    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=light`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-link"))`));
     await evalIn(`document.querySelector(".kpi-link").click()`);
     await waitFor(() =>
@@ -3962,7 +3965,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       for (const width of [820, 1000, 1280]) {
         await setViewport(width, 800, false);
         for (const q of [
-          "view=overview&period=7d",
+          "view=usage&period=7d",
           "view=analysis&period=7d",
           "view=analysis&period=7d&cols=none",
           "view=requests&period=7d&mode=sessions",
@@ -4189,7 +4192,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       for (const width of [820, 1000, 1280]) {
         await setViewport(width, 800, false);
         for (const q of [
-          "view=overview&period=7d",
+          "view=usage&period=7d",
           "view=analysis&period=7d",
           "view=analysis&period=7d&cols=none",
           "view=analysis&period=7d&rows=callerKey&cols=model",
@@ -4213,7 +4216,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
           assert.deepEqual(await evalIn<string[]>(spilled), [], `${width} ${q}`);
           assert.deepEqual(await evalIn<string[]>(untitled), [], `${width} ${q}`);
           if (q.endsWith("mode=live")) assert.deepEqual(await evalIn<string[]>(wrapped), [], `${width} ${q}`);
-          if (q.startsWith("view=overview")) {
+          if (q.startsWith("view=usage")) {
             assert.deepEqual(await evalIn<string[]>(cutComparisons), [], `${width}`);
             assert.deepEqual(await evalIn<string[]>(splitPairs), [], `${width}`);
           }
@@ -4245,7 +4248,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
           }
         }
         await goto(
-          `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=zh&theme=dark&tk=${encodeURIComponent(DARK_TK)}&bc=${encodeURIComponent(BC)}`,
+          `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=zh&theme=dark&tk=${encodeURIComponent(DARK_TK)}&bc=${encodeURIComponent(BC)}`,
         );
         await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".kpi-vs").length > 0`));
         assert.deepEqual(await evalIn<string[]>(cutComparisons), [], `${width} zh`);
@@ -4255,7 +4258,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       // At 1000px the long key name in the trend ranking is cut; its cost and share stay in view.
       await setViewport(1000, 800, false);
       await goto(
-        `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+        `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
       );
       const ranked = await waitFor(() =>
         evalIn<{ cut: boolean; title: string; figures: boolean } | null>(`(() => {
@@ -4351,7 +4354,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     const tables: [string, string, string][] = [
       ["view=requests&period=7d&mode=live", "tr.req-row", "open-rows-key"],
       ["view=requests&period=7d&mode=records", "tr.req-row", "open-rows-key"],
-      ["view=overview&period=7d", "#key-tbody tr[aria-expanded]", "open-rows-key"],
+      ["view=usage&period=7d", "#key-tbody tr[aria-expanded]", "open-rows-key"],
     ];
     // The table holding the row: its header cells' widths, its width, and how far its box and the page scroll sideways
     const shape = (row: string) => `(() => {
@@ -4467,13 +4470,13 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   test("the view tabs are one Tab stop moved through with the arrow keys, control the view's tab panel, and icons are drawn, not text arrows", async () => {
     await setViewport(1280, 800, false);
     await goto(
-      `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+      `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
     );
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ptabs button.on"))`));
     const stops = await evalIn<string[]>(
       `[...document.querySelectorAll('.ptabs [role="tab"]')].filter((b) => b.tabIndex === 0).map((b) => b.textContent)`,
     );
-    assert.deepEqual(stops, ["Overview"]);
+    assert.deepEqual(stops, ["Usage"]);
     const key = (k: string) =>
       evalIn<string>(`(() => {
         document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(k)}, bubbles: true }));
@@ -4481,11 +4484,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       })()`);
     await evalIn(`document.querySelector(".ptabs button.on").focus()`);
     assert.equal(await key("ArrowRight"), "Analysis");
-    assert.equal(await key("ArrowLeft"), "Overview");
+    assert.equal(await key("ArrowLeft"), "Usage");
     assert.equal(await key("ArrowLeft"), "AI assistant");
-    assert.equal(await key("Home"), "Overview");
+    assert.equal(await key("Home"), "Usage");
     assert.equal(await key("End"), "AI assistant");
-    assert.equal(await evalIn<string>(`document.querySelector(".ptabs button.on").textContent`), "Overview");
+    assert.equal(await evalIn<string>(`document.querySelector(".ptabs button.on").textContent`), "Usage");
     const icons = await evalIn<{ gear: string; sort: boolean; arrows: string[] }>(`({
       gear: [...document.querySelectorAll("[data-open-settings] svg, [data-open-settings] svg g")].map((e) => (e.getAttribute("viewBox") || "") + (e.getAttribute("stroke-width") || "")).join(" "),
       sort: Boolean(document.querySelector("th[aria-sort] .th-sort svg")),
@@ -4494,7 +4497,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(icons, { gear: "0 0 16 16 1.5", sort: true, arrows: [] });
 
     // Every tab names the one panel; the panel is labelled by the tab of the view it shows.
-    const VIEW_ORDER = ["overview", "analysis", "requests", "accounts", "anomalies", "ai"];
+    const VIEW_ORDER = ["usage", "analysis", "requests", "accounts", "anomalies", "ai"];
     for (const view of ["analysis", "requests", "accounts", "anomalies", "ai"]) {
       await evalIn(`document.querySelectorAll(".ptabs button")[${VIEW_ORDER.indexOf(view)}].click()`);
       await waitFor(() =>
@@ -4519,11 +4522,156 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
-  test("hovering the trend ranking highlights its bars without re-rendering the rest of the overview", async () => {
+  test("an address of the former Overview page opens Usage with every parameter kept and then reads view=usage; Back comes back to it, and the old page's remembered tab restores on Usage", async () => {
+    clearErrors();
+    await setViewport(1280, 800, false);
+    const base = `http://127.0.0.1:${pluginPort}/?lang=en&theme=light&period=7d`;
+    const usageShown = `document.querySelector('.ptabs [aria-selected="true"]')?.id === "tab-usage" && Boolean(document.querySelector(".view-stage .kpi-card"))`;
+    const keyDetail = `[...document.querySelectorAll(".view-stage .subscription-card b")].some((b) => b.textContent === "Accounts used")`;
+    for (const [extra, shown] of [
+      ["open=k1", `Boolean(document.querySelector('#key-tbody tr[aria-expanded="true"]'))`],
+      ["trend=agent", "true"],
+      ["td=model", "true"],
+      ["ks=calls:a", "true"],
+      ["callerKey=k1", keyDetail],
+      ["model=claude-opus-5-5", "true"],
+    ]) {
+      await goto(`${base}&view=overview&${extra}`);
+      await waitFor(() => evalIn<boolean>(`${usageShown} && ${shown}`)).catch(() => assert.fail(`${extra}: not Usage`));
+      const q = new URLSearchParams(await evalIn<string>("location.search"));
+      assert.equal(q.get("view"), "usage", extra);
+      const [k, v] = extra.split("=");
+      assert.equal(q.get(k), v, `${extra}: ${q}`);
+      assert.equal(q.get("period"), "7d", `${extra}: ${q}`);
+    }
+
+    // The key detail's address, left for Analysis and come back to
+    await goto(`${base}&view=overview&callerKey=k1`);
+    await waitFor(() => evalIn<boolean>(`${usageShown} && ${keyDetail}`));
+    await evalIn(`document.querySelector("#tab-analysis").click()`);
+    await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("view") === "analysis"`));
+    await evalIn(`document.querySelector('.head-steps [aria-label="Back"]').click()`);
+    await waitFor(() => evalIn<boolean>(`${usageShown} && ${keyDetail}`));
+
+    // Parameters the old page left in the tab memory
+    await goto(`${base}&view=analysis&m=${encodeURIComponent(JSON.stringify({ overview: "td=model" }))}`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .aa-table"))`));
+    await evalIn(`document.querySelector("#tab-usage").click()`);
+    await waitFor(() => evalIn<boolean>(usageShown));
+    const back = new URLSearchParams(await evalIn<string>("location.search"));
+    assert.deepEqual([back.get("view"), back.get("td")], ["usage", "model"]);
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("a page left open while the service comes to serve a new build says so on its next version poll without reloading by itself; a tab clicked while the AI composer holds a draft still fetches, and the next tab loads the new build as a page at the address it asked for", async () => {
+    assert.ok(cdp);
+    clearErrors();
+    await setViewport(1280, 800, false);
+    // The service names the build by the id its bundle carries: a new one there is a new build, as after an update.
+    const bundle = new URL("../../dist/ui.js", import.meta.url);
+    const built = fs.readFileSync(bundle, "utf8");
+    const { atime, mtime } = fs.statSync(bundle);
+    const id = built.match(/insights-build:([0-9a-f]{16})/)?.[1];
+    assert.ok(id, "the bundle carries no build id");
+    const newId = `${id[0] === "0" ? "1" : "0"}${id.slice(1)}`;
+    // The page asks every 15 s whether its records changed; here every 300 ms.
+    const { identifier } = (await cdp.send(
+      "Page.addScriptToEvaluateOnNewDocument",
+      {
+        source: `(() => {
+          const later = window.setTimeout;
+          window.setTimeout = (fn, ms, ...args) => later(fn, ms === 15000 ? 300 : ms, ...args);
+        })()`,
+      },
+      pageSession,
+    )) as { identifier: string };
+    const draft = (text: string) =>
+      evalIn(`(() => {
+        const box = document.getElementById("coai-input");
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, ${JSON.stringify(text)});
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+    const shownBuild = `JSON.parse(document.getElementById("state").textContent).build`;
+    try {
+      await goto(
+        `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
+      );
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .kpi-card"))`));
+      assert.equal(await evalIn<string>(shownBuild), id);
+      await evalIn("window.__alive = 1");
+      await new Promise((r) => setTimeout(r, 700));
+      assert.equal(
+        await evalIn<boolean>(`Boolean(document.querySelector(".build-bar"))`),
+        false,
+        "a bar for this build",
+      );
+
+      fs.writeFileSync(bundle, built.replace(`insights-build:${id}`, `insights-build:${newId}`));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".build-bar"))`), 8000).catch(() =>
+        assert.fail("no bar after the version poll"),
+      );
+      assert.deepEqual(
+        await evalIn(`(() => {
+          const bar = document.querySelector(".build-bar");
+          return { role: bar.getAttribute("role"), text: bar.querySelector("span").textContent, button: bar.querySelector("button").textContent, alive: window.__alive };
+        })()`),
+        { role: "status", text: "A new version of Insights is loaded", button: "Reload", alive: 1 },
+      );
+
+      // A draft in the AI composer keeps the page: the tab fetches its view as before.
+      await evalIn(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("coai-input"))`));
+      await draft("keep this question");
+      await evalIn(`document.querySelector("#tab-requests").click()`);
+      await waitFor(() =>
+        evalIn<boolean>(
+          `new URLSearchParams(location.search).get("view") === "requests" && !document.querySelector("[aria-busy]")`,
+        ),
+      );
+      assert.deepEqual(
+        await evalIn(`[window.__alive, document.getElementById("coai-input").value]`),
+        [1, "keep this question"],
+        "the page was loaded again over a draft",
+      );
+
+      // Without one, the next tab loads the new build as a page at the address the step asked for.
+      await draft("");
+      await evalIn(`document.querySelector("#tab-analysis").click()`);
+      await waitFor(
+        () =>
+          evalIn<boolean>(
+            `window.__alive === undefined && document.readyState === "complete" && Boolean(document.querySelector(".view-stage .aa-table"))`,
+          ),
+        8000,
+      ).catch(() => assert.fail("the tab did not load the page"));
+      const q = new URLSearchParams(await evalIn<string>("location.search"));
+      assert.deepEqual(
+        ["view", "period", "lang", "theme", "coai"].map((k) => q.get(k)),
+        ["analysis", "7d", "en", "light", "1"],
+        String(q),
+      );
+      assert.equal(await evalIn<string>(shownBuild), newId);
+      await new Promise((r) => setTimeout(r, 700));
+      assert.equal(
+        await evalIn<boolean>(`Boolean(document.querySelector(".build-bar"))`),
+        false,
+        "the new build's bar",
+      );
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      fs.writeFileSync(bundle, built);
+      fs.utimesSync(bundle, atime, mtime);
+      await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }, pageSession);
+    }
+  });
+
+  test("hovering the trend ranking highlights its bars without re-rendering the rest of Usage", async () => {
     assert.ok(cdp);
     await setViewport(1280, 800, false);
     await goto(
-      `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+      `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
     );
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#trend-ranking .quota[data-series]"))`));
     // The view's request counts go through fmtCount, the one caller of toLocaleString with a locale alone; the
@@ -4542,7 +4690,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     })()`);
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x, y: at.y }, pageSession);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#trend.dimming rect.seg-bar.lit"))`));
-    assert.equal(await evalIn<number>(`window.__counts`), 0, "the overview re-rendered on hover");
+    assert.equal(await evalIn<number>(`window.__counts`), 0, "Usage re-rendered on hover");
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5 }, pageSession);
     await waitFor(() => evalIn<boolean>(`!document.querySelector("#trend.dimming")`));
   });
@@ -4551,7 +4699,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await setViewport(1280, 800, false);
     clearErrors();
     await goto(
-      `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+      `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
     );
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#trend-ranking .quota[data-series]"))`));
     await evalIn(`window.__ALIVE = 1`);
@@ -4595,7 +4743,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     const series = `[...document.querySelectorAll("#trend-ranking .quota[data-series]")].map((x) => x.dataset.series)`;
     try {
       await goto(
-        `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&trend=stop&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+        `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&trend=stop&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
       );
       await waitFor(() => evalIn<boolean>(`${series}.includes("tool_use,pause")`));
       await evalIn(`document.querySelector('#trend-ranking [data-series="tool_use,pause"]').click()`);
@@ -4663,7 +4811,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await setViewport(1280, 800, false);
     clearErrors();
     await goto(
-      `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&coai=1&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+      `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&coai=1&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
     );
     await waitFor(() =>
       evalIn<boolean>(`Boolean(document.getElementById("coai-input") && document.querySelector(".kpi-card"))`),
@@ -4696,10 +4844,10 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("overview KPI tiles follow magpie's Usage tiles, and a range without requests shows one message instead", async () => {
+  test("Usage KPI tiles follow magpie's Usage tiles, and a range without requests shows one message instead", async () => {
     await setViewport(1280, 800, false);
     await goto(
-      `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+      `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
     );
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
     const tile = await evalIn<{ size: string; first: string }>(`(() => {
@@ -4710,7 +4858,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
 
     const day = new Date(Date.now() - 30 * 86400_000).toLocaleDateString("sv");
     await goto(
-      `http://127.0.0.1:${pluginPort}/?view=overview&period=custom&from=${day}&to=${day}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+      `http://127.0.0.1:${pluginPort}/?view=usage&period=custom&from=${day}&to=${day}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
     );
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpis"))`));
     const empty = await evalIn<{ tiles: number; text: string; cards: number }>(`({
@@ -4731,13 +4879,13 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     );
   });
 
-  test("overview KPI tiles keep one row height whatever period is picked, each ending in a one-line comparison or its empty line, so a period picked by keyboard that loads slowly moves nothing when it lands", async () => {
+  test("Usage KPI tiles keep one row height whatever period is picked, each ending in a one-line comparison or its empty line, so a period picked by keyboard that loads slowly moves nothing when it lands", async () => {
     assert.ok(cdp);
     const client = cdp;
     clearErrors();
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const pageUrl = (period: string) =>
-      `http://127.0.0.1:${pluginPort}/?view=overview&period=${period}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`;
+      `http://127.0.0.1:${pluginPort}/?view=usage&period=${period}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`;
     const ready = () =>
       waitFor(() =>
         evalIn<boolean>(
@@ -5134,8 +5282,8 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await evalIn(`document.querySelector(".sp-fold.tool .sp-fold-line").click()`);
     const before = reads();
 
-    await tab("Overview");
-    await shownView("overview");
+    await tab("Usage");
+    await shownView("usage");
     await evalIn(`document.querySelector('.head-steps [aria-label="Back"]').click()`);
     await shownView("requests");
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sp .sp-item"))`));
@@ -5151,8 +5299,8 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     );
 
     // A visit by the tabs is a new step: the row is closed, and opening it reads the conversation again.
-    await tab("Overview");
-    await shownView("overview");
+    await tab("Usage");
+    await shownView("usage");
     await tab("Requests");
     await shownView("requests");
     if (!(await evalIn<boolean>(`Boolean(${row})`)))
@@ -5437,12 +5585,12 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
-  test("light and dark with a chosen mid-blue accent: small text reaches 4.5:1 in the overview, requests, failures and AI views", async () => {
+  test("light and dark with a chosen mid-blue accent: small text reaches 4.5:1 in the Usage, requests, failures and AI views", async () => {
     await setViewport(1000, 800, false);
     const today = new Date().toLocaleDateString("sv");
     const pages = [
-      "view=overview",
-      `view=overview&period=custom&from=${today}&to=${today}`,
+      "view=usage",
+      `view=usage&period=custom&from=${today}&to=${today}`,
       "view=requests&mode=records",
       "view=requests&mode=sessions",
       "view=anomalies",
@@ -5479,7 +5627,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       const url = (q: string) =>
         `http://127.0.0.1:${pluginPort}/?${q}&lang=en&theme=${theme}&tk=${encodeURIComponent(tk)}`;
       const found: [string, number, string][] = [];
-      await goto(url(`view=overview&period=custom&from=${today}&to=${today}`));
+      await goto(url(`view=usage&period=custom&from=${today}&to=${today}`));
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector('.view-bar [data-filter="model"]'))`));
       await evalIn(`document.querySelector('.view-bar [data-filter="model"]').click()`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".filter-pop .fp-apply"))`));
@@ -5573,7 +5721,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     })()`;
     const read = async (theme: string, tk: string) => {
       await goto(
-        `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=${theme}&tk=${encodeURIComponent(tk)}`,
+        `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=${theme}&tk=${encodeURIComponent(tk)}`,
       );
       await waitFor(() =>
         evalIn<boolean>(`Boolean(document.querySelector(".segs > .on") && document.querySelector(".ptabs > .on"))`),
@@ -5611,28 +5759,33 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(pageErrors, []);
   });
 
-  test("above a phone's width the view switch tightens in magpie's header steps, each only as far as the header needs, and when even the tightest step does not fit it scrolls with every label kept, in English and Chinese; the analysis view's icon is magpie's bar chart", async () => {
+  test("above a phone's width the view switch tightens in magpie's header steps, each only as far as the header needs, the last two with the short names, so every tab shows without scrolling down to 721px, in English and Chinese; the analysis view's icon is magpie's bar chart and Usage's a rising line", async () => {
     clearErrors();
     // Whether every tab shows its label, whether the switch fits without scrolling and shows no scroll bar, the room
-    // left over in the header, the step the switch is drawn at, how a tab not open is drawn, and the width the
-    // switch would gain a step looser.
+    // left over in the header, the step the switch is drawn at, how a tab not open is drawn, the width the switch
+    // would gain a step looser with that step's names, and whether any tab shows a name shorter than its label.
     const tabs = `new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
       const nav = document.querySelector(".ptabs");
       const buttons = [...nav.querySelectorAll(":scope > button")];
+      const labels = buttons.map((b) => b.querySelector(":scope > span"));
       const labelled = buttons.find((b) => !b.classList.contains("on"));
-      const steps = ["", "cramped", "crowded", "packed"];
-      const step = steps.findLastIndex((s) => !s || nav.classList.contains(s));
+      const steps = ${JSON.stringify(DESK_TAB_STEPS)};
+      const step = steps.findLastIndex((s) => s.split(" ").every((c) => !c || nav.classList.contains(c)));
       let looser = 0;
       if (step > 0) {
         const was = nav.className;
+        const texts = labels.map((x) => x.firstChild.nodeValue);
         const now = nav.scrollWidth;
         nav.className = "ptabs " + steps[step - 1];
+        if (!steps[step - 1].includes("short")) labels.forEach((x, i) => { x.firstChild.nodeValue = buttons[i].getAttribute("aria-label"); });
         looser = nav.scrollWidth - now;
         nav.className = was;
+        labels.forEach((x, i) => { x.firstChild.nodeValue = texts[i]; });
       }
       const ls = getComputedStyle(labelled);
       done({
-        labels: buttons.every((b) => b.querySelector(":scope > span").getClientRects().length > 0),
+        labels: labels.every((x) => x.getClientRects().length > 0),
+        shortNames: buttons.some((b, i) => labels[i].textContent !== b.getAttribute("aria-label")),
         fits: nav.scrollWidth <= nav.clientWidth + 1,
         bar: nav.offsetHeight - nav.clientHeight,
         left: document.querySelector(".page-head > .grow").getBoundingClientRect().width,
@@ -5644,6 +5797,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     })))`;
     type Tabs = {
       labels: boolean;
+      shortNames: boolean;
       fits: boolean;
       bar: number;
       left: number;
@@ -5652,10 +5806,17 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       looks: string;
       looser: number;
     };
-    const stepLooks = ["24,12px,12.5px", "24,8px,12.5px", "24,6px,12px", "24,3px,11.5px"];
+    const stepLooks = [
+      "24,12px,12.5px",
+      "24,8px,12.5px",
+      "24,6px,12px",
+      "24,3px,11.5px",
+      "24,8px,12.5px",
+      "24,3px,11.5px",
+    ];
     for (const [lang, view] of [
-      ["en", "overview"],
-      ["zh", "overview"],
+      ["en", "usage"],
+      ["zh", "usage"],
       ["en", "anomalies"],
     ]) {
       await setViewport(1400, 800, false);
@@ -5665,25 +5826,32 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ptabs > .on"))`));
       let stepBefore = 0;
       const stepsSeen = new Set<number>();
-      for (let width = 1400; width >= 740; width -= 20) {
+      for (const width of [...Array.from({ length: 34 }, (_, i) => 1400 - 20 * i), 721]) {
         await setViewport(width, 800, false);
         const got = await evalIn<Tabs>(tabs);
         const at = `${lang} ${view} ${width}: ${JSON.stringify(got)}`;
         assert.ok(got.labels, at);
-        assert.ok(got.fits || got.step === stepLooks.length - 1, at);
+        assert.ok(got.fits, at);
         assert.equal(got.bar, 0, at);
         assert.ok(got.titled, at);
         assert.ok(got.step >= stepBefore, at);
         if (got.step > 0) assert.ok(got.left < got.looser, at);
         assert.equal(got.looks, stepLooks[got.step], at);
+        if (lang === "en") assert.equal(got.shortNames, got.step >= 4, at);
+        else assert.equal(got.shortNames, false, at);
         stepsSeen.add(got.step);
         stepBefore = got.step;
       }
-      if (lang === "en") assert.equal(stepsSeen.size, stepLooks.length, `${lang} ${view}: ${[...stepsSeen]}`);
+      // English tightens through each step in turn down to a short one; Chinese keeps its full names.
+      const most = Math.max(...stepsSeen);
+      assert.ok(lang === "zh" ? most < 4 : most >= 4, `${lang} ${view}: ${[...stepsSeen]}`);
+      for (let i = 0; i <= most; i++) assert.ok(stepsSeen.has(i), `${lang} ${view}: ${[...stepsSeen]}`);
     }
-    assert.equal(
-      await evalIn<string>(`document.querySelector("#tab-analysis svg path")?.getAttribute("d")`),
-      "M4 15.5v-7M8 15.5v-11M12 15.5v-5M16 15.5V6.5",
+    assert.deepEqual(
+      await evalIn<(string | null)[]>(
+        `["#tab-analysis", "#tab-usage"].map((id) => document.querySelector(id + " svg path")?.getAttribute("d") ?? null)`,
+      ),
+      ["M4 15.5v-7M8 15.5v-11M12 15.5v-5M16 15.5V6.5", "M3.5 16.5h13M4.5 13l3.5-4 3 2.5 4.5-6"],
     );
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
@@ -5727,13 +5895,13 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
-  test("TTFT p95 shows beside its average: a second line in the overview tile that keeps each figure whole and takes one line at 1280px, in the request and selected cell figures, and as a column of the analysis table", async () => {
+  test("TTFT p95 shows beside its average: a second line in the Usage tile that keeps each figure whole and takes one line at 1280px, in the request and selected cell figures, and as a column of the analysis table", async () => {
     clearErrors();
     const url = (q: string) =>
       `http://127.0.0.1:${pluginPort}/?${q}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`;
     for (const width of [820, 1000, 1280]) {
       await setViewport(width, 800, false);
-      await goto(url("view=overview&period=7d"));
+      await goto(url("view=usage&period=7d"));
       await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".kpi-card").length === 5`));
       // The lines each of the p95 line's two figures takes, and the lines the two take together
       const ttft = await evalIn<{ text: string; boxes: number[]; tops: number }>(`(() => {
@@ -5927,7 +6095,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     try {
       l.progress = { done: 3, total: 10 };
       await goto(
-        `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+        `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
       );
       await waitFor(() => evalIn<boolean>(`Boolean(${calls})`));
       assert.match(await evalIn<string>(notice), /Reading request records from magpie: 3 of 10 days/);
@@ -6087,14 +6255,14 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     })()`;
     for (const theme of ["light", "dark"]) {
       const seen: [string, number][] = [];
-      for (const q of ["view=overview&period=7d", "view=requests&period=7d&mode=records", "view=ai"]) {
+      for (const q of ["view=usage&period=7d", "view=requests&period=7d&mode=records", "view=ai"]) {
         await goto(pageUrl(q, theme));
         await waitFor(() =>
           evalIn<boolean>(`Boolean(document.querySelector("#key-search, #req-search, .ai-textarea"))`),
         );
         seen.push(...(await evalIn<[string, number][]>(placeholders)));
       }
-      await goto(pageUrl("view=overview&period=7d", theme));
+      await goto(pageUrl("view=usage&period=7d", theme));
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector('.view-bar [data-filter="model"]'))`));
       await evalIn(`document.querySelector('.view-bar [data-filter="model"]').click()`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".filter-pop input"))`));
@@ -6103,7 +6271,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       for (const [what, r] of seen) assert.ok(r >= 4.5, `${theme} ${what}: ${r.toFixed(2)}`);
     }
 
-    await goto(pageUrl("view=overview&period=7d", "dark"));
+    await goto(pageUrl("view=usage&period=7d", "dark"));
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector('.view-bar [data-filter="model"]'))`));
     const popups = `[...document.querySelectorAll(".view-bar [aria-haspopup]")].map((b) => b.textContent.trim() + ":" + b.getAttribute("aria-haspopup") + ":" + b.getAttribute("aria-expanded"))`;
     const closed = await evalIn<string[]>(popups);
@@ -6164,7 +6332,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       ["dark", 820],
     ] as const) {
       await setViewport(width, 800, false);
-      await goto(pageUrl("view=overview&period=7d&model=claude-opus-5-5", theme));
+      await goto(pageUrl("view=usage&period=7d&model=claude-opus-5-5", theme));
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector('.view-bar [data-filter="provider"]'))`));
       const looks = await evalIn<{
         pickers: string[];
@@ -6208,7 +6376,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
 
     await setViewport(1280, 800, false);
-    await goto(pageUrl("view=overview&period=7d", "light"));
+    await goto(pageUrl("view=usage&period=7d", "light"));
     await waitFor(() => evalIn<boolean>(`Boolean(${periods})`));
     const custom = `${periods}.lastElementChild`;
     assert.deepEqual(
@@ -6264,7 +6432,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       ["light", LIGHT_TK],
     ]) {
       const c = JSON.parse(Buffer.from(tk, "base64").toString()) as Record<string, string>;
-      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&lang=en&theme=${theme}&tk=${encodeURIComponent(tk)}`);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&lang=en&theme=${theme}&tk=${encodeURIComponent(tk)}`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-bar .filter-btn"))`));
       const got = await evalIn<Record<string, string>>(`(() => {
         const probe = document.createElement("div");
@@ -6310,7 +6478,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await setViewport(1280, 800, false);
     clearErrors();
     await goto(
-      `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+      `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
     );
     const btn = `document.querySelector('.view-bar [data-filter="model"]')`;
     const key = (k: string, ctrl = false) =>
@@ -6472,7 +6640,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     clearErrors();
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     await goto(
-      `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+      `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
     );
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .subscription-card"))`));
     onFetchPaused = (requestId, sid) => {
@@ -6554,7 +6722,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await setViewport(1280, 800, false);
     clearErrors();
     await goto(
-      `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+      `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
     );
     const btn = `document.querySelector('.view-bar [data-filter="model"]')`;
     await waitFor(() => evalIn<boolean>(`Boolean(${btn})`));
@@ -6602,7 +6770,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     const blur = () => evalIn(`document.activeElement?.blur()`);
     for (const theme of ["light", "dark"]) {
       const fields: [string, number][] = [];
-      await goto(pageUrl("view=overview&period=7d", theme));
+      await goto(pageUrl("view=usage&period=7d", theme));
       await waitFor(() =>
         evalIn<boolean>(
           `Boolean(document.querySelector(".view-stage .subscription-card") && !document.querySelector("[aria-busy=true]"))`,
@@ -6733,7 +6901,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     const sizes = new Set<number>();
     const strokes = new Set<number>();
     for (const q of [
-      "view=overview&period=7d",
+      "view=usage&period=7d",
       "view=analysis&period=7d",
       "view=requests&period=7d&mode=sessions",
       "view=anomalies&period=7d",
@@ -6764,7 +6932,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     );
 
     // A sort header's arrow is as heavy on screen as the chevrons beside it in the view bar
-    await goto(pageUrl("view=overview&period=7d"));
+    await goto(pageUrl("view=usage&period=7d"));
     await ready();
     const onScreen = (sel: string) =>
       evalIn<number>(`(() => {
@@ -6781,12 +6949,12 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await setViewport(390, 844, true);
     clearErrors();
     await goto(
-      `http://127.0.0.1:${pluginPort}/?view=overview&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}&bc=${encodeURIComponent(BC)}`,
+      `http://127.0.0.1:${pluginPort}/?view=usage&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}&bc=${encodeURIComponent(BC)}`,
     );
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ptabs button.on"))`));
 
     for (const label of [
-      "Overview",
+      "Usage",
       "Analysis",
       "Requests & sessions",
       "Accounts & limits",
@@ -6808,7 +6976,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
 
     await evalIn(`(() => {
-      const btn = [...document.querySelectorAll(".ptabs button")].find((b) => b.textContent.includes("Overview"));
+      const btn = [...document.querySelectorAll(".ptabs button")].find((b) => b.textContent.includes("Usage"));
       btn?.click();
     })()`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".coai-fab"))`));
@@ -6848,7 +7016,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       return off;
     };
     try {
-      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=light`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
       for (const [label, sel] of [
         ["Custom", ".range-menu"],
@@ -6912,7 +7080,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
 
     await evalIn(`window.__SANDBOX_ALIVE = 1`, frameSid);
 
-    for (const label of ["Analysis", "Accounts & limits", "AI assistant", "Overview"]) {
+    for (const label of ["Analysis", "Accounts & limits", "AI assistant", "Usage"]) {
       await evalIn(
         `(() => {
           const btn = [...document.querySelectorAll(".ptabs button")].find((b) => b.textContent.includes(${JSON.stringify(label)}));
@@ -6997,7 +7165,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     const now = Date.now();
     ledger.merge(manyKeys(47000, now));
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const overview = `${tabOn("Overview")} && Boolean(document.querySelector(".view-stage .kpi-card"))`;
+    const usage = `${tabOn("Usage")} && Boolean(document.querySelector(".view-stage .kpi-card"))`;
     const analysis = `${tabOn("Analysis")} && Boolean(document.querySelector(".view-stage .aa-table tbody tr"))`;
     /** The frame's page once it shows `check`, and where it has come to rest, given up to 3 s to reach `y`. */
     const landing = async (check: string, y: number): Promise<{ sid: string; at: number }> => {
@@ -7018,11 +7186,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       ] as const) {
         const label = `${page} by ${navigation ? "page loads" : "fetch"}`;
         blockCrossOriginFetch = navigation;
-        await goto(`http://127.0.0.1:${proxyPort}${page}?view=overview&period=7d`);
-        let sid = await waitFor(() => frameWhere(overview), 8000);
+        await goto(`http://127.0.0.1:${proxyPort}${page}?view=usage&period=7d`);
+        let sid = await waitFor(() => frameWhere(usage), 8000);
         assert.equal(await evalIn<string>("window.origin", sid), "null", `${label}: an opaque origin`);
-        const overviewAt = await evalIn<number>("window.__FIRST = 1; scrollTo(0, 300); Math.round(scrollY)", sid);
-        assert.equal(overviewAt, 300, `${label}: the overview scrolls`);
+        const usageAt = await evalIn<number>("window.__FIRST = 1; scrollTo(0, 300); Math.round(scrollY)", sid);
+        assert.equal(usageAt, 300, `${label}: Usage scrolls`);
         await sleep(400);
         await clickTab("Analysis", sid);
         sid = await waitFor(() => frameWhere(analysis), 8000);
@@ -7040,7 +7208,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         assert.ok(analysisAt > 60, `${label}: the analysis scrolls to ${analysisAt}`);
         await sleep(400);
         await evalIn(`document.querySelectorAll(".head-steps button")[0].click()`, sid);
-        const back = await landing(overview, 300);
+        const back = await landing(usage, 300);
         await evalIn(`document.querySelectorAll(".head-steps button")[1].click()`, back.sid);
         const forward = await landing(analysis, analysisAt);
         await evalIn("window.__BEFORE_RELOAD = 1; location.reload()", forward.sid);
@@ -7084,18 +7252,18 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     clearErrors();
     await setViewport(1316, 700, false);
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const overview = `${tabOn("Overview")} && Boolean(document.querySelector(".view-stage .kpi-card"))`;
+    const usage = `${tabOn("Usage")} && Boolean(document.querySelector(".view-stage .kpi-card"))`;
     const chooseShown = `[...document.querySelectorAll(".view-bar .segs .opt")].find((b) => b.textContent === "7d" && b.getAttribute("aria-pressed") === "true").click()`;
     const backOn = `!document.querySelectorAll(".head-steps button")[0].disabled`;
     const steps: Record<string, boolean> = {};
     try {
       // Reloaded inside magpie's frame, whose address then keeps the position as y.
-      await goto(`http://127.0.0.1:${proxyPort}/host?view=overview&period=7d`);
-      let sid = await waitFor(() => frameWhere(overview), 8000);
+      await goto(`http://127.0.0.1:${proxyPort}/host?view=usage&period=7d`);
+      let sid = await waitFor(() => frameWhere(usage), 8000);
       await evalIn("scrollTo(0, 300)", sid);
       await sleep(500);
       await evalIn("window.__BEFORE_RELOAD = 1; location.reload()", sid);
-      sid = await waitFor(() => frameWhere(`${overview} && window.__BEFORE_RELOAD === undefined`), 8000);
+      sid = await waitFor(() => frameWhere(`${usage} && window.__BEFORE_RELOAD === undefined`), 8000);
       await waitFor(() => evalIn<boolean>(`scrollY === 300 && location.search.includes("y=300")`, sid));
       await evalIn(chooseShown, sid);
       await sleep(600);
@@ -7103,9 +7271,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
 
       // The service's own address, opened with a position.
       await goto(
-        `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&y=200&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
+        `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&y=200&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
       );
-      await waitFor(() => evalIn<boolean>(`${overview} && scrollY === 200`));
+      await waitFor(() => evalIn<boolean>(`${usage} && scrollY === 200`));
       await evalIn(chooseShown);
       await sleep(600);
       steps.own = await evalIn<boolean>(backOn);
@@ -7122,7 +7290,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const opened = Date.now();
     await goto(
-      `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&y=3000&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
+      `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&y=3000&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`,
     );
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .kpi-card"))`));
     const end = await evalIn<number>("document.documentElement.scrollHeight - innerHeight");
@@ -7164,7 +7332,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       const sets = () => evalIn<Saved[]>(`window.__sets`);
 
       await goto(`http://127.0.0.1:${proxyPort}/host?bridge=1`);
-      const sid = await waitFor(() => frameWhere(tabOn("Overview")), 8000);
+      const sid = await waitFor(() => frameWhere(tabOn("Usage")), 8000);
       await openSettings(sid);
       const shown = await evalIn<{ test: boolean; banner: string; help: string; disabled: boolean }>(
         `({
@@ -7200,10 +7368,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       });
       assert.ok(first.aiModel, "the model in effect, written as it is");
       // magpie starts the plugin again; the page then loads again
-      const again = await waitFor(
-        () => frameWhere(`${tabOn("Overview")} && window.__BEFORE_SAVE === undefined`),
-        12000,
-      );
+      const again = await waitFor(() => frameWhere(`${tabOn("Usage")} && window.__BEFORE_SAVE === undefined`), 12000);
 
       // Nothing set: the key option stays, without a new time of its own.
       await openSettings(again);
@@ -7216,7 +7381,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
 
       // Without magpie's origin in its address the page sends nothing and says where to change the settings.
       await goto(`http://127.0.0.1:${proxyPort}/host`);
-      const bare = await waitFor(() => frameWhere(tabOn("Overview")), 8000);
+      const bare = await waitFor(() => frameWhere(tabOn("Usage")), 8000);
       await openSettings(bare);
       assert.deepEqual(
         await evalIn<[boolean, boolean]>(
@@ -7236,7 +7401,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     blockCrossOriginFetch = false;
     clearErrors();
     await goto(`http://127.0.0.1:${proxyPort}/host`);
-    const sid = await waitFor(() => frameWhere(tabOn("Overview")), 8000);
+    const sid = await waitFor(() => frameWhere(tabOn("Usage")), 8000);
     await evalIn(`window.__RESTART_ALIVE = 1`, sid);
     const loadsBefore = frameDocLoads;
 
@@ -7271,7 +7436,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         blockCrossOriginFetch = navigation;
         clearErrors();
         await goto(`http://127.0.0.1:${proxyPort}/host`);
-        const sid = await waitFor(() => frameWhere(tabOn("Overview")), 8000);
+        const sid = await waitFor(() => frameWhere(tabOn("Usage")), 8000);
         await evalIn(`window.__BEFORE_FAILURE = 1`, sid);
         l.freshen = async () => {
           throw Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:3425"), { code: "ECONNREFUSED" });
@@ -7320,7 +7485,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       return null;
     };
 
-    const frameSid1 = await waitFor(() => getActiveFrame("Overview"), 8000);
+    const frameSid1 = await waitFor(() => getActiveFrame("Usage"), 8000);
     await evalIn(`window.__BEFORE_FALLBACK = 1`, frameSid1);
     await evalIn(
       `(() => {
@@ -7349,12 +7514,12 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await evalIn(`window.__BEFORE_FALLBACK = 1`, frameSid2);
     await evalIn(
       `(() => {
-        const btn = [...document.querySelectorAll(".ptabs button")].find((b) => b.textContent.includes("Overview"));
+        const btn = [...document.querySelectorAll(".ptabs button")].find((b) => b.textContent.includes("Usage"));
         btn?.click();
       })()`,
       frameSid2,
     );
-    const frameSid3 = await waitFor(() => getActiveFrame("Overview", true), 8000);
+    const frameSid3 = await waitFor(() => getActiveFrame("Usage", true), 8000);
     await evalIn(`window.__ROW_EXPAND_ALIVE = 1`, frameSid3);
     const caretW = await evalIn<number>(
       `document.querySelector(".caret svg")?.getBoundingClientRect().width || 0`,
@@ -7451,8 +7616,8 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       // Navigation mode: the export is a page load whose document carries the table, shown to copy by hand.
       blockCrossOriginFetch = true;
       await goto(`http://127.0.0.1:${proxyPort}/host`);
-      const overview = await waitFor(() => frameWhere(tabOn("Overview")), 8000);
-      await evalIn(`window.__BEFORE_EXPORT = 1; location.search = ${JSON.stringify(`?${records}`)}`, overview);
+      const usage = await waitFor(() => frameWhere(tabOn("Usage")), 8000);
+      await evalIn(`window.__BEFORE_EXPORT = 1; location.search = ${JSON.stringify(`?${records}`)}`, usage);
       const log2 = await waitFor(
         () =>
           frameWhere(
@@ -7492,7 +7657,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     blockCrossOriginFetch = false;
     clearErrors();
     await goto(`http://127.0.0.1:${proxyPort}/desktop`);
-    const sid = await waitFor(() => frameWhere(tabOn("Overview")), 8000);
+    const sid = await waitFor(() => frameWhere(tabOn("Usage")), 8000);
     const page = await evalIn<{ origin: string; src: string; ran: string; inline: number }>(
       `({
         origin: window.origin,
@@ -7578,7 +7743,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       return r.url;
     };
     await goto(`http://127.0.0.1:${proxyPort}/host?ext=1`);
-    const sid = await waitFor(() => frameWhere(`${tabOn("Overview")} && !document.querySelector("script[src]")`), 8000);
+    const sid = await waitFor(() => frameWhere(`${tabOn("Usage")} && !document.querySelector("script[src]")`), 8000);
     assert.doesNotMatch(await evalIn<string>(`location.search`, sid), /ext=/);
     // The script request, then the inline page's startup ping.
     await waitFor(async () => blockedFetchCount === 2).catch((e: Error) => {
@@ -7707,7 +7872,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await check("AI page at 390px", ".ai-stream", 1);
 
     await setViewport(1280, 900, false);
-    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&coai=1&thread=${thread}&${theme}`);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&coai=1&thread=${thread}&${theme}`);
     await waitFor(() =>
       evalIn<boolean>(
         `Boolean(document.querySelector(".coai-body .ai-dash")) && document.getElementById("coai-win").getAnimations().length === 0`,
@@ -7786,7 +7951,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await goto(`http://127.0.0.1:${pluginPort}/?view=ai&thread=${thread}&${theme}`);
     await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ai-stream .ai-action").length === 3`));
     const page = await threadIn(".ai-stream");
-    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&coai=1&thread=${thread}&${theme}`);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&coai=1&thread=${thread}&${theme}`);
     await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".coai-body .ai-action").length === 3`));
     const dock = await threadIn(".coai-body");
 
@@ -7809,7 +7974,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await setViewport(1280, 800, false);
     clearErrors();
     await goto(
-      `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+      `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
     );
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-bar .range-opt"))`));
     await evalIn(`(() => {
@@ -7828,7 +7993,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     type Ask = { format: string; view: string; dv: string | null; av: string | null; days: boolean; aiMeta: boolean };
     // The tab is selected as soon as its view starts loading; the next click would cancel that request, so each view
     // is shown before the next one is asked for.
-    for (const view of ["analysis", "requests", "overview"]) {
+    for (const view of ["analysis", "requests", "usage"]) {
       await evalIn(`document.getElementById("tab-${view}").click()`);
       await waitFor(
         () =>
@@ -7860,7 +8025,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   test("settings after the service restarted with another token: the dialog's request loads the page again instead of saying settings cannot be reached", async () => {
     await setViewport(1280, 800, false);
     clearErrors();
-    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=usage&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-open-settings]"))`));
     await evalIn(`(() => {
       window.__ALIVE = 1;
@@ -7897,7 +8062,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   test("settings model picker: ArrowDown moves the active row from the current model and Enter picks the next one", async () => {
     await setViewport(1280, 800, false);
     clearErrors();
-    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=usage&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-open-settings]"))`));
     await evalIn(`document.querySelector("[data-open-settings]").click()`);
     // The picker opens once the dialog has loaded the settings.
@@ -8007,7 +8172,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         "wrap 7px",
         "a narrow dashboard panel's head on a phone",
       );
-      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&${theme}`);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&${theme}`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
       await evalIn(
         `[...document.querySelectorAll("button[aria-haspopup]")].find((b) => b.textContent.trim() === "Model").click()`,
@@ -8025,7 +8190,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
 
     await setViewport(1280, 800, false);
-    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&${theme}`);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&${theme}`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".head-global .cfg-dot"))`));
     // A tool call's row and a cooldown list as the views draw them
     const looks = await evalIn<Record<string, unknown>>(`(() => {
@@ -8093,7 +8258,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         "wrap 7px",
         "a narrow dashboard panel's head on a phone",
       );
-      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&${theme}`);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&${theme}`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
       await evalIn(
         `[...document.querySelectorAll("button[aria-haspopup]")].find((b) => b.textContent.trim() === "Model").click()`,
@@ -8111,7 +8276,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
 
     await setViewport(1280, 800, false);
-    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&${theme}`);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&${theme}`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".head-global .cfg-dot"))`));
     // A tool call's row and a cooldown list as the views draw them
     const looks = await evalIn<Record<string, unknown>>(`(() => {
@@ -8228,7 +8393,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     return spansThread;
   };
 
-  /** Opens the spans dashboard's thread on the AI page at `width`, or in the dock over the overview at 1280px. */
+  /** Opens the spans dashboard's thread on the AI page at `width`, or in the dock over Usage at 1280px. */
   const openSpans = async (where: "page" | "dock", width = 1280): Promise<string> => {
     const thread = await spansDashboard();
     await setViewport(width, 900, false);
@@ -8236,7 +8401,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       await goto(`http://127.0.0.1:${pluginPort}/?view=ai&thread=${thread}&${darkTheme}`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-stream .ai-dash .ai-vis-trend svg"))`));
     } else {
-      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&coai=1&thread=${thread}&${darkTheme}`);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&coai=1&thread=${thread}&${darkTheme}`);
       await waitFor(() =>
         evalIn<boolean>(
           `Boolean(document.querySelector(".coai-body .ai-dash .ai-vis-trend svg")) && document.getElementById("coai-win").getAnimations().length === 0`,
@@ -8620,11 +8785,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("on a phone the stacked bar charts of the overview and failures keep their x labels inside the chart at every width", async () => {
+  test("on a phone the stacked bar charts of Usage and Failures keep their x labels inside the chart at every width", async () => {
     await setViewport(390, 844, true);
     clearErrors();
     for (const [view, chart] of [
-      ["overview", "#trend"],
+      ["usage", "#trend"],
       ["anomalies", "#fail-trend"],
     ]) {
       // 21 hourly columns: at a phone's width the last one is labelled
@@ -8811,7 +8976,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       const before = todayOf();
       assert.ok(before);
       await goto(
-        `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+        `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
       );
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-bar .range-opt"))`));
       await openPicker();
@@ -8945,7 +9110,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     };
   })()`;
   const PHONE_FULL_NAMES = [
-    "Overview",
+    "Usage",
     "Analysis",
     "Requests & sessions",
     "Accounts & limits",
@@ -8953,7 +9118,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     "AI assistant",
   ];
   const PHONE_SHORT_KEYS = [
-    "Overview",
+    "Usage@@short view name",
     "Analysis@@short view name",
     "Requests@@short view name",
     "Accounts@@short view name",
@@ -8961,7 +9126,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     "AI@@short view name",
   ];
 
-  test("on a phone, at 360, 390 and 430px in English and Chinese, every view tab shows its name, the short one when the full names do not fit and its icon only when there is room, in a box at least 44px wide and 40px tall, with the full name as its label and title; the header's own buttons are 40px and the settings dot stays", async () => {
+  test("on a phone, at 360, 390 and 430px in English and Chinese, every view tab shows its name, the short one when the full names do not fit and its icon only when there is room, in a box at least 44px wide and 40px tall, with the full name as its label and title; Chinese fits without scrolling from 390px; the header's only button is the 40px menu button, which carries the settings dot", async () => {
     assert.ok(cdp);
     clearErrors();
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, pageSession);
@@ -8972,7 +9137,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         const short = PHONE_SHORT_KEYS.map(tr);
         for (const width of [360, 390, 430]) {
           await setViewport(width, 844, true);
-          await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=${lang}&theme=light`);
+          await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=${lang}&theme=light`);
           await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
           const at = `${lang} ${width}`;
           const tabs = await evalIn<{
@@ -8985,6 +9150,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
             iconsOverflow: boolean;
             buttons: Record<string, number[]>;
             dotInside: boolean;
+            scrolls: boolean;
           }>(`(() => {
             const nav = document.querySelector(".ptabs");
             const tabs = [...nav.querySelectorAll(":scope > button")];
@@ -9004,8 +9170,8 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
               return over;
             };
             const box = (sel) => { const el = document.querySelector(sel); const r = el.getBoundingClientRect(); return el.getClientRects().length ? [r.width, r.height] : []; };
-            const gear = document.querySelector("[data-open-settings]").getBoundingClientRect();
-            const dot = document.querySelector("[data-open-settings] .cfg-dot").getBoundingClientRect();
+            const more = document.querySelector(".head-more").getBoundingClientRect();
+            const dot = document.querySelector(".head-more .cfg-dot").getBoundingClientRect();
             return {
               shown,
               named: tabs.map((b) => b.getAttribute("aria-label") + "|" + b.title),
@@ -9021,7 +9187,8 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
                 refresh: box('.head-actions [aria-label="${tr("Refresh")}"]'),
                 copy: box(".head-actions [data-export]"),
               },
-              dotInside: dot.width > 0 && dot.left >= gear.left && dot.right <= gear.right && dot.top >= gear.top && dot.bottom <= gear.bottom,
+              dotInside: dot.width > 0 && dot.left >= more.left && dot.right <= more.right && dot.top >= more.top && dot.bottom <= more.bottom,
+              scrolls: nav.scrollWidth > nav.clientWidth + 1,
             };
           })()`);
           assert.ok(
@@ -9044,10 +9211,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
           );
           assert.deepEqual(
             tabs.buttons,
-            { more: [40, 40], settings: [40, 40], back: [], refresh: [], copy: [] },
+            { more: [40, 40], settings: [], back: [], refresh: [], copy: [] },
             `${at}: the header's buttons`,
           );
-          assert.ok(tabs.dotInside, `${at}: the settings button keeps its dot`);
+          assert.ok(tabs.dotInside, `${at}: the menu button carries the settings dot`);
+          if (lang === "zh" && width >= 390) assert.equal(tabs.scrolls, false, `${at}: the tabs scroll`);
         }
       }
       assert.deepEqual(pageErrors, []);
@@ -9063,11 +9231,11 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await setViewport(360, 844, true);
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, pageSession);
     try {
-      for (const lang of ["en", "zh"]) {
+      // Chinese names fit a phone's strip; English ones are wider than what the header leaves the strip at 360px.
+      for (const lang of ["en"]) {
         const at = (what: string, s: Strip) => `${lang} ${what}: ${JSON.stringify(s)}`;
-        await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=${lang}&theme=light`);
+        await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=${lang}&theme=light`);
         await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
-        // Six tabs at least 44px wide each are wider than what the header leaves the strip at 360px.
         let s = await evalIn<Strip>(stripNow);
         assert.ok(s.max > 0 && s.scroll === 0 && s.last.right > s.right, at("loaded", s));
         assert.deepEqual(s.fades, ["right"], at("loaded", s));
@@ -9096,7 +9264,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         await evalIn(`document.querySelector(".ptabs").scrollTo({ left: 0 })`);
         await tabsSettled();
         // The last view, opened by its shortcut while its tab is out of view
-        await evalIn(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "6", bubbles: true }))`);
+        await evalIn(
+          `document.dispatchEvent(new KeyboardEvent("keydown", { key: String(document.querySelectorAll(".ptabs button").length), bubbles: true }))`,
+        );
         await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
         await tabsSettled();
         s = await evalIn<Strip>(stripNow);
@@ -9114,8 +9284,8 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
 
         await evalIn(`getSelection().removeAllRanges()`);
         await tapOn("#tab-analysis", 900);
-        await tapOn("#tab-overview");
-        await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("view") === "overview"`));
+        await tapOn("#tab-usage");
+        await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("view") === "usage"`));
         assert.equal(await evalIn<string>(`getSelection().toString()`), "", `${lang}: a tap selected text`);
       }
       assert.deepEqual(pageErrors, []);
@@ -9125,7 +9295,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
-  test("on a phone Back, Forward, Refresh and Copy CSV are in the header's menu, which opens on a tap with its first item focused, does its actions, gives way to another pop-up, and closes on Escape or a tap outside, giving the focus back to its button", async () => {
+  test("on a phone Back, Forward, Refresh, Copy CSV and Settings, with its dot, are in the header's menu, which opens on a tap with its first item that can act focused, does its actions, gives way to another pop-up, and closes on Escape or a tap outside, giving the focus back to its button", async () => {
     assert.ok(cdp);
     clearErrors();
     await setViewport(390, 844, true);
@@ -9155,12 +9325,12 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       await waitFor(() => evalIn<boolean>(`!document.querySelector(".page-menu")`));
     };
     try {
-      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=light`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
       await openMenu();
       assert.deepEqual(await evalIn(menu), {
         role: "menu",
-        items: ["Back (off)", "Forward (off)", "Refresh", "Copy CSV"],
+        items: ["Back (off)", "Forward (off)", "Refresh", "Copy CSV", "Settings"],
         rows: [true],
         focused: "Refresh",
         onScreen: true,
@@ -9233,30 +9403,48 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         "Forward (off)",
         "Refresh",
         "Copy CSV",
+        "Settings",
       ]);
       await pick("Back");
-      await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("view") === "overview"`));
+      await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("view") === "usage"`));
       await openMenu();
       await pick("Forward");
       await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("view") === "analysis"`));
 
-      // The AI view has nothing to refresh or copy; its menu keeps Back and Forward
+      // The AI view has nothing to refresh or copy; its menu keeps Back, Forward and Settings
       await swipeTabs();
       await tabsSettled();
       await tapOn("#tab-ai");
       await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
       await openMenu();
-      assert.deepEqual((await evalIn<{ items: string[] }>(menu)).items, ["Back", "Forward (off)"]);
+      assert.deepEqual((await evalIn<{ items: string[] }>(menu)).items, ["Back", "Forward (off)", "Settings"]);
+      await evalIn(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+      await waitFor(() => evalIn<boolean>(`!document.querySelector(".page-menu")`));
 
-      // Opened afresh, the AI view has no step either way and its menu nothing to do: the button keeps its place,
-      // disabled, and says why
+      // Opened afresh, the AI view has no step either way; Settings is the menu's one item that acts. Without an admin
+      // key, the menu's button and its Settings item carry the settings dot. The dialog it opens gives the focus back
+      // to the menu's button.
       await goto(`http://127.0.0.1:${pluginPort}/?view=ai&lang=en&theme=light`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
+      const dots = `[".head-more .cfg-dot", ".page-menu .cfg-dot"].map((sel) => document.querySelector(sel)?.getClientRects().length > 0)`;
+      const noAdmin = await evalIn<boolean>(`Boolean(document.querySelector(".head-more .cfg-dot"))`);
+      assert.equal(noAdmin, !magpieStub?.hasAdmin);
       assert.deepEqual(
         await evalIn(
           `(() => { const b = document.querySelector(".head-more"); const r = b.getBoundingClientRect(); return [b.disabled, b.title, r.width, r.height]; })()`,
         ),
-        [true, "No more actions: there is no step to go back or forward to", 40, 40],
+        [false, "More actions", 40, 40],
+      );
+      await openMenu();
+      const ai = await evalIn<{ items: string[]; focused: string }>(menu);
+      assert.deepEqual([ai.items, ai.focused], [["Back (off)", "Forward (off)", "Settings"], "Settings"]);
+      assert.deepEqual(await evalIn(dots), [noAdmin, noAdmin]);
+      await pick("Settings");
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".cfg-modal"))`));
+      await evalIn(`document.querySelector(".cfg-close").click()`);
+      await waitFor(() => evalIn<boolean>(`!document.querySelector(".cfg-modal")`));
+      await waitFor(() => evalIn<boolean>(`document.activeElement === document.querySelector(".head-more")`)).catch(
+        () => assert.fail("the focus is not back on the menu's button"),
       );
       assert.deepEqual(pageErrors, []);
       assert.deepEqual(consoleErrors, []);
@@ -9265,7 +9453,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
-  test("at 1280px the header is drawn as before, in English and Chinese: every tab with its icon and full name at magpie's header sizes, Back, Forward and the actions as 26px icons, and no menu button; from 720px up a switch that does not fit at the tightest step scrolls with its labels and a fade, never dropping to icons", async () => {
+  test("at 1280px the header is drawn as before, in English and Chinese: every tab with its icon and full name at magpie's header sizes, Back, Forward and the actions as 26px icons, and no menu button; at 740px in English the tabs take their short names, the full ones as labels, and a switch that does not fit even then scrolls with its labels and a fade, never dropping to icons", async () => {
     clearErrors();
     const header = `(() => {
       const nav = document.querySelector(".ptabs");
@@ -9302,7 +9490,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       const tr = (k: string) => (lang === "zh" ? ZH[k] : k);
       await setViewport(1280, 800, false);
       await goto(
-        `http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=${lang}&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+        `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=${lang}&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
       );
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
       assert.deepEqual(await evalIn<Header>(header), {
@@ -9320,17 +9508,35 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await goto(`http://127.0.0.1:${pluginPort}/?view=ai&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
     await tabsSettled();
+    const short = PHONE_SHORT_KEYS.map((k) => k.split("@@")[0]);
+    const named = `[...document.querySelectorAll(".ptabs > button")].map((b) => b.getAttribute("aria-label"))`;
     const narrow = await evalIn<Header>(header);
-    const s = await evalIn<Strip>(stripNow);
-    assert.equal(narrow.step, "ptabs packed", JSON.stringify(narrow));
-    assert.ok(narrow.scrolls, JSON.stringify(narrow));
-    assert.equal(narrow.bar, 0, "the strip shows a scroll bar");
+    assert.ok(/^ptabs (cramped|packed) short$/.test(narrow.step), JSON.stringify(narrow));
+    assert.equal(narrow.scrolls, false, JSON.stringify(narrow));
+    const pad = narrow.step.includes("cramped") ? "8px 5px 12.5px" : "3px 5px 11.5px";
     assert.deepEqual(
       narrow.tabs,
-      PHONE_FULL_NAMES.map((x) => `icon ${x} | 3px 5px 11.5px 24`),
+      short.map((x) => `icon ${x} | ${pad} 24`),
+    );
+    assert.deepEqual(await evalIn(named), PHONE_FULL_NAMES);
+
+    // Tabs wider than even the short names at the tightest step leave the switch scrolling
+    await evalIn(
+      `document.head.insertAdjacentHTML("beforeend", "<style id=wide-tabs>.ptabs button > span { letter-spacing: 6px }</style>")`,
+    );
+    await waitFor(() => evalIn<boolean>(`document.querySelector(".ptabs").className === "ptabs packed short"`));
+    await tabsSettled();
+    const wide = await evalIn<Header>(header);
+    const s = await evalIn<Strip>(stripNow);
+    assert.ok(wide.scrolls, JSON.stringify(wide));
+    assert.equal(wide.bar, 0, "the strip shows a scroll bar");
+    assert.deepEqual(
+      wide.tabs,
+      short.map((x) => `icon ${x} | 3px 5px 11.5px 24`),
     );
     assert.ok(s.on.left >= s.left - 0.5 && s.on.right <= s.right + 0.5, JSON.stringify(s));
     assert.ok(s.fades.length > 0, JSON.stringify(s));
+    await evalIn(`document.getElementById("wide-tabs").remove()`);
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
   });
@@ -9345,7 +9551,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       const nav = document.querySelector(".ptabs");
       const labels = [...nav.querySelectorAll(":scope > button > span")];
       const steps = ${JSON.stringify(["", "plain", "short", "short plain"])};
-      const desk = ${JSON.stringify(["", "cramped", "crowded", "packed"])};
+      const desk = ${JSON.stringify(DESK_TAB_STEPS)};
       const list = ${phone} ? steps : desk;
       const was = nav.className;
       const texts = labels.map((s) => s.firstChild.nodeValue);
@@ -9370,8 +9576,8 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     type Fit = { step: number; want: number; on: number[]; thumb: number[]; font: string };
     for (const [width, phone, view] of [
       [430, true, "analysis"],
-      [660, true, "overview"],
-      [1000, false, "overview"],
+      [660, true, "usage"],
+      [1000, false, "usage"],
     ] as const) {
       await setViewport(width, 844, phone);
       await goto(`http://127.0.0.1:${pluginPort}/?view=${view}&period=7d&lang=en&theme=light`);
@@ -9398,9 +9604,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     blockCrossOriginFetch = true;
     try {
       await goto(`http://127.0.0.1:${proxyPort}/host`);
-      const overview = await waitFor(() => frameWhere(tabOn("Overview")), 8000);
+      const usage = await waitFor(() => frameWhere(tabOn("Usage")), 8000);
       const records = "?view=requests&mode=records&period=7d&lang=en&theme=light";
-      await evalIn(`window.__BEFORE_EXPORT = 1; location.search = ${JSON.stringify(records)}`, overview);
+      await evalIn(`window.__BEFORE_EXPORT = 1; location.search = ${JSON.stringify(records)}`, usage);
       const log = await waitFor(
         () =>
           frameWhere(
@@ -9521,7 +9727,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   /** Page expression: the open cause panel's cause, or null. */
   const openCause = `(document.querySelector(".fail-cause.open")?.dataset.cause ?? null)`;
 
-  test("failures: an account on hold behind failover is the first thing on the page, wide and on a phone, light and dark, in Chinese and English, and Overview's alert names it and leads there", async () => {
+  test("failures: an account on hold behind failover is the first thing on the page, wide and on a phone, light and dark, in Chinese and English, and Usage shows no alert line for it", async () => {
     assert.ok(ledger);
     clearErrors();
     const now = Date.now();
@@ -9569,15 +9775,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       }
 
       await setViewport(1316, 900, false);
-      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&lang=zh&theme=light`);
-      const alert = await waitFor(() =>
-        evalIn<string | null>(`document.querySelector(".alerts .alert-item.danger")?.textContent ?? null`),
-      );
-      assert.equal(alert, ZH["1 thing needs you: {item}"].replace("{item}", `Claude Code · ${HELD} ${ZH.Suspended}`));
-      await evalIn(`document.querySelector(".alerts .alert-item.danger").click()`);
-      await waitFor(() =>
-        evalIn<boolean>(`location.search.includes("view=anomalies") && Boolean(document.querySelector(".fail-item"))`),
-      );
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&lang=zh&theme=light`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .kpi-card"))`));
+      assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".alerts, .alert-item"))`), false);
       assert.deepEqual(pageErrors, []);
       assert.deepEqual(consoleErrors, []);
     } finally {
@@ -10100,9 +10300,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
         await sleep(300);
         assert.equal(await evalIn<number>("Math.round(scrollY)", sid), kept, `${label}: the page keeps still`);
         assert.equal(await evalIn<boolean>(inView, sid), false, `${label}: the log is out of view at ${kept}`);
-        await clickTab("Overview", sid);
+        await clickTab("Usage", sid);
         sid = await waitFor(
-          () => frameWhere(`${tabOn("Overview")} && Boolean(document.querySelector(".view-stage .kpi-card"))`),
+          () => frameWhere(`${tabOn("Usage")} && Boolean(document.querySelector(".view-stage .kpi-card"))`),
           8000,
         );
         await evalIn(`document.querySelectorAll(".head-steps button")[0].click()`, sid);
@@ -10542,7 +10742,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   /** The address that shows `thread` in `place`, in `lang` and `theme`. */
   const cardsAt = (thread: string, place: (typeof CARD_PLACES)[number], lang: string, theme: string): string => {
     const look = `lang=${lang}&theme=${theme}${theme === "dark" ? `&tk=${encodeURIComponent(DARK_TK)}` : ""}`;
-    const view = place.dock ? "view=overview&period=7d&coai=1" : "view=ai";
+    const view = place.dock ? "view=usage&period=7d&coai=1" : "view=ai";
     return `http://127.0.0.1:${pluginPort}/?${view}&thread=${thread}&${look}`;
   };
 
@@ -11265,7 +11465,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       { name: "AI page header", url: `?view=ai&${theme}`, input: "#ai-input", target: "header.bar", scope: ".ai-dock" },
       {
         name: "data view beside the dock",
-        url: `?view=overview&${theme}&coai=1`,
+        url: `?view=usage&${theme}&coai=1`,
         input: "#coai-input",
         target: ".view-stage",
         scope: "#coai-win",
@@ -11417,7 +11617,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     for (const c of cases) {
       await setViewport(c.w, c.h, c.mobile);
       clearErrors();
-      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&lang=en&${c.theme}&coai=1`);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&lang=en&${c.theme}&coai=1`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#coai-win #coai-input"))`));
       await pasteFiles("#coai-input", [
         fileExpr(
@@ -11567,9 +11767,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
             }
           };
 
-          await goto(url("view=overview"));
+          await goto(url("view=usage"));
           await ready("#key-tbody tr[aria-expanded]");
-          await expectTables("overview", [["Gateway key", "Cost"]]);
+          await expectTables("usage", [["Gateway key", "Cost"]]);
           const keyFigs = await openFirst("#key-tbody tr[aria-expanded]");
           assert.deepEqual(
             keyFigs,
@@ -11637,13 +11837,13 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
           assert.deepEqual(pivot, [], `${at} analysis`);
         }
       }
-      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=light`);
       await ready("#key-tbody tr[aria-expanded]");
-      await shot("phone-rank-overview-390-light-en");
+      await shot("phone-rank-usage-390-light-en");
 
       // Above a phone's width the tables keep every column and the open row no list
       await setViewport(1316, 900, false);
-      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=light`);
       await ready("#key-tbody tr[aria-expanded]");
       assert.deepEqual(
         (await evalIn<{ head: string[] }[]>(rankTables)).map((x) => x.head.length),
@@ -11662,7 +11862,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
-  test("on a phone Overview's key ranking picks the column it ranks by in a group of its own, and that column's header reverses the order, in English and Chinese", async () => {
+  test("on a phone Usage's key ranking picks the column it ranks by in a group of its own, and that column's header reverses the order, in English and Chinese", async () => {
     assert.ok(ledger);
     clearErrors();
     const now = Date.now();
@@ -11697,7 +11897,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       for (const lang of ["en", "zh"]) {
         const say1 = (x: string) => say(lang, x);
         await setViewport(390, 844, true);
-        await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=${lang}&theme=light`);
+        await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=${lang}&theme=light`);
         await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr[aria-expanded]"))`));
         const first = await evalIn<Ranking>(ranking);
         assert.deepEqual(
@@ -11733,7 +11933,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
 
         // Above a phone's width every header sorts the table, and the group is not drawn
         await setViewport(1316, 900, false);
-        await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=${lang}&theme=light`);
+        await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=${lang}&theme=light`);
         await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr[aria-expanded]"))`));
         assert.equal((await evalIn<Ranking>(ranking)).group, null, lang);
       }
@@ -11758,7 +11958,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     const url = (q: string) => `http://127.0.0.1:${pluginPort}/?${q}&period=7d&lang=en&theme=light`;
     try {
       await setViewport(390, 844, true);
-      await goto(url("view=overview"));
+      await goto(url("view=usage"));
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr[aria-expanded]"))`));
       assert.deepEqual(await evalIn(hidden), [], "the key ranking");
 
@@ -11804,7 +12004,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
-  test("on a phone Overview's tables of models, providers and a key's accounts scroll sideways with every column, the name held at the left and the cost whole beside it, in English and Chinese", async () => {
+  test("on a phone Usage's tables of models and a key's accounts scroll sideways with every column, the name held at the left and the cost whole beside it, in English and Chinese", async () => {
     assert.ok(ledger);
     clearErrors();
     const now = Date.now();
@@ -11847,24 +12047,24 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       for (const lang of ["en", "zh"]) {
         const say1 = (x: string) => say(lang, x);
         const url = (q: string) => `http://127.0.0.1:${pluginPort}/?${q}&period=7d&lang=${lang}&theme=light`;
-        await goto(url("view=overview"));
+        await goto(url("view=usage"));
         await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr[aria-expanded]"))`));
-        for (const x of check(await evalIn<Sideways[]>(sideways), [say1("Model"), say1("Provider")], lang)) {
+        for (const x of check(await evalIn<Sideways[]>(sideways), [say1("Model")], lang)) {
           assert.equal(x.head[1], say1("Cost"), `${lang} ${x.head}`);
         }
         await evalIn(
           `[...document.querySelectorAll(".view-stage .tbl:not(.phone-list) thead th:first-child")].find((th) => th.textContent.trim() === ${JSON.stringify(say1("Model"))}).closest(".subscription-card").scrollIntoView()`,
         );
-        await shot(`overview-tables-390-light-${lang}`);
+        await shot(`usage-tables-390-light-${lang}`);
         await evalIn(`document.querySelector("#key-tbody tr[aria-expanded]").click()`);
         await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr.sub .tbl tbody tr"))`));
-        const open = check(await evalIn<Sideways[]>(sideways), [say1("Model"), say1("Model"), say1("Provider")], lang);
+        const open = check(await evalIn<Sideways[]>(sideways), [say1("Model"), say1("Model")], lang);
         assert.ok(
           open.every((x) => x.head[1] === say1("Cost")),
           `${lang}: an open key`,
         );
 
-        await goto(url("view=overview&callerKey=k-admin"));
+        await goto(url("view=usage&callerKey=k-admin"));
         await waitFor(() =>
           evalIn<boolean>(
             `[...document.querySelectorAll(".view-stage .tbl thead th:first-child")].some((th) => th.textContent.trim() === ${JSON.stringify(say1("Account"))})`,
@@ -11882,7 +12082,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     }
   });
 
-  test("at 1316px Overview's model ids show whole while their tables fit their cards, light and dark, in English and Chinese", async () => {
+  test("at 1316px Usage's model ids show whole while their tables fit their cards, light and dark, in English and Chinese", async () => {
     assert.ok(ledger);
     clearErrors();
     const now = Date.now();
@@ -11891,7 +12091,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       await setViewport(1316, 900, false);
       for (const [theme, tk] of themes) {
         for (const lang of ["en", "zh"]) {
-          await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=${lang}&${tk}`);
+          await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=${lang}&${tk}`);
           await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody .model-name"))`));
           const names = await evalIn<
             { text: string; cut: boolean }[]
@@ -11908,7 +12108,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
             .filter((s) => s.offsetWidth && s.scrollWidth > s.clientWidth + 1).map((s) => s.scrollWidth + " > " + s.clientWidth)`);
           assert.deepEqual(over, [], `${theme} ${lang}`);
           if (theme === "light") {
-            await evalIn(`document.querySelector(".view-stage .cols").scrollIntoView({ block: "end" })`);
+            await evalIn(
+              `document.querySelector(".view-stage .tbl:not(.phone-list) .model-name").closest(".subscription-card").scrollIntoView({ block: "end" })`,
+            );
             await shot(`model-names-1316-light-${lang}`);
           }
         }
@@ -12069,13 +12271,13 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     ledger.merge(prefixedRows(now));
     const atEnd = `scrollY + document.documentElement.clientHeight >= document.documentElement.scrollHeight - 2`;
     try {
-      // A short window, so the overview scrolls far enough at either width
+      // A short window, so Usage scrolls far enough at either width
       for (const [width, mobile] of [
         [1316, false],
         [390, true],
       ] as const) {
         await setViewport(width, 480, mobile);
-        await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+        await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=light`);
         await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr"))`));
         assert.deepEqual(await evalIn(ball), { away: false, hit: true }, `${width} at the top`);
         await wheel(300);
@@ -12123,7 +12325,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     };
     try {
       await setViewport(1316, 480, false);
-      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=light`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr"))`));
       // from the top, wherever the step the address names was left, so the wheel's turns below stay short of the end
       await evalIn("scrollTo(0, 0)");
@@ -12216,7 +12418,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     clearErrors();
     await setViewport(390, 844, true);
     for (const lang of ["en", "zh"]) {
-      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=${lang}&theme=light`);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=${lang}&theme=light`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-open-settings]"))`));
       await evalIn(`document.querySelector("[data-open-settings]").click()`);
       await waitFor(() =>
@@ -12249,7 +12451,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     await setViewport(390, 844, true);
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, pageSession);
     try {
-      await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=light`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
       // A refresh's answer is held until the test lets it go, and counted once the page has shown it.
       await evalIn(`(() => {
@@ -12367,7 +12569,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     const layout = `[...document.querySelectorAll(".view-stage .kpi-card, .view-stage .subscription-card, .view-stage .section, .view-stage tr")]
       .filter((e) => e.getClientRects().length).slice(0, 60).map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.top) + ":" + Math.round(r.height); }).join(" ")`;
     const views = [
-      "view=overview",
+      "view=usage",
       "view=analysis",
       "view=requests&mode=sessions",
       "view=requests&mode=records",
@@ -12400,9 +12602,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
             }
           }
         }
-        // With a mouse the controls keep their size: the overview's links and sort headers
+        // With a mouse the controls keep their size: Usage's links and sort headers
         await setViewport(1316, 900, false);
-        await goto(`http://127.0.0.1:${pluginPort}/?view=overview&period=7d&lang=en&theme=light`);
+        await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=light`);
         await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr"))`));
         const sizes = await evalIn<number[]>(
           `[".kpi-sub .inline-link", ".kpi-head .kpi-link", ".view-stage thead .th-sort"].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().height))`,
@@ -12420,7 +12622,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
 
   /* ------------------------------ Account aliases ------------------------------ */
 
-  test("an account with an alias shows by it on Requests, Analysis, Failures and Overview with its own name in the tooltip, at 1316 and 390px in English and Chinese, is picked as a filter by its alias, and the filter outlasts an alias change", async () => {
+  test("an account with an alias shows by it on Requests, Analysis, Failures and Usage with its own name in the tooltip, at 1316 and 390px in English and Chinese, is picked as a filter by its alias, and the filter outlasts an alias change", async () => {
     assert.ok(ledger && magpieStub);
     const stub = magpieStub;
     clearErrors();
@@ -12512,7 +12714,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
           await check("analysis rows", ".aa-name .aa-link", "Ann desk");
           await goto(page("view=anomalies"));
           await check("needs-you item", ".fail-item .fi-who, .fail-item .fi-who-narrow", "Anthropic · Ann desk");
-          await goto(page("view=overview&td=account"));
+          await goto(page("view=usage&td=account"));
           await check("trend ranking", ".ranking .quota-name", "Ann desk");
 
           // Picked from Analysis's filters by its alias, and found by its own name too.
@@ -12579,7 +12781,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     const KEY = "magpie-insights.narrowNames";
     const page = (q: string, lang = "en", theme = "light") =>
       `http://127.0.0.1:${pluginPort}/?${q}&period=7d&lang=${lang}&theme=${theme}&tk=${encodeURIComponent(theme === "light" ? LIGHT_TK : DARK_TK)}`;
-    const overview = (lang = "en", theme = "light") => page("view=overview", lang, theme);
+    const overview = (lang = "en", theme = "light") => page("view=usage", lang, theme);
     const analysis = (lang = "en", theme = "light") => page("view=analysis&rows=model&cols=callerKey", lang, theme);
     /** The shown table whose first header reads `label`. */
     const find = (label: string) =>
@@ -12694,12 +12896,9 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       assert.deepEqual([wide.name > 100, cut.name], [true, 80], `narrowed from ${wide.name} to ${cut.name}`);
       assert.deepEqual([cut.copy, cut.cells], [cut.name, [cut.name]], JSON.stringify(cut));
       assert.equal(await evalIn<string | null>(`localStorage.getItem(${JSON.stringify(KEY)})`), "1");
-      // narrowed, it shows at the left edge too, and the provider table narrowed with it
+      // narrowed, it shows at the left edge too
       await scrollTo("Model", 0);
       assert.equal((await look("Model")).shown, true);
-      const provider = await look("Provider");
-      assert.deepEqual([provider.cut, provider.shown, provider.aligned], [true, true, true], JSON.stringify(provider));
-      assert.equal(provider.name, 80, "provider");
 
       // After a reload the column stays narrow, with its switch shown at the left edge.
       await goto(overview());

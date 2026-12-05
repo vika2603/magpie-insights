@@ -9,13 +9,13 @@ import { accounts } from "./accounts.ts";
 import { anomalies } from "./anomalies.ts";
 import { attentionForAi, causeForAi } from "./attention.ts";
 import { fetchTrace } from "./common.ts";
-import { overview } from "./overview.ts";
 import { requestsView } from "./requests.ts";
 import type { ViewContext } from "./types.ts";
+import { usage } from "./usage.ts";
 
 export async function buildCopyPacket(ctx: ViewContext): Promise<string> {
   const [ov, ac, an, sess, tr, names] = await Promise.all([
-    overview(ctx),
+    usage(ctx),
     accounts(ctx),
     anomalies(ctx),
     requestsView(ctx, { mode: "sessions", sort: "cost" }),
@@ -37,7 +37,6 @@ export async function buildCopyPacket(ctx: ViewContext): Promise<string> {
       hitRatePct: pctNum(ov.kpi.hitRate),
       avgCostUsd: round(ov.kpi.avgCost, 4),
     },
-    alerts: ov.alerts.map((a) => a.text),
     topKeys: ov.keys.slice(0, 10).map((x) => ({
       name: x.name,
       costUsd: round(x.cost, 2),

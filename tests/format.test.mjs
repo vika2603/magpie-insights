@@ -26,8 +26,8 @@ async function pageFormatters() {
 }
 
 const HOUR = 3600000;
-const overview = {
-  view: "overview",
+const usage = {
+  view: "usage",
   filter: { range: "custom", from: "2026-11-02", to: "2026-11-09", fromAt: "08:00", toAt: null },
   data: {
     kpi: {
@@ -54,7 +54,6 @@ const overview = {
     split: null,
     bigWrite: null,
     compare: null,
-    alerts: [],
     buckets: [],
     keys: [],
     models: [],
@@ -92,9 +91,9 @@ const asReceived = (state) => JSON.parse(JSON.stringify(state));
 test("the AI snapshot writes missing, large and timed values as the page shows them", async () => {
   const p = await pageFormatters();
   p.setLangSource(() => "en");
-  const summary = withLang("en", () => buildViewportContext(overview).summary);
-  const k = asReceived(overview).data.kpi;
-  assert.ok(summary.includes(`Time range: ${p.fmtRangeName(asReceived(overview).filter)}\n`), summary);
+  const summary = withLang("en", () => buildViewportContext(usage).summary);
+  const k = asReceived(usage).data.kpi;
+  assert.ok(summary.includes(`Time range: ${p.fmtRangeName(asReceived(usage).filter)}\n`), summary);
   assert.ok(
     summary.includes(`Estimated cost: ${p.fmtMoney(k.cost)} (avg per request ${p.fmtMoney(k.avgCost)})`),
     summary,
@@ -132,8 +131,8 @@ test("the AI snapshot writes missing, large and timed values as the page shows t
 test("the Chinese AI snapshot writes durations, rates, ranges and times as the Chinese page does", async () => {
   const p = await pageFormatters();
   p.setLangSource(() => "zh");
-  const summary = withLang("zh", () => buildViewportContext(overview).summary);
-  const page = asReceived(overview);
+  const summary = withLang("zh", () => buildViewportContext(usage).summary);
+  const page = asReceived(usage);
   for (const shown of [
     p.fmtRangeName(page.filter),
     p.fmtMs(page.data.kpi.avgTtft),

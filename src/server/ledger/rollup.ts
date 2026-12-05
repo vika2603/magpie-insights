@@ -18,7 +18,7 @@ import { CANCELED, FAILED, HANDED_ON, REJECTED } from "./table.ts";
 /** UTC days, counting today's, whose rows stay rows: views of the last week read no rollup. */
 export const ROW_DAYS = 8;
 
-/** Cache writes of this many tokens or more are shown on their own (the overview's largest write). */
+/** Cache writes of this many tokens or more are shown on their own (Usage's largest write). */
 export const BIG_WRITE = 100000;
 
 /** Rows kept per day by each record sort, so a record list's first page needs no saved segment. */
@@ -49,7 +49,7 @@ export function maxOf(tb: RowTable, i: number, key: RecordValue): number {
 
 /**
  * Whether row i stays a row: views list failures, rejections, cancels, retries and tries handed on
- * one by one, and the overview names the largest cache write.
+ * one by one, and Usage names the largest cache write.
  */
 export function rowLevel(tb: RowTable, i: number): boolean {
   return (tb.flags[i] & (REJECTED | FAILED | CANCELED | HANDED_ON)) !== 0 || tb.tries[i] > 1 || tb.cw[i] >= BIG_WRITE;

@@ -9,7 +9,7 @@ import { msg } from "../shared/i18n";
  * `narrow` buttons stay; the rest join "More" while unset.
  */
 export const VIEW_FILTERS: Record<Exclude<ViewId, "ai">, { pick: FilterKey[]; more: FilterKey[]; narrow?: number }> = {
-  overview: {
+  usage: {
     pick: ["callerKey", "model", "provider", "agent"],
     more: [
       "account",

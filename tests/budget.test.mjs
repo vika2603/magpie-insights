@@ -45,10 +45,10 @@ const LOAD_BUDGET = 105;
  * the rounds), and the KiB of its answer to a page that has the option lists.
  */
 const VIEW_BUDGETS = {
-  "overview, all days": ["view=overview&period=all", 3.7, 400],
-  "overview, 30 days": ["view=overview&period=30d", 1, 90],
-  "overview, a range cut within days": [
-    `view=overview&period=custom&from=${dateBefore(200)}&to=${dateBefore(100)}&fromAt=13:07&toAt=09:41`,
+  "usage, all days": ["view=usage&period=all", 3.7, 400],
+  "usage, 30 days": ["view=usage&period=30d", 1, 90],
+  "usage, a range cut within days": [
+    `view=usage&period=custom&from=${dateBefore(200)}&to=${dateBefore(100)}&fromAt=13:07&toAt=09:41`,
     1.4,
     170,
   ],

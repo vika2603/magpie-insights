@@ -16,6 +16,7 @@ import zlib from "node:zlib";
 import { AI_IMAGE_MAX_BYTES, AI_IMAGE_MAX_COUNT } from "../shared/aiImages.ts";
 import { TOKEN_FIELD, WRITE_FORMATS } from "../shared/constants.ts";
 import { localeTag, t } from "../shared/i18n.ts";
+import { resolveView } from "../shared/params.ts";
 import type { ConfigValues } from "../shared/types.ts";
 import { AiStore } from "./ai/index.ts";
 import type { ConfigStore } from "./config.ts";
@@ -134,7 +135,7 @@ const NAV_OPS: NavOp[] = [
     params: ["run", "ask", "shareVision"],
     when: (q) => q.get("run") === "1" && Boolean((q.get("ask") || "").trim()),
     run: async (ops, q) => {
-      const result = await ops.table.ask({ q, body: { coView: q.get("view") || "overview" } });
+      const result = await ops.table.ask({ q, body: { coView: resolveView(q) } });
       if ("follow" in result) q.set("thread", result.follow.id);
     },
   },

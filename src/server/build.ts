@@ -16,11 +16,11 @@ import {
   anomalies,
   dayOptions,
   filterOptions,
-  overview,
   requestsView,
+  usage,
   viewContext,
 } from "./views/index.ts";
-import { overviewSpans } from "./views/overview.ts";
+import { usageSpans } from "./views/usage.ts";
 
 export interface ViewState {
   filter: FilterState;
@@ -47,7 +47,7 @@ export interface BuildOptions {
 
 /**
  * Time spans of the ledger a view's data come from, end exclusive; the filter option lists are not
- * included. Overview reads the spans overviewSpans() names and accounts every row; analysis compares
+ * included. Usage reads the spans usageSpans() names and accounts every row; analysis compares
  * with the baseline its query `q` asks for, by `clock`; failures with the previous period and the
  * days its needs-you items are worked out from.
  */
@@ -60,7 +60,7 @@ export function ledgerSpans(
   clock: DayClock,
 ): TimeWindow[] {
   if (view === "accounts") return [{ start: -Infinity, end: Infinity }];
-  if (view === "overview") return overviewSpans(ui, win, clock, now);
+  if (view === "usage") return usageSpans(ui, win, clock, now);
   const spans: TimeWindow[] = [{ start: win.start, end: win.end }];
   if (view === "analysis") {
     const prev = baselineWindow(baselineOf(q, clock, now), ui, win, clock, now);
@@ -133,7 +133,7 @@ export async function build(
       });
       break;
     default:
-      data = await overview(ctx, { open: q.get("open") || "", trend: q.get("trend") || "" });
+      data = await usage(ctx, { open: q.get("open") || "", trend: q.get("trend") || "" });
       break;
   }
   const out: ViewState = {

@@ -1,18 +1,12 @@
-// Overview: totals, the time series, rankings by key, model, provider, agent and account, and
-// risk alerts.
+// Usage: totals, the time series, and rankings by key, model, provider, agent and account.
 
-import { type AccountNames, accountName } from "../../shared/accountNames.ts";
-import { attentionWho, CAUSES } from "../../shared/causes.ts";
 import type { DimensionId, FilterKey } from "../../shared/constants.ts";
-import { DAY, FILTERS, HOUR, NONE_KEY, SPLITS } from "../../shared/constants.ts";
+import { DAY, FILTERS, NONE_KEY, SPLITS } from "../../shared/constants.ts";
 import { onlyFilterValue } from "../../shared/filters.ts";
-import { t } from "../../shared/i18n.ts";
 import type { FilterState, Stat, TimeWindow } from "../../shared/types.ts";
 import { CostSum, costInto } from "../cost.ts";
 import { BIG_WRITE } from "../ledger/rollup.ts";
 import type { LedgerReader, RowTable } from "../ledger.ts";
-import { accountNames } from "../lookup.ts";
-import type { QuotasResponse } from "../magpie.ts";
 import type { Acc, Bucket, Rows, SplitValue } from "../stats.ts";
 import {
   add,
@@ -22,7 +16,6 @@ import {
   filterRows,
   finish,
   group,
-  isFailed,
   isRequest,
   isUsage,
   select,
@@ -30,9 +23,8 @@ import {
 } from "../stats.ts";
 import type { DayClock } from "../util.ts";
 import { addDays, dayStart, localDate, localStamp } from "../util.ts";
-import { attentionSpan, needsYou } from "./attention.ts";
 import { previousWindow } from "./baseline.ts";
-import { eventOf, fetchAccounts, gatewayKeys, headWindow, isAnomaly, mergeQuotas, oneOf, pace, sig } from "./common.ts";
+import { eventOf, gatewayKeys, isAnomaly, oneOf, sig } from "./common.ts";
 import { filtersOf } from "./filter.ts";
 import type {
   BigWrite,
@@ -43,11 +35,9 @@ import type {
   KeyDetail,
   MonthProjection,
   NamedStat,
-  NowData,
-  OverviewAlert,
-  OverviewData,
   SeriesOrder,
   ShareStat,
+  UsageData,
   ViewContext,
 } from "./types.ts";
 
@@ -170,97 +160,6 @@ function daysOf(win: TimeWindow, ui: FilterState, tb: RowTable): number | null {
   return (win.end - win.start) / DAY;
 }
 
-/** The window of the failures overviewAlerts() counts. */
-const alertWindow = (now: number): TimeWindow => ({ start: now - HOUR, end: now + 1 });
-
-/**
- * Alerts above the overview: what needs the reader now (attention.ts), whatever the filters; failures in the last
- * hour that no needs-you item names; accounts low on quota; keys near their budget.
- */
-function overviewAlerts(
-  tb: RowTable,
-  filters: FilterValues,
-  quotas: QuotasResponse,
-  gk: GatewayKeysResult,
-  needs: NowData,
-  names: AccountNames,
-  now = Date.now(),
-): OverviewAlert[] {
-  const alerts: OverviewAlert[] = [];
-  const worst = needs.open[0];
-  if (worst) {
-    const item = `${attentionWho(worst, names)} ${t(CAUSES[worst.cause].short)}`;
-    const n = needs.open.length;
-    alerts.push({
-      level: "danger",
-      text: n === 1 ? t("1 thing needs you: {item}", { item }) : t("{n} things need you: {item}", { n, item }),
-      to: { view: "anomalies" },
-    });
-  }
-  const lastHour = select(tb, alertWindow(now), filters);
-  const recentErrs = filterRows(lastHour, (tb, i) => isRequest(tb, i) && isFailed(tb, i)).idx;
-  const named = new Set(needs.open.filter((a) => a.scope.kind === "account").map((a) => a.scope.id));
-  let unnamed = 0;
-  for (let k = 0; k < recentErrs.length; k++) if (!named.has(DIMENSIONS.account.id(tb, recentErrs[k]))) unnamed++;
-  if (unnamed >= 3) {
-    alerts.push({
-      level: "warn",
-      text: t("Requests failed in the last hour: {n}", { n: unnamed }),
-      to: { view: "anomalies", period: "hours", hours: 1 },
-    });
-  }
-  // Accounts whose headline on the accounts view is low.
-  const lowQuotas: { name: string; left: number }[] = [];
-  for (const x of mergeQuotas(quotas.data).values()) {
-    if (filters.provider && x.provider !== filters.provider) continue;
-    const top = headWindow(
-      x.windows.map((w) => pace(w, now)),
-      (p) => p,
-    );
-    if (top?.status === "danger")
-      lowQuotas.push({
-        name: accountName(names, `${x.provider}/${x.user || ""}`, x.alias?.trim() || x.user || x.provider),
-        left: Math.round((100 - top.used) * 10) / 10,
-      });
-  }
-  if (lowQuotas.length) {
-    lowQuotas.sort((a, b) => a.left - b.left);
-    alerts.push({
-      level: "warn",
-      text: t("Account quota ≤ 15% remaining: {n} ({name} only {left}% left)", {
-        n: lowQuotas.length,
-        name: lowQuotas[0].name,
-        left: lowQuotas[0].left,
-      }),
-      to: { view: "accounts" },
-    });
-  }
-  const hotKeys: { name: string; pct: number; spent: boolean }[] = [];
-  for (const k of gk.keys || []) {
-    if (k.off || (filters.callerKey && k.id !== filters.callerKey)) continue;
-    for (const l of k.limits) {
-      if (!l.costLimit) continue;
-      const ratio = l.cost / l.costLimit;
-      if (l.spent || ratio >= 0.8) hotKeys.push({ name: k.name, pct: Math.round(ratio * 100), spent: l.spent });
-    }
-  }
-  if (hotKeys.length) {
-    hotKeys.sort((a, b) => b.pct - a.pct);
-    alerts.push({
-      level: hotKeys[0].spent ? "danger" : "warn",
-      text: hotKeys[0].spent
-        ? t("Gateway key budget ≥ 80% used: {n} ({name} exhausted)", { n: hotKeys.length, name: hotKeys[0].name })
-        : t("Gateway key budget ≥ 80% used: {n} ({name} {pct}%)", {
-            n: hotKeys.length,
-            name: hotKeys[0].name,
-            pct: hotKeys[0].pct,
-          }),
-      to: { view: "accounts" },
-    });
-  }
-  return alerts;
-}
-
 interface DimBucket {
   id: string;
   name: string;
@@ -354,15 +253,14 @@ function briefOf(b: KeyBreakdown): KeyBreakdownBrief {
   };
 }
 
-/** Extra overview section for a selected gateway key: its accounts (and its share of each), settings, limits and recent failures. */
+/** Usage's section for a selected gateway key: its accounts (and its share of each), settings, limits and recent failures. */
 function keyDetail(ctx: ViewContext, rows: Rows, gk: GatewayKeysResult): KeyDetail {
   const { ui, win } = ctx;
   const { tb } = rows;
   const others = filtersOf(ui);
   delete others.callerKey;
   const accountTotals = new Map(group(select(tb, win, others), "account").map((x) => [x.id, x.stat.cost]));
-  // How the key's requests ended: a try handed on ends none, and an account failing behind failover reaches Overview
-  // through the needs-you alert.
+  // How the key's requests ended: a try handed on ends none.
   const failed = Array.from(filterRows(rows, (tb, i) => !tb.handedOn[i] && isAnomaly(tb, i)).idx);
   return {
     accounts: group(rows, "account")
@@ -386,30 +284,26 @@ function keyDetail(ctx: ViewContext, rows: Rows, gk: GatewayKeysResult): KeyDeta
 }
 
 /**
- * The ledger spans overview() reads, end exclusive: its window, the previous period, the windows of
- * the series order and the alerts, and magpie's month so far.
+ * The ledger spans usage() reads, end exclusive: its window, the previous period, the window of the
+ * series order, and magpie's month so far.
  */
-export function overviewSpans(ui: FilterState, win: TimeWindow, clock: DayClock, now: number): TimeWindow[] {
+export function usageSpans(ui: FilterState, win: TimeWindow, clock: DayClock, now: number): TimeWindow[] {
   const prev = previousWindow(ui, win, clock, now);
   const month = { start: monthStart(clock, now), end: now + 1 };
-  return [win, ...(prev ? [prev] : []), orderWindow(now), alertWindow(now), attentionSpan(now), month];
+  return [win, ...(prev ? [prev] : []), orderWindow(now), month];
 }
 
 /** `open` expands one row of the key ranking; `trend` is a filter dimension to split the trend by besides SPLITS. */
-export async function overview(
+export async function usage(
   ctx: ViewContext,
   { open = "", trend = "" }: { open?: string; trend?: string } = {},
-): Promise<OverviewData> {
+): Promise<UsageData> {
   const { magpie, ledger, ui, win } = ctx;
-  const [gk, quotas, accList] = await Promise.all([
-    gatewayKeys(magpie),
-    magpie.quotas().catch((): QuotasResponse => ({ data: [] })),
-    fetchAccounts(magpie),
-  ]);
-  // Rows are read after the awaits: a merge meanwhile may move them.
+  const gk = await gatewayKeys(magpie);
+  // Rows are read after the await: a merge meanwhile may move them.
   const now = Date.now();
   const prev = previousWindow(ui, win, ctx.clock, now);
-  const tb = ledger.rowsFor(overviewSpans(ui, win, ctx.clock, now));
+  const tb = ledger.rowsFor(usageSpans(ui, win, ctx.clock, now));
   const filters = filtersOf(ui);
   const rows = select(tb, win, filters);
   const prevRows = prev ? select(tb, prev, filters) : null;
@@ -480,7 +374,7 @@ export async function overview(
   }
   collectLatency(kpiAcc, rows);
 
-  let compare: OverviewData["compare"] = null;
+  let compare: UsageData["compare"] = null;
   let prevKeyCost: Map<string, CostSum> | null = null;
   let prevModelCost: Map<string, CostSum> | null = null;
   if (prev && prevRows) {
@@ -505,7 +399,7 @@ export async function overview(
   const by: FilterKey | "" = oneOf(FILTERS, trend) && !oneOf(SPLITS, trend) ? trend : "";
   const s = series(rows, win, by ? [...SPLITS, by] : SPLITS);
   const known = gk.keys ? new Set(gk.keys.map((k) => k.id)) : null;
-  const split: OverviewData["split"] = splitCut
+  const split: UsageData["split"] = splitCut
     ? { evening: eveningCost.value(), night: kpi.cost - eveningCost.value() }
     : null;
 
@@ -529,22 +423,13 @@ export async function overview(
     })
     .sort((a, b) => b.cost - a.cost || b.calls - a.calls);
 
-  const data: OverviewData = {
+  const data: UsageData = {
     kpi,
     bucket: s.bucket,
     buckets: s.buckets,
     order: seriesOrder(ledger, tb, now),
     split,
     bigWrite,
-    alerts: overviewAlerts(
-      tb,
-      filters,
-      quotas,
-      gk,
-      needsYou(ledger, tb, accList, quotas.data ?? null, now),
-      accountNames(accList),
-      now,
-    ),
     compare,
     keys: finishedKeys,
     models: finishBuckets(modelsMap)

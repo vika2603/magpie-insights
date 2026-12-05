@@ -232,7 +232,7 @@ test("the built service runs under magpie's Bun: ping, a JSON view and a streame
     });
     assert.equal(view.ledger.rows, rows.length, stderr);
 
-    const page = await getBytes(port, "/?view=overview&lang=en", { "Accept-Encoding": "gzip, br" });
+    const page = await getBytes(port, "/?view=usage&lang=en", { "Accept-Encoding": "gzip, br" });
     assert.equal(page.headers["content-encoding"], "br");
     assert.match(zlib.brotliDecompressSync(page.body).toString(), /^<!doctype html>[\s\S]*<\/html>\n?$/);
 

@@ -12,11 +12,18 @@ import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
 interface AiChatViewProps {
   snapshot: AiBridgeSnapshot;
   actions: AiBridgeActions;
+  /** Called when the composer comes to hold text or images not sent yet, or no longer does. */
+  onDraft?: (held: boolean) => void;
 }
 
-export function AiChatView({ snapshot, actions }: AiChatViewProps) {
+export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
   const [draft, setDraft] = useState("");
   const att = useAttachments(snapshot);
+  const held = Boolean(draft.trim()) || att.images.length > 0;
+  useEffect(() => {
+    onDraft?.(held);
+    return () => onDraft?.(false);
+  }, [held, onDraft]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const autoScrollRef = useRef(true);

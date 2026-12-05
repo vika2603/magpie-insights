@@ -1127,19 +1127,19 @@ function CellDetail({
           <MenuItem
             onClick={() => {
               setMenu(null);
-              onGo({ view: "overview", ...fr, cell: null });
+              onGo({ view: "usage", ...fr, cell: null });
             }}
           >
-            {t("Filter this row in Overview")}
+            {t("Filter this row in Usage")}
           </MenuItem>
           {fc && (
             <MenuItem
               onClick={() => {
                 setMenu(null);
-                onGo({ view: "overview", ...fr, ...fc, cell: null });
+                onGo({ view: "usage", ...fr, ...fc, cell: null });
               }}
             >
-              {t("Filter this cell in Overview")}
+              {t("Filter this cell in Usage")}
             </MenuItem>
           )}
         </MenuPop>

@@ -18,7 +18,7 @@ export const PAGE_MENU = "pageMenu";
 
 /** The names a phone's view tabs show when the full names do not fit. */
 const SHORT_VIEW_NAMES: Record<ViewId, string> = {
-  overview: msg("Overview"),
+  usage: msg("Usage@@short view name"),
   analysis: msg("Analysis@@short view name"),
   requests: msg("Requests@@short view name"),
   accounts: msg("Accounts@@short view name"),
@@ -27,7 +27,7 @@ const SHORT_VIEW_NAMES: Record<ViewId, string> = {
 };
 
 /** The page's sticky header: Back and Forward, the view tabs, and the page's actions. On a phone, Back, Forward,
- * Refresh and Copy CSV move into the header's menu (app.css). */
+ * Refresh, Copy CSV and Settings move into the header's menu (app.css), which takes the settings dot. */
 export const PageHeader = memo(function PageHeader({
   steps,
   current,
@@ -41,6 +41,8 @@ export const PageHeader = memo(function PageHeader({
   onCopyTable,
   onOpenMenu,
   onOpenSettings,
+  newBuild,
+  onReload,
 }: {
   steps: StepAvailability;
   /** The view shown, or the one loading. */
@@ -55,9 +57,10 @@ export const PageHeader = memo(function PageHeader({
   onCopyTable: (btn: HTMLElement) => void;
   onOpenMenu: (btn: HTMLElement) => void;
   onOpenSettings: () => void;
+  /** The service serves another build of the page than this one, which a reload brings (uiBuild.ts). */
+  newBuild: boolean;
+  onReload: () => void;
 }) {
-  // The AI view's menu holds only Back and Forward; with neither to take, the button stays in place, disabled.
-  const menuEmpty = isAi && !steps.back && !steps.forward;
   return (
     <header className="bar">
       <div className="page-head">
@@ -120,8 +123,7 @@ export const PageHeader = memo(function PageHeader({
           <button
             type="button"
             className={`text head-more${menuOpen ? " on" : ""}`}
-            disabled={menuEmpty}
-            title={menuEmpty ? t("No more actions: there is no step to go back or forward to") : t("More actions")}
+            title={t("More actions")}
             aria-label={t("More actions")}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
@@ -129,10 +131,11 @@ export const PageHeader = memo(function PageHeader({
             onClick={(e) => onOpenMenu(e.currentTarget)}
           >
             <MoreIcon />
+            {!hasAdmin && <i className="cfg-dot" aria-label={t("Admin key not configured")} />}
           </button>
           <button
             type="button"
-            className="text cfg-btn"
+            className="text cfg-btn in-menu"
             data-open-settings
             title={t("Plugin connection, admin key, and default model settings (no manual JSON needed)")}
             aria-label={t("Settings")}
@@ -144,27 +147,39 @@ export const PageHeader = memo(function PageHeader({
           </button>
         </div>
       </div>
+      {newBuild && (
+        <div className="build-bar" role="status">
+          <span>{t("A new version of Insights is loaded")}</span>
+          <button type="button" className="btn-primary" onClick={onReload}>
+            {t("Reload")}
+          </button>
+        </div>
+      )}
     </header>
   );
 });
 
-/** The header's menu on a phone: Back, Forward, Refresh and Copy CSV. Its first item takes the focus; App closes the
- * menu on Escape or a tap outside, and the focus then goes back to the menu's button. */
+/** The header's menu on a phone: Back, Forward, Refresh, Copy CSV and Settings. Its first item that can act takes the
+ * focus; App closes the menu on Escape or a tap outside, and the focus then goes back to the menu's button. */
 export function PageMenu({
   anchor,
   steps,
   isAi,
+  hasAdmin,
   onStep,
   onRefresh,
   onCopyTable,
+  onOpenSettings,
   onClose,
 }: {
   anchor: PopAnchor;
   steps: StepAvailability;
   isAi: boolean;
+  hasAdmin: boolean;
   onStep: (delta: -1 | 1) => void;
   onRefresh: () => void;
   onCopyTable: (btn: HTMLElement) => void;
+  onOpenSettings: () => void;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -196,7 +211,7 @@ export function PageMenu({
     keepTabInside(e.currentTarget, e);
   };
 
-  const item = (name: string, icon: React.ReactNode, act: () => void, disabled = false) => (
+  const item = (name: string, icon: React.ReactNode, act: () => void, disabled = false, mark?: React.ReactNode) => (
     <button
       type="button"
       role="menuitem"
@@ -208,6 +223,7 @@ export function PageMenu({
     >
       {icon}
       <span>{name}</span>
+      {mark}
     </button>
   );
 
@@ -229,6 +245,17 @@ export function PageMenu({
           const btn = opener();
           if (btn) onCopyTable(btn);
         })}
+      {item(
+        t("Settings"),
+        <SettingsIcon />,
+        () => {
+          // The dialog gives the focus back to what had it, which is the menu's button once the menu is gone.
+          opener()?.focus({ preventScroll: true });
+          onOpenSettings();
+        },
+        false,
+        !hasAdmin && <i className="cfg-dot" aria-label={t("Admin key not configured")} />,
+      )}
     </div>
   );
 }

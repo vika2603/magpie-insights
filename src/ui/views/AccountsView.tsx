@@ -669,7 +669,7 @@ function AccountPanel({
               type="button"
               className="text action"
               data-focus-key="usage"
-              onClick={leaveBy(onGo, { view: "overview", ...drill })}
+              onClick={leaveBy(onGo, { view: "usage", ...drill })}
             >
               {t("Usage")}
             </button>
@@ -992,7 +992,7 @@ function KeyPanel({
               type="button"
               className="text action"
               data-focus-key="usage"
-              onClick={leaveBy(onGo, { view: "overview", callerKey: filterValueOf(item.id) })}
+              onClick={leaveBy(onGo, { view: "usage", callerKey: filterValueOf(item.id) })}
             >
               {t("Usage")}
             </button>

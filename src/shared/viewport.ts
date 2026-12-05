@@ -25,7 +25,16 @@ import {
   openIssuesText,
   requestsText,
 } from "./causes.ts";
-import { DIM_NAMES, FILTERS, METRIC_NAMES, type Metric, RATIO_METRICS, VIEWS, type ViewId } from "./constants.ts";
+import {
+  DEFAULT_VIEW,
+  DIM_NAMES,
+  FILTERS,
+  METRIC_NAMES,
+  type Metric,
+  RATIO_METRICS,
+  VIEWS,
+  type ViewId,
+} from "./constants.ts";
 import { filterCondition, filterText, filterValueName } from "./filters.ts";
 import {
   fmtClock,
@@ -38,7 +47,7 @@ import {
   fmtRangeName,
   fmtUntil,
 } from "./format.ts";
-import { msg, t } from "./i18n.ts";
+import { t } from "./i18n.ts";
 import type { FilterState } from "./types.ts";
 import type {
   AccountsData,
@@ -47,8 +56,8 @@ import type {
   FailuresData,
   FilterOptions,
   KeyLimitForecast,
-  OverviewData,
   RequestsData,
+  UsageData,
   ViewData,
   ViewDataMap,
 } from "./views.ts";
@@ -132,8 +141,8 @@ const accountItems = <T extends { id: string; name: string }>(
 ): T[] => list.map((x) => ({ ...x, name: accountForAi(names, x.id, x.name) }));
 
 function headOf(state: ViewportInput) {
-  const view = state.view || "overview";
-  const viewName = t(VIEW_NAMES[view] || msg("Overview"));
+  const view = state.view || DEFAULT_VIEW;
+  const viewName = t(VIEW_NAMES[view] || VIEW_NAMES[DEFAULT_VIEW]);
   const f = state.filter;
   const rangeText = fmtRangeName(f);
   const pills: string[] = [viewName];
@@ -166,7 +175,7 @@ interface ViewSnapshot {
   suggestions: ViewportSuggestion[];
 }
 
-function overviewSnapshot(d: OverviewData, { names }: ViewportInput): ViewSnapshot {
+function usageSnapshot(d: UsageData, { names }: ViewportInput): ViewSnapshot {
   const lines: string[] = [];
   const k = d.kpi;
   const unpriced = k.unpriced ? t(", {n} unpriced requests not included", { n: fmtCount(k.unpriced) }) : "";
@@ -244,10 +253,6 @@ function overviewSnapshot(d: OverviewData, { names }: ViewportInput): ViewSnapsh
         },
       )}`,
     );
-  }
-  if (d.alerts.length) {
-    lines.push(`\n${t("[Alerts at the top of the page]")}`);
-    for (const a of d.alerts) lines.push(`- [${a.level}] ${a.text}`);
   }
   if (d.buckets.length) {
     const nonZero = d.buckets.filter((b) => (b.cost || 0) > 0 || (b.calls || 0) > 0);
@@ -349,7 +354,7 @@ function overviewSnapshot(d: OverviewData, { names }: ViewportInput): ViewSnapsh
     {
       title: t("Explain cost and fluctuations"),
       prompt: t(
-        "Based on the overview data on screen, what is driving most of the cost, and why did it fluctuate vs. the previous period?",
+        "Based on the usage data on screen, what is driving most of the cost, and why did it fluctuate vs. the previous period?",
       ),
     },
     {
@@ -932,7 +937,7 @@ function defaultSuggestions(): ViewportSuggestion[] {
 
 /** Writers of the snapshot body by view; the AI view has none. */
 const SNAPSHOTS: { [V in Exclude<ViewId, "ai">]: (d: ViewDataMap[V], input: ViewportInput) => ViewSnapshot } = {
-  overview: overviewSnapshot,
+  usage: usageSnapshot,
   analysis: analysisSnapshot,
   requests: requestsSnapshot,
   accounts: accountsSnapshot,

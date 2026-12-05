@@ -166,7 +166,7 @@ function ListPickerPop({
   const name = anchor.name;
   const f = state.filter;
   const analysis = state.view === "analysis" ? state.data : undefined;
-  const overview = state.view === "overview" ? state.data : undefined;
+  const usage = state.view === "usage" ? state.data : undefined;
   const ai = state.view === "ai" ? state.data : undefined;
   const slots = useFilterSlots(state.view, f);
 
@@ -228,7 +228,7 @@ function ListPickerPop({
     if (name === "trend") {
       return {
         placeholder: t("Search dimensions"),
-        current: overview?.trend?.dim || "",
+        current: usage?.trend?.dim || "",
         items: FILTERS.filter((k) => !(API_DIMS as readonly string[]).includes(k)).map((k) => ({
           value: k,
           name: dimLabel(k),

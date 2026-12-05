@@ -1,6 +1,24 @@
-// Page URL parameters that are not view data. The service's view cache and the page's view cache
-// both key a view by the remaining parameters (`viewDataKey`), so they agree on when two URLs show
-// the same data.
+// Page URL parameters that are not view data, and the view an address opens. The service's view cache
+// and the page's view cache both key a view by the remaining parameters (`viewDataKey`), so they agree
+// on when two URLs show the same data.
+import { DEFAULT_VIEW, FILTERS, VIEW_IDS, type ViewId } from "./constants.ts";
+
+/**
+ * Parameters only Usage reads: its data parameters `open` (an expanded key row) and `trend` (a split by another
+ * dimension), its page-only `tm`, `td` (trend metric and dimension) and `ks` (key sort), and every filter.
+ */
+const USAGE_PARAMS: readonly string[] = ["open", "trend", "tm", "td", "ks", ...FILTERS];
+
+/**
+ * The view an address opens, read alike by the service and the page. Usage's addresses named it `overview` before it
+ * had its own id, so an `overview` address (or one without a view) that carries a parameter of Usage opens Usage. A
+ * view that does not exist opens the default.
+ */
+export function resolveView(q: URLSearchParams): ViewId {
+  const asked = q.get("view") || "overview";
+  if (asked === "overview" && USAGE_PARAMS.some((k) => q.get(k))) return "usage";
+  return (VIEW_IDS as readonly string[]).includes(asked) ? (asked as ViewId) : DEFAULT_VIEW;
+}
 
 /**
  * magpie's appearance and language, whether the page loads its script from the service (`ext`,
@@ -52,7 +70,7 @@ function isDataParam(name: string): boolean {
 }
 
 /** `view` plus the data parameters in a stable order. */
-export function viewDataKey(q: URLSearchParams, view = q.get("view") || "overview"): string {
+export function viewDataKey(q: URLSearchParams, view: string = resolveView(q)): string {
   const pairs: [string, string][] = [];
   for (const [k, v] of q) if (k !== "view" && isDataParam(k)) pairs.push([k, v]);
   pairs.sort((a, b) => {

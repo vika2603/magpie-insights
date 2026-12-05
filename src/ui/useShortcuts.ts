@@ -28,7 +28,8 @@ export interface ShortcutTargets {
 
 /**
  * The page's shortcuts: Cmd+K/Ctrl+K opens or closes the screen-sharing AI, Back and Forward as a browser binds
- * them, 1-6 switch view, / searches, r refreshes, and Escape closes what is open, innermost first.
+ * them, the number keys open the views in tab order, / searches, r refreshes, and Escape closes what is open,
+ * innermost first.
  */
 export function useShortcuts(targets: ShortcutTargets): void {
   const targetsRef = useRef(targets);
@@ -107,7 +108,7 @@ export function useShortcuts(targets: ShortcutTargets): void {
         void k.go({ sync: 1, page: k.query().get("page") });
         return;
       }
-      if (/^[1-6]$/.test(e.key)) {
+      if (/^[1-9]$/.test(e.key)) {
         const target = VIEWS[Number(e.key) - 1]?.[0];
         if (target && target !== k.view()) {
           e.preventDefault();

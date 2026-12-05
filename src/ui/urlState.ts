@@ -4,7 +4,7 @@ import { SHARES, type Share } from "../shared/analysisTable";
 import { isCause } from "../shared/causes";
 import { API_DIMS, type ApiDim, FILTERS, PERIOD_NAMES } from "../shared/constants";
 import { formatFilterValue, parseFilterValue } from "../shared/filters";
-import { APPEARANCE_PARAMS, UI_PARAMS } from "../shared/params";
+import { APPEARANCE_PARAMS, resolveView, UI_PARAMS } from "../shared/params";
 import type { FilterState } from "../shared/types";
 import { ACCOUNT_SORTS, type AccountSort, KEY_TABS, type KeyTab } from "./accountsOrder";
 import { ACCT_STATES, RANGE_PARAMS } from "./constants";
@@ -32,7 +32,7 @@ export interface LocalUi {
   /** The failures view shows its recently resolved items. */
   failResolved: boolean;
   acctState: string;
-  /** The accounts view's open row, `a:<account id>` or `k:<key id>`; `row` in the URL, as the overview's `open` is data. */
+  /** The accounts view's open row, `a:<account id>` or `k:<key id>`; `row` in the URL, as Usage's `open` is data. */
   open: string;
   acctSort: AccountSort;
   keyTab: KeyTab;
@@ -156,6 +156,11 @@ export function nextHref(current: URLSearchParams, ctx: HrefContext, changes: Ur
     memory = JSON.parse(current.get("m") || "{}");
   } catch {
     /* a hand-edited URL */
+  }
+  // A memory under `overview` from before Usage had its own id goes where its address opens (resolveView).
+  if (memory.overview && !memory.usage && resolveView(new URLSearchParams(memory.overview)) === "usage") {
+    memory.usage = memory.overview;
+    delete memory.overview;
   }
   const own = new URLSearchParams();
   const pageWide = new Set<string>([...APPEARANCE_PARAMS, "view", "m"]);

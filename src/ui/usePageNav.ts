@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ViewId } from "../shared/constants";
+import { DEFAULT_VIEW, type ViewId } from "../shared/constants";
 import { currentLang, t } from "../shared/i18n";
+import { resolveView } from "../shared/params";
 import type { LedgerStatus, LoadedPage, PageState, VersionResponse } from "../shared/types";
 import type { DayOption } from "../shared/views";
 import { setAccountNames } from "./accountNames";
@@ -20,6 +21,7 @@ import { usePoll } from "./poll";
 import { restoreScroll, stopRestore } from "./scrollRestore";
 import { forgetSteps, showStep } from "./stepMemory";
 import { call, failureMessage, initTransport, knownMode, mode, pageToken } from "./transport";
+import { newBuildAction, servesNewBuild, UI_BUILD } from "./uiBuild";
 import { type HeldVersions, jsonParams, nextHref, type UrlChanges, writeUrl } from "./urlState";
 import { ViewCache, viewKey } from "./viewCache";
 
@@ -52,6 +54,24 @@ const loadedAfresh = (): boolean => {
 /** The `data-focus-key` of the focused control, which a step keeps to focus it again on coming back. */
 const focusKey = (): string | undefined =>
   document.activeElement?.closest<HTMLElement>("[data-focus-key]")?.dataset.focusKey;
+
+/**
+ * `q` naming the view it opens (resolveView): an address of the former Overview page with Usage's parameters names
+ * Usage, so the address shows the view on screen. Whether it changed.
+ */
+function nameView(q: URLSearchParams): boolean {
+  const view = resolveView(q);
+  if (view === (q.get("view") || DEFAULT_VIEW)) return false;
+  q.set("view", view);
+  return true;
+}
+
+/** The page's address as it opens, naming the view it shows (nameView). */
+function openingAddress(): URLSearchParams {
+  const q = new URLSearchParams(window.location.search);
+  if (nameView(q)) writeUrl(q);
+  return q;
+}
 
 /** A page's address as its kept scroll position is filed under: without the position the address may carry. */
 const pageSearch = (q: URLSearchParams): string => {
@@ -93,7 +113,7 @@ function readInitialState(): PageState {
   } catch {
     /* falls through to the error state */
   }
-  return { view: "overview", source: t("Local magpie"), hasAdmin: false, error: t("Failed to parse page data") };
+  return { view: DEFAULT_VIEW, source: t("Local magpie"), hasAdmin: false, error: t("Failed to parse page data") };
 }
 
 /** What page navigation needs from the rest of the page. */
@@ -104,6 +124,8 @@ export interface PageNavHooks {
    * fresh answer for the step already shown, as a refresh's. */
   onShow: (next: PageState, q: URLSearchParams, sameStep: boolean) => void;
   toast: (text: string) => void;
+  /** The AI streams a reply or its composer holds a draft, which loading the page anew would cut off. */
+  aiBusy: () => boolean;
 }
 
 /**
@@ -121,7 +143,8 @@ export function usePageNav(hooks: PageNavHooks) {
   const clock = state.ledger?.clock;
   if (clock) setPageClock(clock);
   setAccountNames(state.names);
-  const queryRef = useRef(new URLSearchParams(window.location.search));
+  const [opening] = useState(openingAddress);
+  const queryRef = useRef(opening);
   const [navPos] = useState(() => takePosition(queryRef.current));
   // The position the page opens at: its entry's, else its address's. The page's own address then leaves it out, so
   // the addresses of its steps, which are compared and kept, never carry one (keepScroll keeps it apart).
@@ -155,6 +178,23 @@ export function usePageNav(hooks: PageNavHooks) {
     aiMeta: state.aiMeta,
     names: state.names,
   });
+  /** The build the service last said it serves (uiBuild.ts); `newBuild` once it is not this bundle's. */
+  const servedRef = useRef(state.build);
+  const [newBuild, setNewBuild] = useState(() => servesNewBuild(UI_BUILD, state.build));
+  /** Takes in the build a fresh answer names; whether it is another build than this bundle's. */
+  const noteBuild = useCallback((served: string | undefined): boolean => {
+    if (!served) return false;
+    servedRef.current = served;
+    const other = servesNewBuild(UI_BUILD, served);
+    setNewBuild(other);
+    return other;
+  }, []);
+  /** What a fetch-mode step or answer does while the service may serve another build (uiBuild.ts newBuildAction). */
+  const newBuildFor = useCallback(
+    (served: string | undefined, byReader: boolean) =>
+      newBuildAction({ own: UI_BUILD, served, mode: "fetch", byReader, aiBusy: byReader && hooksRef.current.aiBusy() }),
+    [],
+  );
   const loadedAtRef = useRef(Date.now());
   const inflightRef = useRef<AbortController | null>(null);
   const cacheRef = useRef(new ViewCache());
@@ -252,6 +292,24 @@ export function usePageNav(hooks: PageNavHooks) {
     [keepPosition, navPos, scheduleBusy, startLoading],
   );
 
+  /**
+   * Fetch mode: loads the page at `search` as a document in place of this one, which brings the build the service now
+   * serves. Steps of this document are not carried over; `y`, when given, is the scroll position the page opens at in
+   * place of the one `search` names.
+   */
+  const loadDocument = useCallback(
+    (search: string, view: string, y?: number) => {
+      const q = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+      q.delete("sync");
+      if (y !== undefined && y > 0) q.set("y", String(Math.round(y)));
+      else if (y !== undefined) q.delete("y");
+      scheduleBusy(LOADING_DELAY_MS);
+      startLoading(view, `?${q}`);
+      window.location.replace(`?${q}`);
+    },
+    [scheduleBusy, startLoading],
+  );
+
   const focusActive = useCallback((changes: UrlChanges = {}) => {
     if (!FOCUS_PARAMS.some((k) => changes[k])) return;
     requestAnimationFrame(() => {
@@ -293,6 +351,7 @@ export function usePageNav(hooks: PageNavHooks) {
       adopt(heldRef.current, next);
 
       const nextQ = new URLSearchParams(nextSearch.slice(1));
+      nameView(nextQ);
       const savedY = Number(nextQ.get("y")) || 0;
       nextQ.delete("sync");
       nextQ.delete("y");
@@ -345,6 +404,8 @@ export function usePageNav(hooks: PageNavHooks) {
   const prefetchView = useCallback(
     (viewId: string) => {
       if (knownMode() !== "fetch" || !viewId || viewId === stateRef.current.view || viewId === "ai") return;
+      // The next step loads the new build as a page.
+      if (servesNewBuild(UI_BUILD, servedRef.current)) return;
       if (prefetchTimerRef.current) window.clearTimeout(prefetchTimerRef.current);
       prefetchTimerRef.current = window.setTimeout(() => {
         prefetchTimerRef.current = null;
@@ -381,6 +442,8 @@ export function usePageNav(hooks: PageNavHooks) {
         leavingY?: number;
         leavingFocus?: string;
         restore?: boolean;
+        /** The page's own update, not a step the reader took (uiBuild.ts newBuildAction). */
+        auto?: boolean;
       },
     ) => {
       const cache = cacheRef.current;
@@ -393,15 +456,30 @@ export function usePageNav(hooks: PageNavHooks) {
       inflightRef.current?.abort();
       const ac = new AbortController();
       inflightRef.current = ac;
+      /**
+       * Whether the step, once the service is known to serve another build than this bundle's, was left to be loaded as
+       * a page or kept as it is. A cached answer is older than what the page last heard, so only a fresh one is noted.
+       */
+      const leftForNewBuild = (next: PageState, fresh: boolean): boolean => {
+        if (fresh) noteBuild(next.build);
+        const action = newBuildFor(servedRef.current, !step.auto);
+        if (action === "load") loadDocument(nextSearch, target);
+        else if (action === "keep") {
+          clearBusy();
+          stopLoading();
+        }
+        return action !== "apply";
+      };
       try {
         if (cached) {
+          if (leftForNewBuild(cached.state, false)) return;
           applyNavState(cached.state, nextSearch, changes, same, step);
           if (cache.isFresh(key)) return;
-          // Shown at once; replaced quietly when the fresh copy arrives.
+          // Shown at once; replaced quietly when the fresh copy arrives, unless it is another build's.
           const next = await call<PageState>("json", jsonParams(nextSearch, held()), {
             signal: ac.signal,
           }).catch(() => null);
-          if (!next || ac.signal.aborted) return;
+          if (!next || ac.signal.aborted || noteBuild(next.build)) return;
           adopt(heldRef.current, next);
           cache.put(key, next);
           if (viewKey(`?${queryRef.current}`) === key)
@@ -418,7 +496,7 @@ export function usePageNav(hooks: PageNavHooks) {
             signal: ac.signal,
           });
         }
-        if (ac.signal.aborted) return;
+        if (ac.signal.aborted || leftForNewBuild(next, true)) return;
         adopt(heldRef.current, next);
         cache.put(key, next);
         applyNavState(next, nextSearch, changes, same, step);
@@ -432,11 +510,12 @@ export function usePageNav(hooks: PageNavHooks) {
         if (inflightRef.current === ac) inflightRef.current = null;
       }
     },
-    [applyNavState, clearBusy, scheduleBusy, startLoading, stopLoading],
+    [applyNavState, clearBusy, loadDocument, newBuildFor, noteBuild, scheduleBusy, startLoading, stopLoading],
   );
 
+  /** `opts.auto`: the page's own update, such as a refresh on coming back into view, not a step the reader took. */
   const go = useCallback(
-    async (changes: UrlChanges, opts: { keepRangeBack?: boolean; replace?: boolean } = {}) => {
+    async (changes: UrlChanges, opts: { keepRangeBack?: boolean; replace?: boolean; auto?: boolean } = {}) => {
       if (prefetchTimerRef.current) {
         window.clearTimeout(prefetchTimerRef.current);
         prefetchTimerRef.current = null;
@@ -455,9 +534,13 @@ export function usePageNav(hooks: PageNavHooks) {
         navigate(changes.sync ? hrefFor({ ...withScroll, token: pageToken() }) : nextSearch, target, newStep);
         return;
       }
-      await load(nextSearch, target, changes, same, { newStep, leavingY, leavingFocus: focusKey() });
+      // Once the service is known to serve another build, the reader's step loads it without fetching first.
+      const known = newBuildFor(servedRef.current, !opts.auto);
+      if (known === "load") loadDocument(nextSearch, target);
+      else if (known === "apply")
+        await load(nextSearch, target, changes, same, { newStep, leavingY, leavingFocus: focusKey(), auto: opts.auto });
     },
-    [hrefFor, load, navigate],
+    [hrefFor, load, loadDocument, navigate, newBuildFor],
   );
 
   /** Back (-1) or Forward (1) through the page's steps (see navHistory.ts). */
@@ -472,7 +555,11 @@ export function usePageNav(hooks: PageNavHooks) {
       if (!step) return;
       setSteps(stepsRef.current.availability());
       setPrevRange(null);
-      const target = new URLSearchParams(step.search.slice(1)).get("view") || "overview";
+      const target = resolveView(new URLSearchParams(step.search.slice(1)));
+      if (newBuildFor(servedRef.current, true) === "load") {
+        loadDocument(step.search, target, step.y);
+        return;
+      }
       await load(step.search, target, {}, target === stateRef.current.view, {
         newStep: false,
         y: step.y,
@@ -480,7 +567,7 @@ export function usePageNav(hooks: PageNavHooks) {
         restore: true,
       });
     },
-    [load],
+    [load, loadDocument, newBuildFor],
   );
   const goRef = useRef(go);
   goRef.current = go;
@@ -491,16 +578,18 @@ export function usePageNav(hooks: PageNavHooks) {
     if (inflightRef.current || knownMode() !== "fetch") return;
     const search = `?${queryRef.current}`;
     const next = await call<PageState>("json", jsonParams(search, held())).catch(() => null);
-    if (!next || inflightRef.current || `?${queryRef.current}` !== search) return;
+    // Another build's answer is kept from this bundle, which may not draw it; the bar offers the reload.
+    if (!next || noteBuild(next.build) || inflightRef.current || `?${queryRef.current}` !== search) return;
     adopt(heldRef.current, next);
     cacheRef.current.put(viewKey(search), next);
     loadedAtRef.current = Date.now();
     setState(next);
-  }, []);
+  }, [noteBuild]);
 
-  // Live traffic fetches itself; the AI view has no data of this kind.
+  // Live traffic fetches itself; the AI view has no data of this kind. Once the service serves another build, the
+  // page's data stays as it is until the reader reloads.
   const followsData =
-    state.view !== "ai" && !state.error && !(isLoaded(state, "requests") && state.data.mode === "live");
+    !newBuild && state.view !== "ai" && !state.error && !(isLoaded(state, "requests") && state.data.mode === "live");
   usePoll(followsData, VERSION_POLL_MS, async () => {
     const shown = stateRef.current;
     if (knownMode() !== "fetch" || inflightRef.current) return;
@@ -511,7 +600,8 @@ export function usePageNav(hooks: PageNavHooks) {
     // Aliases changed in magpie reach the page with the next answer.
     const nv = heldRef.current.names?.version;
     if (nv !== undefined) q.set("nv", nv);
-    const { changed } = await call<VersionResponse>("version", q);
+    const { changed, build } = await call<VersionResponse>("version", q);
+    if (noteBuild(build)) return;
     // While the startup read goes on, its progress shows even when the days it reads lie outside the view.
     if (changed || (shown.ledger && ledgerLoading(shown.ledger))) await refreshShown();
   });
@@ -563,8 +653,14 @@ export function usePageNav(hooks: PageNavHooks) {
 
   /** On the page coming back into view: the shown view read again if it was loaded over two minutes ago. */
   const syncIfStale = useCallback(() => {
-    if (Date.now() - loadedAtRef.current > 120_000 && stateRef.current.view !== "ai") void goRef.current({ sync: 1 });
+    if (Date.now() - loadedAtRef.current > 120_000 && stateRef.current.view !== "ai")
+      void goRef.current({ sync: 1 }, { auto: true });
   }, []);
+
+  /** The page loaded anew where it is, for the build the service now serves; the reader asks for it on the bar. */
+  const reloadNewBuild = useCallback(() => {
+    loadDocument(`?${queryRef.current}`, stateRef.current.view, window.scrollY);
+  }, [loadDocument]);
 
   return {
     state,
@@ -585,5 +681,7 @@ export function usePageNav(hooks: PageNavHooks) {
     setUiParam,
     listsVersion,
     syncIfStale,
+    newBuild,
+    reloadNewBuild,
   };
 }

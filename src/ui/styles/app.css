@@ -184,7 +184,8 @@ header.bar {
   border-radius: 999px;
   background: var(--amber);
 }
-/* The menu button shows only on a phone, where its menu (PageMenu) holds Back, Forward, Refresh and Copy CSV */
+/* The menu button shows only on a phone, where its menu (PageMenu) holds Back, Forward, Refresh, Copy CSV and
+   Settings, and the button takes Settings' dot */
 .head-global .head-more {
   display: none;
 }
@@ -330,6 +331,25 @@ header.bar {
   }
 }
 
+/* Under the header's line while the service serves another build of the page (uiBuild.ts): what happened and the
+   reload that brings it, in view however far the page is scrolled */
+.build-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 4px;
+  padding: 5px 5px 5px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--card-2);
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.build-bar .btn-primary {
+  flex: none;
+  margin-left: auto;
+}
+
 /* The header's menu (PageMenu), in rows a finger can tap */
 .page-menu {
   padding: 4px;
@@ -359,6 +379,14 @@ header.bar {
 }
 .page-menu button:disabled svg {
   color: inherit;
+}
+.page-menu .cfg-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 999px;
+  background: var(--amber);
 }
 
 /* ============================== Layer 2: in-page context toolbar (filters + page actions) ============================== */
@@ -557,7 +585,7 @@ td .brand-inline {
   }
 }
 
-/* ============================== 4-level text hierarchy and Overview KPI cards ============================== */
+/* ============================== 4-level text hierarchy and Usage KPI cards ============================== */
 .section {
   display: flex;
   align-items: baseline;
@@ -935,7 +963,6 @@ tbody tr[tabindex]:hover td {
   margin-left: 3px;
   vertical-align: -1px;
 }
-.alert-item .arrow-icon,
 .ai-quick-row-arrow .arrow-icon {
   margin-left: 0;
 }
@@ -1368,7 +1395,7 @@ span.cell-name {
     display: inline-flex;
   }
 }
-/* A model id in Overview's tables shows whole while its table has room: the rows of one provider differ only past
+/* A model id in Usage's tables shows whole while its table has room: the rows of one provider differ only past
    its prefix, and the caps above would cut them there. Wrapped in .cut, it still gives way before the table outgrows
    its card. Narrower, where .cut does not give way, it keeps those caps, so its row's cost stays beside it. */
 @media (min-width: 721px) {
@@ -2262,40 +2289,6 @@ td.sess-cell .folder-tag {
   }
 }
 
-/* Top anomaly / quota warning bar */
-.alerts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 8px 0 4px;
-}
-.alert-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 11px;
-  border-radius: 8px;
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-  border: 1px solid transparent;
-  transition: filter 0.12s;
-}
-.alert-item:hover {
-  filter: brightness(1.05);
-}
-.alert-item.danger {
-  background: var(--red-soft);
-  color: var(--red-ink);
-  border-color: color-mix(in srgb, var(--red) 28%, transparent);
-}
-.alert-item.warn {
-  background: var(--amber-soft);
-  color: var(--amber-ink);
-  border-color: color-mix(in srgb, var(--amber) 28%, transparent);
-}
-
 /* Change from the previous period */
 .delta {
   font-size: 10.5px;
@@ -2765,7 +2758,7 @@ a:hover {
     font-size: 16px;
   }
 
-  /* Overview's 5 KPI tiles: two per row, the 5th stretched across */
+  /* Usage's 5 KPI tiles: two per row, the 5th stretched across */
   .kpis {
     grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));

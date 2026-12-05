@@ -68,7 +68,7 @@ function variants(l) {
   const out = [];
   for (const p of periods) {
     for (const q of [p, `${p}&model=${encodeURIComponent(model)}`]) {
-      out.push(["overview", q], ["analysis", q], ["anomalies", q], ["accounts", q], ["requests", `${q}&mode=sessions`]);
+      out.push(["usage", q], ["analysis", q], ["anomalies", q], ["accounts", q], ["requests", `${q}&mode=sessions`]);
     }
     out.push(
       ["analysis", `${p}&rows=session&cols=day&metric=p95Ms`],

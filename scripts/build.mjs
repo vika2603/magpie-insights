@@ -7,6 +7,10 @@
 // - Service and plugin entry: bundles src/server/main.ts and src/plugin/index.ts as Node ESM
 //   dist/server.mjs and dist/index.mjs. server.mjs reads the page outputs from its own
 //   directory, so both must be in dist/.
+// - The page's build id, a hash of its bundle, is written into the bundle in place of a placeholder
+//   (src/ui/uiBuild.ts); the service reads it back to name the bundle's file and to tell the page
+//   which build it serves (src/server/page.ts).
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +25,9 @@ const NODE_ENTRIES = [
 ];
 const DIST_DIR = path.join(ROOT, "dist");
 const watch = process.argv.includes("--watch");
+/** What precedes the build id in the bundle; src/ui/uiBuild.ts and src/server/page.ts read it after this. */
+const BUILD_MARK = "insights-build:";
+const BUILD_PLACEHOLDER = `${BUILD_MARK}${"0".repeat(16)}`;
 
 function writeOutputs(result) {
   const files = result.outputFiles || [];
@@ -37,7 +44,9 @@ function writeOutputs(result) {
 
   // Keep a </script> in the content from closing the script tag early when inlined into <script>
   const safeJs = jsFile.text.replace(/<\/script/gi, "<\\/script");
-  fs.writeFileSync(path.join(DIST_DIR, "ui.js"), safeJs);
+  if (!safeJs.includes(BUILD_PLACEHOLDER)) throw new Error("[build] the page bundle has no build placeholder");
+  const id = crypto.createHash("sha256").update(safeJs).digest("hex").slice(0, 16);
+  fs.writeFileSync(path.join(DIST_DIR, "ui.js"), safeJs.replaceAll(BUILD_PLACEHOLDER, `${BUILD_MARK}${id}`));
 
   const jsKb = (Buffer.byteLength(safeJs) / 1024).toFixed(1);
   const cssKb = (Buffer.byteLength(css) / 1024).toFixed(1);
@@ -79,6 +88,7 @@ const options = {
   jsx: "automatic",
   define: {
     "process.env.NODE_ENV": watch ? '"development"' : '"production"',
+    __UI_BUILD__: JSON.stringify(BUILD_PLACEHOLDER),
   },
   plugins: [pageDictionary, emitPlugin],
 };

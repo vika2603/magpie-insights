@@ -201,7 +201,7 @@ test("a needs-you item's requests are found by its newest message's first senten
 
 /* ------------------------------ The banned account ------------------------------ */
 
-test("criterion 1: a 403 'on hold' try handed on to an account that answered opens one item for the held account, and Overview and Accounts name it", async () => {
+test("criterion 1: a 403 'on hold' try handed on to an account that answered opens one item for the held account, and Accounts names it", async () => {
   const now = Date.now();
   const l = ledgerOf(banRows(now));
   const magpie = accountsMagpie(["x@a", "y@a"]);
@@ -218,15 +218,6 @@ test("criterion 1: a 403 'on hold' try handed on to an account that answered ope
   const blocked = d.causes.find((g) => g.cause === "blocked");
   assert.deepEqual([blocked.failed, blocked.rescued, blocked.openItems, d.causes[0].cause], [0, 1, 1, "blocked"]);
   assert.equal(d.health.failed, 0);
-
-  const ov = withLang("zh", () => build(magpie, l, "overview", new URLSearchParams("period=today")));
-  const alert = (await ov).data.alerts[0];
-  assert.equal(alert.level, "danger");
-  assert.deepEqual(alert.to, { view: "anomalies" });
-  assert.equal(
-    alert.text,
-    withLang("zh", () => t("1 thing needs you: {item}", { item: `Claude Code · x@a ${t("Suspended")}` })),
-  );
 
   const acc = (await build(magpie, l, "accounts", new URLSearchParams("period=7d"))).data;
   const x = acc.accounts.find((a) => a.id === "claude-code/x@a");

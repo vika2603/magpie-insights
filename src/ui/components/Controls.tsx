@@ -100,7 +100,7 @@ export function SegGroup<T extends string>({
 
 /* Navigation glyphs drawn as magpie's sidebar icons: a 20-unit box at 16px, 1.6 stroke, round caps. The analysis,
    accounts and assistant glyphs are magpie's own Usage (bar chart), Providers (key) and Sessions (speech bubble)
-   icons. */
+   icons; Usage's is a line rising over a baseline, apart from Analysis' bars. */
 const TAB_GLYPHS: Record<string, React.ReactNode> = {
   overview: (
     <>
@@ -110,6 +110,7 @@ const TAB_GLYPHS: Record<string, React.ReactNode> = {
       <rect x="11.5" y="11.5" width="5" height="5" rx="1.2" />
     </>
   ),
+  usage: <path d="M3.5 16.5h13M4.5 13l3.5-4 3 2.5 4.5-6" />,
   analysis: <path d="M4 15.5v-7M8 15.5v-11M12 15.5v-5M16 15.5V6.5" />,
   requests: <path d="M8 5.5h8M8 10h8M8 14.5h8M4 5.5h.01M4 10h.01M4 14.5h.01" />,
   accounts: (
@@ -124,7 +125,8 @@ const TAB_GLYPHS: Record<string, React.ReactNode> = {
   ai: <path d="M4 4.5h12v8H9l-4 3v-3H4z" />,
 };
 
-function TabIcon({ id }: { id: string }) {
+/** A view's tab glyph, as its tab shows it. */
+export function TabIcon({ id }: { id: string }) {
   return (
     <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
       <g fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -134,8 +136,9 @@ function TabIcon({ id }: { id: string }) {
   );
 }
 
-/** The classes that tighten the view switch, one step at a time, as magpie's header does to its .seg. */
-const TAB_STEPS = ["", "cramped", "crowded", "packed"];
+/** The classes that tighten the view switch, one step at a time, as magpie's header does to its .seg; the last two
+ * write the short names, which keep every tab on a narrow desktop header. */
+const TAB_STEPS = ["", "cramped", "crowded", "packed", "cramped short", "packed short"];
 /** On a phone every tab keeps its text, at a size for a finger: full names with icons, full names alone, short
  * names with icons, then short names alone. */
 const PHONE_TAB_STEPS = ["", "plain", "short", "short plain"];

@@ -100,15 +100,15 @@ test("filters: the view cache keys each spelling of a filter apart", () => {
   assert.equal(key("model=m1&lang=en"), key("model=m1&lang=zh"));
 });
 
-test("filters: a key's detail on the overview needs exactly one key; quota-only accounts follow provider exclusions", async () => {
+test("filters: a key's detail on Usage needs exactly one key; quota-only accounts follow provider exclusions", async () => {
   const now = Date.now() - HOUR;
   const rows = [req(now, { callerKeyId: "k1" }), req(now + 1, { callerKeyId: "k2", callerKeyName: "K2" })];
-  const overviewOf = async (query) =>
-    (await build(stubMagpie(), ledgerOf(rows), "overview", new URLSearchParams(`period=7d&${query}`))).data;
-  assert.ok((await overviewOf("callerKey=k1")).key);
-  assert.equal((await overviewOf("callerKey=k1,k2")).key, undefined);
-  assert.equal((await overviewOf("callerKey=!k1")).key, undefined);
-  assert.equal((await overviewOf("callerKey=k1,k2")).kpi.calls, 2);
+  const usageOf = async (query) =>
+    (await build(stubMagpie(), ledgerOf(rows), "usage", new URLSearchParams(`period=7d&${query}`))).data;
+  assert.ok((await usageOf("callerKey=k1")).key);
+  assert.equal((await usageOf("callerKey=k1,k2")).key, undefined);
+  assert.equal((await usageOf("callerKey=!k1")).key, undefined);
+  assert.equal((await usageOf("callerKey=k1,k2")).kpi.calls, 2);
 
   const magpie = stubMagpie({
     quotas: async () => ({
@@ -171,7 +171,7 @@ test("filters: a value is named by its option, an unknown one by its id, and a s
 test("filters: the AI snapshot names every value of a list and marks values left out", () => {
   const ctx = withLang("en", () =>
     buildViewportContext({
-      view: "overview",
+      view: "usage",
       filter: { range: "today", callerKey: "k1,k2", model: "!m1", provider: "claude" },
       lists: { callerKey: [{ id: "k1", name: "team-a" }], model: [{ id: "m1", name: "Model One" }] },
     }),

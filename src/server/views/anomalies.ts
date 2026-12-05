@@ -167,7 +167,7 @@ export async function anomalies(
       accs.set(cause, g);
     }
     const b = slot.get(bucketKey(tb, i));
-    // Counted as Overview counts them (stats.ts add): a local rejection as blocked, a try handed on as rescued.
+    // Counted as Usage counts them (stats.ts add): a local rejection as blocked, a try handed on as rescued.
     const handedOn = tb.handedOn[i] === 1;
     if (isRejected(tb, i)) {
       g.blocked++;

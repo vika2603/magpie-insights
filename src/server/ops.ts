@@ -6,7 +6,7 @@ import type { ViewId } from "../shared/constants.ts";
 import { FILTERS, VIEW_IDS } from "../shared/constants.ts";
 import { fmtRangeName } from "../shared/format.ts";
 import { currentLang, localeTag, t } from "../shared/i18n.ts";
-import { viewDataKey } from "../shared/params.ts";
+import { resolveView, viewDataKey } from "../shared/params.ts";
 import type {
   AiImageRef,
   AiThreadView,
@@ -46,6 +46,7 @@ import type { Ledger } from "./ledger.ts";
 import { currentNames } from "./lookup.ts";
 import type { MagpieSource } from "./magpie.ts";
 import { ApiError, Magpie, TextError } from "./magpie.ts";
+import { uiBuild } from "./page.ts";
 import { createSessionReader, defaultSessionSources, type SessionSources } from "./sessions.ts";
 import { errorCode, localDate, safeErrorMessage } from "./util.ts";
 import { buildCopyPacket, dayOptions, filterOptions, filtersOf, parseFilter, viewContext } from "./views/index.ts";
@@ -192,7 +193,7 @@ const KEY_SOURCES: readonly MagpieSource[] = ["admin/gateway-keys", "admin/accou
 
 /** The answers of magpie each view reads besides the ledger (views/*.ts). */
 export const MAGPIE_SOURCES: Record<ViewId, readonly MagpieSource[]> = {
-  overview: ["quotas", ...KEY_SOURCES],
+  usage: KEY_SOURCES,
   analysis: [],
   requests: ["trace", "accounts"],
   accounts: ["quotas", "quotas/history", "trace", ...KEY_SOURCES],
@@ -347,14 +348,14 @@ export function createOps(options: OpsOptions): Ops {
 
   /** A view's state and the HTTP status to send it with, leaving out the parts the page holds current. */
   const state = async (q: URLSearchParams, held: Held): Promise<PageAnswer> => {
-    const requested = q.get("view") || "";
-    const view: ViewId = isView(requested) ? requested : "overview";
+    const view = resolveView(q);
     const base = {
       view,
       source: sourceLabel(),
       hasAdmin: magpie.hasAdmin,
       settings: settingsView(),
       at: new Date().toLocaleTimeString(localeTag(), { hour12: false }),
+      build: uiBuild(),
     };
     try {
       if (view !== "ai") await ledger.freshen(FRESH_MS, FRESH_WAIT_MS);
@@ -406,8 +407,8 @@ export function createOps(options: OpsOptions): Ops {
 
   /** The view's full table as CSV, every row for its filters, and the status to send it with. */
   const exportOf = async (q: URLSearchParams): Promise<{ status: number; body: TableExport }> => {
-    const view = q.get("view") || "";
-    if (!isView(view) || view === "ai") return { status: 400, body: { error: t("This view has no table to copy.") } };
+    const view = resolveView(q);
+    if (view === "ai") return { status: 400, body: { error: t("This view has no table to copy.") } };
     if (!ledger.ready) return { status: 503, body: { error: t("Local copy of request records is not ready yet") } };
     try {
       return { status: 200, body: await exportTable(magpie, ledger, view, q) };
@@ -722,8 +723,7 @@ export function createOps(options: OpsOptions): Ops {
     // view again when it did. magpie's answers the view reads are asked for again once their TTL is
     // over, so a change of them shows at a later ask.
     version: async ({ q }) => {
-      const requested = q.get("view") || "";
-      const view: ViewId = isView(requested) ? requested : "overview";
+      const view = resolveView(q);
       const given = (name: string): number => Number(q.get(name) || Number.NaN);
       const lv = given("lv");
       const mv = given("mv");
@@ -737,7 +737,12 @@ export function createOps(options: OpsOptions): Ops {
         const namesChanged = q.has("nv") && q.get("nv") !== (await currentNames(magpie)).version;
         changed = !Number.isFinite(lv) || !Number.isFinite(mv) || magpieChanged || ledgerChanged || namesChanged;
       }
-      return ok({ changed, ledgerVersion: ledger.version, magpieVersion: magpieVersion() } satisfies VersionResponse);
+      return ok({
+        changed,
+        ledgerVersion: ledger.version,
+        magpieVersion: magpieVersion(),
+        build: uiBuild(),
+      } satisfies VersionResponse);
     },
   };
 

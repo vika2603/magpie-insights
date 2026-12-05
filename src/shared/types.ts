@@ -416,6 +416,8 @@ export interface VersionResponse {
   changed: boolean;
   ledgerVersion: number;
   magpieVersion: number;
+  /** The build of the page the service serves, as PageBase's `build`. */
+  build: string;
 }
 
 /** A view's full table as CSV for copying (the `export` operation), or why it could not be written. */
@@ -429,6 +431,11 @@ interface PageBase {
   at?: string;
   /** API token of the page document; JSON answers leave it out. */
   token?: string;
+  /**
+   * The build of the page the service serves, the id in its bundle's name (src/server/page.ts); a page of another
+   * build loads the new one (src/ui/uiBuild.ts).
+   */
+  build?: string;
   /**
    * The AI models, those of them that read images, and the threads; `version` changes only with them, and JSON answers
    * leave them out while the page has it.

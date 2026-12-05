@@ -217,7 +217,7 @@ async function readSession() {
 }
 
 for (;;) {
-  const state = await get("view=overview&period=today").catch(() => null);
+  const state = await get("view=usage&period=today").catch(() => null);
   if (state?.body.ledger?.rows) {
     const loadMs = performance.now() - started;
     Bun.gc(true);

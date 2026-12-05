@@ -55,8 +55,8 @@ test("folders: a session's folder named by magpie's trace is kept with the saved
   assert.equal(pivot.dims.folder, "Project folder");
   const zh = await withLang("zh", () => dataOf(gone, back, "analysis", "period=all&rows=folder"));
   assert.equal(zh.rows.find((r) => r.id === "").name, "（无项目目录）");
-  assert.equal((await dataOf(gone, back, "overview", "period=all&folder=work%2Fapp")).kpi.calls, 101);
-  assert.equal((await dataOf(gone, back, "overview", "period=all&folder=!work%2Fapp")).kpi.calls, 201);
+  assert.equal((await dataOf(gone, back, "usage", "period=all&folder=work%2Fapp")).kpi.calls, 101);
+  assert.equal((await dataOf(gone, back, "usage", "period=all&folder=!work%2Fapp")).kpi.calls, 201);
   assert.deepEqual(
     filterOptions(back)
       .folder.map((o) => o.id)

@@ -6,11 +6,11 @@ import * as esbuild from "esbuild";
 // The reader's zone; magpie's stamps below are at +08:00.
 process.env.TZ = "UTC";
 
-/** The overview's helpers with the page language set to English: bundled, since page sources import without extensions. */
-async function loadOverview() {
+/** Usage's helpers with the page language set to English: bundled, since page sources import without extensions. */
+async function loadUsage() {
   const out = await esbuild.build({
     stdin: {
-      contents: `export { activeSpan } from "./src/ui/views/OverviewView.tsx"; export { setLangSource } from "./src/shared/i18n.ts";`,
+      contents: `export { activeSpan } from "./src/ui/views/UsageView.tsx"; export { setLangSource } from "./src/shared/i18n.ts";`,
       resolveDir: fileURLToPath(new URL("..", import.meta.url)),
       loader: "ts",
     },
@@ -27,7 +27,7 @@ async function loadOverview() {
 }
 
 test("a key's active hours show its first and last request in the reader's zone, over hours and over days alike", async () => {
-  const { activeSpan } = await loadOverview();
+  const { activeSpan } = await loadUsage();
   const first = "2026-12-03T23:30:00+08:00";
   const last = "2026-12-04T07:10:00+08:00";
   assert.equal(activeSpan({ bucket: "hour", first, last }), "12-03 15:30–23:10");

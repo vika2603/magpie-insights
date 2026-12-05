@@ -4,7 +4,7 @@ import { build, ledgerSpans } from "../src/server/build.ts";
 import { withLang } from "../src/server/lang.ts";
 import { Ledger } from "../src/server/ledger.ts";
 import { viewContext } from "../src/server/views/filter.ts";
-import { monthProjection } from "../src/server/views/overview.ts";
+import { monthProjection } from "../src/server/views/usage.ts";
 import { fmtMoney } from "../src/shared/format.ts";
 import { viewDataKey } from "../src/shared/params.ts";
 import { buildViewportContext } from "../src/shared/viewport.ts";
@@ -20,11 +20,11 @@ function efforts() {
   return ledgerOf(rows);
 }
 
-const overviewOf = async (l, query) => (await build(stubMagpie(), l, "overview", new URLSearchParams(query))).data;
+const usageOf = async (l, query) => (await build(stubMagpie(), l, "usage", new URLSearchParams(query))).data;
 
-test("overview trend split by another dimension: the buckets carry it for the values the chart draws, and the rest is summed", async () => {
+test("usage trend split by another dimension: the buckets carry it for the values the chart draws, and the rest is summed", async () => {
   const l = efforts();
-  const d = await overviewOf(l, "period=7d&trend=effort");
+  const d = await usageOf(l, "period=7d&trend=effort");
   const drawn = ["e0", "e1", "e2", "e3", "e4", "e5", "e6", "e7"];
   assert.equal(d.trend.dim, "effort");
   assert.deepEqual(
@@ -41,7 +41,7 @@ test("overview trend split by another dimension: the buckets carry it for the va
   assert.equal(inBuckets.get("e0"), 10);
 
   for (const trend of ["model", "day", "nope", ""]) {
-    const plain = await overviewOf(l, `period=7d&trend=${trend}`);
+    const plain = await usageOf(l, `period=7d&trend=${trend}`);
     assert.equal(plain.trend, undefined, trend);
     assert.ok(
       plain.buckets.every((b) => !("effort" in b)),
@@ -50,16 +50,16 @@ test("overview trend split by another dimension: the buckets carry it for the va
   }
 });
 
-test("the trend split is view data: the service and page caches key an overview by it", () => {
+test("the trend split is view data: the service and page caches key Usage by it", () => {
   assert.notEqual(
-    viewDataKey(new URLSearchParams("view=overview&trend=effort")),
-    viewDataKey(new URLSearchParams("view=overview")),
+    viewDataKey(new URLSearchParams("view=usage&trend=effort")),
+    viewDataKey(new URLSearchParams("view=usage")),
   );
 });
 
-test("overview rankings send only the figures the page and the AI read", async () => {
+test("usage rankings send only the figures the page and the AI read", async () => {
   const l = efforts();
-  const d = await overviewOf(l, "period=7d&trend=effort");
+  const d = await usageOf(l, "period=7d&trend=effort");
   const ranked = ["calls", "cost", "errors", "id", "name", "tokens"];
   const fields = (rows) => [...new Set(rows.flatMap((x) => Object.keys(x)))].sort();
   assert.deepEqual(fields(d.keys), [
@@ -124,14 +124,14 @@ test("month-end projection: magpie's month by its day clock, the cost so far, an
   assert.equal(projection(Date.parse("2026-12-31T22:00:00Z")).month, "2027-01");
 });
 
-test("on the 31st, a row merged into the first hour of magpie's month changes the spans the overview reads", () => {
+test("on the 31st, a row merged into the first hour of magpie's month changes the spans Usage reads", () => {
   const now = Date.parse("2026-12-31T12:00:00Z");
   const l = new Ledger({ now: () => now, page: async () => ({ rows: [] }) });
   l.adoptClock({ offset: 0, shift: 0 });
   l.merge([req(now - HOUR)]);
   const q = new URLSearchParams("period=today");
   const { ui, win } = viewContext(stubMagpie(), l, q, now);
-  const spans = ledgerSpans("overview", ui, win, now, q, l.clock);
+  const spans = ledgerSpans("usage", ui, win, now, q, l.clock);
   const v = l.version;
   assert.equal(l.changedSince(v, spans), false);
   // Before the series order's 30 days, which start at 12:00 on the 1st.
@@ -139,50 +139,37 @@ test("on the 31st, a row merged into the first hour of magpie's month changes th
   assert.equal(l.changedSince(v, spans), true);
 });
 
-test("the overview carries the month's projection, and the AI snapshot states it", async () => {
+test("Usage carries the month's projection, and the AI snapshot states it", async () => {
   const now = Date.now();
   const l = ledgerOf([req(now - 60_000, { cost: 3 })]);
-  const d = await overviewOf(l, "period=7d");
+  const d = await usageOf(l, "period=7d");
   assert.equal(d.month.month, l.date(0).slice(0, 7));
   assert.ok(d.month.projected >= d.month.spent);
   const summary = withLang(
     "en",
-    () => buildViewportContext({ view: "overview", filter: { range: "7d" }, data: d }).summary,
+    () => buildViewportContext({ view: "usage", filter: { range: "7d" }, data: d }).summary,
   );
   const line = summary.split("\n").find((x) => x.startsWith("- This month"));
   assert.ok(line, summary);
   assert.ok(line.includes(withLang("en", () => fmtMoney(d.month.projected))), line);
 });
 
-test("overview alerts: what needs the reader comes first whatever the filters, and failures in the last hour only when no item names them", async () => {
+test("Usage has no alert line and reads no quotas, even while an account needs the reader", async () => {
   const now = Date.now();
   const onHold =
     "Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai/restricted";
   const held = [1, 2, 3].map((k) => req(now - k * 60_000, { providerAccount: "x@a", status: 403, err: onHold }));
-  const other = [4, 5, 6].map((k) => req(now - k * 60_000, { providerAccount: "z@a", status: 502, err: "boom" }));
-  const alertsOf = async (rows, query = "period=today") =>
-    withLang(
-      "en",
-      async () => (await build(stubMagpie(), ledgerOf(rows), "overview", new URLSearchParams(query))).data.alerts,
-    );
-
-  const named = await alertsOf(held);
-  assert.deepEqual(named, [
-    { level: "danger", text: "1 thing needs you: Claude · x@a Suspended", to: { view: "anomalies" } },
-  ]);
-  assert.deepEqual(await alertsOf(held, "period=yesterday&callerKey=k9"), named);
-
-  const both = await alertsOf([...held, ...other]);
-  assert.deepEqual(
-    both.map((a) => [a.level, a.text, a.to]),
-    [
-      ["danger", "1 thing needs you: Claude · x@a Suspended", { view: "anomalies" }],
-      // The three on x@a are the item's: the alert counts the other three.
-      ["warn", "Requests failed in the last hour: 3", { view: "anomalies", period: "hours", hours: 1 }],
-    ],
-  );
-  const two = await alertsOf([...held, req(now - 60_000, { providerAccount: "w@a", status: 401, err: "" })]);
-  assert.equal(two[0].text, "2 things need you: Claude · x@a Suspended");
+  let quotas = 0;
+  const magpie = stubMagpie({
+    quotas: async () => {
+      quotas += 1;
+      return { data: [] };
+    },
+  });
+  const d = (await build(magpie, ledgerOf(held), "usage", new URLSearchParams("period=today"))).data;
+  assert.equal(d.kpi.errors, 3);
+  assert.equal("alerts" in d, false);
+  assert.equal(quotas, 0);
 });
 
 test("a gateway key's recent failures are how its requests ended: a 529 handed on to an account that answered is none", async () => {
@@ -202,7 +189,7 @@ test("a gateway key's recent failures are how its requests ended: a 529 handed o
     );
   }
   rows.push(req(now + 10 * 60_000, { status: 502, err: "boom" }));
-  const d = await overviewOf(ledgerOf(rows), "period=24h&callerKey=k1");
+  const d = await usageOf(ledgerOf(rows), "period=24h&callerKey=k1");
   assert.equal(d.kpi.errors, 1);
   assert.equal(d.key.failedTotal, d.kpi.errors);
   assert.deepEqual(

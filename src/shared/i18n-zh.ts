@@ -160,9 +160,6 @@ export const ZH: Record<string, string> = {
   "{used}% used, outpacing {elapsed}% time elapsed": "已用 {used}%，快于时间进度 {elapsed}%",
   Unlimited: "不限量",
   "{used}% used, {elapsed}% time elapsed": "已用 {used}%，时间过去 {elapsed}%",
-  "Gateway key budget ≥ 80% used: {n} ({name} {pct}%)": "{n} 个网关 Key 预算已用 ≥ 80%（{name} {pct}%）",
-  "Gateway key budget ≥ 80% used: {n} ({name} exhausted)": "{n} 个网关 Key 预算已用 ≥ 80%（{name} 已用完）",
-  "Account quota ≤ 15% remaining: {n} ({name} only {left}% left)": "{n} 个账号额度剩余 ≤ 15%（{name} 仅剩 {left}%）",
   "Previous 24h": "前 24 小时",
   "Previous 30d": "前 30 天",
   "Previous 7d": "前 7 天",
@@ -192,7 +189,6 @@ export const ZH: Record<string, string> = {
   Analysis: "多维分析",
   "Failures & retries": "失败与重试",
   "Client cancellation": "客户端中断",
-  Overview: "总览",
   Success: "成功",
   "Requests & sessions": "明细与会话",
   Yesterday: "昨天",
@@ -249,8 +245,8 @@ export const ZH: Record<string, string> = {
     "结合会话关联的项目目录，总结哪些工程最消耗额度。",
   "Based on each model's avg cost per request, cache hit rate, and latency in the current time range, suggest model selection optimizations.":
     "结合当前范围下各模型的单次均价、缓存命中和延迟，给出选型优化建议。",
-  "Based on the overview data on screen, what is driving most of the cost, and why did it fluctuate vs. the previous period?":
-    "结合我当前看到的总览数据，说明费用主要烧在谁身上、比上周期为何波动？",
+  "Based on the usage data on screen, what is driving most of the cost, and why did it fluctuate vs. the previous period?":
+    "结合我当前看到的用量数据，说明费用主要烧在谁身上、比上周期为何波动？",
   "Based on the individual request records currently filtered, find common patterns among slow, high-cost, or failed requests.":
     "结合我当前筛选出的逐条请求明细，找出耗时高、费用高或失败的共同特征。",
   "Propose immediate fix": "给出立刻止血方案",
@@ -719,8 +715,8 @@ export const ZH: Record<string, string> = {
   "Pivot this cell": "透视这一格",
   "Filter to this cell and pivot it by {row} × {col}": "筛选到这一格，再按 {row} × {col} 透视",
   "Break down by": "拆分维度",
-  "Filter this cell in Overview": "在总览中筛选这一格",
-  "Filter this row in Overview": "在总览中筛选这一行",
+  "Filter this cell in Usage": "在用量中筛选这一格",
+  "Filter this row in Usage": "在用量中筛选这一行",
   "Rejected {n} times": "拦截 {n} 次",
   Metric: "指标",
   "Filter by this item": "按这一项筛选",
@@ -810,7 +806,6 @@ export const ZH: Record<string, string> = {
   "No cost limit": "没有费用限额",
   "Active keys: {n}": "活跃 Key {n}",
   "Active hours: {span}": "活跃时段 {span}",
-  "Click a row to show only that provider": "点一行只看该供应商",
   "Click a bar to drill into that period; hover an item on the right to highlight its bar segments":
     "点柱子下钻时段，悬停右侧项高亮对应柱段",
   "Accounts used": "用到的账号",
@@ -819,7 +814,6 @@ export const ZH: Record<string, string> = {
   "View sessions": "看会话",
   "View session details": "看会话明细",
   "View costliest requests": "看最贵请求",
-  "View high-cost sessions": "看高耗会话",
   "System + tools {pct}": "系统+工具 {pct}",
   "Cache read ÷ total input": "缓存读 ÷ 总输入",
   "Gateway key usage ranking": "网关 Key 用量排行",
@@ -960,7 +954,6 @@ export const ZH: Record<string, string> = {
     "对比{label}：费用 {cost}，请求 {calls}，Token {tokens}，命中率 {hitRate}，首字 {ttft}",
   "This month ({month}): {spent} so far; at {rate} a day over the last {days} days, about {projected} by its end":
     "本月（{month}）：已花费 {spent}；按最近 {days} 天日均 {rate} 计，月底约 {projected}",
-  "[Alerts at the top of the page]": "【顶部预警】",
   "[Gateway key usage ranking ({n} total, top 15 listed)]": "【网关 Key 用量排行（共 {n} 个，列前 15 个）】",
   ", previous period {cost}": "，上周期 {cost}",
   ", main model {model}({share})": "，主力 {model}({share})",
@@ -1035,6 +1028,7 @@ export const ZH: Record<string, string> = {
   Forward: "前进",
   "Back ({keys})": "后退（{keys}）",
   "Forward ({keys})": "前进（{keys}）",
+  "Usage@@short view name": "用量",
   "Analysis@@short view name": "分析",
   "Requests@@short view name": "明细",
   "Accounts@@short view name": "账号",
@@ -1045,7 +1039,8 @@ export const ZH: Record<string, string> = {
   "Cooling@@short account state": "冷却",
   "Off@@short account state": "停用",
   "More actions": "更多操作",
-  "No more actions: there is no step to go back or forward to": "暂无更多操作：没有可后退或前进的步骤",
+  "A new version of Insights is loaded": "洞察已更新到新版本",
+  Reload: "重新加载",
   Change: "变化",
   "Copy as an image": "复制为图片",
   "Save as an image": "保存为图片",
@@ -1503,9 +1498,6 @@ export const ZH: Record<string, string> = {
   "A session opened in Requests & sessions shows what was asked and answered, as magpie on this machine keeps it. When off, it shows only the session's requests.":
     "在明细与会话中展开会话时，显示本机 magpie 保存的提问与回答；关闭后只显示该会话的请求。",
   // Failures & retries
-  "1 thing needs you: {item}": "1 件事需要你处理：{item}",
-  "{n} things need you: {item}": "{n} 件事需要你处理：{item}",
-  "Requests failed in the last hour: {n}": "近 1 小时 {n} 个请求失败",
   "Account suspended": "账号被封或暂停",
   "The provider suspended this account; every request sent to it is refused.":
     "上游停用了这个账号，发到它的请求都会被拒绝。",

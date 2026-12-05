@@ -42,14 +42,14 @@ test("views, AI and API requests with the page's token, and page loads, keep the
     seen++;
   };
   const get = await listen(t, { magpie: stubMagpie({ models: async () => [] }), ledger });
-  assert.equal((await get(`/?format=json&view=overview&token=${TOKEN}`)).status, 200);
+  assert.equal((await get(`/?format=json&view=usage&token=${TOKEN}`)).status, 200);
   assert.equal((await get(`/?format=ai-delete&thread=none&token=${TOKEN}`)).status, 200);
   assert.equal((await get(`/?format=ping&token=${TOKEN}`)).status, 200);
   assert.equal(seen, 3);
-  assert.equal((await get("/?format=json&view=overview&token=stale")).status, 403);
+  assert.equal((await get("/?format=json&view=usage&token=stale")).status, 403);
   assert.equal((await get("/favicon.ico")).status, 404);
   assert.equal(seen, 3);
-  assert.equal((await get("/?view=overview")).status, 200);
+  assert.equal((await get("/?view=usage")).status, 200);
   assert.equal(seen, 4);
 });
 

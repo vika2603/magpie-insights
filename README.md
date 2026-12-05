@@ -31,7 +31,7 @@ After installing, turn the plugin on in magpie's Plugins page if it is not alrea
 
 ## What it shows
 
-- Overview: requests, failures, interruptions, retries, cost, and tokens for the chosen time range, with trends and breakdowns, and the current month's spend projected to its end.
+- Usage: requests, failures, interruptions, retries, cost, and tokens for the chosen time range, with trends and breakdowns, and the current month's spend projected to its end.
 - Analysis: a pivot table where you pick the row dimension, the column dimension, and the metric, and can swap rows and columns with one click. Dimensions include gateway key, model, provider, account, agent, project folder, and time (day, hour, hour of day, weekday).
 - Requests & sessions: the most expensive sessions with the project folder they ran in, each opening in place to its conversation (what was asked, the answers, thinking, and the tools it ran, page by page) or, where no text can be read, its requests one by one; search and expandable details for individual requests, live traffic (requests in progress, the routing decision for each, and skipped accounts), and the prompt token breakdown (such as system, tools, skills, memory, files, and results).
 - Accounts & limits: each account's state, active cooldown countdowns, every quota window, errors in the last hour, and a consumption forecast.

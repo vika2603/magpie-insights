@@ -188,27 +188,15 @@ export interface EventRow {
   rescued?: true;
 }
 
-/* ------------------------------ Overview ------------------------------ */
+/* ------------------------------ Usage ------------------------------ */
 
 export type SeriesOrder = Record<ApiDim, string[]>;
-
-export interface AlertTarget {
-  view: ViewId;
-  period?: string;
-  hours?: number;
-}
-
-export interface OverviewAlert {
-  level: "danger" | "warn";
-  text: string;
-  to: AlertTarget;
-}
 
 export interface PreviousWindow extends TimeWindow {
   label: string;
 }
 
-/** A row of the overview's rankings: the figures its tables, the trend's ranking and the AI read. */
+/** A row of Usage's rankings: the figures its tables, the trend's ranking and the AI read. */
 export interface NamedStat {
   id: string;
   name: string;
@@ -221,14 +209,14 @@ export interface NamedStat {
 /** A ranking row whose name has a second part, such as an account's provider. */
 export type NamedExtraStat = NamedStat & { extra: string };
 
-export type OverviewKeyRow = NamedStat &
+export type UsageKeyRow = NamedStat &
   Pick<Stat, "avgCost" | "hitRate" | "rejected"> & {
     prevCost: number | null;
     deleted: boolean;
     topModel: { model: string; share: number; count: number } | null;
   };
 
-export type OverviewModelRow = NamedStat & Pick<Stat, "avgCost" | "hitRate"> & { prevCost: number | null };
+export type UsageModelRow = NamedStat & Pick<Stat, "avgCost" | "hitRate"> & { prevCost: number | null };
 export type ExtraStat = Stat & { id: string; name: string; extra: string };
 export type ShareStat = ExtraStat & { share: number };
 
@@ -283,8 +271,8 @@ export interface BigWrite {
 }
 
 /**
- * Spend of magpie's current calendar month by its day clock, with the overview's filters but not its
- * range: so far, and projected to the month's end (views/overview.ts monthProjection).
+ * Spend of magpie's current calendar month by its day clock, with Usage's filters but not its
+ * range: so far, and projected to the month's end (views/usage.ts monthProjection).
  */
 export interface MonthProjection {
   /** YYYY-MM. */
@@ -300,7 +288,7 @@ export interface MonthProjection {
   projected: number;
 }
 
-/** The trend chart's split by a dimension other than the five every overview has (`trend` parameter). */
+/** The trend chart's split by a dimension other than the five Usage always has (`trend` parameter). */
 export interface TrendSplit {
   dim: FilterKey;
   /** The values `buckets` carry, with their totals in the range. */
@@ -309,7 +297,7 @@ export interface TrendSplit {
   rest: { count: number; cost: number; calls: number; tokens: number };
 }
 
-export interface OverviewData {
+export interface UsageData {
   kpi: Stat;
   bucket: Bucket;
   /**
@@ -321,10 +309,9 @@ export interface OverviewData {
   /** Cost before and after midnight when `tonight` spans two dates. */
   split: { evening: number; night: number } | null;
   bigWrite: BigWrite | null;
-  alerts: OverviewAlert[];
   compare: { label: string; kpi: Stat } | null;
-  keys: OverviewKeyRow[];
-  models: OverviewModelRow[];
+  keys: UsageKeyRow[];
+  models: UsageModelRow[];
   providers: NamedStat[];
   agents: NamedStat[];
   accounts: NamedExtraStat[];
@@ -817,7 +804,7 @@ export interface CauseGroup {
 
 export interface FailuresHealth {
   requests: number;
-  /** Requests that ended failed; `failureRate` is them over `requests`, as on Overview and Accounts. */
+  /** Requests that ended failed; `failureRate` is them over `requests`, as on Usage and Accounts. */
   failed: number;
   failureRate: number | null;
   blocked: number;
@@ -867,7 +854,7 @@ export interface AiViewData {
 /* ------------------------------ By view ------------------------------ */
 
 export interface ViewDataMap {
-  overview: OverviewData;
+  usage: UsageData;
   analysis: AnalysisData;
   requests: RequestsData;
   accounts: AccountsData;

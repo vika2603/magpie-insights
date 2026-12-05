@@ -15,7 +15,7 @@ import { activeCooldowns, localDate, maskDeep, modelStamp, pctNum, round, safeEr
 import { attentionForAi, causeForAi } from "../views/attention.ts";
 import { fetchTrace, traceNames } from "../views/common.ts";
 import type { ViewContext } from "../views/index.ts";
-import { accounts, analysis, anomalies, overview, viewContext as queryContext, requestsView } from "../views/index.ts";
+import { accounts, analysis, anomalies, viewContext as queryContext, requestsView, usage } from "../views/index.ts";
 import { runMagpieCli, SAFE_SETTINGS } from "./cli.ts";
 import type { CliResult, ReadToolSpec, ToolArgs, ToolContext, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
@@ -155,7 +155,7 @@ const queryUsage = defineReadTool({
   ),
   async execute(args, toolCtx) {
     const ctx = await viewContext(args, toolCtx);
-    const [ov, an, names] = await Promise.all([overview(ctx), anomalies(ctx), currentNames(toolCtx.magpie)]);
+    const [ov, an, names] = await Promise.all([usage(ctx), anomalies(ctx), currentNames(toolCtx.magpie)]);
     const k = ov.kpi;
     return {
       scope: scopeOf(ctx),
@@ -189,7 +189,6 @@ const queryUsage = defineReadTool({
             prevHitRatePct: pctNum(ov.compare.kpi.hitRate),
           }
         : null,
-      alerts: (ov.alerts || []).map((a) => a.text),
       bigCacheWrite: ov.bigWrite,
       topKeys: ov.keys.slice(0, 12).map((x) => ({
         id: x.id,

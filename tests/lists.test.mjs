@@ -29,7 +29,7 @@ test("lists: a poll that adds rows of values already listed leaves the lists out
   const now = Date.now();
   const l = ledgerOf([req(now - 3 * HOUR, { cost: 2 }), req(now - 2 * HOUR, { model: "m2", cost: 1 })]);
   const ops = opsOf(l);
-  const first = await view(ops, "view=overview&period=7d");
+  const first = await view(ops, "view=usage&period=7d");
   assert.deepEqual(
     first.lists.model.map((m) => m.id),
     ["m1", "m2"],
@@ -39,12 +39,12 @@ test("lists: a poll that adds rows of values already listed leaves the lists out
   const version = l.version;
   l.merge([req(now - HOUR, { cost: 2 })]);
   assert.ok(l.version > version, "the poll changed the ledger");
-  const again = await view(ops, `view=overview&period=7d&ls=${first.lists.version}`);
+  const again = await view(ops, `view=usage&period=7d&ls=${first.lists.version}`);
   assert.equal(again.lists, undefined, "the lists are the same");
   assert.equal(callsOf(again.days), 3, "the day totals count the new row");
 
   l.merge([req(now - HOUR + 1000, { model: "m3", cost: 9 })]);
-  const changed = await view(ops, `view=overview&period=7d&ls=${first.lists.version}`);
+  const changed = await view(ops, `view=usage&period=7d&ls=${first.lists.version}`);
   assert.notEqual(changed.lists.version, first.lists.version);
   assert.deepEqual(
     changed.lists.model.map((m) => m.id),

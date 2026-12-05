@@ -43,8 +43,8 @@ import { type KeySort, type LocalUi, TREND_METRICS, type TrendMetric, type UrlCh
 /** A row of a ranking the trend can split by. */
 type SplitRow = NamedStat & { extra?: string };
 
-export interface OverviewViewProps {
-  state: LoadedPage<"overview">;
+export interface UsageViewProps {
+  state: LoadedPage<"usage">;
   trendMetric: TrendMetric;
   trendDim: LocalUi["trendDim"];
   keySort: LocalUi["keySort"];
@@ -123,7 +123,7 @@ function deltaText(now: number, prev: number, points = false): string {
   return fmtChange((now - prev) / prev, 1);
 }
 
-export function OverviewView({
+export function UsageView({
   state,
   trendMetric,
   trendDim,
@@ -136,7 +136,7 @@ export function OverviewView({
   onOpenSettings,
   onShowTip,
   onHideTip,
-}: OverviewViewProps) {
+}: UsageViewProps) {
   const [keySearch, setKeySearch] = useState("");
   const [hover] = useState(seriesHoverStore);
 
@@ -310,22 +310,10 @@ export function OverviewView({
     costSub = <Kv label={t("Avg cost per request")}>{fmtMoney(k.avgCost)}</Kv>;
   }
 
-  const alerts = d.alerts.length > 0 && (
-    <div className="alerts">
-      {d.alerts.map((a, idx) => (
-        <button key={idx} type="button" className={`alert-item ${a.level}`} onClick={() => onGo({ ...a.to })}>
-          {a.text}
-          <ArrowIcon dir="right" />
-        </button>
-      ))}
-    </div>
-  );
-
   // A range without requests shows one message; the trend and tables would only repeat it.
   if (!k.calls && !k.rejected) {
     return (
       <>
-        {alerts}
         <div className="kpis empty">
           <div className="empty-state">
             <b>{t("No requests in this time range")}</b>
@@ -338,12 +326,9 @@ export function OverviewView({
   }
 
   const modelsShown = d.models.filter((x) => x.calls).slice(0, 20);
-  const providersShown = d.providers.filter((x) => x.calls);
 
   return (
     <>
-      {alerts}
-
       <div className="kpis">
         <Card className="kpi-card">
           <div className="kpi-value">{fmtMoney(k.cost)}</div>
@@ -805,120 +790,69 @@ export function OverviewView({
         </Card>
       )}
 
-      <div className="cols">
-        <Card
-          head={
-            <>
-              <b>{t("Model")}</b>
-              <CardNote text={t("Top 20 by cost; click a row to show only that model")} />
-              <span className="grow" />
-              <button
-                type="button"
-                className="text"
-                onClick={() => onGo({ view: "requests", mode: "records", sort: "cost" })}
-              >
-                {t("View costliest requests")}
-                <ArrowIcon dir="right" />
-              </button>
-            </>
-          }
-        >
-          <TableScroll>
-            <table>
-              <thead>
-                <tr>
-                  <th>{t("Model")}</th>
-                  <Th className="n" label={t("Cost")} full={t("Estimated cost")} />
-                  <th className="n">{t("Requests")}</th>
-                  <Th className="n opt-col-sm" label={t("Cost/req")} full={t("Avg cost per request")} />
-                  <th className="n">{t("Tokens")}</th>
-                  <th className="n">{t("Cache hit")}</th>
-                  <Th className="n" label={t("Failed")} full={t("Failed requests")} />
-                </tr>
-              </thead>
-              <tbody>
-                {modelsShown.length === 0 ? (
-                  <EmptyRow cols={7} hint={t("Pick a longer range or clear the filters.")}>
-                    {t("No requests in this time range")}
-                  </EmptyRow>
-                ) : (
-                  modelsShown.map((x) => (
-                    <tr key={x.id} {...pressable(() => onGo({ model: filterValueOf(x.id) }))}>
-                      <td className="mono cell-name">
-                        <span className="cut">
-                          <span className="clip model-name" title={x.name}>
-                            {x.name}
-                          </span>
+      <Card
+        head={
+          <>
+            <b>{t("Model")}</b>
+            <CardNote text={t("Top 20 by cost; click a row to show only that model")} />
+            <span className="grow" />
+            <button
+              type="button"
+              className="text"
+              onClick={() => onGo({ view: "requests", mode: "records", sort: "cost" })}
+            >
+              {t("View costliest requests")}
+              <ArrowIcon dir="right" />
+            </button>
+          </>
+        }
+      >
+        <TableScroll>
+          <table>
+            <thead>
+              <tr>
+                <th>{t("Model")}</th>
+                <Th className="n" label={t("Cost")} full={t("Estimated cost")} />
+                <th className="n">{t("Requests")}</th>
+                <Th className="n opt-col-sm" label={t("Cost/req")} full={t("Avg cost per request")} />
+                <th className="n">{t("Tokens")}</th>
+                <th className="n">{t("Cache hit")}</th>
+                <Th className="n" label={t("Failed")} full={t("Failed requests")} />
+              </tr>
+            </thead>
+            <tbody>
+              {modelsShown.length === 0 ? (
+                <EmptyRow cols={7} hint={t("Pick a longer range or clear the filters.")}>
+                  {t("No requests in this time range")}
+                </EmptyRow>
+              ) : (
+                modelsShown.map((x) => (
+                  <tr key={x.id} {...pressable(() => onGo({ model: filterValueOf(x.id) }))}>
+                    <td className="mono cell-name">
+                      <span className="cut">
+                        <span className="clip model-name" title={x.name}>
+                          {x.name}
                         </span>
-                      </td>
-                      <td className="n">
-                        {fmtMoney(x.cost)}
-                        <CostDelta now={x.cost} prev={x.prevCost} />
-                      </td>
-                      <td className="n">{fmtCount(x.calls)}</td>
-                      <td className="n opt-col-sm">{fmtMoney(x.avgCost)}</td>
-                      <td className="n">{fmtCompact(x.tokens)}</td>
-                      <td className="n">{fmtPct(x.hitRate)}</td>
-                      <td className="n">
-                        <ErrCount n={x.errors} />
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </TableScroll>
-        </Card>
-
-        <Card
-          head={
-            <>
-              <b>{t("Provider")}</b>
-              <CardNote text={t("Click a row to show only that provider")} />
-              <span className="grow" />
-              <button type="button" className="text" onClick={() => onGo({ view: "requests", mode: "sessions" })}>
-                {t("View high-cost sessions")}
-                <ArrowIcon dir="right" />
-              </button>
-            </>
-          }
-        >
-          <TableScroll>
-            <table>
-              <thead>
-                <tr>
-                  <th>{t("Provider")}</th>
-                  <Th className="n" label={t("Cost")} full={t("Estimated cost")} />
-                  <th className="n">{t("Requests")}</th>
-                  <th className="n">{t("Tokens")}</th>
-                  <Th className="n" label={t("Failed")} full={t("Failed requests")} />
-                </tr>
-              </thead>
-              <tbody>
-                {providersShown.length === 0 ? (
-                  <EmptyRow cols={5} hint={t("Pick a longer range or clear the filters.")}>
-                    {t("No requests in this time range")}
-                  </EmptyRow>
-                ) : (
-                  providersShown.map((x) => (
-                    <tr key={x.id} {...pressable(() => onGo({ provider: filterValueOf(x.id) }))}>
-                      <td className="cell-name" title={x.name}>
-                        {x.name}
-                      </td>
-                      <td className="n">{fmtMoney(x.cost)}</td>
-                      <td className="n">{fmtCount(x.calls)}</td>
-                      <td className="n">{fmtCompact(x.tokens)}</td>
-                      <td className="n">
-                        <ErrCount n={x.errors} />
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </TableScroll>
-        </Card>
-      </div>
+                      </span>
+                    </td>
+                    <td className="n">
+                      {fmtMoney(x.cost)}
+                      <CostDelta now={x.cost} prev={x.prevCost} />
+                    </td>
+                    <td className="n">{fmtCount(x.calls)}</td>
+                    <td className="n opt-col-sm">{fmtMoney(x.avgCost)}</td>
+                    <td className="n">{fmtCompact(x.tokens)}</td>
+                    <td className="n">{fmtPct(x.hitRate)}</td>
+                    <td className="n">
+                      <ErrCount n={x.errors} />
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </TableScroll>
+      </Card>
     </>
   );
 }

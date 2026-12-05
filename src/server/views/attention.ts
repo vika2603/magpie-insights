@@ -1,5 +1,5 @@
 // What a failure means (classify) and what needs the reader now (needsYou). Every view reads the same needs-you
-// items: Failures lists them, Overview names the worst in its alert line, and Accounts marks their rows.
+// items: Failures lists them and Accounts marks their rows.
 //
 // The items come from the ledger's last days whatever a page's range and filters, so picking yesterday or one key
 // never hides an account that is refused now. They count the failed tries magpie handed on to another account,

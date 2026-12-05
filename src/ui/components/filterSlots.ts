@@ -32,7 +32,7 @@ const isNarrow = () => window.matchMedia(NARROW_BAR).matches;
 /** The view's filter buttons and the dimensions under "More" at the window's current width. */
 export function useFilterSlots(view: string, f: FilterState | undefined): { pick: string[]; more: string[] } {
   const narrow = useSyncExternalStore(watchNarrow, isNarrow, () => false);
-  const own = VIEW_FILTERS[view as keyof typeof VIEW_FILTERS] || VIEW_FILTERS.overview;
+  const own = VIEW_FILTERS[view as keyof typeof VIEW_FILTERS] || VIEW_FILTERS.usage;
   if (!narrow || own.narrow === undefined) return own;
   const moved = own.pick.slice(own.narrow).filter((k) => !filterParam(f, k));
   return { pick: own.pick.filter((k) => !moved.includes(k)), more: [...moved, ...own.more] };
