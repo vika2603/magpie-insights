@@ -1,5 +1,5 @@
 // The AI assistant's tool registry. Schemas, labels, tool sets and dispatch are all derived from
-// the specs in read.ts, chart.ts and write/, so a tool is defined in exactly one place.
+// the specs in read.ts, sessionContent.ts, chart.ts and write/, so a tool is defined in exactly one place.
 import { t } from "../../shared/i18n.ts";
 import type { AiDashboardItem, VisualPayload } from "../../shared/types.ts";
 import type { ToolDefinition } from "../magpie.ts";
@@ -7,6 +7,7 @@ import type { DayClock } from "../util.ts";
 import { modelStamp } from "../util.ts";
 import { CHART_TOOL, DASHBOARD_TOOL } from "./chart.ts";
 import { READ_TOOL_SPECS } from "./read.ts";
+import { SESSION_CONTENT_TOOL } from "./sessionContent.ts";
 import type { ChartRendered, DashboardRendered, DrawToolSpec, ToolArgs, ToolContext, ToolSpec } from "./types.ts";
 import { WRITE_TOOL_SPECS } from "./write/index.ts";
 
@@ -17,7 +18,13 @@ export type * from "./types.ts";
 export { executePendingAction, planWriteAction } from "./write/index.ts";
 
 /** Read tools and the chart tools first, then write tools; the model sees them in this order. */
-export const TOOL_REGISTRY: readonly ToolSpec[] = [...READ_TOOL_SPECS, CHART_TOOL, DASHBOARD_TOOL, ...WRITE_TOOL_SPECS];
+export const TOOL_REGISTRY: readonly ToolSpec[] = [
+  ...READ_TOOL_SPECS,
+  SESSION_CONTENT_TOOL,
+  CHART_TOOL,
+  DASHBOARD_TOOL,
+  ...WRITE_TOOL_SPECS,
+];
 
 const BY_NAME: ReadonlyMap<string, ToolSpec> = new Map(TOOL_REGISTRY.map((s) => [s.name, s]));
 

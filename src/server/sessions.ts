@@ -8,6 +8,7 @@
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import type { CauseId } from "../shared/causes.ts";
 import { DAY } from "../shared/constants.ts";
 import { filterValueOf } from "../shared/filters.ts";
 import { t } from "../shared/i18n.ts";
@@ -24,11 +25,12 @@ import type {
 import { joinRecords, type RecordFeatures } from "./join.ts";
 import type { Ledger, RowTable } from "./ledger.ts";
 import { UNPRICED } from "./ledger.ts";
-import { type PartShape, type RawPart, type RawRecord, type ReadOptions, readRecord } from "./recorded.ts";
+import { type PartShape, type RawPart, type RawRecord, type ReadOptions, readRecord, readStop } from "./recorded.ts";
 import { type LineRef, RecordingIndex, recordingOn } from "./recordings.ts";
 import { DIMENSIONS, isProbe, select, upKeyLabel } from "./stats.ts";
 import { runMagpieCli } from "./tools/cli.ts";
 import { localStamp, maskKeys, safeErrorMessage } from "./util.ts";
+import { classify } from "./views/attention.ts";
 import { recordKind } from "./views/requests.ts";
 
 /** Characters of text a page holds, as the CLI counts them. */
@@ -51,7 +53,7 @@ const CLI_MAX_CHARS = 100_000;
  * Characters read past a part's length before it is masked and cut there, so that a credential across the cut is
  * still whole when it is masked.
  */
-const MASK_MARGIN = 512;
+export const MASK_MARGIN = 512;
 /** Bytes of texts read from one recorded request for a page, past which its parts are left for a later read. */
 const KEEP_BYTES = 2 * 200_000;
 
@@ -70,12 +72,15 @@ export function defaultSessionSources(bin: string): SessionSources {
   return { bin, recordings: path.join(dir, "gateway-conversations"), settingsFile: path.join(dir, "settings.json") };
 }
 
-/** A request of the session with what joining and the header need besides what the page gets. */
-interface LedgerTurn extends SessionTurn {
+/** A request of the session with what joining, the header and the AI's tool need besides what the page gets. */
+export interface LedgerTurn extends SessionTurn {
   time: number;
   agent: string;
   agentName: string;
   handedOn: boolean;
+  keyName: string;
+  /** The cause of a failed, blocked or cancelled request (views/attention.ts classify); "" for an answered one. */
+  cause: CauseId | "";
 }
 
 const str = (v: unknown, max = 200): string => (typeof v === "string" ? maskKeys(v).slice(0, max) : "");
@@ -111,6 +116,8 @@ function turnOf(tb: RowTable, i: number): LedgerTurn {
     agent: tb.agent.at(i),
     agentName: tb.agentName.at(i),
     handedOn: tb.handedOn[i] === 1,
+    keyName: DIMENSIONS.callerKey.name(tb, i),
+    cause: kind === "ok" ? "" : classify(tb, i),
   };
 }
 
@@ -179,7 +186,7 @@ function headOf(turns: LedgerTurn[], folder: string): SessionHead {
 
 /** The turn as the page gets it. */
 function sent(x: LedgerTurn): SessionTurn {
-  const { time: _t, agent: _a, agentName: _n, handedOn: _h, ...rest } = x;
+  const { time: _t, agent: _a, agentName: _n, handedOn: _h, keyName: _k, cause: _c, ...rest } = x;
   return rest;
 }
 
@@ -400,15 +407,28 @@ class LineReader {
   /** Each file opened once, however many reads ask for it at the same time. */
   private open = new Map<string, Promise<fsp.FileHandle>>();
 
+  private handle(file: string): Promise<fsp.FileHandle> {
+    let opening = this.open.get(file);
+    if (!opening) {
+      opening = fsp.open(file, "r");
+      this.open.set(file, opening);
+    }
+    return opening;
+  }
+
+  /** The stop reason the request of `ref` notes; "" when it notes none or cannot be read. */
+  async stop(ref: LineRef): Promise<string> {
+    try {
+      return await readStop(await this.handle(ref.file), ref.start, ref.end);
+    } catch {
+      return "";
+    }
+  }
+
   /** The request of `ref`; one on a line longer than PARSE_BYTES gives the parts `o` asks for, as many as fit. */
   async record(ref: LineRef, o: Partial<ReadOptions> = {}): Promise<RawRecord | null> {
     try {
-      let opening = this.open.get(ref.file);
-      if (!opening) {
-        opening = fsp.open(ref.file, "r");
-        this.open.set(ref.file, opening);
-      }
-      const fh = await opening;
+      const fh = await this.handle(ref.file);
       return await readRecord(fh, ref.start, ref.end, {
         keepChars: PART_CHARS + MASK_MARGIN,
         keepBytes: KEEP_BYTES,
@@ -598,7 +618,7 @@ async function agentLines(
   return { lines, joins, doubts, marks };
 }
 
-interface RecordedPage {
+export interface RecordedPage {
   parts: SessionPart[];
   turns: SessionTurn[];
   start: number;
@@ -712,6 +732,56 @@ export interface SessionReaderOptions {
 
 type Answer = { status: number; body: SessionPage | SessionPartPage | { error: string; code?: string } };
 
+/** Why the AI's tool cannot read a session's recordings. */
+export type RecordedWhy = "not_ready" | "off" | "remote" | "not_recording" | "no_session" | "none" | "unread";
+
+/** A recorded request of the session, whichever of its agents sent it. */
+export interface RecordedRequest {
+  /** When magpie recorded it, ms. */
+  time: number;
+  /** The model it named, as the recording has it. */
+  model: string;
+  /** Bytes of its line. */
+  bytes: number;
+  /** Its ledger row; null when none was joined. */
+  turn: LedgerTurn | null;
+  /** Whether that row may be another request's (join.ts). */
+  uncertain: boolean;
+}
+
+/**
+ * A session's recorded requests of every agent, oldest first, as the AI's tool reads them (tools/sessionContent.ts),
+ * through the session reader's index, joins and limits. `read` gives texts as recorded; `parts` and `page` mask and
+ * cut them as the page does. Each part's ref is `<request>.<part>`, its request counted among all of them.
+ */
+export interface RecordedSession {
+  head: SessionHead;
+  requests: RecordedRequest[];
+  /** Request `k` as read, its texts not masked; null when it cannot be read. */
+  read(k: number, o?: Partial<ReadOptions>): Promise<RawRecord | null>;
+  /**
+   * The parts of request `k`, read as `rec`, from part `from` up to `to`, masked and cut to `limit` characters; `skip`
+   * leaves a part out.
+   */
+  parts(
+    rec: RawRecord | null,
+    k: number,
+    o: { from?: number; to?: number; limit: number; skip?: (raw: RawPart) => boolean },
+  ): SessionPart[];
+  /** Requests from `from` on, as many as a page of the session panel holds, a context sent again unchanged left out. */
+  page(from: number): Promise<RecordedPage>;
+  /** The stop reason request `k` notes (recorded.ts readStop); "" when it notes none. */
+  stop(k: number): Promise<string>;
+  /** Closes the files `read` opened. */
+  close(): Promise<void>;
+}
+
+/** Reads a session's conversation for the page (format=session), and its recordings for the AI's tool. */
+export type SessionReader = ((q: URLSearchParams) => Promise<Answer>) & {
+  /** The session's recordings, or why they cannot be read. Never rejects. */
+  recorded(id: string): Promise<RecordedSession | { why: RecordedWhy; error?: string }>;
+};
+
 const badRequest = (error: string, code = "bad_request"): Answer => ({ status: 400, body: { error, code } });
 
 const CONTROL = /\p{Cc}/u;
@@ -726,13 +796,48 @@ function position(q: URLSearchParams, name: string): number | null {
 
 /**
  * Reads one session's conversation (format=session): `id`, and `src`, `agent` (a subagent's id, whose recorded
- * requests are read alone), `from`, `before`, `find` or `part`.
+ * requests are read alone), `from`, `before`, `find` or `part`. Its `recorded` opens a session's recordings for the
+ * AI's tool, sharing the index and the joins.
  */
-export function createSessionReader(o: SessionReaderOptions): (q: URLSearchParams) => Promise<Answer> {
+export function createSessionReader(o: SessionReaderOptions): SessionReader {
   const index = new RecordingIndex(o.sources.recordings);
   const joins: JoinCache = new Map();
 
-  return async (q) => {
+  const openRecorded = async (id: string): Promise<RecordedSession | { why: RecordedWhy; error?: string }> => {
+    const ledger = o.ledger();
+    if (!ledger.ready) return { why: "not_ready" };
+    if (!o.showText()) return { why: "off" };
+    if (o.magpie.remote) return { why: "remote" };
+    const { recordings, settingsFile } = o.sources;
+    if (!recordings || !(await recordingOn(settingsFile))) return { why: "not_recording" };
+    const turns = sessionTurns(ledger, id);
+    if (!turns.length) return { why: "no_session" };
+    try {
+      const { all, joined, uncertain } = await joinedLines(index, id, turns, joins);
+      if (!all.length) return { why: "none" };
+      const doubts = all.map((_, k) => uncertain.has(k));
+      const reader = new LineReader();
+      return {
+        head: headOf(turns, ledger.folders.get(id) || ""),
+        requests: all.map((x, k) => ({
+          time: x.time,
+          model: str(x.model, 120),
+          bytes: x.end - x.start,
+          turn: joined[k],
+          uncertain: doubts[k],
+        })),
+        read: async (k, ro = {}) => (k >= 0 && k < all.length ? reader.record(all[k], ro) : null),
+        parts: (rec, k, po) => recordParts(rec, k, joined[k] ?? null, po),
+        page: (from) => recordedPage({ lines: all, joins: joined, doubts, marks: [] }, { from, before: null }),
+        stop: async (k) => (k >= 0 && k < all.length ? reader.stop(all[k]) : ""),
+        close: () => reader.close(),
+      };
+    } catch (e) {
+      return { why: "unread", error: safeErrorMessage(e) };
+    }
+  };
+
+  const read = async (q: URLSearchParams): Promise<Answer> => {
     const id = (q.get("id") || "").trim();
     if (!id || id.length > 200 || CONTROL.test(id)) return badRequest(t("Missing or invalid session ID"));
     const ledger = o.ledger();
@@ -870,6 +975,8 @@ export function createSessionReader(o: SessionReaderOptions): (q: URLSearchParam
     if (subagent && why === "none") why = "subagent";
     return timeline(why);
   };
+
+  return Object.assign(read, { recorded: openRecorded });
 }
 
 async function cliPart(bin: string, ref: string, partRef: string): Promise<SessionPart[] | null> {

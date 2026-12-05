@@ -6,6 +6,7 @@ import { localeTag, t } from "../../shared/i18n.ts";
 import type { AiActionItem, AiImageRef, AiToolItem, AiUsage, AiUserItem, FilterState } from "../../shared/types.ts";
 import type { Ledger } from "../ledger.ts";
 import type { ChatMessage, ChatResult, Magpie, ToolDefinition } from "../magpie.ts";
+import type { SessionReader } from "../sessions.ts";
 import type { ChartRendered, DashboardRendered, ToolArgs } from "../tools/index.ts";
 import {
   describeToolCall,
@@ -144,11 +145,13 @@ export interface AgentTurnOptions {
   canWrite?: boolean;
   /** magpie CLI executable; empty when magpie is not installed on this machine. */
   bin: string;
+  /** The session panel's reader, for the recorded conversations read_session_content reads. */
+  sessions?: SessionReader;
   /** Text snapshot of what the user sees right now; sent to the model only, never shown as a chat item. */
   viewport?: string;
 }
 
-type TurnContext = Pick<AgentTurnOptions, "magpie" | "ledger" | "store" | "canWrite" | "bin">;
+type TurnContext = Pick<AgentTurnOptions, "magpie" | "ledger" | "store" | "canWrite" | "bin" | "sessions">;
 
 /** Adds a user message and its images to the model's history, after the snapshot of the screen it was sent from. */
 function pushUserMessage(th: AiThread, { text, images, viewport }: HeldMessage): void {
@@ -182,6 +185,7 @@ export function startAgentTurn({
   scopeLabel = "",
   canWrite = false,
   bin,
+  sessions,
   viewport = "",
 }: AgentTurnOptions): AiThread {
   const text = String(userText || "")
@@ -220,7 +224,7 @@ export function startAgentTurn({
   ensurePairedMessages(th.messages);
   declineOpenCards(store, th);
   pushUserMessage(th, message);
-  runTurn(th, { magpie, ledger, store, canWrite, bin });
+  runTurn(th, { magpie, ledger, store, canWrite, bin, sessions });
   return th;
 }
 
@@ -258,7 +262,7 @@ export function continueAfterActions({ threadId, ...ctx }: ContinueOptions): AiT
 
 /** Runs the model on the thread's history in the background until it answers without tools. */
 function runTurn(th: AiThread, ctx: TurnContext): void {
-  const { magpie, ledger, store, canWrite = false, bin } = ctx;
+  const { magpie, ledger, store, canWrite = false, bin, sessions } = ctx;
   th.running = true;
   th.error = "";
   th.streamingText = "";
@@ -445,7 +449,7 @@ function runTurn(th: AiThread, ctx: TurnContext): void {
             store.emit(th, "status", { text: th.statusText });
             let result: unknown;
             try {
-              result = await executeReadTool(fnName, fnArgs, { magpie, ledger, bin });
+              result = await executeReadTool(fnName, fnArgs, { magpie, ledger, bin, sessions });
             } catch (e) {
               result = { error: safeErrorMessage(e) };
             }

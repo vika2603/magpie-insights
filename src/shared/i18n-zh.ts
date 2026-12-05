@@ -131,6 +131,7 @@ export const ZH: Record<string, string> = {
   "Query usage and failure stats": "查询用量与故障统计",
   "Pivot usage by dimensions": "按维度透视用量",
   "Inspect sessions and request records": "检查会话与请求明细",
+  "Read recorded conversation content": "读取录制的对话内容",
   "Read current magpie configuration": "读取 magpie 当前配置",
   "Read recent magpie logs": "读取 magpie 近期运行日志",
   "Read live traffic, routing, and prompt breakdown": "读取实时流量、路由与 Prompt 拆解",
@@ -933,6 +934,28 @@ export const ZH: Record<string, string> = {
   "Failed to read the session list": "读取会话列表失败",
   "Session {id}": "会话 {id}",
   "Folder sessions ({days})": "目录会话（{days}）",
+  "magpie runs on another computer, so its recorded conversations cannot be read here.":
+    "magpie 运行在另一台电脑上，这里读不到它录制的对话。",
+  "magpie does not record gateway conversations: its setting gatewayConversations is off.":
+    "magpie 没有录制网关对话：它的设置 gatewayConversations 未开启。",
+  "magpie has no recording of this session.": "magpie 没有这个会话的录制。",
+  "Recorded conversations cannot be read here.": "这里读不到录制的对话。",
+  "Unknown mode: {mode}": "未知模式：{mode}",
+  "Give the words to find, 1 to 200 characters.": "请给出要查找的文字，1 到 200 个字符。",
+  "Give part as a ref such as 12.3, or 12.3- for the parts from there on.":
+    "part 应为 12.3 这样的位置，或用 12.3- 表示从该段起往后的内容。",
+  "Request {n} is past the end: this session has {total} recorded requests, numbered from 0.":
+    "第 {n} 次请求超出了范围：这个会话共录制了 {total} 次请求，从 0 开始编号。",
+  'No "Account suspended" failure of account {account} is in the local copy of request records.':
+    "本地请求记录副本中没有账号 {account}「账号被封或暂停」的失败。",
+  "{account} · {n} sessions before its suspension": "{account} · 被封前的 {n} 个会话",
+  "{n} suspended accounts": "{n} 个被封或暂停的账号",
+  "Session {id} · {refusals} content refusals · {stops} refusal stops":
+    "会话 {id} · 内容被拒 {refusals} · 拒答停止 {stops}",
+  "Session {id} · user text of {n} requests": "会话 {id} · {n} 次请求中用户写的内容",
+  "Session {id} · {n} hits": "会话 {id} · 找到 {n} 处",
+  "Session {id} · one part": "会话 {id} · 一段内容",
+  "Session {id} · {n} requests read": "会话 {id} · 读了 {n} 次请求",
   "Input tokens": "输入 Token",
   "Output tokens": "输出 Token",
   "Current page: {name} (view={view})": "当前页面：{name}（view={view}）",
@@ -1248,6 +1271,12 @@ export const ZH: Record<string, string> = {
   "Read the latest lines of magpie's log": "读取 magpie 日志的最新内容",
   "Read agent session {id}": "查看 Agent 会话 {id}",
   "List the agents' recent sessions": "列出各 Agent 最近的会话",
+  "Read the sessions on {account} before it was suspended": "查看账号 {account} 被封前跑过的会话",
+  "List the suspended accounts": "列出被封或暂停的账号",
+  "Read what the user wrote in session {id}": "查看会话 {id} 中用户写的内容",
+  "Find {text} in session {id}": "在会话 {id} 中查找「{text}」",
+  "Read the recorded conversation of session {id}": "查看会话 {id} 录制的对话",
+  "Read the content signals of session {id}": "查看会话 {id} 的内容信号",
   "Limit key {name}'s requests to {models} to {limit}": "将 Key「{name}」发往 {models} 的请求限为{limit}",
   "Limit key {name} to {limit}": "将 Key「{name}」限额设为{limit}",
   "Stop key {name} when account {account}'s {window} window reaches {pct}%":

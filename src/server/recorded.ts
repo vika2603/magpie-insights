@@ -1,5 +1,5 @@
 // One request of magpie's recordings of the gateway's conversations, as src/server/sessions.ts reads it: a JSON line
-// with the request's session, time, model and status, and the parts of its input and output. A line up to
+// with the request's session, time, model, status and stop reason, and the parts of its input and output. A line up to
 // PARSE_BYTES is parsed whole. A longer one is read a chunk at a time and keeps at most `keepChars` characters of
 // each text and `keepBytes` of texts in all, so that no line, however long, decides the service's memory; the parts
 // past those are counted and left for later reads. magpie writes a request's input before its output.
@@ -42,6 +42,8 @@ export interface RawRecord {
   time: string;
   model: string;
   status: number;
+  /** The stop reason, when the line notes one; "" when it does not. */
+  stop: string;
   /** Whether the recorder cut the request (its `cut`). */
   cut: boolean;
   /** The parts read: all of them, or those of a long line asked for that fit. */
@@ -91,6 +93,7 @@ export function recordOf(v: unknown): RawRecord | null {
     time: str(v.time),
     model: str(v.model),
     status: typeof v.status === "number" ? v.status : 0,
+    stop: str(v.stop),
     cut: v.cut === true,
     parts,
     shape: parts.map((p) => ({ kind: p.kind, chars: p.text.length, output: p.output })),
@@ -113,6 +116,32 @@ async function parseLine(fh: fsp.FileHandle, start: number, end: number): Promis
 /** The request on bytes [start, end) of `fh`: parsed whole when short enough, else read a chunk at a time. */
 export function readRecord(fh: fsp.FileHandle, start: number, end: number, o: ReadOptions): Promise<RawRecord | null> {
   return end - start <= PARSE_BYTES ? parseLine(fh, start, end) : streamRecord(fh, start, end, o);
+}
+
+/** Bytes at each end of a line in which its stop reason is looked for. */
+const STOP_BYTES = 4096;
+/** A field `stop` outside any string: one inside a text has its quotes escaped. */
+const STOP_FIELD = /"stop":"((?:[^"\\]|\\.){0,200})"/;
+
+/**
+ * The stop reason of the request on bytes [start, end) of `fh`, looked for in the line's first and last STOP_BYTES
+ * only, where a request's own fields are written, before its parts or after them; "" when neither holds one.
+ */
+export async function readStop(fh: fsp.FileHandle, start: number, end: number): Promise<string> {
+  const ends =
+    end - start <= 2 * STOP_BYTES
+      ? [[start, end]]
+      : [
+          [start, start + STOP_BYTES],
+          [end - STOP_BYTES, end],
+        ];
+  for (const [a, b] of ends) {
+    const buf = Buffer.alloc(b - a);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, a);
+    const m = STOP_FIELD.exec(buf.subarray(0, bytesRead).toString("utf8"));
+    if (m) return decode(Buffer.from(m[1]));
+  }
+  return "";
 }
 
 /** A JSON string's raw bytes as text; "" when they are not whole. */
@@ -149,7 +178,7 @@ interface StreamPart {
   hasText: boolean;
 }
 
-const SMALL_KEYS = new Set(["role", "kind", "name", "model", "session", "time"]);
+const SMALL_KEYS = new Set(["role", "kind", "name", "model", "session", "time", "stop"]);
 /** Bytes of a short field's value kept; a longer one is cut there. */
 const SMALL_BYTES = 512;
 
@@ -351,6 +380,7 @@ async function streamRecord(fh: fsp.FileHandle, start: number, end: number, o: R
     time: typeof top.time === "string" ? top.time : "",
     model: typeof top.model === "string" ? top.model : "",
     status: typeof top.status === "number" ? top.status : 0,
+    stop: typeof top.stop === "string" ? top.stop : "",
     cut: top.cut === true,
     parts: read,
     shape: parts.map((p) => ({

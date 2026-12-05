@@ -10,6 +10,7 @@ import {
 } from "../../shared/constants.ts";
 import { msg, t } from "../../shared/i18n.ts";
 import { inSentence } from "./change.ts";
+import { describeSessionContent } from "./sessionContent.ts";
 import type { ToolArgs } from "./types.ts";
 
 const str = (v: unknown): string => (v === undefined || v === null ? "" : String(v).trim());
@@ -86,6 +87,8 @@ export function describeToolCall(name: string, args: ToolArgs, label: string): s
       return str(args.mode) === "show"
         ? t("Read agent session {id}", { id: str(args.sessionRef) })
         : t("List the agents' recent sessions");
+    case "read_session_content":
+      return describeSessionContent(args);
     default:
       return label;
   }

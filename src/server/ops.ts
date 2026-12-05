@@ -420,7 +420,15 @@ export function createOps(options: OpsOptions): Ops {
   /** After outcomes went into a thread's history as notes, the thread as its continuation turn starts, if one does. */
   const continued = (noted: boolean, threadId: string): { thread?: AiThreadView | null } => {
     if (!noted) return {};
-    const opts = { magpie, ledger, store: aiStore, threadId, canWrite: canWrite(), bin: magpieBin };
+    const opts = {
+      magpie,
+      ledger,
+      store: aiStore,
+      threadId,
+      canWrite: canWrite(),
+      bin: magpieBin,
+      sessions: readSession,
+    };
     const thread = continueAfterActions(opts);
     return thread ? { thread: aiStore.serialize(thread) } : {};
   };
@@ -534,6 +542,7 @@ export function createOps(options: OpsOptions): Ops {
         scopeLabel,
         canWrite: canWrite(),
         bin: magpieBin,
+        sessions: readSession,
         viewport,
       });
       return { follow: thread };

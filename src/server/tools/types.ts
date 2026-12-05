@@ -10,6 +10,7 @@ import type {
 } from "../../shared/types.ts";
 import type { Ledger, LedgerReader } from "../ledger.ts";
 import type { Magpie, ToolDefinition } from "../magpie.ts";
+import type { SessionReader } from "../sessions.ts";
 import type { ImpactQuery } from "./impact.ts";
 import type { ActionStep } from "./steps.ts";
 
@@ -26,6 +27,8 @@ export interface ToolContext {
   ledger: Ledger;
   /** magpie CLI executable; empty when magpie is not installed on this machine. */
   bin: string;
+  /** The session panel's reader, whose recordings read_session_content reads; absent, no recording is read. */
+  sessions?: SessionReader;
 }
 
 export interface WritePlanContext {
