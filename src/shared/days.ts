@@ -140,7 +140,7 @@ export function pageClock(c: DayClock): PageClock {
 export const wallDate = (t: number, c: DayClock): string => wall(t, c)[0];
 
 /** Wall-clock hour 0–23 of `t`. */
-export const wallHour = (t: number, c: DayClock): number => wall(t, c)[1];
+export const wallHour = (t: number, c: DayClock | PageClock): number => wall(t, c)[1];
 
 /** When wall-clock `minutes` after midnight of calendar date `date` is, ms. */
 export function wallTime(date: string, minutes: number, c: DayClock): number {

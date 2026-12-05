@@ -3,7 +3,7 @@ import { filterText, filterValueName, parseFilterValue } from "../../shared/filt
 import { t } from "../../shared/i18n";
 import type { FilterState, PageState } from "../../shared/types";
 import { accountTip } from "../accountNames";
-import { fmtRangeName } from "../format";
+import { fmtRangeName, tonightStart } from "../format";
 import type { UrlChanges } from "../urlState";
 import { SegGroup } from "./Controls";
 import { dimLabel, filterParam, useFilterSlots, valueName } from "./filterSlots";
@@ -51,7 +51,12 @@ export function ViewBar({
       {!hideRange && (
         <>
           <SegGroup
-            items={PERIODS.map(([id, label]): [string, string] => [id, t(label)])}
+            items={PERIODS.map(([id, label]): [string, string, undefined, string?] => [
+              id,
+              t(label),
+              undefined,
+              id === "tonight" ? tonightStart() : undefined,
+            ])}
             current={custom ? "" : f?.range || "today"}
             onSelect={(id) =>
               onGo({

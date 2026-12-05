@@ -3,7 +3,7 @@ import { memo, useEffect, useRef } from "react";
 import { VIEWS, type ViewId } from "../../shared/constants";
 import { localeTag, msg, t } from "../../shared/i18n";
 import type { FilterState, LedgerStatus } from "../../shared/types";
-import { firstDay, fmtCount } from "../format";
+import { firstDay, fmtCount, lastDay } from "../format";
 import type { StepAvailability } from "../navHistory";
 import { ledgerLoading } from "../usePageNav";
 import { NavTabs } from "./Controls";
@@ -325,6 +325,9 @@ export const DataNotices = memo(function DataNotices({
     </div>
   );
   if (!l.oldest || !filter || firstDay(filter) >= l.oldest) return loadingNotice || null;
+  // A range wholly before magpie's first record holds nothing, which its empty figures already say. One wholly
+  // before the stored days keeps the notice: magpie may hold requests there that the ledger has dropped.
+  if (!l.cut && lastDay(filter) < l.oldest) return loadingNotice || null;
   return (
     <>
       {loadingNotice}

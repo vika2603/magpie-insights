@@ -206,6 +206,8 @@ export const ZH: Record<string, string> = {
   "Upstream failure": "上游失败",
   Today: "今日",
   Tonight: "今晚",
+  "From 18:00 today until now": "从今天 18:00 到现在",
+  "From 18:00 yesterday until now": "从昨天 18:00 到现在",
   All: "全部",
   Analysis: "多维分析",
   "Failures & retries": "失败与重试",

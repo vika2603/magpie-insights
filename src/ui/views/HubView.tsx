@@ -475,7 +475,11 @@ function UsagePanel({
       onOpen={() => onGo({ view: "usage" })}
     >
       <ChartBody chart={figures} hoverIdx={null} onHover={() => {}} />
-      <ChartBody chart={trend} hoverIdx={hoverIdx} onHover={setHoverIdx} height={narrow ? 72 : 96} />
+      {u.kpi.calls ? (
+        <ChartBody chart={trend} hoverIdx={hoverIdx} onHover={setHoverIdx} height={narrow ? 72 : 96} />
+      ) : (
+        <div className="hub-line hub-usage-empty">{t("No requests in this time range")}</div>
+      )}
       {u.kpi.unpriced > 0 && (
         <div className="hub-line warn">
           {t("{n} unpriced {n:request|requests} not counted", { n: fmtCount(u.kpi.unpriced) })}

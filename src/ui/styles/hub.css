@@ -443,6 +443,9 @@ button.hub-head:hover {
 .hub-usage .ai-vis-trend {
   margin-top: 4px;
 }
+.hub-usage-empty {
+  margin-top: 8px;
+}
 
 /* ---- Recent events: time, icon, text and "›" in columns shared by every row ---- */
 .hub-events {

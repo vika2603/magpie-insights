@@ -5389,7 +5389,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("Usage KPI tiles follow magpie's Usage tiles, and a range without requests shows one message instead", async () => {
+  test("Usage KPI tiles follow magpie's Usage tiles, and a range without requests shows one message instead, on Overview too, with no notice of magpie's first record unless the range reaches into it", async () => {
     await setViewport(1280, 800, false);
     await goto(
       `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
@@ -5416,12 +5416,44 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
       text: "No requests in this time range\nPick a longer range or clear the filters.",
       cards: 0,
     });
-    // The stub's magpie has nothing before today, so the range is cut by magpie, not by retention.
-    const notice = await evalIn<string>(`document.querySelector(".view-stage .notice, .notice")?.textContent || ""`);
+    // The stub's magpie has nothing before today: a range wholly before that has no part the notice could speak of.
+    const noticeText = `document.querySelector(".notice")?.textContent || ""`;
+    assert.equal(await evalIn<string>(noticeText), "");
+
+    await goto(
+      `http://127.0.0.1:${pluginPort}/?view=overview&period=custom&from=${day}&to=${day}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+    );
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".hub-usage .ai-vis-kpis"))`));
+    const hub = await evalIn<{ empty: string; trend: boolean; notice: string }>(`({
+      empty: document.querySelector(".hub-usage-empty")?.textContent || "",
+      trend: Boolean(document.querySelector(".hub-usage .ai-vis-trend")),
+      notice: ${noticeText},
+    })`);
+    assert.deepEqual(hub, { empty: "No requests in this time range", trend: false, notice: "" });
+
+    // A range reaching from before magpie's first record into it is cut by magpie, not by retention.
+    await goto(
+      `http://127.0.0.1:${pluginPort}/?view=usage&period=custom&from=${day}&to=${new Date().toLocaleDateString("sv")}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+    );
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
     assert.match(
-      notice,
+      await evalIn<string>(noticeText),
       /^magpie has no request records before \d{4}-\d{2}-\d{2}, so this range only includes data from then on\.$/,
     );
+  });
+
+  test("the range picker's Tonight says when its window starts, in English and Chinese", async () => {
+    await setViewport(1280, 800, false);
+    const titles: string[] = [];
+    for (const lang of ["en", "zh"]) {
+      await goto(
+        `http://127.0.0.1:${pluginPort}/?view=usage&lang=${lang}&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+      );
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-bar .segs .opt"))`));
+      titles.push(await evalIn<string>(`document.querySelector(".view-bar .segs .opt").title`));
+    }
+    // The suite runs at midday, so the latest 18:00 was yesterday's.
+    assert.deepEqual(titles, ["From 18:00 yesterday until now", "从昨天 18:00 到现在"]);
   });
 
   test("Usage KPI tiles keep one row height whatever period is picked, each ending in a one-line comparison or its empty line, so a period picked by keyboard that loads slowly moves nothing when it lands", async () => {

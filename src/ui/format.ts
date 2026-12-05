@@ -1,7 +1,7 @@
 import type { ViewId } from "../shared/constants";
 import { FILTERS, HOUR as HOUR_MS, OTHER } from "../shared/constants";
 import type { PageClock } from "../shared/days";
-import { addDays, clockDate, hourRange, pad2 } from "../shared/days";
+import { addDays, clockDate, hourRange, pad2, wallHour } from "../shared/days";
 import { filterValueOf } from "../shared/filters";
 import {
   fmtChange,
@@ -134,6 +134,18 @@ export function firstDay(f: FilterState, now = Date.now()): string {
     default:
       return today;
   }
+}
+
+/** Where the Tonight range starts: the latest 18:00 on magpie's wall clock, as the service's parseFilter sets it. */
+export const tonightStart = (now = Date.now()): string =>
+  wallHour(now, clock) >= 18 ? t("From 18:00 today until now") : t("From 18:00 yesterday until now");
+
+/** magpie's last date in range `f`. */
+export function lastDay(f: FilterState, now = Date.now()): string {
+  const today = magpieDate(now);
+  if (f.range === "yesterday") return addDays(today, -1);
+  if (f.range === "custom" && f.to && f.to < today) return f.to;
+  return today;
 }
 
 /** Calendar date of a Date in the reader's zone; for calendar arithmetic, not for an instant's day. */

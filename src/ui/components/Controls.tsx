@@ -38,7 +38,8 @@ function useThumbPosition(ref: React.RefObject<HTMLElement | null>, depKey: stri
 
 /**
  * One of `items`; `children` go after them in the group, such as a button for further choices. An item's third name is
- * a shorter one a narrow phone shows (.opt-short in app.css), with the full name as its label and title.
+ * a shorter one a narrow phone shows (.opt-short in app.css), with the full name as its label and title; its fourth, a
+ * tooltip in place of that title.
  */
 export function SegGroup<T extends string>({
   items,
@@ -48,7 +49,7 @@ export function SegGroup<T extends string>({
   className,
   label,
 }: {
-  items: readonly (readonly [T, string, string?])[];
+  items: readonly (readonly [T, string, string?, string?])[];
   current: string;
   onSelect: (id: T) => void;
   children?: React.ReactNode;
@@ -73,14 +74,14 @@ export function SegGroup<T extends string>({
   return (
     <div className={className ? `segs ${className}` : "segs"} role="group" aria-label={label} ref={ref}>
       <i className="thumb" />
-      {items.map(([id, name, short]) => (
+      {items.map(([id, name, short, tip]) => (
         <button
           key={id}
           type="button"
           className={`opt${id === current ? " on" : ""}`}
           aria-pressed={id === current}
           aria-label={short ? name : undefined}
-          title={short ? name : undefined}
+          title={tip || (short ? name : undefined)}
           onClick={() => onSelect(id)}
         >
           {short ? (
