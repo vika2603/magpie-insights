@@ -2,62 +2,53 @@
 
 [English](README.md) | 简体中文
 
-洞察（英文界面为 Insights，npm 包名 `magpie-insights`）是 magpie 的[页面插件](https://usemagpie.ai/docs/plugins)。magpie 是本地网关，汇总模型订阅与账号，提供给 Claude Code、Codex 等编程 Agent 使用。插件会在 magpie 桌面窗口和 `magpie web` 侧边栏的「插件」下添加「洞察」页面，并在供应商行和 Agent 行的右键菜单中添加「在洞察中查看」菜单项。
+<p align="center"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/hero-zh.webp" alt="magpie 洞察：总览、等待确认的 AI 修改和手机布局" width="100%"></p>
+
+洞察（英文界面为 Insights）是 [magpie](https://usemagpie.ai) 的页面插件。magpie 是本地网关，汇总模型订阅与账号，提供给 Claude Code、Codex 等编程 Agent 使用。洞察告诉你请求、token 和费用花在了哪里，哪些账号快到额度上限，哪些请求失败了、原因是什么；AI 助手可以回答关于这些数据的问题。页面位于 magpie 侧边栏的「插件」下，桌面窗口和 `magpie web` 中都有。
 
 ## 安装
 
 需要 magpie 0.1.2836 或更高版本。
 
-从 npm 安装（推荐），发布包内已包含构建好的文件：
-
 ```sh
 magpie plugin add magpie-insights
 ```
 
-不能直接从 GitHub 仓库安装（`magpie plugin add github:vika2603/magpie-insights`），因为 magpie 按仓库提交内容直接加载，构建后的 `dist/` 目录未提交到仓库，且 magpie 不会运行安装脚本。
+如果插件未开启，在 magpie 的「插件」页面中开启。
 
-从本地检出目录安装（仅构建和测试需要 Node.js 26 或更高版本及 pnpm）：
+## 功能
 
-```sh
-git clone https://github.com/vika2603/magpie-insights
-cd magpie-insights
-pnpm install
-pnpm run build
-cd ..
-magpie plugin add ./magpie-insights
-```
+- **总览**：先列出现在需要你处理的事，再在一页内汇总今天的用量、账号、失败和会话。
+- **用量**：最长 366 天内任意时间范围的请求、token、费用和失败，与上一周期对比，并预测本月花费到月底的金额。
+- **多维分析**：任选两个维度的透视表，维度包括网关 Key、模型、供应商、账号、Agent、项目目录、天和小时。
+- **明细与会话**：费用最高的会话及其对话、单条请求，以及实时流量和每条请求的路由决策。
+- **账号与限额**：每个账号的额度窗口、重置时间和冷却，并预测额度何时用完。
+- **失败与重试**：按原因归类的失败，每类都标明是否需要你处理。
+- **AI 助手**：用自然语言提问。它读取用量、日志、会话和配置，也能搜索网页。修改 magpie 配置时会先显示一张卡片，经你确认后才执行。在任意数据视图中按 Cmd+K（Ctrl+K）可打开浮动窗口，助手能看到当前视图显示的内容。
 
-安装后，若插件尚未开启，请在 magpie 的「插件」页面将其开启。开启后，侧边栏的「插件」下会出现「洞察」页面。
+在 magpie 中右键点击供应商或 Agent，可打开按其筛选的洞察页面。界面跟随 magpie 的语言设置，支持英文和简体中文。
 
-## 显示内容
+## 截图
 
-- 用量：所选时间范围内的请求、失败、中断、重试、费用和 token，含趋势与细分，以及本月花费到月底的预测。
-- 多维分析：自选行维度、列维度和指标的透视表，可一键互换行与列。维度包括网关 Key、模型、供应商、账号、Agent、项目目录和时间（天、小时、一天中的小时、星期）。
-- 明细与会话：费用最高的会话及其运行所在的项目目录，每个会话可就地展开为其对话（提问、回答、思考和运行的工具，逐页加载），读不到文本时展开为其逐条请求；单条请求的搜索与可展开详情、实时流量（进行中的请求、每条请求的路由决策及跳过的账号），以及 Prompt token 构成（如系统、工具、技能、记忆、文件和结果）。
-- 账号与限额：各账号的状态、当前冷却倒计时、所有额度窗口、最近一小时的错误以及消耗预测。
-- 失败与重试：先列出现在需要你处理的事，不受时间范围和筛选影响：被封、登录失效、余额不足或每次尝试都失败的账号，以及反复拦下某个模型的网关 Key，并说明怎么处理。再按原因列出这段时间的失败，标明是否需要处理，最后是全部失败记录，含换账号后完成的尝试。
-- AI 助手：对话式助手，调用只读工具查询本地用量记录、实时 trace、magpie 运行日志、本地 Agent 会话目录与内容，以及 magpie 配置。在设置中配置管理 key 后，或 magpie 及其 CLI 位于本机时，助手还可提议白名单内的配置修改（如网关 Key 限额、允许的账号与模型、并发、账号组、路由组和临时 Key）。每项提议显示为一张卡片；点击确认前不会发生任何修改，可一次确认多张卡片。配置了管理 key 时，洞察通过 magpie 的管理 API（`/v1/magpie/admin/`）应用修改，本机和远程的 magpie 都适用；未配置时，改为运行本地 `magpie` CLI 的对应命令完成同样的修改。管理 API 没有对应接口的修改（Agent 的模型、magpie 设置、订阅账号登录、供应商 Fallback 和 Key 的记忆权限）始终运行本地 `magpie` CLI，因此只在 magpie 运行于本机且能找到其 CLI 时提供。每条消息可通过图片按钮、粘贴或拖放附带最多 4 张图片（PNG、JPEG、WebP 或 GIF）；长边超过 2000 像素的图片会先在页面中缩小到该尺寸，但短边不小于 768 像素，且任何一边都不超过 8000 像素，每张发送时最大 3 MB。图片只发送给在 magpie 模型列表中声明支持图片输入的模型；选中其他模型时，输入框会说明原因，并在已配置能读图片的模型时提供切换。对话会保存，重启后依然保留。回复可以把多个图表组成一个仪表盘，由助手决定分组以及各面板的宽度和高度，较窄的窗口和手机上会以更少的列显示；面板右上角的按钮可全宽查看该面板。助手绑定到本地用量副本查询的面板，显示回复展示时的数据，仪表盘的时间范围切换和筛选标签可按其他时间范围或去掉某个筛选重新读取，直到页面重新加载（仅在页面请求能直接到达服务时可用）。在任意数据视图中点页面右侧的 AI 悬浮球（或按 Cmd+K）打开 AI 浮窗即可共视，将当前页面显示内容的文本快照提供给助手；上下拖动悬浮球可移动其位置。
+<table>
+<tr><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/overview-zh.webp" alt="总览"><br><b>总览</b></td><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/usage-zh.webp" alt="用量"><br><b>用量</b></td></tr>
+<tr><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/analysis-zh.webp" alt="多维分析"><br><b>多维分析</b></td><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/requests-zh.webp" alt="明细与会话"><br><b>明细与会话</b></td></tr>
+<tr><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/accounts-zh.webp" alt="账号与限额"><br><b>账号与限额</b></td><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/ai-zh.webp" alt="AI 助手"><br><b>AI 助手</b></td></tr>
+<tr><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/overview-dark-zh.webp" alt="深色主题"><br><b>深色主题</b></td><td width="50%" valign="top" align="center"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/phone-zh.webp" width="200" alt="手机上"><br><b>手机上</b></td></tr>
+</table>
 
-在 magpie 中右键点击供应商行或 Agent 行会显示「在洞察中查看」菜单项，点击后打开按该供应商或 Agent 筛选的洞察页面。
+## 设置
 
-每个视图各自保留独立的时间范围和筛选条件。时间范围可以是预设值（今晚 18:00 起、今天、最近 24 小时、昨天、7 天、30 天或全部）、最近 N 小时，或起止两端可包含时间的日期范围。筛选条件可选择某个维度的一个或多个值，只保留这些值或排除这些值。
+点击页面右上角的「设置」按钮，或在 magpie 中编辑插件选项（插件 › 已安装 › Insights › 选项）。
 
-可将表格复制为 CSV。由于页面沙箱不允许下载文件，洞察会将表格数据复制到剪贴板；如果浏览器阻止访问剪贴板，页面会显示文本框供手动复制。用量趋势图、失败趋势图以及 AI 助手的趋势图和占比图，可以用图表右上角的按钮复制或保存为 PNG 图片，由 magpie 放入剪贴板或保存到“下载”文件夹。
-
-界面支持英文和简体中文，跟随 magpie 的语言设置。繁体中文回退为简体中文，magpie 的其他语言回退为英文。
-
-## 配置
-
-可在两处修改设置：洞察页面右上角的「设置」按钮（推荐），或 magpie 中的插件选项 JSON（插件 › 已安装 › Insights › 选项）。在「设置」对话框中保存时，配置会以 `0600` 文件权限写入 `~/.config/magpie/magpie-insights/config.json`；已保存的值与插件选项中，后修改的一方生效。「设置」对话框可测试连接，修改无需重启即可生效。页面只能通过加载页面访问服务时（例如 magpie web 位于 Cloudflare Access 之后），「设置」对话框改为经 magpie 窗口保存到插件选项，不提供连接测试；随后 magpie 会重启插件宿主，其他插件也会短暂重启。
-
-| 选项               | 默认值 | 说明                                                                                                                                     |
-| ------------------ | ------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `key`              | 空     | 具有管理权限的 magpie 网关 Key（管理 key）。读取网关 Key 限额和账号组（管理接口）时需要；未配置时，AI 助手改用本地 magpie CLI 修改配置。 |
-| `url`              | 空     | 另一台电脑上 magpie 的地址。留空表示本机 magpie。                                                                                        |
-| `aiModel`          | 空     | AI 助手的默认模型。留空时，洞察从内置优先列表中选择第一个可用模型，否则选择 magpie 提供的第一个模型。                                    |
-| `showConversation` | `true` | 在明细与会话中展开会话时是否显示其对话；为 `false` 时只显示其请求。                                                                      |
-| `autoCompact`      | `true` | AI 对话的历史接近模型窗口留给它的空间时，是否由模型把较早的轮次总结成摘要；为 `false` 时直接截掉它们。                                   |
-| `port`             | `4311` | 插件本地服务的端口（只能在插件选项中设置）。若 `4311` 被占用请修改此项。                                                                 |
+| 选项               | 默认值 | 说明                                                                       |
+| ------------------ | ------ | -------------------------------------------------------------------------- |
+| `key`              | 空     | 具有管理权限的 magpie 网关 Key（管理 key），读取网关 Key 限额和账号组时需要。 |
+| `url`              | 空     | 另一台电脑上 magpie 的地址。留空表示本机 magpie。                          |
+| `aiModel`          | 空     | AI 助手的默认模型。留空时由洞察选择。                                      |
+| `showConversation` | `true` | 会话是否显示其对话；为 `false` 时只显示其请求。                            |
+| `autoCompact`      | `true` | AI 对话接近模型窗口上限时是否压缩为摘要；为 `false` 时丢弃最早的轮次。     |
+| `port`             | `4311` | 插件本地服务的端口（只能在插件选项中设置）。                               |
 
 为本机 magpie 创建管理 key（magpie 只会打印一次该 key）：
 
@@ -67,83 +58,37 @@ magpie gateway-key admin <id> local
 magpie gateway-key models <id> none
 ```
 
-`models none` 禁止该 key 调用模型。对于本机 magpie，洞察调用用量接口时不带 key，仅向管理接口发送 `key`。
-
-读取另一台电脑上的 magpie（已设置 `url`）时，洞察会向所有接口发送 `key`。该 key 的管理权限范围必须为 `any`，且不能受模型、账号或预算限制；受限的 key 只能看到自身的请求。
-
-## 工作原理
-
-magpie 在无法访问网络的沙箱 iframe 中运行插件页面。洞察把所在的 iframe 导航到插件的本地服务 `127.0.0.1:<port>`，该服务由插件作为 magpie 插件宿主的子进程运行，使用 magpie 为宿主下载的 Bun 运行时。服务因错误退出、不再响应，或在页面使用期间读取 magpie 连续 2 分钟没有进展时（插件每 30 秒检查一次，连续三次未在 5 秒内得到响应或得到读取停滞的报告即终止服务），插件会在 5 秒后重新启动它；若启动后一分钟内再次失败，等待时间加倍，最长 5 分钟。从另一台电脑打开 `magpie web` 时，magpie 会在自身地址下转发该服务。如果前面还有通过 cookie 验证访问者的代理（如 Cloudflare Access），页面自身发出的请求不带 cookie：页面每次加载时检查一次请求能否到达服务，若不能，之后的每个操作（切换视图、修改筛选条件、向 AI 助手提问）都改为重新加载页面。切换到 magpie 的其他页面时，magpie 会保留洞察页面，回来时视图和滚动位置保持原样；视图距上次读取超过 2 分钟时，回来后会重新读取。
-
-由于 magpie 的 API 每次查询只能按一个维度拆分用量，本地服务会保存 magpie 逐条请求记录的本地副本，包含 magpie 保存的每一天，最多保留最近 366 天。首次启动时，服务按天读取这些数据，页面同时显示进度；早于 366 天的用量不包含在内。此后，页面使用期间，服务每 20 秒从上次成功读取开始的那一分钟起读取 magpie 的记录，因此暂停、休眠或中断之后的那次读取会补齐整段空缺。magpie 在调用结束时才记录调用，并在 Agent 写入会话文件时读取其中的调用，因此记录可能晚到：每次读取还会将 magpie 在该分钟之前一小时的合计与副本比较，如有差异，服务将差异缩小到最多 40 条记录或一分钟的时段，只重新读取这些时段。打开视图时，如果上次读取已超过 3 秒，也会先读取一次，最多等待 1.5 秒；启动时的读取尚未完成时除外。页面显示实时流量以外的数据视图时，每 15 秒询问服务该视图所用的记录或 magpie 的回应是否有变化，有变化就在原处重新加载视图；启动时的读取尚未完成时，每次询问都重新加载，使进度保持最新。每次操作都重新加载页面的模式下，页面不询问。页面 5 分钟没有请求后，服务停止这类读取，直到下一次请求。服务每 10 分钟（页面未使用时每小时）按同样方式逐小时比较今天的合计，并比较昨天的合计，直到 magpie 的这一天结束 3 小时后，再完整重新读取一次昨天。2026 年 11 月之前的 magpie 版本不支持结束于某一分钟的时段；使用这类版本时，每次读取从上次成功读取的前一小时读起，每 10 分钟的检查会完整重新读取今天，以及截至上述时间之前的昨天。每次这样的检查之后以及重启之后，服务会将更早日期的合计与 magpie 的每日合计比较，重新读取有变化的日期，例如事后上报的调用或较晚从 Agent 会话文件读到的调用所在的日期；重启后全部重新读取，其他时候每次最多 8 天，由近及远。每天的起止与 magpie 一致，按 magpie 的时区和每日开始时间划分，与 magpie 用量页相同。服务将副本按 UTC 日期分为二进制文件，按列存储并用 brotli 压缩，只写入有变化的部分：已保存的日期如果只新增或更新了记录，就为这些记录另写一个小文件；该日期结束一天后、累计 24 个这样的小文件后或有记录被删除时，再重写该日期的文件。由于 magpie 的实时 trace 只保留最近的请求，副本还会保存 trace 中出现过的每个会话的项目目录。副本在 macOS 上存放在 `~/Library/Caches/magpie-insights/`，在其他系统上存放在 `$XDG_CACHE_HOME/magpie-insights/`（默认 `~/.cache/magpie-insights/`），位于 magpie 可能会同步的 `~/.config/magpie` 之外。写入磁盘前，服务会遮盖错误消息中形似 key 的片段。服务停止时会写入上次保存后读取的记录，最多用时 2 秒。重启后，服务加载已保存的副本，只重新读取保存前一天至今的数据，并读取 magpie 中早于副本起始日期的数据；删除该副本会让下次启动重新读取全部数据。同一目录还保存 AI 助手的对话、对话中附带的图片（存放在对话文件旁的目录中，随对话一起删除；总量超过 256 MB 时，先删除最久未使用的对话的图片）和页面 token。
-
-所有计数都来自本地副本，并遵循 magpie 的规则。magpie 换用其他账号或供应商重试过的请求只计一次：转交出去的每次失败尝试计为一次尝试，其 token 和费用计入统计，但不计为请求，也不计为失败。magpie 在选定供应商之前就拒绝的请求单独计数，不计入用量；magpie 自身的调用（供应商测试、MCP 工具调用和搜索 API 调用）不计入。magpie 标记为取消的请求计为中断；以错误状态码或错误消息结束且未中断的请求计为失败。重试数统计需要多次尝试的请求，无论最终结果如何；其中最终成功的请求数与 magpie 的重试数一致。费用和 token 与 magpie 一致。
+未配置管理 key 时，助手通过本机的 `magpie` 命令执行修改。连接另一台电脑上的 magpie 时，key 的管理权限范围必须为 `any`，且不能受模型、账号或预算限制。
 
 ## 隐私
 
-洞察从 magpie 网关 API 读取 `/v1/magpie/usage/requests`、`/v1/magpie/quotas`、`/v1/magpie/quotas/history`、`/v1/magpie/accounts`、`/v1/magpie/trace` 和 `/v1/models`；配置了管理 key 时，还会读取 `/v1/magpie/admin/gateway-keys`、`/v1/magpie/admin/account-groups`、`/v1/magpie/admin/routing-groups` 和 `/v1/magpie/admin/providers`。
-
-为显示会话的对话（选项 `showConversation`，默认开启），洞察用本地 CLI 的 `magpie sessions show` 读取，它读取 magpie 获准读取的 Agent 的会话记录（`magpie sessions read`）。读不到且 magpie 与插件运行在同一台电脑、并开启了网关对话录制（`~/.config/magpie/settings.json` 中的 `gatewayConversations`）时，读取 `~/.config/magpie/gateway-conversations/` 下的录制。magpie 在远程时不读取这两个来源。每次返回最多约 200 KB 的一页，每段先截断到 8,000 个字符，按需再加载其余部分（最多 60,000 个字符），形似 key 的片段会被遮盖。
-
-洞察只通过 magpie 管理 API 中白名单内的调用修改 magpie 配置，未配置管理 key 或管理 API 没有对应接口时才调用本地 `magpie` CLI 白名单内的子命令；插件不会编辑 `~/.config/magpie` 下的文件。管理 API 返回的供应商信息包含其 key，提供给助手的只有供应商的 ID、名称、状态、路由方式、Fallback 和模型 ID。
-
-AI 助手仅在你发送消息时运行。它调用 magpie 的 `/v1/chat/completions` 接口将对话发送给所选模型，由 magpie 路由至提供该模型的供应商。对话中包含模型所请求工具的返回结果：用量数据、配置、日志行，以及模型读取本地 Agent 会话时返回的内容。消息附带的图片随该消息发送；所选模型能读图片时，同一对话之后的消息也会再次带上，否则模型只会得知此处有一张图片被略去。每次请求最多带上最新的 20 张、共 20 MB 的图片，因此对话变长后，较早的图片不再发给模型，原处改为一条说明此处曾有图片的提示。
-
-除 magpie（本机实例或 `url` 配置的实例）外，插件不连接任何其他服务器。
-
-## 服务安全
-
-- 本地服务仅监听 `127.0.0.1`，且仅响应 `Host` 为 `127.0.0.1:<port>` 或 `localhost:<port>` 的请求。
-- 服务仅接受来自 magpie 沙箱页面（origin 为 `null`）或服务自身地址的跨域请求，拒绝来自其他网站的请求。
-- 数据和操作接口要求携带随机 token，该 token 仅交给服务自身渲染的页面。服务将其以 `0600` 文件权限保存在缓存目录中，magpie 重启服务后已打开的页面仍可继续使用；启动时若该 token 已满 7 天，或文件可被其他用户读取，服务会换用新的 token。
-- AI 提议的配置修改须经用户确认后才会执行。
-- 修改配置的请求（确认 AI 提议的修改、测试或保存设置）使用 POST，并将 token 放在请求体而非地址中。这类请求以纯文本发送，不带自定义请求头，浏览器因此不发送预检请求；Cloudflare Access 等认证代理会拒绝预检请求。页面无法发送这类请求而改为加载页面时，确认操作会重定向到不含该操作的页面，因此刷新或后退不会重复执行；设置则经 magpie 窗口保存，只发送给 magpie 在页面地址中指明的来源。
+- 洞察在本机保存 magpie 请求记录的副本，最多 366 天：macOS 上位于 `~/Library/Caches/magpie-insights/`，其他系统位于 `~/.cache/magpie-insights/`。
+- 只有你或助手打开某个会话时，洞察才读取该会话的对话；从不读取另一台电脑上 magpie 的对话。
+- AI 助手只在你发送消息后运行。它把对话及其工具读到的数据经 magpie 发给你选择的模型。查看版本说明、提交记录和网页时，它会访问 `usemagpie.ai`、GitHub 和公开网站，并拒绝发送 key、账号邮箱和会话内容。
+- 你确认之前，magpie 不会有任何修改；确认后的修改通过 magpie 自己的 API 或 `magpie` 命令执行。洞察不直接写入 magpie 的文件，自身设置保存在 `~/.config/magpie/magpie-insights/config.json`。
 
 ## 故障排查
 
-| 现象                                 | 原因                                                                                        | 解决方法                                                                                                                                                                                            |
-| ------------------------------------ | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 页面提示「洞察服务没有响应」         | 插件宿主未启动该服务，服务已退出、正等待重新启动（5 秒至 5 分钟），或已有其他程序占用该端口 | 页面会继续尝试，间隔逐次翻倍、最长一分钟，服务一响应即打开。运行 `lsof -nP -iTCP:4311 -sTCP:LISTEN` 查看占用端口的程序；在 magpie 的「插件」页面将插件关闭再重新开启，或在插件选项中设置其他 `port` |
-| 网关 Key 限额提示需要 key 或加载失败 | 未配置管理 key，或该 key 已失去管理权限                                                     | 按「配置」一节的方法创建管理 key，并填入「设置」                                                                                                                                                    |
-| 网关 Key 列表只显示一个 key 的数据   | 连接远程 magpie 所用的 key 带有模型、账号或预算限制                                         | 改用管理权限范围为 `any` 且无限制的 key                                                                                                                                                             |
-| 页面显示「读取 magpie 用量失败」     | 无法连接 magpie 网关，或 `url` 填写有误                                                     | 检查 magpie 是否正在运行且 `url` 是否可达；页面使用期间，服务每 20 秒重试一次                                                                                                                       |
-| 视图或 AI 缺少部分数据，没有说明原因 | 服务读取 magpie 的某项可缺省的数据失败，视图只显示已有内容                                  | 在 magpie 的环境中设置 `MAGPIE_INSIGHTS_DEBUG=1` 后启动 magpie：服务会为每次此类失败在 magpie 的日志中写一行，说明读取的内容和失败原因                                                              |
+- **页面提示服务没有响应**：端口 4311 可能被其他程序占用（`lsof -nP -iTCP:4311 -sTCP:LISTEN`）。在插件选项中换一个 `port`，或将插件关闭再开启。
+- **网关 Key 限额要求填写 key**：按上文创建管理 key，并填入「设置」。
+- **「读取 magpie 用量失败」**：检查 magpie 是否在运行；如果设置了 `url`，检查该地址是否可达。
+
+服务如何读取和统计 magpie 的记录、服务安全、全部设置项和更多故障排查，见[参考文档](docs/reference.zh-CN.md)。
 
 ## 开发
 
-仓库目录结构：
+需要 Node.js 26 或更高版本和 pnpm。
 
-- `src/ui/`：页面（React 与 TypeScript）。
-- `src/server/`：本地服务（入口为 `main.ts`）。
-- `src/plugin/`：magpie 插件宿主加载的入口。
-- `src/shared/`：两端共享的常量、类型与翻译。
-- `page/`：magpie 首先显示的启动页。
-- `tests/`：单元测试与浏览器端到端测试套件。
+```sh
+pnpm install
+pnpm run build        # 构建 magpie 加载的 dist/
+pnpm run check        # lint、类型检查、构建和单元测试
+pnpm run test:e2e     # 在本地无头 Chrome 中运行浏览器测试
+pnpm run screenshots  # 用演示数据生成 docs/screenshots 中的图片
+```
 
-命令（Node.js 26 或更高版本，pnpm）：
-
-- `pnpm install`
-- `pnpm run dev`：文件改动时重新构建。
-- `pnpm run build`：使用 esbuild 构建 `dist/`。
-- `pnpm run check`：运行 Biome（代码检查与格式化）、TypeScript 类型检查、构建和单元测试。其中两项测试在 Bun 下运行构建后的服务：依次使用 `$BUN`、magpie 下载的 Bun、`PATH` 中的 `bun`；都没有时跳过这两项测试。其中 `tests/budget.test.mjs` 载入 110 万条覆盖 365 天的合成记录，按文件开头的预算检查载入时间、各视图的构建时间与数据大小、筛选选项列表的大小、就绪时与峰值的常驻内存，以及 JS 堆内存。
-- `pnpm run test:e2e`：在本地无头 Chrome 中运行端到端测试套件（若 Chrome 不在标准位置，请设置 `CHROME_PATH`）。
-
-magpie 加载 `dist/index.mjs`，后者启动 `dist/server.mjs`；修改 `src/` 后需运行 `pnpm run build`。按路径添加插件目录时，只要该目录内的文件发生变动，magpie 就会重启插件宿主。
-
-界面文案以英文原文作为键传入 `src/shared/i18n.ts` 的 `t()`，中文翻译存放在 `src/shared/i18n-zh.ts`。当字符串缺少中文翻译、词典存在未使用的条目，或 `src/` 中词典以外出现中文时，`tests/i18n.test.mjs` 会失败。
-
-每次推送到 `main` 和每个 pull request 时，CI 在 Linux 上使用 Bun 1.4.5 运行 `pnpm run check`，并运行 `pnpm run test:e2e`。另有一个工作流每天一次、也可手动触发，在 macOS（magpie 桌面窗口绘制页面的系统）上运行 `pnpm run test:e2e`；由于 GitHub 的 macOS 运行器可能长时间无法分配，其他任务都不等待它。
-
-创建发布版本时，推送与 `package.json` 中版本号一致的 `vX.Y.Z` 标签。CI 会运行检查，将打包好的 tarball 附加到 GitHub Release，并通过 trusted publishing 发布到 npm，不保存任何 npm token；npmjs.com 上需要把本仓库和 `ci-release.yml` 设为该包的 trusted publisher。
-
-## 限制
-
-- 不显示早于 366 天的历史数据。
-- 导出仅支持复制（插件沙箱内无法下载文件）。
-- 界面语言为英文和简体中文。
-- AI 助手修改配置需要管理 key 或本地 magpie CLI；两者都没有时，助手为只读模式，改为给出 `magpie ...` 命令建议。配置了远程 `url` 时，修改需要管理 key，且不提供管理 API 没有对应接口的修改。
-- 只有页面能直接访问服务时才能添加图片。页面改为加载页面时（位于 Cloudflare Access 等登录代理之后），图片按钮不可用，对话中已有的图片显示为占位符。
+构建后运行 `magpie plugin add ./magpie-insights` 可从本地目录安装。目录结构、翻译、CI 和发布流程见[参考文档](docs/reference.zh-CN.md#开发)。
 
 ## 许可证
 
-MIT。详见 [LICENSE](LICENSE)。
+MIT，见 [LICENSE](LICENSE)。
