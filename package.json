@@ -1,6 +1,6 @@
 {
   "name": "magpie-insights",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Shows usage analytics by gateway key, model, provider, account, agent and time, plus quotas, cooldowns and failures; its AI assistant changes configuration only after you confirm. Reads magpie's usage API into a local copy of up to 366 days; runs a local service on 127.0.0.1 for its page.",
   "keywords": [
