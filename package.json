@@ -2,7 +2,7 @@
   "name": "magpie-insights",
   "version": "0.1.0",
   "type": "module",
-  "description": "Shows usage analytics by gateway key, model, provider, account, agent and time, plus quotas, cooldowns and failures; its AI assistant changes configuration only after you confirm. Reads magpie's usage API into a local copy of up to 366 days; runs a 127.0.0.1 service only its page can use.",
+  "description": "Shows usage analytics by gateway key, model, provider, account, agent and time, plus quotas, cooldowns and failures; its AI assistant changes configuration only after you confirm. Reads magpie's usage API into a local copy of up to 366 days; runs a local service on 127.0.0.1 for its page.",
   "keywords": [
     "magpie",
     "magpie-plugin",
@@ -108,8 +108,8 @@
       }
     ],
     "summary": {
-      "en": "Shows usage analytics by gateway key, model, provider, account, agent and time, plus quotas, cooldowns and failures; its AI assistant changes configuration only after you confirm. Reads magpie's usage API into a local copy of up to 366 days; runs a 127.0.0.1 service only its page can use.",
-      "zh": "按网关 Key、模型、供应商、账号、Agent 和时间分析用量，展示额度、冷却与失败；含 AI 助手，配置修改仅在你确认后执行。读取 magpie 用量 API 存入本地最多 366 天的副本；在 127.0.0.1 运行仅自身页面可用的本地服务。"
+      "en": "Shows usage analytics by gateway key, model, provider, account, agent and time, plus quotas, cooldowns and failures; its AI assistant changes configuration only after you confirm. Reads magpie's usage API into a local copy of up to 366 days; runs a local service on 127.0.0.1 for its page.",
+      "zh": "按网关 Key、模型、供应商、账号、Agent 和时间分析用量，展示额度、冷却与失败；含 AI 助手，配置修改仅在你确认后执行。读取 magpie 用量 API 存入本地最多 366 天的副本；在 127.0.0.1 运行供页面使用的本地服务。"
     }
   }
 }
