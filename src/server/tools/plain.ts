@@ -83,6 +83,18 @@ export function describeToolCall(name: string, args: ToolArgs, label: string): s
       return str(args.filter)
         ? t("Read magpie's log lines that mention {text}", { text: str(args.filter) })
         : t("Read the latest lines of magpie's log");
+    case "find_requests":
+      return str(args.routeId)
+        ? t("Read every try of request {id}", { id: str(args.routeId) })
+        : t("Find requests · {scope}", { scope: scope(args) });
+    case "explain_routing": {
+      const target = str(args.group) ? `group/${str(args.group).replace(/^group\//, "")}` : str(args.model);
+      return target ? t("Explain the routing of {target}", { target }) : label;
+    }
+    case "search_magpie_log":
+      return str(args.filter)
+        ? t("Search magpie's log for {text}", { text: str(args.filter) })
+        : t("Search magpie's log");
     case "inspect_agent_sessions":
       return str(args.mode) === "show"
         ? t("Read agent session {id}", { id: str(args.sessionRef) })

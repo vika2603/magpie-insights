@@ -1,5 +1,6 @@
-// The AI assistant's tool registry. Schemas, labels, tool sets and dispatch are all derived from
-// the specs in read.ts, sessionContent.ts, readSystem.ts, chart.ts and write/, so a tool is defined in exactly one place.
+// The AI assistant's tool registry. Schemas, labels, tool sets and dispatch are all derived from the specs in
+// read.ts, readRequests.ts, readLive.ts, sessionContent.ts, readSystem.ts, chart.ts and write/, so a tool is defined
+// in exactly one place.
 import type { AccountNames } from "../../shared/accountNames.ts";
 import { t } from "../../shared/i18n.ts";
 import type { AiDashboardItem, VisualPayload } from "../../shared/types.ts";
@@ -11,6 +12,8 @@ import { CHART_TOOL, DASHBOARD_TOOL } from "./chart.ts";
 import { fitResult } from "./fit.ts";
 import { bindQueries, showDashboard } from "./panels.ts";
 import { READ_TOOL_SPECS } from "./read.ts";
+import { LIVE_TOOL_SPECS } from "./readLive.ts";
+import { REQUEST_TOOL_SPECS } from "./readRequests.ts";
 import { SYSTEM_TOOL_SPECS } from "./readSystem.ts";
 import { SESSION_CONTENT_TOOL } from "./sessionContent.ts";
 import type { ChartRendered, DashboardRendered, DrawToolSpec, ToolArgs, ToolContext, ToolSpec } from "./types.ts";
@@ -27,6 +30,8 @@ export { executePendingAction, planWriteAction } from "./write/index.ts";
 /** Read tools and the chart tools first, then write tools; the model sees them in this order. */
 export const TOOL_REGISTRY: readonly ToolSpec[] = [
   ...READ_TOOL_SPECS,
+  ...REQUEST_TOOL_SPECS,
+  ...LIVE_TOOL_SPECS,
   SESSION_CONTENT_TOOL,
   ...SYSTEM_TOOL_SPECS,
   CHART_TOOL,

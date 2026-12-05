@@ -286,7 +286,8 @@ export interface TraceRoute {
   session?: string;
   estTok?: number;
   error?: string;
-  group?: { name?: string } | null;
+  /** The routing group asked for: `ref` is group/<id>, `members` its models as provider/model. */
+  group?: { id?: string; ref?: string; name?: string; routing?: string; members?: string[] } | null;
   order?: TraceCandidate[];
   left?: TraceCandidate[];
   tries?: { id?: string }[];
@@ -298,6 +299,78 @@ export interface TraceResponse {
   /** Account (`provider@user`) → end of its cooldown, ISO time. */
   lifted?: Record<string, string>;
   routes?: TraceRoute[];
+}
+
+/** A request running now, as /v1/magpie/concurrency lists it. */
+export interface ActiveRequest {
+  id?: number;
+  agent?: string;
+  model?: string;
+  provider?: string;
+  session?: string;
+  started?: string;
+  /** How long it has run, ms. */
+  ms?: number;
+  /** Where it is, as magpie names it: "upstream" once it went to the upstream. */
+  phase?: string;
+  /** Its route id, as the trace's and the usage rows' route ids. */
+  route?: number;
+}
+
+/** Requests at once of an account or a gateway key, and its cap; a limit of 0 sets none. */
+export interface ConcurrencySlot {
+  busy?: number;
+  waiting?: number;
+  limit?: number;
+}
+
+export interface ConcurrencyResponse {
+  active?: ActiveRequest[] | null;
+  /** By `provider#account`, the account named by its id. */
+  data?: Record<string, ConcurrencySlot> | null;
+  /** By gateway key id. */
+  keys?: Record<string, ConcurrencySlot> | null;
+  requests?: number;
+  waiting?: number;
+  tools?: number;
+}
+
+/** A session's latest route (/v1/magpie/route?session=). */
+export interface SessionRoute {
+  id?: number;
+  time?: string;
+  /** The model or routing group the agent asked for, and the effort. */
+  asked?: string;
+  asked_effort?: string;
+  group?: string;
+  model?: string;
+  effort?: string;
+  tries?: { model?: string; effort?: string; done?: boolean }[];
+  done?: boolean;
+}
+
+export interface SessionRouteResponse {
+  route?: SessionRoute | null;
+  session?: string;
+}
+
+/** A running route of /v1/magpie/route-events/snapshot. */
+export interface RouteEvent {
+  id?: string;
+  time?: string;
+  agent?: string;
+  provider?: string;
+  model?: string;
+  attempt?: number;
+  /** Sent to a fallback of the model asked for. */
+  fallback?: boolean;
+  phase?: string;
+  ttft_ms?: number;
+}
+
+export interface RouteEventsSnapshot {
+  active?: number;
+  routes?: RouteEvent[] | null;
 }
 
 /* ------------------------------ Models ------------------------------ */
@@ -762,6 +835,21 @@ export class Magpie {
 
   accountGroups(): Promise<AccountGroupsResponse> {
     return this.get("admin/account-groups", SOURCES["admin/account-groups"]);
+  }
+
+  /** Requests running now and each account's and key's requests at once (GET /v1/magpie/concurrency); not cached. */
+  concurrency(): Promise<ConcurrencyResponse> {
+    return this.fetchJson("concurrency", false);
+  }
+
+  /** A session's latest route (GET /v1/magpie/route?session=); not cached. */
+  sessionRoute(session: string): Promise<SessionRouteResponse> {
+    return this.fetchJson(`route?session=${encodeURIComponent(session)}`, false);
+  }
+
+  /** The routes running now, each try's attempt and phase (GET /v1/magpie/route-events/snapshot); not cached. */
+  routeEvents(): Promise<RouteEventsSnapshot> {
+    return this.fetchJson("route-events/snapshot", false);
   }
 
   /** Models currently offered by the gateway (/v1/models), stale-while-revalidate with 5-minute TTL. */

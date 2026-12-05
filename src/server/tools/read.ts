@@ -12,19 +12,31 @@ import type { FilterState } from "../../shared/types.ts";
 import type { AccountRefs, SeenAccount } from "../lookup.ts";
 import { accountRefs, currentNames, loadLookup, resolveKey, traceAccount } from "../lookup.ts";
 import { DIMENSIONS, isDimension, windowOf } from "../stats.ts";
-import { activeCooldowns, localDate, maskDeep, modelStamp, pctNum, round, safeErrorMessage } from "../util.ts";
+import {
+  activeCooldowns,
+  localDate,
+  maskDeep,
+  maskKeys,
+  modelStamp,
+  pctNum,
+  round,
+  safeErrorMessage,
+} from "../util.ts";
 import { attentionForAi, causeForAi } from "../views/attention.ts";
 import { fetchAccounts, fetchTrace, traceNames } from "../views/common.ts";
 import { filterOptions } from "../views/filter.ts";
 import { failedLastHour, hubNeeds, needForAi } from "../views/hub.ts";
-import type { ViewContext } from "../views/index.ts";
+import type { QuotaPace, ViewContext } from "../views/index.ts";
 import { accounts, analysis, anomalies, viewContext as queryContext, requestsView, usage } from "../views/index.ts";
-import { readableSetting, runMagpieCli } from "./cli.ts";
+import { findRecords } from "../views/requests.ts";
+import { runMagpieCli } from "./cli.ts";
+import { cliGatewayKeys, cliSettings, parseAgents, parseGroups, parseProviders } from "./configCli.ts";
+import { fitRecords, KIND_MEANINGS, recordKeep, requestRecord } from "./requestRecord.ts";
 import type { CliResult, ReadToolSpec, ToolArgs, ToolContext, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
 
 /** Infers the result type of a spec from `execute` so `summarize` is checked against it. */
-const defineReadTool = <R>(spec: ReadToolSpec<R>): ReadToolSpec<R> => spec;
+export const defineReadTool = <R>(spec: ReadToolSpec<R>): ReadToolSpec<R> => spec;
 
 /** The page's limit of a last-N-hours range (views/filter.ts). */
 const MAX_HOURS = 24 * 366;
@@ -160,12 +172,12 @@ export function periodContext(
 }
 
 /** View context for the tool's filters; gateway keys may be given by name, accounts by alias or reference. */
-async function viewContext(args: ToolArgs, toolCtx: ToolContext): Promise<ViewContext> {
+export async function viewContext(args: ToolArgs, toolCtx: ToolContext): Promise<ViewContext> {
   return periodContext(await filtersById(args, toolCtx), toolCtx.magpie, toolCtx.ledger);
 }
 
 /** The range and filters a tool's answer covers, with the window's start and end. */
-function scopeOf({ ui, win, clock }: ViewContext): Record<string, unknown> {
+export function scopeOf({ ui, win, clock }: ViewContext): Record<string, unknown> {
   // Tonight's start is the window's.
   const { start: _start, split, ...rest } = ui;
   return {
@@ -181,7 +193,7 @@ function cliJson(r: CliResult): { data: unknown } | { text: string } {
   return r.data !== undefined ? { data: r.data } : { text: r.stdout.slice(0, 12000) };
 }
 
-const filterProp = (what: string) => ({
+export const filterProp = (what: string) => ({
   type: "string",
   description: `Optional filter by ${what}: one value, several separated by commas (any of them), or ! before them to leave them out ("!a,b" is everything but a and b)`,
 });
@@ -410,7 +422,7 @@ const inspectSessions = defineReadTool({
   label: msg("Inspect sessions and request records"),
   schema: toolSchema(
     "inspect_sessions",
-    "List the costliest sessions, or, given a session ID, the individual requests of that conversation (model, account, context size, cache hits, duration, errors).",
+    `List the costliest sessions, or, given a session ID, the individual requests of that conversation, newest first: time, routeId, kind, cause (as find_requests names it), status, errorType, error, gateway key, agent, requested and served model, account, source, tokens, cost, duration (ms), time to first token (ttftMs), queue wait (queuedMs), output speed (tps) and tries. ${KIND_MEANINGS}. Rows with fromSessionFile come from an agent's session files: status 0 and no account are normal for them. Page with offset (nextOffset); kind or status narrow a session's requests, such as kind=error,rejected for its failures. find_requests searches requests across sessions.`,
     {
       type: "object",
       properties: {
@@ -421,12 +433,18 @@ const inspectSessions = defineReadTool({
             "One session ID returns that session's individual requests; several separated by commas, or ! before them to leave them out, rank the sessions that match; leave empty for the costliest-sessions ranking",
         },
         ...FILTER_PROPERTIES,
+        kind: {
+          type: "string",
+          description:
+            "With one session: only its requests of these kinds (ok, error, retried, canceled, rejected), several separated by commas or ! before them to leave them out",
+        },
         sort: {
           type: "string",
           enum: ["cost", "calls", "maxContext", "recent"],
-          description: "Sort order, default cost",
+          description: "Sort order of the sessions ranking, default cost",
         },
         limit: { type: "integer", description: "Maximum number of entries returned (default 10, at most 25)" },
+        offset: { type: "integer", description: "With one session: requests to skip, for the next page (nextOffset)" },
       },
     },
   ),
@@ -435,34 +453,45 @@ const inspectSessions = defineReadTool({
     const lim = Math.min(25, Math.max(1, Number(args.limit) || 10));
     const session = onlyFilterValue(ctx.ui.session);
     if (session) {
-      const [r, names] = await Promise.all([
-        requestsView(ctx, { mode: "records", sort: "recent" }),
-        currentNames(toolCtx.magpie),
-      ]);
-      const records = r.mode === "records" ? r.records : [];
-      return {
+      const offset = Math.max(0, Math.floor(Number(args.offset) || 0));
+      const keep = recordKeep(args);
+      const names = await currentNames(toolCtx.magpie);
+      const found = findRecords(ctx, { sort: "recent", offset, limit: lim, keep, names });
+      // The session's figures whatever `kind` keeps of its requests.
+      const k =
+        keep || ctx.ui.status ? findRecords({ ...ctx, ui: { ...ctx.ui, status: "" } }, { limit: 0 }).kpi : found.kpi;
+      const rest = {
         session,
         kpi: {
-          costUsd: round(r.kpi.cost, 2),
-          calls: r.kpi.calls,
-          hitRatePct: pctNum(r.kpi.hitRate),
-          promptOverheadPct: pctNum(r.kpi.overheadShare),
+          costUsd: round(k.cost, 2),
+          calls: k.calls,
+          failed: k.errors,
+          hitRatePct: pctNum(k.hitRate),
+          promptOverheadPct: pctNum(k.overheadShare),
+          avgTtftMs: round(k.avgTtft, 0),
+          avgDurationMs: round(k.avgMs, 0),
         },
-        records: records.slice(0, lim).map((x) => ({
-          t: x.t,
-          status: x.status,
-          key: x.keyName,
-          model: x.model,
-          account: x.account ? accountForAi(names, x.accountId, x.account) : "",
-          in: x.in,
-          out: x.out,
-          cr: x.cr,
-          cw: x.cw,
-          costUsd: x.unpriced ? null : round(x.cost, 4),
-          ms: x.ms,
-          stop: x.stop,
-          err: x.message.slice(0, MESSAGE_CHARS) || undefined,
-        })),
+        total: found.total,
+        kinds: found.kinds,
+        offset,
+      };
+      const fitted = fitRecords(
+        found.rows.map((r) => {
+          const { session: _session, ...record } = requestRecord(r.tb, r.i, names, MESSAGE_CHARS);
+          return record;
+        }),
+        rest,
+        { offset, total: found.total },
+      );
+      if (!found.total)
+        fitted.notes.push(
+          `No request of session ${session} matches in this period; give a longer period (such as 7d or 30d) before concluding it has none.`,
+        );
+      return {
+        ...rest,
+        records: fitted.records,
+        nextOffset: fitted.nextOffset,
+        ...(fitted.notes.length ? { notes: fitted.notes } : {}),
       };
     }
     const s = await requestsView(ctx, { mode: "sessions", sort: String(args.sort || "cost") });
@@ -486,8 +515,8 @@ const inspectSessions = defineReadTool({
     };
   },
   summarize: (res) =>
-    res.session
-      ? t("Session {id} · {n} records", { id: res.session.slice(0, 8), n: res.records?.length || 0 })
+    "session" in res
+      ? t("Session {id} · {n} records", { id: res.session.slice(0, 8), n: res.records.length })
       : t("{n} sessions", { n: res.totalSessions ?? 0 }),
 });
 
@@ -637,14 +666,38 @@ interface AdminRoutingGroup {
 }
 
 interface MagpieConfigResult {
-  keys?: unknown[];
+  /** null when no route could read them; see notes. */
+  keys?: unknown[] | null;
+  keysSource?: string;
   accountGroups?: unknown[];
   accounts?: unknown[];
   /** The management API's providers and routing groups, or without an admin key the CLI's listing. */
   providers?: unknown;
   routingGroups?: unknown;
-  agents?: string;
-  settings?: string;
+  routingGroupNotes?: string[];
+  agents?: unknown;
+  settings?: unknown;
+  notes?: string[];
+}
+
+/** A quota window as the model reads it: no sparkline, and only the fields that are set. */
+function windowForAi(w: QuotaPace): Record<string, unknown> {
+  return {
+    name: w.name,
+    usedPct: w.textOnly || w.unlimited ? undefined : w.used,
+    resetsAt: w.resetsAt || undefined,
+    status: w.status || undefined,
+    note: w.note || undefined,
+    pool: w.group || undefined,
+    aside: w.aside || undefined,
+    unlimited: w.unlimited || undefined,
+    stopsAccount: w.stops || undefined,
+    figure: w.figure || undefined,
+    runsOutAt: w.runsOutAt || undefined,
+    runsOut: w.runsOut || undefined,
+    limitHitAt: w.etaAt || undefined,
+    limitHitBasisHours: w.etaAt ? (w.etaBasis ?? undefined) : undefined,
+  };
 }
 
 const listMagpieConfig = defineReadTool({
@@ -653,7 +706,7 @@ const listMagpieConfig = defineReadTool({
   label: msg("Read current magpie configuration"),
   schema: toolSchema(
     "list_magpie_config",
-    "Read magpie's current configuration: gateway keys (ID, limits, account scope, model scope, concurrency), account groups, upstream accounts with quota windows and limit-hit forecasts, providers and fallbacks, routing groups, local agent configuration, and general settings.",
+    "Read magpie's current configuration: gateway keys (ID, limits, account scope, model scope, concurrency), account groups, upstream accounts with quota windows and limit-hit forecasts, providers and fallbacks, routing groups, local agent configuration, and the settings that hold no secret (display, alert and operational ones). section=all is a summary (providers without their model ids); ask one section for its detail. When a section cannot be read (keys need the plugin's admin key, or the local magpie CLI), it is null and notes say why: never take that as nothing being configured.",
     {
       type: "object",
       properties: {
@@ -667,13 +720,16 @@ const listMagpieConfig = defineReadTool({
   ),
   async execute(args, toolCtx): Promise<MagpieConfigResult> {
     const { magpie, bin } = toolCtx;
-    const sec = args.section || "all";
+    const sec = String(args.section || "all");
+    const all = sec === "all";
+    const cli = !magpie.remote && Boolean(bin);
     const out: MagpieConfigResult = {};
-    if (sec === "all" || sec === "keys" || sec === "accounts") {
+    const notes: string[] = [];
+    if (all || sec === "keys" || sec === "accounts") {
       const ctx = await viewContext({ period: "today" }, toolCtx);
       const [ac, lookup] = await Promise.all([accounts(ctx), loadLookup(magpie)]);
-      if (sec === "all" || sec === "keys") {
-        out.keys = (ac.keys || []).map((k) => ({
+      if ((all || sec === "keys") && ac.keys) {
+        out.keys = ac.keys.map((k) => ({
           id: k.id,
           name: k.name,
           off: k.off,
@@ -688,30 +744,50 @@ const listMagpieConfig = defineReadTool({
           models: k.models,
           maxConcurrency: k.maxConcurrency,
         }));
-        if (magpie.hasAdmin) {
-          const ag = await magpie.accountGroups().catch(() => ({ groups: [] }));
-          out.accountGroups = (ag.groups || []).map((g) => {
-            const members = Array.isArray(g.accounts) ? g.accounts : [];
-            return {
-              id: g.id,
-              name: g.name,
-              accounts: members.map((raw) => {
-                const info =
-                  lookup.byPin.get(String(raw).toLowerCase()) || lookup.byUser.get(String(raw).toLowerCase());
-                return info
-                  ? {
-                      cliRef: info.cliName,
-                      alias: info.alias || undefined,
-                      email: info.email || undefined,
-                      pin: info.pin || raw,
-                    }
-                  : { cliRef: lookup.cliRef(raw), pin: raw };
-              }),
-            };
-          });
+        const ag = await magpie.accountGroups().catch(() => ({ groups: [] }));
+        out.accountGroups = (ag.groups || []).map((g) => {
+          const members = Array.isArray(g.accounts) ? g.accounts : [];
+          return {
+            id: g.id,
+            name: g.name,
+            accounts: members.map((raw) => {
+              const info = lookup.byPin.get(String(raw).toLowerCase()) || lookup.byUser.get(String(raw).toLowerCase());
+              return info
+                ? {
+                    cliRef: info.cliName,
+                    alias: info.alias || undefined,
+                    email: info.email || undefined,
+                    pin: info.pin || raw,
+                  }
+                : { cliRef: lookup.cliRef(raw), pin: raw };
+            }),
+          };
+        });
+      } else if (all || sec === "keys") {
+        // Without the management API's list, the CLI's: an empty list here would read as "no keys".
+        const why = ac.keysError
+          ? `magpie's management API did not give them (${maskKeys(ac.keysError)})`
+          : "the plugin has no admin key, which magpie's management API needs for them";
+        const listed = cli ? await cliGatewayKeys(bin) : null;
+        if (listed?.keys) {
+          out.keys = listed.keys;
+          out.keysSource = "magpie CLI: gateway-key list";
+          notes.push(
+            `Gateway keys come from the local magpie CLI because ${why}: limits are its summary, without spend, forecasts or account groups.`,
+          );
+          if (listed.unparsed)
+            notes.push(`${listed.unparsed} lines of the CLI's key list could not be read; there may be more keys.`);
+        } else {
+          out.keys = null;
+          let cliWhy = "no local magpie CLI was found";
+          if (listed) cliWhy = `the magpie CLI could not list them (${listed.text || "no answer"})`;
+          else if (magpie.remote) cliWhy = "the magpie CLI reads only this computer's magpie";
+          notes.push(
+            `Gateway keys could not be read: ${why}, and ${cliWhy}. This does not mean there are no keys; say what is missing (an admin key in the plugin's settings).`,
+          );
         }
       }
-      if (sec === "all" || sec === "accounts") {
+      if (all || sec === "accounts") {
         out.accounts = ac.accounts.map((a) => {
           const info = lookup.byUser.get(a.id.toLowerCase()) || (a.pin ? lookup.byPin.get(a.pin.toLowerCase()) : null);
           return {
@@ -727,35 +803,39 @@ const listMagpieConfig = defineReadTool({
             recentErrors1h: a.recentErrors,
             todayCostUsd: round(a.cost, 2),
             hitRatePct: pctNum(a.hitRate),
-            quota: a.quota,
-            windows: a.windows,
+            headlineWindow: a.quota?.name || undefined,
+            windows: a.windows.map(windowForAi),
           };
         });
       }
     }
     // Providers and routing groups come from magpie's management API, the fields an assistant needs only:
     // a provider's answer also holds its keys.
-    if (magpie.hasAdmin && (sec === "all" || sec === "providers")) {
+    if (magpie.hasAdmin && (all || sec === "providers")) {
       out.providers = await magpie
         .adminRead<{ providers?: AdminProvider[] }>("providers")
         .then(({ providers = [] }) =>
           maskDeep(
-            providers.map((p) => ({
-              id: p.id,
-              name: p.name,
-              preset: p.preset || undefined,
-              off: p.off || undefined,
-              ready: p.ready,
-              routing: p.routing || undefined,
-              fallback: p.fallback?.length ? p.fallback : undefined,
-              maxConcurrency: p.maxConcurrency || undefined,
-              models: (p.models || []).slice(0, 40).map((m) => (typeof m === "string" ? m : m.id)),
-            })),
+            providers.map((p) => {
+              const models = (p.models || []).map((m) => (typeof m === "string" ? m : m.id));
+              return {
+                id: p.id,
+                name: p.name,
+                preset: p.preset || undefined,
+                off: p.off || undefined,
+                ready: p.ready,
+                routing: p.routing || undefined,
+                fallback: p.fallback?.length ? p.fallback : undefined,
+                maxConcurrency: p.maxConcurrency || undefined,
+                ...(all ? { modelCount: models.length } : { models: models.slice(0, 40) }),
+                ...(!all && models.length > 40 ? { moreModels: models.length - 40 } : {}),
+              };
+            }),
           ),
         )
         .catch((e: unknown) => ({ error: safeErrorMessage(e) }));
     }
-    if (magpie.hasAdmin && (sec === "all" || sec === "groups")) {
+    if (magpie.hasAdmin && (all || sec === "groups")) {
       out.routingGroups = await magpie
         .adminRead<{ groups?: AdminRoutingGroup[] }>("routing-groups")
         .then(({ groups = [] }) =>
@@ -773,25 +853,44 @@ const listMagpieConfig = defineReadTool({
         )
         .catch((e: unknown) => ({ error: safeErrorMessage(e) }));
     }
-    if (!magpie.remote && bin) {
-      const cliText = async (cli: string[]): Promise<{ ok: boolean; text: string }> => {
-        const r = await runMagpieCli(cli, { bin });
+    if (cli) {
+      const cliText = async (cmd: string[]): Promise<{ ok: boolean; text: string }> => {
+        const r = await runMagpieCli(cmd, { bin });
         return { ok: r.ok, text: r.ok ? r.stdout : r.stderr };
       };
-      if (!magpie.hasAdmin && (sec === "all" || sec === "providers"))
-        out.providers = (await cliText(["providers"])).text;
-      if (!magpie.hasAdmin && (sec === "all" || sec === "groups")) out.routingGroups = (await cliText(["groups"])).text;
-      if (sec === "all" || sec === "agents") out.agents = (await cliText(["ls"])).text;
-      if (sec === "settings") {
-        const r = await cliText(["settings", "list"]);
-        out.settings = r.ok
-          ? r.text
-              .split("\n")
-              .filter((l) => readableSetting(l.trim().split(/\s+/)[0]))
-              .join("\n")
-          : r.text;
+      // A listing the parser finds nothing in is given as its text, cut.
+      const parsed = <T>(r: { ok: boolean; text: string }, list: T[]): T[] | { text: string } =>
+        r.ok && list.length ? list : { text: r.text.slice(0, 3000) };
+      if (!magpie.hasAdmin && (all || sec === "providers")) {
+        const r = await cliText(["providers"]);
+        out.providers = parsed(r, parseProviders(r.text));
       }
-    }
+      if (!magpie.hasAdmin && (all || sec === "groups")) {
+        const r = await cliText(["groups"]);
+        const { groups, notes: groupNotes } = parseGroups(r.text);
+        out.routingGroups = parsed(r, groups);
+        if (groups.length && groupNotes.length) out.routingGroupNotes = groupNotes;
+        if (groups.length)
+          notes.push(
+            "A routing group member marked notServed still belongs to the group: its provider is off or does not offer the model now. It is not removed.",
+          );
+      }
+      if (all || sec === "agents") {
+        const r = await cliText(["ls"]);
+        out.agents = parsed(r, parseAgents(r.text));
+      }
+      if (sec === "settings") out.settings = await cliSettings(bin);
+    } else if (
+      sec === "settings" ||
+      sec === "agents" ||
+      (!magpie.hasAdmin && ["all", "providers", "groups"].includes(sec))
+    )
+      notes.push(
+        magpie.remote
+          ? "Agents, settings and, without an admin key, providers and routing groups are read with the magpie CLI, which reads only this computer's magpie, not the remote one the plugin is set to."
+          : "Agents, settings and, without an admin key, providers and routing groups are read with the magpie CLI, which was not found on this computer.",
+      );
+    if (notes.length) out.notes = notes;
     return out;
   },
   summarize: (res) =>

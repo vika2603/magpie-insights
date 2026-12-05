@@ -1,9 +1,10 @@
 // Records and sessions: sessions ranked by cost (to find expensive long conversations), single
 // records sorted by cost, time, cache writes or recency, and live routing from magpie's trace.
 import type { AccountNames } from "../../shared/accountNames.ts";
+import type { RecordKind, RecordSort } from "../../shared/constants.ts";
 import { DAY, RECORD_MESSAGE_CHARS, RECORD_SORTS, SESSION_SORTS } from "../../shared/constants.ts";
 import { filterMatcher, onlyFilterValue } from "../../shared/filters.ts";
-import type { FilterState, TimeWindow } from "../../shared/types.ts";
+import type { FilterState, Stat, TimeWindow } from "../../shared/types.ts";
 import { CostSum, costInto } from "../cost.ts";
 import type { Latency } from "../latency.ts";
 import type { RecordValue } from "../ledger/rollup.ts";
@@ -284,17 +285,29 @@ interface Pick {
 /** Order of a value sort: higher first, then newer, then earlier in its table. */
 const byValue = (a: Pick, b: Pick): number => b.k - a.k || b.tb.t[b.i] - a.tb.t[a.i] || a.i - b.i;
 
+/**
+ * A condition on rows besides the filters and the search. A rollup entry stands for rows alike in their strings,
+ * class and status but not in their numbers, so `entry` says for one whether none (0), all (1) or perhaps some (2) of
+ * its rows pass; perhaps some reads its day's rows from the segment.
+ */
+export interface RowKeep {
+  row(tb: RowTable, i: number): boolean;
+  entry(tb: RowTable, i: number): 0 | 1 | 2;
+}
+
 /** The window's rows that pass the filters and the search `q`, by UTC day. */
 interface Matched {
   tb: RowTable;
   blocks: DayBlock[];
   filters: Filters;
   match: ((tb: RowTable, i: number) => boolean) | null;
+  /** Whether rows were matched by more than the filters, so no day's kept top rows stand for its rows. */
+  narrowed: boolean;
 }
 
 /**
  * The window's matched items by UTC day, with their bounds by the record sort `valueKey`. A rolled-up
- * day is read from its segment when a search by route id needs its rows; the records of other
+ * day is read from its segment when a search by route id or `keep` needs its rows; the records of other
  * rolled-up days are read only for the page shown.
  */
 function matchedBlocks(
@@ -302,12 +315,14 @@ function matchedBlocks(
   q: string,
   valueKey: RecordValue | null,
   names: AccountNames | null | undefined,
+  keep: RowKeep | null = null,
 ): Matched {
   const { ledger, ui, win } = ctx;
   const filters = filtersOf(ui);
   const { tb, idx } = select(ledger.rowsFor([win]), win, filters);
   const aliased = q ? aliasMatches(names, q) : new Set<string>();
-  const match = q ? (t: RowTable, i: number) => matchSearch(t, i, q, aliased) : null;
+  const search = q ? (t: RowTable, i: number) => matchSearch(t, i, q, aliased) : null;
+  const match = keep ? (t: RowTable, i: number) => keep.row(t, i) && (!search || search(t, i)) : search;
   const rowSearch = q !== "" && byRouteId(q);
   const blocks: DayBlock[] = [];
   for (let k = 0; k < idx.length; k++) {
@@ -319,7 +334,17 @@ function matchedBlocks(
       b = { d, items: [], count: 0, disk: scan, scan, bound: Number.NEGATIVE_INFINITY };
       blocks.push(b);
     }
-    if (b.scan || (match && !match(tb, i))) continue;
+    if (b.scan) continue;
+    if (keep && tb.entry[i] !== 0) {
+      const some = keep.entry(tb, i);
+      if (some === 0) continue;
+      if (some === 2 && ledger.frozen.has(d)) {
+        // The day's rows are read and matched one by one, which sets its count and bound.
+        Object.assign(b, { items: [], count: 0, disk: true, scan: true, bound: Number.NEGATIVE_INFINITY });
+        continue;
+      }
+      if (search && !search(tb, i)) continue;
+    } else if (match && !match(tb, i)) continue;
     b.items.push(i);
     b.count += tb.weight(i);
     if (tb.entry[i] !== 0) {
@@ -327,7 +352,7 @@ function matchedBlocks(
       if (valueKey) b.bound = Math.max(b.bound, maxOf(tb, i, valueKey));
     } else if (valueKey) b.bound = Math.max(b.bound, RECORD_VALUES[valueKey](tb, i));
   }
-  return { tb, blocks, filters, match };
+  return { tb, blocks, filters, match, narrowed: Boolean(q || keep) };
 }
 
 /**
@@ -390,13 +415,12 @@ function fromLedger(
   whole = false,
   names: AccountNames | null = null,
 ): LedgerPage {
-  const { ledger, win } = ctx;
   const q = search.trim().toLowerCase();
   const listing = mode === "records";
   const rSort = oneOf(RECORD_SORTS, sort) ? sort : "recent";
   const valueKey = listing && rSort !== "recent" ? (rSort as RecordValue) : null;
   const matched = matchedBlocks(ctx, q, valueKey, names);
-  const { tb, blocks, filters, match } = matched;
+  const { tb } = matched;
 
   // One pass takes each row into the key figures and its session's totals, which feed both the
   // counts at the top and the session ranking.
@@ -505,13 +529,32 @@ function fromLedger(
   const size = whole ? Math.max(1, n) : PAGE_SIZE;
   const pages = Math.max(1, Math.ceil(n / size));
   const p = Math.min(Math.max(1, page), pages);
+  const shown = pickRows(ctx, matched, valueKey, (p - 1) * size, p * size).map((x) => recordRow(x.tb, x.i));
+  return {
+    mode: "records",
+    sort: rSort,
+    ...common,
+    records: shown,
+    page: p,
+    pages,
+    shownTotal: n,
+  };
+}
+
+/** The matched rows from the `skip`-th to before the `end`-th, newest first or by the record sort `valueKey`. */
+function pickRows(
+  ctx: ViewContext,
+  { tb, blocks, filters, match, narrowed }: Matched,
+  valueKey: RecordValue | null,
+  skip: number,
+  end: number,
+): { tb: RowTable; i: number }[] {
+  const { ledger, win } = ctx;
   const rowsOf = (b: DayBlock): Rows | null =>
     b.disk ? diskRows(ledger, b.d, win, filters, match) : { tb, idx: b.items };
-  const shown: RecordRow[] = [];
+  const shown: { tb: RowTable; i: number }[] = [];
   if (!valueKey) {
     // Newest first: the page's rows are counted back from the last block.
-    const skip = (p - 1) * size;
-    const end = p * size;
     let seen = 0;
     for (let k = blocks.length - 1; k >= 0 && seen < end; k--) {
       const b = blocks[k];
@@ -522,42 +565,84 @@ function fromLedger(
       const rows = rowsOf(b);
       const from = seen;
       for (let j = (rows?.idx.length ?? 0) - 1; rows && j >= 0 && seen < end; j--, seen++)
-        if (seen >= skip) shown.push(recordRow(rows.tb, rows.idx[j]));
+        if (seen >= skip) shown.push({ tb: rows.tb, i: rows.idx[j] });
       seen = Math.max(seen, Math.min(end, from + b.count));
     }
-  } else {
-    const key = RECORD_VALUES[valueKey];
-    const k = p * size;
-    // A rolled-up day wholly within the window keeps its first KEEP_TOP rows by every sort as rows.
-    const kept = (b: DayBlock): boolean =>
-      !q && !Object.keys(filters).length && k <= KEEP_TOP && b.d * DAY >= win.start && (b.d + 1) * DAY <= win.end;
-    const pool: number[] = [];
-    const days: DayBlock[] = [];
-    for (const b of blocks) {
-      if (!b.disk || kept(b)) {
-        for (const i of b.items) if (tb.entry[i] === 0) pool.push(i);
-      } else days.push(b);
-    }
-    let top: Pick[] = topBy(tb, pool, key, k).map((i) => ({ tb, i, k: key(tb, i) }));
-    days.sort((a, b) => b.bound - a.bound);
-    for (const b of days) {
-      if (top.length === k && b.bound < top[k - 1].k) break;
-      const rows = rowsOf(b);
-      if (!rows) continue;
-      const more = topBy(rows.tb, rows.idx, key, k).map((i) => ({ tb: rows.tb, i, k: key(rows.tb, i) }));
-      top = [...top, ...more].sort(byValue).slice(0, k);
-    }
-    for (const x of top.slice((p - 1) * size)) shown.push(recordRow(x.tb, x.i));
+    return shown;
   }
-  return {
-    mode: "records",
-    sort: rSort,
-    ...common,
-    records: shown,
-    page: p,
-    pages,
-    shownTotal: n,
-  };
+  const key = RECORD_VALUES[valueKey];
+  const k = end;
+  // A rolled-up day wholly within the window keeps its first KEEP_TOP rows by every sort as rows.
+  const kept = (b: DayBlock): boolean =>
+    !narrowed && !Object.keys(filters).length && k <= KEEP_TOP && b.d * DAY >= win.start && (b.d + 1) * DAY <= win.end;
+  const pool: number[] = [];
+  const days: DayBlock[] = [];
+  for (const b of blocks) {
+    if (!b.disk || kept(b)) {
+      for (const i of b.items) if (tb.entry[i] === 0) pool.push(i);
+    } else days.push(b);
+  }
+  let top: Pick[] = topBy(tb, pool, key, k).map((i) => ({ tb, i, k: key(tb, i) }));
+  days.sort((a, b) => b.bound - a.bound);
+  for (const b of days) {
+    if (top.length === k && b.bound < top[k - 1].k) break;
+    const rows = rowsOf(b);
+    if (!rows) continue;
+    const more = topBy(rows.tb, rows.idx, key, k).map((i) => ({ tb: rows.tb, i, k: key(rows.tb, i) }));
+    top = [...top, ...more].sort(byValue).slice(0, k);
+  }
+  for (const x of top.slice(skip)) shown.push({ tb: x.tb, i: x.i });
+  return shown;
+}
+
+export interface FoundRecords {
+  sort: RecordSort;
+  /** Rows that match. */
+  total: number;
+  /** The matched rows by recordKind. */
+  kinds: Record<RecordKind, number>;
+  kpi: Stat;
+  /** The matched rows from `offset`, at most `limit`; none with a limit of 0. */
+  rows: { tb: RowTable; i: number }[];
+}
+
+/**
+ * Records as the records view lists them, from any offset and narrowed by `keep` besides the filters and the search
+ * `q`: the AI tools' request search.
+ */
+export function findRecords(
+  ctx: ViewContext,
+  {
+    sort = "recent",
+    offset = 0,
+    limit = PAGE_SIZE,
+    q = "",
+    keep = null,
+    names = null,
+  }: {
+    sort?: string;
+    offset?: number;
+    limit?: number;
+    q?: string;
+    keep?: RowKeep | null;
+    names?: AccountNames | null;
+  } = {},
+): FoundRecords {
+  const rSort = oneOf(RECORD_SORTS, sort) ? sort : "recent";
+  const valueKey = rSort !== "recent" ? (rSort as RecordValue) : null;
+  const matched = matchedBlocks(ctx, q.trim().toLowerCase(), valueKey, names, keep);
+  const kpiAcc = emptyAcc(true);
+  const latency = kpiAcc.latency as Latency;
+  const toKpi = [kpiAcc];
+  const kinds: Record<RecordKind, number> = { ok: 0, error: 0, retried: 0, canceled: 0, rejected: 0 };
+  const total = takeMatched(ctx, matched, valueKey, (t, i) => {
+    addLatency(latency, t, i);
+    add(toKpi, t, i);
+    kinds[recordKind(t, i)] += t.weight(i);
+  });
+  const skip = Math.max(0, Math.floor(offset));
+  const rows = skip < total && limit > 0 ? pickRows(ctx, matched, valueKey, skip, skip + limit) : [];
+  return { sort: rSort, total, kinds, kpi: finish(kpiAcc), rows };
 }
 
 /** Rows of rolled-up UTC day d from its segment that are in the window and pass the filters and `match`. */

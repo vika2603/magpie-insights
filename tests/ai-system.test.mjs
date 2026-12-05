@@ -38,19 +38,20 @@ function fakeCli(t, answers) {
   return { bin, dir, calls: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : []) };
 }
 
-const SETTINGS_TEXT = [
-  "theme               system (system|light|dark)",
-  `proxy               http://me:${SECRET}@proxy.example:8080 (text)`,
-  `pluginProxy         socks5://me:${SECRET}@p.example (text)`,
-  `updateProxy         http://${SECRET}@u.example (text)`,
-  `otel                {"endpoint":"https://otel.example","headers":{"x-api-key":"${SECRET}"}} (JSON)`,
-  `redactWords         ["${SECRET}"] (list)`,
-  "redact              on (on|off, default off)",
-  "gatewayKeepDays     14 (number)",
-  'fallback            ["deepseek/deepseek-chat"] (list)',
-  'updateChannel       daily (stable|daily, default "")',
-  "refusalRetries      2 (number)",
-].join("\n");
+/** `magpie settings list --json`, settings that may hold credentials or private words among them. */
+const SETTINGS_LIST = [
+  { key: "theme", type: "text", value: "system", default: "system" },
+  { key: "proxy", type: "text", value: `http://me:${SECRET}@proxy.example:8080`, default: "" },
+  { key: "pluginProxy", type: "text", value: `socks5://me:${SECRET}@p.example`, default: "" },
+  { key: "updateProxy", type: "text", value: `http://${SECRET}@u.example`, default: "" },
+  { key: "otel", type: "JSON", value: { endpoint: "https://otel.example", headers: { "x-api-key": SECRET } } },
+  { key: "redactWords", type: "list", value: [SECRET], default: [] },
+  { key: "redact", type: "on|off", value: true, default: false },
+  { key: "gatewayKeepDays", type: "number", value: 14 },
+  { key: "fallback", type: "list", value: ["deepseek/deepseek-chat"] },
+  { key: "updateChannel", type: "text", value: "daily", default: "" },
+  { key: "refusalRetries", type: "number", value: 2 },
+];
 
 const SETTINGS_JSON = [
   { key: "updateChannel", value: "stable" },
@@ -81,14 +82,16 @@ test("settings: operational ones are readable, those that may hold credentials o
 });
 
 test("list_magpie_config section=settings returns the operational settings and none that may hold a secret", async (t) => {
-  const { bin } = fakeCli(t, { "settings list": SETTINGS_TEXT });
+  const { bin } = fakeCli(t, { "settings list --json": SETTINGS_LIST });
   const res = await executeReadTool(
     "list_magpie_config",
     { section: "settings" },
     { magpie: stubMagpie(), ledger: ledgerOf([]), bin },
   );
-  for (const k of ["theme", "redact", "gatewayKeepDays", "fallback", "updateChannel", "refusalRetries"])
-    assert.match(res.settings, new RegExp(`^${k} `, "m"), k);
+  assert.deepEqual(
+    res.settings.map((x) => x.key),
+    ["theme", "redact", "gatewayKeepDays", "fallback", "updateChannel", "refusalRetries"],
+  );
   assert.doesNotMatch(JSON.stringify(res), new RegExp(`${SECRET}|proxy|otel|redactWords`));
 });
 
