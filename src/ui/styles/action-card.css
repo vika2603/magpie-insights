@@ -3,6 +3,8 @@
    the theme's variables, so both themes and custom ones follow. */
 
 .ac {
+  /* Keep the absolutely positioned before/after labels inside the scrolling conversation. */
+  position: relative;
   container-type: inline-size;
   padding: 10px 13px 11px;
   border-radius: 6px;

@@ -689,6 +689,20 @@ export function registerAiActionsTests(): void {
       null,
       "a second click folds it",
     );
+
+    for (const [width, height, mobile] of [
+      [1280, 720, false],
+      [390, 844, true],
+    ] as const) {
+      await setViewport(width, height, mobile);
+      const scroll = await evalIn<{ page: number; chat: number }>(`(() => {
+        const root = document.scrollingElement;
+        const chat = document.querySelector(".ai-main");
+        return { page: root.scrollHeight - root.clientHeight, chat: chat.scrollHeight - chat.clientHeight };
+      })()`);
+      assert.ok(scroll.chat > 0, `the long conversation scrolls at ${width}px`);
+      assert.equal(scroll.page, 0, `the AI page fits the viewport at ${width}px`);
+    }
   });
 
   test('"Confirm all" runs the open cards one after another, showing the one executing and the ones queued, and leaves a high-risk card for the user to decide on its own', async () => {
