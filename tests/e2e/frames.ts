@@ -25,7 +25,7 @@ import {
 import { backFromSessionRequests, clickTab, frameWhere, manyKeys, tabOn } from "./helpers.ts";
 
 export function registerFramesTests(): void {
-  test("remote sandboxed iframe (Origin: null + SameSite=None): tab switches, an AI send and the settings modal run without reload or errors", async () => {
+  test("remote sandboxed iframe (Origin: null + SameSite=None): tab switches, an AI send and a settings save run without reload or errors", async () => {
     await setViewport(1280, 800, false);
     harness.blockCrossOriginFetch = false;
     clearErrors();
@@ -99,13 +99,11 @@ export function registerFramesTests(): void {
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".coai-empty"))`, frameSid));
     assert.equal(await evalIn<boolean>(`window.__SANDBOX_ALIVE === 1`, frameSid), true);
 
-    // Open & load Settings modal inside sandboxed iframe with credentials: include
+    // Save through the settings API with native form submission blocked by the host.
     await evalIn(`document.querySelector("[data-open-settings]")?.click()`, frameSid);
-    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".cfg-modal"))`, frameSid));
-    await waitFor(() =>
-      evalIn<boolean>(`!document.querySelector(".cfg-modal")?.textContent?.includes("Loading")`, frameSid),
-    );
-    await evalIn(`document.querySelector(".cfg-close")?.click()`, frameSid);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".cfg-btn-pri:not(:disabled)"))`, frameSid));
+    await evalIn(`document.querySelector(".cfg-btn-pri").click()`, frameSid);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".cfg-modal .cfg-banner.ok"))`, frameSid));
     await waitFor(() => evalIn<boolean>(`!document.querySelector(".cfg-modal")`, frameSid));
 
     assert.deepEqual(pageErrors, []);
@@ -281,7 +279,6 @@ export function registerFramesTests(): void {
           })()`,
           sid,
         );
-      const save = (sid: string) => evalIn(`document.querySelector(".cfg-modal button[type=submit]").click()`, sid);
       type Saved = Record<string, unknown>;
       const sets = () => evalIn<Saved[]>(`window.__sets`);
 
@@ -306,7 +303,7 @@ export function registerFramesTests(): void {
       // A new key: every option the form edits, the save's time, and the key's own time; the rest kept.
       await evalIn(`window.__BEFORE_SAVE = 1`, sid);
       await typeInto("#cfg-key-input", "mstats-e2e-key-0001", sid);
-      await save(sid);
+      await evalIn(`document.querySelector(".cfg-btn-pri").click()`, sid);
       await waitFor(async () => (await sets()).length === 1);
       const [first] = await sets();
       assert.equal(typeof first.savedAt, "string");
@@ -328,7 +325,21 @@ export function registerFramesTests(): void {
 
       // Nothing set: the key option stays, without a new time of its own.
       await openSettings(again);
-      await save(again);
+      assert.ok(cdp);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#cfg-url-input:not(:disabled)"))`, again));
+      await cdp.send(
+        "Runtime.evaluate",
+        { expression: 'document.getElementById("cfg-url-input").focus()', userGesture: true },
+        again,
+      );
+      assert.equal(await evalIn(`document.activeElement.id`, again), "cfg-url-input");
+      for (const type of ["keyDown", "keyUp"]) {
+        await cdp.send(
+          "Input.dispatchKeyEvent",
+          { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : "" },
+          again,
+        );
+      }
       await waitFor(async () => (await sets()).length === 2);
       const second = (await sets())[1];
       assert.equal(second.key, "mstats-e2e-key-0001");

@@ -368,7 +368,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
     setTimeout(() => window.location.reload(), RESTART_WAIT_MS);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSave = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (viaMagpie) {
       setSaving(true);
@@ -686,7 +686,13 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             <button type="button" className="cfg-btn-sec" onClick={onClose} disabled={saving}>
               {t("Cancel")}
             </button>
-            <button type="submit" className="cfg-btn-pri" disabled={saving || loading || Boolean(loadError)}>
+            {/* A sandboxed host can block native submission before the form receives a submit event. */}
+            <button
+              type="submit"
+              className="cfg-btn-pri"
+              onClick={handleSave}
+              disabled={saving || loading || Boolean(loadError)}
+            >
               {saving ? t("Saving…") : t("Save and apply")}
             </button>
           </div>

@@ -541,7 +541,7 @@ const setUp = async (): Promise<void> => {
       const frame =
         hostPage.pathname === "/host"
           ? `src="/_magpie/plugin/e2etest/_magpie/service/?${appearance}${ext}${origin}${view}"`
-          : `sandbox="allow-scripts" src="http://127.0.0.1:${pluginPort}/?${appearance}&ext=1${view}"`;
+          : `src="http://127.0.0.1:${pluginPort}/?${appearance}&ext=1${view}"`;
       const answers = bridge
         ? `<script>
               window.__options = { port: 4311, url: "", key: "", aiModel: "", extra: "kept" };
@@ -574,7 +574,7 @@ const setUp = async (): Promise<void> => {
             </script>`
         : "";
       res.end(
-        `<!doctype html><html><body style="margin:0;background:#1a1a1e">${answers}<iframe id="pf" style="width:100vw;height:100vh;border:0;display:block" ${frame}></iframe></body></html>`,
+        `<!doctype html><html><body style="margin:0;background:#1a1a1e">${answers}<iframe id="pf" sandbox="allow-scripts" style="width:100vw;height:100vh;border:0;display:block" ${frame}></iframe></body></html>`,
       );
       return;
     }
