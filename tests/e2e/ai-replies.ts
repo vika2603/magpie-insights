@@ -483,7 +483,7 @@ export function registerAiRepliesTests(): void {
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("a donut draws each slice as one open arc with the same gap between every two, one too small to see a pixel long, and each where it can be pointed at", async () => {
+  test("a donut draws each slice as one open arc with the same gap between every two, one too small to see a pixel long, and hovering any slice shows its value without moving the heading or the ring", async () => {
     assert.ok(cdp);
     clearErrors();
     const items = E2E_SPANS_DASHBOARD.panels[3].items.map((x) => ({
@@ -499,10 +499,27 @@ export function registerAiRepliesTests(): void {
     const big = items.reduce((s, x, i) => (tiny[i] ? s : s + x.value), 0);
     const room = turn - items.length * gap - tiny.filter(Boolean).length * least;
     assert.deepEqual(tiny, [false, false, true, true, true]);
-    for (const where of ["page", "dock"] as const) {
-      const scope = await openSpans(where);
+    for (const where of ["page", "dock", "expanded"] as const) {
+      const scope = await openSpans(where === "dock" ? "dock" : "page", where === "page" ? 600 : 1280);
+      const donut = `${scope} .ai-dash .ai-vis-donut`;
+      if (where === "expanded") {
+        await evalIn(
+          `document.querySelector(${JSON.stringify(donut)}).closest(".ai-dash-panel").querySelector(".ai-dash-expand").click()`,
+        );
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-dash-dialog .ai-vis-donut"))`));
+      }
+      const svgSelector = `${where === "expanded" ? ".ai-dash-dialog .ai-vis-donut" : donut} > svg`;
+      const layout = () =>
+        evalIn<number[]>(`(() => {
+        const svg = document.querySelector(${JSON.stringify(svgSelector)});
+        const head = svg.closest(".subscription-card").querySelector(".subscription-head");
+        return [head, head.querySelector("b"), svg].flatMap(el => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return [x, y, width, height];
+        });
+      })()`);
       const ring = await evalIn<{ paths: string[]; dashed: number; legend: number; x: number; y: number }>(`(() => {
-        const svg = document.querySelector(${JSON.stringify(`${scope} .ai-dash .ai-vis-donut > svg`)});
+        const svg = document.querySelector(${JSON.stringify(svgSelector)});
         svg.scrollIntoView({ block: "center" });
         const r = svg.getBoundingClientRect();
         return {
@@ -513,6 +530,7 @@ export function registerAiRepliesTests(): void {
           y: r.top,
         };
       })()`);
+      const resting = await layout();
       assert.equal(ring.dashed, 0, `${where}: no dashed ring`);
       assert.equal(ring.legend, items.length, `${where}: a legend row for each slice`);
       assert.equal(ring.paths.length, items.length, `${where}: ${JSON.stringify(ring.paths)}`);
@@ -532,7 +550,7 @@ export function registerAiRepliesTests(): void {
         assert.ok(Math.abs(sweep - expected) < 0.002, `${where}: slice ${i} sweeps ${sweep}, not ${expected}`);
         assert.equal(arcs[i].large, sweep > Math.PI, `${where}: slice ${i}'s large-arc flag`);
       });
-      // The pointer on the middle of a slice's arc hovers that slice, whose name and value the panel's head shows
+      // The pointer on the middle of a slice's arc hovers that slice, without moving the heading or the ring
       for (const [i, a] of arcs.entries()) {
         const mid = a.from + sweeps[i] / 2;
         const x = ring.x + 64 + 48 * Math.sin(mid);
@@ -540,14 +558,30 @@ export function registerAiRepliesTests(): void {
         await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, pageSession);
         await waitFor(
           () =>
-            evalIn<boolean>(`(() => {
-              const panel = document.querySelector(${JSON.stringify(`${scope} .ai-dash .ai-vis-donut`)}).closest(".ai-dash-panel");
-              return panel.querySelector(".subscription-head .plan")?.textContent.startsWith(${JSON.stringify(`${items[i].label} · `)});
-            })()`),
+            evalIn<boolean>(
+              `document.querySelector("#tip")?.textContent.startsWith(${JSON.stringify(`${items[i].label} · `)})`,
+            ),
           2000,
         ).catch(() => assert.fail(`${where}: the pointer on slice ${i} (${items[i].label}) hovers it`));
+        assert.deepEqual(await layout(), resting, `${where}: hovering ${items[i].label} moved the heading or the ring`);
+      }
+      if (where === "expanded") {
+        const point = await evalIn<{ x: number; y: number }>(`(() => {
+          const row = document.querySelector(".ai-dash-dialog .ai-vis-leg-row").getBoundingClientRect();
+          return { x: row.left + 8, y: row.top + row.height / 2 };
+        })()`);
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point }, pageSession);
+        await waitFor(() =>
+          evalIn<boolean>(`document.querySelector("#tip")?.textContent.startsWith(${JSON.stringify(items[0].label)})`),
+        );
+        assert.deepEqual(await layout(), resting, "hovering the legend moved the heading or the ring");
+        await shot("donut-legend-hover-expanded");
+        await evalIn(`document.querySelector(".ai-dash-dialog-close").click()`);
       }
       await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 }, pageSession);
+      await waitFor(() => evalIn<boolean>(`!document.getElementById("tip")`));
+      if (where !== "expanded")
+        assert.deepEqual(await layout(), resting, `${where}: leaving the chart moved the heading or the ring`);
     }
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);

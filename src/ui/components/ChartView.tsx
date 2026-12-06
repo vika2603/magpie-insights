@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { VISUAL_KINDS } from "../../shared/constants";
 import { t } from "../../shared/i18n";
 import type { DashboardPanel, VisualChart } from "../../shared/types";
 import { axisScale, fmtAxisVal, fmtChartVal, VIS_COLORS } from "../format";
+import { hideTip, showTip } from "../tooltip";
 import { useSize } from "../useSize";
 import { ChartImageTools, insideX, useTextWidths } from "./Charts";
 import { PanelBody } from "./PanelBodies";
@@ -12,12 +13,12 @@ type AnyChart = VisualChart | DashboardPanel;
 
 const isChart = (chart: AnyChart): chart is VisualChart => (VISUAL_KINDS as readonly string[]).includes(chart.kind);
 
-/** The chart's hovered item, and the note its head shows: the hovered item of a trend or donut, else the subtitle. */
+/** The chart's hovered item, and the note its head shows: the hovered item of a trend, else the subtitle. */
 export function useChartHover(chart: AnyChart) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const item = hoverIdx !== null ? chart.items[hoverIdx] : null;
   const note =
-    (chart.kind === "trend" || chart.kind === "donut") && item
+    chart.kind === "trend" && item
       ? `${item.label} · ${fmtChartVal(item.value, chart.unit, item.valueText)}${item.sub ? ` (${item.sub})` : ""}`
       : chart.subtitle;
   return { hoverIdx, setHoverIdx, note };
@@ -293,100 +294,126 @@ export function ChartBody({ chart, hoverIdx, onHover, fill, height }: AnyChartBo
     );
   }
 
-  if (chart.kind === "donut") {
-    const vals = items.map((x) => Math.max(0, Number(x.value) || 0));
-    const sum = vals.reduce((a, b) => a + b, 0) || 1;
-    const R = 48;
-    const C = 2 * Math.PI * R;
-    const shown = vals.filter((v) => v > 0).length;
-    // From half a gap past the top, each slice then a gap, so the last ends half a gap short of the top
-    let at = SLICE_GAP / 2;
-    const slices = sliceLengths(vals, C - shown * SLICE_GAP, MIN_SLICE).map((len) => {
-      if (!(len > 0) || shown < 2) return "";
-      const from = at;
-      at += len + SLICE_GAP;
-      return slicePath(64, R, from / C, (from + len) / C);
-    });
-    const centerPrimary =
-      hoverIdx !== null && items[hoverIdx]
-        ? `${Math.round((vals[hoverIdx] / sum) * 100)}%`
-        : fmtChartVal(sum, chart.unit, "");
-
-    return (
-      <div className="ai-vis-donut">
-        <ChartImageTools
-          title={chart.title}
-          legend={() =>
-            items.map((x, i) => ({
-              name: `${x.label} ${fmtChartVal(x.value, chart.unit, x.valueText)}`,
-              color: VIS_COLORS[i % VIS_COLORS.length],
-            }))
-          }
-        />
-        <svg viewBox="0 0 128 128" width="128" height="128" role="img" aria-label={chart.title}>
-          {!shown && <circle cx="64" cy="64" r={R} fill="none" stroke="var(--pill)" strokeWidth="18" />}
-          {items.map((_x, i) => {
-            if (!(vals[i] > 0)) return null;
-            const dimmed = hoverIdx !== null && hoverIdx !== i;
-            const look = {
-              fill: "none",
-              stroke: VIS_COLORS[i % VIS_COLORS.length],
-              strokeWidth: hoverIdx === i ? 20 : 18,
-              style: { opacity: dimmed ? 0.35 : 1, transition: "opacity .15s, stroke-width .15s", cursor: "pointer" },
-              onMouseEnter: () => onHover(i),
-              onMouseLeave: () => onHover(null),
-            };
-            // A slice alone is the whole ring
-            return slices[i] ? (
-              <path key={i} d={slices[i]} {...look} />
-            ) : (
-              <circle key={i} cx="64" cy="64" r={R} {...look} />
-            );
-          })}
-          <text
-            x="64"
-            y="68"
-            textAnchor="middle"
-            style={{ fontSize: 12, fontWeight: 600, fill: "var(--fg)", fontVariantNumeric: "tabular-nums" }}
-          >
-            {centerPrimary}
-          </text>
-        </svg>
-        <div className="ai-vis-legend">
-          {items.map((x, i) => {
-            const share = Math.round((vals[i] / sum) * 100);
-            const dimmed = hoverIdx !== null && hoverIdx !== i;
-            return (
-              <div
-                key={i}
-                className="ai-vis-leg-row"
-                style={{ opacity: dimmed ? 0.45 : 1, transition: "opacity .15s", cursor: "pointer" }}
-                onMouseEnter={() => onHover(i)}
-                onMouseLeave={() => onHover(null)}
-              >
-                <i className="dot" style={{ background: VIS_COLORS[i % VIS_COLORS.length] }} />
-                <span className="k" title={x.tip || x.label}>
-                  {x.label}
-                </span>
-                {x.sub && (
-                  <span className="s" title={x.sub}>
-                    {x.sub}
-                  </span>
-                )}
-                <span className="v">
-                  {fmtChartVal(x.value, chart.unit, x.valueText)} <span className="faint">{share}%</span>
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    );
-  }
+  if (chart.kind === "donut") return <DonutBody chart={chart} />;
 
   if (chart.kind === "trend")
     return <TrendBody chart={chart} hoverIdx={hoverIdx} onHover={onHover} fill={fill} height={height} />;
   return null;
+}
+
+function DonutBody({ chart }: { chart: VisualChart }) {
+  const { items } = chart;
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const ownsTip = useRef(false);
+  useEffect(
+    () => () => {
+      if (ownsTip.current) hideTip();
+    },
+    [],
+  );
+  const hoverProps = (i: number) => ({
+    onMouseEnter: () => setHoverIdx(i),
+    onMouseMove: (e: React.MouseEvent) => {
+      const item = items[i];
+      ownsTip.current = true;
+      showTip(
+        <span className="ai-slice-tip">
+          {item.tip || item.label} · {fmtChartVal(item.value, chart.unit, item.valueText)}
+          {item.sub && ` (${item.sub})`}
+        </span>,
+        e,
+      );
+    },
+    onMouseLeave: () => {
+      setHoverIdx(null);
+      ownsTip.current = false;
+      hideTip();
+    },
+  });
+  const vals = items.map((x) => Math.max(0, Number(x.value) || 0));
+  const sum = vals.reduce((a, b) => a + b, 0) || 1;
+  const R = 48;
+  const C = 2 * Math.PI * R;
+  const shown = vals.filter((v) => v > 0).length;
+  // From half a gap past the top, each slice then a gap, so the last ends half a gap short of the top
+  let at = SLICE_GAP / 2;
+  const slices = sliceLengths(vals, C - shown * SLICE_GAP, MIN_SLICE).map((len) => {
+    if (!(len > 0) || shown < 2) return "";
+    const from = at;
+    at += len + SLICE_GAP;
+    return slicePath(64, R, from / C, (from + len) / C);
+  });
+  const centerPrimary =
+    hoverIdx !== null && items[hoverIdx]
+      ? `${Math.round((vals[hoverIdx] / sum) * 100)}%`
+      : fmtChartVal(sum, chart.unit, "");
+
+  return (
+    <div className="ai-vis-donut">
+      <ChartImageTools
+        title={chart.title}
+        legend={() =>
+          items.map((x, i) => ({
+            name: `${x.label} ${fmtChartVal(x.value, chart.unit, x.valueText)}`,
+            color: VIS_COLORS[i % VIS_COLORS.length],
+          }))
+        }
+      />
+      <svg viewBox="0 0 128 128" width="128" height="128" role="img" aria-label={chart.title}>
+        {!shown && <circle cx="64" cy="64" r={R} fill="none" stroke="var(--pill)" strokeWidth="18" />}
+        {items.map((_x, i) => {
+          if (!(vals[i] > 0)) return null;
+          const dimmed = hoverIdx !== null && hoverIdx !== i;
+          const look = {
+            fill: "none",
+            stroke: VIS_COLORS[i % VIS_COLORS.length],
+            strokeWidth: hoverIdx === i ? 20 : 18,
+            style: { opacity: dimmed ? 0.35 : 1, transition: "opacity .15s, stroke-width .15s", cursor: "pointer" },
+            ...hoverProps(i),
+          };
+          // A slice alone is the whole ring
+          return slices[i] ? (
+            <path key={i} d={slices[i]} {...look} />
+          ) : (
+            <circle key={i} cx="64" cy="64" r={R} {...look} />
+          );
+        })}
+        <text
+          x="64"
+          y="68"
+          textAnchor="middle"
+          style={{ fontSize: 12, fontWeight: 600, fill: "var(--fg)", fontVariantNumeric: "tabular-nums" }}
+        >
+          {centerPrimary}
+        </text>
+      </svg>
+      <div className="ai-vis-legend">
+        {items.map((x, i) => {
+          const share = Math.round((vals[i] / sum) * 100);
+          const dimmed = hoverIdx !== null && hoverIdx !== i;
+          return (
+            <div
+              key={i}
+              className="ai-vis-leg-row"
+              style={{ opacity: dimmed ? 0.45 : 1, transition: "opacity .15s", cursor: "pointer" }}
+              {...hoverProps(i)}
+            >
+              <i className="dot" style={{ background: VIS_COLORS[i % VIS_COLORS.length] }} />
+              <span className="k">{x.label}</span>
+              {x.sub && (
+                <span className="s" title={x.sub}>
+                  {x.sub}
+                </span>
+              )}
+              <span className="v">
+                {fmtChartVal(x.value, chart.unit, x.valueText)} <span className="faint">{share}%</span>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 /** A chart drawn on its own in a reply: flat, between thin dividers. */

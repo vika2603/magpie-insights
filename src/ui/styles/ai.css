@@ -922,6 +922,13 @@ body.is-ai header.bar .page-head {
   align-items: center;
   gap: 18px;
 }
+/* The slice tooltip floats above both the dock and the expanded panel. */
+.heat-tip:has(.ai-slice-tip) {
+  z-index: 941;
+  max-width: min(32em, calc(100vw - 24px));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .ai-vis-donut > svg {
   flex: none;
 }
