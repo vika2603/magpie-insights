@@ -188,6 +188,8 @@ export function registerAiPageTests(): void {
       await cdp?.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, pageSession);
     }
   };
+  const waitForMotionEnd = (selector: string) =>
+    waitFor(() => evalIn<boolean>(`document.querySelector(${JSON.stringify(selector)})?.getAnimations().length === 0`));
   /** The middle of the first element `sel` matches. */
   const middleOf = (sel: string) =>
     evalIn<{ x: number; y: number }>(`(() => {
@@ -305,7 +307,7 @@ export function registerAiPageTests(): void {
       // The pointer over a row shows its delete button in place of its time.
       const over = await middleOf(".ai-side-row:nth-child(2) .ai-side-pick");
       await cdp?.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: over.x, y: over.y }, pageSession);
-      await new Promise((r) => setTimeout(r, 250));
+      await waitForMotionEnd(".ai-side-row:nth-child(2):hover .ai-side-del");
       assert.deepEqual(
         await evalIn(`(() => {
           const row = document.querySelector(".ai-side-row:nth-child(2)");
@@ -316,7 +318,7 @@ export function registerAiPageTests(): void {
       );
       await cdp?.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 500 }, pageSession);
       await evalIn(`document.activeElement?.blur()`);
-      await new Promise((r) => setTimeout(r, 250));
+      await waitForMotionEnd(".ai-side-row:nth-child(2):not(:hover) .ai-side-del");
       await shot(`ai-sidebar-row-1316-open-${theme}-${lang}`);
       const low = await evalIn<string[]>(LOW_CONTRAST_TEXT);
       assert.deepEqual(
@@ -337,7 +339,7 @@ export function registerAiPageTests(): void {
         look,
       );
       await sideKey("Tab", 9);
-      await new Promise((r) => setTimeout(r, 200));
+      await waitForMotionEnd(".ai-side-del:focus");
       assert.deepEqual(
         await evalIn(`(() => {
           const a = document.activeElement;
@@ -680,7 +682,7 @@ export function registerAiPageTests(): void {
           ).catch(() => assert.fail(`${look}: ${what} did not close the drawer and give the focus back`));
 
         await open();
-        await new Promise((r) => setTimeout(r, 300));
+        await waitForMotionEnd(".ai-side-sheet");
         const drawer = await evalIn<Record<string, unknown>>(`(() => {
           const sheet = document.querySelector(".ai-side-sheet");
           const r = sheet.getBoundingClientRect();

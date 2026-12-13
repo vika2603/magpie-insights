@@ -435,16 +435,25 @@ export function registerAiDockTests(): void {
     };
     const closed = async () => {
       await cmdK();
-      await waitFor(() => evalIn<boolean>(`!document.querySelector("#coai-win")`));
-      await new Promise((r) => setTimeout(r, 250));
+      await waitFor(() =>
+        evalIn<boolean>(
+          `!document.querySelector("#coai-win") && document.getElementById("coai-fab")?.getAnimations().length === 0`,
+        ),
+      );
+    };
+    // At the bottom the ball always comes back. Give each wheel turn room to scroll without reaching it.
+    const scrollDown = async () => {
+      await evalIn("scrollTo(0, 0)");
+      await waitFor(() => evalIn<boolean>("scrollY === 0"));
+      await wheel(100);
+      await waitFor(() =>
+        evalIn<boolean>("scrollY > 0 && scrollY + innerHeight < document.documentElement.scrollHeight - 2"),
+      );
     };
     try {
       await setViewport(1316, 480, false);
       await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=en&theme=light`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr"))`));
-      // from the top, wherever the step the address names was left, so the wheel's turns below stay short of the end
-      await evalIn("scrollTo(0, 0)");
-      await waitFor(() => evalIn<boolean>("scrollY === 0"));
       await opened();
       await evalIn(`(() => {
         const box = document.getElementById("coai-input");
@@ -454,17 +463,16 @@ export function registerAiDockTests(): void {
       })()`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#coai-fab.is-running"))`));
       await closed();
-      await wheel(200);
-      assert.ok((await evalIn<number>("scrollY")) > 0, "the wheel scrolled the page");
+      await scrollDown();
       assert.deepEqual(await evalIn(ball), { away: false, hit: true }, "a running turn");
       letGo();
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#coai-fab .coai-fab-unread"))`), 8000);
-      await wheel(100);
+      await scrollDown();
       assert.deepEqual(await evalIn(ball), { away: false, hit: true }, "a result not read");
       // Once read, the ball steps aside again, and the window's opening or closing brings it back
       await opened();
       await closed();
-      await wheel(100);
+      await scrollDown();
       assert.equal(
         (await evalIn<{ away: boolean }>(ball)).away,
         true,

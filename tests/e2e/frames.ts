@@ -375,19 +375,23 @@ export function registerFramesTests(): void {
     // A restart that loads the saved token.
     await startPlugin("a".repeat(32));
     await clickTab("Analysis", sid);
-    await waitFor(() => evalIn<boolean>(`Boolean(${tabOn("Analysis")})`, sid));
+    // The tab lights up before the fetch completes. Restart only after the page has adopted the new view.
+    const analysis = `${tabOn("Analysis")} && Boolean(document.querySelector(".view-stage .aa-table"))`;
+    await waitFor(() => evalIn<boolean>(analysis, sid));
     assert.equal(await evalIn<number>(`window.__RESTART_ALIVE`, sid), 1, "the page reloaded");
     assert.equal(frameDocLoads, loadsBefore, "the page navigated");
 
     // A restart with another token: the next request is refused and the page loads once more.
     await startPlugin("b".repeat(32));
     await clickTab("Accounts", sid);
-    const fresh = await waitFor(() => frameWhere(`window.__RESTART_ALIVE === undefined && ${tabOn("Analysis")}`), 8000);
+    const fresh = await waitFor(() => frameWhere(`window.__RESTART_ALIVE === undefined && ${analysis}`), 8000);
     assert.equal(frameDocLoads, loadsBefore + 1, "expected exactly one reload");
     assert.doesNotMatch(await evalIn<string>(`location.search`, fresh), /nf=|token=/);
     await evalIn(`window.__RESTART_ALIVE = 2`, fresh);
     await clickTab("Accounts", fresh);
-    await waitFor(() => evalIn<boolean>(`Boolean(${tabOn("Accounts")})`, fresh));
+    await waitFor(() =>
+      evalIn<boolean>(`${tabOn("Accounts")} && Boolean(document.querySelector(".view-stage .acct-list"))`, fresh),
+    );
     assert.equal(await evalIn<number>(`window.__RESTART_ALIVE`, fresh), 2, "the reloaded page did not fetch");
     assert.equal(frameDocLoads, loadsBefore + 1);
     assert.deepEqual(pageErrors, []);
@@ -669,7 +673,15 @@ export function registerFramesTests(): void {
 
     for (const [i, label] of ["Copy as an image", "Save as an image"].entries()) {
       await evalIn(`document.querySelector('#fail-trend .chart-tools button[aria-label="${label}"]').click()`, sid);
-      await waitFor(async () => (await evalIn<unknown[]>(`window.__images`)).length === i + 1);
+      // The host records the image before replying. Wait for the page to acknowledge each reply before the next click.
+      // Allow for PNG encoding and the bridge's 10 s response window.
+      const note = await waitFor(async () => {
+        const text = await evalIn<string>(`document.querySelector("#fail-trend .chart-tools-note").textContent`, sid);
+        return i === 1 && text === "Copied as an image" ? "" : text;
+      }, 12000);
+      if (i === 0) assert.equal(note, "Copied as an image");
+      else assert.match(note, /^Saved to \/Users\/someone\/Downloads\//);
+      assert.equal((await evalIn<unknown[]>(`window.__images`)).length, i + 1);
     }
     const images =
       await evalIn<{ method: string; type: string; w: number; h: number; name: string; corner: number[] }[]>(
@@ -685,12 +697,6 @@ export function registerFramesTests(): void {
       assert.deepEqual(img.corner.slice(0, 3), chart.bg.slice(0, 3), "the card's background");
     }
     assert.ok(images[1].name.startsWith(title), images[1].name);
-    await waitFor(() =>
-      evalIn<boolean>(
-        `/^Saved to \\/Users\\/someone\\/Downloads\\//.test(document.querySelector("#fail-trend .chart-tools-note").textContent)`,
-        sid,
-      ),
-    );
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
   });

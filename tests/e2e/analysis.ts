@@ -613,13 +613,15 @@ export function registerAnalysisTests(): void {
         inPage<boolean>(`Boolean(document.querySelector(".aa-detail:not([aria-busy=true]) .aa-requests"))`),
       );
       const cell = await inPage<string>(`new URLSearchParams(location.search).get("cell")`);
-      assert.equal(await inPage<number>(`scrollTo(0, 729), Math.round(scrollY)`), 729, "the page reaches 729");
-      await new Promise((r) => setTimeout(r, 300));
       await inPage(`(() => {
+        // A reader's wheel stops the open cell's pending scroll restoration. A bare scrollTo can be undone next frame.
+        window.dispatchEvent(new WheelEvent("wheel", { deltaY: 729 }));
+        scrollTo(0, 729);
         const fetch = (window.__fetch = window.fetch);
         window.fetch = (url, init) =>
           /format=json/.test(String(url)) ? new Promise((r) => setTimeout(r, 1800)).then(() => fetch(url, init)) : fetch(url, init);
       })()`);
+      assert.equal(await inPage<number>(`Math.round(scrollY)`), 729, "the page leaves the cell at 729");
       await inPage(`document.querySelector(".aa-detail .aa-requests").click()`);
       await waitFor(() => inPage<boolean>(`/view=requests/.test(location.search)`), 8000);
       await inPage(`document.querySelectorAll(".head-steps button")[0].click()`);
