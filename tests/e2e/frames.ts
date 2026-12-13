@@ -652,6 +652,36 @@ export function registerFramesTests(): void {
     assert.deepEqual(consoleErrors, []);
   });
 
+  // Observe before clicking so a short-lived success or error cannot disappear between CDP polls. The host
+  // receives the PNG only after Chrome has loaded the SVG and encoded the canvas, then has 10 s to reply.
+  const exportChart = async (sid: string, chart: string, label: string) => {
+    const note = await evalIn<{ text: string; bad: boolean } | null>(
+      `new Promise((resolve) => {
+        const tools = document.querySelector("${chart} .chart-tools");
+        const status = tools.querySelector(".chart-tools-note");
+        const observer = new MutationObserver(() => {
+          if (!status.textContent) return;
+          clearTimeout(timer);
+          observer.disconnect();
+          resolve({ text: status.textContent, bad: status.classList.contains("bad") });
+        });
+        const timer = setTimeout(() => {
+          observer.disconnect();
+          resolve(null);
+        }, 20000);
+        observer.observe(status, { childList: true, characterData: true, subtree: true });
+        tools.querySelector('button[aria-label="${label}"]').click();
+      })`,
+      sid,
+    );
+    if (!note) {
+      const asked = await evalIn<unknown>(`window.__asked || []`);
+      assert.fail(`${chart} ${label}: no result after 20 s, desktop requests: ${JSON.stringify(asked)}`);
+    }
+    assert.equal(note.bad, false, note.text);
+    return note.text;
+  };
+
   test("a chart is copied and saved as a PNG through magpie's desktop window, which names no origin: the chart as drawn, at twice its size, on the card's background, with its title and legend", async () => {
     assert.ok(cdp);
     harness.blockCrossOriginFetch = false;
@@ -672,13 +702,7 @@ export function registerFramesTests(): void {
     assert.deepEqual([chart.tools, chart.hidden], [2, true], "two buttons, out of sight until the chart is pointed at");
 
     for (const [i, label] of ["Copy as an image", "Save as an image"].entries()) {
-      await evalIn(`document.querySelector('#fail-trend .chart-tools button[aria-label="${label}"]').click()`, sid);
-      // The host records the image before replying. Wait for the page to acknowledge each reply before the next click.
-      // Allow for PNG encoding and the bridge's 10 s response window.
-      const note = await waitFor(async () => {
-        const text = await evalIn<string>(`document.querySelector("#fail-trend .chart-tools-note").textContent`, sid);
-        return i === 1 && text === "Copied as an image" ? "" : text;
-      }, 12000);
+      const note = await exportChart(sid, "#fail-trend", label);
       if (i === 0) assert.equal(note, "Copied as an image");
       else assert.match(note, /^Saved to \/Users\/someone\/Downloads\//);
       assert.equal((await evalIn<unknown[]>(`window.__images`)).length, i + 1);
@@ -719,7 +743,7 @@ export function registerFramesTests(): void {
       })),
     );
     try {
-      await goto(`http://127.0.0.1:${proxyPort}/desktop?bridge=1&view=usage&period=today`);
+      await goto(`http://127.0.0.1:${proxyPort}/desktop?bridge=1&view=usage&period=24h`);
       const sid = await waitFor(
         () =>
           frameWhere(
@@ -727,40 +751,7 @@ export function registerFramesTests(): void {
           ),
         8000,
       );
-      // Every text the note shows is kept, as an error's lasts only 6 s, and with the desktop window's record of what
-      // it was asked, a run that times out says which step it stopped at.
-      await evalIn(
-        `(() => {
-          const n = document.querySelector("#trend .chart-tools-note");
-          const t0 = performance.now();
-          window.__notes = [];
-          new MutationObserver(() => window.__notes.push([Math.round(performance.now() - t0), n.textContent])).observe(n, {
-            childList: true, characterData: true, subtree: true,
-          });
-        })()`,
-        sid,
-      );
-      await evalIn(`document.querySelector('#trend .chart-tools button[aria-label="Copy as an image"]').click()`, sid);
-      const tools = async () => ({
-        frame: await evalIn<unknown>(
-          `(() => { const n = document.querySelector("#trend .chart-tools-note"); return { doc: window.__notes ? "same" : "replaced", note: n ? n.textContent : null, notes: window.__notes, svg: Boolean(document.querySelector("#trend .chart-tools").parentElement.querySelector(":scope > svg, :scope svg[role=img]")) }; })()`,
-          sid,
-        ),
-        asked: await evalIn<unknown>(`window.__asked || []`),
-      });
-      await waitFor(async () => (await evalIn<unknown[]>(`window.__images`)).length === 1).catch(async (e) => {
-        throw new Error(`magpie was not asked to copy the image: ${e.message}; ${JSON.stringify(await tools())}`);
-      });
-      await waitFor(() => evalIn<string>(`document.querySelector("#trend .chart-tools-note").textContent`, sid)).catch(
-        async (e) => {
-          throw new Error(`no note after magpie was asked: ${e.message}; ${JSON.stringify(await tools())}`);
-        },
-      );
-      const note = await evalIn<{ text: string; bad: boolean }>(
-        `(() => { const n = document.querySelector("#trend .chart-tools-note"); return { text: n.textContent, bad: n.classList.contains("bad") }; })()`,
-        sid,
-      );
-      assert.deepEqual(note, { text: "Copied as an image", bad: false });
+      assert.equal(await exportChart(sid, "#trend", "Copy as an image"), "Copied as an image");
       const images = await evalIn<{ method: string; type: string }[]>(`window.__images`);
       assert.deepEqual(
         images.map((x) => [x.method, x.type]),
