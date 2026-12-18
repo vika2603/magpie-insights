@@ -70,6 +70,31 @@ td.sess-cell .cut {
   white-space: nowrap;
   font-size: 11px;
 }
+.sp-usage summary {
+  cursor: pointer;
+  color: var(--fg-2);
+}
+.sp-usage-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+  gap: 6px 12px;
+  max-width: 760px;
+  padding-top: 8px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.sp-usage-grid > :nth-child(4n + 1) {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.sp-usage-grid small {
+  display: block;
+  color: var(--muted);
+}
+.sp-fold.subagent .sp-fold-line b {
+  max-width: 55%;
+  overflow-wrap: anywhere;
+}
 .sp-note {
   margin: 0;
   max-width: 860px;

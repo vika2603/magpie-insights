@@ -14,6 +14,7 @@ import { filterValueOf } from "../shared/filters.ts";
 import { t } from "../shared/i18n.ts";
 import type {
   NoTextReason,
+  SessionAgentUsage,
   SessionHead,
   SessionPage,
   SessionPart,
@@ -167,6 +168,33 @@ function modelsByCost(turns: LedgerTurn[]): string[] {
   return [...costs].sort((a, b) => b[1] - a[1]).map(([m]) => m);
 }
 
+const countedCall = (x: LedgerTurn) => !x.handedOn && x.kind !== "rejected";
+
+function usageByAgent(turns: LedgerTurn[]): SessionAgentUsage[] | undefined {
+  if (!turns.some((x) => x.subagent)) return;
+  const groups = new Map<string | null, SessionAgentUsage>();
+  // Keep the repeated header small even for sessions with thousands of workers.
+  let budget = MAX_ANSWER_BYTES / 10;
+  for (const x of turns) {
+    let id: string | null = x.subagent;
+    if (id && !groups.has(id)) {
+      const bytes = bytesOf(id) + 160;
+      if (bytes > budget) id = null;
+      else budget -= bytes;
+    }
+    let row = groups.get(id);
+    if (!row) {
+      row = { id, calls: 0, tokens: 0, cost: 0, unpriced: 0 };
+      groups.set(id, row);
+    }
+    if (countedCall(x)) row.calls++;
+    row.tokens += x.in + x.out + x.cr + x.cw;
+    row.cost += x.cost;
+    if (x.unpriced) row.unpriced++;
+  }
+  return [...groups.values()].sort((a, b) => Number(b.id === "") - Number(a.id === ""));
+}
+
 function headOf(turns: LedgerTurn[], folder: string): SessionHead {
   const first = turns[0].time;
   const last = turns[turns.length - 1].time;
@@ -176,7 +204,8 @@ function headOf(turns: LedgerTurn[], folder: string): SessionHead {
     title: "",
     models: modelsByCost(turns),
     cost: turns.reduce((s, x) => s + x.cost, 0),
-    calls: turns.filter((x) => !x.handedOn && x.kind !== "rejected").length,
+    calls: turns.filter(countedCall).length,
+    byAgent: usageByAgent(turns),
     errors: turns.filter((x) => x.kind === "error").length,
     first: turns[0].t,
     last: turns[turns.length - 1].t,

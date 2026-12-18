@@ -88,6 +88,16 @@ export interface SessionTurn {
   uncertain?: boolean;
 }
 
+/** A share of the whole session, independent of transcript availability and pagination. */
+export interface SessionAgentUsage {
+  /** Empty for the main agent, null for overflow. */
+  id: string | null;
+  calls: number;
+  tokens: number;
+  cost: number;
+  unpriced: number;
+}
+
 /** The session as a whole, for the panel's header. */
 export interface SessionHead {
   agent: string;
@@ -97,6 +107,7 @@ export interface SessionHead {
   models: string[];
   cost: number;
   calls: number;
+  byAgent?: SessionAgentUsage[];
   errors: number;
   first: string;
   last: string;

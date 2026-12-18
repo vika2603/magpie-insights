@@ -47,6 +47,45 @@ function reader({ ledger, bin = "", recordings = "", settingsFile = "", remote =
 
 const ats = (page) => [...new Set(page.parts.map((p) => p.at))];
 
+test("sessions: agent usage partitions the whole ledger across pages, including retries and cached tokens", async () => {
+  const rows = sessionRows("usage", 104);
+  const a = "same-prefix-agent-a";
+  const b = "same-prefix-agent-b";
+  Object.assign(rows[0], { subagent: a, handed_on: true });
+  Object.assign(rows[1], { subagent: b, rejected: true, cost: 0 });
+  Object.assign(rows[101], { subagent: a, reasoning: 2 });
+  Object.assign(rows[102], { subagent: b, priced: false, cost: 0 });
+  const read = reader({ ledger: ledgerOf(rows), showText: () => false });
+  const first = await read("id=usage");
+  assert.equal(first.head.calls, 102);
+  assert.equal(first.head.cost, 25.5);
+  assert.deepEqual(first.head.byAgent, [
+    { id: "", calls: 100, tokens: 10500, cost: 25, unpriced: 0 },
+    { id: a, calls: 1, tokens: 210, cost: 0.5, unpriced: 0 },
+    { id: b, calls: 1, tokens: 210, cost: 0, unpriced: 1 },
+  ]);
+  assert.equal(first.next, 100);
+  assert.deepEqual((await read("id=usage&from=100")).head.byAgent, first.head.byAgent);
+});
+
+test("sessions: a large worker-only session keeps overflow usage within the page budget", async () => {
+  const rows = sessionRows("workers", 1000).map((row, i) => ({ ...row, subagent: `worker-${i}` }));
+  const read = reader({ ledger: ledgerOf(rows), showText: () => false });
+  const page = await read("id=workers");
+  assert.ok(Buffer.byteLength(JSON.stringify(page)) <= MAX_ANSWER_BYTES);
+  const usage = page.head.byAgent;
+  assert.ok(usage.every((row) => row.id !== ""));
+  assert.equal(usage.at(-1).id, null);
+  assert.equal(
+    usage.reduce((sum, row) => sum + row.calls, 0),
+    page.head.calls,
+  );
+  assert.equal(
+    usage.reduce((sum, row) => sum + row.cost, 0),
+    page.head.cost,
+  );
+});
+
 test("sessions: the CLI's transcript is read page by page, forward, backward and from a found place", async (t) => {
   const dir = tempDir(t, "cli");
   const parts = conversation(60, { answerChars: 1200 });
@@ -71,6 +110,7 @@ test("sessions: the CLI's transcript is read page by page, forward, backward and
   assert.ok(first.next < parts.length, "a page holds part of the conversation");
   assert.deepEqual(first.head.models, ["m1"]);
   assert.equal(first.head.calls, 5);
+  assert.equal(first.head.byAgent, undefined);
   assert.equal(first.head.folder, "/work/app");
   assert.equal(first.head.title, "Fix sk-***");
   assert.deepEqual(calls()[0].slice(0, 6), ["sessions", "show", "claude:s1", "--json", "--max-chars", "50000"]);
