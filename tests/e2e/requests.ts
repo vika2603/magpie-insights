@@ -530,6 +530,10 @@ export function registerRequestsTests(): void {
         ...template,
         t: new Date(base + sec * 1000 + 2).toISOString(),
         route_id: 9950 + k,
+        in: 10,
+        out: 5,
+        cache_read: 2,
+        cache_write: 3,
         session: "sess-rec-01",
         model: who === "main" ? "claude-opus-5-5" : "claude-haiku-5-5",
         req: who === "main" ? "claude-opus-5-5" : "claude-haiku-5-5",
@@ -558,13 +562,18 @@ export function registerRequestsTests(): void {
         await evalIn<string>(`document.querySelector(".sp .sp-src").textContent`),
         "From magpie's gateway recording",
       );
+      await evalIn(`document.querySelector(".sp-usage summary").click()`);
+      const usage = await evalIn<string[]>(
+        `[...document.querySelectorAll(".sp-usage-grid span")].map(el => el.innerText)`,
+      );
+      assert.deepEqual(usage, ["Main agent", "3", "60", "$12.00", `Subagent ${sub}`, "2", "40", "$8.00"]);
       const first = await items();
       assert.deepEqual(first.slice(0, 3), ["Main question", "Main answer one", "Taskinspect the fixture"]);
       assert.equal(first.length, 4);
       assert.match(
         first[3],
         new RegExp(
-          `^Subagent ${sub.slice(0, 12)}2 requests · claude-haiku-5-5 · \\$8\\.00 · \\d\\d:\\d\\d:\\d\\d–\\d\\d:\\d\\d:\\d\\d$`,
+          `^Subagent ${sub}2 requests · claude-haiku-5-5 · \\$8\\.00 · \\d\\d:\\d\\d:\\d\\d–\\d\\d:\\d\\d:\\d\\d$`,
         ),
       );
 
@@ -582,7 +591,7 @@ export function registerRequestsTests(): void {
         };
       })()`);
       assert.deepEqual(nested, {
-        label: `Conversation of subagent ${sub.slice(0, 12)}`,
+        label: `Conversation of subagent ${sub}`,
         head: false,
         items: ["Subagent task", "Readfixture.txt", "Subagent answer"],
         result: "fixture file body",

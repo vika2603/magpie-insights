@@ -275,12 +275,7 @@ function SubagentRow({ row }: { row: Row }) {
   const { id } = useContext(PanelCtx);
   const sub = row.part.sub as SessionSubagent;
   return (
-    <FoldRow
-      kind="subagent"
-      keyOf={row.key}
-      name={t("Subagent {id}", { id: sub.id.slice(0, 12) })}
-      line={subagentLine(sub)}
-    >
+    <FoldRow kind="subagent" keyOf={row.key} name={t("Subagent {id}", { id: sub.id })} line={subagentLine(sub)}>
       <SessionPanel id={id} agent={sub.id} />
     </FoldRow>
   );
@@ -420,9 +415,7 @@ export const TurnRow = memo(function TurnRow({ x }: { x: SessionTurn }) {
           tools: fmtCompact(x.upTools),
         })
       : "";
-  const rest = [x.stop, x.subagent ? t("subagent {id}", { id: x.subagent.slice(0, 12) }) : "", up]
-    .filter(Boolean)
-    .join(" · ");
+  const rest = [x.stop, x.subagent ? t("subagent {id}", { id: x.subagent }) : "", up].filter(Boolean).join(" · ");
   return (
     <li className={`sp-turn ${x.kind}`}>
       <span className="sp-t mono">{x.t.slice(11, 19)}</span>

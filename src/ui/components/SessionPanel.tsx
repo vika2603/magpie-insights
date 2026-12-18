@@ -3,7 +3,7 @@
 // row clicked keeps its place on screen, and Esc or Collapse closes the panel and gives the row the focus. Each
 // subagent of a recorded session opens its own conversation in a fold where it began. Back or Forward to a step shows
 // the panel open there as it was left (stepMemory.ts); any other visit reads it afresh.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { requestsText } from "../../shared/causes";
 import { t } from "../../shared/i18n";
 import type {
@@ -31,6 +31,11 @@ const SOURCE_LABELS = {
   recording: () => t("From magpie's gateway recording"),
   timeline: () => t("No text, only the request timeline"),
 };
+
+function usageLabel(id: string | null): string {
+  if (id === null) return t("Other subagents");
+  return id ? t("Subagent {id}", { id }) : t("Main agent");
+}
 
 function whyText(why: NoTextReason): string {
   switch (why) {
@@ -333,7 +338,7 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
         role="region"
         aria-label={
           nested
-            ? t("Conversation of subagent {id}", { id: agent.slice(0, 12) })
+            ? t("Conversation of subagent {id}", { id: agent })
             : t("Conversation of session {id}", { id: id.slice(0, 8) })
         }
         aria-busy={busy !== ""}
@@ -382,6 +387,29 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
               {collapse}
             </div>
           </div>
+        )}
+
+        {!nested && head?.byAgent && (
+          <details className="sp-usage">
+            <summary>{t("Usage by agent")}</summary>
+            <div className="sp-usage-grid">
+              <strong>{t("Agent")}</strong>
+              <strong>{t("Requests")}</strong>
+              <strong>{t("Tokens")}</strong>
+              <strong>{t("Estimated cost")}</strong>
+              {head.byAgent.map((row) => (
+                <Fragment key={row.id === null ? "other" : `agent:${row.id}`}>
+                  <span>{usageLabel(row.id)}</span>
+                  <span>{fmtCount(row.calls)}</span>
+                  <span>{fmtCount(row.tokens)}</span>
+                  <span>
+                    {fmtMoney(row.cost)}
+                    {row.unpriced > 0 && <small> ({t("{n} unpriced excluded", { n: fmtCount(row.unpriced) })})</small>}
+                  </span>
+                </Fragment>
+              ))}
+            </div>
+          </details>
         )}
 
         {nav && (
