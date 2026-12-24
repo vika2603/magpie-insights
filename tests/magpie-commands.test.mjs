@@ -126,7 +126,11 @@ test("run_magpie reads help: of a form what is said of it, of a long command its
     "provider --help": help,
     "nothing --help": "",
   });
-  assert.deepEqual(await run(bin, "provider rpm --help").then(({ command, output }) => ({ command, output })), {
+  const helpOf = async (command) => {
+    const { command: ran, output } = await run(bin, command);
+    return { command: ran, output };
+  };
+  assert.deepEqual(await helpOf("provider rpm --help"), {
     command: "magpie provider rpm --help",
     output: [
       "  magpie provider rpm <id> [off | <n>]  requests a minute",
@@ -135,8 +139,8 @@ test("run_magpie reads help: of a form what is said of it, of a long command its
     ].join("\n"),
   });
   assert.deepEqual(
-    await run(bin, "provider rpm help"),
-    await run(bin, "provider rpm --help"),
+    await helpOf("provider rpm help"),
+    await helpOf("provider rpm --help"),
     "as magpie's help writes it",
   );
   const set = await run(bin, "provider set --help");
