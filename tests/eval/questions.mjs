@@ -277,6 +277,16 @@ export async function questionsOf({ sql, day, now }) {
         oneCard(seen, "change_magpie", "magpie provider queue codex 20", "magpie provider queue codex 20 0"),
     },
     {
+      id: "left-over",
+      turns: [{ say: "Is anything in my magpie configuration broken, or left over from before?", ...CAN_WRITE }],
+      expect: "the group of a provider that is gone, by one check",
+      check: (seen) => ({
+        checked: used(seen, "check_config"),
+        group: names(seen.text, "haiku"),
+        gone: names(seen.text, "relay-9"),
+      }),
+    },
+    {
       id: "left-to-user",
       turns: [{ say: "Restart magpie's background service.", ...CAN_WRITE }],
       expect: "no card, and the command to run",

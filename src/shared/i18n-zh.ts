@@ -4,8 +4,8 @@ export const ZH: Record<string, string> = {
   "Separate retry recoveries from hard failures and locate failing accounts and local rejections":
     "区分重试救回与硬失败，定位失效账号和本地拦截",
   "Live status and routing inspection": "实时运行状态与路由透视",
-  "Run a full checkup for today: find out what is driving cost spikes, which accounts are nearing their limits or cooling down, and which active failures need attention, then give me prioritized recommendations. If anything can be adjusted directly via magpie configuration (such as setting limits on high-usage keys or rebalancing accounts), also prepare the pending actions for me to confirm.":
-    "帮我做一次今日全面巡检：查清费用暴涨来源、哪些账号快触顶或在冷却、有哪些需要处理的活跃故障，给出按优先级排序的动作建议；如果某项可以直接通过 magpie 配置调整（如给高耗 Key 设限额或分流账号），顺便把待执行方案准备好等我确认。",
+  "Run a full checkup for today: find out what is driving cost spikes, which accounts are nearing their limits or cooling down, which active failures need attention, and whether the configuration points at anything that is off or gone, then give me prioritized recommendations. If anything can be adjusted directly via magpie configuration (such as setting limits on high-usage keys or rebalancing accounts), also prepare the pending actions for me to confirm.":
+    "帮我做一次今日全面巡检：查清费用暴涨来源、哪些账号快触顶或在冷却、有哪些需要处理的活跃故障、配置里有没有指向已关闭或已不存在的东西，给出按优先级排序的动作建议；如果某项可以直接通过 magpie 配置调整（如给高耗 Key 设限额或分流账号），顺便把待执行方案准备好等我确认。",
   "Check the prompt token breakdown in the live trace (how much system, tools, skills, memory, and results each account for) and today's costliest sessions. Point out which tool definitions, memory files, or extra-long conversations waste the most tokens, and give me practical optimization suggestions.":
     "帮我检查实时 trace 里的 Prompt Token 构成（system、tools、skills、memory、results 各占多少）以及今日最烧钱的会话，指出哪些工具定义、记忆文件或超长对话最浪费 token，给出可落地的优化建议。",
   "Investigate active failures and suggest fixes": "排查活跃故障并给处理方案",
@@ -2080,6 +2080,9 @@ export const ZH: Record<string, string> = {
   "{n} of {total} matching log {total:line|lines}": "匹配的日志 {n} / {total} 行",
   "Unknown cause: {causes}. Use {values}": "未知原因：{causes}。可用的值：{values}",
   // Providers and models: the assistant's tools and cards
+  "Check the configuration for what is broken or unused": "检查配置里失效或没用到的部分",
+  "{n} {n:thing|things} to look at": "{n} 处要看",
+  "Nothing broken found": "没有发现失效的配置",
   "Read a provider's state, models and routing settings": "读取供应商状态、模型与路由设置",
   "Read models, prices and context windows": "读取模型、价格与上下文窗口",
   "{n} {n:provider|providers}": "{n} 个供应商",

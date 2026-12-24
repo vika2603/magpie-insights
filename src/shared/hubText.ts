@@ -10,7 +10,7 @@ import { msg, t } from "./i18n.ts";
 
 /** The AI's quick prompt of a full checkup, which the hub's quiet strip puts in the AI dock unsent. */
 export const CHECKUP_PROMPT = msg(
-  "Run a full checkup for today: find out what is driving cost spikes, which accounts are nearing their limits or cooling down, and which active failures need attention, then give me prioritized recommendations. If anything can be adjusted directly via magpie configuration (such as setting limits on high-usage keys or rebalancing accounts), also prepare the pending actions for me to confirm.",
+  "Run a full checkup for today: find out what is driving cost spikes, which accounts are nearing their limits or cooling down, which active failures need attention, and whether the configuration points at anything that is off or gone, then give me prioritized recommendations. If anything can be adjusted directly via magpie configuration (such as setting limits on high-usage keys or rebalancing accounts), also prepare the pending actions for me to confirm.",
 );
 
 export interface HubTextOptions {

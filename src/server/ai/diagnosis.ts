@@ -20,6 +20,7 @@ export function diagnosisRules(canWrite: boolean): string[] {
     "- Is a request queued, or an account or key at its limit: get_concurrency. A phase of slot or rpm means magpie is holding the request; upstream means the vendor is slow.",
     `- A provider that may be down: failures by provider over the last hour (pivot_usage row=provider, metric failureRate, period 1h), cooldowns (get_live_trace), the log, then the provider's state (inspect_provider); ${test}.`,
     "- A routing group member or a model missing from a list: inspect_provider for its provider tells one switched off, not exposed or disabled from one gone; only a model in neither its exposed nor its hidden models is no longer listed by the vendor. Never propose removing a member or a model before that.",
+    "- What in the configuration is broken, left over or unused: check_config; say what each finding meets now (its requests and failures) before proposing a change, and take one no request met as tidying, not as a fault.",
     canWrite
       ? "- To cap traffic that uses no gateway key: manage_provider action=spend-cap for an API key, account-cap or pool for a subscription account; inspect_provider's notApplicable says which of them the provider has."
       : "",

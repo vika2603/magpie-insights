@@ -35,7 +35,8 @@ ag_core  core  claude/work,codex/dev`,
   Relay Two     relay-2   relay.example.net          ● key set                      2 of 2 models · fetched 5m ago
   ChatGPT       codex     chatgpt.com                ● signed in as dev@example.com        2 of 2 models · fetched 55m ago`,
   groups: `  Opus anywhere      group/opus     smart                  relay-1/claude/claude-opus-5-5 · relay-2/claude/claude-opus-5-5  ← Claude Code
-  GPT                group/gpt      order                  codex/gpt-6-sol`,
+  GPT                group/gpt      order                  codex/gpt-6-sol
+  Haiku anywhere     group/haiku    smart                  relay-9/claude/claude-haiku-5-5 (not served: no provider relay-9)`,
   ls: "Claude Code       group/opus  ·  effort high  ~/.claude/settings.json",
   "settings list --json": JSON.stringify([{ key: "theme", type: "text", value: "dark", default: "system" }]),
   "provider show relay-1": relay("Relay", "relay-1", "relay.example.com"),
