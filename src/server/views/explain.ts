@@ -5,6 +5,7 @@
 import type { FilterKey, Metric } from "../../shared/constants.ts";
 import { onlyFilterValue } from "../../shared/filters.ts";
 import { costOf } from "../cost.ts";
+import type { RowTable } from "../ledger.ts";
 import type { Acc, Filters, Rows } from "../stats.ts";
 import { add, DIMENSIONS, emptyAcc, isProbe, mergeAcc } from "../stats.ts";
 import { sig } from "./common.ts";
@@ -101,30 +102,73 @@ interface Dim {
 
 const recordsOf = (acc: Acc): number => acc.tries + acc.rejected;
 
-/** The records of one period as leaves; values new to `dims` are added to them. */
+/** The columns the candidate dimensions read, with the status: records alike in all of them are of one leaf. */
+const COLUMNS = [
+  "model",
+  "provider",
+  "account",
+  "upKey",
+  "agent",
+  "session",
+  "key",
+  "effort",
+  "purpose",
+  "access",
+  "ep",
+  "req",
+  "tier",
+  "errType",
+  "source",
+] as const satisfies readonly (keyof RowTable)[];
+
+/** The value of row i in each of `dims`; one new to a dimension is added to it. */
+function valuesOf(tb: RowTable, i: number, dims: readonly Dim[]): number[] {
+  return dims.map(({ key, values, index }) => {
+    const { id: idOf, name, extra } = DIMENSIONS[key];
+    const id = idOf(tb, i);
+    let v = index.get(id);
+    if (v === undefined) {
+      v = values.length;
+      index.set(id, v);
+      values.push({ id, name: name(tb, i), extra: extra?.(tb, i) || "" });
+    }
+    return v;
+  });
+}
+
+/**
+ * The records of one period as leaves; values new to `dims` are added to them. Reading every dimension of every record
+ * takes several times as long as summing them, so only the first of the records alike in COLUMNS is read.
+ */
 function leavesOf({ tb, idx }: Rows, period: 0 | 1, dims: readonly Dim[]): Leaf[] {
   const leaves = new Map<string, Leaf>();
+  /** By hash, the first record of each kind and its leaf. */
+  const kinds = new Map<number, { row: number; leaf: Leaf }[]>();
+  const { status } = tb;
+  const columns = COLUMNS.map((c) => tb[c].ids);
+  const alike = (i: number, j: number): boolean => {
+    if (status[i] !== status[j]) return false;
+    for (let c = 0; c < columns.length; c++) if (columns[c][i] !== columns[c][j]) return false;
+    return true;
+  };
+  const leafOf = (i: number): Leaf => {
+    const at = valuesOf(tb, i, dims);
+    const tuple = at.join();
+    let leaf = leaves.get(tuple);
+    if (!leaf) leaves.set(tuple, (leaf = { at, period, acc: emptyAcc(), weight: 0, taken: false }));
+    return leaf;
+  };
   const to: Acc[] = [];
-  const at = dims.map(() => 0);
   for (let k = 0; k < idx.length; k++) {
     const i = idx[k];
     if (isProbe(tb, i)) continue;
-    for (let d = 0; d < dims.length; d++) {
-      const { key, values, index } = dims[d];
-      const { id: idOf, name, extra } = DIMENSIONS[key];
-      const id = idOf(tb, i);
-      let v = index.get(id);
-      if (v === undefined) {
-        v = values.length;
-        index.set(id, v);
-        values.push({ id, name: name(tb, i), extra: extra?.(tb, i) || "" });
-      }
-      at[d] = v;
-    }
-    const tuple = at.join();
-    let leaf = leaves.get(tuple);
-    if (!leaf) leaves.set(tuple, (leaf = { at: [...at], period, acc: emptyAcc(), weight: 0, taken: false }));
-    to[0] = leaf.acc;
+    let hash = status[i];
+    for (let c = 0; c < columns.length; c++) hash = Math.imul(hash ^ columns[c][i], 0x27d4eb2f) ^ (hash >>> 15);
+    let same = kinds.get(hash);
+    if (!same) kinds.set(hash, (same = []));
+    let kind = same.find((x) => alike(x.row, i));
+    if (!kind) same.push((kind = { row: i, leaf: leafOf(i) }));
+    to[0] = kind.leaf.acc;
     add(to, tb, i);
   }
   return [...leaves.values()];
