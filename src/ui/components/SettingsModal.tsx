@@ -431,6 +431,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
   const modelOptions = [...models];
   if (aiModelInput && !modelOptions.includes(aiModelInput)) modelOptions.unshift(aiModelInput);
   const effectiveHasKey = clearKey ? Boolean(keyInput.trim()) : Boolean(keyInput.trim() || config?.hasKey);
+  const newAddress = config !== null && urlInput.trim().replace(/\/+$/, "") !== config.url;
 
   const toggleModelPicker = () => {
     if (loading || saving) return;
@@ -563,7 +564,11 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             disabled={loading || saving}
           />
           <p className="cfg-help">
-            {t("Fill in only when monitoring magpie on another machine; leave blank when connecting locally.")}
+            {newAddress
+              ? t(
+                  "The assistant's chats stay with the current address and show again when you change back to it. A reply still running is stopped.",
+                )
+              : t("Fill in only when monitoring magpie on another machine; leave blank when connecting locally.")}
           </p>
         </div>
 

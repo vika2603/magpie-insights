@@ -169,6 +169,17 @@ export function stopTurn(thread: AiThread): void {
   thread.ac?.abort();
 }
 
+/** Resolves once the thread's running turn has ended. */
+const turnEnded = (thread: AiThread): Promise<void> =>
+  new Promise((resolve) => {
+    const listener: AiListener = (event) => {
+      if (event !== "done") return;
+      thread.listeners.delete(listener);
+      resolve();
+    };
+    thread.listeners.add(listener);
+  });
+
 /** How long a deleted thread can be restored: the page's Undo window and a margin for its request to arrive. */
 const RESTORE_MS = AI_UNDO_DELETE_MS + 30_000;
 
@@ -363,6 +374,19 @@ export class AiStore {
 
   get(id: unknown): AiThread | null {
     return this.threads.get(safeThreadId(id)) || null;
+  }
+
+  /** Stops every running turn and resolves true once none runs; false while a card executes, which no stop cuts off. */
+  async stopTurns(): Promise<boolean> {
+    for (;;) {
+      const threads = [...this.threads.values()];
+      if (threads.some(runsCard)) return false;
+      const running = threads.filter((t) => t.running);
+      if (!running.length) return true;
+      const ended = running.map(turnEnded);
+      running.forEach(stopTurn);
+      await Promise.all(ended);
+    }
   }
 
   /**

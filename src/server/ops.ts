@@ -795,8 +795,12 @@ export function createOps(options: OpsOptions): Ops {
       try {
         if (!configStore) throw new Error(t("Configuration persistence is not enabled in the current mode"));
         const prevUrl = configStore.effective().url;
+        const url = body.url === undefined ? undefined : normalizeUrl(body.url);
+        // A turn still running would send its conversation to the new address with its next request.
+        if (url !== undefined && url !== prevUrl && !(await aiStore.stopTurns()))
+          throw new Error(t("An action the assistant ran is still executing. Save again once it has finished."));
         const eff = configStore.save({
-          url: body.url === undefined ? undefined : str(body.url),
+          url,
           key: typeof body.key === "string" ? body.key : undefined,
           clearKey: body.clearKey === true,
           aiModel: body.aiModel === undefined ? undefined : str(body.aiModel),

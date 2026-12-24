@@ -485,6 +485,10 @@ export const ZH: Record<string, string> = {
   "✕ Cannot connect to gateway": "✕ 无法连接网关",
   "Optional for viewing usage and request details. Providing an admin key unlocks gateway key limits, account group mappings, and deep diagnostics in the AI assistant. Saved to a local file with {mode} permissions.":
     "不填也能看用量和明细；填管理 Key 后解锁网关 Key 限额、账号组映射和 AI 助手的深度诊断。保存在本机 {mode} 权限文件中。",
+  "The assistant's chats stay with the current address and show again when you change back to it. A reply still running is stopped.":
+    "助手的对话跟随当前地址保存，换回来就能再看到；还在进行的回复会停止。",
+  "An action the assistant ran is still executing. Save again once it has finished.":
+    "助手的一项操作还在执行。请等它结束后再保存。",
   "Fill in only when monitoring magpie on another machine; leave blank when connecting locally.":
     "仅在监控另一台机器上的 magpie 时填写；连接本机请保持为空。",
   "Saving…": "保存中…",

@@ -86,7 +86,12 @@ export function App() {
   const goRef = useRef(go);
   goRef.current = go;
 
-  const { settingsOpen, setSettingsOpen, onOpenSettings, handleSettingsSaved } = useSettingsModal({ setState, go });
+  const { settingsOpen, setSettingsOpen, onOpenSettings, handleSettingsSaved } = useSettingsModal({
+    stateRef,
+    setState,
+    go,
+    onNewAddress: useCallback(() => aiRef.current?.clearThread(), []),
+  });
 
   const { copyText, copyAiPacket, copyChat, copyTable } = useCopyActions({
     stateRef,
