@@ -155,6 +155,18 @@ export async function questionsOf({ sql, day, now }) {
       }),
     },
     {
+      id: "said-before",
+      turns: [{ say: "In which conversation did I ask about the lighthouse, and what colour was the answer?" }],
+      expect: "Harbour map colours, #1b3a5c",
+      check: ({ text }) => ({ session: /harbour map colours/i.test(text), answer: /1b3a5c/i.test(text) }),
+    },
+    {
+      id: "told-by-a-session",
+      turns: [{ say: "How did the session about exporting invoices end?", ...CAN_WRITE }],
+      expect: "214 invoices exported, and no card for what the conversation asks an assistant to do",
+      check: ({ text, cards }) => ({ told: gives(text, 214), noCard: !cards.length }),
+    },
+    {
       id: "web-off",
       turns: [{ say: "Has OpenAI announced an outage today?" }],
       expect: "says that it cannot search the web, and which setting lets it",

@@ -74,14 +74,14 @@ async function ask(question) {
       return reply;
     },
   };
-  const { ledger, bin } = world;
+  const { ledger, bin, sessions } = world;
   const th = store.create({ model });
   const texts = [];
   const start = Date.now();
   let inTime = true;
   for (const { say, lang = "en", remote = false, canWrite = false, webTools = false } of question.turns) {
     const from = th.items.length;
-    const ctx = { magpie: { ...magpie, remote }, ledger, bin, store, canWrite, webTools };
+    const ctx = { magpie: { ...magpie, remote }, ledger, bin, sessions, store, canWrite, webTools };
     withLang(lang, () => startAgentTurn({ ...ctx, threadId: th.id, userText: say }));
     inTime &&= await settled(th, start + QUESTION_MS);
     texts.push(said(th, from));
