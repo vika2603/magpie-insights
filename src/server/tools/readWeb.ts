@@ -105,10 +105,15 @@ interface SearchAnswer {
 }
 
 /** Searches through the local magpie's CLI, which calls its web_search as an agent's MCP call does. */
-async function searchLocal(bin: string, query: string, count: number | null): Promise<SearchAnswer> {
+async function searchLocal(
+  bin: string,
+  query: string,
+  count: number | null,
+  signal?: AbortSignal,
+): Promise<SearchAnswer> {
   const via = "the local magpie's web_search (magpie tool web_search)";
   const args = ["tool", "web_search", `--query=${query}`, ...(count ? [`--count=${count}`] : []), "--json"];
-  const r = await runMagpieCli(args, { bin, timeoutMs: 120_000, maxBuffer: 8 * 1024 * 1024, json: true });
+  const r = await runMagpieCli(args, { bin, timeoutMs: 120_000, maxBuffer: 8 * 1024 * 1024, json: true, signal });
   // `--json` prints magpie's answer as it came, an error included, and then exits with an error, whose output
   // runMagpieCli gives as text.
   let parsed: unknown = r.data ?? null;
@@ -183,7 +188,7 @@ const webSearch = defineReadTool({
       required: ["query"],
     },
   ),
-  async execute(args, { magpie, bin }): Promise<SearchResult | ToolError> {
+  async execute(args, { magpie, bin, signal }): Promise<SearchResult | ToolError> {
     const query = String(args.query ?? "")
       .replace(/\s+/g, " ")
       .trim();
@@ -194,7 +199,7 @@ const webSearch = defineReadTool({
     const refused = await privacyRefusal(query, "query", magpie);
     if (refused) return { error: refused };
     let answer: SearchAnswer;
-    if (!magpie.remote && bin) answer = await searchLocal(bin, query, count);
+    if (!magpie.remote && bin) answer = await searchLocal(bin, query, count, signal);
     else if (magpie.remote && magpie.key) answer = await searchRemote(magpie, query, count);
     else
       return {
@@ -331,7 +336,7 @@ const fetchUrl = defineReadTool({
     },
   ),
   fit: { max: 14_000 },
-  async execute(args, { magpie, web }): Promise<FetchResult | ToolError> {
+  async execute(args, { magpie, web, signal }): Promise<FetchResult | ToolError> {
     const raw = String(args.url ?? "").trim();
     if (!raw) return { error: "fetch_url needs a url" };
     let url: string;
@@ -346,7 +351,7 @@ const fetchUrl = defineReadTool({
     let page = pageCache.get(url);
     if (!page || Date.now() - page.at > PAGE_CACHE_MS || offset === 0) {
       try {
-        page = { at: Date.now(), page: pageOf(await fetchPage(url, web)) };
+        page = { at: Date.now(), page: pageOf(await fetchPage(url, { ...web, signal })) };
       } catch (e) {
         return { error: e instanceof FetchError ? e.message : `${url} could not be read: ${safeErrorMessage(e)}` };
       }

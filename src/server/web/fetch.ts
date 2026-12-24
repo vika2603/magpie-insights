@@ -23,6 +23,8 @@ export interface FetchOptions {
   /** Bytes of the body kept at most, after decompression. */
   maxBytes?: number;
   maxRedirects?: number;
+  /** Ends the read when it aborts. */
+  signal?: AbortSignal;
 }
 
 export interface Fetched {
@@ -196,9 +198,13 @@ export async function fetchPage(raw: string, opts: FetchOptions = {}): Promise<F
     timeoutMs = FETCH_TIMEOUT_MS,
     maxBytes = FETCH_MAX_BYTES,
     maxRedirects = FETCH_MAX_REDIRECTS,
+    signal,
   } = opts;
   const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), timeoutMs);
+  const end = () => deadline.abort();
+  const timer = setTimeout(end, timeoutMs);
+  if (signal?.aborted) end();
+  signal?.addEventListener("abort", end);
   const timedOut = () => new FetchError(`The page took longer than ${timeoutMs / 1000} s and was dropped`);
   const redirects: string[] = [];
   try {
@@ -238,5 +244,6 @@ export async function fetchPage(raw: string, opts: FetchOptions = {}): Promise<F
     }
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", end);
   }
 }

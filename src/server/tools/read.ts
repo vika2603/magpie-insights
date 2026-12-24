@@ -890,6 +890,10 @@ const listMagpieConfig = defineReadTool({
     t("Keys {keys} · Accounts {accounts}", { keys: res.keys?.length ?? "—", accounts: res.accounts?.length ?? "—" }),
 });
 
+/** Lines of the log a filter looks through. */
+const LOG_LINES = 2000;
+const LOG_TIMES = "The lines' times are this computer's local time, which may not be the time zone of magpie's days.";
+
 const readMagpieLog = defineReadTool({
   name: "read_magpie_log",
   kind: "read",
@@ -901,21 +905,26 @@ const readMagpieLog = defineReadTool({
       type: "object",
       properties: {
         lines: { type: "integer", description: "Number of trailing lines to read (default 80, range 10~200)" },
-        filter: { type: "string", description: "Optional keyword filter (case-insensitive)" },
+        filter: {
+          type: "string",
+          description: `Optional text a line must hold (case-insensitive), looked for in the last ${LOG_LINES} lines; search_magpie_log searches the whole kept log`,
+        },
       },
     },
   ),
-  async execute(args, { magpie, bin }): Promise<{ lineCount: number; lines: string } | ToolError> {
+  async execute(args, { magpie, bin }): Promise<{ lineCount: number; times: string; lines: string } | ToolError> {
     if (magpie.remote || !bin) return { error: t("Reading logs is only supported for a local magpie") };
     const n = Math.min(200, Math.max(10, Number(args.lines) || 80));
-    const r = await runMagpieCli(["log", "-n", String(n)], { bin });
-    if (!r.ok) return { error: r.stderr || t("Failed to read logs") };
-    let lines = r.stdout.split("\n");
-    const flt = String(args.filter || "")
+    const filter = String(args.filter || "")
       .trim()
       .toLowerCase();
-    if (flt) lines = lines.filter((l) => l.toLowerCase().includes(flt));
-    return { lineCount: lines.length, lines: lines.slice(-120).join("\n").slice(0, 12000) };
+    const r = await runMagpieCli(["log", "-n", String(filter ? LOG_LINES : n)], { bin });
+    if (!r.ok) return { error: r.stderr || t("Failed to read logs") };
+    const lines = r.stdout
+      .split("\n")
+      .filter((l) => l !== "" && l.toLowerCase().includes(filter))
+      .slice(-n);
+    return { lineCount: lines.length, times: LOG_TIMES, lines: lines.join("\n") };
   },
   summarize: (res) => t("{n} log {n:line|lines}", { n: res.lineCount ?? 0 }),
   fit: { tail: ["lines"] },

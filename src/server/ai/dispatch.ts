@@ -70,7 +70,7 @@ async function readTool(run: TurnRun, { tc, name, args, label }: Call): Promise<
   store.emit(th, "status", { text: th.statusText });
   let result: unknown;
   try {
-    result = await executeReadTool(name, args, { magpie, ledger, bin, sessions, webTools });
+    result = await executeReadTool(name, args, { magpie, ledger, bin, sessions, webTools, signal: run.ac.signal });
   } catch (e) {
     result = { error: safeErrorMessage(e) };
   }

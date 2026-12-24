@@ -36,6 +36,8 @@ export interface ToolContext {
   web?: FetchOptions;
   /** Whether web_search and fetch_url may run (the webTools setting); they refuse unless it is true. */
   webTools?: boolean;
+  /** Aborts once the user stops the turn: what a tool still asks of the web then ends too. */
+  signal?: AbortSignal;
 }
 
 export interface WritePlanContext {

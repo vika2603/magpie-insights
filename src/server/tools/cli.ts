@@ -144,12 +144,21 @@ export async function runMagpieCli(
     maxBuffer = 1024 * 1024,
     json = false,
     mask = true,
-  }: { bin: string; timeoutMs?: number; maxBuffer?: number; json?: boolean; mask?: boolean },
+    signal,
+  }: {
+    bin: string;
+    timeoutMs?: number;
+    maxBuffer?: number;
+    json?: boolean;
+    mask?: boolean;
+    /** Ends the command when it aborts. */
+    signal?: AbortSignal;
+  },
 ): Promise<CliResult> {
   if (!bin)
     return { ok: false, stdout: "", stderr: t("Local magpie executable not found ({path})", { path: APP_BIN }) };
   try {
-    const run = execFileAsync(bin, args, { timeout: timeoutMs, env: cleanEnv(), maxBuffer });
+    const run = execFileAsync(bin, args, { timeout: timeoutMs, env: cleanEnv(), maxBuffer, signal });
     // A command that asks something gets no answer here, rather than waiting for one until the time limit.
     run.child.stdin?.end();
     const { stdout, stderr } = await run;
