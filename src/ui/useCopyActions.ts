@@ -46,7 +46,7 @@ export function useCopyActions({
       }
       ta.remove();
       if (ok) {
-        showToast(t("Copied{what}", { what }));
+        showToast(t("Copied {what}", { what }));
         return;
       }
       const anchor = btn || document.querySelector<HTMLElement>("header.bar");
@@ -113,7 +113,7 @@ export function useCopyActions({
         if (share) q.set("share", share);
         const out = await call<TableExport>("export-table", q);
         if ("error" in out) showToast(t("Failed to copy the table: {message}", { message: out.error }));
-        else copyText(out.text, btn, t(" {n} {n:row|rows}", { n: fmtCount(out.rows) }));
+        else copyText(out.text, btn, t("{n} {n:row|rows}", { n: fmtCount(out.rows) }));
       } catch (e) {
         const message = failureMessage(e);
         if (message) showToast(t("Failed to copy the table: {message}", { message }));

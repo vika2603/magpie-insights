@@ -286,7 +286,7 @@ export function KeyPanel({
             <button
               type="button"
               className="text action"
-              onClick={(e) => onCopy(item.name, e.currentTarget, ` ${t("Key name")}`)}
+              onClick={(e) => onCopy(item.name, e.currentTarget, t("Key name"))}
             >
               {t("Copy name")}
             </button>
