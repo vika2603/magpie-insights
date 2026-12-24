@@ -183,9 +183,10 @@ function sumOf(leaves: readonly Leaf[], period: 0 | 1): Acc {
 
 /**
  * The totals of one dimension's values within a slice, by the value's index; by period, the baseline first. `records`
- * counts every record, the others only those no cause holds yet.
+ * counts every record, `held` sums the weights of those a cause holds, the others only the records no cause holds yet.
  */
 interface Tally {
+  held: Float64Array;
   up: Float64Array;
   down: Float64Array;
   calls: [Float64Array, Float64Array];
@@ -194,11 +195,20 @@ interface Tally {
 
 function tallyOf(leaves: readonly Leaf[], d: number, size: number): Tally {
   const zeros = () => new Float64Array(size);
-  const out: Tally = { up: zeros(), down: zeros(), calls: [zeros(), zeros()], records: [zeros(), zeros()] };
+  const out: Tally = {
+    held: zeros(),
+    up: zeros(),
+    down: zeros(),
+    calls: [zeros(), zeros()],
+    records: [zeros(), zeros()],
+  };
   for (const x of leaves) {
     const v = x.at[d];
     out.records[x.period][v] += recordsOf(x.acc);
-    if (x.taken) continue;
+    if (x.taken) {
+      out.held[v] += x.weight;
+      continue;
+    }
     out.calls[x.period][v] += x.acc.calls;
     if (x.weight > 0) out.up[v] += x.weight;
     else out.down[v] -= x.weight;
@@ -223,7 +233,8 @@ interface SliceLimits {
 /**
  * The slice that explains most of what no cause holds yet, null when none reaches the limits. It scores its part of the
  * change, less what moved the other way within it, and nothing where it holds every record of both periods: that says
- * no more than the change itself. A slice within another can score no more than the larger of the rises and the falls
+ * no more than the change itself. One whose records in other causes moved the other way is passed over: filtered to it,
+ * the view would show less than its part of the change, or the opposite. A slice within another can score no more than the larger of the rises and the falls
  * there, so most combinations are never read.
  */
 function bestSlice(
@@ -239,14 +250,14 @@ function bestSlice(
     const factor = slice.reduce((n, x) => n - ORDER_PENALTY * x.dim, 1 - DIM_PENALTY * depth);
     const open: { dim: number; bounds: Map<number, number> }[] = [];
     for (let d = depth ? slice[depth - 1].dim + 1 : 0; d < dims.length; d++) {
-      const { up, down, calls, records } = tallyOf(within, d, dims[d].values.length);
+      const { held, up, down, calls, records } = tallyOf(within, d, dims[d].values.length);
       const bounds = new Map<number, number>();
       for (let v = 0; v < up.length; v++) {
         const most = Math.max(up[v], down[v]);
         if (most < floor || Math.max(calls[0][v], calls[1][v]) < minCalls || !named(d, v)) continue;
         bounds.set(v, most * (factor - DIM_PENALTY - ORDER_PENALTY * d));
         const change = up[v] - down[v];
-        if (Math.abs(change) < floor) continue;
+        if (Math.abs(change) < floor || change * held[v] < 0) continue;
         const share = Math.min(shareOf(records[0][v], 0), shareOf(records[1][v], 1));
         const score = (change ** 2 / (up[v] + down[v])) * (1 - share ** 4) * (factor - ORDER_PENALTY * d);
         if (score > bestScore) {

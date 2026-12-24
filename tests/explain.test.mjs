@@ -234,6 +234,24 @@ test("causes: a cause that shares records with a larger one leaves them out and 
   assert.equal(rest, 0);
 });
 
+test("causes: none names records left over from a larger cause where its whole slice moved the other way", async (t) => {
+  atNoon(t);
+  const now = Date.now();
+  // Agent a1 rose by 400 in one model and fell by 12 in each of eight others, each too little for a cause of its own.
+  const l = ledgerOf([
+    ...many(100, now - DAY - HOUR, { model: "m0", agent: "a2" }),
+    ...many(100, now - HOUR, { model: "m0", agent: "a2" }),
+    ...many(400, now - HOUR, { model: "big", agent: "a1" }),
+    ...Array.from({ length: 8 }, (_, k) => many(12, now - DAY - HOUR, { model: `s${k}`, agent: "a1" })).flat(),
+  ]);
+  const { list, rest } = (await analysisOf(l, "period=today&metric=calls")).causes;
+  assert.deepEqual(
+    list.map((x) => [slice(x), x.change]),
+    [[{ model: "big" }, 400]],
+  );
+  assert.equal(rest, -96);
+});
+
 test("causes: absent without a baseline and with every row asked for", async (t) => {
   atNoon(t);
   const l = webRose();
