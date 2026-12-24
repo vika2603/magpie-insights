@@ -232,7 +232,7 @@ test("a reply that reaches its length limit before any text is asked for again, 
   assert.deepEqual(th.messages.at(-1), { role: "assistant", content: "You spent $3." });
 });
 
-test("a turn whose steps or room ran out answers once more without tools, told which it was; an empty answer is an error", async () => {
+test("a turn that ends before the model was done answers once more without tools, told why; an empty answer is an error", async () => {
   const asked = async (why, answer) => {
     const { run, requests } = running([answer]);
     await closingSummary(run, why);
@@ -243,5 +243,6 @@ test("a turn whose steps or room ran out answers once more without tools, told w
   assert.equal(room[0].tools, false);
   assert.match(room[0].messages.at(-1).content, /filled the room/);
   assert.match((await asked("steps", { text: "Summary." }))[0].messages.at(-1).content, /used its 50 steps/);
+  assert.match((await asked("repeat", { text: "Summary." }))[0].messages.at(-1).content, /the same calls 5 steps/);
   await assert.rejects(asked("steps", { text: " " }), { text: "The model returned an empty reply" });
 });

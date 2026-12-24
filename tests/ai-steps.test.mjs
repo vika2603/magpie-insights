@@ -1,27 +1,33 @@
-// How long a turn goes on: it calls tools for up to MAX_STEPS steps or until its history fills, then answers once more
-// without tools, saying it was cut off; and how a thread's history is kept within the model's window.
+// How long a turn goes on: it calls tools for up to MAX_STEPS steps, until its history fills or while its steps differ,
+// then answers once more without tools, saying it was cut off; and how a thread's history is kept within the model's window.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { HISTORY_TOKENS, historyTokens, SNAPSHOT_MARK } from "../src/server/ai/history.ts";
 import { AiStore, startAgentTurn, trimMessages } from "../src/server/ai/index.ts";
-import { MAX_STEPS, readsAsProgressNote } from "../src/server/ai/turn.ts";
+import { MAX_STEPS, readsAsProgressNote, SAME_STEPS } from "../src/server/ai/turn.ts";
 import { ledgerOf, stubMagpie } from "./fixtures.mjs";
 
-const usageCall = (id) => ({
+const usageCall = (id, period = "today") => ({
   id,
   type: "function",
-  function: { name: "query_usage", arguments: JSON.stringify({ period: "today" }) },
+  function: { name: "query_usage", arguments: JSON.stringify({ period }) },
 });
 
-/** A model that, while offered tools, always says a few words and calls one more; without tools it answers. */
-function eager() {
+/**
+ * A model that, while offered tools, always says a few words and calls one more, for the period `periodOf` gives the
+ * request; without tools it answers.
+ */
+function eager(periodOf = (n) => `${n}h`) {
   const requests = [];
   const magpie = stubMagpie({
     models: async () => ["m"],
     chatStream: async ({ messages, tools }) => {
       requests.push({ messages: structuredClone(messages), tools: Boolean(tools?.length) });
       return tools?.length
-        ? { text: "Checking one more thing.", toolCalls: [usageCall(`c${requests.length}`)] }
+        ? {
+            text: "Checking one more thing.",
+            toolCalls: [usageCall(`c${requests.length}`, periodOf(requests.length))],
+          }
         : { text: "Here is what the results show.", toolCalls: [] };
     },
   });
@@ -59,7 +65,7 @@ test("every request of a turn asks for the model picked, though the answers name
     chatStream: async ({ model, tools }) => {
       asked.push(model);
       return tools?.length
-        ? { text: "", toolCalls: [usageCall(`c${asked.length}`)], model: "member-1" }
+        ? { text: "", toolCalls: [usageCall(`c${asked.length}`, `${asked.length}h`)], model: "member-1" }
         : { text: "Here is what the results show.", toolCalls: [], model: "member-2" };
     },
   });
@@ -69,6 +75,29 @@ test("every request of a turn asks for the model picked, though the answers name
   assert.equal(asked.length, MAX_STEPS + 1, "every step, then the answer without tools");
   assert.deepEqual([...new Set(asked)], ["group/m"]);
   assert.equal(th.items.at(-1).model, "member-2", "the page names the model that answered");
+});
+
+test("a turn whose steps repeat the same call ends with an answer, and one whose calls differ goes on", async () => {
+  const store = new AiStore();
+  const ask = async (periodOf) => {
+    const { magpie, requests } = eager((n) => periodOf(n, () => startAgentTurn({ ...ctx, threadId: th.id })));
+    const ctx = { magpie, ledger: ledgerOf([]), store, userText: "dig in", model: "m", bin: "" };
+    const th = startAgentTurn(ctx);
+    await until(() => !th.running, "the turn ends");
+    return requests;
+  };
+  const stuck = await ask(() => "today");
+  assert.deepEqual(
+    stuck.map((r) => r.tools),
+    [...Array(SAME_STEPS).fill(true), false],
+  );
+  assert.match(lastNotice(stuck.at(-1).messages), new RegExp(`the same calls ${SAME_STEPS} steps in a row.*continue`));
+  assert.equal((await ask((n) => (n % 2 ? "today" : "7d"))).length, MAX_STEPS + 1);
+  const asked = await ask((n, askMore) => {
+    if (n === SAME_STEPS - 1) askMore();
+    return "today";
+  });
+  assert.equal(asked.length, 2 * SAME_STEPS, "a message from the user starts the count again");
 });
 
 test("a turn whose history fills stops calling tools at once and says so", async () => {

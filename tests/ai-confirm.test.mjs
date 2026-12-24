@@ -9,6 +9,7 @@ import { CONFIRM_WAIT_MS } from "../src/server/ai/dispatch.ts";
 import { AiStore, resolveAction, startAgentTurn } from "../src/server/ai/index.ts";
 import { steered } from "../src/server/ai/notices.ts";
 import { savedThreadOf } from "../src/server/ai/threadsFile.ts";
+import { MAX_STEPS } from "../src/server/ai/turn.ts";
 import { withLang } from "../src/server/lang.ts";
 import { createOps } from "../src/server/ops.ts";
 import { ledgerOf, stubMagpie } from "./fixtures.mjs";
@@ -25,8 +26,8 @@ const issueCall = (id, name) => ({
   },
 });
 
-/** A tool call that draws nothing: its result is an error, which takes a model step all the same. */
-const noChart = (id) => ({ id, type: "function", function: { name: "render_chart", arguments: "{}" } });
+/** A tool call that draws nothing, unlike the others: its result is an error, which takes a model step all the same. */
+const noChart = (id) => ({ id, type: "function", function: { name: "render_chart", arguments: `{"title":"${id}"}` } });
 
 /**
  * A model that answers its n-th request with `script[n]`, or a plain text once the script runs out, keeping a copy of
@@ -242,19 +243,21 @@ test("a message sent while a turn waits declines its card with that message, whi
 });
 
 test("on a turn's last model step, a write call still waits, and the model is asked once more with the outcome or the message sent instead", async () => {
-  const lastStep = [0, 1, 2, 3, 4].map((i) => ({ toolCalls: [noChart(`c${i}`)] }));
+  const before = Array.from({ length: MAX_STEPS - 1 }, (_, i) => ({ toolCalls: [noChart(`c${i}`)] }));
   const run = async (decideOn) => {
     const store = new AiStore();
-    const script = [...lastStep, { text: "Issuing a key.", toolCalls: [issueCall("w1", "ci")] }, { text: "Reported." }];
+    const script = [...before, { text: "Issuing a key.", toolCalls: [issueCall("w1", "ci")] }, { text: "Reported." }];
     const { magpie, requests, issued } = scripted(script);
     const { th, events } = start(store, magpie, "check, then issue a key for ci");
     await until(() => cards(th).length === 1, "the card is shown");
-    assert.equal(requests.length, 6);
+    assert.equal(requests.length, MAX_STEPS);
     await decideOn({ magpie, store, th });
     await until(() => events.includes("done"), "the turn ends");
-    assert.equal(requests.length, 7, "the model is asked once more after the step budget");
+    assert.equal(requests.length, MAX_STEPS + 1, "the model is asked once more after the step budget");
     assert.equal(th.items.at(-1).text, "Reported.");
-    return { last: requests[6], issued };
+    // Told that its steps ran out, it answers from what comes before.
+    assert.match(requests[MAX_STEPS].at(-1).content, /used its 50 steps/);
+    return { last: requests[MAX_STEPS].slice(0, -1), issued };
   };
 
   const confirmed = await run(({ magpie, store, th }) => decide(magpie, store, th, cards(th)[0], true));

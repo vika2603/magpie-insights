@@ -18,6 +18,7 @@ import { compactionPlan, openCalls } from "./compact.ts";
 import { modelEntry } from "./context.ts";
 import { dispatchTools, settleCards } from "./dispatch.ts";
 import {
+  callArgs,
   ensurePairedMessages,
   HISTORY_CAP,
   hasPrompt,
@@ -63,6 +64,18 @@ import { IMAGE_TITLE } from "./threadsFile.ts";
  * and says what is left, so the user can ask it to go on.
  */
 export const MAX_STEPS = 50;
+/**
+ * Steps in a row with the same calls after which a turn ends as if its steps had run out: the model goes round in
+ * circles, whether or not the figures it reads move a little each time.
+ */
+export const SAME_STEPS = 5;
+
+/** How a turn that must end before the model is done came to it, as its last request tells the model. */
+const OUT = {
+  steps: `used its ${MAX_STEPS} steps`,
+  room: "filled the room the model's window leaves for tool results",
+  repeat: `made the same calls ${SAME_STEPS} steps in a row`,
+} as const;
 
 /** A reply at most this long, after a turn's tools, may be a progress note rather than an answer. */
 const NOTE_CHARS = 240;
@@ -268,10 +281,10 @@ async function sizeTurn(run: TurnRun): Promise<void> {
 }
 
 /**
- * How a turn's steps ended: with the model's answer, or a wait for cards that ran out; as its steps or its history's
- * room ran out before the model was done; or with a card that restarted magpie, which serves the turn's own requests.
+ * How a turn's steps ended: with the model's answer, or a wait for cards that ran out; before the model was done (OUT);
+ * or with a card that restarted magpie, which serves the turn's own requests.
  */
-type StepsEnd = "done" | "steps" | "room" | "restarted";
+type StepsEnd = "done" | keyof typeof OUT | "restarted";
 
 /** What the model has in hand once a step with tools is over. */
 interface StepLeft {
@@ -293,7 +306,7 @@ function afterEmpty(left: StepLeft | null, nudged: boolean): string | null {
 
 /**
  * Runs the model's steps with tools until it answers without them or is stopped, or until its steps or the history's
- * room run out. Before each it compacts the history, once a turn, when that nears its budget, and takes in what the
+ * room run out or its steps repeat. Before each it compacts the history, once a turn, when that nears its budget, and takes in what the
  * user sent meanwhile; after each it waits for the user's decisions on the cards the step planned.
  */
 async function runSteps(run: TurnRun): Promise<StepsEnd> {
@@ -303,6 +316,9 @@ async function runSteps(run: TurnRun): Promise<StepsEnd> {
   // Once a turn, a reply that is no answer yet is asked to go on.
   let nudged = false;
   let compacted = false;
+  // What the last step called, and how many steps in a row called just that.
+  let calls = "";
+  let same = 0;
   for (let step = 0; ; step++) {
     if (step === MAX_STEPS) return "steps";
     if (step > 0 && !compacted && nearFull(run)) {
@@ -314,7 +330,10 @@ async function runSteps(run: TurnRun): Promise<StepsEnd> {
     if (step > 0 && historyTokens(trimmed(run)) > run.budget) return "room";
     const sent = takeHeld(store, th);
     addMessages(store, th, sent, pushSteeredMessage);
-    if (sent.length) left = { text: "", unread: true };
+    if (sent.length) {
+      left = { text: "", unread: true };
+      same = 0;
+    }
     const res = await modelStep(
       run,
       run.tools,
@@ -341,12 +360,16 @@ async function runSteps(run: TurnRun): Promise<StepsEnd> {
       text: res.text,
       unread: Boolean(cards) || res.toolCalls.some((tc) => !UI_TOOLS.has(tc.function.name)),
     };
+    const called = JSON.stringify(res.toolCalls.map((tc) => [tc.function.name, callArgs(tc)]));
+    same = called === calls ? same + 1 : 1;
+    calls = called;
+    if (same === SAME_STEPS) return "repeat";
   }
 }
 
-/** Asks once more without tools when a turn's steps or its history's room ran out, so what it found is answered. */
-export async function closingSummary(run: TurnRun, why: "steps" | "room"): Promise<void> {
-  run.th.messages.push({ role: "user", content: ranOut(why, MAX_STEPS) });
+/** Asks once more without tools when a turn ends before the model was done, so what it found is answered. */
+export async function closingSummary(run: TurnRun, why: keyof typeof OUT): Promise<void> {
+  run.th.messages.push({ role: "user", content: ranOut(OUT[why]) });
   const res = await modelStep(run, null, t("Preparing final summary…"));
   if (!stopped(run) && !res.text.trim()) throw new TextError(EMPTY_REPLY);
 }
