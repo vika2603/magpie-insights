@@ -1,4 +1,4 @@
-import type { AiQuickPrompt, AiStorageFault, AiThreadView, ChangeTraffic } from "../shared/types";
+import type { AiQuickPrompt, AiStorageFault, AiThreadView, ChangeTraffic, ViewLink } from "../shared/types";
 import type { DraftStore } from "./aiDraft";
 import type { PendingImage } from "./aiImages";
 import type { LiveStream } from "./aiLive";
@@ -64,6 +64,8 @@ export interface AiBridgeActions {
   /** What the traffic a done card changed came to since; null where there is nothing to compare. */
   actionTraffic: (actionId: string) => Promise<ChangeTraffic | null>;
   verifyAction: (title: string) => void;
+  /** Opens the view that shows what a lookup or a dashboard's panel read. */
+  openView: (link: ViewLink) => void;
   /** Asks the AI whether an action a restart interrupted took effect. */
   checkAction: (title: string) => void;
   copyText: (text: string, btn: HTMLElement | null, what: string) => void;

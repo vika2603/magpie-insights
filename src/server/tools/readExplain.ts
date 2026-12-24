@@ -14,6 +14,7 @@ import { oneOf } from "../views/common.ts";
 import { explain, explains } from "../views/explain.ts";
 import { filtersOf } from "../views/filter.ts";
 import type { ViewContext } from "../views/index.ts";
+import { viewLink } from "../views/viewLink.ts";
 import { defineReadTool, METRIC_UNITS, metricOut, PERIOD_PROPERTY, scopeOf, viewContext } from "./read.ts";
 import { ALL_FILTER_PROPERTIES } from "./readRequests.ts";
 import { toolSchema } from "./types.ts";
@@ -109,4 +110,15 @@ export const EXPLAIN_TOOL = defineReadTool({
     };
   },
   summarize: (res) => t("{n} {n:cause|causes} found", { n: res.causes.length }),
+  async shownIn(args, toolCtx) {
+    const against = String(args.against ?? "").trim();
+    const [vsFrom, vsTo] = against.split("..").map((x) => x.trim());
+    return viewLink(await viewContext(args, toolCtx), {
+      view: "analysis",
+      metric: String(args.metric || "cost"),
+      why: "1",
+      ...(against === "week" ? { vs: "week" } : {}),
+      ...(vsTo ? { vs: "custom", vsFrom, vsTo } : {}),
+    });
+  },
 });

@@ -256,6 +256,9 @@ body.is-ai header.bar .page-head {
   color: var(--fg-2);
   font-weight: 500;
 }
+.ai-tool summary .faint {
+  white-space: nowrap;
+}
 .ai-tool-body {
   margin: 4px 0 2px;
   padding: 4px 0 4px 10px;
@@ -269,6 +272,23 @@ body.is-ai header.bar .page-head {
   color: var(--fg-2);
   white-space: pre-wrap;
   word-break: break-word;
+}
+/* A lookup beside the button that opens the view showing the same */
+.ai-tool-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0 10px;
+  align-self: flex-start;
+  max-width: 100%;
+}
+.ai-tool-row > .text {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding-block: 2px;
+  font-size: 11.5px;
 }
 /* A finished turn's lookups in one line; what they looked at is cut to the line's end */
 .ai-steps {
@@ -1220,7 +1240,8 @@ body.is-ai header.bar .page-head {
   position: absolute;
   inset: 0;
 }
-/* The button that shows a panel full width, after the head's note */
+/* The buttons after a panel's head note: open the view of its figures, and show it full width */
+.ai-dash-open,
 .ai-dash-expand {
   flex: none;
   display: inline-flex;
@@ -1236,9 +1257,16 @@ body.is-ai header.bar .page-head {
   color: var(--muted);
   cursor: pointer;
 }
-.subscription-head > .plan + .ai-dash-expand {
+.subscription-head > .plan + .ai-dash-open,
+.subscription-head > .plan + .ai-dash-expand,
+.ai-dash-open + .ai-dash-expand {
   margin-left: 0;
 }
+.ai-dash-open {
+  margin-right: 0;
+}
+.ai-dash-open:hover,
+.ai-dash-open:focus-visible,
 .ai-dash-expand:hover,
 .ai-dash-expand:focus-visible {
   background: var(--pill);
@@ -1293,11 +1321,15 @@ body.is-ai header.bar .page-head {
 /* A finger's target is 44px: a panel's button grows into negative margins, so its head keeps its height; the
    dialog's Close stays inside the dialog's padding, which would cut its focus ring */
 @media (hover: none), (pointer: coarse) {
+  .ai-dash-open,
   .ai-dash-expand {
     width: 44px;
     height: 44px;
     margin-block: -14px;
     margin-right: -12px;
+  }
+  .ai-dash-open {
+    margin-right: 0;
   }
   .ai-dash-dialog-close {
     width: 44px;

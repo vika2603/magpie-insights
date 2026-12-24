@@ -1184,6 +1184,10 @@ export const SESSION_CONTENT_TOOL: ReadToolSpec<Result> = {
             });
     }
   },
+  async shownIn(args) {
+    const sid = text(args.session);
+    return sid && args.mode !== "suspension" ? { to: { view: "requests", mode: "sessions", sid } } : null;
+  },
 };
 
 /** What a call of read_session_content looked at, in plain words for the thread (plain.ts). */

@@ -5,7 +5,7 @@ import { isCause } from "../shared/causes";
 import { API_DIMS, type ApiDim, FILTERS, PERIOD_NAMES } from "../shared/constants";
 import { formatFilterValue, parseFilterValue } from "../shared/filters";
 import { APPEARANCE_PARAMS, resolveView, UI_PARAMS } from "../shared/params";
-import type { FilterState } from "../shared/types";
+import type { FilterState, ViewLink } from "../shared/types";
 import { ACCOUNT_SORTS, type AccountSort, KEY_TABS, type KeyTab } from "./accountsOrder";
 import { ACCT_STATES, RANGE_PARAMS } from "./constants";
 
@@ -219,6 +219,18 @@ export function nextHref(current: URLSearchParams, ctx: HrefContext, changes: Ur
   delete memory[target];
   if (Object.keys(memory).length) q.set("m", JSON.stringify(memory));
   return `?${q}`;
+}
+
+/** Parameters an address keeps when a link opens another view or other data: the dock's and those of every view. */
+const LINK_KEEPS = new Set<string>([...APPEARANCE_PARAMS, ...PAGE_UI_PARAMS, "m", "hist", "coai", "thread", "am"]);
+
+/** The changes that show what `link` names and nothing the page at `current` was narrowed to. */
+export function linkChanges({ to, later }: ViewLink, current: URLSearchParams, now = Date.now()): UrlChanges {
+  const out: UrlChanges = {};
+  for (const k of current.keys()) if (!LINK_KEEPS.has(k)) out[k] = null;
+  if (!later || now < later.until) return { ...out, ...to };
+  const rest = Object.entries(to).filter(([k]) => !RANGE_PARAMS.includes(k));
+  return { ...out, ...Object.fromEntries(rest), ...later.range };
 }
 
 /** Versions of the filter lists (`ls`), days (`dv`), AI meta (`av`) and account names (`nv`) the page has; see TRANSPORT_PARAMS. */

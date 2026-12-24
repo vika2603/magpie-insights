@@ -3,11 +3,11 @@
 // checkConfig.ts, readSql.ts, readCli.ts, guides.ts, readWeb.ts, chart.ts and write/, so a tool is defined in exactly one place.
 import type { AccountNames } from "../../shared/accountNames.ts";
 import { msg, t } from "../../shared/i18n.ts";
-import type { AiDashboardItem, VisualPayload } from "../../shared/types.ts";
+import type { AiDashboardItem, ViewLink, VisualPayload } from "../../shared/types.ts";
 import { currentNames } from "../lookup.ts";
 import type { ChatMessage, ToolDefinition } from "../magpie.ts";
 import type { DayClock } from "../util.ts";
-import { modelStamp } from "../util.ts";
+import { debugFallback, modelStamp } from "../util.ts";
 import { noteSessionText } from "../web/privacy.ts";
 import { CHART_TOOL, DASHBOARD_TOOL } from "./chart.ts";
 import { CHECK_CONFIG_TOOL } from "./checkConfig.ts";
@@ -111,6 +111,18 @@ export function summarizeToolResult(name: string, result: unknown): string {
   const spec = SUMMARIZERS.get(name);
   if (!spec || !result || typeof result !== "object") return t("Done");
   return spec.summarize(result);
+}
+
+/** Where the page shows what a call read; null when it failed or no view does. */
+export async function viewOfCall(
+  name: string,
+  args: ToolArgs,
+  result: unknown,
+  ctx: ToolContext,
+): Promise<ViewLink | null> {
+  const spec = BY_NAME.get(name);
+  if (spec?.kind !== "read" || !spec.shownIn || errorOf(result)) return null;
+  return spec.shownIn(args, ctx).catch(debugFallback(`link ${name} to a view`, null));
 }
 
 /**

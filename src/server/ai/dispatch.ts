@@ -14,6 +14,7 @@ import {
   summarizeToolResult,
   TOOL_LABELS,
   UI_TOOLS,
+  viewOfCall,
   WRITE_TOOLS,
 } from "../tools/index.ts";
 import { safeErrorMessage } from "../util.ts";
@@ -68,12 +69,15 @@ async function readTool(run: TurnRun, { tc, name, args, label }: Call): Promise<
   const st0 = Date.now();
   th.statusText = t("Running: {label}…", { label });
   store.emit(th, "status", { text: th.statusText });
+  const toolCtx = { magpie, ledger, bin, sessions, webTools, signal: run.ac.signal };
   let result: unknown;
   try {
-    result = await executeReadTool(name, args, { magpie, ledger, bin, sessions, webTools, signal: run.ac.signal });
+    result = await executeReadTool(name, args, toolCtx);
   } catch (e) {
     result = { error: safeErrorMessage(e) };
   }
+  const ms = Date.now() - st0;
+  const view = await viewOfCall(name, args, result, toolCtx);
   if (!isCurrent(run)) return false;
   const item: AiToolItem = {
     role: "tool",
@@ -81,9 +85,10 @@ async function readTool(run: TurnRun, { tc, name, args, label }: Call): Promise<
     label,
     plain: describeToolCall(name, args, label),
     args,
-    ms: Date.now() - st0,
+    ms,
     summary: summarizeToolResult(name, result),
     detail: formatToolDetail(result),
+    ...(view ? { view } : {}),
   };
   th.items.push(item);
   store.emit(th, "tool", item);

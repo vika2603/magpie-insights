@@ -39,6 +39,7 @@ import { addDays, hourKey, hourStart, localDate, safeErrorMessage, weekdayOf } f
 import { baselineByRow, orderOf, shiftOf } from "../views/analysis.ts";
 import { previousWindow } from "../views/baseline.ts";
 import { filterOptions, filtersOf } from "../views/filter.ts";
+import { viewLink } from "../views/viewLink.ts";
 import { filterArg, filtersById, periodContext } from "./read.ts";
 
 /** What a panel's query is read from. */
@@ -361,11 +362,15 @@ function readFigures(kind: PanelKind, q: PanelQuery, src: PanelSource, now: numb
   const nameOf = names && q.row === "account" ? (r: PivotRowView) => accountName(names, r.id, r.name, true) : undefined;
   const order = q.sort ? orderOf(q.sort, m, prevByRow, nameOf) : null;
   const sorted = Boolean(order);
+  /** The panel's rows, and its columns, by its metric in Analysis. */
+  const inAnalysis = (rows: string, cols = "none") =>
+    viewLink(ctx, { view: "analysis", rows, cols, metric: m, ...(q.sort ? { sort: q.sort } : {}) }, now);
   const { unit, scale } = chartUnit(m);
   const scaled = (v: number | null) => (v === null ? null : v * scale);
 
   if (kind === "bar" || kind === "donut") {
     const row = q.row as DimensionId;
+    figures.view = inAnalysis(row);
     const p = pivot(rows, row, "", { maxRows: q.limit, rank: rankOf(m), order, latency });
     const extra = extraOf(p.rows);
     figures.unit = unit;
@@ -374,6 +379,7 @@ function readFigures(kind: PanelKind, q: PanelQuery, src: PanelSource, now: numb
     );
   } else if (kind === "table") {
     const row = q.row as DimensionId;
+    figures.view = inAnalysis(row);
     const p = pivot(rows, row, "", { maxRows: q.limit, rank: rankOf(m), order, latency });
     const extra = extraOf(p.rows);
     figures.columns = q.metrics.map((x) => ({ label: t(METRIC_NAMES[x]), metric: x }));
@@ -385,6 +391,7 @@ function readFigures(kind: PanelKind, q: PanelQuery, src: PanelSource, now: numb
     }));
   } else if (kind === "trend") {
     const axis = axisOf(q.row, win, rows, clock);
+    figures.view = inAnalysis(axis.dim);
     const p = pivot(rows, axis.dim, "", { maxRows: Infinity, latency });
     const byId = new Map(p.rows.map((r) => [r.id, r.stat]));
     const labels = axisLabels(axis);
@@ -395,6 +402,7 @@ function readFigures(kind: PanelKind, q: PanelQuery, src: PanelSource, now: numb
     });
   } else if (kind === "stack") {
     const axis = axisOf(q.row, win, rows, clock);
+    figures.view = inAnalysis(q.col, axis.dim);
     const p = pivot(rows, q.col as DimensionId, axis.dim, { maxRows: q.limit, rank: rankOf(m) });
     const extra = extraOf(p.rows);
     // A series with nothing in any column, such as a model whose requests all failed in a stack of cost, adds no part.
@@ -408,6 +416,7 @@ function readFigures(kind: PanelKind, q: PanelQuery, src: PanelSource, now: numb
   } else if (kind === "heatmap") {
     const row = q.row as DimensionId;
     const col = q.col as DimensionId;
+    figures.view = inAnalysis(row, col);
     const timeAxis = (d: DimensionId): PanelAxisItem[] | null => {
       const cycle = cycleOf(d);
       if (cycle || !isAxis(d)) return cycle;
@@ -444,6 +453,7 @@ function readFigures(kind: PanelKind, q: PanelQuery, src: PanelSource, now: numb
       cells: rowItems.map((r) => colItems.map((c) => metricOf(byRow.get(r.id)?.cells[c.id], m))),
     };
   } else if (kind === "stat") {
+    figures.view = viewLink(ctx, { view: "usage" }, now);
     const cur = total(rows, latency);
     const prev = prevWin ? total(select(tb, prevWin, filters), latency) : null;
     const axis = axisOf("", win, rows, clock);

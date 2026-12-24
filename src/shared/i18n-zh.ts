@@ -159,6 +159,7 @@ export const ZH: Record<string, string> = {
   "Range of the dashboard's figures": "仪表盘数据的时间范围",
   "As drawn": "按原样",
   "Put this filter back": "恢复此筛选",
+  "Open in {view}": "在「{view}」中打开",
   "Show {title} full width": "全宽查看 {title}",
   "Could not read the dashboard again": "无法重新读取仪表盘",
   "Unknown key": "未知 Key",

@@ -30,7 +30,7 @@ import {
   setViewport,
   waitFor,
 } from "./harness.ts";
-import { darkTheme, shot } from "./helpers.ts";
+import { darkTheme, saveThreads, shot } from "./helpers.ts";
 
 export function registerAiRepliesTests(): void {
   test("an AI dashboard lays its panels on 12, 6 or 1 columns by its own width, in the AI page and the dock: each panel a card inside the reply, the key figures across their row, nothing wider than its place", async () => {
@@ -1126,6 +1126,139 @@ export function registerAiRepliesTests(): void {
     await waitFor(() => evalIn<boolean>(`!document.querySelector(".ai-dash-dialog")`));
     await settle(".coai-body");
     assert.equal(await evalIn(`Boolean(document.querySelector(".coai-body .ai-dash"))`), true, "the dock stays open");
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("a lookup and a dashboard's panel open the view that shows their figures, over the range the reader chose, and Back returns to the chat; from the dock they open beside it", async () => {
+    clearErrors();
+    const now = Date.now();
+    const analysis = { view: "analysis", rows: "callerKey", cols: "none", metric: "cost" };
+    const lookup = (plain: string, view?: object) => ({
+      role: "tool",
+      name: "pivot_usage",
+      label: "Pivot usage by dimensions",
+      plain,
+      args: {},
+      ms: 40,
+      summary: "2 rows by Gateway key",
+      detail: "{}",
+      ...(view ? { view } : {}),
+    });
+    const dashboard = {
+      role: "dashboard",
+      title: "Spend",
+      subtitle: "",
+      panels: [
+        {
+          kind: "bar",
+          title: "Cost by gateway key",
+          subtitle: "",
+          unit: "",
+          items: [],
+          span: 4,
+          w: 12,
+          h: 1,
+          query: {
+            row: "callerKey",
+            col: "",
+            metric: "cost",
+            metrics: ["cost"],
+            sort: "",
+            limit: 8,
+            period: "7d",
+            filters: { status: "200" },
+          },
+        },
+      ],
+    };
+    const text = "team-alpha spent the most.";
+    const talk = {
+      id: "10a6ca30",
+      title: "Who spent most",
+      model: "claude-sonnet-5-5",
+      items: [
+        { role: "user", text: "Who spent the most?" },
+        lookup("Read estimated cost by gateway key · Today · Gateway key team-alpha", {
+          to: { ...analysis, period: "today" },
+        }),
+        lookup("Query the ledger with SQL"),
+        lookup("Read the models magpie offers"),
+        dashboard,
+        { role: "assistant", text, model: "claude-sonnet-5-5", ms: 900 },
+      ],
+      messages: [{ role: "user", content: "Who spent the most?" }],
+      createdAt: now,
+      updatedAt: now,
+      running: false,
+      error: "",
+    };
+    await saveThreads([talk]);
+    const at = () => evalIn<Record<string, string>>(`Object.fromEntries(new URLSearchParams(location.search))`);
+    const click = (selector: string) => evalIn(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    const shows = (view: string) =>
+      waitFor(async () =>
+        (await at()).view === view ? evalIn<boolean>(`!document.querySelector(".is-loading")`) : false,
+      );
+    const chat = `Boolean(document.querySelector(".ai-stream .ai-dash .ai-vis-bar-top"))`;
+    const open = async (width: number, lang: string, address = "view=ai") => {
+      await setViewport(width, 844, width < 500);
+      await goto(
+        `http://127.0.0.1:${pluginPort}/?${address}&thread=10a6ca30&lang=${lang}&theme=light&model=m-other&scoped=1`,
+      );
+    };
+    await open(1316, "en");
+    await waitFor(() => evalIn<boolean>(chat));
+    await click(".ai-steps > summary");
+    assert.deepEqual(
+      await evalIn(
+        `[...document.querySelectorAll(".ai-steps-body > *")].map((x) => x.querySelector(":scope > button")?.textContent ?? "")`,
+      ),
+      ["Open in Analysis", "", ""],
+      "a lookup no view shows has no button",
+    );
+    await shot("open-in-view-1316-en-light");
+    await click(".ai-steps-body .ai-tool-row > button");
+    await shows("analysis");
+    const { period, rows, cols, metric, model } = await at();
+    assert.deepEqual([period, rows, cols, metric, model], ["today", "callerKey", "none", "cost", undefined]);
+    await evalIn(`document.querySelector('button[aria-label="Back"]').click()`);
+    await waitFor(() => evalIn<boolean>(chat));
+
+    // The panel opens over the range the reader reads the dashboard over.
+    await evalIn(
+      `[...document.querySelectorAll(".ai-dash-range .opt")].find((b) => b.textContent === "Today").click()`,
+    );
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".ai-dash[aria-busy]")`));
+    const bars = await evalIn<string[]>(
+      `[...document.querySelectorAll(".ai-dash .ai-vis-bar-top")].map((x) => x.textContent)`,
+    );
+    await click(".ai-dash-open");
+    await shows("analysis");
+    const there = await at();
+    assert.deepEqual([there.period, there.rows, there.status], ["today", "callerKey", "200"]);
+    const cells = `[...document.querySelectorAll("table tbody tr")].map((r) => r.cells[0].innerText.trim() + r.cells[1].innerText.trim())`;
+    assert.deepEqual((await evalIn<string[]>(cells)).slice(0, bars.length), bars, "the table has the panel's figures");
+
+    // From the dock the view opens beside the chat, without what the page was narrowed to.
+    await open(1316, "en", "view=analysis&coai=1&rows=model&cols=day&model=m-gone");
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".coai-body .ai-dash-open"))`));
+    await click(".coai-body .ai-dash-open");
+    await waitFor(async () => (await at()).rows === "callerKey");
+    const beside = await at();
+    assert.deepEqual([beside.period, beside.cols, beside.model, beside.coai], ["7d", "none", undefined, "1"]);
+    assert.equal(await evalIn(`Boolean(document.querySelector(".coai-body .ai-dash"))`), true, "the dock stays open");
+
+    await open(390, "zh");
+    await waitFor(() => evalIn<boolean>(chat));
+    await click(".ai-steps > summary");
+    assert.equal(
+      await evalIn(
+        `(() => { const s = document.getElementById("ai-scroll"); return s.scrollWidth - s.clientWidth; })()`,
+      ),
+      0,
+    );
+    await shot("open-in-view-390-zh-light");
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
   });

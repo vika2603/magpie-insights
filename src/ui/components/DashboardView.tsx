@@ -13,13 +13,15 @@ import type {
   DashboardQueryResponse,
   PanelFigures,
   PanelQuery,
+  ViewLink,
 } from "../../shared/types";
 import { accountLabel, accountTip } from "../accountNames";
 import { call, failureMessage, knownMode, mode } from "../transport";
 import { useSize } from "../useSize";
+import { openText } from "../viewName";
 import { ChartBody, useChartHover } from "./ChartView";
 import { SegGroup } from "./Controls";
-import { ExpandIcon } from "./Icons";
+import { ExpandIcon, OpenIcon } from "./Icons";
 import { PanelError } from "./PanelBodies";
 import { keepTabInside } from "./Popovers";
 import { Card, CardNote, imeKey } from "./Primitives";
@@ -216,11 +218,13 @@ function Panel({
   style,
   ranged,
   tall,
+  onOpen,
 }: {
   panel: DashboardPanel;
   style: CSSProperties;
   ranged: boolean;
   tall: boolean;
+  onOpen: (link: ViewLink) => void;
 }) {
   const hover = useChartHover(panel);
   const [open, setOpen] = useState(false);
@@ -239,6 +243,7 @@ function Panel({
   const fill = tall && FILL_KINDS.has(panel.kind);
   const note = headNote(panel, hover, ranged);
   const expand = t("Show {title} full width", { title: panel.title });
+  const { view } = panel;
   return (
     <Card
       className={`ai-dash-panel${fill ? " fills" : ""}`}
@@ -247,6 +252,17 @@ function Panel({
         <>
           <b title={panel.title}>{panel.title}</b>
           {note && <CardNote text={note} />}
+          {view && !panel.error && (
+            <button
+              type="button"
+              className="ai-dash-open"
+              aria-label={`${openText(view)}: ${panel.title}`}
+              title={openText(view)}
+              onClick={() => onOpen(view)}
+            >
+              <OpenIcon />
+            </button>
+          )}
           <button
             type="button"
             className="ai-dash-expand"
@@ -274,11 +290,13 @@ function PanelGrid({
   mode: layout,
   ranged,
   busy,
+  onOpen,
 }: {
   panels: DashboardPanel[];
   mode: LayoutMode;
   ranged: boolean;
   busy: boolean;
+  onOpen: (link: ViewLink) => void;
 }) {
   const legacy = bySpans(panels);
   const { cols, places } = legacy
@@ -314,6 +332,7 @@ function PanelGrid({
             panel={panel}
             ranged={ranged}
             tall={!auto && at.h > 1}
+            onOpen={onOpen}
             style={{ gridColumn: `${at.col} / span ${at.w}`, gridRow: `${at.row} / span ${at.h}` }}
           />
         );
@@ -343,7 +362,14 @@ function groupsOf(d: AiDashboardItem): { title: string; note: string; start: num
  * range control and the chips of their filters read them again, all in one request, and the figures read stay with
  * the page only.
  */
-export function DashboardView({ dashboard }: { dashboard: AiDashboardItem }) {
+export function DashboardView({
+  dashboard,
+  onOpen,
+}: {
+  dashboard: AiDashboardItem;
+  /** Opens the view that shows a panel's figures. */
+  onOpen: (link: ViewLink) => void;
+}) {
   const canAsk = useFetchMode();
   const [root, setRoot] = useState<HTMLElement | null>(null);
   const layout = modeOf(useSize(root, false).w);
@@ -475,6 +501,7 @@ export function DashboardView({ dashboard }: { dashboard: AiDashboardItem }) {
             mode={layout}
             ranged={Boolean(ov.period)}
             busy={busy}
+            onOpen={onOpen}
           />
         );
         if (!g.title) return grid;

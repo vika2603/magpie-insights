@@ -16,6 +16,7 @@ import type {
   ChangeTraffic,
   PageOf,
   PageState,
+  ViewLink,
 } from "../shared/types";
 import { createDraft } from "./aiDraft";
 import { type PendingImage, seedImage } from "./aiImages";
@@ -71,6 +72,7 @@ export interface AiHost {
   toast(text: string, action?: ToastAction, ms?: number): void;
   /** Shows thread `id` on the AI view, as a pick from its conversation list does. */
   openThread(id: string): void;
+  openView(link: ViewLink): void;
   /** Reloads the shown data after an action changed magpie's configuration. */
   refreshData(): void;
   /** Range and filter parameters an ask is scoped to. */
@@ -806,6 +808,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         void send(
           t('The service restarted while "{title}" was running. Please check whether it took effect.', { title }),
         ),
+      openView: (link) => hostRef.current.openView(link),
       copyText: (text, btn, what) => hostRef.current.copyText(text, btn, what),
       closePacket: () => hostRef.current.closePacket(),
       clearScope: () => hostRef.current.clearScope(),

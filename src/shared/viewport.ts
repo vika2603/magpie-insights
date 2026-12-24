@@ -33,7 +33,7 @@ import {
   METRIC_NAMES,
   type Metric,
   RATIO_METRICS,
-  VIEWS,
+  VIEW_NAMES,
   type ViewId,
 } from "./constants.ts";
 import { filterCondition, filterText, filterValueName } from "./filters.ts";
@@ -94,8 +94,6 @@ export interface ViewportContext {
   summary: string;
   suggestions: ViewportSuggestion[];
 }
-
-const VIEW_NAMES: Record<string, string> = Object.fromEntries(VIEWS);
 
 /** The data of `view` when the input shows that view. */
 function dataOf<V extends ViewId>(state: ViewportInput, view: V): ViewDataMap[V] | undefined {

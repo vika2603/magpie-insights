@@ -11,11 +11,12 @@ import { fmtCompact, fmtMs } from "../format";
 import { useTicking } from "../ticker";
 import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
 import type { Below } from "../useFollowBottom";
+import { openText } from "../viewName";
 import { ActionCard } from "./ActionCard";
 import { UserImages } from "./AiAttach";
 import { ChartView } from "./ChartView";
 import { DashboardView } from "./DashboardView";
-import { ArrowIcon } from "./Icons";
+import { ArrowIcon, ArrowRightIcon } from "./Icons";
 import { MarkdownView } from "./MarkdownView";
 
 /** The busy id a "Confirm all" or "Cancel all" sets while it runs (useAiController). */
@@ -25,7 +26,7 @@ const BATCH = "__batch__";
  * A read tool call: what it looked at in plain words, and its result's summary. The raw call, with its arguments and
  * result, stays folded under it for debugging; a call made before tools described themselves shows its tool's label.
  */
-function ToolRow({ item }: { item: AiToolItem }) {
+function ToolRow({ item, actions }: { item: AiToolItem; actions: AiBridgeActions }) {
   const raw = [
     item.name ? t("Tool: {name}", { name: item.name }) : "",
     item.args && Object.keys(item.args).length ? t("Arguments: {args}", { args: JSON.stringify(item.args) }) : "",
@@ -40,12 +41,24 @@ function ToolRow({ item }: { item: AiToolItem }) {
       <span className="faint">{fmtMs(item.ms)}</span>
     </summary>
   );
-  if (!raw) return <div className="ai-tool">{summary}</div>;
-  return (
+  const row = raw ? (
     <details className="ai-tool">
       {summary}
       <pre className="ai-tool-body">{raw}</pre>
     </details>
+  ) : (
+    <div className="ai-tool">{summary}</div>
+  );
+  const { view } = item;
+  if (!view) return row;
+  return (
+    <div className="ai-tool-row">
+      {row}
+      <button type="button" className="text" onClick={() => actions.openView(view)}>
+        {openText(view)}
+        <ArrowRightIcon />
+      </button>
+    </div>
   );
 }
 
@@ -214,7 +227,7 @@ function Reply({ item, children }: { item: AiAssistantItem; children?: React.Rea
 }
 
 /** The lookups of a finished turn as one line, which says what they looked at and unfolds to each of them. */
-function Steps({ steps }: { steps: StepItem[] }) {
+function Steps({ steps, actions }: { steps: StepItem[]; actions: AiBridgeActions }) {
   const lookups = steps.filter((x) => x.role === "tool");
   return (
     <details className="ai-tool ai-steps">
@@ -223,7 +236,9 @@ function Steps({ steps }: { steps: StepItem[] }) {
         <span className="ai-steps-what">{[...new Set(lookups.map((x) => x.label))].join(" · ")}</span>
       </summary>
       <div className="ai-steps-body">
-        {steps.map((x, i) => (x.role === "tool" ? <ToolRow key={i} item={x} /> : <Reply key={i} item={x} />))}
+        {steps.map((x, i) =>
+          x.role === "tool" ? <ToolRow key={i} item={x} actions={actions} /> : <Reply key={i} item={x} />,
+        )}
       </div>
     </details>
   );
@@ -256,19 +271,19 @@ const Messages = memo(function Messages({
   const statusOf = new Map<string, AiActionStatus>();
   for (const x of items) if (x.role === "action") statusOf.set(x.actionId, x.status);
   return turnParts(items, running).map((part) => {
-    if ("steps" in part) return <Steps key={`steps-${part.at}`} steps={part.steps} />;
+    if ("steps" in part) return <Steps key={`steps-${part.at}`} steps={part.steps} actions={actions} />;
     const { item, at: idx } = part;
     if (item.role === "user") {
       return <UserMessage key={idx} threadId={threadId} item={item} />;
     }
     if (item.role === "tool") {
-      return <ToolRow key={idx} item={item} />;
+      return <ToolRow key={idx} item={item} actions={actions} />;
     }
     if (item.role === "visual") {
       return <ChartView key={idx} visual={item} />;
     }
     if (item.role === "dashboard") {
-      return <DashboardView key={idx} dashboard={item} />;
+      return <DashboardView key={idx} dashboard={item} onOpen={actions.openView} />;
     }
     if (item.role === "notice") {
       const goesOn = item.kind === "stopped" && idx === items.length - 1 && !running && canContinue(items);

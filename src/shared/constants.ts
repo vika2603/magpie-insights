@@ -147,6 +147,8 @@ export const VIEWS = [
   ["anomalies", msg("Failures & retries")],
   ["ai", msg("AI assistant")],
 ] as const satisfies readonly (readonly [string, string])[];
+/** Names of the views by id; marked with msg(). */
+export const VIEW_NAMES: Readonly<Record<string, string>> = Object.fromEntries(VIEWS);
 export type ViewId = (typeof VIEWS)[number][0];
 export const VIEW_IDS: readonly ViewId[] = VIEWS.map(([id]) => id);
 /** The view an address without a known view opens (params.ts resolveView). */

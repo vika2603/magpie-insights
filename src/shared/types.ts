@@ -329,6 +329,8 @@ export interface DashboardPanel extends Omit<VisualChart, "kind"> {
   range?: string;
   /** What its figures are compared with, as the page names it; "" without a comparison. */
   compare?: string;
+  /** Where the page shows a query-bound panel's figures. */
+  view?: ViewLink;
   /** A table's columns and rows. */
   columns?: PanelColumn[];
   rows?: PanelTableRow[];
@@ -365,7 +367,7 @@ export interface AiDashboardItem {
 /** The figures of a query-bound panel as its query reads them from the ledger, which replace the panel's own. */
 export type PanelFigures = Pick<
   DashboardPanel,
-  "unit" | "items" | "error" | "range" | "compare" | "columns" | "rows" | "stack" | "heat"
+  "unit" | "items" | "error" | "range" | "compare" | "view" | "columns" | "rows" | "stack" | "heat"
 >;
 
 /** Answer of the `ai-dashboard` operation: the figures of each query it was given, in its order. */
@@ -396,6 +398,16 @@ export interface AiUserItem {
   images?: AiImageRef[];
 }
 
+/** The view of the page that shows what a lookup or a dashboard's panel read, by the parameters of its address. */
+export interface ViewLink {
+  to: Record<string, string>;
+  /**
+   * For a range that moves with the clock, such as today: the days and times it covered then, which take its place once
+   * the day it was read on is over (`until`, ms).
+   */
+  later?: { until: number; range: Record<string, string> };
+}
+
 export interface AiToolItem {
   role: "tool";
   name?: string;
@@ -406,6 +418,8 @@ export interface AiToolItem {
   ms: number;
   args?: Record<string, unknown>;
   detail?: string;
+  /** Where the page shows the same; absent on a lookup no view shows. */
+  view?: ViewLink;
 }
 
 /** `queued`: approved by "Confirm all" and not started yet. */

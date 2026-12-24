@@ -11,6 +11,7 @@ import { select, total } from "../stats.ts";
 import { addDays, dayStart, localDate, localStamp, pctNum, round, weekdayOf } from "../util.ts";
 import { accounts } from "../views/index.ts";
 import { findRecords } from "../views/requests.ts";
+import { viewLink } from "../views/viewLink.ts";
 import {
   defineReadTool,
   FILTER_PROPERTIES,
@@ -20,7 +21,7 @@ import {
   scopeOf,
   viewContext,
 } from "./read.ts";
-import { CAUSE_MEANINGS, fitRecords, KIND_MEANINGS, recordKeep, requestRecord } from "./requestRecord.ts";
+import { CAUSE_MEANINGS, causeNamed, fitRecords, KIND_MEANINGS, recordKeep, requestRecord } from "./requestRecord.ts";
 import type { ReadToolSpec, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
 
@@ -178,6 +179,20 @@ const findRequests = defineReadTool({
   summarize: (res) =>
     t("{n} of {total} {total:request|requests}", { n: res.records.length, total: res.total }) +
     (res.kinds.error ? ` · ${t("{n} failed", { n: res.kinds.error })}` : ""),
+  async shownIn(args, toolCtx) {
+    const routeId = Number(args.routeId) > 0 ? String(Number(args.routeId)) : "";
+    const text = typeof args.text === "string" ? args.text.trim() : "";
+    // The page lists requests by one cause under Failures & retries, and by neither their kind nor a least duration.
+    if (args.kind || args.minMs || args.minTtftMs || (args.cause && (routeId || text))) return null;
+    const ctx = await viewContext({ ...args, period: args.period || (routeId ? "7d" : "today") }, toolCtx);
+    if (args.cause) {
+      const cause = causeNamed(args.cause);
+      return cause && viewLink(ctx, { view: "anomalies", cause, records: "1" });
+    }
+    const sort = String(args.sort || "recent");
+    const q = routeId || text;
+    return viewLink(ctx, { view: "requests", mode: "records", sort: SORTS[sort] || sort, ...(q ? { q } : {}) });
+  },
 });
 
 /* ------------------------------ Spend forecast ------------------------------ */

@@ -14,7 +14,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { RANGE_PARAMS } from "./constants";
 import { hourFilter } from "./format";
 import { hideTip, TooltipHost } from "./tooltip";
-import { readLocalUi, requestedFilter, scopeParams, type UrlChanges } from "./urlState";
+import { linkChanges, readLocalUi, requestedFilter, scopeParams, type UrlChanges } from "./urlState";
 import { useAiController } from "./useAiController";
 import { useAiSide } from "./useAiSide";
 import { useAiSnapshot } from "./useAiSnapshot";
@@ -104,6 +104,7 @@ export function App() {
     setUiParam,
     toast: showToast,
     openThread: (id) => void goRef.current({ view: "ai", thread: id, showPacket: null }),
+    openView: (link) => void goRef.current(linkChanges(link, queryRef.current)),
     refreshData: () => void goRef.current({ sync: 1 }, { auto: true }),
     scopeParams: () => scopeParams(queryRef.current),
     viewport: () =>

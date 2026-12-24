@@ -790,6 +790,7 @@ const inspectQuotas = defineReadTool({
     res.refreshed
       ? t("{n} {n:account|accounts} · read from the vendor again", { n: res.accounts.length })
       : t("{n} {n:account|accounts}", { n: res.accounts.length }),
+  shownIn: async () => ({ to: { view: "accounts" } }),
 });
 
 /** Confirmed cards, the latest first, whose traffic is compared. */

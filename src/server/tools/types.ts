@@ -7,6 +7,7 @@ import type {
   ActionImpactLine,
   AiActionStatus,
   AiDashboardItem,
+  ViewLink,
   VisualPayload,
 } from "../../shared/types.ts";
 import type { Ledger, LedgerReader } from "../ledger.ts";
@@ -85,6 +86,8 @@ export interface ReadToolSpec<R = unknown> extends ToolSpecBase {
   fit?: FitOptions;
   /** One-line summary of a successful result for the tool step. */
   summarize(result: R): string;
+  /** The view of the page that shows what a call with these arguments reads; null for a call that none shows. */
+  shownIn?(args: ToolArgs, ctx: ToolContext): Promise<ViewLink | null>;
 }
 
 /** What the model receives after a chart is rendered. */

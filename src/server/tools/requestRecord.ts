@@ -7,7 +7,7 @@ import type { CauseId } from "../../shared/causes.ts";
 import { CAUSE_IDS, CAUSES } from "../../shared/causes.ts";
 import type { RecordKind } from "../../shared/constants.ts";
 import { RECORD_MESSAGE_CHARS } from "../../shared/constants.ts";
-import { parseFilterValue } from "../../shared/filters.ts";
+import { onlyFilterValue, parseFilterValue } from "../../shared/filters.ts";
 import { t } from "../../shared/i18n.ts";
 import { maxOf } from "../ledger/rollup.ts";
 import type { RowTable } from "../ledger.ts";
@@ -151,6 +151,10 @@ const KINDS: readonly RecordKind[] = ["ok", "error", "retried", "canceled", "rej
 
 /** A cause as the model may spell it, by its id or its lower-case form. */
 const CAUSE_BY_NAME = new Map<string, CauseId>(CAUSE_IDS.map((c) => [c.toLowerCase(), c]));
+
+/** The one cause the tools' `cause` argument selects; null when it selects several or leaves some out. */
+export const causeNamed = (arg: unknown): CauseId | null =>
+  CAUSE_BY_NAME.get(onlyFilterValue(Array.isArray(arg) ? arg.join(",") : arg).toLowerCase()) ?? null;
 
 /** A kind as the model may spell it. */
 const KIND_ALIASES: Record<string, RecordKind> = { cancelled: "canceled", failed: "error", failure: "error" };

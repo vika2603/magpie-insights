@@ -21,6 +21,7 @@ import { failedLastHour, hubNeeds, needForAi } from "../views/hub.ts";
 import type { QuotaPace, ViewContext } from "../views/index.ts";
 import { accounts, analysis, anomalies, viewContext as queryContext, requestsView, usage } from "../views/index.ts";
 import { findRecords } from "../views/requests.ts";
+import { viewLink } from "../views/viewLink.ts";
 import { inspectAgentSessions } from "./agentSessions.ts";
 import { canRunCli, runMagpieCli } from "./cli.ts";
 import { cliGatewayKeys, cliSettings, parseAccountGroups, parseAgents, parseGroups } from "./configCli.ts";
@@ -298,6 +299,7 @@ const queryUsage = defineReadTool({
       requests: res.kpi?.requests ?? 0,
       errors: res.kpi?.failedRequests ?? 0,
     }),
+  shownIn: async (args, toolCtx) => viewLink(await viewContext(args, toolCtx), { view: "usage" }),
 });
 
 export const PIVOT_DIMS: readonly string[] = [...FILTERS, ...TIME_DIMS];
@@ -401,6 +403,14 @@ const pivotUsage = defineReadTool({
         .filter((x) => x && isDimension(x))
         .map((x) => t(DIMENSIONS[x as keyof typeof DIMENSIONS].label))
         .join(" × "),
+    }),
+  shownIn: async (args, toolCtx) =>
+    viewLink(await viewContext(args, toolCtx), {
+      view: "analysis",
+      rows: String(args.row || "callerKey"),
+      cols: String(args.col || "none"),
+      metric: String(args.metric || "cost"),
+      ...(typeof args.sort === "string" && args.sort ? { sort: args.sort } : {}),
     }),
 });
 
@@ -507,6 +517,13 @@ const inspectSessions = defineReadTool({
     "session" in res
       ? t("Session {id} · {n} {n:record|records}", { id: res.session.slice(0, 8), n: res.records.length })
       : t("{n} {n:session|sessions}", { n: res.totalSessions ?? 0 }),
+  async shownIn(args, toolCtx) {
+    const ctx = await viewContext(args, toolCtx);
+    const sessions = { view: "requests", mode: "sessions" };
+    const sid = onlyFilterValue(ctx.ui.session);
+    if (sid) return viewLink({ ...ctx, ui: { ...ctx.ui, session: "" } }, { ...sessions, sid });
+    return viewLink(ctx, { ...sessions, sort: String(args.sort || "cost") });
+  },
 });
 
 const getLiveTrace = defineReadTool({
@@ -627,6 +644,7 @@ const getLiveTrace = defineReadTool({
       cooling: Object.keys(res.cooldownAccounts || {}).length,
       samples: res.promptBreakdowns?.length || 0,
     }),
+  shownIn: async () => ({ to: { view: "requests", mode: "live" } }),
 });
 
 interface AdminRoutingGroup {
@@ -888,6 +906,7 @@ const listMagpieConfig = defineReadTool({
   },
   summarize: (res) =>
     t("Keys {keys} · Accounts {accounts}", { keys: res.keys?.length ?? "—", accounts: res.accounts?.length ?? "—" }),
+  shownIn: async (args) => (/^(accounts|keys)$/.test(String(args.section)) ? { to: { view: "accounts" } } : null),
 });
 
 /** Lines of the log a filter looks through. */

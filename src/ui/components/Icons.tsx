@@ -86,6 +86,22 @@ export function CloseIcon({ size = 12 }: { size?: number }) {
   );
 }
 
+/** An arrow to the right: go to where this is shown. */
+export function OpenIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <path
+        d="M3 8h9.5M8.8 4.2 12.6 8l-3.8 3.8"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 /** Two arrows pointing out of the corners: show larger. */
 export function ExpandIcon() {
   return (
