@@ -8,7 +8,9 @@ import {
   consoleErrors,
   evalIn,
   goto,
+  harness,
   ledger,
+  magpieStub,
   pageErrors,
   pageSession,
   pluginPort,
@@ -1181,5 +1183,201 @@ export function registerAnalysisTests(): void {
     } finally {
       ledger.drop(now - 3600_000, now + 60_000, routeIn(76000, 76100));
     }
+  });
+
+  /** The sentence and the list that say why the figure changed, as the page `sid` shows them. */
+  const why = (sid?: string) =>
+    evalIn<{ line: string; links: string[]; rows: string[]; open: boolean; filters: Record<string, string | null> }>(
+      `(() => {
+        const q = new URLSearchParams(location.search);
+        const text = (el) => (el?.innerText ?? "").replace(/\\s+/g, " ").trim();
+        const line = document.querySelector(".aa-why-line")?.cloneNode(true);
+        line?.querySelector(".aa-why-more")?.remove();
+        return {
+          line: (line?.textContent ?? "").trim(),
+          links: [...document.querySelectorAll(".aa-why-link")].map(text),
+          rows: [...document.querySelectorAll(".aa-why-list > li")].map(text),
+          open: document.querySelector(".aa-why-more")?.ariaExpanded === "true",
+          filters: Object.fromEntries(["model", "account", "callerKey"].map((k) => [k, q.get(k)])),
+        };
+      })()`,
+      sid,
+    );
+  const WHY_RAW = "e2e-why-ann@example.com";
+  /**
+   * This week against the one before: model a on Ann's account went from $100 to $650, $300 of the rise with key
+   * team-beta; model b on the other account rose by $40; model old, $320 there, is no longer used.
+   */
+  const whyRows = (now: number): RawRequestRow[] => {
+    const spent = [
+      ["a", WHY_RAW, "k1", 50, 300],
+      ["a", WHY_RAW, "k2", 50, 350],
+      ["a", "acct-beta@example.com", "k1", 50, 50],
+      ["b", WHY_RAW, "k2", 50, 50],
+      ["b", "acct-beta@example.com", "k2", 50, 90],
+      ["b", "acct-beta@example.com", "k1", 50, 50],
+      ["old", "acct-beta@example.com", "k1", 320, 0],
+    ] as const;
+    let id = 77000;
+    return spent.flatMap(([model, account, key, before, after]) =>
+      [before, after].flatMap((cost, period) =>
+        Array.from({ length: cost ? 10 : 0 }, (_, i) => ({
+          ...makeMockRows()[0],
+          t: new Date(now - (period ? 0 : 8 * 86400_000) - (5 + i) * 60_000).toISOString(),
+          route_id: id++,
+          model: `e2e-why-${model}`,
+          req: "e2e-why",
+          providerAccount: account,
+          callerKeyId: key,
+          callerKeyName: key === "k1" ? "team-alpha" : "team-beta",
+          session: "",
+          cost: cost / 10,
+        })),
+      ),
+    );
+  };
+  const withWhyRows = async (fn: () => Promise<void>): Promise<void> => {
+    assert.ok(ledger && magpieStub);
+    clearErrors();
+    const now = Date.now();
+    magpieStub.accountList = [
+      {
+        provider: "anthropic",
+        kind: "account",
+        id: "wann1",
+        pin: "anthropic/wann1",
+        user: WHY_RAW,
+        label: "Ann desk",
+        on: true,
+      },
+    ];
+    ledger.merge(whyRows(now));
+    try {
+      await fn();
+    } finally {
+      magpieStub.accountList = null;
+      harness.blockCrossOriginFetch = false;
+      ledger.drop(now - 9 * 86400_000, now, routeIn(77000, 77200));
+    }
+  };
+
+  test("a line over the analysis names what made up the change; a click on a slice filters to it and explains it again, and Back goes one step up, by fetch and by page loads", async () => {
+    await withWhyRows(async () => {
+      await setViewport(...WIDE);
+      for (const navigation of [false, true]) {
+        const how = navigation ? "page loads" : "fetch";
+        harness.blockCrossOriginFetch = navigation;
+        await goto(`http://127.0.0.1:${proxyPort}/host?view=analysis&period=7d&rows=callerKey&cols=model`);
+        const filterIs = (value: string) =>
+          `${tabOn("Analysis")} && Boolean(document.querySelector(".aa-why-line")) && (new URLSearchParams(location.search).get("model") || "") === ${JSON.stringify(value)}`;
+        let sid = await waitFor(() => frameWhere(filterIs("")), 8000);
+        await evalIn("window.__SAME_DOC = 1", sid);
+        const top = await why(sid);
+        assert.match(top.line, /^Estimated cost rose \$270\.\d\d \(\+44%\) vs Previous 7d: \+\$550\.00 in /, how);
+        const slice = "Model e2e-why-a · Upstream account Ann desk Anthropic";
+        assert.deepEqual(top.links, [slice, "Model e2e-why-old"], how);
+        assert.deepEqual([top.open, top.rows], [false, []], `folded by default, ${how}`);
+
+        await evalIn(`document.querySelector(".aa-why-more").click()`, sid);
+        await waitFor(async () => (await why(sid)).open);
+        const listed = await why(sid);
+        assert.equal(listed.rows[0], `${slice} +$550.00 $100.00 → $650.00`);
+        assert.equal(listed.rows[1], "Model e2e-why-old −$320.00 $320.00 → $0");
+        assert.match(listed.rows.at(-1) ?? "", /^Everything else/);
+
+        // By keyboard, from the sentence.
+        await evalIn(
+          `(() => { const a = document.querySelector(".aa-why-link"); a.focus(); a.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`,
+          sid,
+        );
+        sid = await waitFor(() => frameWhere(filterIs("e2e-why-a")), 8000);
+        const inside = await why(sid);
+        assert.deepEqual(inside.links, ["Gateway key team-beta"], how);
+        assert.match(inside.line, /^Estimated cost rose \$550\.00 \(\+550%\) vs Previous 7d: \$300\.00 of it in /, how);
+        assert.equal(inside.open, true, `the list stays unfolded, ${how}`);
+        if (!navigation)
+          assert.equal(
+            await evalIn<boolean>(`document.activeElement?.classList.contains("aa-why-link")`, sid),
+            true,
+            "the keyboard stays on the sentence",
+          );
+        assert.equal(inside.filters.callerKey, null);
+        const bar = await evalIn<{ text: string; rows: string; cols: string }>(
+          `({
+            text: document.querySelector(".view-bar").innerText.replace(/\\s+/g, " "),
+            rows: document.querySelector("[data-pick=rows]").textContent,
+            cols: document.querySelector("[data-pick=cols]").textContent,
+          })`,
+          sid,
+        );
+        assert.ok(bar.text.includes("e2e-why-a") && bar.text.includes("Ann desk"), bar.text);
+        assert.ok(!bar.text.includes(WHY_RAW), bar.text);
+        assert.deepEqual([bar.rows, bar.cols], ["Gateway key", "Model"], "rows and columns stay");
+
+        // From the list, one level further in.
+        await evalIn(`document.querySelector("button.aa-why-row").click()`, sid);
+        const deeper = `${filterIs("e2e-why-a")} && new URLSearchParams(location.search).get("callerKey") === "k2"`;
+        sid = await waitFor(() => frameWhere(deeper), 8000);
+        assert.equal(await evalIn<boolean>("window.__SAME_DOC === 1", sid), !navigation, how);
+
+        // A page of its own goes back through the browser's history, one kept by fetch through its Back button.
+        const back = navigation
+          ? "history.back()"
+          : `document.querySelector('.head-steps [aria-label="Back"]').click()`;
+        await evalIn(back, sid);
+        sid = await waitFor(
+          () => frameWhere(`${filterIs("e2e-why-a")} && !new URLSearchParams(location.search).has("callerKey")`),
+          8000,
+        );
+        assert.deepEqual((await why(sid)).links, inside.links);
+        await evalIn(back, sid);
+        sid = await waitFor(() => frameWhere(filterIs("")), 8000);
+        assert.deepEqual((await why(sid)).links, top.links);
+      }
+      assert.deepEqual(pageErrors, []);
+    });
+  });
+
+  test("what made up the change reads in both languages and themes, wide and on a phone, and is absent without a baseline or for a percentile", async () => {
+    await withWhyRows(async () => {
+      for (const [name, size] of [
+        ["wide", WIDE],
+        ["390", PHONE],
+      ] as const) {
+        await setViewport(...size);
+        for (const lang of ["en", "zh"] as const) {
+          for (const theme of ["light", "dark"]) {
+            const where = `${lang} ${theme} ${name}`;
+            await goto(analysisIn("rows=callerKey&cols=model", lang, theme));
+            await waitFor(async () => (await why()).line);
+            if (lang === "zh") {
+              const { line } = await why();
+              assert.match(
+                line,
+                /^估算费用比前 7 天上升 \$270\.\d\d（\+44%）：模型 e2e-why-a · 上游账号 Ann desk Anthropic \+\$550\.00，模型 e2e-why-old −\$320\.00$/,
+              );
+            }
+            await shot(`why-folded-${lang}-${theme}-${name}`);
+            await evalIn(`document.querySelector(".aa-why-more").click()`);
+            await waitFor(async () => (await why()).open);
+            const over = await evalIn<number>(
+              `(() => {
+                const card = document.querySelector(".aa-card").getBoundingClientRect();
+                return Math.max(...[...document.querySelectorAll(".aa-why, .aa-why *")].map((el) => el.getBoundingClientRect().right)) - card.right;
+              })()`,
+            );
+            assert.ok(over <= 0, `${where}: ${over}px past the card`);
+            await shot(`why-open-${lang}-${theme}-${name}`);
+          }
+        }
+      }
+      for (const q of ["period=7d&metric=p95Ttft", "period=all"]) {
+        await goto(`http://127.0.0.1:${pluginPort}/?view=analysis&${q}&rows=callerKey&cols=model&lang=en&theme=light`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody td.aa-cell"))`));
+        assert.equal((await why()).line, "", q);
+      }
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    });
   });
 }

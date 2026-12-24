@@ -115,6 +115,119 @@
   margin-bottom: 4px;
 }
 
+/* ---- Why the metric changed: one line, and the causes folded under it ---- */
+.aa-why {
+  margin-bottom: 8px;
+  font-size: 12.5px;
+  line-height: 20px;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.aa-why b {
+  font-weight: 600;
+}
+.aa-why-line.quiet {
+  color: var(--ctl-fg);
+}
+/* text, not a box, so that a long slice wraps within the sentence */
+.aa-why-link {
+  border-radius: 3px;
+  text-decoration: underline;
+  text-decoration-color: var(--faint);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.aa-why-link:hover {
+  text-decoration-color: currentColor;
+}
+.aa-why .aa-why-link:focus-visible {
+  outline-offset: var(--ring-off);
+}
+.aa-why-more {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  margin: -2px 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--ctl-fg);
+  white-space: nowrap;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.aa-why-more:hover {
+  color: var(--fg);
+  background: var(--pill);
+}
+/* no wider than the eye follows from a slice to its figures */
+.aa-why-list {
+  max-width: 920px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.aa-why-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 140px 90px 180px;
+  align-items: center;
+  gap: 0 12px;
+  box-sizing: border-box;
+  width: calc(100% + 12px);
+  min-height: 32px;
+  margin: 0 -6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  color: var(--fg);
+}
+button.aa-why-row {
+  cursor: pointer;
+}
+button.aa-why-row:hover {
+  background: var(--pill);
+}
+.aa-why-row.rest {
+  color: var(--ctl-fg);
+}
+.aa-why-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--pill);
+  overflow: hidden;
+}
+.aa-why-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+.aa-why-bar i.up {
+  background: var(--amber);
+}
+.aa-why-bar i.down {
+  background: var(--green);
+}
+.aa-why-part,
+.aa-why-own {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.aa-why-part {
+  font-weight: 600;
+}
+.aa-why-own {
+  color: var(--fg-2);
+}
+
 /* ---- The table ---- */
 .tbl.aa-table th,
 .tbl.aa-table tr:not(.sub, .aa-fold, .empty-row) > td {
@@ -555,6 +668,25 @@ td.aa-cell {
   }
   .tbl.aa-table th .th-sort {
     min-height: 36px;
+  }
+  .aa-why-line {
+    line-height: 24px;
+  }
+  .aa-why-more {
+    height: 36px;
+    margin: -8px 0;
+  }
+  /* the slice takes a line of its own over its bar and figures */
+  .aa-why-row {
+    grid-template-columns: minmax(0, 1fr) 80px 132px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .aa-why-own {
+    white-space: normal;
+  }
+  .aa-why-name {
+    grid-column: 1 / -1;
   }
   .aa-detail {
     grid-template-columns: minmax(0, 1fr) auto;

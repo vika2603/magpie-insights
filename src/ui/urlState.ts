@@ -26,6 +26,8 @@ export interface LocalUi {
   trendMetric: TrendMetric;
   trendDim: ApiDim | "";
   share: Share;
+  /** The analysis's list of what made up the change is unfolded. */
+  causesOpen: boolean;
   keySort: { by: KeySort; desc: boolean };
   /** The failures view's open cause panel, a cause id or "". */
   failOpen: string;
@@ -50,6 +52,7 @@ export const DEFAULT_LOCAL_UI: LocalUi = {
   trendMetric: "cost",
   trendDim: "",
   share: "value",
+  causesOpen: false,
   keySort: { by: "cost", desc: true },
   failOpen: "",
   failResolved: false,
@@ -68,6 +71,7 @@ const LOCAL_UI_PARAMS: { [K in keyof LocalUi]: [name: string, text: (value: Loca
   trendMetric: ["tm", (v) => v],
   trendDim: ["td", (v) => v],
   share: ["share", (v) => v],
+  causesOpen: ["why", (v) => (v ? "1" : "")],
   keySort: ["ks", (v) => `${v.by}:${v.desc ? "d" : "a"}`],
   failOpen: ["fo", (v) => v],
   failResolved: ["fr", (v) => (v ? "1" : "")],
@@ -99,6 +103,7 @@ export function readLocalUi(q: URLSearchParams): LocalUi {
     trendMetric: oneOf(TREND_METRICS, tm) ? tm : d.trendMetric,
     trendDim: oneOf(API_DIMS, td) ? td : d.trendDim,
     share: oneOf(SHARES, share) ? share : d.share,
+    causesOpen: get("causesOpen") === "1",
     keySort: oneOf(KEY_SORTS, by) ? { by, desc: dir !== "a" } : d.keySort,
     failOpen: isCause(fo) ? fo : d.failOpen,
     failResolved: get("failResolved") === "1",

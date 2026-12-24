@@ -179,6 +179,8 @@ export function ViewStage({
           state={state}
           share={localUi.share}
           onChangeShare={onChangeShare}
+          causesOpen={localUi.causesOpen}
+          onUi={updateLocalUi}
           onGo={onGo}
           onOpenPicker={openPickerAt}
           onCopyTable={onCopyTable}

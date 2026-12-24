@@ -28,8 +28,9 @@ import { Card, type HideTipFn, pressable, type ShowTipFn } from "../components/P
 import { EmptyRow, SortTh, TableScroll } from "../components/Table";
 import { MONO_DIMS, PRESETS } from "../constants";
 import { fmtCount, fmtMetric, fmtPct, fmtShort, warns } from "../format";
-import type { UrlChanges } from "../urlState";
+import type { LocalUi, UrlChanges } from "../urlState";
 import { AnalysisSentence, InfoIcon, MenuItem, MenuPop } from "./AnalysisMenus";
+import { CauseLine } from "./CauseLine";
 import { CellDetail } from "./CellDetail";
 import { CellTip } from "./CellTip";
 import { TrendLine } from "./TrendLine";
@@ -40,6 +41,8 @@ export interface AnalysisViewProps {
   state: LoadedPage<"analysis">;
   share: Share;
   onChangeShare: (share: Share) => void;
+  causesOpen: boolean;
+  onUi: (patch: Partial<LocalUi>) => void;
   onGo: (changes: UrlChanges, opts?: { replace?: boolean }) => void;
   onOpenPicker: (name: string, btn: HTMLElement) => void;
   onCopyTable: (btn: HTMLElement) => void;
@@ -60,6 +63,8 @@ export function AnalysisView({
   state,
   share,
   onChangeShare,
+  causesOpen,
+  onUi,
   onGo,
   onOpenPicker,
   onCopyTable,
@@ -496,6 +501,16 @@ export function AnalysisView({
           />
         }
       >
+        {d.causes && (
+          <CauseLine
+            d={d}
+            causes={d.causes}
+            open={causesOpen}
+            phone={phone}
+            onOpen={(open) => onUi({ causesOpen: open })}
+            onGo={onGo}
+          />
+        )}
         <TableScroll
           className={`aa-table${split ? " aa-pinned" : ""}${deltaCol && split ? " aa-pin3" : ""}${timeRows ? " aa-compact" : ""}`}
         >

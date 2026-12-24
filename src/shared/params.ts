@@ -30,8 +30,8 @@ export const APPEARANCE_PARAMS = ["theme", "tk", "bc", "lang", "ext", "_o"] as c
 /**
  * Page-only state: per-view memory (`m`), scroll (`y`), the tab-switch marker, the place among the
  * page's steps (`hist`, src/ui/navHistory.ts), and controls that sort or show data the page already
- * has (trend metric and split, analysis cells as values or shares, key sort, account state, the failures view's
- * open cause, resolved items and the item a link points at, the hub's unfolded needs-you strip, the accounts
+ * has (trend metric and split, analysis cells as values or shares, its unfolded causes, key sort, account state, the
+ * failures view's open cause, resolved items and the item a link points at, the hub's unfolded needs-you strip, the accounts
  * view's open row, sort, key tab and disabled accounts, and the AI page's folded conversation list).
  */
 export const UI_PARAMS = [
@@ -42,6 +42,7 @@ export const UI_PARAMS = [
   "tm",
   "td",
   "share",
+  "why",
   "ks",
   "as",
   "fo",

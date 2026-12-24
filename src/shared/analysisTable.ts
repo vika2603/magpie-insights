@@ -99,10 +99,12 @@ export function fmtChangeOf(m: Metric, ch: Change): string {
   return ch.unit === "pp" ? t("{delta} pp", { delta: `${sign}${size}` }) : `${sign}${size}`;
 }
 
-/** A cause's part of the metric's change, signed and in the metric's own unit. */
+/** A cause's part of the metric's change, in the metric's own unit; one that rounds to nothing has no sign. */
 export function fmtCausePart(m: Metric, { before, change }: AnalysisCauses, part: number): string {
   if (!isAdditive(m)) return fmtChangeOf(m, { unit: isRate(m) ? "pp" : "diff", value: part, now: before + change });
-  return `${part < 0 ? "−" : "+"}${fmtMetric(m, Math.abs(part))}`;
+  const size = fmtMetric(m, Math.abs(part));
+  if (!/[1-9]/.test(size)) return size;
+  return `${part < 0 ? "−" : "+"}${size}`;
 }
 
 /** The unit a change of `m` is counted in, as a copy names it in its header. */
