@@ -1,5 +1,5 @@
-/* An open session (SessionPanel): its head, the strip of its questions, and the conversation, one column of text as wide
-   as reads well with the steps between messages as one-line rows that open in place. */
+/* An open session (SessionPanel): its head, the strip of its questions, and the conversation, one column as wide as the
+   pane with the steps between messages as one-line rows that open in place. */
 .sp {
   display: flex;
   flex-direction: column;
@@ -10,11 +10,6 @@
 }
 .sp:focus {
   outline: none;
-}
-.sp > :not(.sp-timeline) {
-  width: 100%;
-  max-width: 860px;
-  box-sizing: border-box;
 }
 
 /* What stays in view over the conversation, as wide as the pane: its background covers the marks beside the text too */
@@ -51,8 +46,17 @@
   font-weight: 400;
   color: var(--fg-2);
 }
+/* what scrolls under it fades out */
+.sp-top::after {
+  content: "";
+  position: absolute;
+  inset: 100% -12px auto;
+  height: 8px;
+  background: linear-gradient(var(--card), transparent);
+  pointer-events: none;
+}
 .sp-head {
-  margin-top: -12px;
+  margin-top: -6px;
 }
 .sp-facts,
 .sp-figs {
@@ -141,7 +145,6 @@
 
 .sp-note {
   margin: 0;
-  max-width: 860px;
   font-size: 12px;
   color: var(--muted);
 }

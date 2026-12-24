@@ -1,12 +1,14 @@
 /* The sessions list and the conversation beside it (views/SessionsBrowser.tsx). */
 
-/* The title takes the room the figures leave and is cut there, whatever its length. */
-.sess-table tr > :first-child {
-  width: 100%;
+/* A title is as wide as it is long, up to a cap, and gives way before the table outgrows its card. What room is left goes
+   to every column, so that no wide gap parts a session from its figures. */
+.sess-cell {
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
+  min-width: 144px;
 }
-.sess-table td.sess-cell {
-  max-width: 0;
-  min-width: 160px;
+:is(.sess-title, .sess-facts) {
+  max-width: 440px;
 }
 .sess-title,
 .sess-facts > span {
@@ -94,6 +96,36 @@
   color: var(--muted);
 }
 
+/* A wide list has columns for the folder and then the agent too, in place of what is said of them at the title. */
+.sess-table :is(.agent-col, .folder-col) {
+  display: none;
+  white-space: nowrap;
+}
+.sess-table .folder-col > .clip {
+  max-width: 160px;
+}
+@container (min-width: 1060px) {
+  .sess-table .folder-col {
+    display: table-cell;
+  }
+  .sess-cell .as-folder {
+    display: none;
+  }
+  .sess-table .brand-inline {
+    max-width: 240px;
+  }
+}
+@container (min-width: 1200px) {
+  .sess-table .agent-col {
+    display: table-cell;
+  }
+  .sess-cell .as-agent {
+    display: none;
+  }
+  .sess-facts {
+    margin-top: 0;
+  }
+}
 /* Columns leave as the list gets narrower: .opt-col below 980px (tables.css), then the model and the context, then, on
    a phone and beside a conversation, all but the title and the figure the sessions rank by. */
 @container (max-width: 760px) {
@@ -102,6 +134,15 @@
   }
 }
 @container (max-width: 560px) {
+  .sess-table tr > :first-child {
+    width: 100%;
+  }
+  .sess-table td:first-child {
+    max-width: 0;
+  }
+  :is(.sess-title, .sess-facts) {
+    max-width: none;
+  }
   :is(.sess-table > .scroll, .sess-table > .tbl-head > .tbl-head-view) > table > * > tr > :not(:first-child, .ranked) {
     display: none;
   }

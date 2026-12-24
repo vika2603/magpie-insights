@@ -313,7 +313,7 @@ export function registerTablesTests(): void {
 
       // A session's title and what is under it keep a line each.
       await open("view=requests&period=7d&mode=sessions");
-      const lines = await evalIn<number[]>(`[...document.querySelectorAll("td.sess-cell > div")].map((x) =>
+      const lines = await evalIn<number[]>(`[...document.querySelectorAll(".sess-cell > div")].map((x) =>
         Math.round(x.getBoundingClientRect().height / parseFloat(getComputedStyle(x).lineHeight)))`);
       assert.ok(lines.length && lines.every((n) => n === 1), `session cell lines: ${lines}`);
 

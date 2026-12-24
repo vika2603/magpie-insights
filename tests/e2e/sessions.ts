@@ -114,7 +114,8 @@ export function registerSessionsTests(): void {
       const rows = [...document.querySelectorAll(".sess-table > .scroll tbody > tr")];
       const at = (el) => rows.indexOf(el);
       const old = ${rowOf("sess-old-01")};
-      const cells = [...old.cells].map((c) => c.textContent);
+      const heads = [...document.querySelector(".sess-table > .scroll thead tr").cells].map((c) => c.textContent);
+      const cell = (head) => old.cells[heads.indexOf(head)].textContent;
       const day = rows.slice(0, at(old)).findLast((r) => r.classList.contains("sess-day"));
       return {
         title: ${rowOf("sess-alpha-01")}.querySelector(".sess-title").textContent,
@@ -123,7 +124,7 @@ export function registerSessionsTests(): void {
         inRange: at(${rowOf("sess-alpha-01")}) < at(document.querySelector(".sess-earlier")),
         before: at(old) > at(document.querySelector(".sess-earlier")),
         dated: /^[A-Z][a-z]{2}, [A-Z][a-z]{2} \\d+$/.test(day.textContent),
-        old: [cells[2], cells[3], cells[5], cells[6]],
+        old: ["Requests", "Cost", "Cache hit", "Failed"].map(cell),
         tab: document.querySelector(".req-bar .segs [aria-pressed=true], .req-bar .segs [aria-selected=true]")?.textContent.startsWith("Sessions: "),
       };
     })()`);
@@ -139,6 +140,46 @@ export function registerSessionsTests(): void {
     });
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
+  });
+
+  test("a wide list has columns for the agent and the folder and shares its room among them all, a narrower one says both under the title; an open session fills its pane", async () => {
+    clearErrors();
+    const look = () =>
+      evalIn<{ heads: string[]; name: string; title: number; over: number }>(`(() => {
+        const table = document.querySelector(".sess-table > .scroll > table");
+        const heads = [...table.tHead.rows[0].cells].filter((c) => c.offsetWidth);
+        return {
+          heads: heads.map((c) => c.textContent),
+          name: ${rowOf("sess-alpha-01")}.querySelector(".sess-cell").innerText,
+          title: heads[0].offsetWidth / table.offsetWidth,
+          over: table.offsetWidth - table.parentElement.clientWidth,
+        };
+      })()`);
+    const FIGURES = ["Requests", "Cost", "Context", "Cache hit", "Failed", "Last active"];
+    for (const [width, heads, name] of [
+      [1660, ["Session", "Agent", "Folder", "Model", ...FIGURES], "Fixture session\nteam-alpha"],
+      [1160, ["Session", "Folder", "Model", ...FIGURES], "Fixture session\nteam-alpha · Claude Code"],
+      [1060, ["Session", "Model", ...FIGURES], "Fixture session\nteam-alpha · Claude Code · fixture"],
+    ] as const) {
+      await setViewport(width, 900, false);
+      await goto(listUrl());
+      await waitFor(() => evalIn<boolean>(`Boolean(${rowOf("sess-alpha-01")})`));
+      const got = await look();
+      assert.deepEqual([got.heads, got.name.trim(), got.over], [heads, name, 0], `${width}`);
+      assert.ok(got.title < 0.4, `${width}: the first column takes ${got.title.toFixed(2)} of the table`);
+    }
+
+    await openSession("sess-alpha-01", { width: 1660 });
+    const past = await evalIn<number[]>(`(() => {
+      const box = ${PANE};
+      const edge = box.getBoundingClientRect().left + box.clientWidth;
+      return [".sp-close", ".sp-user", ".sp-answer"].map((x) => Math.round(edge - document.querySelector(x).getBoundingClientRect().right));
+    })()`);
+    assert.ok(
+      past.every((x) => x > 0 && x <= 28),
+      `room right of the close button, a message and an answer: ${past.join(", ")}`,
+    );
+    assert.deepEqual([...consoleErrors, ...pageErrors], []);
   });
 
   test("a session opens beside the list, which narrows to titles: what it is and came to, the question, the answer in Markdown, thinking folded, a tool call that opens to its input and result, and the next page as the end is neared", async () => {

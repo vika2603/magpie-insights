@@ -25,7 +25,7 @@ import "../styles/session-list.css";
 /** A session is marked active for this long after its last activity. */
 const ACTIVE_MS = 2 * 60_000;
 const HOUR_MS = 3600_000;
-const COLS = 8;
+const COLS = 10;
 
 export interface SessionsBrowserProps {
   data: SessionsData;
@@ -64,26 +64,46 @@ function ActiveDot({ at }: { at: number }) {
   return active ? <i className="live-pulse" role="img" aria-label={t("Active now")} title={t("Active now")} /> : null;
 }
 
+/*
+ * What a wide list has columns for, the agent and the folder, a narrower one says under the session's title, or in the
+ * name of one without a title (session-list.css: .as-agent, .as-folder).
+ */
 function SessionName({ s }: { s: SessionRow }) {
-  const name = sessionName(s);
+  const folder = folderName(s.folder);
   return (
-    <div className="sess-title" title={`${name}\n${s.id}`}>
+    <div className="sess-title" title={`${sessionName(s)}\n${s.id}`}>
       <ActiveDot at={s.lastMs} />
-      <span className={s.title ? undefined : "bare"}>{name}</span>
+      {s.title ? (
+        <span>{s.title}</span>
+      ) : (
+        <span className="bare">
+          {s.agent && <span className="as-agent">{s.agent} · </span>}
+          {folder && <span className="as-folder">{folder} · </span>}
+          {s.id.slice(0, 8)}
+        </span>
+      )}
     </div>
   );
 }
 
-/** The line under a session's name: `wide` with room for its folder and key, `narrow` in place of the list's columns. */
 function SessionFacts({ s, dated }: { s: SessionRow; dated: boolean }) {
-  // One without a title is called by its agent and folder.
-  const agent = s.title ? s.agent : "";
   const key = s.keyId && s.keyId !== NONE_KEY ? s.keyName : "";
-  const facts = [agent, s.title && folderName(s.folder), key].filter(Boolean).join(" · ");
+  const agent = s.title ? s.agent : "";
+  // Each comes with the dot before it, so the first to get a column is last.
+  const facts = [
+    ["", key],
+    ["as-agent", agent],
+    ["as-folder", s.title && folderName(s.folder)],
+  ].filter(([, text]) => text);
   return (
     <div className="sess-facts">
-      <span className="wide" title={[facts, s.folder].filter(Boolean).join("\n")}>
-        {facts}
+      <span className="wide" title={[facts.map(([, text]) => text).join(" · "), s.folder].filter(Boolean).join("\n")}>
+        {facts.map(([className, text], i) => (
+          <span key={className} className={className}>
+            {i > 0 && " · "}
+            {text}
+          </span>
+        ))}
       </span>
       <span className="narrow">
         {agent && `${agent} · `}
@@ -371,6 +391,8 @@ export function SessionsBrowser({
             <thead>
               <tr>
                 <th>{t("Session")}</th>
+                <th className="agent-col">{t("Agent")}</th>
+                <th className="folder-col">{t("Folder")}</th>
                 <Th className="mid-col" label={t("Model")} full={t("Primary model")} />
                 <th className={`n${keep("calls")}`}>{t("Requests")}</th>
                 <th className={`n${keep("cost")}`}>{t("Cost")}</th>
@@ -395,10 +417,18 @@ export function SessionsBrowser({
                       // Beside a conversation the list is one stop of the Tab order; the arrows go through it.
                       tabIndex={picked && !on ? -1 : 0}
                     >
-                      <td className="sess-cell">
-                        <SessionName s={s} />
-                        <SessionFacts s={s} dated={!byDay} />
-                        {s.passage && <Passage said={s.passage} search={d.search} />}
+                      <td>
+                        <div className="sess-cell">
+                          <SessionName s={s} />
+                          <SessionFacts s={s} dated={!byDay} />
+                          {s.passage && <Passage said={s.passage} search={d.search} />}
+                        </div>
+                      </td>
+                      <td className="agent-col">{s.agent || "—"}</td>
+                      <td className="folder-col">
+                        <span className="clip" title={s.folder}>
+                          {folderName(s.folder) || "—"}
+                        </span>
                       </td>
                       <td className="mid-col">
                         <span

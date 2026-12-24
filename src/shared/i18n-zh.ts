@@ -110,6 +110,7 @@ export const ZH: Record<string, string> = {
   "(no session)": "（无会话）",
   "(no folder)": "（无项目目录）",
   "Project folder": "项目目录",
+  Folder: "目录",
   Title: "标题",
   "(no account)": "（无账号）",
   "(none)": "（无）",
