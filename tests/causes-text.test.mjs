@@ -1,24 +1,33 @@
 // What the Analysis card's line says of a change: how far the metric moved, and which causes it names.
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 
 const out = await esbuild.build({
   stdin: {
-    contents: `export * from "./src/ui/causesText.ts"; export { setLangSource } from "./src/shared/i18n.ts";`,
+    contents: `
+      import { createElement } from "react";
+      import { renderToStaticMarkup } from "react-dom/server";
+      import { CauseLine } from "./src/ui/views/CauseLine.tsx";
+      export * from "./src/ui/causesText.ts";
+      export { setLangSource } from "./src/shared/i18n.ts";
+      export const lineHtml = (d, causes) => renderToStaticMarkup(createElement(CauseLine, { d, causes, open: false }));`,
     resolveDir: fileURLToPath(new URL("..", import.meta.url)),
-    loader: "ts",
+    loader: "tsx",
   },
   bundle: true,
-  format: "esm",
-  platform: "neutral",
+  format: "cjs",
+  platform: "node",
+  jsx: "automatic",
+  define: { "process.env.NODE_ENV": '"production"' },
   write: false,
   logLevel: "silent",
 });
-const { moveText, namedCauses, partTone, setLangSource } = await import(
-  `data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`
-);
+const bundle = { exports: {} };
+new Function("module", "require", out.outputFiles[0].text)(bundle, createRequire(import.meta.url));
+const { lineHtml, moveText, namedCauses, partTone, setLangSource } = bundle.exports;
 
 /** An analysis of `metric` that went from `before` to `now`, with causes of these parts. */
 const change = (metric, before, now, parts = []) => ({
@@ -72,4 +81,44 @@ test("a rise is amber and a fall green, the other way for a metric whose low val
   const tone = (metric, part) => partTone({ metric }, part);
   assert.deepEqual([tone("cost", 1), tone("cost", -1)], ["up", "down"]);
   assert.deepEqual([tone("hitRate", 0.1), tone("hitRate", -0.1)], ["down", "up"]);
+});
+
+/** The line over an analysis of `metric`, as text, with causes of these parts and own figures. */
+const lineOf = (lang, metric, before, now, causes) => {
+  setLangSource(() => lang);
+  const { d, causes: found } = change(metric, before, now);
+  const list = causes.map((x, i) => ({
+    parts: [{ dim: "model", id: `m${i}`, name: `m${i}`, extra: "" }],
+    callsBefore: 20,
+    callsNow: 20,
+    ...x,
+  }));
+  return lineHtml({ ...d, dims: { model: "Model" } }, { ...found, list }).replace(/<[^>]*>/g, "");
+};
+
+test("a change that rounds to nothing is no change: neither spread out nor in a cause that rounds to nothing", () => {
+  const same = "Cache hit rate did not change vs Previous 7d";
+  assert.equal(lineOf("en", "hitRate", 0.8, 0.80001, []).trim(), same);
+  assert.equal(
+    lineOf("en", "failureRate", 0.0003, 0.0004, [{ change: 0.0001, before: 0, now: 0.001 }]).trim(),
+    "Failure rate did not change vs Previous 7d",
+  );
+  assert.match(lineOf("en", "hitRate", 0.8, 0.9, []), /spread out/);
+});
+
+test("a cause of an average says what its own figure did where that is not what its part of the change says", () => {
+  const cause = (before, now) => lineOf("en", "hitRate", 0.96, 0.95, [{ change: -0.01, before, now }]);
+  const said = "Cache hit rate fell 1.0 pp vs Previous 7d: 1.0 pp of it in Model m0";
+  assert.equal(cause(0.94, 0.9), `${said} 1 cause`);
+  assert.equal(cause(0.94, 0.975), `${said} (itself 94.0% → 97.5%: its share of the whole changed) 1 cause`);
+  assert.equal(cause(null, 0.4), `${said} (none before, now 40.0%) 1 cause`);
+  assert.equal(cause(0.99, null), `${said} (99.0% before, none now) 1 cause`);
+  assert.equal(
+    lineOf("zh", "hitRate", 0.96, 0.95, [{ change: -0.01, before: 0.94, now: 0.975 }]),
+    "缓存命中率比Previous 7d下降 1.0 百分点，其中 1.0 百分点 来自Model m0（自身 94.0% → 97.5%，变化来自它在总体中的占比） 1 个来源",
+  );
+  assert.equal(
+    lineOf("en", "cost", 10, 20, [{ change: 10, before: 0, now: 10 }]),
+    "Estimated cost rose $10.00 (+100%) vs Previous 7d: $10.00 of it in Model m0 1 cause",
+  );
 });

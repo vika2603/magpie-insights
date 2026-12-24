@@ -12,7 +12,7 @@ export const SHARES = ["value", "row", "col"] as const;
 export type Share = (typeof SHARES)[number];
 
 const isRate = (m: Metric) => m === "hitRate" || m === "failureRate";
-const isAdditive = (m: Metric) => !RATIO_METRICS.includes(m);
+export const isAdditive = (m: Metric) => !RATIO_METRICS.includes(m);
 export const isTimeDim = (d: DimensionId | ""): boolean => (TIME_DIMS as readonly string[]).includes(d);
 
 /** How the cells show: as shares only for an additive metric split by columns. */

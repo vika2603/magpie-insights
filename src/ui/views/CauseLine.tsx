@@ -5,7 +5,7 @@ import { fmtCausePart } from "../../shared/analysisTable";
 import { t } from "../../shared/i18n";
 import type { AnalysisCause, AnalysisCauses, AnalysisData } from "../../shared/views";
 import { dimName, dimTip } from "../accountNames";
-import { moveText, namedCauses, partTone } from "../causesText";
+import { moveText, namedCauses, ownText, partTone, roundsToNothing } from "../causesText";
 import { ExpandCaret } from "../components/Icons";
 import { pressable } from "../components/Primitives";
 import { filterOf, fmtCount, fmtMetric, fmtShort } from "../format";
@@ -66,6 +66,7 @@ export function CauseLine({ d, causes, open, phone, onOpen, onGo }: CauseLinePro
         <SliceName d={d} cause={cause} />
       </span>
       {cause.overlaps && t(" (apart from the other causes)")}
+      <span className="faint">{ownText(m, cause)}</span>
     </>
   );
 
@@ -88,7 +89,7 @@ export function CauseLine({ d, causes, open, phone, onOpen, onGo }: CauseLinePro
       slice: link(named.top),
       otherSize: signed(named.elsewhere),
     });
-  } else if (causes.change) {
+  } else if (!roundsToNothing(m, causes, causes.change)) {
     where = t(", spread out with no cause that stands out");
   }
 
@@ -107,7 +108,7 @@ export function CauseLine({ d, causes, open, phone, onOpen, onGo }: CauseLinePro
       <div className={`aa-why-line${named ? "" : " quiet"}`}>
         {move}
         {where}{" "}
-        {list.length > 0 && (
+        {named && (
           <button
             type="button"
             className="aa-why-more"
@@ -120,7 +121,7 @@ export function CauseLine({ d, causes, open, phone, onOpen, onGo }: CauseLinePro
           </button>
         )}
       </div>
-      {open && list.length > 0 && (
+      {open && named && (
         <ul id={listId} className="aa-why-list" aria-label={t("What made up the change")}>
           {list.map((x, i) => (
             // By place, so that a keyboard drilling down stays on the list as its causes change.
