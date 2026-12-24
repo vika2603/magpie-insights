@@ -2,6 +2,7 @@
 // routing groups and agents, which the CLI prints as aligned columns only, and the settings it gives as JSON. Credentials in them are
 // left out, not only masked: the model has no use for them.
 
+import { type AgentRow, agentId } from "./agents.ts";
 import { readableSetting, runMagpieCli } from "./cli.ts";
 
 /** Cells of a line of an aligned CLI listing: columns are two or more spaces apart. */
@@ -199,20 +200,23 @@ export function parseGroupShown(text: string): CliGroupShown | null {
   };
 }
 
-export interface CliAgent {
-  agent: string;
-  settings: string[];
-  config?: string;
-}
-
 /** `magpie ls`: each agent, its settings (model first) and the file magpie wrote them to. */
-export function parseAgents(text: string): CliAgent[] {
+export function parseAgents(text: string): AgentRow[] {
   return linesOf(text).flatMap((l) => {
-    const [agent, ...cells] = cellsOf(l).filter((c) => c !== "·");
-    if (!agent || !cells.length) return [];
+    const [name, ...cells] = cellsOf(l).filter((c) => c !== "·");
+    if (!name || !cells.length) return [];
+    const agent = name.replace(/ hidden$/, "");
     const last = cells[cells.length - 1];
     const config = /^[~/]/.test(last) ? last : "";
-    return [{ agent, settings: config ? cells.slice(0, -1) : cells, ...(config ? { config } : {}) }];
+    return [
+      {
+        id: agentId(agent),
+        agent,
+        ...(agent === name ? {} : { hidden: true as const }),
+        settings: config ? cells.slice(0, -1) : cells,
+        ...(config ? { config } : {}),
+      },
+    ];
   });
 }
 

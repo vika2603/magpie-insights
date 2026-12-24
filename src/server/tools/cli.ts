@@ -97,17 +97,6 @@ export function readableSetting(name: string): boolean {
   return (SAFE_SETTINGS.has(name) || OPERATIONAL_SETTINGS.has(name)) && !SECRET_SETTING.test(name);
 }
 
-export const SAFE_AGENTS: ReadonlySet<string> = new Set([
-  "claude",
-  "codex",
-  "opencode",
-  "pi",
-  "agy",
-  "zed",
-  "cursor",
-  "windsurf",
-]);
-
 const APP_BIN = "/Applications/magpie.app/Contents/MacOS/magpie";
 
 /** The magpie a tool asks, and the CLI executable when there is one. */

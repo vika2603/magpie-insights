@@ -385,3 +385,24 @@ test("explain_routing tells a disabled model from one not in the gateway's list,
   assert.equal((await explain({ model: "codex/gpt" })).last24h[0].requests, 1);
   assert.equal((await explain({ model: "claude/codex/gpt" })).last24h, undefined);
 });
+
+test("explain_routing finds an agent by its id or its name, whatever magpie's list calls it", async (t) => {
+  const explain = explainer(t, {
+    ls: [
+      "Claude Code       group/g1  ·  effort xhigh  ~/.claude/settings.json",
+      "Claude Desktop    provider —  ·  gateway —  ~/Library/Application Support/Claude/config.json",
+      "DeepSeek Harness  magpie/nomi-1/opus  ~/.dsh/cordis.patch.yml",
+      "Pi hidden         magpie/nomi-1/opus  ·  thinking —  ~/.pi/agent/settings.json",
+    ].join("\n"),
+  });
+  const id = async (agent) => (await explain({ agent })).agent?.id;
+  assert.deepEqual(await Promise.all(["claude", "claude-desktop", "dsh", "deepseek harness", "pi"].map(id)), [
+    "claude",
+    "claude-desktop",
+    "dsh",
+    "dsh",
+    "pi",
+  ]);
+  const none = await explain({ agent: "zed" });
+  assert.match(none.notes.join(" "), /finds no agent zed on this computer; it lists claude, claude-desktop, dsh, pi/);
+});

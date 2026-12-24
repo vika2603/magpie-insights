@@ -440,21 +440,16 @@ test("changes only the CLI makes read magpie's values through the CLI; without i
     keyless,
     "set_agent_model",
     { agent: "claude", model: "group/fast" },
-    { bin: fakeCli(t, "Claude Code model claude/claude-opus-5-5") },
+    { bin: fakeCli(t, "  Claude Code  claude/claude-opus-5-5  ·  effort high  ~/.claude/settings.json") },
   );
   assert.deepEqual(
     [agent.change.subject, agent.change.rows, agent.change.risk, agent.change.undo.args],
     [
-      { kind: "agent", name: "claude" },
+      { kind: "agent", name: "Claude Code" },
       [{ label: "Model", before: "claude/claude-opus-5-5", after: "group/fast" }],
       "high",
       { agent: "claude", model: "claude/claude-opus-5-5" },
     ],
-  );
-  const unread = await plan(keyless, "set_agent_model", { agent: "codex", field: "effort", value: "high" });
-  assert.deepEqual(
-    [unread.change.rows, unread.change.undo],
-    [[{ label: "effort", before: null, after: "high" }], undefined],
   );
 
   const alias = await plan(keyless, "manage_account", {

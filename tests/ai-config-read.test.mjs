@@ -204,6 +204,7 @@ test("the CLI's providers, routing groups, agents and settings come as JSON, wit
 
     const agents = await executeReadTool("list_magpie_config", { section: "agents" }, ctx);
     assert.deepEqual(agents.agents[0], {
+      id: "claude",
       agent: "Claude Code",
       settings: ["group/claude-opus-5-5", "effort xhigh", "permission mode bypassPermissions"],
       config: "~/.claude/settings.json",

@@ -14,6 +14,7 @@ import { DIMENSIONS, filterRows, isFailed, isProbe, isRejected, select } from ".
 import { debugFallback, localStamp, maskDeep, maskKeys, safeErrorMessage } from "../util.ts";
 import { fetchTrace, traceNames } from "../views/common.ts";
 import { accounts } from "../views/index.ts";
+import { findAgent } from "./agents.ts";
 import { canRunCli, runMagpieCli } from "./cli.ts";
 import type { CliGroupMember } from "./configCli.ts";
 import { cliGatewayKeys, parseAgents, parseGroupShown } from "./configCli.ts";
@@ -561,13 +562,14 @@ const explainRouting = defineReadTool({
     }
 
     if (agentArg) {
-      const agent = agentsText
-        ? parseAgents(agentsText).find((a) => a.agent.toLowerCase().includes(agentArg.toLowerCase()))
-        : null;
+      const agents = parseAgents(agentsText ?? "");
+      const agent = findAgent(agents, agentArg);
       if (agent) out.agent = agent;
       else
         notes.push(
-          agentsText ? `No agent ${agentArg} is listed by magpie ls.` : "Agents' settings need the local magpie CLI.",
+          agents.length
+            ? `magpie finds no agent ${agentArg} on this computer; it lists ${agents.map((a) => a.id).join(", ")}.`
+            : "Agents' settings need the local magpie CLI.",
         );
     }
     if (notServed.length) notes.push("A member marked notServed still belongs to the group; it is not removed.");

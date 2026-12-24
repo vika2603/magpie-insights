@@ -1330,6 +1330,8 @@ export const ZH: Record<string, string> = {
     "该供应商额度用完或不可用时，其请求转到这些模型。",
   "magpie changes this field of the agent's own settings on this computer.":
     "magpie 修改本机上该 Agent 自身设置中的这一项。",
+  "{model} is not one of magpie's models: {agent} stops going through magpie and uses the address it had before.":
+    "{model} 不是 magpie 的模型：{agent} 将不再经过 magpie，改用接入 magpie 之前的地址。",
   "magpie sets the model in the agent's own settings on this computer.":
     "magpie 在本机上该 Agent 自身的设置中设定模型。",
   "Model catalog": "模型目录",

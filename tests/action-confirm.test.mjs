@@ -20,6 +20,7 @@ import {
 import { Magpie } from "../src/server/magpie.ts";
 import { planWriteAction } from "../src/server/tools/index.ts";
 import { setLangSource } from "../src/shared/i18n.ts";
+import { fakeMagpieCli } from "./magpie-cli-fixture.mjs";
 
 test.before(() => setLangSource(() => "en"));
 test.after(() => setLangSource(() => "zh"));
@@ -355,7 +356,8 @@ test("a change that cannot be undone says why on its card before it is confirmed
   }
 });
 
-test("each write kind has its risk: low blocks nothing and is undone from the card, medium can block or slow part of the traffic or let spend grow, high blocks a class of traffic or cannot be restored", async () => {
+test("each write kind has its risk: low blocks nothing and is undone from the card, medium can block or slow part of the traffic or let spend grow, high blocks a class of traffic or cannot be restored", async (t) => {
+  const agents = fakeMagpieCli(t, { ls: "Claude Code  group/x  ~/.claude/a\nCodex  gpt-6  ·  effort low  ~/.codex/b" });
   const { magpie } = fakeMagpie({
     ...INITIAL,
     keys: [
@@ -406,7 +408,11 @@ test("each write kind has its risk: low blocks nothing and is undone from the ca
   ];
   const got = [];
   for (const [tool, args] of RISKS) {
-    const plan = await planWriteAction(tool, { reason: "", ...args }, { magpie, cli: true, bin: "" });
+    const plan = await planWriteAction(
+      tool,
+      { reason: "", ...args },
+      { magpie, cli: true, bin: tool === "set_agent_model" ? agents.bin : "" },
+    );
     got.push([tool, args, plan.change.risk]);
   }
   assert.deepEqual(got, RISKS);
