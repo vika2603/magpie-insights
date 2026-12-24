@@ -4,8 +4,9 @@
 import React, { memo, useRef } from "react";
 import { fmtTokens } from "../../shared/format";
 import { t } from "../../shared/i18n";
-import type { AiActionStatus, AiItem, AiNoticeItem, AiToolItem, AiUserItem } from "../../shared/types";
+import type { AiActionStatus, AiAssistantItem, AiItem, AiNoticeItem, AiToolItem, AiUserItem } from "../../shared/types";
 import { useLiveText } from "../aiLive";
+import { type StepItem, turnParts } from "../aiTurns";
 import { fmtCompact, fmtMs } from "../format";
 import { useTicking } from "../ticker";
 import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
@@ -156,10 +157,82 @@ function Failure({
   );
 }
 
+/** The line under a turn's answer: its model, time and tokens, and the button that copies it. */
+function ReplyMeta({
+  item,
+  actions,
+  fullMeta,
+}: {
+  item: AiAssistantItem;
+  actions: AiBridgeActions;
+  fullMeta: boolean;
+}) {
+  const metaParts: React.ReactNode[] = [];
+  if (item.model)
+    metaParts.push(
+      <span key="m" className="mono">
+        {item.model}
+      </span>,
+    );
+  if (item.ms) metaParts.push(fmtMs(item.ms));
+  if (item.usage) {
+    const input = fmtCompact(item.usage.prompt_tokens);
+    const output = fmtCompact(item.usage.completion_tokens);
+    metaParts.push(fullMeta ? t("{input}→{output} tok", { input, output }) : `${input}→${output}`);
+  }
+  if (fullMeta && item.at) metaParts.push(item.at);
+  return (
+    <div className="ai-msg-meta">
+      {metaParts.map((part, pi) => (
+        <React.Fragment key={pi}>
+          {pi > 0 && " · "}
+          {part}
+        </React.Fragment>
+      ))}
+      <span className="grow" />
+      <button
+        type="button"
+        className="text"
+        onClick={(e) => actions.copyText(item.text, e.currentTarget, t("Content"))}
+      >
+        {t("Copy")}
+      </button>
+    </div>
+  );
+}
+
+/** A finished reply; `children` goes under it. */
+function Reply({ item, children }: { item: AiAssistantItem; children?: React.ReactNode }) {
+  return (
+    <div className="ai-msg-bot">
+      <div className="ai-output">
+        <MarkdownView text={item.text} />
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** The lookups of a finished turn as one line, which says what they looked at and unfolds to each of them. */
+function Steps({ steps }: { steps: StepItem[] }) {
+  const lookups = steps.filter((x) => x.role === "tool");
+  return (
+    <details className="ai-tool ai-steps">
+      <summary>
+        <b>{t("{n} {n:lookup|lookups}", { n: lookups.length })}</b>
+        <span className="ai-steps-what">{[...new Set(lookups.map((x) => x.label))].join(" · ")}</span>
+      </summary>
+      <div className="ai-steps-body">
+        {steps.map((x, i) => (x.role === "tool" ? <ToolRow key={i} item={x} /> : <Reply key={i} item={x} />))}
+      </div>
+    </details>
+  );
+}
+
 /**
  * The thread's finished messages. A streamed chunk renders the view around them again; memo keeps their elements,
  * so they are not reconciled once per chunk. With `fullMeta`, a reply's meta line marks its counts as tokens and ends
- * in the time it came.
+ * in the time it came. The lookups of a finished turn are put together (aiTurns.ts).
  */
 const Messages = memo(function Messages({
   threadId,
@@ -182,7 +255,9 @@ const Messages = memo(function Messages({
 }) {
   const statusOf = new Map<string, AiActionStatus>();
   for (const x of items) if (x.role === "action") statusOf.set(x.actionId, x.status);
-  return items.map((item, idx) => {
+  return turnParts(items, running).map((part) => {
+    if ("steps" in part) return <Steps key={`steps-${part.at}`} steps={part.steps} />;
+    const { item, at: idx } = part;
     if (item.role === "user") {
       return <UserMessage key={idx} threadId={threadId} item={item} />;
     }
@@ -219,45 +294,12 @@ const Messages = memo(function Messages({
         />
       );
     }
-    if (item.role === "assistant") {
-      const metaParts: React.ReactNode[] = [];
-      if (item.model)
-        metaParts.push(
-          <span key="m" className="mono">
-            {item.model}
-          </span>,
-        );
-      if (item.ms) metaParts.push(fmtMs(item.ms));
-      if (item.usage) {
-        const input = fmtCompact(item.usage.prompt_tokens);
-        const output = fmtCompact(item.usage.completion_tokens);
-        metaParts.push(fullMeta ? t("{input}→{output} tok", { input, output }) : `${input}→${output}`);
-      }
-      if (fullMeta && item.at) metaParts.push(item.at);
+    if (item.role === "assistant")
       return (
-        <div key={idx} className="ai-msg-bot">
-          <div className="ai-output">
-            <MarkdownView text={item.text} />
-          </div>
-          <div className="ai-msg-meta">
-            {metaParts.map((part, pi) => (
-              <React.Fragment key={pi}>
-                {pi > 0 && " · "}
-                {part}
-              </React.Fragment>
-            ))}
-            <span className="grow" />
-            <button
-              type="button"
-              className="text"
-              onClick={(e) => actions.copyText(item.text, e.currentTarget, t("Content"))}
-            >
-              {t("Copy")}
-            </button>
-          </div>
-        </div>
+        <Reply key={idx} item={item}>
+          {part.answer && <ReplyMeta item={item} actions={actions} fullMeta={fullMeta} />}
+        </Reply>
       );
-    }
     return null;
   });
 });

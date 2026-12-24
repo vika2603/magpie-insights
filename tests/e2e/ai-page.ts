@@ -22,7 +22,7 @@ import {
   tmpDir,
   waitFor,
 } from "./harness.ts";
-import { attached, composer, frameWhere, shot } from "./helpers.ts";
+import { attached, composer, frameWhere, saveThreads, shot } from "./helpers.ts";
 
 export function registerAiPageTests(): void {
   test("a streamed AI reply parses only itself: the finished messages before it are not parsed again per chunk", async () => {
@@ -1396,5 +1396,82 @@ export function registerAiPageTests(): void {
       assert.deepEqual(pageErrors, [], c.name);
       assert.deepEqual(consoleErrors, [], c.name);
     }
+  });
+
+  test("a turn of many lookups shows its answer right under the question, with the lookups in one line that unfolds to each, on a wide page and a phone", async () => {
+    clearErrors();
+    const now = Date.now();
+    const labels = ["Query usage statistics", "Read magpie configuration", "Inspect sessions and request records"];
+    const lookups = Array.from({ length: 18 }, (_, i) => [
+      ...(i % 6 ? [] : [{ role: "assistant", text: `Next, part ${i / 6 + 1}.`, model: "claude-sonnet-5-5", ms: 1200 }]),
+      {
+        role: "tool",
+        name: "query_usage",
+        label: labels[i % 3],
+        plain: `Query usage · day ${i + 1}`,
+        args: { period: "7d" },
+        ms: 1045,
+        summary: "12 requests",
+        detail: "{}",
+      },
+    ]).flat();
+    const answer = { role: "assistant", text: "**team-alpha** spent the most.", model: "claude-sonnet-5-5", ms: 4000 };
+    const talk = {
+      id: "10a6ca1d",
+      title: "Who spent most",
+      model: "claude-sonnet-5-5",
+      items: [{ role: "user", text: "Which key spent the most this week?" }, ...lookups, answer],
+      messages: [{ role: "user", content: "Which key spent the most this week?" }],
+      createdAt: now,
+      updatedAt: now,
+      running: false,
+      error: "",
+    };
+    await saveThreads([talk]);
+    for (const [width, height, lang] of [
+      [1316, 900, "en"],
+      [390, 844, "zh"],
+    ] as const) {
+      await setViewport(width, height, width < 500);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=ai&thread=10a6ca1d&lang=${lang}&theme=light`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-steps"))`));
+      const seen = await evalIn<Record<string, unknown>>(`(() => {
+        const stream = document.querySelector(".ai-stream");
+        const steps = stream.querySelector(".ai-steps");
+        const box = (e) => e.getBoundingClientRect();
+        return {
+          parts: [...stream.children].map((x) => x.className.split(" ").at(-1)),
+          count: steps.querySelector("summary b").textContent,
+          what: steps.querySelector(".ai-steps-what").textContent,
+          whatShows: box(steps.querySelector(".ai-steps-what")).width > 120,
+          oneLine: box(steps.querySelector("summary")).height < 30,
+          wide: document.getElementById("ai-scroll").scrollWidth - document.getElementById("ai-scroll").clientWidth,
+          apart: box(stream.querySelector(":scope > .ai-msg-bot")).top - box(stream.querySelector(".ai-msg-user")).bottom < 90,
+          metas: stream.querySelectorAll(":scope > .ai-msg-bot .ai-msg-meta").length,
+        };
+      })()`);
+      assert.deepEqual(seen, {
+        parts: ["ai-msg-user", "ai-steps", "ai-msg-bot"],
+        count: lang === "zh" ? "查了 18 项" : "18 lookups",
+        what: labels.join(" · "),
+        whatShows: true,
+        oneLine: true,
+        wide: 0,
+        apart: true,
+        metas: 1,
+      });
+      await shot(`steps-${width}-light-${lang}`);
+      await evalIn(`document.querySelector(".ai-steps > summary").click()`);
+      assert.deepEqual(
+        await evalIn(`(() => {
+          const rows = [...document.querySelectorAll(".ai-steps-body > .ai-tool")];
+          return [rows.length, rows[0].querySelector("b").textContent, rows[0].querySelector(".faint").textContent, document.querySelectorAll(".ai-steps-body > .ai-msg-bot").length];
+        })()`),
+        [18, "Query usage · day 1", lang === "zh" ? "1.0 秒" : "1.0s", 3],
+      );
+      await shot(`steps-open-${width}-light-${lang}`);
+    }
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
   });
 }

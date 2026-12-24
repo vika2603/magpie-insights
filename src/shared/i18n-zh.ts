@@ -51,6 +51,7 @@ export const ZH: Record<string, string> = {
   "Executing: {title}…": "正在执行：{title}…",
   "Waiting for your confirmation…": "等待你确认…",
   "Replying…": "正在回复…",
+  "{n} {n:lookup|lookups}": "查了 {n} 项",
   "New messages": "有新内容",
   "Go to the latest message": "回到最新内容",
   "{what} · Click to view": "{what} · 点击查看",
