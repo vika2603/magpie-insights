@@ -111,6 +111,41 @@ test("groups and providers: added, removed and renamed items, a provider turned 
   assert.equal(h.coverage().settings.readings, 30);
 });
 
+test("a model the vendor adds is no change until magpie offers it, and readings that kept every listed model are dropped", (t) => {
+  const file = path.join(tmpDir(t), "config-history.json");
+  const reading = (at, models) => ({ at, items: { p: { name: "P", fields: { models } } } });
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      version: 1,
+      sections: { providers: [reading(500, ["a", "b", "old"])], settings: [reading(500, [])] },
+      decisions: [{ at: 500, tool: "manage_provider", title: "x", status: "done", subject: "P" }],
+    }),
+  );
+  const h = new ConfigHistory(file);
+  assert.deepEqual(Object.keys(h.coverage()), ["settings"]);
+  const note = (at, models, extra = {}) =>
+    h.noteAnswer("admin/providers", { providers: [{ id: "p", name: "P", models, ...extra }] }, { at });
+  note(1000, [{ id: "a", on: true }]);
+  note(2000, [
+    { id: "a", on: true },
+    { id: "new", on: false },
+  ]);
+  assert.deepEqual(h.changes(0, 9000), []);
+  note(
+    3000,
+    [
+      { id: "a", on: true },
+      { id: "new", on: true },
+    ],
+    { switchOnly: true },
+  );
+  assert.deepEqual(h.changes(0, 9000)[0].fields, [
+    { field: "models", added: ["new"], removed: [] },
+    { field: "switchOnly", before: null, after: true },
+  ]);
+});
+
 test("a history bound to one magpie address keeps no reading sent to another", () => {
   const h = new ConfigHistory(null, "http://127.0.0.1:3425");
   h.noteAnswer(

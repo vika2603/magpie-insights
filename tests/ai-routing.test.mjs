@@ -193,7 +193,7 @@ test("explain_routing without an admin key: the group's members and why one is s
     assert.equal(res.target, "group/g1");
     assert.deepEqual(res.group.members, [
       { model: "nomi-1/claude/opus", detail: "Nomi · Opus · Claude Code" },
-      { model: "claude/opus", notServed: "Claude Code is off now" },
+      { model: "claude/opus", notServed: "Claude Code: switched off" },
     ]);
     assert.deepEqual([res.group.routing, res.group.context], ["smart", "272k"]);
     assert.deepEqual(
@@ -213,8 +213,8 @@ test("explain_routing without an admin key: the group's members and why one is s
     const findings = res.findings.join("\n");
     for (const f of [
       /The session's latest request took 2 tries: claude\/opus → nomi-1\/claude\/opus/,
-      /1 of 2 members are not served now and are skipped: claude\/opus \(Claude Code is off now\)/,
-      /Provider claude is switched off/,
+      /1 of 2 members are not among the models magpie lists as served now: claude\/opus \(Claude Code: switched off\)/,
+      /Provider claude gets no request: switched off/,
       /x@a cools down until/,
       /CI runner is read-only/,
       /magpie refused 1 of this key's requests for group\/g1/,
@@ -258,7 +258,10 @@ test("explain_routing with an admin key reads the key's model list and spent lim
     });
     const res = await run("explain_routing", { model: "group/g1", key: "Nine" }, magpie, routingLedger());
     assert.deepEqual(res.group.members, [{ model: "nomi-1/claude/opus" }]);
-    assert.deepEqual(res.providers, [{ id: "nomi-1", name: "Nomi", on: true, ready: true, routing: "order" }]);
+    assert.deepEqual(
+      res.providers.map((p) => [p.id, p.name, p.on, p.state, p.routing]),
+      [["nomi-1", "Nomi", true, "on", "order"]],
+    );
     assert.deepEqual([res.key.models, res.key.modelScopeAllows], [["codex/*"], false]);
     const findings = res.findings.join("\n");
     assert.match(findings, /Nine has spent its day limit/);
@@ -300,3 +303,85 @@ test("explain_routing shows a group whose id is one of the CLI's group verbs, an
     const groupRuns = cli.ran().filter((args) => args.startsWith("group"));
     assert.deepEqual(groupRuns, ["group show template"], "the id goes after show, never as the verb");
   }));
+
+const TWO_PROVIDERS = `Nomi          nomi-1    magpie.example.com         ● ${SECRET}                    54 of 54 models · fetched 1m ago
+  Claude Code   claude    api.anthropic.com          ● signed in as owner@example.com      4 of 16 models · fetched 5m ago
+`;
+
+/** explain_routing with the CLI answering `answers`, the gateway listing `models` and the requests of `rows`. */
+function explainer(t, answers, { models = [], rows = [] } = {}) {
+  const cli = fakeCli(t, { providers: TWO_PROVIDERS, ...answers });
+  const magpie = stubMagpie({
+    accounts: async () => ({ data: ACCOUNTS }),
+    trace: async () => ({ routes: [] }),
+    routeEvents: async () => ({ routes: [] }),
+    models: async () => models,
+  });
+  return async (args) => {
+    const res = await run("explain_routing", args, magpie, ledgerOf(rows), cli.bin);
+    return { ...res, all: res.findings.join("\n") };
+  };
+}
+
+test("explain_routing says a provider kept to its agent's sign-in refuses requests, for a model of it and for a group's member", async (t) => {
+  const explain = explainer(t, {
+    "accounts switch-only claude":
+      "on · magpie only switches Claude Code's sign-in; it serves no requests on the Claude accounts",
+    "group show g1": GROUP,
+  });
+  const model = await explain({ model: "claude/claude-opus-5-6" });
+  assert.match(model.all, /Provider claude gets no request: kept to Claude Code's own sign-in \(switch-only\)/);
+  assert.match(model.notes.join(" "), /manage_provider action=switch-only value=off/);
+  assert.doesNotMatch(model.all, /still passes a request/);
+  const group = await explain({ group: "g1" });
+  assert.match(group.all, /claude\/opus \(Claude Code: kept to Claude Code's own sign-in \(switch-only\)\)/);
+});
+
+test("explain_routing puts the requests a group answered before magpie's word that none of its members is served", async (t) => {
+  const at = Date.now() - 2 * HOUR;
+  const answered = { req: "group/g2", model: "opus", provider: "nomi-1", providerAccount: "", providerKeyId: "fp1" };
+  const explain = explainer(
+    t,
+    {
+      "group show g2": [
+        "Latest  group/g2",
+        "  routing   smart",
+        "  models    1 nomi-1/opus-latest  not served now, skipped",
+      ].join("\n"),
+    },
+    { rows: [req(at, answered), req(at + 1000, answered), req(at + 2000, { ...answered, status: 500, err: "down" })] },
+  );
+  const res = await explain({ group: "g2" });
+  assert.equal(res.group.members[0].notServed, "not served");
+  assert.match(res.findings[0], /^2 requests for group\/g2 were answered in the last 24 hours, the latest at /);
+  assert.match(res.findings[1], /^None of group\/g2's members is among the models magpie lists as served now/);
+  assert.doesNotMatch(res.all, /fail/);
+});
+
+test("explain_routing tells a disabled model from one not in the gateway's list, and counts only its own provider's requests", async (t) => {
+  const at = Date.now() - HOUR;
+  const own = { req: "claude/opus", model: "opus", provider: "claude", providerAccount: "x@a" };
+  const other = {
+    req: "nomi-1/codex/gpt",
+    model: "codex/gpt",
+    provider: "nomi-1",
+    providerAccount: "",
+    providerKeyId: "fp1",
+  };
+  const explain = explainer(
+    t,
+    {
+      "accounts switch-only claude": "off · magpie serves requests on the Claude accounts that are on",
+      "model disabled": "nomi-1/*fable*  nomi-1/fable-5\n",
+    },
+    { models: ["nomi-1/codex/gpt", "nomi-1/opus"], rows: [req(at, other), req(at + 1000, own)] },
+  );
+  assert.match((await explain({ model: "nomi-1/fable-5" })).all, /nomi-1\/fable-5 is disabled in magpie/);
+  const unlisted = await explain({ model: "claude/opus" });
+  assert.match(unlisted.findings[0], /^1 requests for claude\/opus were answered/);
+  assert.match(unlisted.all, /claude\/opus is not in the gateway's general model list/);
+  assert.deepEqual((await explain({ model: "nomi-1/opus" })).findings, []);
+  // A name with no provider of magpie's before it is asked of every provider; one with a provider, of that one.
+  assert.equal((await explain({ model: "codex/gpt" })).last24h[0].requests, 1);
+  assert.equal((await explain({ model: "claude/codex/gpt" })).last24h, undefined);
+});

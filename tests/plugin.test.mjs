@@ -1636,7 +1636,18 @@ test("account alias mapping, the render_chart tool and front-end bundle assembly
   );
   assert.deepEqual(cfg.keys[0].accounts, ["@team-core", "!@team-core", "claude/!5 · 12-30"]);
   // section all counts a provider's models; section providers lists them
-  assert.deepEqual(cfg.providers, [{ id: "or", name: "OpenRouter", fallback: ["claude/x"], modelCount: 1 }]);
+  assert.deepEqual(cfg.providers, [
+    {
+      id: "or",
+      name: "OpenRouter",
+      on: true,
+      state: "on",
+      routing: "smart",
+      fallback: ["claude/x"],
+      exposedModels: 1,
+      listedModels: 1,
+    },
+  ]);
   // as the model is sent them, without the fields that are not set
   assert.deepEqual(JSON.parse(JSON.stringify(cfg.routingGroups)), [
     { id: "fast", name: "Fast", members: ["or/a/b"], stays: "turn" },

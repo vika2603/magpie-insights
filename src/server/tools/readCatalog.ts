@@ -6,13 +6,14 @@
 import { msg, t } from "../../shared/i18n.ts";
 import { currentNames } from "../lookup.ts";
 import type { Magpie } from "../magpie.ts";
-import { activeCooldowns, maskDeep, maskKeys, pctNum, round, safeErrorMessage } from "../util.ts";
+import { activeCooldowns, maskKeys, pctNum, round, safeErrorMessage } from "../util.ts";
 import { causeForAi } from "../views/attention.ts";
 import { fetchTrace } from "../views/common.ts";
 import { anomalies, usage } from "../views/index.ts";
-import { runMagpieCli } from "./cli.ts";
-import { type CliGroupMember, parseGroups, parseProviders } from "./configCli.ts";
+import { canRunCli, runMagpieCli } from "./cli.ts";
+import { type CliGroupMember, parseGroups } from "./configCli.ts";
 import { RESULT_CHARS } from "./fit.ts";
+import { readProviders, stateNotes } from "./providers.ts";
 import { viewContext } from "./read.ts";
 import type { ReadToolSpec, ToolContext, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
@@ -85,8 +86,6 @@ const INFO_LABELS = new Set([
   "fallback-for-others",
 ]);
 
-const canCli = ({ magpie, bin }: Pick<ToolContext, "magpie" | "bin">): boolean => !magpie.remote && Boolean(bin);
-
 /** A CLI read's lines, or null when it fails; `err` gets magpie's reason. */
 async function cliLines(bin: string, args: string[]): Promise<{ lines: string[] } | { err: string }> {
   const r = await runMagpieCli(args, { bin, timeoutMs: 10000 });
@@ -94,7 +93,7 @@ async function cliLines(bin: string, args: string[]): Promise<{ lines: string[] 
   return { lines: r.stdout.split("\n").filter((l) => l.trim()) };
 }
 
-const textOf = (r: { lines: string[] } | { err: string }): string => ("lines" in r ? r.lines.join("\n") : "");
+const _textOf = (r: { lines: string[] } | { err: string }): string => ("lines" in r ? r.lines.join("\n") : "");
 
 /** An address without its user information, query or fragment, which may hold credentials. */
 export function safeUrl(v: string): string {
@@ -154,38 +153,6 @@ export function parseDisabled(text: string): string[] {
 }
 
 /* ------------------------------ inspect_provider ------------------------------ */
-
-/** A provider as `magpie providers` lists it, with its models cell as counts. */
-export interface ListedProvider {
-  id: string;
-  name: string;
-  host: string;
-  on: boolean;
-  /** "on", or why it is not, as magpie words it: "switched off", "needs a project or an API key". */
-  state: string;
-  exposedModels?: number;
-  listedModels?: number;
-  fetched?: string;
-  usedBy?: string;
-}
-
-/** The providers `magpie providers` lists (parseProviders), its "3 of 5 models · fetched 2m ago" read as counts. */
-export function listedProviders(text: string): ListedProvider[] {
-  return parseProviders(text).map(({ models, state, ...p }) => {
-    const m = models ? /^(\d+)(?: of (\d+))? models?(?: · fetched (.+))?$/.exec(models) : null;
-    return {
-      ...p,
-      state: p.on ? "on" : state || "off",
-      ...(m
-        ? {
-            exposedModels: Number(m[1]),
-            ...(m[2] ? { listedModels: Number(m[2]) } : {}),
-            ...(m[3] ? { fetched: m[3].trim() } : {}),
-          }
-        : {}),
-    };
-  });
-}
 
 /** One provider as `magpie provider show <id>` shows it. */
 export interface ShownProvider {
@@ -259,48 +226,6 @@ export function groupsWith(text: string, pid: string): { group: string; routing:
   });
 }
 
-/** The fields of a provider in magpie's management API that are passed on; the rest may hold its keys. */
-interface AdminProvider {
-  id: string;
-  name?: string;
-  preset?: string;
-  off?: boolean;
-  ready?: boolean;
-  routing?: string;
-  fallback?: string[];
-  maxConcurrency?: number;
-  patience?: unknown;
-  models?: (string | { id?: string })[];
-}
-
-function adminFacts(p: AdminProvider) {
-  const models = (p.models || []).flatMap((m) => {
-    const id = typeof m === "string" ? m : m?.id;
-    return id ? [{ id }] : [];
-  });
-  return maskDeep({
-    id: p.id,
-    name: p.name || p.id,
-    ...(p.preset ? { preset: p.preset } : {}),
-    on: !p.off,
-    ...(typeof p.ready === "boolean" ? { ready: p.ready } : {}),
-    routing: p.routing || "smart",
-    fallback: p.fallback?.length ? p.fallback : [],
-    ...(p.maxConcurrency ? { maxConcurrency: p.maxConcurrency } : {}),
-    ...(typeof p.patience === "string" && p.patience ? { patience: p.patience } : {}),
-    models,
-  });
-}
-
-async function adminProviders(magpie: Magpie): Promise<AdminProvider[] | { error: string }> {
-  try {
-    const { providers = [] } = await magpie.adminRead<{ providers?: AdminProvider[] }>("providers");
-    return providers;
-  } catch (e) {
-    return { error: safeErrorMessage(e) };
-  }
-}
-
 /**
  * Shortens `res` by the reducers in order until its JSON fits RESULT_CHARS; each that changes it notes what it left
  * out in `res.leftOut`.
@@ -344,40 +269,17 @@ interface ProviderDetailResult {
 type ProviderResult = ProviderListResult | ProviderDetailResult;
 
 async function providerList(ctx: ToolContext): Promise<ProviderListResult> {
-  const { magpie, bin } = ctx;
-  const admin = magpie.hasAdmin ? await adminProviders(magpie) : null;
-  const listed = canCli(ctx) ? listedProviders(textOf(await cliLines(bin, ["providers"]))) : [];
-  const fromAdmin = Array.isArray(admin) ? admin : [];
-  const ids = [...new Set([...listed.map((p) => p.id), ...fromAdmin.map((p) => p.id)])];
-  const providers = ids.map((id) => {
-    const cli = listed.find((p) => p.id === id);
-    const api = fromAdmin.find((p) => p.id === id);
-    const facts = api ? adminFacts(api) : null;
-    return {
-      ...(cli ?? { id, name: facts?.name || id, on: facts?.on ?? true, state: facts?.on === false ? "off" : "on" }),
-      ...(facts
-        ? {
-            ...(facts.ready !== undefined ? { ready: facts.ready } : {}),
-            routing: facts.routing,
-            ...(facts.fallback.length ? { fallback: facts.fallback } : {}),
-            ...(cli ? {} : { exposedModels: facts.models.length }),
-          }
-        : {}),
-    };
-  });
-  const source = [listed.length ? "magpie providers (CLI)" : "", fromAdmin.length ? "management API" : ""]
-    .filter(Boolean)
-    .join(" + ");
+  const { providers, source, error } = await readProviders(ctx);
   const res: ProviderListResult = {
-    providers,
-    source: source || "none",
-    note: "Give `provider` for one provider's endpoints, models and whether each is in the gateway's model list, the routing groups it is in, its per-account routing settings and its last hour of traffic. state is on, or why requests don't use it (switched off: kept, but no agent or request uses it).",
+    // Model names are left to one provider's own answer.
+    providers: providers.map(({ models: _, ...p }) => p),
+    source,
+    note: [
+      "Give `provider` for one provider's endpoints, models and whether each is in the gateway's model list, the routing groups it is in, its per-account routing settings and its last hour of traffic. state is on, or why requests don't use it (switched off: kept, but no agent or request uses it).",
+      ...stateNotes(providers),
+    ].join(" "),
+    ...(error ? { error } : {}),
   };
-  if (!providers.length)
-    res.error =
-      admin && !Array.isArray(admin)
-        ? admin.error
-        : "Providers can't be read here: the plugin has no admin key and the magpie CLI cannot run here.";
   return fit(res, [
     (r) => {
       const n = r.providers.length - 30;
@@ -394,9 +296,9 @@ async function providerDetail(
   allModels: boolean,
 ): Promise<ProviderDetailResult | ToolError> {
   const { magpie, bin, ledger } = ctx;
-  const cli = canCli(ctx);
-  const [admin, show, groups, disabled, served] = await Promise.all([
-    magpie.hasAdmin ? adminProviders(magpie) : Promise.resolve(null),
+  const cli = canRunCli(ctx);
+  const [read, show, groups, disabled, served] = await Promise.all([
+    readProviders(ctx),
     cli ? cliLines(bin, ["provider", "show", pid]) : Promise.resolve(null),
     cli ? cliLines(bin, ["groups"]) : Promise.resolve(null),
     cli ? cliLines(bin, ["model", "disabled"]) : Promise.resolve(null),
@@ -405,39 +307,17 @@ async function providerDetail(
       () => null,
     ),
   ]);
-  const api = Array.isArray(admin) ? admin.find((p) => p.id === pid) : undefined;
   const shown = show && "lines" in show ? parseProviderShow(show.lines.join("\n")) : null;
-  if (!api && !shown) {
+  const listed = read.providers.find((p) => p.id === pid);
+  if (!listed && !shown) {
     if (show && "err" in show) return { error: show.err };
-    if (admin && !Array.isArray(admin)) return { error: admin.error };
-    if (!cli && !magpie.hasAdmin)
-      return {
-        error:
-          "Providers can't be read here: the plugin has no admin key and the magpie CLI cannot run here. Ask the user to add an admin key in Insights' settings.",
-      };
-    return { error: `No provider "${pid}". Call inspect_provider without provider to list them.` };
+    return { error: read.error ?? `No provider "${pid}". Call inspect_provider without provider to list them.` };
   }
-  const facts = api ? adminFacts(api) : null;
-  const name = shown?.name || facts?.name || pid;
-  const listed = cli ? listedProviders(textOf(await cliLines(bin, ["providers"]))).find((p) => p.id === pid) : null;
-  const on = listed ? listed.on : (facts?.on ?? true);
+  const { models: exposedIds = [], ...facts } = listed ?? { id: pid, name: shown?.name || pid, on: true, state: "on" };
+  const { name, on, state } = facts;
   const res: ProviderDetailResult = {
-    provider: {
-      id: pid,
-      name,
-      on,
-      state: listed?.state ?? (on ? "on" : "off"),
-      ...(facts
-        ? {
-            ...(facts.ready !== undefined ? { ready: facts.ready } : {}),
-            routing: facts.routing,
-            fallback: facts.fallback,
-            ...(facts.maxConcurrency ? { maxConcurrency: facts.maxConcurrency } : {}),
-            ...(facts.patience ? { patience: facts.patience } : {}),
-          }
-        : {}),
-    },
-    notes: [SERVED_NOTE],
+    provider: facts,
+    notes: [SERVED_NOTE, ...stateNotes([facts])],
   };
   const leftOut = new Set<string>();
   if (shown) {
@@ -458,7 +338,7 @@ async function providerDetail(
   const disabledList = disabled && "lines" in disabled ? parseDisabled(disabled.lines.join("\n")) : [];
   const exposed: { id: string; name?: string }[] = shown?.models.length
     ? [...shown.models]
-    : (facts?.models || []).map((m) => ({ id: m.id }));
+    : exposedIds.map((id) => ({ id }));
   if (shown && served) {
     // The gateway's list names every exposed model of a provider that is on, so it fills in those the view cut.
     for (const id of served) if (id.startsWith(`${pid}/`) && !exposed.some((m) => m.id === id)) exposed.push({ id });
@@ -466,7 +346,7 @@ async function providerDetail(
   const whyNot = (id: string): string | undefined => {
     const entry = disabledList.find((d) => disabledBy(d, id));
     if (entry) return `disabled in magpie (matches "${entry}")`;
-    return on ? undefined : `provider ${listed?.state || "switched off"}`;
+    return on ? undefined : `provider ${state}`;
   };
   const cap = allModels ? 150 : 25;
   const modelRows = exposed.map((m) => {
@@ -475,9 +355,10 @@ async function providerDetail(
     return { ...m, ...(inList !== null ? { inGatewayList: inList } : {}), ...(why ? { why } : {}) };
   });
   const totalExposed = Math.max(shown?.summary?.exposed ?? 0, exposed.length);
+  const listedByVendor = shown?.summary?.listed ?? facts.listedModels;
   res.models = {
     exposed: totalExposed,
-    ...(shown?.summary ? { listedByVendor: shown.summary.listed } : {}),
+    ...(listedByVendor === undefined ? {} : { listedByVendor }),
     ...(shown?.summary?.from ? { from: shown.summary.from } : {}),
     ...(shown?.summary?.fetched ? { fetched: shown.summary.fetched } : {}),
     ...(served ? { inGatewayList: modelRows.filter((m) => m.inGatewayList).length } : {}),
@@ -743,7 +624,7 @@ async function inspectModels(args: Record<string, unknown>, ctx: ToolContext): P
   let what = asked || "catalog";
   if (!asked && agent) what = "visibility";
   else if (!asked && ref) what = "settings";
-  const cli = canCli(ctx);
+  const cli = canRunCli(ctx);
   const needsCli =
     "This part is read with the local magpie CLI, which cannot run here (magpie is on another computer).";
   let catalog: CatalogModel[] | null = null;
@@ -802,11 +683,11 @@ async function inspectModels(args: Record<string, unknown>, ctx: ToolContext): P
       res.notes.push("Give agent for the models one agent is shown and why the others are not.");
       return res;
     }
-    const [r, vis, disabled, providers] = await Promise.all([
+    const [r, vis, disabled, { providers }] = await Promise.all([
       cliLines(bin, ["models", agent]),
       cliLines(bin, ["visible"]),
       cliLines(bin, ["model", "disabled"]),
-      cliLines(bin, ["providers"]),
+      readProviders(ctx),
     ]);
     if ("err" in r) return { error: r.err };
     const { shown, why } = parseAgentModels(r.lines.join("\n"));
@@ -817,11 +698,10 @@ async function inspectModels(args: Record<string, unknown>, ctx: ToolContext): P
     if (ref) {
       const targets = resolveModel(ref, [...new Set([...ids, ...shown])]);
       const disabledList = "lines" in disabled ? parseDisabled(disabled.lines.join("\n")) : [];
-      const listed = listedProviders(textOf(providers));
       res.model = {
         asked: ref,
         matches: targets.slice(0, 6).map((id) => {
-          const provider = listed.find((p) => id.startsWith(`${p.id}/`));
+          const provider = providers.find((p) => id.startsWith(`${p.id}/`));
           const entry = disabledList.find((d) => disabledBy(d, id));
           return {
             id,
@@ -832,6 +712,7 @@ async function inspectModels(args: Record<string, unknown>, ctx: ToolContext): P
           };
         }),
       };
+      res.notes.push(...stateNotes(providers.filter((p) => targets.some((id) => id.startsWith(`${p.id}/`)))));
       if (!targets.length) res.notes.push(`No model id in the gateway's list or the agent's list has "${ref}" in it.`);
     }
     res.shown = shown.length > 120 ? shown.slice(0, 120) : shown;

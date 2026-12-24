@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { promisify } from "node:util";
 import { t } from "../../shared/i18n.ts";
 import { maskDeep, maskKeys } from "../util.ts";
-import type { CliResult } from "./types.ts";
+import type { CliResult, ToolContext } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -109,6 +109,12 @@ export const SAFE_AGENTS: ReadonlySet<string> = new Set([
 ]);
 
 const APP_BIN = "/Applications/magpie.app/Contents/MacOS/magpie";
+
+/** The magpie a tool asks, and the CLI executable when there is one. */
+export type CliContext = Pick<ToolContext, "magpie"> & { bin?: string };
+
+/** Whether the CLI can say anything of the magpie the tools ask: it knows only this computer's. */
+export const canRunCli = ({ magpie, bin }: CliContext): boolean => !magpie.remote && Boolean(bin);
 
 /** The local magpie executable: the one magpie's plugin host names in MAGPIE_EXE, else the app bundle; empty when
  * neither exists. */

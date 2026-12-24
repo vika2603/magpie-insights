@@ -3,7 +3,7 @@
 import { t } from "../../../shared/i18n.ts";
 import type { ActionImpactLine } from "../../../shared/types.ts";
 import { cliRead, parseRoutingGroup } from "../change.ts";
-import { parseProviders } from "../configCli.ts";
+import { readProviders } from "../providers.ts";
 import type { ChangeDraft, WritePlanContext } from "../types.ts";
 
 /** The model this assistant's requests ask for, and the models and providers that serve it; null when unknown. */
@@ -37,14 +37,9 @@ export async function selfServing(ctx: WritePlanContext): Promise<SelfServing | 
     }
   }
   if (!members) return { model, members, providers: null };
-  // A member whose provider is switched off serves nothing, so it doesn't carry the turn's requests.
-  const off = new Set(
-    ctx.cli && ctx.bin
-      ? parseProviders((await cliRead(ctx.bin, ["providers"])) ?? "")
-          .filter((p) => !p.on)
-          .map((p) => p.id)
-      : [],
-  );
+  // A member whose provider is not in use serves nothing, so it doesn't carry the turn's requests.
+  const { providers } = await readProviders(ctx);
+  const off = new Set(providers.filter((p) => !p.on).map((p) => p.id));
   return { model, members, providers: [...new Set(members.map(providerOf))].filter((x) => !off.has(x)) };
 }
 

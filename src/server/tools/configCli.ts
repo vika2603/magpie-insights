@@ -1,13 +1,14 @@
-// magpie CLI listings as JSON for the assistant's configuration reads: the gateway keys, account groups, providers,
+// magpie CLI listings as JSON for the assistant's configuration reads: the gateway keys, account groups,
 // routing groups and agents, which the CLI prints as aligned columns only, and the settings it gives as JSON. Credentials in them are
 // left out, not only masked: the model has no use for them.
 
 import { readableSetting, runMagpieCli } from "./cli.ts";
 
 /** Cells of a line of an aligned CLI listing: columns are two or more spaces apart. */
-const cellsOf = (line: string): string[] => line.trim().split(/\s{2,}/);
+export const cellsOf = (line: string): string[] => line.trim().split(/\s{2,}/);
 
-const lines = (text: string): string[] => text.split("\n").filter((l) => l.trim());
+/** The lines of a listing with something on them. */
+export const linesOf = (text: string): string[] => text.split("\n").filter((l) => l.trim());
 
 /** Columns of `magpie gateway-key list` the model is given; GATEWAY KEY, the masked key itself, is left out. */
 const KEY_COLUMNS: Record<string, string> = {
@@ -31,7 +32,7 @@ function tableOf(
   text: string,
   fields: Readonly<Record<string, string>>,
 ): { rows: Record<string, string>[]; unparsed: number } | null {
-  const all = lines(text);
+  const all = linesOf(text);
   const at = all.findIndex((l) => /^\s*ID\s{2,}NAME\b/.test(l));
   if (at < 0) return null;
   const header = cellsOf(all[at]);
@@ -86,39 +87,6 @@ export function parseAccountGroups(text: string): CliAccountGroup[] | null {
   }));
 }
 
-export interface CliProvider {
-  name: string;
-  id: string;
-  host: string;
-  on: boolean;
-  /** Why it is off, as the CLI words it; left out when on, where the cell names its key or sign-in. */
-  state?: string;
-  models?: string;
-  usedBy?: string;
-}
-
-/** `magpie providers`: on (●) or off (○), its models' summary and the agents that use it. */
-export function parseProviders(text: string): CliProvider[] {
-  return lines(text).flatMap((l) => {
-    const [name, id, host, state = "", models, ...after] = cellsOf(l);
-    if (!host || !/^[●○]/.test(state)) return [];
-    const on = state.startsWith("●");
-    // A switched-off provider's "magpie provider on <id>" comes before the agents that use it.
-    const usedBy = after.find((c) => c.startsWith("←"));
-    return [
-      {
-        name,
-        id,
-        host,
-        on,
-        ...(on ? {} : { state: state.slice(1).trim() }),
-        ...(models ? { models } : {}),
-        ...(usedBy ? { usedBy: usedBy.slice(1).trim() } : {}),
-      },
-    ];
-  });
-}
-
 export interface CliGroupMember {
   model: string;
   /** Why the member is not served now: its provider is off or does not offer it. It still belongs to the group. */
@@ -146,7 +114,7 @@ function memberOf(cell: string): CliGroupMember {
 export function parseGroups(text: string): { groups: CliGroup[]; notes: string[] } {
   const groups: CliGroup[] = [];
   const notes: string[] = [];
-  for (const l of lines(text)) {
+  for (const l of linesOf(text)) {
     const [name, id = "", routingCell = "", membersCell = "", extra = ""] = cellsOf(l);
     if (!id.startsWith("group/")) {
       notes.push(l.trim());
@@ -213,7 +181,7 @@ export function parseGroupShown(text: string): CliGroupShown | null {
     const member = /^\d+\s+(\S+)\s*(.*)$/.exec(rest);
     if (section === "models" && member) {
       const detail = member[2].trim();
-      const reason = /^not served:?\s*(.*?)(?:,\s*skipped)?$/.exec(detail);
+      const reason = /^not served(?::\s*(.*?))?(?:\s+now)?(?:,\s*skipped)?$/.exec(detail);
       members.push(
         reason
           ? { model: member[1], notServed: reason[1] || "not served" }
@@ -239,7 +207,7 @@ export interface CliAgent {
 
 /** `magpie ls`: each agent, its settings (model first) and the file magpie wrote them to. */
 export function parseAgents(text: string): CliAgent[] {
-  return lines(text).flatMap((l) => {
+  return linesOf(text).flatMap((l) => {
     const [agent, ...cells] = cellsOf(l).filter((c) => c !== "·");
     if (!agent || !cells.length) return [];
     const last = cells[cells.length - 1];

@@ -13,16 +13,7 @@ import type { AccountLookup, AccountRefs, SeenAccount } from "../lookup.ts";
 import { accountRefs, currentNames, loadLookup, resolveKey, traceAccount } from "../lookup.ts";
 import type { Magpie } from "../magpie.ts";
 import { DIMENSIONS, isDimension, windowOf } from "../stats.ts";
-import {
-  activeCooldowns,
-  localDate,
-  maskDeep,
-  maskKeys,
-  modelStamp,
-  pctNum,
-  round,
-  safeErrorMessage,
-} from "../util.ts";
+import { activeCooldowns, localDate, maskKeys, modelStamp, pctNum, round, safeErrorMessage } from "../util.ts";
 import { attentionForAi, causeForAi } from "../views/attention.ts";
 import { fetchAccounts, fetchTrace, traceNames } from "../views/common.ts";
 import { filterOptions } from "../views/filter.ts";
@@ -30,15 +21,9 @@ import { failedLastHour, hubNeeds, needForAi } from "../views/hub.ts";
 import type { QuotaPace, ViewContext } from "../views/index.ts";
 import { accounts, analysis, anomalies, viewContext as queryContext, requestsView, usage } from "../views/index.ts";
 import { findRecords } from "../views/requests.ts";
-import { runMagpieCli } from "./cli.ts";
-import {
-  cliGatewayKeys,
-  cliSettings,
-  parseAccountGroups,
-  parseAgents,
-  parseGroups,
-  parseProviders,
-} from "./configCli.ts";
+import { canRunCli, runMagpieCli } from "./cli.ts";
+import { cliGatewayKeys, cliSettings, parseAccountGroups, parseAgents, parseGroups } from "./configCli.ts";
+import { readProviders, stateNotes } from "./providers.ts";
 import { fitRecords, KIND_MEANINGS, recordKeep, requestRecord } from "./requestRecord.ts";
 import type { CliResult, ReadToolSpec, ToolArgs, ToolContext, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
@@ -649,19 +634,6 @@ const getLiveTrace = defineReadTool({
     }),
 });
 
-/** The fields of a provider in magpie's management API that the assistant is given. */
-interface AdminProvider {
-  id: string;
-  name: string;
-  preset?: string;
-  off?: boolean;
-  ready?: boolean;
-  routing?: string;
-  fallback?: string[];
-  maxConcurrency?: number;
-  models?: (string | { id: string })[];
-}
-
 interface AdminRoutingGroup {
   id: string;
   name: string;
@@ -681,8 +653,8 @@ interface MagpieConfigResult {
   /** null when no route could read them; see notes. */
   accountGroups?: unknown[] | null;
   accounts?: unknown[];
-  /** The management API's providers and routing groups, or without an admin key the CLI's listing. */
   providers?: unknown;
+  /** The management API's, or without an admin key the CLI's listing. */
   routingGroups?: unknown;
   routingGroupNotes?: string[];
   agents?: unknown;
@@ -788,7 +760,7 @@ const listMagpieConfig = defineReadTool({
     const { magpie, bin } = toolCtx;
     const sec = String(args.section || "all");
     const all = sec === "all";
-    const cli = !magpie.remote && Boolean(bin);
+    const cli = canRunCli(toolCtx);
     const out: MagpieConfigResult = {};
     const notes: string[] = [];
     if (all || sec === "keys" || sec === "accounts") {
@@ -854,31 +826,16 @@ const listMagpieConfig = defineReadTool({
         });
       }
     }
-    // Providers and routing groups come from magpie's management API, the fields an assistant needs only:
-    // a provider's answer also holds its keys.
-    if (magpie.hasAdmin && (all || sec === "providers")) {
-      out.providers = await magpie
-        .adminRead<{ providers?: AdminProvider[] }>("providers")
-        .then(({ providers = [] }) =>
-          maskDeep(
-            providers.map((p) => {
-              const models = (p.models || []).map((m) => (typeof m === "string" ? m : m.id));
-              return {
-                id: p.id,
-                name: p.name,
-                preset: p.preset || undefined,
-                off: p.off || undefined,
-                ready: p.ready,
-                routing: p.routing || undefined,
-                fallback: p.fallback?.length ? p.fallback : undefined,
-                maxConcurrency: p.maxConcurrency || undefined,
-                ...(all ? { modelCount: models.length } : { models: models.slice(0, 40) }),
-                ...(!all && models.length > 40 ? { moreModels: models.length - 40 } : {}),
-              };
-            }),
-          ),
-        )
-        .catch((e: unknown) => ({ error: safeErrorMessage(e) }));
+    if ((magpie.hasAdmin || cli) && (all || sec === "providers")) {
+      const { providers, error } = await readProviders(toolCtx);
+      out.providers = error
+        ? { error }
+        : providers.map(({ models, ...p }) => ({
+            ...p,
+            ...(models && !all ? { models: models.slice(0, 40) } : {}),
+            ...(models && !all && models.length > 40 ? { moreModels: models.length - 40 } : {}),
+          }));
+      notes.push(...stateNotes(providers));
     }
     if (magpie.hasAdmin && (all || sec === "groups")) {
       out.routingGroups = await magpie
@@ -906,10 +863,6 @@ const listMagpieConfig = defineReadTool({
       // A listing the parser finds nothing in is given as its text, cut.
       const parsed = <T>(r: { ok: boolean; text: string }, list: T[]): T[] | { text: string } =>
         r.ok && list.length ? list : { text: r.text.slice(0, 3000) };
-      if (!magpie.hasAdmin && (all || sec === "providers")) {
-        const r = await cliText(["providers"]);
-        out.providers = parsed(r, parseProviders(r.text));
-      }
       if (!magpie.hasAdmin && (all || sec === "groups")) {
         const r = await cliText(["groups"]);
         const { groups, notes: groupNotes } = parseGroups(r.text);

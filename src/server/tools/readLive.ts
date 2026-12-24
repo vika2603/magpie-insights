@@ -14,10 +14,12 @@ import { DIMENSIONS, filterRows, isFailed, isProbe, isRejected, select } from ".
 import { debugFallback, localStamp, maskDeep, maskKeys, safeErrorMessage } from "../util.ts";
 import { fetchTrace, traceNames } from "../views/common.ts";
 import { accounts } from "../views/index.ts";
-import { runMagpieCli } from "./cli.ts";
+import { canRunCli, runMagpieCli } from "./cli.ts";
 import type { CliGroupMember } from "./configCli.ts";
-import { cliGatewayKeys, parseAgents, parseGroupShown, parseProviders } from "./configCli.ts";
+import { cliGatewayKeys, parseAgents, parseGroupShown } from "./configCli.ts";
+import { readProviders, stateNotes } from "./providers.ts";
 import { defineReadTool, viewContext } from "./read.ts";
+import { disabledBy, parseDisabled } from "./readCatalog.ts";
 import type { ReadToolSpec, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
 
@@ -175,15 +177,20 @@ interface RoutingResult {
   [field: string]: unknown;
 }
 
-/** Rows of the last `hours` that asked for or were served `target`, with the filters. */
-function askedRows(tb: RowTable, now: number, hours: number, target: string, filters: Record<string, string>) {
+/** What a tool asks the records for: a whole id (a group, a model with its provider), or a name any provider has. */
+interface Asked {
+  id: string;
+  whole: boolean;
+}
+
+/** Rows of the last `hours` that asked for or were served `asked`, with the filters. */
+function askedRows(tb: RowTable, now: number, hours: number, asked: Asked, filters: Record<string, string>) {
   const rows = select(tb, { start: now - hours * HOUR, end: now + 1 }, filters);
-  const lower = target.toLowerCase();
+  const id = asked.id.toLowerCase();
   return filterRows(rows, (t, i) => {
     if (isProbe(t, i)) return false;
-    const req = t.req.at(i).toLowerCase();
-    const model = t.model.at(i).toLowerCase();
-    return req === lower || model === lower || req.endsWith(`/${lower}`) || model.endsWith(`/${lower}`);
+    const ids = [t.req.at(i), `${t.provider.at(i)}/${t.model.at(i)}`].map((x) => x.toLowerCase());
+    return ids.some((x) => x === id || (!asked.whole && x.endsWith(`/${id}`)));
   });
 }
 
@@ -211,7 +218,7 @@ const explainRouting = defineReadTool({
   ),
   async execute(args, toolCtx): Promise<RoutingResult | ToolError> {
     const { magpie, ledger, bin } = toolCtx;
-    const cli = !magpie.remote && Boolean(bin);
+    const cli = canRunCli(toolCtx);
     const session = String(args.session ?? "").trim();
     const groupArg = String(args.group ?? "")
       .trim()
@@ -259,14 +266,16 @@ const explainRouting = defineReadTool({
       const r = await runMagpieCli(cmd, { bin });
       return r.ok ? r.stdout : null;
     };
-    const [tr, ac, lookup, names, groupText, providersText, agentsText, events] = await Promise.all([
+    const [tr, ac, lookup, names, groupText, listed, offered, disabledText, agentsText, events] = await Promise.all([
       fetchTrace(magpie, ledger),
       accounts(ctx),
       loadLookup(magpie),
       currentNames(magpie),
       // `group <x>` runs <x> as a verb when it is one (template, share, import …); `group show` only shows.
       isGroup ? cliOut(["group", "show", groupId]) : Promise.resolve(null),
-      target ? cliOut(["providers"]) : Promise.resolve(null),
+      target ? readProviders(toolCtx) : Promise.resolve(null),
+      target ? magpie.models().catch(debugFallback("read the gateway's model list", null)) : Promise.resolve(null),
+      target ? cliOut(["model", "disabled"]) : Promise.resolve(null),
       agentArg ? cliOut(["ls"]) : Promise.resolve(null),
       target ? magpie.routeEvents().catch(debugFallback("read magpie's route events", null)) : Promise.resolve(null),
     ]);
@@ -317,63 +326,48 @@ const explainRouting = defineReadTool({
             : "The routing group could not be read: that needs the local magpie CLI or the plugin's admin key.",
         );
     }
-    if (groupInfo) out.group = { ...groupInfo, members: members.slice(0, MAX_MEMBERS) };
-    const notServed = members.filter((m) => m.notServed);
-    if (members.length && notServed.length === members.length)
-      findings.push(
-        `No member of ${target} is served now (${notServed.map((m) => `${m.model}: ${m.notServed}`).join("; ")}): its requests fail or go to a fallback.`,
-      );
-    else if (notServed.length)
-      findings.push(
-        `${notServed.length} of ${members.length} members are not served now and are skipped: ${notServed.map((m) => `${m.model} (${m.notServed})`).join("; ")}.`,
-      );
-
     // Providers the target's requests can go to, and their state.
     const memberIds = members.map((m) => m.model);
     const providerIds = new Set((isGroup ? memberIds : [target]).map(providerOf).filter(Boolean));
+    const asked = { id: target, whole: isGroup || (listed?.providers ?? []).some((p) => p.id === providerOf(target)) };
     const recent = target
-      ? askedRows(ledger.rowsFor([{ start: Date.now() - 24 * HOUR, end: Date.now() + 1 }]), Date.now(), 24, target, {})
+      ? askedRows(ledger.rowsFor([{ start: Date.now() - 24 * HOUR, end: Date.now() + 1 }]), Date.now(), 24, asked, {})
       : null;
     if (recent) for (let k = 0; k < recent.idx.length; k++) providerIds.add(recent.tb.provider.at(recent.idx[k]));
     providerIds.delete("");
-    if (providerIds.size) {
-      if (magpie.hasAdmin) {
-        const res = await magpie
-          .adminRead<{
-            providers?: {
-              id: string;
-              name: string;
-              off?: boolean;
-              ready?: boolean;
-              routing?: string;
-              fallback?: string[];
-            }[];
-          }>("providers")
-          .catch(debugFallback("read magpie's providers", null));
-        out.providers = (res?.providers || [])
-          .filter((p) => providerIds.has(p.id))
-          .map((p) => ({
-            id: p.id,
-            name: p.name,
-            on: !p.off,
-            ready: p.ready,
-            routing: p.routing || undefined,
-            fallback: p.fallback?.length ? p.fallback : undefined,
-          }));
-      } else if (providersText) {
-        out.providers = parseProviders(providersText)
-          .filter((p) => providerIds.has(p.id))
-          .map(({ name, id, on, state, models }) => ({
-            id,
-            name,
-            on,
-            ...(state ? { state } : {}),
-            ...(models ? { models } : {}),
-          }));
-      }
-      for (const p of (out.providers as { id: string; on: boolean }[] | undefined) || [])
-        if (!p.on) findings.push(`Provider ${p.id} is switched off: nothing is sent to it.`);
+    const providers = (listed?.providers ?? []).filter((p) => providerIds.has(p.id));
+    if (providers.length) out.providers = providers.map(({ models: _, ...p }) => p);
+    if (listed?.error && providerIds.size) notes.push(`The providers' states could not be read: ${listed.error}`);
+    for (const p of providers) if (!p.on) findings.push(`Provider ${p.id} gets no request: ${p.state}.`);
+    notes.push(...stateNotes(providers));
+
+    const disabledList = parseDisabled(disabledText ?? "");
+    const disablerOf = (id: string) => disabledList.find((entry) => disabledBy(entry, id));
+    // Why a member is not served: magpie calls any provider not in use "off", and says nothing of a disabled model.
+    for (const m of members) {
+      if (!m.notServed) continue;
+      const p = providers.find((x) => !x.on && x.id === providerOf(m.model));
+      const entry = disablerOf(m.model);
+      if (p) m.notServed = `${p.name}: ${p.state}`;
+      else if (entry) m.notServed = `disabled in magpie (matches "${entry}")`;
     }
+    if (groupInfo) out.group = { ...groupInfo, members: members.slice(0, MAX_MEMBERS) };
+    const notServed = members.filter((m) => m.notServed);
+    if (notServed.length)
+      findings.push(
+        `${notServed.length === members.length ? `None of ${target}'s members is` : `${notServed.length} of ${members.length} members are not`} among the models magpie lists as served now: ${notServed.map((m) => `${m.model} (${m.notServed})`).join("; ")}.`,
+      );
+
+    const disabler = isGroup ? undefined : disablerOf(target);
+    const unlisted = target.includes("/") && offered !== null && !offered.includes(target);
+    if (disabler)
+      findings.push(
+        `${target} is disabled in magpie (matches "${disabler}"): the gateway refuses every request for it.`,
+      );
+    else if (unlisted && !isGroup && providers.some((p) => p.on && p.id === providerOf(target)))
+      findings.push(
+        `${target} is not in the gateway's general model list: at most some agents are offered it (inspect_models what=visibility with agent says whether one is). magpie still passes a request that names it on to the provider, which may refuse it.`,
+      );
 
     // Candidate accounts of those providers.
     const candidates = ac.accounts.filter((a) => providerIds.has(a.provider));
@@ -407,9 +401,9 @@ const explainRouting = defineReadTool({
     const byKey = (r: TraceRoute) => !keyArg || r.callerKey === keyArg || r.callerKeyName === keyArg;
     const byAgent = (r: TraceRoute) => !agentArg || (r.agent || "").toLowerCase().includes(agentArg.toLowerCase());
     // The key's own decisions when it has any; else every decision for the target shows how it is routed.
-    const asked = (target ? traced : tr?.routes || []).filter(byAgent);
-    const own = keyArg ? asked.filter(byKey) : asked;
-    const decisions = (own.length || !target ? own : asked).slice(-MAX_DECISIONS).reverse();
+    const routes = (target ? traced : tr?.routes || []).filter(byAgent);
+    const own = keyArg ? routes.filter(byKey) : routes;
+    const decisions = (own.length || !target ? own : routes).slice(-MAX_DECISIONS).reverse();
     if (decisions.length)
       out.recentDecisions = decisions.map((r) => {
         const top = r.order?.[0];
@@ -454,6 +448,8 @@ const explainRouting = defineReadTool({
 
     // Where its requests went over the last day, by account.
     if (recent?.idx.length) {
+      let answered = 0;
+      let answeredAt = 0;
       const by = new Map<
         string,
         { account: string; provider: string; requests: number; failed: number; rejected: number; lastError: string }
@@ -478,6 +474,10 @@ const explainRouting = defineReadTool({
         if (isRejected(t0, i)) g.rejected += n;
         else if (!t0.handedOn[i]) g.requests += n;
         if (isFailed(t0, i) && !isRejected(t0, i) && !t0.handedOn[i]) g.failed += n;
+        if (!isFailed(t0, i) && !isRejected(t0, i) && !t0.handedOn[i]) {
+          answered += n;
+          answeredAt = t0.t[i];
+        }
         const err = t0.errType.at(i) || t0.err.at(i);
         if (err) g.lastError = maskKeys(err).slice(0, 160);
       }
@@ -485,6 +485,11 @@ const explainRouting = defineReadTool({
         .sort((a, b) => b.requests + b.rejected - (a.requests + a.rejected))
         .slice(0, 10)
         .map((g) => ({ ...g, account: g.account || "(none)", lastError: g.lastError || undefined }));
+      // What magpie lists as served can lag behind what it serves.
+      if (answered && (unlisted || (members.length && notServed.length === members.length)))
+        findings.unshift(
+          `${answered} requests for ${target} were answered in the last 24 hours, the latest at ${localStamp(answeredAt, recent.tb.clock)}.`,
+        );
     }
 
     // The key: its scope and switch, and magpie's own rejections of it.
@@ -536,7 +541,7 @@ const explainRouting = defineReadTool({
       const week = Date.now() - 7 * 24 * HOUR;
       const tb = ledger.rowsFor([{ start: week, end: Date.now() + 1 }]);
       const keyRows = target
-        ? askedRows(tb, Date.now(), 7 * 24, target, { callerKey: key.id || NONE_KEY })
+        ? askedRows(tb, Date.now(), 7 * 24, asked, { callerKey: key.id || NONE_KEY })
         : select(tb, { start: week, end: Date.now() + 1 }, { callerKey: key.id || NONE_KEY });
       const rejected = filterRows(keyRows, (t0, i) => isRejected(t0, i) && !isProbe(t0, i));
       if (rejected.idx.length) {

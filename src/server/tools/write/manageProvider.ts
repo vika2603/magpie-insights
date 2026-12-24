@@ -8,7 +8,8 @@ import { msg, t } from "../../../shared/i18n.ts";
 import type { ActionChangeRow, ActionImpactLine, ActionRisk } from "../../../shared/types.ts";
 import { inSentence, joinNames, listText, rowIf, usd } from "../change.ts";
 import { assertPositional, runMagpieCli } from "../cli.ts";
-import { groupsWith, type ListedProvider, listedProviders, parseProviderShow } from "../readCatalog.ts";
+import { type ProviderFacts, readProviders, SWITCHED_OFF } from "../providers.ts";
+import { groupsWith, parseProviderShow } from "../readCatalog.ts";
 import type { ChangeDraft, PlannedSteps, ToolArgs, WritePlanContext, WriteToolSpec } from "../types.ts";
 import { toolSchema } from "../types.ts";
 import { endsTurnIf, modelCutLine, providerCutLine, providerHoldLine, type SelfServing, selfServing } from "./self.ts";
@@ -225,16 +226,16 @@ const VALUE_SETTINGS: Partial<Record<Action, ValueSetting>> = {
   },
 };
 
-/** The providers magpie lists, by the CLI; null when it cannot be read here. */
-async function listed(ctx: WritePlanContext): Promise<ListedProvider[] | null> {
-  const lines = linesOf(await read(ctx, ["providers"]));
-  return lines ? listedProviders(lines.join("\n")) : null;
+/** The providers magpie lists; null when they cannot be read here. */
+async function listed(ctx: WritePlanContext): Promise<ProviderFacts[] | null> {
+  const { providers, error } = await readProviders(ctx);
+  return error ? null : providers;
 }
 
 interface Target {
   pid: string;
   name: string;
-  provider: ListedProvider | null;
+  provider: ProviderFacts | null;
   self: SelfServing | null;
 }
 
@@ -288,7 +289,7 @@ function planValue(act: Action, s: ValueSetting, args: ToolArgs, p: Target, befo
 
 async function planOnOff(act: "on" | "off", p: Target, ctx: WritePlanContext): Promise<PlannedSteps> {
   let before: string | null = null;
-  if (p.provider) before = p.provider.on ? "on" : "off";
+  if (p.provider) before = p.provider.state === SWITCHED_OFF ? "off" : "on";
   const stateText = (s: string) => (s === "on" ? t("On") : t("Switched off"));
   const groups = act === "off" ? linesOf(await read(ctx, ["groups"])) : null;
   const inGroups = groups ? groupsWith(groups.join("\n"), p.pid).map((g) => g.group) : [];

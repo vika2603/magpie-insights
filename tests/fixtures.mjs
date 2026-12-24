@@ -63,6 +63,7 @@ export const stubMagpie = (more = {}) => ({
   hasAdmin: false,
   requests: async () => ({ calls: 0, total: 0, rows: [] }),
   quotas: async () => ({ data: [] }),
+  models: async () => [],
   clear() {},
   ...more,
 });

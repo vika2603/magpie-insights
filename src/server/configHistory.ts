@@ -57,7 +57,7 @@ export interface CardDecision {
 }
 
 interface SavedHistory {
-  version: 1;
+  version: 2;
   sections: Partial<Record<ConfigSection, ConfigReading[]>>;
   decisions: CardDecision[];
 }
@@ -136,8 +136,10 @@ const DIGESTS: Record<string, [ConfigSection, Digest]> = {
     (b) =>
       isRecord(b)
         ? byId(list(b.providers), (p) => ({
-            ...pick(p, ["preset", "off", "routing", "fallback", "maxConcurrency"]),
+            ...pick(p, ["preset", "off", "switchOnly", "routing", "fallback", "maxConcurrency"]),
+            // Each model the vendor has comes with whether magpie offers it; what the vendor adds is no change here.
             models: list(p.models)
+              .filter((m) => !isRecord(m) || m.on !== false)
               .map((m) => (isRecord(m) ? text(m.id) : text(m)))
               .filter(Boolean)
               .sort(),
@@ -191,16 +193,21 @@ export class ConfigHistory {
   readonly file: string | null;
   /** The magpie address whose configuration this is; a reading sent to another is not kept. Null takes any. */
   readonly address: string | null;
-  private data: SavedHistory = { version: 1, sections: {}, decisions: [] };
+  private data: SavedHistory = { version: 2, sections: {}, decisions: [] };
 
   constructor(file: string | null, address: string | null = null) {
     this.file = file;
     this.address = address;
     if (!file) return;
     try {
-      const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<SavedHistory>;
-      if (raw?.version === 1 && isRecord(raw.sections))
-        this.data = { version: 1, sections: raw.sections, decisions: list(raw.decisions) as CardDecision[] };
+      const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Omit<SavedHistory, "version">> & {
+        version?: number;
+      };
+      if ((raw?.version !== 1 && raw?.version !== 2) || !isRecord(raw.sections)) return;
+      const sections = { ...raw.sections };
+      // Version 1 kept every model a vendor lists, which the models magpie offers can't be compared with.
+      if (raw.version === 1) delete sections.providers;
+      this.data = { version: 2, sections, decisions: list(raw.decisions) as CardDecision[] };
     } catch {
       // No history yet, or a file that does not parse: it starts over.
     }

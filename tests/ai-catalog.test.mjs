@@ -4,11 +4,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { executeReadTool } from "../src/server/tools/index.ts";
+import { parseProviders } from "../src/server/tools/providers.ts";
 import {
   catalogModel,
   disabledBy,
   groupsWith,
-  listedProviders,
   parseAgentModels,
   parseDisabled,
   parseProviderShow,
@@ -64,7 +64,7 @@ function onlyReads(calls) {
 }
 
 test("magpie's provider list and one provider's view are read into their parts, a key or proxy line by its label only", () => {
-  const list = listedProviders(PROVIDERS_TEXT);
+  const list = parseProviders(PROVIDERS_TEXT);
   assert.deepEqual(
     list.map((p) => [p.id, p.on, p.state, p.exposedModels, p.listedModels, p.fetched]),
     [
@@ -159,6 +159,63 @@ test("inspect_provider says when neither the admin key nor the CLI can read prov
   assert.match(all.error, /no admin key and the magpie CLI cannot run here/);
   const one = await executeReadTool("inspect_provider", { provider: "relay-1" }, ctx);
   assert.match(one.error, /can't be read here/);
+});
+
+/** A provider as magpie's management API gives it: every model its vendor lists by its id there, `on` when offered. */
+const API_PROVIDER = {
+  id: "claude",
+  name: "Claude Code",
+  key: RAW_KEY,
+  ready: true,
+  models: [
+    { id: "claude-opus-5-5", on: true },
+    { id: "claude-haiku-5-5", on: true },
+    { id: "claude-opus-4-8", on: false },
+  ],
+};
+
+test("with an admin key a provider's exposed models are those magpie offers, by the ids agents ask for", async () => {
+  const { magpie } = stubMagpie(
+    {
+      "/v1/models": { data: [{ id: "claude/claude-opus-5-5" }, { id: "claude/claude-haiku-5-5" }] },
+      "/v1/magpie/admin/providers": { providers: [API_PROVIDER] },
+    },
+    { url: "http://far.example:3425", key: "sk-admin" },
+  );
+  const run = (name, args) => executeReadTool(name, args, { magpie, ledger: ledgerOf([]), bin: "" });
+  const { models } = await run("inspect_provider", { provider: "claude" });
+  assert.deepEqual([models.exposed, models.listedByVendor, models.inGatewayList], [2, 3, 2]);
+  const { providers } = await run("list_magpie_config", { section: "providers" });
+  assert.deepEqual(providers[0].models, ["claude/claude-opus-5-5", "claude/claude-haiku-5-5"]);
+  assert.ok(!JSON.stringify([models, providers]).includes(RAW_KEY));
+});
+
+test("a provider kept to its agent's own sign-in reads as serving nothing, by the CLI and by the management API", async (t) => {
+  const signedIn =
+    "  Claude Code   claude    api.anthropic.com          ● signed in as dev@example.com        2 of 3 models · fetched 5m ago";
+  const says = (on) =>
+    on
+      ? "on · magpie only switches Claude Code's sign-in; it serves no requests on the Claude accounts"
+      : "off · magpie serves requests on the Claude accounts that are on";
+  const cliOf = (on) => fakeMagpieCli(t, { providers: signedIn, "accounts switch-only claude": says(on) }).bin;
+  const admin = (body) =>
+    stubMagpie({ "/v1/magpie/admin/providers": { providers: [body] } }, { url: "http://far.example:3425", key: "k" });
+  const list = (magpie, bin) =>
+    executeReadTool("inspect_provider", {}, { magpie, ledger: ledgerOf([]), bin }).then((r) => ({
+      ...r,
+      claude: r.providers.find((p) => p.id === "claude"),
+    }));
+  for (const [magpie, bin] of [
+    [stubMagpie().magpie, cliOf(true)],
+    [admin({ ...API_PROVIDER, switchOnly: true, keptTo: "Claude Code" }).magpie, ""],
+  ]) {
+    const kept = await list(magpie, bin);
+    assert.deepEqual([kept.claude.on, kept.claude.state], [false, "kept to Claude Code's own sign-in (switch-only)"]);
+    assert.match(kept.note, /action=switch-only value=off/);
+  }
+  const serving = await list(stubMagpie().magpie, cliOf(false));
+  assert.deepEqual([serving.claude.on, serving.claude.state], [true, "on"]);
+  assert.doesNotMatch(serving.note, /switch-only/);
 });
 
 test("a provider with many models keeps its answer under 12K characters and says what it left out", async (t) => {

@@ -158,7 +158,10 @@ test("the CLI's providers, routing groups, agents and settings come as JSON, wit
         id: "nomi-1",
         host: "magpie.example.com",
         on: true,
-        models: "54 of 54 models · fetched 1m ago",
+        state: "on",
+        exposedModels: 54,
+        listedModels: 54,
+        fetched: "1m ago",
         usedBy: "DeepSeek Harness",
       },
       {
@@ -167,9 +170,20 @@ test("the CLI's providers, routing groups, agents and settings come as JSON, wit
         host: "api.anthropic.com",
         on: false,
         state: "switched off",
-        models: "4 of 16 models · fetched Nov 30",
+        exposedModels: 4,
+        listedModels: 16,
+        fetched: "Nov 30",
       },
-      { name: "ChatGPT", id: "codex", host: "chatgpt.com", on: true, models: "8 of 8 models · fetched 56m ago" },
+      {
+        name: "ChatGPT",
+        id: "codex",
+        host: "chatgpt.com",
+        on: true,
+        state: "on",
+        exposedModels: 8,
+        listedModels: 8,
+        fetched: "56m ago",
+      },
     ]);
 
     const groups = await executeReadTool("list_magpie_config", { section: "groups" }, ctx);
@@ -243,7 +257,10 @@ test("accounts carry each window once, without its sparkline, and section all co
     );
     assert.ok(!JSON.stringify(all).includes('"curve"'), "no sparkline");
     assert.equal(account.quota, undefined, "the headline window is not repeated");
-    assert.deepEqual(all.providers, [{ id: "or", name: "OpenRouter", modelCount: 300 }]);
+    assert.deepEqual(
+      all.providers.map((p) => [p.id, p.exposedModels, p.models]),
+      [["or", 300, undefined]],
+    );
     const one = await executeReadTool("list_magpie_config", { section: "providers" }, ctxOf("", magpie));
     assert.deepEqual([one.providers[0].models.length, one.providers[0].moreModels], [40, 260]);
   }));
