@@ -132,8 +132,8 @@ export async function build(
         trend: true,
       });
       break;
-    case "requests":
-      data = await requestsView(ctx, {
+    case "requests": {
+      const d = await requestsView(ctx, {
         mode: q.get("mode") || "",
         sort: q.get("sort") || "",
         q: q.get("q") || "",
@@ -142,7 +142,10 @@ export async function build(
         names,
         sessions,
       });
+      partial = d.mode === "sessions" && Boolean(d.said?.indexing);
+      data = d;
       break;
+    }
     case "accounts":
       data = await accounts(ctx);
       break;

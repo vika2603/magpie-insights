@@ -8,7 +8,7 @@ import { filterValueOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import { type NoTextReason, type SessionHead, type SessionPage, termsOf } from "../../shared/session";
 import type { FilterState } from "../../shared/types";
-import type { SessionPassage, SessionRow, SessionsData } from "../../shared/views";
+import type { IndexProgress, SessionPassage, SessionRow, SessionsData } from "../../shared/views";
 import { ArrowLeftIcon } from "../components/Icons";
 import { BrandDot, Card, CardNote, ErrCount, HitRate, pressable } from "../components/Primitives";
 import { folderName, type SessionNamed, sessionName } from "../components/SessionHead";
@@ -167,6 +167,15 @@ function whyText(why: NoTextReason): string {
   return t("magpie's own list of sessions could not be read: only those with requests are listed, without titles.");
 }
 
+/** What a search has looked through so far, while magpie indexes what was said. */
+function indexingText({ done, total }: IndexProgress): string {
+  if (!total) return t("magpie is indexing what was said in the sessions, which it does once.");
+  return t(
+    "magpie is indexing what was said in the sessions, which it does once: {n} of {total} searched so far, the newest first.",
+    { n: fmtCount(done), total: fmtCount(total) },
+  );
+}
+
 /** Where a session found by its words opens: at them, or for a magpie that finds only a phrase, at the passage's. */
 function placeOf(s: SessionRow | undefined, search: string, at: string): SessionPlace | undefined {
   if (at) return { time: at };
@@ -303,6 +312,7 @@ export function SessionsBrowser({
       !d.said.searched &&
       !d.why &&
       t("What was said could not be searched; these have the words in their title or facts."),
+    d.said?.indexing && indexingText(d.said.indexing),
     d.said?.more && t("magpie gives the {n} newest passages of a search; add a word to reach older ones.", { n: 100 }),
   ].filter((x): x is string => Boolean(x));
 

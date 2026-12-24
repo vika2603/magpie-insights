@@ -620,6 +620,12 @@ interface RequestsBase {
   liveCount: number;
 }
 
+/** How many sessions magpie's index of what was said holds, the newest first; `total` is 0 while it finds them. */
+export interface IndexProgress {
+  done: number;
+  total: number;
+}
+
 export interface SessionsData extends RequestsBase {
   mode: "sessions";
   sort: SessionColumn;
@@ -630,10 +636,10 @@ export interface SessionsData extends RequestsBase {
   /** Why the sessions have no titles, and those without requests in the ledger are missing unless it is "off". */
   why?: NoTextReason;
   /**
-   * For a search: whether what was said was searched too, and whether more sessions have the words than magpie gives
-   * at once.
+   * For a search: whether what was said was searched too, whether more sessions have the words than magpie gives at
+   * once, and, while magpie indexes what was said, how far it is; the view is then asked for again (PageState.partial).
    */
-  said?: { searched: boolean; more: boolean };
+  said?: { searched: boolean; more: boolean; indexing?: IndexProgress };
 }
 
 export interface RecordsData extends RequestsBase {

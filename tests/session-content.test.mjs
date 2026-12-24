@@ -22,7 +22,6 @@ import {
   USER_TEXT_CHARS,
 } from "../src/server/tools/sessionContent.ts";
 import { modelStamp } from "../src/server/util.ts";
-import { fakeCli } from "./fake-cli.mjs";
 import { HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 import { recordLine, writeMagpieSettings } from "./session-fixture.ts";
 
@@ -73,33 +72,6 @@ function caller(ledger, { recordings, settingsFile, showText = () => true, remot
   const ctx = { magpie: stubMagpie(), ledger, bin: "", ...(sessions ? { sessions } : {}) };
   return (args) => executeReadTool("read_session_content", args, ctx);
 }
-
-test("inspect_agent_sessions shows a conversation only while the setting is on, and lists the sessions' spend either way", (t) =>
-  withLang("en", async () => {
-    const { recordings, settingsFile } = setup(t, "agent-sessions");
-    const cli = fakeCli(t, {
-      "sessions show claude:abc --max-chars 1500 --json": '{"parts":[{"role":"user","text":"A private question"}]}',
-      "sessions --days today --json": '{"days_used":1,"folders":[{"name":"/work","cost":2}]}',
-    });
-    const ledger = ledgerOf([]);
-    let show = true;
-    const options = { magpie: { remote: false }, ledger: () => ledger, showText: () => show };
-    const sessions = createSessionReader({
-      ...options,
-      sessions: createMagpieSessions({ bin: cli.bin, magpie: options.magpie }),
-      sources: { recordings, settingsFile },
-    });
-    const call = (args, more = { sessions }) =>
-      executeReadTool("inspect_agent_sessions", args, { magpie: stubMagpie(), ledger, bin: cli.bin, ...more });
-    const one = { mode: "show", sessionRef: "claude:abc" };
-
-    assert.match(JSON.stringify(await call(one)), /A private question/);
-    show = false;
-    assert.match((await call(one)).error, /Conversation content is turned off in the plugin settings/);
-    assert.match((await call(one, {})).error, /turned off/, "nor without a reader to ask");
-    assert.equal((await call({ mode: "list" })).data.folders[0].cost, 2);
-    assert.equal(cli.ran().filter((x) => x.startsWith("sessions show")).length, 1, "magpie was not even asked");
-  }));
 
 const user = (text) => ({ role: "user", kind: "text", text });
 const answer = (text) => ({ role: "assistant", kind: "text", text });

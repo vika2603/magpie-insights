@@ -58,7 +58,12 @@ if (args[1] === "search") {
     const hit = { role: p.role, kind: p.kind, before, match: p.text.slice(at, end), after: p.text.slice(end, end + 120) };
     return [{ session: s.session, hit }];
   });
-  answer({ hits, indexed: readable.length, total: readable.length });
+  // Each search that runs out of time has indexed as many sessions as \`indexed\` says next.
+  const left = data.indexed;
+  const step = left && left[fs.readFileSync(path.join(__dirname, "calls.log"), "utf8").split('"search"').length - 2];
+  if (step === undefined || step >= readable.length) answer({ hits, indexed: readable.length, total: readable.length });
+  setTimeout(() => answer({ hits: hits.slice(0, step), indexed: step, total: readable.length }), parseInt(args[args.indexOf("--wait") + 1]));
+  return;
 }
 if (args[1] !== "show") answer(readable.map(([, s]) => s.session).sort((a, b) => (a.last < b.last ? 1 : -1)));
 const ref = Object.keys(data.sessions).find((x) => x.endsWith(":" + args[2])) || args[2];
@@ -127,18 +132,23 @@ process.stdout.write(JSON.stringify(body));
 
 /**
  * Writes the CLI to `dir/magpie` with `sessions` (ref → { title, cwd, parts }) and the agents it may not read, finding
- * words as an `older` magpie when so told; returns its path and a reader of the calls made so far.
+ * words as an `older` magpie when so told, and with only some sessions `indexed` by its first searches; returns its path and a reader of the calls made so far.
  */
 export function writeFakeMagpie(
   dir: string,
   sessions: Record<string, FixtureSession>,
   denied = ["pi"],
-  { older = false } = {},
+  { older = false, indexed }: { older?: boolean; indexed?: number[] } = {},
 ): { bin: string; calls: () => string[][] } {
   fs.mkdirSync(dir, { recursive: true });
   const bin = path.join(dir, "magpie");
   fs.writeFileSync(bin, `#!${process.execPath}\n${SCRIPT}`, { mode: 0o755 });
-  const data: { older: boolean; denied: string[]; sessions: Record<string, unknown> } = { older, denied, sessions: {} };
+  const data: { older: boolean; indexed?: number[]; denied: string[]; sessions: Record<string, unknown> } = {
+    older,
+    indexed,
+    denied,
+    sessions: {},
+  };
   for (const [ref, s] of Object.entries(sessions)) {
     const [agent, id] = ref.split(":");
     const time = (ms = Date.now() - 3_600_000) => new Date(ms).toISOString();

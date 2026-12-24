@@ -693,7 +693,15 @@ export async function requestsView(
   const found = said?.ok ? said.value : null;
   return {
     ...sessionsList(ctx, { sort, q: words, page, whole, listed, said: found?.hits ?? new Map() }),
-    ...(words ? { said: { searched: found !== null, more: found?.more ?? false } } : {}),
+    ...(words
+      ? {
+          said: {
+            searched: found !== null,
+            more: found?.more ?? false,
+            ...(found?.indexing ? { indexing: found.indexing } : {}),
+          },
+        }
+      : {}),
     liveCount,
   };
 }

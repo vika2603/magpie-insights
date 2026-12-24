@@ -134,6 +134,8 @@ export interface RecordedSession {
 export type SessionReader = ((q: URLSearchParams) => Promise<Answer>) & {
   /** Whether conversations may be read at all (SessionReaderOptions.showText); every tool that reads one asks it. */
   showsText(): boolean;
+  /** What magpie knows of the sessions on this machine (SessionReaderOptions.sessions). */
+  local: MagpieSessions;
   /** The session's recordings, or why they cannot be read. Never rejects. */
   recorded(id: string): Promise<RecordedSession | { why: RecordedWhy; error?: string }>;
   /** The questions of session `id` with what each cost (format=session-questions). */
@@ -458,7 +460,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     };
   };
 
-  return Object.assign(read, { recorded: openRecorded, showsText: o.showText, questions });
+  return Object.assign(read, { recorded: openRecorded, showsText: o.showText, local: o.sessions, questions });
 }
 
 /** Whether a text has every one of `terms`, as magpie finds words: in any case, over the ends of lines. */

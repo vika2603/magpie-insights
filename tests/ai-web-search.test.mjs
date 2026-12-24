@@ -9,6 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { AiStore, startAgentTurn } from "../src/server/ai/index.ts";
 import { Magpie } from "../src/server/magpie.ts";
+import { createMagpieSessions } from "../src/server/sessions/magpie.ts";
 import { executeReadTool } from "../src/server/tools/index.ts";
 import { parseSearchText } from "../src/server/tools/readWeb.ts";
 import { forgetSessionText, noteSessionText } from "../src/server/web/privacy.ts";
@@ -225,14 +226,16 @@ test("a query or address that holds an account's email, a key or a session's tex
   const passage =
     "Please refactor the billing reconciliation job for Northwind so it retries the ledger export twice before paging";
   const sessions = fakeCli(t, {
-    "sessions show claude:abc --max-chars 1500 --json": JSON.stringify({
-      turns: [{ role: "user", text: passage }],
+    "sessions show claude:abc --json": JSON.stringify({
+      session: { agent: "claude", id: "abc" },
+      transcript: { parts: [{ role: "user", kind: "text", text: passage }] },
     }),
   });
+  const local = createMagpieSessions({ bin: sessions.bin, magpie: { remote: false } });
   const shown = await executeReadTool(
     "inspect_agent_sessions",
     { mode: "show", sessionRef: "claude:abc" },
-    { ...ctxOf(magpie, sessions.bin), sessions: { showsText: () => true } },
+    { ...ctxOf(magpie, sessions.bin), sessions: { showsText: () => true, local } },
   );
   assert.ok(!shown.error, shown.error);
   const copied = await search("refactor the billing reconciliation job for Northwind so it retries");

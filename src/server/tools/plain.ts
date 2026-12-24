@@ -111,9 +111,10 @@ export function describeToolCall(name: string, args: ToolArgs, label: string): s
         ? t("Search magpie's log for {text}", { text: str(args.filter) })
         : t("Search magpie's log");
     case "inspect_agent_sessions":
-      return str(args.mode) === "show"
-        ? t("Read agent session {id}", { id: str(args.sessionRef) })
-        : t("List the agents' recent sessions");
+      if (str(args.mode) === "show") return t("Read agent session {id}", { id: str(args.sessionRef) });
+      if (str(args.mode) === "search") return t("Search the agents' sessions for {text}", { text: str(args.find) });
+      if (str(args.mode) === "totals") return t("Add up the agents' sessions by folder and model");
+      return t("List the agents' recent sessions");
     case "read_session_content":
       return describeSessionContent(args);
     case "query_sql":

@@ -164,7 +164,7 @@ export const ZH: Record<string, string> = {
   "Local magpie executable not found ({path})": "未找到本机 magpie 可执行文件（{path}）",
   Done: "完成",
   "Unknown read-only tool: {name}": "未知只读工具：{name}",
-  "Check local agent session folders and contents": "查本机 Agent 会话目录与内容",
+  "Check local agent sessions and their contents": "查本机 Agent 会话及其内容",
   "Query usage and failure stats": "查询用量与故障统计",
   "Pivot usage by dimensions": "按维度透视用量",
   "Find what made a figure change": "查找数据变化的原因",
@@ -985,6 +985,10 @@ export const ZH: Record<string, string> = {
     "会话需要包含每一个词。可减少搜索词，或清除筛选条件。",
   "Choose a longer range or clear the filters.": "可选择更长的时段，或清除筛选条件。",
   "Searching titles and conversations…": "正在搜索标题和对话内容…",
+  "magpie is indexing what was said in the sessions, which it does once.":
+    "magpie 正在为会话内容建立索引，只需建立一次。",
+  "magpie is indexing what was said in the sessions, which it does once: {n} of {total} searched so far, the newest first.":
+    "magpie 正在为会话内容建立索引，只需建立一次：已从新到旧搜索 {n} / {total} 个会话。",
   "What was said could not be searched; these have the words in their title or facts.":
     "对话内容暂时无法搜索，以下会话的标题、目录、模型等信息包含这些词。",
   "magpie gives the {n} newest passages of a search; add a word to reach older ones.":
@@ -1040,7 +1044,6 @@ export const ZH: Record<string, string> = {
   "Failed to read logs": "读取日志失败",
   "{n} log {n:line|lines}": "{n} 行日志",
   "Reading local agent sessions is only supported for a local magpie": "仅本机 magpie 支持读取本地 Agent 会话",
-  "sessionRef must be in the format <agent>:<id>": "sessionRef 格式应为 <agent>:<id>",
   "Failed to read the session": "读取会话失败",
   "Invalid days parameter: {days}": "无效 days 参数：{days}",
   "Failed to read the session list": "读取会话列表失败",
@@ -1390,6 +1393,8 @@ export const ZH: Record<string, string> = {
   "Read the latest lines of magpie's log": "读取 magpie 日志的最新内容",
   "Read agent session {id}": "查看 Agent 会话 {id}",
   "List the agents' recent sessions": "列出各 Agent 最近的会话",
+  "Search the agents' sessions for {text}": "在各 Agent 的会话中搜索 {text}",
+  "Add up the agents' sessions by folder and model": "按目录和模型汇总各 Agent 的会话",
   "Read the sessions on {account} before it was suspended": "查看账号 {account} 被封前跑过的会话",
   "List the suspended accounts": "列出被封或暂停的账号",
   "Read what the user wrote in session {id}": "查看会话 {id} 中用户写的内容",

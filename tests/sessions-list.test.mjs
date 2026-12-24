@@ -6,10 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { AiStore } from "../src/server/ai/index.ts";
+import { build } from "../src/server/build.ts";
 import { ConfigStore } from "../src/server/config.ts";
 import { withLang } from "../src/server/lang.ts";
 import { createOps } from "../src/server/ops.ts";
-import { passageOf } from "../src/server/sessions/magpie.ts";
+import { createMagpieSessions, passageOf } from "../src/server/sessions/magpie.ts";
 import { SESSION_COLUMNS } from "../src/shared/constants.ts";
 import { nextSort, sortingOf } from "../src/shared/sorting.ts";
 import { atNoon, DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
@@ -229,6 +230,44 @@ test("sessions list: a search looks at titles, folders, ids and keys of every se
   const searches = calls().filter((c) => c[1] === "search");
   assert.deepEqual(searches.at(-1).slice(-2), ["--", "-rf"]);
   assert.equal((await found("gone")).d.said.searched, true);
+});
+
+test("sessions list: while magpie indexes what was said, a search gives what was found so far, and goes on when asked again", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "insights-index-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sessions = { "claude:a": { parts: said("a gull") }, "claude:b": { parts: said("another gull") } };
+  const { bin, calls } = writeFakeMagpie(dir, sessions, [], { indexed: [0, 0, 1] });
+  const magpie = { remote: false };
+  const local = createMagpieSessions({ bin, magpie, indexWaitMs: 20 });
+  const search = async () => {
+    const { value } = await local.search("gull");
+    return [value.hits.size, value.indexing];
+  };
+  assert.deepEqual(await search(), [0, { done: 0, total: 2 }]);
+  assert.deepEqual(await search(), [0, { done: 0, total: 2 }]);
+  assert.deepEqual(await search(), [1, { done: 1, total: 2 }]);
+  const view = () =>
+    build(stubMagpie(), ledgerOf([]), "requests", new URLSearchParams("q=gull"), null, {
+      sessions: { sessions: local, showText: () => true },
+    });
+  const done = await view();
+  assert.deepEqual([done.data.said, done.partial], [{ searched: true, more: false }, undefined]);
+  // A wait in which nothing was indexed was too short for a session; the one after is longer.
+  const waits = calls()
+    .filter((c) => c[1] === "search")
+    .map((c) => c[c.indexOf("--wait") + 1]);
+  assert.deepEqual(waits, ["20ms", "20ms", "40ms", "40ms"]);
+
+  const again = writeFakeMagpie(path.join(dir, "2"), sessions, [], { indexed: [1] });
+  const fresh = { sessions: createMagpieSessions({ bin: again.bin, magpie, indexWaitMs: 20 }), showText: () => true };
+  const part = await build(stubMagpie(), ledgerOf([]), "requests", new URLSearchParams("q=gull"), null, {
+    sessions: fresh,
+  });
+  assert.deepEqual(
+    [part.partial, part.data.said.indexing],
+    [true, { done: 1, total: 2 }],
+    "the page asks for it again",
+  );
 });
 
 test("sessions list: a passage is masked whole, so a key cut by the match does not show", () => {

@@ -6,7 +6,7 @@
 import os from "node:os";
 import { t } from "../../shared/i18n.ts";
 import type { NoTextReason, SessionPart } from "../../shared/session.ts";
-import type { SessionPassage } from "../../shared/views.ts";
+import type { IndexProgress, SessionPassage } from "../../shared/views.ts";
 import { runMagpieCli } from "../tools/cli.ts";
 import { maskKeys } from "../util.ts";
 import { FULL_CHARS, PART_CHARS, partOf, str } from "./parts.ts";
@@ -37,6 +37,8 @@ export interface SaidResult {
   hits: Map<string, SessionPassage>;
   /** Whether more sessions have the words than were given. */
   more: boolean;
+  /** magpie is still indexing what was said, which it does once: how many sessions, the newest first, were searched. */
+  indexing?: IndexProgress;
 }
 
 /** Some of a session's conversation, in the order it was said. */
@@ -63,7 +65,8 @@ export interface MagpieSessions {
   list(): Promise<Answer<MagpieSession[]>>;
   /** The sessions last listed, however long ago, without asking magpie; none before the first list. */
   kept(): readonly MagpieSession[];
-  search(words: string): Promise<Answer<SaidResult>>;
+  /** Searches what was said, waiting up to `waitMs` for magpie to index what is new in it. */
+  search(words: string, waitMs?: number): Promise<Answer<SaidResult>>;
   /** Reads session `id`; `agent` as the ledger has it, when it does. */
   read(id: string, agent: string, what: ReadWhat): Promise<Answer<SessionText>>;
   /** Has the next list and search come from magpie. */
@@ -77,6 +80,14 @@ const SEARCH_MS = 60_000;
 const LIST_LIMIT = 100_000;
 /** Sessions one search gives at most, the most magpie allows. */
 const SEARCH_LIMIT = 100;
+/**
+ * How long a search of the page's waits for magpie's index. The first index of a long history takes a minute: the page
+ * shows what is found so far and searches again, and magpie goes on from the sessions it has read.
+ */
+const INDEX_WAIT_MS = 4000;
+const INDEX_WAIT_MAX_MS = 60_000;
+/** Time a search takes besides: to list the sessions, and to read those that have the words. */
+const SEARCH_MARGIN_MS = 15_000;
 /** Parts read back from a place, about as many as one page of magpie's holds. */
 const BACK_PARTS = 120;
 
@@ -160,34 +171,38 @@ function sessionTextOf(data: unknown, whole: boolean): SessionText {
 export function createMagpieSessions({
   bin,
   magpie,
+  indexWaitMs = INDEX_WAIT_MS,
 }: {
   /** magpie's executable; "" when there is none. */
   bin: string;
   magpie: { remote: boolean };
+  indexWaitMs?: number;
 }): MagpieSessions {
   /** The runs under way, by their question. */
   const running = new Map<string, Promise<Answer<unknown>>>();
   let listed: { at: number; answer: Answer<MagpieSession[]> } | null = null;
   let kept: MagpieSession[] = [];
   let searched: { at: number; words: string; answer: Answer<SaidResult> } | null = null;
+  /** The sessions indexed when a search last ran out of time, and how long the next one waits. */
+  const index = { done: -1, waitMs: indexWaitMs };
 
-  const run = async (args: readonly string[], maxMb: number): Promise<Answer<unknown>> => {
+  const run = async (args: readonly string[], maxMb: number, timeoutMs = 15_000): Promise<Answer<unknown>> => {
     if (magpie.remote) return { ok: false, why: "remote", error: "" };
     if (!bin) return { ok: false, why: "unread", error: "" };
     const key = args.join("\n");
     let answer = running.get(key);
     if (!answer) {
-      answer = ask(args, maxMb).finally(() => running.delete(key));
+      answer = ask(args, maxMb, timeoutMs).finally(() => running.delete(key));
       running.set(key, answer);
     }
     return answer;
   };
 
-  const ask = async (args: readonly string[], maxMb: number): Promise<Answer<unknown>> => {
+  const ask = async (args: readonly string[], maxMb: number, timeoutMs: number): Promise<Answer<unknown>> => {
     // Texts are masked here as they are taken, only as much of each as is shown.
     const r = await runMagpieCli(["sessions", ...args], {
       bin,
-      timeoutMs: 15000,
+      timeoutMs,
       maxBuffer: maxMb * 1024 * 1024,
       json: true,
       mask: false,
@@ -245,20 +260,35 @@ export function createMagpieSessions({
 
     kept: () => (magpie.remote ? [] : kept),
 
-    async search(words) {
+    async search(words, waitMs = index.waitMs) {
       if (searched?.words === words && Date.now() - searched.at < SEARCH_MS) return searched.answer;
       const at = Date.now();
+      const began = performance.now();
       // After "--" no word is read as an option.
-      const r = await run(["search", "--json", "--limit", String(SEARCH_LIMIT), "--", words], 16);
+      const args = ["search", "--json", "--limit", String(SEARCH_LIMIT), "--wait", `${waitMs}ms`, "--", words];
+      const r = await run(args, 16, waitMs + SEARCH_MARGIN_MS);
       if (!r.ok) return r;
       const j = record(r.value);
+      const progress = { done: num(j.indexed), total: num(j.total) };
+      // Sessions missing from an index magpie had the time to finish are ones it cannot read.
+      const ranOut = performance.now() - began >= waitMs;
+      const indexing = ranOut && (j.listing === true || progress.done < progress.total);
+      if (indexing) {
+        // A session that takes longer than the wait to read is begun anew each time, so no progress asks for more time.
+        if (progress.done <= index.done) index.waitMs = Math.min(INDEX_WAIT_MAX_MS, 2 * index.waitMs);
+        index.done = progress.done;
+      }
       const hits = new Map<string, SessionPassage>();
       for (const x of Array.isArray(j.hits) ? j.hits : []) {
         const id = text(record(record(x).session).id);
         if (id && !hits.has(id)) hits.set(id, passageOf(record(x).hit));
       }
-      searched = { at, words, answer: { ok: true, value: { hits, more: j.cut === true } } };
-      return searched.answer;
+      const answer = {
+        ok: true as const,
+        value: { hits, more: j.cut === true, ...(indexing ? { indexing: progress } : {}) },
+      };
+      if (!indexing) searched = { at, words, answer };
+      return answer;
     },
 
     async read(id, agent, what) {

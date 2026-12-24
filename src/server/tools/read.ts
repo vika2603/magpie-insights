@@ -21,11 +21,12 @@ import { failedLastHour, hubNeeds, needForAi } from "../views/hub.ts";
 import type { QuotaPace, ViewContext } from "../views/index.ts";
 import { accounts, analysis, anomalies, viewContext as queryContext, requestsView, usage } from "../views/index.ts";
 import { findRecords } from "../views/requests.ts";
+import { inspectAgentSessions } from "./agentSessions.ts";
 import { canRunCli, runMagpieCli } from "./cli.ts";
 import { cliGatewayKeys, cliSettings, parseAccountGroups, parseAgents, parseGroups } from "./configCli.ts";
 import { readProviders, stateNotes } from "./providers.ts";
 import { fitRecords, KIND_MEANINGS, recordKeep, requestRecord } from "./requestRecord.ts";
-import type { CliResult, ReadToolSpec, ToolArgs, ToolContext, ToolError } from "./types.ts";
+import type { ReadToolSpec, ToolArgs, ToolContext, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
 
 /** Infers the result type of a spec from `execute` so `summarize` is checked against it. */
@@ -178,12 +179,6 @@ export function scopeOf({ ui, win, clock }: ViewContext): Record<string, unknown
     ...(split ? { split: modelStamp(split, clock) } : {}),
     window: { start: win.start > 0 ? modelStamp(win.start, clock) : null, end: modelStamp(win.end, clock) },
   };
-}
-
-/** Parses JSON output of the magpie CLI; falls back to truncated text. */
-/** The CLI's JSON answer, or its text when it gave none. */
-function cliJson(r: CliResult): { data: unknown } | { text: string } {
-  return r.data !== undefined ? { data: r.data } : { text: r.stdout.slice(0, 12000) };
 }
 
 export const filterProp = (what: string) => ({
@@ -924,64 +919,6 @@ const readMagpieLog = defineReadTool({
   },
   summarize: (res) => t("{n} log {n:line|lines}", { n: res.lineCount ?? 0 }),
   fit: { tail: ["lines"] },
-});
-
-type AgentSessionsResult = ({ sessionRef: string } | { days: string }) & ({ data: unknown } | { text: string });
-
-const inspectAgentSessions = defineReadTool({
-  name: "inspect_agent_sessions",
-  kind: "read",
-  label: msg("Check local agent session folders and contents"),
-  schema: toolSchema(
-    "inspect_agent_sessions",
-    'Use the local `magpie sessions` to list local agent sessions with their spend by project folder, or show the conversation digest of one session (agent:id) to find out why it consumed many tokens. A conversation is read only while the plugin setting "Show conversation content" is on.',
-    {
-      type: "object",
-      properties: {
-        mode: {
-          type: "string",
-          enum: ["list", "show"],
-          description: "list: list sessions and spend by project folder; show: view the content of one session",
-        },
-        days: {
-          type: "string",
-          description: "Number of days for mode=list, such as '1', '7', 'today' (default today)",
-        },
-        folder: { type: "string", description: "For mode=list, filter by project folder keyword (optional)" },
-        model: { type: "string", description: "For mode=list, filter by model (optional)" },
-        sessionRef: { type: "string", description: "Session reference for mode=show, format <agent>:<id>" },
-        find: { type: "string", description: "For mode=show, locate the passages containing this keyword (optional)" },
-      },
-      required: ["mode"],
-    },
-  ),
-  async execute(args, { magpie, bin, sessions }): Promise<AgentSessionsResult | ToolError> {
-    if (magpie.remote || !bin) return { error: t("Reading local agent sessions is only supported for a local magpie") };
-    const mode = args.mode || "list";
-    if (mode === "show") {
-      if (!sessions?.showsText()) return { error: t("Conversation content is turned off in the plugin settings.") };
-      const ref = String(args.sessionRef || "").trim();
-      if (!ref || !/^[a-z0-9_-]+:[A-Za-z0-9_.:-]+$/.test(ref))
-        return { error: t("sessionRef must be in the format <agent>:<id>") };
-      const cli = ["sessions", "show", ref, "--max-chars", "1500", "--json"];
-      if (args.find) cli.push("--find", String(args.find).trim());
-      const r = await runMagpieCli(cli, { bin, timeoutMs: 25000, json: true });
-      if (!r.ok) return { error: r.stderr || t("Failed to read the session") };
-      return { sessionRef: ref, ...cliJson(r) };
-    }
-    const days = String(args.days || "today").trim();
-    if (!/^(today|all|\d+)$/.test(days)) return { error: t("Invalid days parameter: {days}", { days }) };
-    const cli = ["sessions", "--days", days, "--json"];
-    if (args.folder) cli.push("--folder", String(args.folder).trim());
-    if (args.model) cli.push("--model", String(args.model).trim());
-    const r = await runMagpieCli(cli, { bin, timeoutMs: 25000, json: true });
-    if (!r.ok) return { error: r.stderr || t("Failed to read the session list") };
-    return { days, ...cliJson(r) };
-  },
-  summarize: (res) =>
-    "sessionRef" in res
-      ? t("Session {id}", { id: res.sessionRef })
-      : t("Folder sessions ({days})", { days: res.days || "today" }),
 });
 
 /** In the order of the schemas sent to the model. */

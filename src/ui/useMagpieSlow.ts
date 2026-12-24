@@ -1,11 +1,19 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
 import type { PageState } from "../shared/types";
 import { mode } from "./transport";
+import { isLoaded } from "./usePageNav";
 import { viewKey } from "./viewCache";
 
-/** A view built while magpie's reads were still loading is asked for again after this long, at most REASK_TRIES times. */
+/**
+ * A view built while magpie's reads were still loading is asked for again after this long, at most REASK_TRIES times
+ * without anything new.
+ */
 const REASK_MS = 1000;
 const REASK_TRIES = 10;
+
+/** How far magpie's index of what was said is, for a search shown before it is done. */
+const indexed = (state: PageState): number | undefined =>
+  isLoaded(state, "requests") && state.data.mode === "sessions" ? state.data.said?.indexing?.done : undefined;
 
 /**
  * Whether magpie is slow: a view built while some of magpie's reads were still loading (`partial`) is asked for again
@@ -26,7 +34,7 @@ export function useMagpieSlow(
       setMagpieSlow(false);
       return;
     }
-    const key = viewKey(`?${queryRef.current}`);
+    const key = `${viewKey(`?${queryRef.current}`)} ${indexed(state)}`;
     if (r.key !== key) {
       r.key = key;
       r.tries = 0;
