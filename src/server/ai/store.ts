@@ -5,6 +5,7 @@
 import crypto from "node:crypto";
 import { AI_UNDO_DELETE_MS } from "../../shared/constants.ts";
 import { localeTag, t } from "../../shared/i18n.ts";
+import { chatSession } from "../../shared/session.ts";
 import type {
   AiDashboardItem,
   AiEventName,
@@ -556,6 +557,12 @@ export class AiStore {
         updated: new Date(t.updatedAt).toISOString(),
         pending: [...t.actions.values()].filter((a) => a.status === "pending").length,
       }));
+  }
+
+  /** The title of the chat whose requests name `session`; "" of any other session. */
+  titleOf(session: string): string {
+    const th = [...this.threads.values()].find((x) => chatSession(x.id) === session);
+    return th ? shown(th.title) : "";
   }
 
   /** The action cards that ran since `since` (ms), done or failed, newest first, with their threads. */

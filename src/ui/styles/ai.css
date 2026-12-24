@@ -537,6 +537,13 @@ body.is-ai header.bar .page-head {
 .ai-box-bar .ai-ctx.near {
   color: var(--amber-ink);
 }
+.ai-ctx-spend {
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
 .ai-ctx-note {
   margin: 6px 10px 4px;
   font-size: 12px;

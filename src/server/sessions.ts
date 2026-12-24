@@ -78,6 +78,8 @@ export interface SessionReaderOptions {
   ledger: () => Ledger;
   /** The plugin setting "Show conversation content", which the page and the AI's tools follow. */
   showText: () => boolean;
+  /** The title of the assistant's chat whose requests name a session (chatSession); "" of any other. */
+  chatTitle?: (id: string) => string;
   /** What magpie knows of the sessions on this machine. */
   sessions: MagpieSessions;
   sources: Pick<SessionSources, "recordings" | "settingsFile">;
@@ -134,6 +136,7 @@ export interface RecordedSession {
 export type SessionReader = ((q: URLSearchParams) => Promise<Answer>) & {
   /** Whether conversations may be read at all (SessionReaderOptions.showText); every tool that reads one asks it. */
   showsText(): boolean;
+  chatTitle?: SessionReaderOptions["chatTitle"];
   /** What magpie knows of the sessions on this machine (SessionReaderOptions.sessions). */
   local: MagpieSessions;
   /** The session's recordings, or why they cannot be read. Never rejects. */
@@ -327,7 +330,8 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       if (!turns.length && listed) return listedHead(listed, agentNames(ledger)(listed.agent), ledger.clock);
       const folder = ledger.folders.get(id) || (listed ? folderName(listed.cwd) : "");
       const head = headOf(turns, folder);
-      return listed ? { ...head, title: listed.title, cwd: listed.cwd, resume: listed.resume } : head;
+      if (listed) return { ...head, title: listed.title, cwd: listed.cwd, resume: listed.resume };
+      return o.showText() ? { ...head, title: o.chatTitle?.(id) || "" } : head;
     };
     const base = (source: SessionSource, listed?: MagpieSession) => ({
       id,
@@ -460,7 +464,8 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     };
   };
 
-  return Object.assign(read, { recorded: openRecorded, showsText: o.showText, local: o.sessions, questions });
+  const { showText: showsText, chatTitle, sessions: local } = o;
+  return Object.assign(read, { recorded: openRecorded, showsText, chatTitle, local, questions });
 }
 
 /** Whether a text has every one of `terms`, as magpie finds words: in any case, over the ends of lines. */

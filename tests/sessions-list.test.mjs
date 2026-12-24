@@ -12,6 +12,7 @@ import { withLang } from "../src/server/lang.ts";
 import { createOps } from "../src/server/ops.ts";
 import { createMagpieSessions, passageOf } from "../src/server/sessions/magpie.ts";
 import { SESSION_COLUMNS } from "../src/shared/constants.ts";
+import { chatSession } from "../src/shared/session.ts";
 import { nextSort, sortingOf } from "../src/shared/sorting.ts";
 import { atNoon, DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 import { writeFakeMagpie } from "./session-fixture.ts";
@@ -19,7 +20,7 @@ import { writeFakeMagpie } from "./session-fixture.ts";
 const KEY = `sk-${"m4sk".repeat(6)}`;
 const said = (text) => [{ role: "user", kind: "text", text }];
 
-function setup(t, rows, sessions, { denied, remote = false } = {}) {
+function setup(t, rows, sessions, { denied, remote = false, aiStore = new AiStore(20) } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "insights-list-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const { bin, calls } = writeFakeMagpie(dir, sessions, denied);
@@ -31,7 +32,7 @@ function setup(t, rows, sessions, { denied, remote = false } = {}) {
     source: "",
     aiModel: "",
     magpieBin: "",
-    aiStore: new AiStore(20),
+    aiStore,
     configStore,
     onUrlChanged: null,
     sessions: { bin, recordings: "", settingsFile: "" },
@@ -337,3 +338,40 @@ test("sessions list: its copy has every session, and the page's document the ope
     assert.equal((await page("view=requests&period=today&sid=nobody")).session, undefined);
     assert.equal((await page("view=usage&period=today&sid=both")).session, undefined);
   }));
+
+test("sessions list: a chat of the assistant is a session under its title, in the list, its records and its panel, unless conversations are hidden", async (t) => {
+  atNoon(t);
+  const aiStore = new AiStore(20);
+  const chat = aiStore.create({ model: "m1" });
+  chat.title = "Who spent the most";
+  const id = chatSession(chat.id);
+  const at = Date.now() - HOUR;
+  const rows = [
+    req(at, { agent: "magpie-insights", session: id, model: "m1", cost: 2 }),
+    req(at + 1000, { agent: "magpie-insights", session: id, model: "m1", cost: 1 }),
+    req(at + 2000, { agent: "magpie-insights", session: "insights-gone", model: "m1", cost: 1 }),
+  ];
+  const { ops, configStore, view } = setup(t, rows, {}, { aiStore });
+  const titles = (list) => Object.fromEntries(list.map((x) => [x.id ?? x.session, x.title]));
+  const head = async () => (await ops.table.session({ q: new URLSearchParams({ id, src: "timeline" }) })).body.head;
+  assert.deepEqual(titles((await view("period=today")).sessions), { [id]: "Who spent the most", "insights-gone": "" });
+  assert.deepEqual(
+    (await view("period=today&q=who+spent")).sessions.map((x) => x.id),
+    [id],
+  );
+  assert.equal(titles((await view("period=today&mode=records")).records)[id], "Who spent the most");
+  const spent = async (thread) => (await ops.table.spend({ q: new URLSearchParams({ thread }) })).body;
+  assert.deepEqual(
+    [await spent(chat.id), await spent("0ld")],
+    [
+      { calls: 2, cost: 3 },
+      { calls: 0, cost: 0 },
+    ],
+  );
+  const { title, calls, cost } = await head();
+  assert.deepEqual([title, calls, cost], ["Who spent the most", 2, 3]);
+
+  configStore.save({ showConversation: false });
+  assert.equal((await head()).title, "");
+  assert.equal(titles((await view("period=today&sort=cost")).sessions)[id], "");
+});

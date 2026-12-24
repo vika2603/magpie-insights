@@ -167,6 +167,8 @@ export interface Compaction {
 export interface CompactOptions {
   magpie: Pick<Magpie, "chatStream">;
   model: string;
+  /** The chat's session (chatSession), so that its summaries count as its own. */
+  session?: string;
   messages: Message[];
   plan: CompactionPlan;
   /** The history's budget, which the summary request stays within. */
@@ -185,6 +187,7 @@ export interface CompactOptions {
 export async function compactMessages({
   magpie,
   model,
+  session,
   messages,
   plan,
   budget,
@@ -203,6 +206,7 @@ export async function compactMessages({
       ],
       tools: null,
       maxTokens: Math.min(maxTokens, SUMMARY_TOKENS),
+      session,
       signal,
     });
   let summary = "";

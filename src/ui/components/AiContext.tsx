@@ -1,12 +1,16 @@
 // The composer's context meter: the rough tokens of the chat's history against what the model's window leaves for it,
-// with a tick where the service compacts it on its own, and the menu that explains it and compacts it now.
+// with a tick where the service compacts it on its own, and the menu that explains it, compacts it now and tells what
+// the chat has cost.
 import type React from "react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AI_COMPACT_AT } from "../../shared/constants";
-import { fmtTokens } from "../../shared/format";
+import { fmtCount, fmtMoney, fmtTokens } from "../../shared/format";
 import { t } from "../../shared/i18n";
+import { chatSession } from "../../shared/session";
+import type { AiChatSpend } from "../../shared/types";
+import { call } from "../transport";
 import type { AiContextMeter } from "../types";
-import { CompactIcon } from "./Icons";
+import { ArrowIcon, CompactIcon } from "./Icons";
 import { keepTabInside, type PopAnchor, popStyle } from "./Popovers";
 
 /** What the meter says of the chat's history, as its tooltip and its menu put it. */
@@ -61,21 +65,43 @@ export function ContextMeter({ context, onOpen }: { context: AiContextMeter; onO
   );
 }
 
-/** The meter's menu: what it shows, and Compact now. */
+/** What magpie's records say the chat's requests cost; null until they are read, and while they have none of them. */
+function useSpend(chat: string): AiChatSpend | null {
+  const [spend, setSpend] = useState<AiChatSpend | null>(null);
+  useEffect(() => {
+    const ac = new AbortController();
+    call<AiChatSpend>("ai-spend", { thread: chat }, { signal: ac.signal })
+      .then((x) => {
+        if (!ac.signal.aborted && x.calls) setSpend(x);
+      })
+      // The menu does without it, as where the page reaches the service by page loads only.
+      .catch(() => {});
+    return () => ac.abort();
+  }, [chat]);
+  return spend;
+}
+
+/** The meter's menu: what it shows, Compact now, and what the chat's requests cost. */
 export function ContextMenu({
   anchor,
   context,
+  chat,
   canCompact,
   onCompact,
+  onSession,
   onClose,
 }: {
   anchor: PopAnchor;
   context: AiContextMeter;
+  chat: string;
   canCompact: boolean;
   onCompact: () => void;
+  /** Opens a session of the requests view. */
+  onSession: (id: string) => void;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
+  const spend = useSpend(chat);
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
   }, []);
@@ -85,7 +111,7 @@ export function ContextMenu({
       className="pop page-menu ai-ctx-menu"
       role="menu"
       aria-label={t("Context")}
-      style={popStyle(anchor.rect, 280, true)}
+      style={popStyle(anchor.rect, 300, true)}
       onMouseDown={(e) => e.stopPropagation()}
       onKeyDown={(e: React.KeyboardEvent<HTMLDivElement>) => keepTabInside(e.currentTarget, e)}
     >
@@ -102,6 +128,22 @@ export function ContextMenu({
         <CompactIcon />
         <span>{t("Compact now")}</span>
       </button>
+      {spend && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onClose();
+            onSession(chatSession(chat));
+          }}
+        >
+          <ArrowIcon dir="upRight" size={14} />
+          <span>{t("This chat")}</span>
+          <span className="ai-ctx-spend">
+            {t("{n} {n:request|requests}", { n: fmtCount(spend.calls) })} · {fmtMoney(spend.cost)}
+          </span>
+        </button>
+      )}
     </div>
   );
 }

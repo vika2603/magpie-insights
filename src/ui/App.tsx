@@ -339,8 +339,10 @@ export function App() {
         <ContextMenu
           anchor={popAnchor}
           context={aiContext}
+          chat={ai.thread?.id || ""}
           canCompact={canCompact}
           onCompact={ai.actions.compact}
+          onSession={(sid) => onGo({ view: "requests", mode: "sessions", sid, st: null })}
           onClose={closePop}
         />
       )}

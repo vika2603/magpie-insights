@@ -447,7 +447,7 @@ function recordsList(
   const p = Math.min(Math.max(1, page), pages);
   const records = pickRows(ctx, matched, orderOf(ctx, matched, sorting), (p - 1) * size, p * size).map((x) => {
     const row = recordRow(x.tb, x.i);
-    return { ...row, title: listed.byId.get(row.session)?.title || "" };
+    return { ...row, title: listed.titleOf(row.session) };
   });
   return {
     mode: "records",
@@ -675,7 +675,7 @@ export async function requestsView(
   const liveCount = routes.filter((r) => r.done === false).length;
   if (live) {
     // Live traffic is read every few seconds, and only counts the sessions, so it does with those last listed.
-    const kept = source ? listedOf(source.sessions.kept(), false) : NOT_LISTED;
+    const kept = source ? listedOf(source.sessions.kept(), source) : NOT_LISTED;
     return {
       mode: "live",
       sort: "",

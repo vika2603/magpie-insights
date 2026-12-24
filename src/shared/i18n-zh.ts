@@ -2402,6 +2402,7 @@ export const ZH: Record<string, string> = {
   "{before} → {after} tokens": "{before} → {after} Token",
   "Couldn't compact the earlier conversation, so it was left as it was: {error}":
     "未能压缩较早的对话，已保持原样：{error}",
+  "This chat": "本次对话",
   "Compact now": "立即压缩",
   "Compact long AI chats automatically": "自动压缩较长的 AI 对话",
   "When a chat's history nears what the model's window leaves for it, the AI summarises the earlier conversation and goes on from the summary. When off, the earliest results and turns are cut instead.":

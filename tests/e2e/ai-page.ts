@@ -1581,4 +1581,59 @@ export function registerAiPageTests(): void {
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
   });
+
+  test("the context menu tells what the chat's requests cost and opens them as a session, and says nothing where magpie has none of them", async () => {
+    clearErrors();
+    const now = Date.now();
+    const talk = {
+      id: "10a6ca1f",
+      title: "Who spent most",
+      model: "claude-sonnet-5-5",
+      items: [
+        { role: "user", text: "Which key spent the most?" },
+        { role: "assistant", text: "team-alpha.", model: "claude-sonnet-5-5", ms: 4000 },
+      ],
+      messages: [{ role: "user", content: "Which key spent the most?" }],
+      createdAt: now,
+      updatedAt: now,
+      running: false,
+      error: "",
+    };
+    await saveThreads([talk]);
+    await setViewport(1280, 800, false);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=ai&thread=10a6ca1f&lang=en&theme=light`);
+    const items = () =>
+      evalIn<string[]>(`[...document.querySelectorAll(".ai-ctx-menu [role=menuitem]")].map((x) => x.textContent)`);
+    const menu = async () => {
+      await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-context"))`));
+      await evalIn(`document.getElementById("ai-context").click()`);
+      await waitFor(async () => (await items()).length > 0);
+      await new Promise((r) => setTimeout(r, 300));
+    };
+    await menu();
+    assert.deepEqual(await items(), ["Compact now"]);
+    await evalIn(`document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))`);
+    await waitFor(async () => (await items()).length === 0);
+
+    await evalIn(`(() => {
+      const ask = window.fetch.bind(window);
+      window.fetch = (url, init) => {
+        const q = new URL(url, location.href).searchParams;
+        if (q.get("format") !== "ai-spend" || q.get("thread") !== "10a6ca1f") return ask(url, init);
+        return Promise.resolve(new Response(JSON.stringify({ calls: 1204, cost: 1234.56 }), { headers: { "Content-Type": "application/json" } }));
+      };
+    })()`);
+    await menu();
+    assert.deepEqual(await items(), ["Compact now", "This chat1,204 requests · $1,234.56"]);
+    await shot("ai-context-spend-1280-light-en");
+    await evalIn(`document.querySelector(".ai-ctx-menu [role=menuitem]:last-child").click()`);
+    await waitFor(() =>
+      evalIn<boolean>(`(() => {
+        const q = new URLSearchParams(location.search);
+        return q.get("view") === "requests" && q.get("mode") === "sessions" && q.get("sid") === "insights-10a6ca1f";
+      })()`),
+    );
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
 }

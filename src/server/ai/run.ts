@@ -3,6 +3,7 @@
 // compaction into the model's summary as it nears its budget.
 import { THINKING_CHARS } from "../../shared/constants.ts";
 import { msg, t } from "../../shared/i18n.ts";
+import { chatSession } from "../../shared/session.ts";
 import type { AiAssistantItem, AiNoticeItem, AiUsage } from "../../shared/types.ts";
 import type { ChatMessage, ChatResult, ToolDefinition } from "../magpie.ts";
 import { isOverflow, NoAnswerError, TextError } from "../magpie.ts";
@@ -184,6 +185,7 @@ export async function askModel(
       tools: stepTools,
       maxTokens: run.maxTokens,
       effort: run.effort,
+      session: chatSession(th.id),
       signal: run.ac.signal,
       onDelta: (delta) => {
         if (!isCurrent(run)) return;
@@ -323,6 +325,7 @@ export async function compactHistory(run: TurnRun, keep: 1 | 2): Promise<void> {
   const { messages, notice } = await compactMessages({
     magpie: ctx.magpie,
     model: run.model,
+    session: chatSession(th.id),
     messages: th.messages,
     plan,
     budget,

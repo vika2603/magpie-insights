@@ -9,14 +9,15 @@ import { steered } from "../src/server/ai/notices.ts";
 import { modelStep, newRun } from "../src/server/ai/run.ts";
 import { closingSummary } from "../src/server/ai/turn.ts";
 import { t as tr } from "../src/shared/i18n.ts";
+import { chatSession } from "../src/shared/session.ts";
 import { ledgerOf, stubMagpie } from "./fixtures.mjs";
 
 /** A running turn on a new thread whose history holds one question, and the requests its model was sent. */
 function running(answers = [], { canWrite = false } = {}) {
   const requests = [];
   const magpie = stubMagpie({
-    chatStream: async ({ messages, tools }) => {
-      requests.push({ messages: structuredClone(messages), tools: Boolean(tools?.length) });
+    chatStream: async ({ messages, tools, session }) => {
+      requests.push({ messages: structuredClone(messages), tools: Boolean(tools?.length), session });
       return { text: "", toolCalls: [], finishReason: "stop", ...answers[requests.length - 1] };
     },
   });
@@ -43,7 +44,10 @@ test("a model step whose reply stops at its length limit goes on once a turn, an
   ]);
   const reply = await modelStep(run, run.tools, "status");
   assert.equal(reply.text, "First half, second half.");
-  assert.equal(requests.length, 2);
+  assert.deepEqual(
+    requests.map((r) => r.session),
+    [chatSession(th.id), chatSession(th.id)],
+  );
   assert.match(requests[1].messages.at(-1).content, /stopped at the length limit/);
   assert.deepEqual(
     th.items.filter((x) => x.role === "assistant").map((x) => x.text),

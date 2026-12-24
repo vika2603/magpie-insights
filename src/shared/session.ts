@@ -117,6 +117,9 @@ export interface SessionHead {
   durationMs: number;
 }
 
+/** The session the assistant's requests for a chat name, by which magpie's records tell one chat from another. */
+export const chatSession = (threadId: string): string => `insights-${threadId}`;
+
 /** A page of one session's conversation, or of its timeline. */
 export interface SessionPage {
   id: string;

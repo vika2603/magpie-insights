@@ -7,7 +7,9 @@ import { FILTERS, VIEW_IDS } from "../shared/constants.ts";
 import { fmtRangeName } from "../shared/format.ts";
 import { currentLang, localeTag, t } from "../shared/i18n.ts";
 import { resolveView, viewDataKey } from "../shared/params.ts";
+import { chatSession } from "../shared/session.ts";
 import type {
+  AiChatSpend,
   AiImageRef,
   AiThreadView,
   ConfigPublicView,
@@ -54,6 +56,7 @@ import type { MagpieSource } from "./magpie.ts";
 import { ApiError, Magpie, TextError } from "./magpie.ts";
 import { uiBuild } from "./page.ts";
 import { createMagpieSessions } from "./sessions/magpie.ts";
+import { headOf, sessionTurns } from "./sessions/turns.ts";
 import { createSessionReader, defaultSessionSources, type SessionSources } from "./sessions.ts";
 import { MAX_PANELS, panelFigures, parsePageQuery, showDashboard } from "./tools/index.ts";
 import { debugFallback, errorCode, localDate, safeErrorMessage } from "./util.ts";
@@ -104,6 +107,7 @@ export type OpName =
   | "batch"
   | "undo"
   | "key"
+  | "spend"
   | "packet"
   | "export"
   | "session"
@@ -332,7 +336,8 @@ export function createOps(options: OpsOptions): Ops {
   const showText = (): boolean => configStore?.effective().conversation !== "off";
   const sources = { ...defaultSessionSources(magpieBin), ...options.sessions };
   const sessions = createMagpieSessions({ bin: sources.bin, magpie });
-  const readSession = createSessionReader({ magpie, ledger: () => ledger, showText, sessions, sources });
+  const chatTitle = (id: string): string => aiStore.titleOf(id);
+  const readSession = createSessionReader({ magpie, ledger: () => ledger, showText, chatTitle, sessions, sources });
 
   const viewCache = new Map<string, CachedView>();
   // A view built with other account names may order its rows by them (an analysis sorted by name).
@@ -378,7 +383,7 @@ export function createOps(options: OpsOptions): Ops {
       canWrite: canWrite(),
       aiModel,
       names,
-      sessions: { sessions, showText },
+      sessions: { sessions, showText, chatTitle },
     });
     // An answer built before magpie answered is asked for again shortly, and has to be built again then.
     if (cacheable && read.ready && !built.partial) {
@@ -477,7 +482,7 @@ export function createOps(options: OpsOptions): Ops {
       return { status: 400, body: { error: t("This view has no table to copy.") } };
     if (!ledger.ready) return { status: 503, body: { error: t("Local copy of request records is not ready yet") } };
     try {
-      return { status: 200, body: await exportTable(magpie, ledger, view, q, { sessions, showText }) };
+      return { status: 200, body: await exportTable(magpie, ledger, view, q, { sessions, showText, chatTitle }) };
     } catch (e) {
       return { status: 500, body: { error: safeErrorMessage(e) } };
     }
@@ -711,6 +716,13 @@ export function createOps(options: OpsOptions): Ops {
     key: async (input) => {
       const key = issuedKey(aiStore, arg(input, "thread"), arg(input, "actionId"));
       return key ? ok({ key }) : ok({ error: t("The key is no longer held here. Issue another one.") }, 410);
+    },
+
+    // What magpie's records have of a chat's own requests: none of a chat before the assistant named its session.
+    spend: async (input) => {
+      const turns = ledger.ready ? sessionTurns(ledger, chatSession(arg(input, "thread"))) : [];
+      const { calls, cost } = turns.length ? headOf(turns, "") : { calls: 0, cost: 0 };
+      return ok({ calls, cost } satisfies AiChatSpend);
     },
 
     // Diagnostic packet for the copy button; calls no model.

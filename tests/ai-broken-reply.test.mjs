@@ -116,3 +116,16 @@ test("a model's thinking arrives apart from its reply", async (t) => {
   });
   assert.deepEqual([reply.text, thoughts], ["team-alpha spent most.", ["Which key? ", "team-alpha."]]);
 });
+
+test("a request names the conversation it is of to magpie, or nothing when it is of none", async (t) => {
+  const named = [];
+  const { magpie } = await chatGateway(
+    t,
+    [],
+    [(res) => named.push(res.req.headers["x-magpie-session"]) && res.writeHead(200).end(text("Fine."))],
+  );
+  const messages = [{ role: "user", content: "hi" }];
+  await magpie.chatStream({ model: "m", messages, session: "insights-1a2b3c4d" });
+  await magpie.chatStream({ model: "m", messages });
+  assert.deepEqual(named, ["insights-1a2b3c4d", undefined]);
+});

@@ -71,6 +71,7 @@ async function listSessions(args: ToolArgs, ctx: ToolContext, reader: SessionRea
     sessions: {
       sessions: { ...local, search: (x) => local.search(x, INDEX_WAIT_MS) },
       showText: reader.showsText,
+      chatTitle: reader.chatTitle,
     },
   });
   if (d.mode !== "sessions") return { error: t("Failed to read the session list") };

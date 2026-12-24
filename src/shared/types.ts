@@ -622,6 +622,12 @@ export interface AiModelFacts {
   budget: number;
 }
 
+/** Answer of the `ai-spend` operation: what a chat's requests to the model came to. */
+export interface AiChatSpend {
+  calls: number;
+  cost: number;
+}
+
 export interface AiThreadSummary {
   id: string;
   title: string;

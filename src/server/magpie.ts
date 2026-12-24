@@ -476,6 +476,8 @@ export interface ChatStreamOptions {
    * `reasoning_effort`. Empty leaves the model at its default.
    */
   effort?: string;
+  /** The conversation the request is of: magpie records it, and keeps to one account for it, whose cache it can use. */
+  session?: string;
   signal?: AbortSignal | null;
   onDelta?: (text: string) => void;
   /** Hears what the model thinks, where its provider shows that; the reply's text does not hold it. */
@@ -983,6 +985,7 @@ export class Magpie {
     tools = null,
     maxTokens = 4096,
     effort = "",
+    session = "",
     signal = null,
     onDelta = () => {},
     onThinking = () => {},
@@ -1007,6 +1010,7 @@ export class Magpie {
         "Content-Length": Buffer.byteLength(payload),
         Accept: "text/event-stream",
         "User-Agent": "magpie-insights",
+        ...(session ? { "X-Magpie-Session": session } : {}),
         ...this.authHeader(false),
       };
       const target = `${this.base}/v1/chat/completions`;

@@ -29,24 +29,30 @@ const EVERY: TimeWindow = { start: Number.NEGATIVE_INFINITY, end: Number.POSITIV
 export interface SessionsSource {
   sessions: MagpieSessions;
   showText(): boolean;
+  /** The title of the assistant's chat whose requests name this session (chatSession); "" of any other. */
+  chatTitle?(id: string): string;
 }
 
 /** The sessions magpie lists, by id. */
 export interface Listed {
   byId: ReadonlyMap<string, MagpieSession>;
+  /** The title of a session, magpie's or that of the assistant's chat it is; "" when it has none or it is hidden. */
+  titleOf(id: string): string;
   /** Why there are no titles: magpie could not be asked, or conversation content is off. */
   why?: NoTextReason;
 }
 
-export const NOT_LISTED: Listed = { byId: new Map() };
+export const NOT_LISTED: Listed = { byId: new Map(), titleOf: () => "" };
 
 /** A folder as magpie's trace and records name it: the last two names of its path. */
 export const folderName = (cwd: string): string => cwd.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
 
 /** `sessions` by id, without their titles when conversation content is off. */
-export function listedOf(sessions: readonly MagpieSession[], showText: boolean): Listed {
-  const byId = new Map(sessions.map((s) => [s.id, showText ? s : { ...s, title: "" }]));
-  return showText ? { byId } : { byId, why: "off" };
+export function listedOf(sessions: readonly MagpieSession[], source: SessionsSource): Listed {
+  if (!source.showText())
+    return { ...NOT_LISTED, byId: new Map(sessions.map((s) => [s.id, { ...s, title: "" }])), why: "off" };
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  return { byId, titleOf: (id) => byId.get(id)?.title || source.chatTitle?.(id) || "" };
 }
 
 /**
@@ -55,14 +61,14 @@ export function listedOf(sessions: readonly MagpieSession[], showText: boolean):
  */
 export async function listSessions(ledger: LedgerReader, source: SessionsSource): Promise<Listed> {
   const r = await source.sessions.list();
-  if (!r.ok) return { ...NOT_LISTED, why: r.why };
+  if (!r.ok) return { ...listedOf([], source), why: r.why };
   const { session } = ledger.rowsFor([]);
   ledger.noteFolders(
     r.value
       .filter((s) => s.cwd && session.has(s.id) && !ledger.folders.has(s.id))
       .map((s) => ({ session: s.id, folder: folderName(s.cwd) })),
   );
-  return listedOf(r.value, source.showText());
+  return listedOf(r.value, source);
 }
 
 interface SessionAcc {
@@ -222,7 +228,7 @@ export function sessionsList(
     const last = Math.max(st.last || 0, known && (words.length || known.last < win.end) ? known.last : 0);
     return {
       id: s.id,
-      title: known?.title || "",
+      title: listed.titleOf(s.id),
       keyId: s.keyId,
       keyName: s.keyName,
       agent: s.agent,
@@ -275,7 +281,7 @@ export function sessionsList(
     for (const s of sessionTotals(ledger, EVERY, filters).values()) {
       const known = listed.byId.get(s.id);
       const folder = [ledger.folders.get(s.id), known?.cwd];
-      keep(s.id, [s.id, known?.title, ...folder, s.agent, s.keyName, ...s.models.keys()], () => ledgerRow(s));
+      keep(s.id, [s.id, listed.titleOf(s.id), ...folder, s.agent, s.keyName, ...s.models.keys()], () => ledgerRow(s));
     }
     for (const s of onlyListed(ctx, listed))
       keep(s.id, [s.id, s.title, s.cwd, nameOf(s.agent), ...s.models], () => listedRow(s));
