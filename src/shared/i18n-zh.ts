@@ -1650,6 +1650,21 @@ export const ZH: Record<string, string> = {
   Tool: "工具",
   Result: "结果",
   "(empty)": "（空）",
+  "This magpie runs on another machine, where Insights cannot read what its requests carried.":
+    "这个 magpie 运行在另一台机器上，插件读不到请求的内容。",
+  'magpie did not keep what this request carried. To keep it from now on, turn on "Request archive" at the top of Usage › Requests in magpie.':
+    "magpie 没有保存这次请求的内容。要从现在起保存，请在 magpie 的「用量 › 请求」顶部打开“请求存档”。",
+  "magpie keeps its requests in your sync bucket only, which Insights does not read.":
+    "magpie 只把请求存到你的同步存储桶里，插件不读取那里。",
+  "This request is not in magpie's request archive: it was made before the archive was on, or was removed to keep the archive within its size.":
+    "magpie 的请求存档里没有这次请求：它发生在打开存档之前，或者因为存档超出大小已被删除。",
+  "What this request carried is too large to show here.": "这次请求的内容太大，无法在这里显示。",
+  "What this request carried could not be read.": "读取这次请求的内容时出错。",
+  Request: "请求",
+  Answer: "回复",
+  "Show its words only": "只看文字",
+  "Show it as it was sent": "看原始数据",
+  "Only its start is shown.": "只显示了开头部分。",
   "Its result is not on the pages loaded.": "它的结果不在已加载的页面中。",
   "Tool result": "工具结果",
   Thinking: "思考",

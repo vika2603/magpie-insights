@@ -19,7 +19,6 @@ export interface LedgerTurn extends SessionTurn {
   agent: string;
   agentName: string;
   handedOn: boolean;
-  keyName: string;
   /** The cause of a failed, blocked or cancelled request (views/attention.ts classify); "" for an answered one. */
   cause: CauseId | "";
 }
@@ -32,6 +31,9 @@ function turnOf(tb: RowTable, i: number): LedgerTurn {
     t: localStamp(tb.t[i], tb.clock),
     kind,
     status: tb.status[i],
+    routeId: tb.routeId[i],
+    keyName: DIMENSIONS.callerKey.name(tb, i),
+    endpoint: tb.ep.at(i),
     requested: tb.req.at(i),
     model: tb.model.at(i),
     ...(answeredByOther(tb, i) ? { served: tb.served.at(i) } : {}),
@@ -55,7 +57,6 @@ function turnOf(tb: RowTable, i: number): LedgerTurn {
     agent: tb.agent.at(i),
     agentName: tb.agentName.at(i),
     handedOn: tb.handedOn[i] === 1,
-    keyName: DIMENSIONS.callerKey.name(tb, i),
     cause: kind === "ok" ? "" : classify(tb, i),
   };
 }
@@ -181,6 +182,6 @@ export function questionsOf(
 
 /** The turn as the page gets it. */
 export function sent(x: LedgerTurn): SessionTurn {
-  const { time: _t, agent: _a, agentName: _n, handedOn: _h, keyName: _k, cause: _c, ...rest } = x;
+  const { time: _t, agent: _a, agentName: _n, handedOn: _h, cause: _c, ...rest } = x;
   return rest;
 }

@@ -64,6 +64,10 @@ export interface SessionTurn {
   t: string;
   kind: RecordKind;
   status: number;
+  /** magpie's routing number, the gateway key it came with and the endpoint asked. */
+  routeId: number;
+  keyName: string;
+  endpoint: string;
   /** The model the agent asked for, and the one that served it. */
   requested: string;
   model: string;

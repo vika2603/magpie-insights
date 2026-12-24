@@ -559,6 +559,7 @@ const setUp = async (): Promise<void> => {
       sessions: {
         bin: cli.bin,
         recordings: path.join(tmpDir, "gateway-conversations"),
+        archive: path.join(tmpDir, "request-archive"),
         settingsFile: path.join(tmpDir, "magpie-settings.json"),
       },
     });

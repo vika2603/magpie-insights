@@ -1,6 +1,7 @@
 // What a session's conversation is drawn of: the user's messages with what each cost, the model's answers, the steps
 // between them folded into a line, a request's figures and a subagent's fold.
 import type React from "react";
+import type { ReactNode } from "react";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { requestsText } from "../../shared/causes";
 import { t } from "../../shared/i18n";
@@ -10,7 +11,8 @@ import { useFoundWords } from "../foundWords";
 import { AccountName } from "./AccountName";
 import { ExpandCaret } from "./Icons";
 import { MarkdownView } from "./MarkdownView";
-import { kindLabel } from "./Primitives";
+import { kindLabel, pressable } from "./Primitives";
+import { RequestContent } from "./RequestContent";
 import { SessionPanel } from "./SessionPanel";
 import { LONG_CHARS, type Row, showsPlace, toolSummary, toolsOf } from "./sessionRows";
 import type { Found } from "./useSession";
@@ -391,7 +393,37 @@ function dotOf(kind: SessionTurn["kind"]): string {
   return kind === "rejected" || kind === "retried" ? "warn-dot" : "err-dot";
 }
 
+/** What a request's line leaves out, and what it carried. */
+function TurnDetail({ x }: { x: SessionTurn }) {
+  const facts: [string, ReactNode][] = [
+    [t("Route number"), x.routeId || "—"],
+    [t("Gateway key"), x.keyName],
+    [t("Endpoint"), x.endpoint && <code className="mono">{x.endpoint}</code>],
+    [t("Input"), fmtCount(x.in)],
+    [t("Cache read"), fmtCount(x.cr)],
+    [t("Cache write"), fmtCount(x.cw)],
+    [t("Output"), fmtCount(x.out)],
+    [t("Reasoning tokens"), x.reasoning > 0 && fmtCount(x.reasoning)],
+  ];
+  return (
+    <div className="req-detail sp-turn-more">
+      <div className="req-facts">
+        {facts.map(
+          ([name, value]) =>
+            value && (
+              <span key={name}>
+                <b>{name}</b> {value}
+              </span>
+            ),
+        )}
+      </div>
+      <RequestContent route={x.routeId} time={x.t} ms={x.ms} />
+    </div>
+  );
+}
+
 export const TurnRow = memo(function TurnRow({ x }: { x: SessionTurn }) {
+  const [open, toggle] = useKeptOpen(`turn:${x.at}`);
   // The model asked for, the one it was sent to and the one that answered, each where it differs from the one before.
   const model = [x.requested, x.model, x.served].filter((m, i, all) => m && m !== all[i - 1]).join(" → ");
   const up =
@@ -406,28 +438,34 @@ export const TurnRow = memo(function TurnRow({ x }: { x: SessionTurn }) {
     .filter(Boolean)
     .join(" · ");
   return (
-    <li className={`sp-turn ${x.kind}`}>
-      <span className="sp-t mono">{x.t.slice(11, 19)}</span>
-      <span className="sp-s">
-        <i className={dotOf(x.kind)} />
-        {statusText(x)}
-      </span>
-      <span className="sp-m mono" title={model}>
-        {model}
-      </span>
-      <span className="sp-n">
-        {t("in {n}", { n: fmtCompact(x.in + x.cr + x.cw) })} · {t("out {n}", { n: fmtCompact(x.out) })}
-      </span>
-      <span className="sp-n">{x.unpriced ? "—" : fmtMoney(x.cost)}</span>
-      <span className="sp-n">
-        {fmtMs(x.ttft)} / {fmtMs(x.ms)}
-      </span>
-      <span className="sp-x">
-        {x.account && <AccountName id={x.accountId} raw={x.account} />}
-        {x.account && rest && " · "}
-        {rest}
-      </span>
-      {x.error && <span className="sp-err">{x.error}</span>}
+    <li>
+      <div className={`sp-turn ${x.kind}`} aria-expanded={open} {...pressable(toggle)}>
+        <span className="sp-t mono">
+          <ExpandCaret open={open} />
+          {x.t.slice(11, 19)}
+        </span>
+        <span className="sp-s">
+          <i className={dotOf(x.kind)} />
+          {statusText(x)}
+        </span>
+        <span className="sp-m mono" title={model}>
+          {model}
+        </span>
+        <span className="sp-n">
+          {t("in {n}", { n: fmtCompact(x.in + x.cr + x.cw) })} · {t("out {n}", { n: fmtCompact(x.out) })}
+        </span>
+        <span className="sp-n">{x.unpriced ? "—" : fmtMoney(x.cost)}</span>
+        <span className="sp-n">
+          {fmtMs(x.ttft)} / {fmtMs(x.ms)}
+        </span>
+        <span className="sp-x">
+          {x.account && <AccountName id={x.accountId} raw={x.account} />}
+          {x.account && rest && " · "}
+          {rest}
+        </span>
+        {x.error && <span className="sp-err">{x.error}</span>}
+      </div>
+      {open && <TurnDetail x={x} />}
     </li>
   );
 });

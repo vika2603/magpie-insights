@@ -708,6 +708,52 @@ export function registerSessionsTests(): void {
     assert.deepEqual(pageErrors, []);
   });
 
+  test("a request of a session opens in place: its figures, and what it carried where magpie's request archive has it, else why not", async () => {
+    clearErrors();
+    assert.ok(ledger);
+    const tb = ledger.rowsFor([]);
+    const i = Array.from({ length: tb.n }, (_, k) => k).find((k) => tb.session.at(k) === "sess-beta-01") ?? -1;
+    const begun = new Date(tb.t[i] - tb.ms[i]).toISOString();
+    const dir = path.join(tmpDir, "request-archive", begun.slice(0, 10));
+    const turn = `document.querySelector(".sp .sp-turn")`;
+    const note = () => evalIn<string>(`document.querySelector(".sp-turn-more .rc-note")?.textContent ?? ""`);
+    try {
+      await openSession("sess-beta-01");
+      assert.equal(await evalIn<string>(`${turn}.getAttribute("aria-expanded")`), "false");
+      await evalIn(`${turn}.click()`);
+      await waitFor(async () => /turn on "Request archive"/.test(await note()));
+      assert.match(
+        await evalIn<string>(`document.querySelector(".sp-turn-more .req-facts").textContent`),
+        new RegExp(`Route number ${tb.routeId[i] || "—"}.*Input.*Output`),
+      );
+      await evalIn(`${turn}.click()`);
+      assert.equal(await evalIn<number>(`document.querySelectorAll(".sp-turn-more").length`), 0);
+
+      if (!tb.routeId[i]) return;
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, `${begun.slice(11, 19).replaceAll(":", "")}-00000000000000aa.json`),
+        JSON.stringify({
+          id: "x",
+          call: { id: 1, route: tb.routeId[i] },
+          request: { method: "POST", path: "/v1/responses", body: '{"model":"m","input":"where is the harbour?"}' },
+          response: { status: 200, body: 'data: {"type":"response.output_text.delta","delta":"By the sea."}\n\n' },
+        }),
+      );
+      await evalIn(`${turn}.click()`);
+      const bodies = `[...document.querySelectorAll(".rc-body")].map((x) => x.textContent)`;
+      await waitFor(() => evalIn<boolean>(`${bodies}.length === 2`));
+      const [request, answer] = await evalIn<string[]>(bodies);
+      assert.deepEqual([JSON.parse(request).input, answer], ["where is the harbour?", "By the sea."]);
+      await evalIn(`${named(".rc", "Show it as it was sent")}.click()`);
+      assert.match((await evalIn<string[]>(bodies))[1], /^data: /);
+      await shot("request-content");
+      assert.deepEqual([...consoleErrors, ...pageErrors], []);
+    } finally {
+      fs.rmSync(path.join(tmpDir, "request-archive"), { recursive: true, force: true });
+    }
+  });
+
   test("a session's menu copies the command that resumes it and its id, and its requests open in the log", async () => {
     clearErrors();
     await openSession();

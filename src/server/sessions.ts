@@ -64,13 +64,20 @@ export interface SessionSources {
   bin: string;
   /** magpie's recordings of the gateway's conversations: `<UTC day>/<folder>/turns.jsonl`. */
   recordings: string;
-  /** magpie's settings, whose `gatewayConversations` turns the recordings on. */
+  /** magpie's request archive: `<UTC day>/<HHMMSS>-<id>.json` (archive.ts). */
+  archive: string;
+  /** magpie's settings, which turn the recordings (`gatewayConversations`) and the archive on. */
   settingsFile: string;
 }
 
 export function defaultSessionSources(bin: string): SessionSources {
   const dir = path.join(os.homedir(), ".config", "magpie");
-  return { bin, recordings: path.join(dir, "gateway-conversations"), settingsFile: path.join(dir, "settings.json") };
+  return {
+    bin,
+    recordings: path.join(dir, "gateway-conversations"),
+    archive: path.join(dir, "request-archive"),
+    settingsFile: path.join(dir, "settings.json"),
+  };
 }
 
 export interface SessionReaderOptions {

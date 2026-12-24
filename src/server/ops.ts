@@ -46,6 +46,7 @@ import {
   waitsForUser,
 } from "./ai/index.ts";
 import type { Started, TurnContext } from "./ai/turn.ts";
+import { requestContent } from "./archive.ts";
 import type { ViewState } from "./build.ts";
 import { build, ledgerSpans } from "./build.ts";
 import type { ConfigStore } from "./config.ts";
@@ -116,6 +117,7 @@ export type OpName =
   | "packet"
   | "export"
   | "session"
+  | "content"
   | "questions"
   | "dashboard"
   | "settings"
@@ -751,6 +753,16 @@ export function createOps(options: OpsOptions): Ops {
 
     // One session's conversation, or its requests where no source has the text (sessions.ts).
     session: async ({ q }) => readSession(q),
+
+    // What a request carried, where magpie's request archive has it (archive.ts).
+    content: async ({ q }) => {
+      const [route, time, ms] = [Number(q.get("route")), Date.parse(q.get("time") || ""), Number(q.get("ms"))];
+      if (!Number.isSafeInteger(route) || !Number.isFinite(time) || !Number.isFinite(ms))
+        return ok({ error: "route, time and ms are needed" }, 400);
+      if (!showText()) return ok({ why: "hidden" });
+      if (magpie.remote) return ok({ why: "remote" });
+      return ok(await requestContent(sources.archive, sources.settingsFile, { route, time, ms }));
+    },
 
     // A session's questions, each with what the requests made for it cost.
     questions: async ({ q }) => readSession.questions(q),

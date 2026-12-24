@@ -350,6 +350,12 @@ a:hover {
   flex-direction: column;
   gap: 6px;
 }
+.req-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
 .req-detail-err {
   padding: 7px 10px;
   border-radius: 6px;

@@ -9,6 +9,7 @@ import { accountLabel, accountTip, pageNames } from "../accountNames";
 import { AccountName } from "../components/AccountName";
 import { CopyIcon, ExpandCaret, SparkleIcon } from "../components/Icons";
 import { AnsweredBy, Badge, Card, CardNote, HitRate, pressable } from "../components/Primitives";
+import { RequestContent } from "../components/RequestContent";
 import { EmptyRow, Pager, PhoneFigs, SortTh, sortedBy, TableScroll, Th } from "../components/Table";
 import { fmtClock, fmtCompact, fmtCount, fmtMoney, fmtMs, fmtPct, fmtUntil } from "../format";
 import { usePoll } from "../poll";
@@ -515,14 +516,7 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
                                 </button>
                               )}
                             </PhoneFigs>
-                            <div
-                              style={{
-                                display: "flex",
-                                flexWrap: "wrap",
-                                alignItems: "center",
-                                gap: 10,
-                              }}
-                            >
+                            <div className="req-facts">
                               <span>
                                 <b>{t("Route number")}</b> {r.routeId || "—"}
                               </span>
@@ -582,6 +576,7 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
                               </button>
                             </div>
                             {r.message && <div className="req-detail-err">{r.message}</div>}
+                            <RequestContent route={r.routeId} time={r.t} ms={r.ms} />
                           </div>
                         </td>
                       </tr>
