@@ -4,6 +4,7 @@ import { t } from "../../shared/i18n";
 import { useLiveText } from "../aiLive";
 import { AttachButton, AttachTray, canSendImages, useAttachments } from "../components/AiAttach";
 import { ContextMeter } from "../components/AiContext";
+import { AiStorageNotice } from "../components/AiStorageNotice";
 import { AiBatchBar, AiMessages, pendingCards } from "../components/AiThread";
 import { ArrowIcon, ChevronIcon } from "../components/Icons";
 import { MarkdownView } from "../components/MarkdownView";
@@ -237,6 +238,7 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
 
       <div className="ai-dock" {...att.dropProps}>
         <div className="ai-dock-inner">
+          <AiStorageNotice fault={snapshot.storage} />
           <div className={`ai-box${att.dragging ? " dropping" : ""}`}>
             <AttachTray att={att} snapshot={snapshot} actions={actions} />
             <textarea

@@ -38,6 +38,10 @@ export const ZH: Record<string, string> = {
   Cancelled: "已取消",
   "Execution failed": "执行失败",
   "New chat": "新对话",
+  "Chats can't be saved right now: {error}. They stay here until the service restarts; saving is tried again by itself.":
+    "对话暂时无法保存：{error}。服务重启前对话仍然可见，保存会自动重试。",
+  "The saved chats could not be read, so the list started empty. Their file is kept for 30 days: {path}":
+    "保存的对话无法读取，列表从空白开始。原文件保留 30 天：{path}",
   "The service restarted and interrupted this reply. You can send a follow-up to continue.":
     "服务曾重启，该轮回复已中断，可继续追问",
   "The service restarted while this reply waited for your decision. Confirm or cancel the open card to continue.":

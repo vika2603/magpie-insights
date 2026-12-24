@@ -1,4 +1,4 @@
-import type { AiImageRef, AiItem, AiModelFit, AiQuickPrompt } from "../shared/types";
+import type { AiImageRef, AiItem, AiModelFit, AiQuickPrompt, AiStorageFault } from "../shared/types";
 import type { PendingImage } from "./aiImages";
 import type { LiveStream } from "./aiLive";
 
@@ -57,6 +57,8 @@ export interface AiBridgeSnapshot {
   levels: string[];
   /** The chat's history against its budget; null before the chat has one. */
   context: AiContextMeter | null;
+  /** What is wrong with the file the service keeps the chats in; null while nothing is. */
+  storage: AiStorageFault | null;
 }
 
 export interface AiBridgeActions {

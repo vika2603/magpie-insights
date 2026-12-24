@@ -261,20 +261,23 @@ test("AI threads are written in the background and atomically, once for the save
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-store-"));
   const file = path.join(dir, "threads.json");
   const writes = [];
+  let duringFirst = () => {};
   const writeFile = fsp.writeFile;
   fsp.writeFile = (p, ...rest) => {
-    if (String(p).startsWith(file)) writes.push(p);
+    if (String(p).startsWith(file) && writes.push(p) === 1) duringFirst();
     return writeFile.call(fsp, p, ...rest);
   };
   try {
     const store = new AiStore(20, file);
     const th = store.create({ model: "m" });
     th.items.push({ role: "user", text: "first", at: "" });
+    duringFirst = () => {
+      th.items.push({ role: "user", text: "second", at: "" });
+      store.save(true);
+      store.save(true);
+    };
     store.save(true);
     assert.equal(fs.existsSync(file), false, "save returns before the file is written");
-    th.items.push({ role: "user", text: "second", at: "" });
-    store.save(true);
-    store.save(true);
     await store.flush();
     assert.equal(writes.length, 2);
     const saved = JSON.parse(fs.readFileSync(file, "utf8"));

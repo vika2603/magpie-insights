@@ -5,6 +5,7 @@ import type { ViewportContext } from "../../shared/viewport";
 import { useLiveText } from "../aiLive";
 import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
 import { AttachButton, AttachTray, canSendImages, useAttachments } from "./AiAttach";
+import { AiStorageNotice } from "./AiStorageNotice";
 import { AiBatchBar, AiMessages, pendingCards } from "./AiThread";
 import { ArrowIcon, ChevronIcon, SparkleIcon } from "./Icons";
 import { MarkdownView } from "./MarkdownView";
@@ -734,6 +735,7 @@ export function FloatingAiDock({
         </div>
 
         <div className="coai-dock">
+          <AiStorageNotice fault={snapshot.storage} />
           <div className={`ai-box${att.dragging ? " dropping" : ""}`}>
             <AttachTray att={att} snapshot={snapshot} actions={actions} />
             <textarea

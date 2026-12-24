@@ -14,6 +14,7 @@ import type {
   AiItem,
   AiModelFacts,
   AiNoticeItem,
+  AiStorageFault,
   AiThreadSummary,
   AiThreadView,
   AiToolItem,
@@ -47,7 +48,7 @@ interface AiEventData {
   action: AiActionItem;
   notice: AiNoticeItem;
   error: { message: string };
-  done: { thread: AiThreadView | null; threads: AiThreadSummary[] };
+  done: { thread: AiThreadView | null; threads: AiThreadSummary[]; storage?: AiStorageFault | null };
 }
 
 type AiEvent = { [K in AiEventName]: { name: K; data: AiEventData[K] } }[AiEventName];
@@ -110,6 +111,7 @@ function aiFromPage(state: PageState, query: URLSearchParams) {
     facts: meta && (meta.facts || {}),
     defaultModel: meta?.model,
     threads: meta?.threads,
+    storage: meta && (meta.storage || null),
     version: meta?.version,
   };
 }
@@ -157,12 +159,24 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
   const [imageModels, setImageModels] = useState<string[]>(() => aiFromPage(initial, initialQuery).imageModels || []);
   const [defaultModel, setDefaultModel] = useState(() => aiFromPage(initial, initialQuery).defaultModel || "");
   const [facts, setFacts] = useState<Record<string, AiModelFacts>>(() => aiFromPage(initial, initialQuery).facts || {});
-  /** Takes the models that read images, what the listing says of each and the default one from an AI meta the answer carried. */
+  const [storage, setStorage] = useState<AiStorageFault | null>(
+    () => aiFromPage(initial, initialQuery).storage || null,
+  );
+  /**
+   * Takes the models that read images, what the listing says of each, the default one and what is wrong with the chats'
+   * file from an AI meta the answer carried.
+   */
   const takeMeta = useCallback(
-    (ai: { imageModels?: string[]; facts?: Record<string, AiModelFacts>; defaultModel?: string }) => {
+    (ai: {
+      imageModels?: string[];
+      facts?: Record<string, AiModelFacts>;
+      defaultModel?: string;
+      storage?: AiStorageFault | null;
+    }) => {
       if (ai.imageModels) setImageModels(ai.imageModels);
       if (ai.facts) setFacts(ai.facts);
       if (ai.defaultModel !== undefined) setDefaultModel(ai.defaultModel);
+      if (ai.storage !== undefined) setStorage(ai.storage);
     },
     [],
   );
@@ -252,11 +266,12 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         const message = ev.data.message;
         setThread((prev) => ({ id: "", items: [], ...prev, error: message }));
       } else if (ev.name === "done") {
-        const { thread: shown, threads: list } = ev.data;
+        const { thread: shown, threads: list, storage: fault } = ev.data;
         live.set({ text: "", status: "" });
         flushSync(() => {
           if (shown) setThread(shown);
           if (list) setThreads(list);
+          if (fault !== undefined) setStorage(fault);
           setHtmlStreaming(false);
           if (!visible()) setUnreadDone(true);
         });
@@ -348,7 +363,12 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         const list = meta ? meta.models : modelsRef.current;
         if (meta) {
           if (list.length) setModels(list);
-          takeMeta({ imageModels: meta.imageModels || [], facts: meta.facts || {}, defaultModel: meta.model });
+          takeMeta({
+            imageModels: meta.imageModels || [],
+            facts: meta.facts || {},
+            defaultModel: meta.model,
+            storage: meta.storage || null,
+          });
           setThreads(meta.threads);
           metaVersionRef.current = meta.version;
         }
@@ -910,6 +930,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     thread,
     threads: shownThreads,
     gone,
+    storage,
     live,
     busyActionId,
     scrollForceSeq,

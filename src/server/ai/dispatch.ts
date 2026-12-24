@@ -263,6 +263,8 @@ export async function dispatchTools(run: TurnRun, calls: readonly ToolCall[]): P
     else if (WRITE_TOOLS.has(name)) current = await writeTool(run, call, cards);
     else answer(th, tc, { error: `Unknown tool: ${name}` });
     if (!current) break;
+    // Saved step by step: a service that is killed loses the call that runs, not the whole investigation.
+    run.ctx.store.touch(th);
   }
   return cards;
 }

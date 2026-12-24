@@ -68,6 +68,7 @@ export function useAiSnapshot({ state, ai, queryRef, share }: AiSnapshotDeps) {
       effort: aiEffort,
       levels: aiLevels,
       context: aiContext,
+      storage: ai.storage,
     }),
     [
       isAi,
@@ -86,6 +87,7 @@ export function useAiSnapshot({ state, ai, queryRef, share }: AiSnapshotDeps) {
       aiEffort,
       aiLevels,
       aiContext,
+      ai.storage,
     ],
   );
 

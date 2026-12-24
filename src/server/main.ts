@@ -11,7 +11,7 @@ import { Ledger } from "./ledger.ts";
 import { Magpie } from "./magpie.ts";
 import { createServer } from "./server.ts";
 import { loadToken } from "./token.ts";
-import { errorCode } from "./util.ts";
+import { debugFallback, errorCode } from "./util.ts";
 
 /**
  * Local files per magpie address in the system cache directory, not under ~/.config/magpie, whose
@@ -132,6 +132,10 @@ function main(): void {
     }
     console.error(`[magpie-insights] listen failed: ${e.message}`);
     process.exit(1);
+  });
+  // The service being replaced writes its threads for the last time as it gives up the port.
+  server.on("listening", () => {
+    aiStore.refresh().catch(debugFallback("read what the previous service wrote of the AI chats"));
   });
   server.listen(port, "127.0.0.1");
 }

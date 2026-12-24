@@ -621,6 +621,14 @@ export interface AiThreadSummary {
   pending: number;
 }
 
+/** What is wrong with the file the service keeps the chats in. */
+export interface AiStorageFault {
+  /** Why the chats are not being saved: they are kept in memory only, until a save succeeds. */
+  unsaved?: string;
+  /** Where the file was set aside because it could not be parsed: the chats in it are missing from the list. */
+  setAside?: string;
+}
+
 /** Events of a running turn, sent as SSE or as `window.__aiEv` calls in a streamed page. */
 export type AiEventName =
   | "thread"
@@ -677,6 +685,7 @@ interface PageBase {
     /** What the listing says of each model, by id. */
     facts: Record<string, AiModelFacts>;
     threads: AiThreadSummary[];
+    storage: AiStorageFault | null;
     version: string;
   };
   /** The dock's thread on a data view: the one in the URL, else a running one. */

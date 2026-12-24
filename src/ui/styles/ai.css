@@ -343,6 +343,13 @@ body.is-ai header.bar .page-head {
   max-width: 880px;
   margin: 0 auto;
 }
+.ai-storage {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.ai-storage p {
+  margin: 0;
+}
 .ai-box {
   position: relative;
   display: flex;

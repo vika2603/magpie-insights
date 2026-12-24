@@ -54,7 +54,7 @@ export function followTurn(
   if (res.destroyed) return;
   if (greet) out.event("thread", { thread: store.serialize(thread) });
   if (!thread.running) {
-    out.event("done", { thread: store.serialize(thread), threads: store.list() });
+    out.event("done", { thread: store.serialize(thread), threads: store.list(), storage: store.fault() });
     out.end();
     return;
   }

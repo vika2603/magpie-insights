@@ -147,10 +147,9 @@ export function startAgentTurn({
     thread.items.push(item);
     // Another page following the turn shows the message where it was sent, before any answer.
     store.emit(thread, "user", item);
-    thread.updatedAt = Date.now();
     wait.messages.push(message);
     wait.wake();
-    store.save();
+    store.touch(thread);
     return thread;
   }
   if (thread.running) thread.ac?.abort();
@@ -374,7 +373,6 @@ function settleTurn(run: TurnRun, carried: HeldMessage[]): void {
   th.running = false;
   th.statusText = "";
   th.streamingText = "";
-  th.updatedAt = Date.now();
   th.ac = null;
   if (carried.length) {
     // The stopped turn has settled; the messages sent since are a new request, answered without a break in the
@@ -384,8 +382,8 @@ function settleTurn(run: TurnRun, carried: HeldMessage[]): void {
     runTurn(th, ctx);
   } else if (!(owed && continueAfterActions({ ...ctx, threadId: th.id }))) {
     // Outcomes noted during Compact now are answered by a turn that goes on in the thread's stream instead.
-    store.save(true);
-    store.emit(th, "done", { thread: store.serialize(th), threads: store.list() });
+    store.touch(th, true);
+    store.emit(th, "done", { thread: store.serialize(th), threads: store.list(), storage: store.fault() });
   }
 }
 
@@ -399,14 +397,13 @@ function runTurn(th: AiThread, ctx: TurnContext, compactOnly = false): void {
   th.streamingText = "";
   th.statusText = compactOnly ? t("Compacting the conversation…") : t("Starting…");
   th.compacting = compactOnly ? { owed: false } : undefined;
-  th.updatedAt = Date.now();
   // Within the largest budget until the model's own is known.
   th.messages = trimMessages(th.messages, MAX_MESSAGES, HISTORY_CAP);
 
   const ac = new AbortController();
   th.ac = ac;
   const run = newRun(th, ctx, ac);
-  ctx.store.save();
+  ctx.store.touch(th);
 
   void (async () => {
     let carried: HeldMessage[] = [];

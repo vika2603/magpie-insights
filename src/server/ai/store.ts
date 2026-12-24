@@ -3,9 +3,6 @@
 // directory beside it (images.ts). A turn (turn.ts) writes to its thread and pushes each step to the
 // thread's listeners, which the SSE endpoint and the streamed HTML page both consume.
 import crypto from "node:crypto";
-import fs from "node:fs";
-import fsp from "node:fs/promises";
-import path from "node:path";
 import { AI_UNDO_DELETE_MS } from "../../shared/constants.ts";
 import { localeTag, t } from "../../shared/i18n.ts";
 import type {
@@ -14,13 +11,14 @@ import type {
   AiImageRef,
   AiItem,
   AiModelFit,
+  AiStorageFault,
   AiThreadSummary,
   AiThreadView,
   FilterState,
 } from "../../shared/types.ts";
 import type { ChatMessage } from "../magpie.ts";
 import type { PendingActionPlan } from "../tools/index.ts";
-import { debugFallback, errorCode } from "../util.ts";
+import { debugFallback, safeErrorMessage } from "../util.ts";
 import { historyTokens } from "./history.ts";
 import { AiImages, IMAGE_BUDGET_BYTES, IMAGE_GRACE_MS, type IncomingImage } from "./images.ts";
 import {
@@ -30,6 +28,7 @@ import {
   NEW_TITLE,
   type SavedThread,
   savedThreadOf,
+  ThreadsFile,
   threadOf,
 } from "./threadsFile.ts";
 
@@ -154,31 +153,37 @@ export function waitsForUser(thread: AiThread): boolean {
   return thread.running && thread.wait !== null;
 }
 
-let tmpSeq = 0;
+/** Whether a confirmed card of the thread runs or waits its turn under "Confirm all". */
+export const runsCard = (thread: AiThread): boolean =>
+  [...thread.actions.values()].some((a) => a.status === "running" || a.status === "queued");
 
 /** How long a deleted thread can be restored: the page's Undo window and a margin for its request to arrive. */
 const RESTORE_MS = AI_UNDO_DELETE_MS + 30_000;
+
+/** How long saves are held together, and how long after a failed one the next is tried. */
+const SAVE_MS = 300;
+const SAVE_RETRY_MS = 15_000;
 
 /** Threads in memory, at most `max`, least recently updated evicted first; optionally saved to a 0600 file. */
 export class AiStore {
   max: number;
   restoreMs = RESTORE_MS;
-  filePath: string | null;
   threads = new Map<string, AiThread>();
+  private readonly file: ThreadsFile | null;
   private saveTimer: NodeJS.Timeout | null = null;
-  /** The file's content as last read or written; the same content is not written again. */
-  private written = "";
   /** The running write; a save asked for meanwhile sets `again` and is written after it. */
   private writing: Promise<void> | null = null;
   private again = false;
   /**
    * Whether a save was asked for since the last write. During a restart the old service writes the file after the
    * new one loaded it, so a store that changed nothing must not write its copy over the newer file. A running thread
-   * counts as changed too: a turn adds items without asking for a save, and loading never resumes one, so only this
-   * store holds its latest state.
+   * counts as changed too: its turn adds to it between saves, and loading never resumes one, so only this store holds
+   * its latest state.
    */
   private changed = false;
-  /** Ids of the threads this store loaded or created; the file's other threads were written by another service. */
+  /** Why the last write failed; empty once one has succeeded. */
+  private saveError = "";
+  /** Ids of the threads this store has held; the file's other threads were written by another service. */
   private known = new Set<string>();
   /** The images of the threads' messages. */
   readonly images: AiImages;
@@ -196,35 +201,40 @@ export class AiStore {
 
   constructor(max = MAX_THREADS, filePath: string | null = null) {
     this.max = max;
-    this.filePath = filePath;
+    this.file = filePath ? new ThreadsFile(filePath) : null;
     this.images = new AiImages(filePath ? imagesDirOf(filePath) : null);
-    this.swept = filePath ? this.load() : Promise.resolve();
+    this.swept = this.file ? this.load(this.file) : Promise.resolve();
   }
 
   /** Reads the threads file, and removes in the background the images of threads it does not name. */
-  load(): Promise<void> {
-    // The threads the file names, whose images are kept; null while it does not parse, which keeps every image.
-    let named: Set<string> | null = new Set();
-    try {
-      if (!this.filePath || !fs.existsSync(this.filePath))
-        return this.images.sweep(named).catch(debugFallback("remove the images of threads no longer kept"));
-      const text = fs.readFileSync(this.filePath, "utf8");
-      this.written = text;
-      named = null;
-      const raw = JSON.parse(text) as { threads?: unknown };
-      const saved: SavedThread[] = Array.isArray(raw?.threads) ? raw.threads : [];
-      named = new Set(saved.flatMap((s) => (s?.id ? [s.id] : [])));
-      for (const s of saved.slice(-this.max)) {
-        if (!s?.id) continue;
-        this.known.add(s.id);
-        this.threads.set(s.id, threadOf(s, s.id));
-      }
-    } catch {
-      /* a corrupt file starts over with no threads */
+  private load(file: ThreadsFile): Promise<void> {
+    const saved = file.load();
+    for (const s of saved?.slice(-this.max) ?? []) this.hold(s);
+    // Without the file's names every image is kept, and so it is while a file set aside may still be recovered.
+    if (!saved || file.keepsSetAside()) return Promise.resolve();
+    const named = new Set(saved.flatMap((s) => (s?.id ? [s.id] : [])));
+    return this.images.sweep(named).catch(debugFallback("remove the images of threads no longer kept"));
+  }
+
+  /** Holds a thread as the file has it. */
+  private hold(saved: SavedThread): void {
+    if (!saved?.id) return;
+    this.known.add(saved.id);
+    this.threads.set(saved.id, threadOf(saved, saved.id));
+  }
+
+  /**
+   * Takes in what another service wrote to the file, as the one being replaced does while a new one starts: threads
+   * this store never held, and newer copies of those it does not use. Rejects when the file cannot be read.
+   */
+  async refresh(): Promise<void> {
+    for (const s of (await this.file?.changed()) ?? []) {
+      const held = s?.id ? this.threads.get(s.id) : undefined;
+      if (held) {
+        if (!held.running && !runsCard(held) && Number(s.updatedAt) > held.updatedAt) this.hold(s);
+      } else if (s?.id && !this.known.has(s.id)) this.hold(s);
     }
-    return named
-      ? this.images.sweep(named).catch(debugFallback("remove the images of threads no longer kept"))
-      : Promise.resolve();
+    this.evict();
   }
 
   /** Keeps a message's images for `thread`, then keeps all threads' images within IMAGE_BUDGET_BYTES. */
@@ -248,7 +258,7 @@ export class AiStore {
    * within IMAGE_GRACE_MS. While the file cannot be read, nothing goes.
    */
   private async keepImagesWithin(): Promise<void> {
-    const saved = await this.threadsOnDisk();
+    const saved = this.file ? await this.file.read() : [];
     if (!saved) return;
     const onDisk = new Map(saved.flatMap((s) => (s?.id ? [[s.id, s] as const] : [])));
     const now = Date.now();
@@ -262,33 +272,23 @@ export class AiStore {
     });
   }
 
-  /** The threads the file holds now: none without a file, null when it cannot be read or does not parse. */
-  private async threadsOnDisk(): Promise<SavedThread[] | null> {
-    if (!this.filePath) return [];
-    let text: string;
-    try {
-      text = await fsp.readFile(this.filePath, "utf8");
-    } catch (e) {
-      return errorCode(e) === "ENOENT" ? [] : null;
-    }
-    try {
-      const raw = JSON.parse(text) as { threads?: unknown };
-      return Array.isArray(raw?.threads) ? (raw.threads as SavedThread[]) : [];
-    } catch {
-      return null;
-    }
+  /** Notes that a thread changed, and saves it. */
+  touch(thread: AiThread, immediate = false): void {
+    thread.updatedAt = Date.now();
+    this.save(immediate);
   }
 
-  /** Writes the threads to disk in the background, debounced by 300 ms unless `immediate`. */
+  /** Writes the threads to disk in the background, those of SAVE_MS together unless `immediate`. */
   save(immediate = false): void {
-    if (!this.filePath) return;
+    if (!this.file) return;
     this.changed = true;
-    if (immediate) {
-      void this.flush();
-      return;
-    }
+    if (immediate) void this.flush();
+    else this.flushIn(SAVE_MS);
+  }
+
+  private flushIn(ms: number): void {
     if (this.saveTimer) return;
-    this.saveTimer = setTimeout(() => void this.flush(), 300);
+    this.saveTimer = setTimeout(() => void this.flush(), ms);
     this.saveTimer.unref?.();
   }
 
@@ -302,33 +302,28 @@ export class AiStore {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    if (!this.filePath) return Promise.resolve();
+    const { file } = this;
+    if (!file) return Promise.resolve();
     if (this.writing) {
       this.again = true;
       return this.writing;
     }
-    const file = this.filePath;
     const run = async (): Promise<void> => {
       do {
         this.again = false;
         if (!this.changed && ![...this.threads.values()].some((t) => t.running)) continue;
         this.changed = false;
-        // Each write has its own temporary file, so a store of the same file from before a settings
-        // change cannot rename another's half-written one.
-        const tmp = `${file}.${process.pid}.${++tmpSeq}.tmp`;
         try {
-          const own = this.serializeAll();
-          const others = await this.othersOnDisk(file);
-          const body = others.length ? this.withOthers(own, others) : own;
-          if (body === this.written) continue;
-          await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-          await fsp.writeFile(tmp, body, { mode: 0o600 });
-          await fsp.rename(tmp, file);
-          this.written = body;
-        } catch {
-          // The threads stay usable in memory, and the next flush tries again.
+          await this.refresh();
+          await file.write(this.savedThreads());
+          this.saveError = "";
+        } catch (e) {
+          // The threads stay usable in memory meanwhile.
           this.changed = true;
-          await fsp.rm(tmp, { force: true }).catch(() => {});
+          const error = safeErrorMessage(e);
+          if (!this.saveError) console.error(`[magpie-insights] cannot save the AI chats: ${error}`);
+          this.saveError = error;
+          this.flushIn(SAVE_RETRY_MS);
         }
       } while (this.again);
     };
@@ -338,44 +333,20 @@ export class AiStore {
     return this.writing;
   }
 
-  /**
-   * The file's threads that this store never held, which another service wrote after this one loaded the file. A
-   * missing or corrupt file has none; a file that cannot be read fails the write rather than lose them.
-   */
-  private async othersOnDisk(file: string): Promise<SavedThread[]> {
-    let text: string;
-    try {
-      text = await fsp.readFile(file, "utf8");
-    } catch (e) {
-      if (errorCode(e) === "ENOENT") return [];
-      throw e;
-    }
-    try {
-      const raw = JSON.parse(text) as { threads?: unknown };
-      if (!Array.isArray(raw?.threads)) return [];
-      return (raw.threads as SavedThread[]).filter((s) => s?.id && !this.known.has(s.id));
-    } catch {
-      return [];
-    }
-  }
-
-  /** `body` from serializeAll with `others` from the file kept beside its threads. */
-  private withOthers(body: string, others: SavedThread[]): string {
-    const { threads } = JSON.parse(body) as { threads: SavedThread[] };
-    const list = [...threads, ...others]
-      .sort((a, b) => (Number(a.updatedAt) || 0) - (Number(b.updatedAt) || 0))
-      .slice(-this.max);
-    return JSON.stringify({ version: 1, threads: list });
-  }
-
-  /** The file's content for the threads as they are. */
-  private serializeAll(): string {
-    const list = [...this.threads.values()]
+  /** The threads as the file is to hold them, the longest unchanged first. */
+  private savedThreads(): SavedThread[] {
+    return [...this.threads.values()]
       .filter((t) => t.items.length > 0 || t.running)
       .sort((a, b) => a.updatedAt - b.updatedAt)
       .slice(-this.max)
       .map(savedThreadOf);
-    return JSON.stringify({ version: 1, threads: list });
+  }
+
+  /** What is wrong with the file the chats are kept in, for the page to say; null while nothing is. */
+  fault(): AiStorageFault | null {
+    const setAside = this.file?.setAside;
+    if (!this.saveError && !setAside) return null;
+    return { ...(this.saveError ? { unsaved: this.saveError } : {}), ...(setAside ? { setAside } : {}) };
   }
 
   get(id: unknown): AiThread | null {
@@ -446,10 +417,16 @@ export class AiStore {
     };
     this.threads.set(id, t);
     this.known.add(id);
+    this.evict(id);
+    return t;
+  }
+
+  /** Drops the threads past `max`, the longest unchanged first, but none that runs nor the one just created. */
+  private evict(created = ""): void {
     while (this.threads.size > this.max) {
       let victim: AiThread | null = null;
       for (const cand of this.threads.values()) {
-        if (cand.id === id || cand.running) continue;
+        if (cand.id === created || cand.running) continue;
         if (!victim || cand.updatedAt < victim.updatedAt) victim = cand;
       }
       if (!victim) break;
@@ -457,7 +434,6 @@ export class AiStore {
       // instance uses (keepImagesWithin, AiImages.sweep).
       this.threads.delete(victim.id);
     }
-    return t;
   }
 
   emit(thread: AiThread, event: AiEventName, data: unknown): void {

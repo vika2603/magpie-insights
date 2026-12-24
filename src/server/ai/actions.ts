@@ -129,8 +129,7 @@ export function cancelWaitingCards(store: AiStore, thread: AiThread, wait: CardW
     markCanceled(store, thread, action);
     wait.outcomes.set(id, outcome);
   }
-  thread.updatedAt = Date.now();
-  store.save(true);
+  store.touch(thread, true);
 }
 
 /**
@@ -173,8 +172,7 @@ export async function resolveAction({
     // The model never planned an undo card, so its cancellation tells it nothing.
     const noted = !settle(thread, actionId, { status: "declined" }) && !action.undoOf;
     if (noted) recordNote(thread, `[System notice] The user canceled the action: ${action.title}`);
-    thread.updatedAt = Date.now();
-    store.save(true);
+    store.touch(thread, true);
     return { thread: store.serialize(thread), item, noted };
   }
 
@@ -231,8 +229,7 @@ async function execute(
     }
     // The turn waiting for the card shows that it waits for the user again.
     waitOf(thread, actionId)?.wake();
-    thread.updatedAt = Date.now();
-    store.save(true);
+    store.touch(thread, true);
     return false;
   }
   if (waitOf(thread, actionId)) {
@@ -269,8 +266,7 @@ async function execute(
       thread,
       `[System notice] The user confirmed and executed "${action.title}" (${action.commandPreview}), result: ${res.ok ? "succeeded" : "failed"} — ${outText}`,
     );
-  thread.updatedAt = Date.now();
-  store.save(true);
+  store.touch(thread, true);
   return noted && !action.undoOf;
 }
 
@@ -401,7 +397,6 @@ export async function undoAction({
   done.undoneBy = plan.actionId;
   store.emit(thread, "action", done);
   store.emit(thread, "action", item);
-  thread.updatedAt = Date.now();
-  store.save(true);
+  store.touch(thread, true);
   return { thread: store.serialize(thread), item };
 }

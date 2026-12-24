@@ -405,6 +405,7 @@ export function createOps(options: OpsOptions): Ops {
         imageModels,
         facts: factsOf(entries, canWrite()),
         threads,
+        storage: aiStore.fault(),
       };
       const aiVersion = versionOf(aiMeta);
       const { daysVersion, today } = daysPart(days, localDate(0, Date.now(), ledger.clock));

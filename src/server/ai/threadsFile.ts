@@ -1,8 +1,13 @@
-// A thread's form in the file an AiStore keeps, and back: what a restart cut off is settled as the thread is loaded.
+// The file an AiStore keeps its threads in, and a thread's form in it: what a restart cut off is settled as the thread is
+// loaded.
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
 import { msg } from "../../shared/i18n.ts";
 import type { AiItem, AiModelFit, FilterState } from "../../shared/types.ts";
 import type { ChatMessage } from "../magpie.ts";
 import type { ActionStep } from "../tools/steps.ts";
+import { errorCode } from "../util.ts";
 import { HISTORY_CAP, MAX_MESSAGES, trimMessages } from "./history.ts";
 import type { AiAction, AiThread } from "./store.ts";
 
@@ -157,3 +162,108 @@ export const savedThreadOf = (t: AiThread): SavedThread => ({
   fit: t.fit,
   ...savedCards(t),
 });
+
+/** How long a file set aside is kept: it holds conversations the user may since have deleted from the list. */
+const SET_ASIDE_KEEP_MS = 30 * 24 * 3600_000;
+
+/** The threads in the file's text; null when it does not parse. */
+function threadsIn(text: string): SavedThread[] | null {
+  try {
+    const raw = JSON.parse(text) as { threads?: unknown } | null;
+    return Array.isArray(raw?.threads) ? raw.threads : [];
+  } catch {
+    return null;
+  }
+}
+
+let tmpSeq = 0;
+
+/**
+ * The threads file. A write replaces it whole, through a temporary file that takes its place. One that does not parse
+ * is set aside under another name first, as writing over it would destroy what can still be recovered from it; one
+ * that cannot be read is not written over at all.
+ */
+export class ThreadsFile {
+  private readonly path: string;
+  private readonly asidePrefix: string;
+  /** The file's text as last read or written here; the same text is not written again. */
+  private text = "";
+  /** Where a file that did not parse was set aside since the service started; empty while none was. */
+  setAside = "";
+
+  constructor(file: string) {
+    this.path = file;
+    this.asidePrefix = `${file.replace(/\.json$/, "")}.damaged-`;
+  }
+
+  /** The threads in the file as the service starts, none without a file; null when it cannot be read or parsed. */
+  load(): SavedThread[] | null {
+    try {
+      return this.take(fs.readFileSync(this.path, "utf8"));
+    } catch (e) {
+      return errorCode(e) === "ENOENT" ? [] : null;
+    }
+  }
+
+  /** The threads in the file now, which stays as it is; null when it cannot be read or parsed. */
+  async read(): Promise<SavedThread[] | null> {
+    try {
+      return threadsIn(await fsp.readFile(this.path, "utf8"));
+    } catch (e) {
+      return errorCode(e) === "ENOENT" ? [] : null;
+    }
+  }
+
+  /** The file's threads when another service wrote it since it was last read or written here, else null. */
+  async changed(): Promise<SavedThread[] | null> {
+    let text = "";
+    try {
+      text = await fsp.readFile(this.path, "utf8");
+    } catch (e) {
+      if (errorCode(e) !== "ENOENT") throw e;
+      this.text = "";
+    }
+    return text === this.text ? null : this.take(text);
+  }
+
+  /** The threads in a text just read from the file; null when it does not parse, and the file is then set aside. */
+  private take(text: string): SavedThread[] | null {
+    const threads = threadsIn(text);
+    this.text = threads ? text : "";
+    if (threads) return threads;
+    const to = `${this.asidePrefix}${Date.now()}.json`;
+    fs.renameSync(this.path, to);
+    this.setAside = to;
+    console.error(`[magpie-insights] the file of the AI chats does not parse; it was set aside as ${to}`);
+    return null;
+  }
+
+  async write(threads: readonly SavedThread[]): Promise<void> {
+    const text = JSON.stringify({ version: 1, threads });
+    if (text === this.text) return;
+    const tmp = `${this.path}.${process.pid}.${++tmpSeq}.tmp`;
+    try {
+      await fsp.mkdir(path.dirname(this.path), { recursive: true, mode: 0o700 });
+      await fsp.writeFile(tmp, text, { mode: 0o600 });
+      await fsp.rename(tmp, this.path);
+    } catch (e) {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+      throw e;
+    }
+    this.text = text;
+  }
+
+  /** Whether a file set aside, by this start or an earlier one, is kept. Those past SET_ASIDE_KEEP_MS are removed. */
+  keepsSetAside(now = Date.now()): boolean {
+    const dir = path.dirname(this.path);
+    const prefix = path.basename(this.asidePrefix);
+    let kept = false;
+    for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+      if (!name.startsWith(prefix)) continue;
+      const age = now - Number.parseInt(name.slice(prefix.length), 10);
+      if (age > SET_ASIDE_KEEP_MS) fs.rmSync(path.join(dir, name), { force: true });
+      else kept = true;
+    }
+    return kept;
+  }
+}
