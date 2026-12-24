@@ -7,7 +7,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { AI_UNDO_DELETE_MS } from "../../shared/constants.ts";
-import { localeTag, msg, t } from "../../shared/i18n.ts";
+import { localeTag, t } from "../../shared/i18n.ts";
 import type {
   AiDashboardItem,
   AiEventName,
@@ -20,16 +20,21 @@ import type {
 } from "../../shared/types.ts";
 import type { ChatMessage } from "../magpie.ts";
 import type { PendingActionPlan } from "../tools/index.ts";
-import type { ActionStep } from "../tools/steps.ts";
 import { debugFallback, errorCode } from "../util.ts";
-import { HISTORY_CAP, historyTokens, MAX_MESSAGES, trimMessages } from "./history.ts";
+import { historyTokens } from "./history.ts";
 import { AiImages, IMAGE_BUDGET_BYTES, IMAGE_GRACE_MS, type IncomingImage } from "./images.ts";
+import {
+  IMAGE_TITLE,
+  INTERRUPTED,
+  INTERRUPTED_WAIT,
+  NEW_TITLE,
+  type SavedThread,
+  savedThreadOf,
+  threadOf,
+} from "./threadsFile.ts";
 
 /** Threads a store keeps, the least recently updated evicted first; every one is listed. */
 export const MAX_THREADS = 50;
-/** Items kept per thread when saved to disk. */
-const MAX_SAVED_ITEMS = 200;
-
 /**
  * How long the file's mark that a thread is running keeps its images after the thread was last updated or used: a
  * turn waiting for a card updates neither for up to 10 minutes (CONFIRM_WAIT_MS), and an instance stopped mid-turn
@@ -129,45 +134,6 @@ export interface AiThread {
   listeners: Set<AiListener>;
 }
 
-/**
- * An action as the threads file keeps it. Actions planned before `steps` existed name their magpie CLI
- * commands in `cliArgs` (one command) or `cliCommands` (all of them), and become CLI steps when loaded.
- */
-type SavedAction = Omit<AiAction, "steps"> & { steps?: ActionStep[]; cliArgs?: string[]; cliCommands?: string[][] };
-
-function fromSaved({ cliArgs, cliCommands, steps, ...action }: SavedAction): AiAction {
-  if (steps?.length) return { ...action, steps };
-  if (cliCommands?.length) return { ...action, steps: cliCommands.map((cli) => ({ cli })) };
-  return { ...action, steps: cliArgs ? [{ cli: cliArgs }] : [] };
-}
-
-interface SavedThread {
-  id?: string;
-  title?: string;
-  model?: string;
-  effort?: string;
-  scope?: FilterState | null;
-  scopeLabel?: string;
-  createdAt?: number;
-  updatedAt?: number;
-  running?: boolean;
-  error?: string;
-  messages?: ChatMessage[];
-  fit?: Record<string, AiModelFit>;
-  items?: AiItem[];
-  actions?: SavedAction[];
-}
-
-// Kept untranslated on the thread, which is saved and loaded at startup outside any request, and
-// translated when the thread is sent to the page.
-const NEW_TITLE = msg("New chat");
-/** The title of a thread whose first message is images only. */
-export const IMAGE_TITLE = msg("Image");
-const INTERRUPTED = msg("The service restarted and interrupted this reply. You can send a follow-up to continue.");
-// A follow-up would decline the open card, so the thread goes on through the card instead.
-const INTERRUPTED_WAIT = msg(
-  "The service restarted while this reply waited for your decision. Confirm or cancel the open card to continue.",
-);
 const shown = (text: string): string =>
   text === NEW_TITLE || text === IMAGE_TITLE || text === INTERRUPTED || text === INTERRUPTED_WAIT ? t(text) : text;
 
@@ -180,16 +146,6 @@ export function safeThreadId(v: unknown): string {
   return /^[0-9a-f]{8}$/.test(s) ? s : "";
 }
 
-/** The fits of a saved thread that hold a ratio and a budget. */
-function fitsOf(saved: unknown): Record<string, AiModelFit> {
-  const fit: Record<string, AiModelFit> = {};
-  if (!saved || typeof saved !== "object") return fit;
-  for (const [model, f] of Object.entries(saved as Record<string, Partial<AiModelFit>>))
-    if (Number(f?.ratio) > 0 && Number(f?.budget) > 0)
-      fit[model] = { ratio: Number(f.ratio), budget: Number(f.budget) };
-  return fit;
-}
-
 /**
  * Whether the thread's running turn waits for the user's decisions on its cards, including while a confirmed one
  * executes; a message sent meanwhile goes to that turn.
@@ -198,53 +154,7 @@ export function waitsForUser(thread: AiThread): boolean {
   return thread.running && thread.wait !== null;
 }
 
-/**
- * Settles the actions a restart cut off. One that ran is interrupted: its outcome is unknown, so it is never run again,
- * and its write call's result says so, or a note where that result is no longer in the history. One that "Confirm
- * all" queued never started, so it is pending again.
- */
-function settleCutOff(actions: Map<string, AiAction>, items: AiItem[], messages: ChatMessage[]): void {
-  for (const action of actions.values()) {
-    if (action.status !== "running" && action.status !== "queued") continue;
-    action.status = action.status === "running" ? "interrupted" : "pending";
-    for (const x of items) if (x.role === "action" && x.actionId === action.actionId) x.status = action.status;
-    if (action.status === "pending") continue;
-    const result = messages.find((m) => m.role === "tool" && m.tool_call_id && m.tool_call_id === action.toolCallId);
-    // An update restarts magpie, and Insights with it, so the restart is likely its own doing; a cut-off restarts nothing.
-    const restarts = Boolean(action.change?.endsTurn && !action.change.endsTurn.cutOff);
-    if (result) {
-      result.content = JSON.stringify({
-        status: "interrupted",
-        title: action.title,
-        command: action.commandPreview,
-        note: restarts
-          ? "The user confirmed this action, and magpie or Insights restarted while it ran, as an update does. Check magpie's version and plugins (get_magpie_status) before saying whether it took effect, and do not run it again unless the user asks."
-          : "The user confirmed this action, but the service restarted while it ran. Its outcome is unknown and magpie's state was not checked: check the current configuration before saying whether it took effect, and do not run it again unless the user asks.",
-      });
-    } else {
-      messages.push({
-        role: "user",
-        content: restarts
-          ? `[System notice] magpie or Insights restarted while the action "${action.title}" (${action.commandPreview}) ran, as an update does. Check magpie's version and plugins before saying whether it took effect.`
-          : `[System notice] The service restarted while the action "${action.title}" (${action.commandPreview}) was running. Its outcome is unknown and magpie's state was not checked; do not assume it took effect.`,
-      });
-    }
-  }
-}
-
 let tmpSeq = 0;
-
-/** A thread's cards as they are saved: one that is reading magpie's values again before it runs is still pending. */
-function savedCards(t: AiThread): Pick<SavedThread, "items" | "actions"> {
-  const checking = new Set([...t.actions.values()].filter((a) => a.rechecking).map((a) => a.actionId));
-  const actions = [...t.actions.values()].map(({ rechecking: _, ...a }) =>
-    checking.has(a.actionId) ? { ...a, status: "pending" as const } : a,
-  );
-  const items = t.items
-    .slice(-MAX_SAVED_ITEMS)
-    .map((x) => (x.role === "action" && checking.has(x.actionId) ? { ...x, status: "pending" as const } : x));
-  return { items, actions };
-}
 
 /** How long a deleted thread can be restored: the page's Undo window and a margin for its request to arrive. */
 const RESTORE_MS = AI_UNDO_DELETE_MS + 30_000;
@@ -307,35 +217,7 @@ export class AiStore {
       for (const s of saved.slice(-this.max)) {
         if (!s?.id) continue;
         this.known.add(s.id);
-        const actions = new Map<string, AiAction>();
-        for (const a of s.actions || []) if (a?.actionId) actions.set(a.actionId, fromSaved(a));
-        const items = Array.isArray(s.items) ? s.items : [];
-        const messages = trimMessages(Array.isArray(s.messages) ? s.messages : [], MAX_MESSAGES, HISTORY_CAP);
-        settleCutOff(actions, items, messages);
-        const open = [...actions.values()].some((a) => a.status === "pending" && !a.undoOf);
-        this.threads.set(s.id, {
-          id: s.id,
-          title: s.title || NEW_TITLE,
-          model: s.model || "",
-          effort: typeof s.effort === "string" ? s.effort : "",
-          scope: s.scope || null,
-          scopeLabel: s.scopeLabel || "",
-          createdAt: Number(s.createdAt) || Date.now(),
-          updatedAt: Number(s.updatedAt) || Date.now(),
-          running: false,
-          statusText: "",
-          streamingText: "",
-          // A thread saved while running was cut off by a restart.
-          error: s.running ? s.error || (open ? INTERRUPTED_WAIT : INTERRUPTED) : s.error || "",
-          messages,
-          fit: fitsOf(s.fit),
-          pendingSystemNotes: [],
-          items,
-          actions,
-          wait: null,
-          ac: null,
-          listeners: new Set(),
-        });
+        this.threads.set(s.id, threadOf(s, s.id));
       }
     } catch {
       /* a corrupt file starts over with no threads */
@@ -492,23 +374,7 @@ export class AiStore {
       .filter((t) => t.items.length > 0 || t.running)
       .sort((a, b) => a.updatedAt - b.updatedAt)
       .slice(-this.max)
-      .map(
-        (t): SavedThread => ({
-          id: t.id,
-          title: t.title,
-          model: t.model,
-          effort: t.effort,
-          scope: t.scope,
-          scopeLabel: t.scopeLabel,
-          createdAt: t.createdAt,
-          updatedAt: t.updatedAt,
-          running: t.running,
-          error: t.error,
-          messages: trimMessages(t.messages, MAX_MESSAGES, HISTORY_CAP),
-          fit: t.fit,
-          ...savedCards(t),
-        }),
-      );
+      .map(savedThreadOf);
     return JSON.stringify({ version: 1, threads: list });
   }
 

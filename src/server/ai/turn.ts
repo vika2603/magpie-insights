@@ -36,7 +36,8 @@ import {
   userItem,
 } from "./run.ts";
 import type { AiStore, AiThread, HeldMessage } from "./store.ts";
-import { IMAGE_TITLE, waitsForUser } from "./store.ts";
+import { waitsForUser } from "./store.ts";
+import { IMAGE_TITLE } from "./threadsFile.ts";
 
 /**
  * Model calls with tools per turn: a guard against a model that keeps calling tools without end, high enough for a
