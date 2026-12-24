@@ -1,5 +1,5 @@
-// magpie CLI listings as JSON for the assistant's configuration reads: the gateway keys, providers, routing groups and
-// agents, which the CLI prints as aligned columns only, and the settings it gives as JSON. Credentials in them are
+// magpie CLI listings as JSON for the assistant's configuration reads: the gateway keys, account groups, providers,
+// routing groups and agents, which the CLI prints as aligned columns only, and the settings it gives as JSON. Credentials in them are
 // left out, not only masked: the model has no use for them.
 
 import { readableSetting, runMagpieCli } from "./cli.ts";
@@ -23,17 +23,20 @@ const KEY_COLUMNS: Record<string, string> = {
 export type CliKeys = { keys: Record<string, string>[]; unparsed?: number } | { keys: null; text: string };
 
 /**
- * `magpie gateway-key list` as rows by its header, with the key column left out. Cells are read as the CLI separates
- * them, by two or more spaces: masking shortens the key's cell, so columns no longer line up with the header. A
- * listing without the header is returned as its text with no keys, unless it says there are none.
+ * A listing under a header that starts with ID and NAME, as rows with the columns that `fields` names; null without the
+ * header. Cells are read as the CLI separates them, by two or more spaces: masking shortens a cell, so columns no longer
+ * line up with the header. `unparsed` counts the lines with more or fewer cells than it.
  */
-export function parseGatewayKeys(text: string): CliKeys {
+function tableOf(
+  text: string,
+  fields: Readonly<Record<string, string>>,
+): { rows: Record<string, string>[]; unparsed: number } | null {
   const all = lines(text);
   const at = all.findIndex((l) => /^\s*ID\s{2,}NAME\b/.test(l));
-  if (at < 0) return /\bno (gateway )?keys\b/i.test(text) ? { keys: [] } : { keys: null, text: text.slice(0, 500) };
+  if (at < 0) return null;
   const header = cellsOf(all[at]);
   let unparsed = 0;
-  const keys = all.slice(at + 1).flatMap((l) => {
+  const rows = all.slice(at + 1).flatMap((l) => {
     const cells = cellsOf(l);
     if (cells.length !== header.length) {
       unparsed++;
@@ -41,17 +44,46 @@ export function parseGatewayKeys(text: string): CliKeys {
     }
     const row: Record<string, string> = {};
     header.forEach((name, k) => {
-      const field = KEY_COLUMNS[name];
+      const field = fields[name];
       if (field && cells[k]) row[field] = cells[k];
     });
     return row.id ? [row] : [];
   });
+  return { rows, unparsed };
+}
+
+/**
+ * `magpie gateway-key list` with the key column left out. A listing without its header is returned as its text with no
+ * keys, unless it says there are none.
+ */
+export function parseGatewayKeys(text: string): CliKeys {
+  const table = tableOf(text, KEY_COLUMNS);
+  if (!table) return /\bno (gateway )?keys\b/i.test(text) ? { keys: [] } : { keys: null, text: text.slice(0, 500) };
+  const { rows: keys, unparsed } = table;
   return unparsed ? { keys, unparsed } : { keys };
 }
 
 export async function cliGatewayKeys(bin: string): Promise<CliKeys> {
   const r = await runMagpieCli(["gateway-key", "list"], { bin });
   return r.ok ? parseGatewayKeys(r.stdout) : { keys: null, text: r.stderr.slice(0, 500) };
+}
+
+/** An account group and its members, each as the CLI's commands name it. */
+export interface CliAccountGroup {
+  id: string;
+  name: string;
+  accounts: { cliRef: string }[];
+}
+
+/** `magpie gateway-key groups`; null for a listing without its header that does not say there are none. */
+export function parseAccountGroups(text: string): CliAccountGroup[] | null {
+  const table = tableOf(text, { ID: "id", NAME: "name", ACCOUNTS: "accounts" });
+  if (!table) return /\bno account groups\b/i.test(text) ? [] : null;
+  return table.rows.map(({ id, name, accounts }) => ({
+    id,
+    name,
+    accounts: accounts === "none" ? [] : accounts.split(",").map((cliRef) => ({ cliRef })),
+  }));
 }
 
 export interface CliProvider {

@@ -9,12 +9,12 @@ import type { FilterSpec } from "../../shared/filters.ts";
 import { formatFilterValue, onlyFilterValue, parseFilterValue } from "../../shared/filters.ts";
 import { msg, t } from "../../shared/i18n.ts";
 import type { FilterState } from "../../shared/types.ts";
-import type { AccountRefs, SeenAccount } from "../lookup.ts";
+import type { AccountLookup, AccountRefs, SeenAccount } from "../lookup.ts";
 import { accountRefs, currentNames, loadLookup, resolveKey, traceAccount } from "../lookup.ts";
+import type { Magpie } from "../magpie.ts";
 import { DIMENSIONS, isDimension, windowOf } from "../stats.ts";
 import {
   activeCooldowns,
-  debugFallback,
   localDate,
   maskDeep,
   maskKeys,
@@ -31,7 +31,14 @@ import type { QuotaPace, ViewContext } from "../views/index.ts";
 import { accounts, analysis, anomalies, viewContext as queryContext, requestsView, usage } from "../views/index.ts";
 import { findRecords } from "../views/requests.ts";
 import { runMagpieCli } from "./cli.ts";
-import { cliGatewayKeys, cliSettings, parseAgents, parseGroups, parseProviders } from "./configCli.ts";
+import {
+  cliGatewayKeys,
+  cliSettings,
+  parseAccountGroups,
+  parseAgents,
+  parseGroups,
+  parseProviders,
+} from "./configCli.ts";
 import { fitRecords, KIND_MEANINGS, recordKeep, requestRecord } from "./requestRecord.ts";
 import type { CliResult, ReadToolSpec, ToolArgs, ToolContext, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
@@ -671,7 +678,8 @@ interface MagpieConfigResult {
   /** null when no route could read them; see notes. */
   keys?: unknown[] | null;
   keysSource?: string;
-  accountGroups?: unknown[];
+  /** null when no route could read them; see notes. */
+  accountGroups?: unknown[] | null;
   accounts?: unknown[];
   /** The management API's providers and routing groups, or without an admin key the CLI's listing. */
   providers?: unknown;
@@ -702,6 +710,61 @@ function windowForAi(w: QuotaPace): Record<string, unknown> {
   };
 }
 
+/** Why magpie's management API gave no list: its error, or no admin key to ask with. */
+const apiFault = (error?: string): string =>
+  error
+    ? `magpie's management API did not give them (${maskKeys(error)})`
+    : "the plugin has no admin key, which magpie's management API needs for them";
+
+/** Why the CLI gave no list: `answer`, what it printed instead, or that it cannot run. */
+function cliFault(magpie: Magpie, answer?: string): string {
+  if (answer !== undefined) return `the magpie CLI could not list them (${answer || "no answer"})`;
+  return magpie.remote ? "the magpie CLI reads only this computer's magpie" : "no local magpie CLI was found";
+}
+
+/**
+ * The account groups with their members named, from magpie's management API or else its CLI; null with a note that says
+ * why when neither gives them, as an empty list would read as "no groups".
+ */
+async function accountGroupsForAi(
+  { magpie, bin }: ToolContext,
+  lookup: AccountLookup,
+): Promise<{ groups: unknown[] | null; note?: string }> {
+  let error: string | undefined;
+  if (magpie.hasAdmin) {
+    try {
+      const { groups = [] } = await magpie.accountGroups();
+      return {
+        groups: groups.map((g) => ({
+          id: g.id,
+          name: g.name,
+          accounts: (Array.isArray(g.accounts) ? g.accounts : []).map((raw) => {
+            const info = lookup.byPin.get(String(raw).toLowerCase()) || lookup.byUser.get(String(raw).toLowerCase());
+            return info
+              ? {
+                  cliRef: info.cliName,
+                  alias: info.alias || undefined,
+                  email: info.email || undefined,
+                  pin: info.pin || raw,
+                }
+              : { cliRef: lookup.cliRef(raw), pin: raw };
+          }),
+        })),
+      };
+    } catch (e) {
+      error = safeErrorMessage(e);
+    }
+  }
+  const listed = !magpie.remote && bin ? await runMagpieCli(["gateway-key", "groups"], { bin }) : null;
+  const groups = listed?.ok ? parseAccountGroups(listed.stdout) : null;
+  if (groups) return { groups };
+  const answer = listed ? (listed.stderr || listed.stdout).slice(0, 500) : undefined;
+  return {
+    groups: null,
+    note: `Account groups could not be read: ${apiFault(error)}, and ${cliFault(magpie, answer)}. This does not mean there are none.`,
+  };
+}
+
 const listMagpieConfig = defineReadTool({
   name: "list_magpie_config",
   kind: "read",
@@ -715,7 +778,8 @@ const listMagpieConfig = defineReadTool({
         section: {
           type: "string",
           enum: ["all", "keys", "accounts", "providers", "groups", "agents", "settings"],
-          description: "Configuration section to read, default all",
+          description:
+            "Configuration section to read, default all. keys and accounts also list the account groups; groups is the routing groups",
         },
       },
     },
@@ -746,49 +810,28 @@ const listMagpieConfig = defineReadTool({
           models: k.models,
           maxConcurrency: k.maxConcurrency,
         }));
-        const ag = await magpie.accountGroups().catch(debugFallback("read magpie's account groups", { groups: [] }));
-        out.accountGroups = (ag.groups || []).map((g) => {
-          const members = Array.isArray(g.accounts) ? g.accounts : [];
-          return {
-            id: g.id,
-            name: g.name,
-            accounts: members.map((raw) => {
-              const info = lookup.byPin.get(String(raw).toLowerCase()) || lookup.byUser.get(String(raw).toLowerCase());
-              return info
-                ? {
-                    cliRef: info.cliName,
-                    alias: info.alias || undefined,
-                    email: info.email || undefined,
-                    pin: info.pin || raw,
-                  }
-                : { cliRef: lookup.cliRef(raw), pin: raw };
-            }),
-          };
-        });
       } else if (all || sec === "keys") {
         // Without the management API's list, the CLI's: an empty list here would read as "no keys".
-        const why = ac.keysError
-          ? `magpie's management API did not give them (${maskKeys(ac.keysError)})`
-          : "the plugin has no admin key, which magpie's management API needs for them";
+        const why = apiFault(ac.keysError);
         const listed = cli ? await cliGatewayKeys(bin) : null;
         if (listed?.keys) {
           out.keys = listed.keys;
           out.keysSource = "magpie CLI: gateway-key list";
           notes.push(
-            `Gateway keys come from the local magpie CLI because ${why}: limits are its summary, without spend, forecasts or account groups.`,
+            `Gateway keys come from the local magpie CLI because ${why}: limits are its summary, without spend or forecasts.`,
           );
           if (listed.unparsed)
             notes.push(`${listed.unparsed} lines of the CLI's key list could not be read; there may be more keys.`);
         } else {
           out.keys = null;
-          let cliWhy = "no local magpie CLI was found";
-          if (listed) cliWhy = `the magpie CLI could not list them (${listed.text || "no answer"})`;
-          else if (magpie.remote) cliWhy = "the magpie CLI reads only this computer's magpie";
           notes.push(
-            `Gateway keys could not be read: ${why}, and ${cliWhy}. This does not mean there are no keys; say what is missing (an admin key in the plugin's settings).`,
+            `Gateway keys could not be read: ${why}, and ${cliFault(magpie, listed?.text)}. This does not mean there are no keys; say what is missing (an admin key in the plugin's settings).`,
           );
         }
       }
+      const { groups, note } = await accountGroupsForAi(toolCtx, lookup);
+      out.accountGroups = groups;
+      if (note) notes.push(note);
       if (all || sec === "accounts") {
         out.accounts = ac.accounts.map((a) => {
           const info = lookup.byUser.get(a.id.toLowerCase()) || (a.pin ? lookup.byPin.get(a.pin.toLowerCase()) : null);

@@ -93,6 +93,46 @@ test("keys no route can read come back as null with the reason, never as an empt
     assert.match(failing.notes[0], /management API did not give them \(401 unauthorized\)/);
   }));
 
+test("account groups come from the CLI without an admin key or when its call fails, else as null with the reason", (t) =>
+  withLang("en", async () => {
+    const read = (bin, magpie) => executeReadTool("list_magpie_config", { section: "accounts" }, ctxOf(bin, magpie));
+    const cli = fakeCli(t, {
+      "gateway-key groups": [
+        "ID        NAME       ACCOUNTS",
+        "ag_1a2b   core team  claude/work,relay/First",
+        "ag_3c4d   spare      none",
+      ].join("\n"),
+    });
+    const groups = [
+      { id: "ag_1a2b", name: "core team", accounts: [{ cliRef: "claude/work" }, { cliRef: "relay/First" }] },
+      { id: "ag_3c4d", name: "spare", accounts: [] },
+    ];
+    const refused = {
+      hasAdmin: true,
+      gatewayKeys: async () => ({ keys: [] }),
+      accountGroups: async () => {
+        throw new Error("401 unauthorized");
+      },
+    };
+    for (const magpie of [{}, refused]) assert.deepEqual((await read(cli.bin, magpie)).accountGroups, groups);
+
+    const none = fakeCli(t, {
+      "gateway-key groups": "No account groups. Add one: magpie gateway-key groups add <name>\n",
+    });
+    assert.deepEqual((await read(none.bin)).accountGroups, []);
+
+    for (const [bin, magpie, why] of [
+      ["", {}, /no admin key.* no local magpie CLI was found\. This does not mean there are none/],
+      ["", refused, /did not give them \(401 unauthorized\)/],
+      [cli.bin, { remote: true }, /reads only this computer's magpie/],
+      [fakeCli(t, {}).bin, {}, /the magpie CLI could not list them \(.*unknown command/],
+    ]) {
+      const res = await read(bin, magpie);
+      assert.equal(res.accountGroups, null);
+      assert.match(res.notes.join(" "), why);
+    }
+  }));
+
 test("an empty CLI key list is an empty list, and the summary marks unread keys with a dash", (t) =>
   withLang("en", async () => {
     const cli = fakeCli(t, { "gateway-key list": "No gateway keys. Add one: magpie gateway-key add <name>\n" });
