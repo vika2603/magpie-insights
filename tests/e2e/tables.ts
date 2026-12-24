@@ -310,6 +310,14 @@ export function registerTablesTests(): void {
       );
       assert.ok(names.length >= 2, JSON.stringify(names));
       for (const n of names) assert.deepEqual([n.lines, n.title], [1, n.text], JSON.stringify(n));
+      // A column's name is shown as it is written, a key's as well as a model's.
+      for (const cols of ["model", "callerKey"]) {
+        await open(`view=analysis&period=7d&rows=agent&cols=${cols}`);
+        const cases = await evalIn<string[]>(
+          `[...document.querySelectorAll(".aa-table > .scroll thead .th-name")].map((x) => getComputedStyle(x).textTransform)`,
+        );
+        assert.ok(cases.length && cases.every((x) => x === "none"), `${cols}: ${cases}`);
+      }
 
       // A session's title and what is under it keep a line each.
       await open("view=requests&period=7d&mode=sessions");

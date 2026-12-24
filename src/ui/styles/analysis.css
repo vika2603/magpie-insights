@@ -224,8 +224,9 @@ button.aa-why-row:hover {
 .tbl.aa-table th.n .th-sort {
   justify-content: flex-end;
 }
-/* Ids such as model names read wrong in capitals; a long one ends in an ellipsis, its header's title whole. */
-.tbl.aa-table thead th.mono .th-sort {
+/* A column's name is a model's, key's or agent's own, not a label; a long one ends in an ellipsis, its header's title
+   whole. */
+.tbl.aa-table thead .th-sort:has(.th-name) {
   text-transform: none;
   letter-spacing: 0;
 }

@@ -145,7 +145,7 @@ export const ACCT_STATES: readonly [string, string, string][] = [
   ["inactive", msg("Disabled/removed"), msg("Off@@short account state")],
 ];
 
-export const MONO_DIMS = ["model", "endpoint", "status"];
+export const MONO_DIMS = ["model", "requested", "served", "endpoint", "status"];
 
 /** Short names of metrics for table headers and figures; their full names (METRIC_NAMES) are the headers' titles. */
 export const METRIC_SHORT: Partial<Record<Metric, string>> = {
