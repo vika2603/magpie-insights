@@ -4,7 +4,8 @@ import { msg, t } from "../../shared/i18n";
 import type { ViewportContext } from "../../shared/viewport";
 import { useLiveText } from "../aiLive";
 import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
-import { AttachButton, AttachTray, canSendImages, useAttachments } from "./AiAttach";
+import { useComposer } from "../useComposer";
+import { AttachButton, AttachTray, canSendImages } from "./AiAttach";
 import { AiStorageNotice } from "./AiStorageNotice";
 import { AiBatchBar, AiFailure, AiHeldMessages, AiMessages, pendingCards } from "./AiThread";
 import { ArrowIcon, ChevronIcon, SparkleIcon } from "./Icons";
@@ -188,11 +189,17 @@ export function FloatingAiDock({
   const [resizing, setResizing] = useState(false);
   const [, setViewportTick] = useState(0);
   const [previewVision, setPreviewVision] = useState(false);
-  const [draft, setDraft] = useState("");
-  const att = useAttachments(snapshot);
+  // The draft stays while the window is closed, as the ball.
+  const { held, setDraft, att, input, submit } = useComposer({
+    snapshot,
+    actions,
+    maxHeight: 110,
+    shown: drawn,
+    onDraft,
+  });
+  const inputRef = input.ref;
 
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const autoScrollRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const lastForceSeqRef = useRef(snapshot.scrollForceSeq);
@@ -322,21 +329,6 @@ export function FloatingAiDock({
       inputRef.current?.focus({ preventScroll: true });
     }
   }, [prompt]);
-
-  // The draft stays while the window is closed, as the ball.
-  const held = Boolean(draft.trim()) || att.images.length > 0;
-  useEffect(() => {
-    onDraft?.(held);
-    return () => onDraft?.(false);
-  }, [held, onDraft]);
-
-  // Auto-size the input height
-  useLayoutEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(110, Math.max(24, el.scrollHeight))}px`;
-  }, [draft, open]);
 
   // Follow the bottom while streaming (scrolling up releases it)
   useLayoutEffect(() => {
@@ -511,23 +503,6 @@ export function FloatingAiDock({
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", finish);
-  };
-
-  const handleSubmit = () => {
-    const text = draft.trim();
-    if (!text && !att.images.length) return;
-    if (!canSendImages(att, snapshot)) {
-      att.showModel();
-      return;
-    }
-    setDraft("");
-    autoScrollRef.current = true;
-    const images = att.take();
-    void actions.send(text, images).then((sent) => {
-      if (sent) return;
-      att.restore(images);
-      setDraft((typed) => typed || text);
-    });
   };
 
   let placeholder = t("Ask a question or request a config change…");
@@ -715,19 +690,19 @@ export function FloatingAiDock({
                 <AiBatchBar count={pendingCount} high={highCount} busy={batchBusy} actions={actions} />
               )}
 
-              {running &&
-                (streamText ? (
-                  <div className="ai-msg-bot">
-                    <div className="ai-output">
-                      <MarkdownView text={streamText} streaming />
-                    </div>
+              {running && streamText && (
+                <div className="ai-msg-bot">
+                  <div className="ai-output">
+                    <MarkdownView text={streamText} streaming />
                   </div>
-                ) : (
-                  <div className="ai-status-bar">
-                    {!awaitingUser && <i className="ai-spinner" />}
-                    <span>{awaitingUser ? t("Waiting for your confirmation…") : statusText || t("Thinking…")}</span>
-                  </div>
-                ))}
+                </div>
+              )}
+              {running && (statusText || !streamText) && (
+                <div className="ai-status-bar">
+                  {!awaitingUser && <i className="ai-spinner" />}
+                  <span>{awaitingUser ? t("Waiting for your confirmation…") : statusText || t("Thinking…")}</span>
+                </div>
+              )}
 
               <AiHeldMessages threadId={snapshot.thread?.id || ""} items={heldMessages} />
               <AiFailure error={snapshot.thread?.error || ""} items={items} running={running} actions={actions} />
@@ -740,25 +715,14 @@ export function FloatingAiDock({
           <div className={`ai-box${att.dragging ? " dropping" : ""}`}>
             <AttachTray att={att} snapshot={snapshot} actions={actions} />
             <textarea
-              ref={inputRef}
+              {...input}
               id="coai-input"
-              className="ai-textarea"
-              rows={1}
-              onPaste={att.onPaste}
               placeholder={placeholder}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (imeKey(e.nativeEvent)) return;
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  onClose();
-                  return;
-                }
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSubmit();
-                }
+                input.onKeyDown(e);
+                if (e.key !== "Escape" || imeKey(e.nativeEvent)) return;
+                e.preventDefault();
+                onClose();
               }}
             />
             <div className="ai-box-bar">
@@ -781,8 +745,8 @@ export function FloatingAiDock({
               <button
                 type="button"
                 className="btn-primary"
-                disabled={(!draft.trim() && !att.images.length) || !canSendImages(att, snapshot)}
-                onClick={handleSubmit}
+                disabled={!held || !canSendImages(att, snapshot)}
+                onClick={submit}
               >
                 {t("Send")}
               </button>

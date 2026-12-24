@@ -1,15 +1,15 @@
 import type React from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { t } from "../../shared/i18n";
 import { useLiveText } from "../aiLive";
-import { AttachButton, AttachTray, canSendImages, useAttachments } from "../components/AiAttach";
+import { AttachButton, AttachTray, canSendImages } from "../components/AiAttach";
 import { ContextMeter } from "../components/AiContext";
 import { AiStorageNotice } from "../components/AiStorageNotice";
 import { AiBatchBar, AiFailure, AiHeldMessages, AiMessages, pendingCards } from "../components/AiThread";
 import { ArrowIcon, ChevronIcon } from "../components/Icons";
 import { MarkdownView } from "../components/MarkdownView";
-import { imeKey } from "../components/Primitives";
 import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
+import { useComposer } from "../useComposer";
 
 interface AiChatViewProps {
   snapshot: AiBridgeSnapshot;
@@ -19,15 +19,8 @@ interface AiChatViewProps {
 }
 
 export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
-  const [draft, setDraft] = useState("");
-  const att = useAttachments(snapshot);
-  const held = Boolean(draft.trim()) || att.images.length > 0;
-  useEffect(() => {
-    onDraft?.(held);
-    return () => onDraft?.(false);
-  }, [held, onDraft]);
+  const { att, input, submit } = useComposer({ snapshot, actions, maxHeight: 140, onDraft });
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const autoScrollRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const lastForceSeqRef = useRef(snapshot.scrollForceSeq);
@@ -43,14 +36,6 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
   const { count: pendingCount, high: highCount } = pendingCards(items);
   const batchBusy = Boolean(snapshot.busyActionId);
   const heldMessages = snapshot.thread?.held || [];
-
-  // Grow the input box to fit its content.
-  useLayoutEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(140, Math.max(24, el.scrollHeight))}px`;
-  }, [draft]);
 
   // Sending a message always scrolls to the bottom; streamed deltas follow the bottom only while the user has not scrolled up.
   useEffect(() => {
@@ -96,23 +81,6 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
     if (cur < lastScrollTopRef.current - 2) autoScrollRef.current = false;
     else if (gap <= 20) autoScrollRef.current = true;
     lastScrollTopRef.current = cur;
-  };
-
-  const submitPrompt = () => {
-    const text = draft.trim();
-    if (!text && !att.images.length) return;
-    if (!canSendImages(att, snapshot)) {
-      att.showModel();
-      return;
-    }
-    setDraft("");
-    autoScrollRef.current = true;
-    const images = att.take();
-    void actions.send(text, images).then((sent) => {
-      if (sent) return;
-      att.restore(images);
-      setDraft((typed) => typed || text);
-    });
   };
 
   return (
@@ -209,7 +177,7 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
                   <span id="ai-live-status">
                     {awaitingUser
                       ? t("Waiting for your confirmation…")
-                      : statusText || snapshot.thread?.statusText || t("Running ({model})…", { model: snapshot.model })}
+                      : statusText || t("Running ({model})…", { model: snapshot.model })}
                   </span>
                 </div>
               )}
@@ -227,19 +195,8 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
           <div className={`ai-box${att.dragging ? " dropping" : ""}`}>
             <AttachTray att={att} snapshot={snapshot} actions={actions} />
             <textarea
-              ref={inputRef}
-              className="ai-textarea"
+              {...input}
               id="ai-input"
-              rows={1}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onPaste={att.onPaste}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !imeKey(e.nativeEvent)) {
-                  e.preventDefault();
-                  submitPrompt();
-                }
-              }}
               placeholder={
                 running
                   ? t("Add to or correct the running task")
@@ -308,7 +265,7 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
                     className="btn-primary"
                     data-ai-send
                     disabled={!snapshot.model || !canSendImages(att, snapshot)}
-                    onClick={submitPrompt}
+                    onClick={submit}
                   >
                     {t("Send")}
                   </button>

@@ -25,6 +25,9 @@ interface Notice {
 
 export type Attachments = ReturnType<typeof useAttachments>;
 
+const tooMany = (left: number): string =>
+  t("A message takes up to {n} images; {k} not attached", { n: AI_IMAGE_MAX_COUNT, k: left });
+
 /** The images attached to the message being written, and what the composer needs to take more. */
 export function useAttachments(snapshot: AiBridgeSnapshot) {
   const [images, setImages] = useState<PendingImage[]>([]);
@@ -56,10 +59,7 @@ export function useAttachments(snapshot: AiBridgeSnapshot) {
       const room = Math.max(0, AI_IMAGE_MAX_COUNT - imagesRef.current.length - preparing.current);
       const taken = files.slice(0, room);
       const lines: string[] = [];
-      if (taken.length < files.length) {
-        const left = files.length - taken.length;
-        lines.push(t("A message takes up to {n} images; {k} not attached", { n: AI_IMAGE_MAX_COUNT, k: left }));
-      }
+      if (taken.length < files.length) lines.push(tooMany(files.length - taken.length));
       preparing.current += taken.length;
       const results = await Promise.allSettled(taken.map(prepareImage));
       preparing.current -= taken.length;
@@ -84,10 +84,12 @@ export function useAttachments(snapshot: AiBridgeSnapshot) {
     return out;
   }, [update]);
 
-  /** Puts images back after a send failed, unless others were attached since. */
+  /** Puts images that were not sent back before those attached since, as many as a message takes. */
   const restore = useCallback(
     (list: PendingImage[]) => {
-      if (!imagesRef.current.length && list.length) update(list);
+      const all = [...list, ...imagesRef.current];
+      update(all.slice(0, AI_IMAGE_MAX_COUNT));
+      if (all.length > AI_IMAGE_MAX_COUNT) setNotice({ lines: [tooMany(all.length - AI_IMAGE_MAX_COUNT)] });
     },
     [update],
   );
