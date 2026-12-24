@@ -53,7 +53,7 @@ import {
   fmtUntil,
 } from "./format.ts";
 import type { HubData, HubScope } from "./hub.ts";
-import { eventText, needLink, needText } from "./hubText.ts";
+import { answeredByOtherText, eventText, needLink, needText } from "./hubText.ts";
 import { t } from "./i18n.ts";
 import { threadNeeds } from "./needs.ts";
 import type { AiThreadSummary, FilterState } from "./types.ts";
@@ -516,6 +516,7 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
         counts: countsText({ ...f.topCause, canceled: 0, rescued: 0 }),
       })}`,
     );
+  if (f.answeredByOther) lines.push(`- ${answeredByOtherText(f.answeredByOther)}`);
 
   const se = d.sessions;
   const sessionParts = [t("{n} {n:session|sessions}", { n: fmtCount(se.count) })];

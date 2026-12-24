@@ -1,7 +1,8 @@
 // The page's label tables and layout lists. Ids, their order, and the lists and names the service or the
 // AI snapshot share are in src/shared/constants.ts; tables here are typed by them.
 import type { ApiDim, DimensionId, FilterKey, Metric, RecordSort, SessionSort, ViewId } from "../shared/constants";
-import { RECORD_SORTS, SESSION_SORTS } from "../shared/constants";
+import { RECORD_SORTS, SERVED_SAME, SERVED_UNKNOWN, SESSION_SORTS } from "../shared/constants";
+import { formatFilterValue } from "../shared/filters";
 import { msg } from "../shared/i18n";
 
 /**
@@ -108,6 +109,15 @@ export const PRESETS: readonly {
   { rows: "hourOfDay", cols: "weekday", metric: "calls", name: msg("Hour × weekday") },
   { rows: "provider", levels: ["account", "model"], metric: "cost", name: msg("Provider › account › model") },
 ];
+
+/** The analysis of the range's requests another model answered: each model by the one that answered. */
+export const ANSWERED_BY_OTHER = {
+  view: "analysis",
+  rows: "model",
+  cols: "served",
+  metric: "calls",
+  served: formatFilterValue([SERVED_SAME, SERVED_UNKNOWN], true),
+};
 
 export const TREND_DIMS: readonly [ApiDim, string][] = [
   ["callerKey", msg("Key")],

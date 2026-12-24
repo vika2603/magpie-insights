@@ -42,6 +42,7 @@ import type { LedgerReader, RowTable } from "../ledger.ts";
 import type { AccountRecord, QuotaEntry, QuotaHistoryEntry, TraceResponse } from "../magpie.ts";
 import {
   add,
+  answeredByOther,
   DIMENSIONS,
   emptyAcc,
   finish,
@@ -313,6 +314,21 @@ interface CauseCount {
   last: number;
 }
 
+/** Requests to `model` that `served` answered. */
+interface Swap {
+  model: string;
+  served: string;
+  n: number;
+}
+
+/** The entry of row `i`'s pair of models in `swaps`, added when it is the pair's first. */
+function swapOf<T extends Swap>(swaps: Map<string, T>, tb: RowTable, i: number, more?: Omit<T, keyof Swap>): T {
+  const key = `${tb.model.ids[i]} ${tb.served.ids[i]}`;
+  let s = swaps.get(key);
+  if (!s) swaps.set(key, (s = { model: tb.model.at(i), served: tb.served.at(i), n: 0, ...more } as T));
+  return s;
+}
+
 /**
  * The range's figures in one pass over its rows without filters: the totals Usage and Failures count, each session's
  * cost and requests as Requests counts them, and the failed and blocked requests of each cause; then the cost by
@@ -330,6 +346,7 @@ function rangePass(
   let noSessionCalls = 0;
   const noSessionCost = new CostSum();
   const causes = new Map<CauseId, CauseCount>();
+  const swaps = new Map<string, Swap>();
   const count = (i: number, blocked: boolean) => {
     const cause = classify(tb, i);
     const advice = CAUSES[cause].advice;
@@ -353,6 +370,7 @@ function rangePass(
     if (!tb.handedOn[i] && !tb.canceled[i] && isFailed(tb, i)) count(i, false);
     const sid = tb.session.ids[i];
     const calls = isRequest(tb, i) ? tb.weight(i) : 0;
+    if (calls && answeredByOther(tb, i)) swapOf(swaps, tb, i).n += calls;
     if (sid === 0) {
       noSessionCalls += calls;
       costInto(noSessionCost, tb, i);
@@ -392,6 +410,13 @@ function rangePass(
     if (n > best || (n === best && topCause && c.last > topCause.last)) topCause = c;
   }
 
+  let swapped = 0;
+  let topSwap: Swap | null = null;
+  for (const s of swaps.values()) {
+    swapped += s.n;
+    if (!topSwap || s.n > topSwap.n) topSwap = s;
+  }
+
   return {
     usage: {
       kpi: { cost: st.cost, calls: st.calls, tokens: st.tokens, unpriced: st.unpriced },
@@ -409,6 +434,12 @@ function rangePass(
       rate: st.failureRate,
       prev: prevWin && prev?.calls ? { label: prevWin.label, rate: prev.failureRate } : null,
       topCause: topCause ? { cause: topCause.cause, failed: topCause.failed, blocked: topCause.blocked } : null,
+      answeredByOther: topSwap && {
+        requests: swapped,
+        model: topSwap.model,
+        served: topSwap.served,
+        most: topSwap.n,
+      },
     },
     sessions: {
       count: sessions.size,
@@ -642,17 +673,42 @@ function events(
     if (after) push(after.at, { at: localStamp(after.at, clock), kind: "keyLimitReset", scope, window: after.period });
   }
 
-  // A model's first request, unless it falls on the ledger's first day, when every model is new to it.
+  // Models' first requests, a day's as one event, unless on the ledger's first day, when every model is new to it.
   if (tb.n) {
     const firstDay = tb.t[0] + DAY;
-    for (const [model, t] of firstModels(ledger)) {
-      if (t >= firstDay)
-        push(t, {
-          at: localStamp(t, clock),
-          kind: "newModel",
-          scope: { kind: "model", id: model, name: model, provider: "" },
-        });
+    const byDay = new Map<string, [string, number][]>();
+    for (const first of firstModels(ledger)) {
+      const t = first[1];
+      if (t < firstDay || t < since || t > now) continue;
+      const day = localDate(0, t, clock);
+      const list = byDay.get(day);
+      if (list) list.push(first);
+      else byDay.set(day, [first]);
     }
+    for (const list of byDay.values()) {
+      const [model, t] = list.sort((a, b) => b[1] - a[1])[0];
+      push(t, {
+        at: localStamp(t, clock),
+        kind: "newModel",
+        scope: { kind: "model", id: model, name: model, provider: "" },
+        ...(list.length > 1 ? { models: list.map(([m]) => m) } : {}),
+      });
+    }
+  }
+
+  // Each pair of models once, on the last day it happened, so that one that goes on leaves room for the rest.
+  const swaps = new Map<string, Swap & { day: string; row: number }>();
+  for (let i = tb.lowerBound(since); i < tb.n; i++) {
+    if (!answeredByOther(tb, i) || !isRequest(tb, i) || tb.t[i] > now) continue;
+    const day = tb.day.at(i);
+    const s = swapOf(swaps, tb, i, { day, row: i });
+    if (s.day !== day) Object.assign(s, { day, row: i, n: 0 });
+    s.n += tb.weight(i);
+  }
+  for (const { model, served, n, day, row } of swaps.values()) {
+    const at = tb.t[row];
+    const scope: HubScope = { kind: "model", id: model, name: model, provider: "" };
+    push(at, { at: localStamp(at, clock), kind: "answeredByOther", scope, served, n, day });
   }
 
   for (const d of decisions?.(since) || []) {

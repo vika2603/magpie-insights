@@ -7,9 +7,19 @@ import type React from "react";
 import { type CSSProperties, useState, useSyncExternalStore } from "react";
 import { CAUSES, countsText } from "../../shared/causes";
 import { FILTERS } from "../../shared/constants";
-import { filterValueOf } from "../../shared/filters";
+import { filterValueOf, formatFilterValue } from "../../shared/filters";
 import type { HubAway, HubData, HubEvent, HubHealth, HubNow, NeedItem, PanelBar, PanelLoad } from "../../shared/hub";
-import { CHECKUP_PROMPT, eventLink, eventText, type HubLink, hubWho, needLink, needText } from "../../shared/hubText";
+import {
+  answeredByOtherText,
+  CHECKUP_PROMPT,
+  type EventLink,
+  eventLink,
+  eventText,
+  type HubLink,
+  hubWho,
+  needLink,
+  needText,
+} from "../../shared/hubText";
 import { t } from "../../shared/i18n";
 import { needsDanger, threadNeeds } from "../../shared/needs";
 import type { AiThreadSummary, FilterState, LoadedPage, VisualChart, VisualDataPoint } from "../../shared/types";
@@ -19,6 +29,7 @@ import { TabIcon } from "../components/Controls";
 import { rowSpans } from "../components/DashboardView";
 import { AlertIcon, CheckIcon, ClockIcon, CloseIcon, SparkleIcon } from "../components/Icons";
 import { Card } from "../components/Primitives";
+import { ANSWERED_BY_OTHER } from "../constants";
 import {
   fmtAgo,
   fmtChange,
@@ -63,10 +74,11 @@ export interface HubViewProps {
   onRefresh: () => void;
 }
 
-/** The page changes a link of the hub makes: a filter's value written as the filters take it. */
-function linkChanges(link: HubLink): UrlChanges {
-  const out: UrlChanges = { ...link };
-  for (const k of FILTERS) if (link[k]) out[k] = filterValueOf(link[k]);
+/** The page changes a link of the hub makes: a filter's value written as the filters take it, a range in place of any other. */
+function linkChanges(link: EventLink): UrlChanges {
+  const out: UrlChanges = link.period ? { ...TODAY } : {};
+  for (const [k, v] of Object.entries(link))
+    out[k] = (FILTERS as readonly string[]).includes(k) ? formatFilterValue([v].flat()) : String(v);
   return out;
 }
 
@@ -151,7 +163,7 @@ export function HubView({
 }: HubViewProps) {
   const d = state.data;
   const narrow = useSyncExternalStore(watchNarrow, isNarrow, () => false);
-  const go = (link: HubLink) => onGo(linkChanges(link));
+  const go = (link: EventLink) => onGo(linkChanges(link));
   const range = fmtRangeName(state.filter);
   const needs = [...d.needs, ...threadNeeds(threads)];
   const ended = rangeEnded(state.filter);
@@ -823,6 +835,11 @@ function FailuresPanel({
             <span aria-hidden="true">›</span>
           </button>
         )}
+        {f.answeredByOther && (
+          <button type="button" className="text hub-link hub-swapped" onClick={() => onGo(ANSWERED_BY_OTHER)}>
+            {answeredByOtherText(f.answeredByOther)} <span aria-hidden="true">›</span>
+          </button>
+        )}
       </div>
     </Panel>
   );
@@ -893,6 +910,7 @@ function eventLook(e: HubEvent): { icon: React.ReactNode; tone: string } {
     case "quotaOut":
       return { icon: <ClockIcon />, tone: "danger" };
     case "rateLimited":
+    case "answeredByOther":
       return { icon: <AlertIcon size={13} />, tone: "warn" };
     case "itemRecovered":
     case "itemQuiet":
@@ -912,7 +930,7 @@ function EventsPanel({
   onGo,
 }: {
   events: HubEvent[];
-  go: (link: HubLink) => void;
+  go: (link: EventLink) => void;
   onGo: (changes: UrlChanges) => void;
 }) {
   const options = textOptions();

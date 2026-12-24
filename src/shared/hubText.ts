@@ -4,8 +4,8 @@
 import type { AccountNames } from "./accountNames.ts";
 import { forecastText } from "./accountState.ts";
 import { attentionWho, CAUSES, itemWhenText } from "./causes.ts";
-import { fmtClock } from "./format.ts";
-import type { HubEvent, HubScope, NeedItem } from "./hub.ts";
+import { fmtClock, fmtCount } from "./format.ts";
+import type { HubEvent, HubFailures, HubScope, NeedItem } from "./hub.ts";
 import { msg, t } from "./i18n.ts";
 
 /** The AI's quick prompt of a full checkup, which the hub's quiet strip puts in the AI dock unsent. */
@@ -120,7 +120,15 @@ export function eventText(
     case "keyLimitReset":
       return t("Gateway key {name}: {period} limit reset", { name, period: periodName(e.window || "") });
     case "newModel":
-      return t("First request to {model}", { model: name });
+      return e.models
+        ? t("First requests to {n} models: {models}", { n: e.models.length, models: e.models.join(t(", ")) })
+        : t("First request to {model}", { model: name });
+    case "answeredByOther":
+      return t("{n} {n:request|requests} to {model} answered by {served}", {
+        n: fmtCount(e.n ?? 0),
+        model: name,
+        served: e.served || "",
+      });
     case "aiChange": {
       const title = e.action?.title || "";
       return e.action?.status === "failed"
@@ -130,8 +138,17 @@ export function eventText(
   }
 }
 
-/** A page address's view and parameters. */
+/** The range's requests another model answered, with the pair of models with the most when it is not all of them. */
+export function answeredByOtherText(x: NonNullable<HubFailures["answeredByOther"]>): string {
+  const pair = `${x.model} → ${x.served}`;
+  return x.most === x.requests
+    ? t("Answered by another model {n}: {pair}", { n: fmtCount(x.requests), pair })
+    : t("Answered by another model {n}, most often {pair}", { n: fmtCount(x.requests), pair });
+}
+
+/** A page address's view and parameters; a filter may have several values (EventLink). */
 export type HubLink = Record<string, string>;
+export type EventLink = Record<string, string | string[]>;
 
 /** Where an item leads: the Failures item, the Accounts row (by account or key), or the AI thread. */
 export function needLink(x: NeedItem): HubLink {
@@ -140,8 +157,8 @@ export function needLink(x: NeedItem): HubLink {
   return { view: "accounts", row: `${x.scope.kind === "key" ? "k" : "a"}:${x.scope.id}` };
 }
 
-/** Where an event leads: the Failures item, the Accounts row, the cause, Usage of the model, or the AI card. */
-export function eventLink(e: HubEvent): HubLink {
+/** Where an event leads: the Failures item, the Accounts row, the cause, Usage of the model, its requests, or the AI card. */
+export function eventLink(e: HubEvent): EventLink {
   switch (e.kind) {
     case "itemOpened":
     case "itemQuiet":
@@ -149,7 +166,11 @@ export function eventLink(e: HubEvent): HubLink {
     case "rateLimited":
       return { view: "anomalies", fo: "limitHit" };
     case "newModel":
-      return { view: "usage", model: e.scope.id };
+      return { view: "usage", model: e.models ?? e.scope.id };
+    case "answeredByOther": {
+      const { day = "", served = "" } = e;
+      return { view: "requests", mode: "records", period: "custom", from: day, to: day, model: e.scope.id, served };
+    }
     case "aiChange":
       return { view: "ai", thread: e.scope.id, ...(e.action ? { card: e.action.id } : {}) };
     default:

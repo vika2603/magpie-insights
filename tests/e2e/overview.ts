@@ -4,9 +4,9 @@ import path from "node:path";
 import { test } from "node:test";
 import type { AccountRecord } from "../../src/server/magpie.ts";
 import { FILTERS } from "../../src/shared/constants.ts";
-import { filterValueOf } from "../../src/shared/filters.ts";
+import { formatFilterValue } from "../../src/shared/filters.ts";
 import type { HubEvent, NeedItem } from "../../src/shared/hub.ts";
-import { eventLink, needLink } from "../../src/shared/hubText.ts";
+import { type EventLink, eventLink, needLink } from "../../src/shared/hubText.ts";
 import { ZH } from "../../src/shared/i18n-zh.ts";
 import { threadNeeds } from "../../src/shared/needs.ts";
 import type { AiThreadSummary } from "../../src/shared/types.ts";
@@ -22,12 +22,14 @@ import {
   magpieStub,
   pageErrors,
   pluginPort,
+  routeIn,
   setViewport,
   startPlugin,
   tmpDir,
   waitFor,
 } from "./harness.ts";
 import {
+  analysisRows,
   dropFailures,
   failureRows,
   HELD,
@@ -273,7 +275,7 @@ export function registerOverviewTests(): void {
       return new URLSearchParams(await evalIn<string>("location.search"));
     };
     /** Page expression: whether the page shows what `link` names. */
-    const shows = (link: Record<string, string>): string => {
+    const shows = (link: EventLink): string => {
       if (link.fi) return `document.querySelectorAll(".view-stage .is-focus").length === 1`;
       if (link.card) return `Boolean(document.querySelector(".ai-action.is-focus"))`;
       if (link.row)
@@ -284,10 +286,10 @@ export function registerOverviewTests(): void {
       return "true";
     };
     /** Follows the `i`th of `sel` and checks the address and the page against `link`. */
-    const check = async (q: string, sel: string, i: number, link: Record<string, string>, what: string) => {
+    const check = async (q: string, sel: string, i: number, link: EventLink, what: string) => {
       const got = await follow(q, sel, i);
       for (const [k, v] of Object.entries(link)) {
-        const want = v && (FILTERS as readonly string[]).includes(k) ? filterValueOf(v) : v;
+        const want = (FILTERS as readonly string[]).includes(k) ? formatFilterValue([v].flat()) : v;
         assert.equal(got.get(k) ?? "", want, `${what}: ${k} in ${got}`);
       }
       await waitFor(() => evalIn<boolean>(shows(link)), 6000).catch(() =>
@@ -481,6 +483,58 @@ export function registerOverviewTests(): void {
       assert.deepEqual(consoleErrors, []);
     } finally {
       dropFailures(now);
+    }
+  });
+
+  test("requests another model answered show in Failures and among the events; the event opens those requests, the panel's line each model by the one that answered", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    const base = 65_000;
+    const rows = analysisRows(base, now)
+      .slice(0, 5)
+      .map((r, i) => ({
+        ...r,
+        t: new Date(now - (i + 1) * 1000).toISOString(),
+        model: "claude/e2e-asked",
+        served: i < 4 ? "e2e-answered" : "e2e-second",
+        swapped: true,
+      }));
+    ledger.merge(rows);
+    const text = "4 requests to claude/e2e-asked answered by e2e-answered";
+    const event = `[...document.querySelectorAll(".hub-ev")].find((b) => b.title === ${JSON.stringify(text)})`;
+    const line = `document.querySelector(".hub-swapped")`;
+    const param = (name: string) => evalIn<string | null>(`new URLSearchParams(location.search).get("${name}")`);
+    try {
+      for (const [width, height] of [
+        [1316, 900],
+        [390, 844],
+      ] as const) {
+        await setViewport(width, height, width < 500);
+        await goto(hubUrl(`view=overview&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`));
+        await waitFor(() => evalIn<boolean>(`Boolean(${event} && ${line})`));
+        assert.equal(await evalIn<boolean>(`document.documentElement.scrollWidth <= innerWidth`), true);
+        await shot(`hub-answered-by-${width}`);
+      }
+      await setViewport(1316, 900, false);
+      await evalIn(`${event}.click()`);
+      await waitFor(async () => (await param("view")) === "requests");
+      const shown = () =>
+        evalIn<number>(
+          `[...document.querySelectorAll(".tbl tbody tr")].filter((r) => r.textContent.includes("e2e-answered")).length`,
+        );
+      await waitFor(async () => (await shown()) === 4);
+      assert.deepEqual([await param("model"), await param("served")], ["claude/e2e-asked", "e2e-answered"]);
+
+      await evalIn(`document.querySelector('button[aria-label="Back"]').click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(${line})`));
+      await evalIn(`${line}.click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody td.aa-cell"))`));
+      const table = await evalIn<string>(`document.querySelector(".aa-table > .scroll").innerText`);
+      for (const name of ["claude/e2e-asked", "e2e-answered", "e2e-second"]) assert.ok(table.includes(name), name);
+      assert.deepEqual([...pageErrors, ...consoleErrors], []);
+    } finally {
+      ledger.drop(now - 60_000, now, routeIn(base, base + 5));
     }
   });
 }

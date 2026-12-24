@@ -122,8 +122,10 @@ export type HubEventKind =
   | "keyLimitHit"
   /** A gateway key's limit started a new cycle after blocking requests. */
   | "keyLimitReset"
-  /** A model's first request in the ledger. */
+  /** A model's first request in the ledger, or those of several on one day, at the last one's time. */
   | "newModel"
+  /** A model's requests that another model answered, on the last day one did. */
+  | "answeredByOther"
   /** A configuration change of an AI action card that ran, or the undo of one. */
   | "aiChange";
 
@@ -139,8 +141,13 @@ export interface HubEvent {
   model?: string;
   /** The quota window's name (quotaOut, quotaBack) or the key limit's period (keyLimitHit, keyLimitReset; "" unknown). */
   window?: string;
-  /** Tries at a limit in the episode (rateLimited). */
+  /** Tries at a limit in the episode (rateLimited), or that day's requests (answeredByOther). */
   n?: number;
+  /** The model that answered, and the requests' date by magpie's day (answeredByOther). */
+  served?: string;
+  day?: string;
+  /** The models first used that day, newest first, when there are several (newModel); `scope` is the newest. */
+  models?: string[];
   /** An opened item that has since closed as its account was switched off or removed from magpie's list. */
   closed?: "off" | "removed";
   /** The Failures item (item events), Failures' `fi`. */
@@ -219,6 +226,8 @@ export interface HubFailures {
   prev: { label: string; rate: number | null } | null;
   /** The fix or watch cause with the most failed and blocked requests; Failures' `fo` opens it. */
   topCause: { cause: CauseId; failed: number; blocked: number } | null;
+  /** Requests another model answered than the one sent, and the pair of models with the most; null without any. */
+  answeredByOther: { requests: number; model: string; served: string; most: number } | null;
 }
 
 /** The range's sessions, as Requests counts them, without filters. */

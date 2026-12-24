@@ -16,8 +16,8 @@ import {
   requestsText,
   searchPhrase,
 } from "../../shared/causes";
-import { FILTERS, SERVED_SAME, SERVED_UNKNOWN } from "../../shared/constants";
-import { filterValueOf, formatFilterValue } from "../../shared/filters";
+import { FILTERS } from "../../shared/constants";
+import { filterValueOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { FilterState, LoadedPage } from "../../shared/types";
 import type { Attention, CauseGroup, FailuresData, FailuresHealth, Tally, TopTally } from "../../shared/views";
@@ -35,6 +35,7 @@ import {
 } from "../components/Icons";
 import { AnsweredBy, Badge, Card, CardNote, type HideTipFn, pressable, type ShowTipFn } from "../components/Primitives";
 import { EmptyRow, Pager, TableScroll } from "../components/Table";
+import { ANSWERED_BY_OTHER } from "../constants";
 import { fmtAgo, fmtClock, fmtCount, fmtPct, fmtRangeName } from "../format";
 import type { LocalUi, UrlChanges } from "../urlState";
 
@@ -77,15 +78,7 @@ export function AnomaliesView({
         filter={state.filter}
         onShowTip={onShowTip}
         onHideTip={onHideTip}
-        onShowAnsweredBy={() =>
-          onGo({
-            view: "analysis",
-            rows: "model",
-            cols: "served",
-            metric: "calls",
-            served: formatFilterValue([SERVED_SAME, SERVED_UNKNOWN], true),
-          })
-        }
+        onShowAnsweredBy={() => onGo(ANSWERED_BY_OTHER)}
       />
       <CauseList causes={d.causes} open={d.now.open} openCause={openCause} onUi={onUi} onGo={onGo} onAskAi={onAskAi} />
       <FailureLog data={d} onGo={onGo} />

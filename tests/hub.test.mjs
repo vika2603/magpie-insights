@@ -14,7 +14,7 @@ import { executeReadTool } from "../src/server/tools/index.ts";
 import { viewContext } from "../src/server/views/filter.ts";
 import { hub } from "../src/server/views/hub.ts";
 import { needsAttention, RUN_OUT_SOON } from "../src/shared/accountState.ts";
-import { eventLink, needLink, needText } from "../src/shared/hubText.ts";
+import { eventLink, eventText, needLink, needText } from "../src/shared/hubText.ts";
 import { mergeNeeds } from "../src/shared/needs.ts";
 import { buildViewportContext } from "../src/shared/viewport.ts";
 import { atNoon, DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
@@ -276,6 +276,7 @@ test("the hub's usage, failures and sessions equal Usage's figures, Failures' he
       [health.requests, health.failed, health.blocked, health.retriedOk, health.canceled],
     );
     assert.equal(h.failures.rate, health.failureRate);
+    assert.equal(h.failures.answeredByOther?.requests ?? 0, health.answeredByOther);
     assert.deepEqual(h.failures.prev, health.prev && { label: health.prev.label, rate: health.prev.failureRate });
     const top = an.causes
       .filter((g) => g.advice !== "none")
@@ -763,11 +764,56 @@ test("events: a model on the ledger's first day is not new, and a model's first 
   const events = (await hubOf(stubMagpie(), ledger)).events;
   assert.deepEqual(
     events.map((e) => [e.kind, e.scope.id]),
+    [["newModel", "brand-new"]],
+  );
+  assert.deepEqual(events[0].models, ["brand-new", "first-day"], "a day's as one event");
+  assert.equal(
+    withLang("en", () => eventText(events[0])),
+    "First requests to 2 models: brand-new, first-day",
+  );
+  assert.deepEqual(eventLink(events[0]), { view: "usage", model: ["brand-new", "first-day"] });
+});
+
+test("models answered by another: the range's count with its largest pair, and an event per pair for its last day, which opens that day's requests", async (ctx) => {
+  atNoon(ctx);
+  const now = Date.now();
+  const swap = (t, model, served, o = {}) => req(t, { model, served, swapped: true, ...o });
+  const rows = [
+    req(now - 20 * DAY),
+    // Three days in a row and today twice; one of today's a failed try handed on, which is no request.
+    ...[3, 2, 1].map((d) => swap(now - d * DAY, "opus", "gpt")),
+    swap(now - 3 * HOUR, "opus", "gpt"),
+    swap(now - 2 * HOUR, "opus", "gpt"),
+    swap(now - 2 * HOUR - 1000, "opus", "gpt", { status: 429, handed_on: true }),
+    swap(now - 5 * DAY, "opus", "sonnet"),
+    swap(now - HOUR, "x/jev-latest", "jev-4.5"),
+    swap(now - 10 * DAY, "haiku", "gpt"),
+    req(now - HOUR, { model: "opus", served: "opus-20260101" }),
+  ];
+  const ledger = ledgerOf(rows);
+  const events = (await hubOf(stubMagpie(), ledger)).events.filter((e) => e.kind === "answeredByOther");
+  assert.deepEqual(
+    events.map((e) => [e.scope.id, e.served, e.n, Date.parse(e.at)]),
     [
-      ["newModel", "brand-new"],
-      ["newModel", "first-day"],
+      ["opus", "gpt", 2, now - 3 * HOUR],
+      ["opus", "sonnet", 1, now - 5 * DAY],
     ],
   );
+  await withLang("en", () => assert.equal(eventText(events[0]), "2 requests to opus answered by gpt"));
+
+  const link = eventLink(events[0]);
+  assert.deepEqual([link.view, link.from, link.to], ["requests", events[0].day, events[0].day]);
+  const opened = await build(stubMagpie(), ledger, "requests", new URLSearchParams(link));
+  assert.equal(opened.data.kpi.calls, events[0].n);
+
+  const swapped = async (period) => (await hubOf(stubMagpie(), ledger, `period=${period}`)).failures.answeredByOther;
+  assert.deepEqual(await swapped("today"), { requests: 2, model: "opus", served: "gpt", most: 2 });
+  assert.deepEqual(await swapped("30d"), { requests: 7, model: "opus", served: "gpt", most: 5 });
+  assert.equal((await hubOf(stubMagpie(), ledgerOf([req(now - HOUR)]))).failures.answeredByOther, null);
+
+  const state = await build(stubMagpie(), ledger, "overview", new URLSearchParams("period=30d"));
+  const { summary } = await withLang("en", () => buildViewportContext({ view: "overview", ...state }));
+  assert.match(summary, /^- Answered by another model 7, most often opus → gpt$/m);
 });
 
 /* ------------------------------ AI ------------------------------ */
