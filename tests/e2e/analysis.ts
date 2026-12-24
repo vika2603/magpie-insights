@@ -817,7 +817,7 @@ export function registerAnalysisTests(): void {
     }
   });
 
-  test("the card's sentence never ends a line on a dot, at a phone's width and at 600px, in Chinese and English", async () => {
+  test("the presets and the card's sentence show their words whole, and it never ends a line on a dot, at a phone's width and at 600px, in Chinese and English", async () => {
     assert.ok(ledger);
     clearErrors();
     const now = Date.now();
@@ -831,6 +831,14 @@ export function registerAnalysisTests(): void {
         const p = pick.getBoundingClientRect();
         return Math.abs(d.top + d.height / 2 - (p.top + p.height / 2)) < p.height / 2 ? [] : [pick.textContent];
       })`);
+    const cut = () =>
+      evalIn<string[]>(`[...document.querySelectorAll(".aa-preset, .aa-pick")]
+        .filter((b) => {
+          const words = document.createRange();
+          words.selectNodeContents(b);
+          return words.getBoundingClientRect().width > b.getBoundingClientRect().width;
+        })
+        .map((b) => b.textContent)`);
     try {
       for (const [w, lang] of [
         [390, "zh"],
@@ -842,6 +850,7 @@ export function registerAnalysisTests(): void {
           await goto(analysisUrl(q).replace("lang=en", `lang=${lang}`));
           await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-sentence .aa-dot"))`));
           assert.deepEqual(await dotsEndingLines(), [], `${w} ${lang} ${q}`);
+          assert.deepEqual(await cut(), [], `${w} ${lang} ${q}: a button narrower than its words`);
         }
       }
       assert.deepEqual(pageErrors, []);

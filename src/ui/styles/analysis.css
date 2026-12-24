@@ -627,7 +627,9 @@ td.aa-cell {
   .aa-preset,
   .aa-pick,
   .aa-icon,
-  .aa-fold-btn,
+  .aa-fold-btn {
+    height: 36px;
+  }
   .aa-icon {
     width: 36px;
   }
