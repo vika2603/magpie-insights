@@ -19,8 +19,8 @@ interface FloatingAiDockProps {
   viewport: ViewportContext;
   snapshot: AiBridgeSnapshot;
   actions: AiBridgeActions;
-  /** Text put in the input, to edit and send; a new `seq` puts it again. */
-  prompt?: { text: string; seq: number } | null;
+  /** Grows each time a prompt is put in the input, to edit and send. */
+  prompts: number;
   threadsCount: number;
   onOpen: () => void;
   onClose: () => void;
@@ -28,8 +28,6 @@ interface FloatingAiDockProps {
   onNewThread: () => void;
   onOpenHistory: (btn: HTMLElement) => void;
   onExpandFull: () => void;
-  /** Called when the composer comes to hold text or images not sent yet, or no longer does. */
-  onDraft?: (held: boolean) => void;
 }
 
 /** Where the ball sits on the page's right edge and the size of the window it opens; kept between visits. */
@@ -169,7 +167,7 @@ export function FloatingAiDock({
   viewport,
   snapshot,
   actions,
-  prompt = null,
+  prompts,
   threadsCount,
   onOpen,
   onClose,
@@ -177,7 +175,6 @@ export function FloatingAiDock({
   onNewThread,
   onOpenHistory,
   onExpandFull,
-  onDraft,
 }: FloatingAiDockProps) {
   const [place, setPlace] = useState<DockPlace>(loadPlace);
   const [isMobile, setIsMobile] = useState<boolean>(isNarrowScreen);
@@ -189,14 +186,7 @@ export function FloatingAiDock({
   const [resizing, setResizing] = useState(false);
   const [, setViewportTick] = useState(0);
   const [previewVision, setPreviewVision] = useState(false);
-  // The draft stays while the window is closed, as the ball.
-  const { held, setDraft, att, input, submit } = useComposer({
-    snapshot,
-    actions,
-    maxHeight: 110,
-    shown: drawn,
-    onDraft,
-  });
+  const { held, att, input, submit } = useComposer({ snapshot, actions, maxHeight: 110, shown: drawn });
   const inputRef = input.ref;
 
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -323,12 +313,13 @@ export function FloatingAiDock({
   }, []);
 
   useEffect(() => {
-    if (!prompt) return;
-    setDraft(prompt.text);
-    if (!(window.matchMedia?.("(pointer: coarse)").matches || isNarrowScreen())) {
-      inputRef.current?.focus({ preventScroll: true });
-    }
-  }, [prompt]);
+    const el = inputRef.current;
+    if (!prompts || !el) return;
+    // The prompt comes after what was written, which may be longer than the box.
+    el.setSelectionRange(el.value.length, el.value.length);
+    el.scrollTop = el.scrollHeight;
+    if (!(window.matchMedia?.("(pointer: coarse)").matches || isNarrowScreen())) el.focus({ preventScroll: true });
+  }, [prompts]);
 
   // Follow the bottom while streaming (scrolling up releases it)
   useLayoutEffect(() => {

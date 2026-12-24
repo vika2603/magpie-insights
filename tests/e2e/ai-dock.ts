@@ -489,4 +489,47 @@ export function registerAiDockTests(): void {
       dropPrefixed(now);
     }
   });
+
+  test("a message being written stays through the full page, other views and a ready-made prompt, which comes after it", async () => {
+    clearErrors();
+    await setViewport(1280, 800, false);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=overview&lang=en&theme=light&coai=1`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("coai-input"))`));
+    const write = (id: string, text: string) =>
+      evalIn(`(() => {
+        const box = document.getElementById("${id}");
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, ${JSON.stringify(text)});
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+    const holds = (id: string, text: string) =>
+      waitFor(() => evalIn<boolean>(`document.getElementById("${id}")?.value === ${JSON.stringify(text)}`));
+    const tab = (view: string) => evalIn(`document.getElementById("tab-${view}").click()`);
+
+    await write("coai-input", "Which key spent most");
+    await evalIn(`document.querySelector('.coai-head [title="Continue in full-screen AI assistant"]').click()`);
+    await holds("ai-input", "Which key spent most");
+    await write("ai-input", "Which key spent most today?");
+    await tab("usage");
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("#key-tbody tr"))`));
+    await tab("ai");
+    await holds("ai-input", "Which key spent most today?");
+
+    await tab("overview");
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".hub-ask"))`));
+    await evalIn(`document.querySelector(".hub-ask").click()`);
+    const both = await waitFor(() => evalIn<string>(`document.getElementById("coai-input")?.value || ""`));
+    assert.match(both, /^Which key spent most today\?\n\n\S/);
+    await evalIn(`document.querySelector(".hub-ask").click()`);
+    await new Promise((r) => setTimeout(r, 150));
+    assert.deepEqual(
+      await evalIn(`(() => {
+        const box = document.getElementById("coai-input");
+        return [box.value, document.activeElement === box, box.selectionStart === box.value.length];
+      })()`),
+      [both, true, true],
+      "put once, with the caret after it",
+    );
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
 }

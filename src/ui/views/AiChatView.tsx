@@ -14,12 +14,10 @@ import { useComposer } from "../useComposer";
 interface AiChatViewProps {
   snapshot: AiBridgeSnapshot;
   actions: AiBridgeActions;
-  /** Called when the composer comes to hold text or images not sent yet, or no longer does. */
-  onDraft?: (held: boolean) => void;
 }
 
-export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
-  const { att, input, submit } = useComposer({ snapshot, actions, maxHeight: 140, onDraft });
+export function AiChatView({ snapshot, actions }: AiChatViewProps) {
+  const { att, input, submit } = useComposer({ snapshot, actions, maxHeight: 140 });
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const autoScrollRef = useRef(true);
   const lastScrollTopRef = useRef(0);

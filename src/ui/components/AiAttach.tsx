@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import { AI_IMAGE_MAX_COUNT, fmtBytes } from "../../shared/aiImages";
 import { t } from "../../shared/i18n";
 import type { AiImageRef } from "../../shared/types";
+import { useDraft } from "../aiDraft";
 import { carriesFiles, IMAGE_ACCEPT, imageUrl, type PendingImage, prepareImage } from "../aiImages";
 import { failureMessage, mode } from "../transport";
 import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
@@ -30,12 +31,9 @@ const tooMany = (left: number): string =>
 
 /** The images attached to the message being written, and what the composer needs to take more. */
 export function useAttachments(snapshot: AiBridgeSnapshot) {
-  const [images, setImages] = useState<PendingImage[]>([]);
-  const imagesRef = useRef(images);
-  const update = useCallback((next: PendingImage[]) => {
-    imagesRef.current = next;
-    setImages(next);
-  }, []);
+  const { draft } = snapshot;
+  const { images } = useDraft(draft);
+  const update = useCallback((next: PendingImage[]) => draft.set({ images: next }), [draft]);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [dragging, setDragging] = useState(false);
   const preparing = useRef(0);
@@ -56,7 +54,7 @@ export function useAttachments(snapshot: AiBridgeSnapshot) {
         setNotice({ lines: [], model: true });
         return;
       }
-      const room = Math.max(0, AI_IMAGE_MAX_COUNT - imagesRef.current.length - preparing.current);
+      const room = Math.max(0, AI_IMAGE_MAX_COUNT - draft.get().images.length - preparing.current);
       const taken = files.slice(0, room);
       const lines: string[] = [];
       if (taken.length < files.length) lines.push(tooMany(files.length - taken.length));
@@ -68,30 +66,30 @@ export function useAttachments(snapshot: AiBridgeSnapshot) {
         if (r.status === "fulfilled") ready.push(r.value);
         else lines.push(r.reason instanceof Error ? r.reason.message : String(r.reason));
       }
-      if (ready.length) update([...imagesRef.current, ...ready].slice(0, AI_IMAGE_MAX_COUNT));
+      if (ready.length) update([...draft.get().images, ...ready].slice(0, AI_IMAGE_MAX_COUNT));
       setNotice(lines.length ? { lines } : null);
     },
-    [update],
+    [draft, update],
   );
 
-  const remove = useCallback((id: string) => update(imagesRef.current.filter((x) => x.id !== id)), [update]);
+  const remove = useCallback((id: string) => update(draft.get().images.filter((x) => x.id !== id)), [draft, update]);
 
   /** Empties the composer's images for sending, and gives them. */
   const take = useCallback((): PendingImage[] => {
-    const out = imagesRef.current;
+    const out = draft.get().images;
     update([]);
     setNotice(null);
     return out;
-  }, [update]);
+  }, [draft, update]);
 
   /** Puts images that were not sent back before those attached since, as many as a message takes. */
   const restore = useCallback(
     (list: PendingImage[]) => {
-      const all = [...list, ...imagesRef.current];
+      const all = [...list, ...draft.get().images];
       update(all.slice(0, AI_IMAGE_MAX_COUNT));
       if (all.length > AI_IMAGE_MAX_COUNT) setNotice({ lines: [tooMany(all.length - AI_IMAGE_MAX_COUNT)] });
     },
-    [update],
+    [draft, update],
   );
 
   // A paste with text keeps it, so copied cells are not lost to the picture of them that comes along.

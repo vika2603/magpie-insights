@@ -1,4 +1,5 @@
 import type { AiQuickPrompt, AiStorageFault, AiThreadView } from "../shared/types";
+import type { DraftStore } from "./aiDraft";
 import type { PendingImage } from "./aiImages";
 import type { LiveStream } from "./aiLive";
 
@@ -27,6 +28,8 @@ export interface AiBridgeSnapshot {
   packetText: string;
   /** The running turn's reply and status line, which only the views that show them subscribe to. */
   live: LiveStream;
+  /** The message being written, which only the composer subscribes to. */
+  draft: DraftStore;
   busyActionId: string;
   scrollForceSeq: number;
   /** Images can be sent from this page: it reaches the service by fetch, not by page loads only. */

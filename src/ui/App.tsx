@@ -37,14 +37,6 @@ export function App() {
   const { toast, showToast } = useToast();
 
   const aiRef = useRef<ReturnType<typeof useAiController> | null>(null);
-  /** The AI composers, the dock's and the AI page's, that hold text or images not sent yet. */
-  const draftsRef = useRef({ dock: false, page: false });
-  const onDockDraft = useCallback((held: boolean) => {
-    draftsRef.current.dock = held;
-  }, []);
-  const onPageDraft = useCallback((held: boolean) => {
-    draftsRef.current.page = held;
-  }, []);
   const {
     state,
     setState,
@@ -81,7 +73,7 @@ export function App() {
       aiRef.current?.syncFromPage(next, q);
     },
     toast: showToast,
-    aiBusy: () => Boolean(aiRef.current?.running) || draftsRef.current.dock || draftsRef.current.page,
+    aiBusy: () => Boolean(aiRef.current?.running || aiRef.current?.draft.held()),
   });
   const goRef = useRef(go);
   goRef.current = go;
@@ -263,7 +255,6 @@ export function App() {
             thread={ai.thread}
             aiSnapshot={aiSnapshot}
             actions={ai.actions}
-            onPageDraft={onPageDraft}
             copyChat={copyChat}
             copyAiPacket={copyAiPacket}
           />
@@ -297,7 +288,7 @@ export function App() {
             viewport={viewportCtx}
             snapshot={aiSnapshot}
             actions={ai.actions}
-            prompt={ai.prompt}
+            prompts={ai.prompts}
             threadsCount={side.allThreads.length}
             onOpen={ai.openDock}
             onClose={ai.closeDock}
@@ -312,7 +303,6 @@ export function App() {
               ai.setDockOpen(false);
               void go({ view: "ai", coai: null, thread: tid, showPacket: null });
             }}
-            onDraft={onDockDraft}
           />
         </>
       )}

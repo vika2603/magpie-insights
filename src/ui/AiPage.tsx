@@ -14,13 +14,12 @@ interface AiPageProps {
   thread: AiThread | null;
   aiSnapshot: AiBridgeSnapshot;
   actions: AiBridgeActions;
-  onPageDraft(held: boolean): void;
   copyChat(btn: HTMLElement | null): void;
   copyAiPacket(btn: HTMLElement | null): Promise<void>;
 }
 
 /** The AI page under the header: its sub-bar, the conversation list and the chat. */
-export function AiPage({ side, thread, aiSnapshot, actions, onPageDraft, copyChat, copyAiPacket }: AiPageProps) {
+export function AiPage({ side, thread, aiSnapshot, actions, copyChat, copyAiPacket }: AiPageProps) {
   const {
     sideShown,
     sideDrawer,
@@ -108,7 +107,7 @@ export function AiPage({ side, thread, aiSnapshot, actions, onPageDraft, copyCha
           />
         )}
         <div className="ai-chat">
-          <AiChatPane snapshot={aiSnapshot} actions={actions} onDraft={onPageDraft} />
+          <AiChatPane snapshot={aiSnapshot} actions={actions} />
         </div>
       </div>
     </>

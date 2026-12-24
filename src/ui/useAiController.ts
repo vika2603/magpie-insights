@@ -16,6 +16,7 @@ import type {
   PageOf,
   PageState,
 } from "../shared/types";
+import { createDraft } from "./aiDraft";
 import { type PendingImage, seedImage } from "./aiImages";
 import { createLiveStream } from "./aiLive";
 import { afterEvent, withCards, withSending } from "./aiThreadState";
@@ -184,6 +185,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     const shown = initialThreadOf(initial);
     return createLiveStream({ text: shown?.streamingText || "", status: shown?.statusText || "" });
   });
+  const [draft] = useState(createDraft);
   const [busyActionId, setBusyActionId] = useState("");
   const [scrollForceSeq, setScrollForceSeq] = useState(0);
 
@@ -650,14 +652,16 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     void load();
   }, [load]);
 
-  /** A prompt put in the dock's input without sending it; `seq` tells the same prompt put again apart. */
-  const [prompt, setPrompt] = useState<{ text: string; seq: number } | null>(null);
+  /** How often a prompt was put in the dock's input, which then takes the focus. */
+  const [prompts, setPrompts] = useState(0);
+  /** Puts a prompt in the dock's input without sending it. */
   const fillPrompt = useCallback(
     (text: string) => {
       openDock();
-      setPrompt((prev) => ({ text, seq: (prev?.seq ?? 0) + 1 }));
+      draft.add(text);
+      setPrompts((n) => n + 1);
     },
-    [openDock],
+    [draft, openDock],
   );
 
   const closeDock = useCallback(() => {
@@ -834,7 +838,8 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     pickThread,
     remove,
     askAbout,
-    prompt,
+    draft,
+    prompts,
     fillPrompt,
     syncFromPage,
   };
