@@ -785,6 +785,12 @@ function analysisSnapshot(d: AnalysisData, { share, names }: ViewportInput): Vie
  * How many rows a paged table of the requests view holds on this page and in all, its page size, and how many of this
  * page's rows the snapshot lists. Every page before the last is full, so the page size follows from any page.
  */
+/**
+ * A title or a question, cut to the length of a name: what is longer the web tools' guard takes for conversation
+ * (web/privacy.ts).
+ */
+const asName = (text: string): string => text.replace(/\s+/g, " ").slice(0, 39);
+
 function pageRowsLine(d: RequestsData, onPage: number, listed: number): string {
   const total = d.shownTotal ?? onPage;
   const pages = d.pages || 1;
@@ -907,8 +913,7 @@ function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapsh
       pageRowsLine(d, d.sessions.length, Math.min(18, d.sessions.length)),
     );
     for (const s of d.sessions.slice(0, 18)) {
-      // Cut to the length of a name: what is longer the web tools' guard takes for conversation (web/privacy.ts).
-      const title = s.title ? ` | ${s.title.slice(0, 39)}` : "";
+      const title = s.title ? ` | ${asName(s.title)}` : "";
       const folder = s.folder ? t(" | folder={folder}", { folder: s.folder }) : "";
       const stats = s.estimated
         ? t("not through the gateway · estimated from the transcript: {cost} · tokens {tokens}", {
@@ -944,6 +949,40 @@ function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapsh
       {
         title: t("View usage by project folder"),
         prompt: t("Based on the project folders linked to sessions, summarize which projects consume the most quota."),
+      },
+    ];
+  } else if (d.mode === "questions") {
+    lines.push(
+      `\n${t("[Questions on this page (page {page}/{pages}, {total} total)]", {
+        page: d.page,
+        pages: d.pages,
+        total: d.shownTotal,
+      })}`,
+      pageRowsLine(d, d.questions.length, Math.min(18, d.questions.length)),
+    );
+    for (const q of d.questions.slice(0, 18)) {
+      const folder = q.folder ? t(" | folder={folder}", { folder: q.folder }) : "";
+      const figures = t("{cost} · {n} {n:request|requests} · peak context {context} · hit {hitRate} · {minutes} min", {
+        cost: fmtMoney(q.cost),
+        n: fmtCount(q.calls),
+        context: fmtCompact(q.maxContext),
+        hitRate: fmtPct(q.hitRate),
+        minutes: Math.round(q.ms / 60_000),
+      });
+      lines.push(
+        `- ${fmtClock(q.t)} | ${asName(q.text)} | session=${q.session}${q.title ? ` ${asName(q.title)}` : ""} | ${q.topModel}/${q.agent}${folder} | ${figures}`,
+      );
+    }
+    suggestions = [
+      {
+        title: t("Explain the costliest questions"),
+        prompt: t(
+          "Why did the three costliest questions on screen cost so much: the number of requests, the size of the context, or cache misses? How could each have been asked for less?",
+        ),
+      },
+      {
+        title: t("Find questions a cheaper model could do"),
+        prompt: t("Which of the questions on screen could a cheaper model have answered? Say why for each."),
       },
     ];
   } else {

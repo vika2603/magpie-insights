@@ -1,5 +1,5 @@
-// The requests view: the sessions list (sessions.ts), single records sorted by cost, time, cache writes or recency, and
-// live routing from magpie's trace.
+// The requests view: the sessions list (sessions.ts), the questions asked in them (questions.ts), single records sorted
+// by cost, time, cache writes or recency, and live routing from magpie's trace.
 import type { AccountNames } from "../../shared/accountNames.ts";
 import type { RecordColumn, RecordKind, RecordSort } from "../../shared/constants.ts";
 import { DAY, RECORD_COLUMNS, RECORD_MESSAGE_CHARS, RECORD_SORTS } from "../../shared/constants.ts";
@@ -32,6 +32,7 @@ import { activeCooldowns, maskKeys } from "../util.ts";
 import type { TraceNames } from "./common.ts";
 import { cleanMessage, fetchAccounts, fetchTrace, nameOrder, oneOf, PAGE_SIZE, rowBase, traceNames } from "./common.ts";
 import { filtersOf } from "./filter.ts";
+import { questionsList } from "./questions.ts";
 import {
   countSessions,
   type Listed,
@@ -46,17 +47,18 @@ import type { LiveRoute, LiveTrace, RecordRow, RecordsData, RequestsData, Sessio
 const LIVE_ROUTES = 60;
 
 export interface RequestsOptions {
-  /** `sessions`, `records` or `live`. With none, a filter on one session shows its records, and no such
+  /** `sessions`, `questions`, `records` or `live`. With none, a filter on one session shows its records, and no such
    * filter the sessions. */
   mode?: string;
   sort?: string;
   page?: number;
   /**
    * Free-text search: of records over model, key, account, provider, agent, session, stop reason and error; of sessions
-   * over title, folder, id, model, agent and key, and over what was said in them.
+   * over title, folder, id, model, agent and key, and over what was said in them; of questions over their first words
+   * and what is shown of their session.
    */
   q?: string;
-  /** Every session or record on one page, for a copy of the whole list. */
+  /** Every row on one page, for a copy of the whole list. */
   whole?: boolean;
   /** Names of magpie's accounts: the search finds an account by its alias too. */
   names?: AccountNames | null;
@@ -645,7 +647,7 @@ function diskRows(
 /** Characters of a search magpie is asked to look for in what was said. */
 const SAID_WORDS_CHARS = 200;
 
-/** Sessions, records or live routing. */
+/** Sessions, questions, records or live routing. */
 export async function requestsView(
   ctx: ViewContext,
   {
@@ -663,8 +665,10 @@ export async function requestsView(
   const mode = asked || (onlyFilterValue(ctx.ui.session) ? "records" : "sessions");
   const live = mode === "live";
   const records = mode === "records";
+  const questions = mode === "questions";
   const words = search.trim();
-  const searched = !live && !records && words !== "" && words.length <= SAID_WORDS_CHARS && Boolean(source?.showText());
+  const searched =
+    !live && !records && !questions && words !== "" && words.length <= SAID_WORDS_CHARS && Boolean(source?.showText());
   const [tr, accList, listed, said] = await Promise.all([
     fetchTrace(ctx.magpie, ctx.ledger),
     live ? fetchAccounts(ctx.magpie) : null,
@@ -689,6 +693,7 @@ export async function requestsView(
       shownTotal: 0,
     };
   }
+  if (questions) return { ...(await questionsList(ctx, { sort, q: words, page, whole, listed, source })), liveCount };
   if (records) return { ...recordsList(ctx, { sort, q: search, page, whole, names }, listed), liveCount };
   const found = said?.ok ? said.value : null;
   return {

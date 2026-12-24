@@ -15,12 +15,13 @@ import { fmtClock, fmtCompact, fmtCount, fmtMoney, fmtMs, fmtPct, fmtUntil } fro
 import { usePoll } from "../poll";
 import type { UrlChanges } from "../urlState";
 import { dotClass, LiveMsCell, LiveRouteDetail, LiveTokCell } from "./LiveRoutes";
+import { QuestionsBrowser } from "./QuestionsBrowser";
 import { NarrowSort } from "./RequestsBar";
 import { SessionsBrowser } from "./SessionsBrowser";
 
 export interface RequestsViewProps {
   state: LoadedPage<"requests">;
-  /** The session open beside the sessions list, or "", and the time of the request it is opened at. */
+  /** The session open beside the list, or "", and the time of the request it is opened at. */
   sid: string;
   sessionAt: string;
   onGo: (changes: UrlChanges, opts?: { replace?: boolean }) => void;
@@ -271,21 +272,19 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
 
   const sorting = <NarrowSort data={d} onGo={onGo} />;
 
-  if (d.mode === "sessions")
-    return (
-      <SessionsBrowser
-        data={d}
-        filter={state.filter}
-        stats={stats}
-        sorting={sorting}
-        sid={sid}
-        at={sessionAt}
-        given={state.session}
-        onGo={onGo}
-        onAskAi={onAskAi}
-        onCopy={onCopy}
-      />
-    );
+  const reading = {
+    filter: state.filter,
+    stats,
+    sorting,
+    sid,
+    at: sessionAt,
+    given: state.session,
+    onGo,
+    onAskAi,
+    onCopy,
+  };
+  if (d.mode === "sessions") return <SessionsBrowser data={d} {...reading} />;
+  if (d.mode === "questions") return <QuestionsBrowser data={d} {...reading} />;
 
   /** The session of a request, open at the question the request belongs to, beside every session there is. */
   const openAt = (session: string, time: string) =>

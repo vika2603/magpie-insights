@@ -5,7 +5,6 @@
 import type { Stats } from "node:fs";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
-import type { Readable } from "node:stream";
 import zlib from "node:zlib";
 import { maskKeys } from "../util.ts";
 
@@ -26,6 +25,7 @@ export interface Asked {
    */
   midTurn?: string;
 }
+
 /**
  * Tells which question each request of a session was made for, given oldest first: the last one asked before it, and for
  * a subagent's, which may run on while the user asks something else, the one its first request was made for. -1 for one
@@ -43,8 +43,8 @@ export function questionFinder(asked: readonly Asked[]): (time: number, subagent
 
 /** Characters of a question kept. */
 export const ASKED_CHARS = 200;
-/** Files whose questions are kept, those read longest ago dropped first. */
-const KEPT_FILES = 32;
+/** Files whose questions are kept, those read longest ago dropped first: more than the sessions of any list. */
+const KEPT_FILES = 10_000;
 /** The first bytes of a file packed with Zstandard. */
 const ZSTD = 0xfd2fb528;
 
@@ -202,11 +202,34 @@ const LINES: Record<string, (line: Buffer, out: Outline) => void> = {
   codex: codexLine,
 };
 
-async function packed(file: string): Promise<boolean> {
+/** Bytes of a file read at once. */
+const CHUNK = 1 << 20;
+
+/**
+ * The bytes of a file, unpacked where it is packed, a chunk at a time. A plain file's chunks share one buffer, as Bun
+ * is slow to give back the memory of many: a chunk is valid until the next is asked for.
+ */
+async function* chunksOf(file: string): AsyncGenerator<Buffer> {
   const fh = await fsp.open(file, "r");
   try {
-    const b = Buffer.alloc(4);
-    return (await fh.read(b, 0, 4, 0)).bytesRead === 4 && b.readUInt32LE(0) === ZSTD;
+    const buf = Buffer.allocUnsafe(CHUNK);
+    let { bytesRead } = await fh.read(buf, 0, CHUNK, 0);
+    if (bytesRead >= 4 && buf.readUInt32LE(0) === ZSTD) {
+      const raw = fs.createReadStream(file, { highWaterMark: CHUNK });
+      const unpacked = zlib.createZstdDecompress();
+      // A stream's error ends the loop over what it feeds only when it is passed on.
+      raw.on("error", (e) => unpacked.destroy(e));
+      try {
+        yield* raw.pipe(unpacked) as AsyncIterable<Buffer>;
+      } finally {
+        raw.destroy();
+      }
+      return;
+    }
+    for (let at = 0; bytesRead > 0; { bytesRead } = await fh.read(buf, 0, CHUNK, at)) {
+      at += bytesRead;
+      yield buf.subarray(0, bytesRead);
+    }
   } finally {
     await fh.close();
   }
@@ -214,32 +237,25 @@ async function packed(file: string): Promise<boolean> {
 
 async function readAsked(file: string, take: (line: Buffer, out: Outline) => void): Promise<Asked[]> {
   const out = new Outline();
-  const raw = fs.createReadStream(file, { highWaterMark: 1 << 20 });
-  const unpacked = (await packed(file)) ? zlib.createZstdDecompress() : null;
-  // A stream's error ends the loop over what it feeds only when it is passed on.
-  if (unpacked) raw.on("error", (e) => unpacked.destroy(e));
-  const from: Readable = unpacked ? raw.pipe(unpacked) : raw;
   let rest: Buffer[] = [];
-  try {
-    for await (const chunk of from as AsyncIterable<Buffer>) {
-      let i = 0;
-      for (let nl = chunk.indexOf(NEWLINE); nl !== -1; nl = chunk.indexOf(NEWLINE, i)) {
-        const end = chunk.subarray(i, nl);
-        take(rest.length ? Buffer.concat([...rest, end]) : end, out);
-        rest = [];
-        i = nl + 1;
-      }
-      if (i < chunk.length) rest.push(chunk.subarray(i));
+  for await (const chunk of chunksOf(file)) {
+    let i = 0;
+    for (let nl = chunk.indexOf(NEWLINE); nl !== -1; nl = chunk.indexOf(NEWLINE, i)) {
+      const end = chunk.subarray(i, nl);
+      take(rest.length ? Buffer.concat([...rest, end]) : end, out);
+      rest = [];
+      i = nl + 1;
     }
-    if (rest.length) take(Buffer.concat(rest), out);
-  } finally {
-    raw.destroy();
+    if (i < chunk.length) rest.push(Buffer.from(chunk.subarray(i)));
   }
+  if (rest.length) take(Buffer.concat(rest), out);
   return out.asked();
 }
 
 /** Reads the questions of an agent's file; none where the agent's files are not known or the file cannot be read. */
-export function createAskedReader(): (agent: string, file: string) => Promise<Asked[]> {
+export type AskedReader = (agent: string, file: string) => Promise<Asked[]>;
+
+export function createAskedReader(): AskedReader {
   const kept = new Map<string, { size: number; mtimeMs: number; asked: Promise<Asked[]> }>();
   return async (agent, file) => {
     const take = LINES[agent];

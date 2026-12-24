@@ -139,6 +139,37 @@ function tableData(
         ]),
       };
     }
+    if (d.mode === "questions")
+      return {
+        head: [
+          t("Asked"),
+          t("Question"),
+          t("Session"),
+          t("Title"),
+          t("Project folder"),
+          t("Agent"),
+          t("Primary model"),
+          t("Requests"),
+          t("Total cost"),
+          t("Peak context"),
+          t("Cache hit"),
+          t("Duration"),
+        ],
+        rows: d.questions.map((q) => [
+          when(q.t),
+          q.text,
+          q.session,
+          q.title,
+          q.folder,
+          q.agent,
+          q.topModel,
+          num(q.calls),
+          num(q.cost),
+          num(q.maxContext),
+          num(q.hitRate),
+          num(q.ms),
+        ]),
+      };
     return {
       head: [
         t("Time"),

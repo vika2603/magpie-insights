@@ -1011,6 +1011,42 @@ export const ZH: Record<string, string> = {
   'Sessions with "{words}"': "包含“{words}”的会话",
   "{n} found, whatever the range; figures are of all their requests": "共 {n} 个，不限时段；数据为各会话的全部请求",
   "No session has these words": "没有会话包含这些词",
+  Questions: "提问",
+  Question: "提问",
+  Asked: "提问时间",
+  "By duration": "按耗时",
+  'Questions with "{words}"': "包含“{words}”的提问",
+  "{n} found in this range": "本时段内共 {n} 个",
+  "{n} questions, {top} of them {share} of this range's cost": "共 {n} 个，其中 {top} 个占本时段费用的 {share}",
+  "asked before this range": "早于本时段提出",
+  "No question has these words": "没有提问包含这些词",
+  "Every word has to be in the question's first words or in its session's facts.":
+    "每一个词都要出现在提问的开头部分，或会话的标题、文件夹等信息里。",
+  "No questions in this range": "本时段内没有提问",
+  "Insights knows what was asked in the sessions Claude Code and Codex keep on this machine.":
+    "提问来自 Claude Code 和 Codex 保存在本机的会话。",
+  "Requests made for the question, its subagents' included": "为这个提问发出的请求，包括子 Agent 的",
+  "From the question to the end of its last request": "从提问到最后一个请求结束",
+  "{cost} of this range is in no question: requests without a session, before a session's first question, or of other agents.":
+    "本时段另有 {cost} 不属于任何提问：没有会话的请求、会话首个提问之前的请求，或其他 Agent 的请求。",
+  "All questions": "全部提问",
+  "Question, session, folder or model": "提问、会话、文件夹或模型",
+  'Questions are hidden: "Show conversation content" is off in the plugin settings.':
+    "提问已隐藏：插件设置中关闭了“显示对话内容”。",
+  "This magpie runs on another machine, where Insights cannot read what was asked in its sessions.":
+    "这个 magpie 运行在另一台机器上，Insights 无法读取那里的会话提问。",
+  "magpie's own list of sessions could not be read, so what was asked in them is not known.":
+    "无法读取 magpie 的会话列表，因此没有提问可以显示。",
+  "[Questions on this page (page {page}/{pages}, {total} total)]":
+    "【本页提问（第 {page}/{pages} 页，共 {total} 个）】",
+  "{cost} · {n} {n:request|requests} · peak context {context} · hit {hitRate} · {minutes} min":
+    "{cost} · {n} 次请求 · 峰值上下文 {context} · 命中 {hitRate} · {minutes} 分钟",
+  "Explain the costliest questions": "分析最贵的提问",
+  "Why did the three costliest questions on screen cost so much: the number of requests, the size of the context, or cache misses? How could each have been asked for less?":
+    "屏幕上最贵的 3 个提问为什么这么贵：请求次数多、上下文大，还是缓存没命中？每个怎么问可以更省？",
+  "Find questions a cheaper model could do": "哪些提问可以换便宜的模型",
+  "Which of the questions on screen could a cheaper model have answered? Say why for each.":
+    "屏幕上的提问里，哪些换更便宜的模型也能完成？逐个说明理由。",
   "Every word has to be in the session. Try fewer words, or clear the filters.":
     "会话需要包含每一个词。可减少搜索词，或清除筛选条件。",
   "Choose a longer range or clear the filters.": "可选择更长的时段，或清除筛选条件。",

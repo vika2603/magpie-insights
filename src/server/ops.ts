@@ -58,6 +58,7 @@ import { currentNames } from "./lookup.ts";
 import type { MagpieSource } from "./magpie.ts";
 import { ApiError, Magpie, TextError } from "./magpie.ts";
 import { uiBuild } from "./page.ts";
+import { createAskedReader } from "./sessions/asked.ts";
 import { createMagpieSessions } from "./sessions/magpie.ts";
 import { headOf, sessionTurns } from "./sessions/turns.ts";
 import { createSessionReader, defaultSessionSources, type SessionSources } from "./sessions.ts";
@@ -344,7 +345,8 @@ export function createOps(options: OpsOptions): Ops {
   const sources = { ...defaultSessionSources(magpieBin), ...options.sessions };
   const sessions = createMagpieSessions({ bin: sources.bin, magpie });
   const chatTitle = (id: string): string => aiStore.titleOf(id);
-  const readSession = createSessionReader({ magpie, ledger: () => ledger, showText, chatTitle, sessions, sources });
+  const sessionsSource = { sessions, showText, chatTitle, asked: createAskedReader() };
+  const readSession = createSessionReader({ magpie, ledger: () => ledger, sources, ...sessionsSource });
 
   const viewCache = new Map<string, CachedView>();
   // A view built with other account names may order its rows by them (an analysis sorted by name).
@@ -390,7 +392,7 @@ export function createOps(options: OpsOptions): Ops {
       canWrite: canWrite(),
       aiModel,
       names,
-      sessions: { sessions, showText, chatTitle },
+      sessions: sessionsSource,
       seenBefore: lastSeen?.before(),
     });
     // An answer built before magpie answered is asked for again shortly, and has to be built again then.
@@ -490,7 +492,7 @@ export function createOps(options: OpsOptions): Ops {
       return { status: 400, body: { error: t("This view has no table to copy.") } };
     if (!ledger.ready) return { status: 503, body: { error: t("Local copy of request records is not ready yet") } };
     try {
-      return { status: 200, body: await exportTable(magpie, ledger, view, q, { sessions, showText, chatTitle }) };
+      return { status: 200, body: await exportTable(magpie, ledger, view, q, sessionsSource) };
     } catch (e) {
       return { status: 500, body: { error: safeErrorMessage(e) } };
     }

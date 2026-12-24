@@ -1,4 +1,4 @@
-/* The sessions list and the conversation beside it (views/SessionsBrowser.tsx). */
+/* The lists of sessions and of questions, and the conversation beside them (views/ReadingList.tsx). */
 
 /* A title is as wide as it is long, up to a cap, and gives way before the table outgrows its card. What room is left goes
    to every column, so that no wide gap parts a session from its figures. */
@@ -38,6 +38,27 @@
 }
 .sess-facts > .narrow {
   display: none;
+}
+/* A question takes two lines, as wide as it is long up to a cap */
+.sess-cell.asked {
+  min-width: 220px;
+}
+.asked :is(.asked-text, .sess-facts) {
+  max-width: 560px;
+}
+.asked-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+}
+.asked .sess-facts {
+  margin-top: 2px;
 }
 .sess-passage {
   display: -webkit-box;
@@ -140,8 +161,11 @@
   .sess-table td:first-child {
     max-width: 0;
   }
-  :is(.sess-title, .sess-facts) {
+  :is(.sess-title, .sess-facts, .asked-text) {
     max-width: none;
+  }
+  .sess-cell.asked {
+    min-width: 0;
   }
   :is(.sess-table > .scroll, .sess-table > .tbl-head > .tbl-head-view) > table > * > tr > :not(:first-child, .ranked) {
     display: none;

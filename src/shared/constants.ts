@@ -333,6 +333,12 @@ export type SessionSort = (typeof SESSION_SORTS)[number];
 export const SESSION_COLUMNS = [...SESSION_SORTS, "hitRate", "errors", "title", "agent", "folder", "model"] as const;
 export type SessionColumn = (typeof SESSION_COLUMNS)[number];
 
+export const QUESTION_SORTS = ["cost", "calls", "maxContext", "ms", "recent"] as const;
+export type QuestionSort = (typeof QUESTION_SORTS)[number];
+/** What a header of the questions list sorts by (sorting.ts). */
+export const QUESTION_COLUMNS = [...QUESTION_SORTS, "hitRate", "model"] as const;
+export type QuestionColumn = (typeof QUESTION_COLUMNS)[number];
+
 export const VISUAL_KINDS = ["kpis", "bar", "donut", "trend", "progress"] as const;
 export type VisualKind = (typeof VISUAL_KINDS)[number];
 

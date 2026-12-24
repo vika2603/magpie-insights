@@ -1,11 +1,11 @@
 // Over the lists of Requests & sessions: which of them is shown, and at the end of the filters the search in it.
 import { useEffect, useState } from "react";
-import { t } from "../../shared/i18n";
+import { msg, t } from "../../shared/i18n";
 import type { RequestsData } from "../../shared/views";
 import { SegGroup } from "../components/Controls";
 import { SearchIcon } from "../components/Icons";
 import { imeKey } from "../components/Primitives";
-import { RECORD_SORT_ITEMS, SESSION_SORT_ITEMS } from "../constants";
+import { QUESTION_SORT_ITEMS, RECORD_SORT_ITEMS, SESSION_SORT_ITEMS } from "../constants";
 import { fmtCount } from "../format";
 import type { UrlChanges } from "../urlState";
 
@@ -17,6 +17,7 @@ export function RequestsTabs({ data: d, onGo }: { data: RequestsData; onGo: OnGo
       className="view-tabs"
       items={[
         ["sessions", t("Sessions: {n}", { n: fmtCount(d.sessionTotal) })],
+        ["questions", t("Questions")],
         ["records", t("Requests: {n}", { n: fmtCount(d.totalRecords) })],
         [
           "live",
@@ -28,6 +29,15 @@ export function RequestsTabs({ data: d, onGo }: { data: RequestsData; onGo: OnGo
     />
   );
 }
+
+type Mode = RequestsData["mode"];
+
+const PLACEHOLDERS: Record<Mode, string> = {
+  sessions: msg("Search titles and conversations"),
+  questions: msg("Question, session, folder or model"),
+  records: msg("Model, session, folder or key"),
+  live: msg("Model, session, folder or key"),
+};
 
 export function RequestsSearch({
   data: d,
@@ -60,9 +70,7 @@ export function RequestsSearch({
         <input
           type="search"
           id="req-search"
-          placeholder={
-            d.mode === "sessions" ? t("Search titles and conversations") : t("Model, session, folder or key")
-          }
+          placeholder={t(PLACEHOLDERS[d.mode])}
           value={words}
           onChange={(e) => setWords(e.target.value)}
           onKeyDown={(e) => {
@@ -77,14 +85,20 @@ export function RequestsSearch({
   );
 }
 
+const SORT_ITEMS: Record<Mode, readonly [string, string][]> = {
+  sessions: SESSION_SORT_ITEMS,
+  questions: QUESTION_SORT_ITEMS,
+  records: RECORD_SORT_ITEMS,
+  live: [],
+};
+
 /** Sorts a list where it is too narrow for the columns whose headers sort a wide one. */
 export function NarrowSort({ data: d, onGo }: { data: RequestsData; onGo: OnGo }) {
-  const items = d.mode === "sessions" ? SESSION_SORT_ITEMS : RECORD_SORT_ITEMS;
   return (
     <SegGroup
       className="sortby narrow-sort"
       label={t("Sort by")}
-      items={items.map(([id, name]): [string, string] => [id, t(name)])}
+      items={SORT_ITEMS[d.mode].map(([id, name]): [string, string] => [id, t(name)])}
       current={d.mode !== "live" && d.desc ? d.sort : ""}
       onSelect={(id) => onGo({ sort: id, page: null })}
     />

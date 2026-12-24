@@ -177,6 +177,15 @@ export interface SessionQuestions {
   before: { cost: number; requests: number };
 }
 
+/** The fewest of `costs` that came to half of `total`, with their share of it; null where that is most of them. */
+export function costliest(costs: readonly number[], total: number): { n: number; share: number } | null {
+  const down = [...costs].sort((a, b) => b - a);
+  let n = 0;
+  let sum = 0;
+  while (n < down.length && sum < total / 2) sum += down[n++];
+  return total > 0 && n <= down.length / 2 ? { n, share: sum / total } : null;
+}
+
 /** A part loaded whole, up to a limit, or the parts a part of kind "more" stood for. */
 export interface SessionPartPage {
   parts: SessionPart[];

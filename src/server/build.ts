@@ -74,7 +74,7 @@ export function ledgerSpans(
   if (view === "accounts") return [{ start: -Infinity, end: Infinity }];
   if (view === "usage") return usageSpans(ui, win, clock, now);
   if (view === "overview") return hubSpans(ui, win, clock, now);
-  if (view === "requests" && !["records", "live"].includes(q.get("mode") || ""))
+  if (view === "requests" && !["questions", "records", "live"].includes(q.get("mode") || ""))
     return [{ start: -Infinity, end: q.get("q") ? Infinity : win.end }];
   const spans: TimeWindow[] = [{ start: win.start, end: win.end }];
   if (view === "analysis") {

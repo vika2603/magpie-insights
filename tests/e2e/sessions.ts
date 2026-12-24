@@ -408,6 +408,62 @@ export function registerSessionsTests(): void {
     assert.deepEqual(consoleErrors, []);
   });
 
+  test("the questions list ranks what was asked by its cost, opens a question in its session beside the list, goes to the next with j, and keeps its place over a reload", async () => {
+    clearErrors();
+    await withQuestions(async () => {
+      await setViewport(1316, 900, false);
+      await goto(listUrl().replace("mode=sessions", "mode=questions"));
+      const rows = () =>
+        evalIn<string[][]>(
+          `[...document.querySelectorAll("[data-sess-row]")].slice(0, 2).map((r) =>
+            [r.querySelector(".asked-text").textContent.split(":")[0], r.cells[2].textContent, r.querySelector(".cost-strong span").textContent])`,
+        );
+      assert.deepEqual(await rows(), [
+        ["Asked 3", "1", "$5.00"],
+        ["Asked 20", "1", "$4.00"],
+      ]);
+      assert.match(
+        await evalIn<string>(`document.querySelector(".sess-browser .plan").textContent`),
+        /^\d+ questions(, \d+ of them \d+% of this range's cost)?$/,
+      );
+      const picked = () =>
+        evalIn<number>(
+          `[...document.querySelectorAll("[data-sess-row]")].findIndex((r) => r.classList.contains("picked"))`,
+        );
+
+      await evalIn(`document.querySelector("[data-sess-row]").click()`);
+      await waitFor(async () => (await atQuestion(3).catch(() => null))?.here === 3);
+      assert.deepEqual([await atQuestion(3), await picked()], [{ here: 3, under: 12 }, 0]);
+      await press("j");
+      await waitFor(async () => (await atQuestion(20).catch(() => null))?.here === 20);
+      assert.deepEqual(
+        [await atQuestion(20), await picked(), await param("sid")],
+        [{ here: 20, under: 12 }, 1, "sess-asked-01"],
+      );
+      await shot("questions-open");
+
+      await goto(await evalIn<string>("location.href"));
+      await waitFor(async () => (await atQuestion(20).catch(() => null))?.here === 20);
+      assert.deepEqual([await atQuestion(20), await picked()], [{ here: 20, under: 12 }, 1]);
+      // The page the document came with is of that question alone.
+      await press("k");
+      await waitFor(async () => (await atQuestion(3).catch(() => null))?.here === 3);
+
+      await press("Escape");
+      await waitFor(() => evalIn<boolean>(`!document.querySelector(".reading")`));
+      await waitFor(() => evalIn<boolean>(`document.activeElement === document.querySelector("[data-sess-row]")`));
+
+      await setViewport(390, 844, true);
+      const narrow = await evalIn<{ over: number; shown: string[] }>(`({
+        over: document.documentElement.scrollWidth - innerWidth,
+        shown: [...document.querySelectorAll(".asked-table .scroll > table > thead th")].filter((x) => x.getClientRects().length).map((x) => x.textContent),
+      })`);
+      assert.deepEqual(narrow, { over: 0, shown: ["Question", "Cost"] });
+    });
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
   test("a strip with more questions than fit keeps its bars wide enough to point at, scrolls to the question gone to, and marks the costliest on its scrollbar", async () => {
     clearErrors();
     await withQuestions(async () => {

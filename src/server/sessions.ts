@@ -22,7 +22,7 @@ import { termsOf } from "../shared/session.ts";
 import type { Ledger } from "./ledger.ts";
 import type { RawPart, RawRecord, ReadOptions } from "./recorded.ts";
 import { RecordingIndex, recordingOn } from "./recordings.ts";
-import { type Asked, createAskedReader, ownWords } from "./sessions/asked.ts";
+import { type Asked, type AskedReader, createAskedReader, ownWords } from "./sessions/asked.ts";
 import type {
   Answer as MagpieAnswer,
   MagpieSession,
@@ -89,6 +89,7 @@ export interface SessionReaderOptions {
   chatTitle?: (id: string) => string;
   /** What magpie knows of the sessions on this machine. */
   sessions: MagpieSessions;
+  asked?: AskedReader;
   sources: Pick<SessionSources, "recordings" | "settingsFile">;
 }
 
@@ -144,8 +145,9 @@ export type SessionReader = ((q: URLSearchParams) => Promise<Answer>) & {
   /** Whether conversations may be read at all (SessionReaderOptions.showText); every tool that reads one asks it. */
   showsText(): boolean;
   chatTitle?: SessionReaderOptions["chatTitle"];
-  /** What magpie knows of the sessions on this machine (SessionReaderOptions.sessions). */
+  /** What magpie knows of the sessions on this machine (SessionReaderOptions.sessions), and their questions. */
   local: MagpieSessions;
+  asked: AskedReader;
   /** The session's recordings, or why they cannot be read. Never rejects. */
   recorded(id: string): Promise<RecordedSession | { why: RecordedWhy; error?: string }>;
   /** The questions of session `id` with what each cost (format=session-questions). */
@@ -219,7 +221,7 @@ const withMidTurn = (parts: SessionPart[], asked: readonly Asked[]): SessionPart
 export function createSessionReader(o: SessionReaderOptions): SessionReader {
   const index = new RecordingIndex(o.sources.recordings);
   const joins: JoinCache = new Map();
-  const readAsked = createAskedReader();
+  const readAsked = o.asked ?? createAskedReader();
 
   const openRecorded = async (id: string): Promise<RecordedSession | { why: RecordedWhy; error?: string }> => {
     const ledger = o.ledger();
@@ -472,7 +474,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
   };
 
   const { showText: showsText, chatTitle, sessions: local } = o;
-  return Object.assign(read, { recorded: openRecorded, showsText, chatTitle, local, questions });
+  return Object.assign(read, { recorded: openRecorded, showsText, chatTitle, local, asked: readAsked, questions });
 }
 
 /** Whether a text has every one of `terms`, as magpie finds words: in any case, over the ends of lines. */

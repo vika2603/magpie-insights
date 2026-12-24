@@ -5,7 +5,7 @@
 import type React from "react";
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
-import type { SessionQuestion, SessionQuestions } from "../../shared/session";
+import { costliest, type SessionQuestion, type SessionQuestions } from "../../shared/session";
 import { fmtCount, fmtPct } from "../format";
 import { useSize } from "../useSize";
 import { askedAt, spentOn } from "./SessionParts";
@@ -66,23 +66,17 @@ export function useQuestionInView(
   ];
 }
 
-/** The fewest questions that came to half of the cost, with their share of it; null where that is most of them. */
-export function costliest(asked: SessionQuestions): { n: number; share: number } | null {
-  const costs = asked.questions.map((q) => q.cost).sort((a, b) => b - a);
-  const total = costs.reduce((a, b) => a + b, asked.before.cost);
-  let n = 0;
-  let sum = 0;
-  while (n < costs.length && sum < total / 2) sum += costs[n++];
-  return total > 0 && n <= costs.length / 2 ? { n, share: sum / total } : null;
-}
-
 const lineOf = (q: SessionQuestion, dated: boolean): string =>
   [t("Question {n}", { n: q.at + 1 }), askedAt(q, dated), spentOn(q), q.text.replace(/\s+/g, " ")].join(" · ");
 
 /** How many questions there are, and where the cost went when few of them make up much of it. */
 function summaryOf(asked: SessionQuestions): string {
   const n = fmtCount(asked.questions.length);
-  const top = costliest(asked);
+  const costs = asked.questions.map((q) => q.cost);
+  const top = costliest(
+    costs,
+    costs.reduce((a, b) => a + b, asked.before.cost),
+  );
   if (!top) return t("{n} {n:question|questions}", { n });
   return t("{n} questions, {top} of them {share} of the cost", {
     n,

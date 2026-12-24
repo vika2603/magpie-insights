@@ -105,7 +105,7 @@ export function ViewStage({
   const requests = isLoaded(state, "requests") ? state.data : null;
   // What is being looked for while the sessions are searched.
   const asked = busy && requests?.mode === "sessions" ? new URLSearchParams(loading?.search) : null;
-  const searching = (asked?.get("mode") !== "records" && asked?.get("q")) || "";
+  const searching = ((asked?.get("mode") ?? "sessions") === "sessions" && asked?.get("q")) || "";
   const search = useMemo(
     () => requests && <RequestsSearch data={requests} searching={searching} onGo={onGo} />,
     [requests, searching, onGo],

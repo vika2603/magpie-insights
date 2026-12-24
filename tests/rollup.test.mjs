@@ -112,6 +112,40 @@ test("rollup: a restored ledger holds its older days as entries and builds every
   assert.ok(l.frozen.size >= 30 - 4, "days views put back as rows are rolled up again but the last few");
 });
 
+test("rollup: the questions list has each question's requests of rolled-up days as from their rows", async () => {
+  const l = await restored();
+  const ref = inMemory(l);
+  const rows = ref.rows;
+  const seen = new Map();
+  for (let i = 0; i < rows.n; i++) if (rows.session.at(i)) seen.set(rows.session.at(i), rows.t[i]);
+  const sessions = [...seen].map(([id, last]) => ({ id, agent: "claude", title: id, cwd: "/a/b", models: [], last }));
+  const start = NOW - 41 * DAY;
+  // A question every seven hours, so that hours are cut and days have several.
+  const asked = Array.from({ length: 140 }, (_, k) => ({
+    time: start + k * 7 * 3600000 + 1234567,
+    text: `Q${k}`,
+    at: k,
+  }));
+  const source = {
+    sessions: { list: async () => ({ ok: true, value: sessions }), kept: () => sessions },
+    showText: () => true,
+    asked: async () => asked,
+  };
+  const day = (n) => l.date(-n, NOW);
+  for (const q of [
+    "period=all",
+    "period=30d&sort=ms",
+    `period=custom&from=${day(25)}&to=${day(12)}&fromAt=13:07&toAt=09:41`,
+  ]) {
+    const of = async (ledger) =>
+      (await build(magpie, ledger, "requests", new URLSearchParams(`mode=questions&${q}`), null, { sessions: source }))
+        .data;
+    const a = await of(l);
+    assert.ok(a.shownTotal > 30, `${q} has questions`);
+    assert.equal(JSON.stringify(a), JSON.stringify(await of(ref)), q);
+  }
+});
+
 test("rollup: rows merged into a rolled-up day put it back as rows; once saved it is rolled up again", async () => {
   const l = await restored();
   const ref = inMemory(l);

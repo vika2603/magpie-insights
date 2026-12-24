@@ -6,6 +6,7 @@ import type {
   DimensionId,
   FilterKey,
   Metric,
+  QuestionColumn,
   RecordColumn,
   RecordKind,
   SessionColumn,
@@ -519,6 +520,33 @@ export interface SessionRow {
   passage?: SessionPassage;
 }
 
+/**
+ * A question of the user's in any session, and what the requests made for it in the range came to, as SessionQuestions
+ * puts them under it.
+ */
+export interface QuestionRow {
+  session: string;
+  /** Its place among the session's questions (SessionQuestion.at). */
+  at: number;
+  /** When it was asked; `earlier` when that was before the range, whose requests alone are in the figures. */
+  t: string;
+  earlier?: true;
+  /** Its first words. */
+  text: string;
+  /** Its session's title, agent and folder, as SessionRow has them. */
+  title: string;
+  agent: string;
+  folder: string;
+  topModel: string;
+  modelsCount: number;
+  calls: number;
+  cost: number;
+  maxContext: number;
+  hitRate: number | null;
+  /** From the question to the end of the last of the requests. */
+  ms: number;
+}
+
 export interface RecordRow {
   t: string;
   routeId: number;
@@ -656,6 +684,19 @@ export interface SessionsData extends RequestsBase {
   said?: { searched: boolean; more: boolean; indexing?: IndexProgress };
 }
 
+export interface QuestionsData extends RequestsBase {
+  mode: "questions";
+  sort: QuestionColumn;
+  desc: boolean;
+  questions: QuestionRow[];
+  /** The fewest questions that came to half of the range's cost, with their share of it; null where that is most. */
+  top: { n: number; share: number } | null;
+  /** Cost of the range's requests that belong to no question found. */
+  otherCost: number;
+  /** Why there are no questions: conversations are hidden, or magpie's list of sessions could not be read. */
+  why?: NoTextReason;
+}
+
 export interface RecordsData extends RequestsBase {
   mode: "records";
   sort: RecordColumn;
@@ -671,7 +712,7 @@ export interface LiveData extends RequestsBase {
   live: LiveTrace;
 }
 
-export type RequestsData = SessionsData | RecordsData | LiveData;
+export type RequestsData = SessionsData | QuestionsData | RecordsData | LiveData;
 
 /* ------------------------------ Accounts ------------------------------ */
 

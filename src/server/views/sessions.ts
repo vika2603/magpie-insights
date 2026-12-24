@@ -6,24 +6,35 @@ import { SESSION_COLUMNS, type SessionColumn } from "../../shared/constants.ts";
 import { clockDate } from "../../shared/days.ts";
 import { filterMatcher } from "../../shared/filters.ts";
 import type { NoTextReason } from "../../shared/session.ts";
-import { type Sorting, sortingOf } from "../../shared/sorting.ts";
+import { sortingOf } from "../../shared/sorting.ts";
 import type { FilterState, TimeWindow } from "../../shared/types.ts";
 import type { SessionPassage, SessionRow, SessionsData } from "../../shared/views.ts";
 import { CostSum, costInto } from "../cost.ts";
 import type { Latency } from "../latency.ts";
-import { maxOf } from "../ledger/rollup.ts";
 import type { LedgerReader, RowTable } from "../ledger.ts";
+import type { AskedReader } from "../sessions/asked.ts";
 import type { MagpieSession, MagpieSessions } from "../sessions/magpie.ts";
-import type { Acc, Filters } from "../stats.ts";
-import { add, addLatency, DIMENSIONS, emptyAcc, finish, isUsage, select } from "../stats.ts";
+import type { Filters } from "../stats.ts";
+import { add, addLatency, DIMENSIONS, EVERY, emptyAcc, finish, isUsage, select } from "../stats.ts";
 import { localStamp } from "../util.ts";
 import { lastBy } from "./accountState.ts";
-import { agentNames, nameOrder } from "./common.ts";
+import { agentNames } from "./common.ts";
 import { filtersOf } from "./filter.ts";
+import {
+  addTo,
+  type ColumnValues,
+  emptyTally,
+  type Facts,
+  hasWords,
+  modelsOf,
+  orderBy,
+  pageOf,
+  type Tally,
+  wordsOf,
+} from "./listing.ts";
 import type { ViewContext } from "./types.ts";
 
 const SESSION_PAGE_SIZE = 30;
-const EVERY: TimeWindow = { start: Number.NEGATIVE_INFINITY, end: Number.POSITIVE_INFINITY };
 
 /** Where the sessions besides the ledger's come from, and whether their titles and texts may be shown. */
 export interface SessionsSource {
@@ -31,6 +42,8 @@ export interface SessionsSource {
   showText(): boolean;
   /** The title of the assistant's chat whose requests name this session (chatSession); "" of any other. */
   chatTitle?(id: string): string;
+  /** When each question of a session was asked. */
+  asked?: AskedReader;
 }
 
 /** The sessions magpie lists, by id. */
@@ -71,12 +84,8 @@ export async function listSessions(ledger: LedgerReader, source: SessionsSource)
   return listedOf(r.value, source);
 }
 
-interface SessionAcc {
+interface SessionAcc extends Tally {
   id: string;
-  acc: Acc;
-  maxContext: number;
-  /** Model → cost within the session. */
-  models: Map<string, CostSum>;
   keyId: string;
   keyName: string;
   agent: string;
@@ -90,23 +99,14 @@ function addToSession(into: Map<string, SessionAcc>, tb: RowTable, i: number): S
   if (!s) {
     s = {
       id,
-      acc: emptyAcc(),
-      maxContext: 0,
-      models: new Map(),
+      ...emptyTally(),
       keyId: DIMENSIONS.callerKey.id(tb, i),
       keyName: DIMENSIONS.callerKey.name(tb, i),
       agent: tb.agentName.at(i) || tb.agent.at(i),
     };
     into.set(id, s);
   }
-  add([s.acc], tb, i);
-  s.maxContext = Math.max(s.maxContext, maxOf(tb, i, "in"));
-  const model = tb.model.at(i);
-  if (model) {
-    let m = s.models.get(model);
-    if (!m) s.models.set(model, (m = new CostSum()));
-    costInto(m, tb, i);
-  }
+  addTo(s, tb, i);
   return s;
 }
 
@@ -154,15 +154,7 @@ export function countSessions(ctx: ViewContext, listed: Listed): number {
   return ids.size + onlyListed(ctx, listed).length;
 }
 
-/** What a search looks at in a session, one text in lower case. */
-type Facts = (string | undefined)[];
-const hasWords = (facts: Facts, words: readonly string[]): boolean => {
-  const text = facts.filter(Boolean).join("\n").toLowerCase();
-  return words.every((w) => text.includes(w));
-};
-
-/** What a session has in each column, as the list shows it; null or "" where it shows nothing. */
-const COLUMN_VALUES: Record<SessionColumn, (s: SessionRow) => string | number | null> = {
+const COLUMN_VALUES: ColumnValues<SessionRow, SessionColumn> = {
   recent: (s) => s.lastMs || null,
   cost: (s) => s.cost,
   calls: (s) => s.calls,
@@ -174,20 +166,6 @@ const COLUMN_VALUES: Record<SessionColumn, (s: SessionRow) => string | number | 
   folder: (s) => s.folder.split("/").pop() ?? "",
   model: (s) => s.topModel,
 };
-
-/** The order by a column: those with nothing in it last, whichever way, and equal ones by cost, then the latest. */
-function orderBy({ sort, desc }: Sorting<SessionColumn>): (a: SessionRow, b: SessionRow) => number {
-  const value = COLUMN_VALUES[sort];
-  const names = nameOrder();
-  return (a, b) => {
-    const x = value(a);
-    const y = value(b);
-    const none = Number(x === null || x === "") - Number(y === null || y === "");
-    if (none) return none;
-    const up = typeof x === "string" ? names(x, String(y)) : Number(x) - Number(y);
-    return (desc ? -up : up) || b.cost - a.cost || b.lastMs - a.lastMs;
-  };
-}
 
 export interface SessionsOptions {
   sort: string;
@@ -209,10 +187,10 @@ export function sessionsList(
   const sorting = sortingOf(asked, SESSION_COLUMNS);
   // The latest first go on into the sessions before the range; any other order is of the range's.
   const latest = sorting.sort === "recent" && sorting.desc;
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = wordsOf(q);
   const nameOf = agentNames(ledger);
 
-  const place = (last: number): Pick<SessionRow, "last" | "lastMs" | "day" | "earlier"> => ({
+  const lastSeen = (last: number): Pick<SessionRow, "last" | "lastMs" | "day" | "earlier"> => ({
     last: last ? localStamp(last, clock) : "",
     lastMs: last,
     day: last ? clockDate(last, clock) : "",
@@ -222,7 +200,6 @@ export function sessionsList(
   /** A session of the ledger; its requests are those of the list's part it is in. */
   const ledgerRow = (s: SessionAcc): SessionRow => {
     const st = finish(s.acc);
-    const top = [...s.models].map(([m, c]) => [m, c.value()] as const).sort((a, b) => b[1] - a[1])[0];
     const known = listed.byId.get(s.id);
     // What it did besides the gateway counts as activity, up to where the range ends.
     const last = Math.max(st.last || 0, known && (words.length || known.last < win.end) ? known.last : 0);
@@ -232,8 +209,7 @@ export function sessionsList(
       keyId: s.keyId,
       keyName: s.keyName,
       agent: s.agent,
-      topModel: top ? top[0] : "",
-      modelsCount: s.models.size,
+      ...modelsOf(s),
       calls: st.calls,
       cost: st.cost,
       avgCost: st.avgCost,
@@ -245,7 +221,7 @@ export function sessionsList(
       first: st.first ? localStamp(st.first, clock) : "",
       durationMs: st.first && st.last ? st.last - st.first : 0,
       folder: ledger.folders.get(s.id) || "",
-      ...place(last),
+      ...lastSeen(last),
     };
   };
   const listedRow = (s: MagpieSession): SessionRow => ({
@@ -268,7 +244,7 @@ export function sessionsList(
     durationMs: Math.max(0, s.last - s.first),
     folder: folderName(s.cwd),
     estimated: true,
-    ...place(s.last),
+    ...lastSeen(s.last),
   });
 
   let rows: SessionRow[];
@@ -295,11 +271,9 @@ export function sessionsList(
     for (const s of onlyListed(ctx, listed))
       if (s.last < win.end && (latest || s.last >= win.start)) rows.push(listedRow(s));
   }
-  rows.sort(orderBy(sorting));
+  rows.sort(orderBy(COLUMN_VALUES, sorting, (a, b) => b.cost - a.cost || b.lastMs - a.lastMs));
 
-  const size = whole ? Math.max(1, rows.length) : SESSION_PAGE_SIZE;
-  const pages = Math.max(1, Math.ceil(rows.length / size));
-  const p = Math.min(Math.max(1, page), pages);
+  const { shown, ...place } = pageOf(rows, { page, size: SESSION_PAGE_SIZE, whole });
   const found = words.length ? new Set(rows.map((r) => r.id)) : null;
   return {
     mode: "sessions",
@@ -307,16 +281,15 @@ export function sessionsList(
     search: q,
     ...rangeFigures(ctx, filters, found),
     sessionTotal: !found && latest ? rows.length : countSessions(ctx, listed),
-    sessions: rows.slice((p - 1) * size, p * size),
-    page: p,
-    pages,
+    sessions: shown,
+    ...place,
     shownTotal: rows.length,
     ...(listed.why ? { why: listed.why } : {}),
   };
 }
 
 /** The ledger's figures of the range's requests, for a search only those of the sessions `found`. */
-function rangeFigures(
+export function rangeFigures(
   { ledger, win }: ViewContext,
   filters: Filters,
   found: ReadonlySet<string> | null,

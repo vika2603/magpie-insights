@@ -1,7 +1,16 @@
 // The page's label tables and layout lists. Ids, their order, and the lists and names the service or the
 // AI snapshot share are in src/shared/constants.ts; tables here are typed by them.
-import type { ApiDim, DimensionId, FilterKey, Metric, RecordSort, SessionSort, ViewId } from "../shared/constants";
-import { RECORD_SORTS, SERVED_SAME, SERVED_UNKNOWN, SESSION_SORTS } from "../shared/constants";
+import type {
+  ApiDim,
+  DimensionId,
+  FilterKey,
+  Metric,
+  QuestionSort,
+  RecordSort,
+  SessionSort,
+  ViewId,
+} from "../shared/constants";
+import { QUESTION_SORTS, RECORD_SORTS, SERVED_SAME, SERVED_UNKNOWN, SESSION_SORTS } from "../shared/constants";
 import { formatFilterValue } from "../shared/filters";
 import { msg } from "../shared/i18n";
 
@@ -143,8 +152,17 @@ const SESSION_SORT_NAMES: Record<SessionSort, string> = {
   recent: msg("By recent activity"),
 };
 
-/** Sort choices of the request log and the session ranking, in the service's order. */
+const QUESTION_SORT_NAMES: Record<QuestionSort, string> = {
+  cost: msg("By cost"),
+  calls: msg("By requests"),
+  maxContext: msg("By peak context"),
+  ms: msg("By duration"),
+  recent: msg("Newest"),
+};
+
+/** Sort choices of the request log, the sessions and the questions, in the service's order. */
 export const RECORD_SORT_ITEMS = RECORD_SORTS.map((id): [RecordSort, string] => [id, RECORD_SORT_NAMES[id]]);
+export const QUESTION_SORT_ITEMS = QUESTION_SORTS.map((id): [QuestionSort, string] => [id, QUESTION_SORT_NAMES[id]]);
 export const SESSION_SORT_ITEMS = SESSION_SORTS.map((id): [SessionSort, string] => [id, SESSION_SORT_NAMES[id]]);
 
 /** The account list's states: id, name, and the shorter name a phone shows. */
