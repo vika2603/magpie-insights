@@ -1,7 +1,7 @@
 // What the assistant knows of the model it runs on, from magpie's /v1/models: its window, its reply limit and the
 // reasoning efforts it takes; and the room a request leaves for the conversation within that window.
 import type { AiModelFacts } from "../../shared/types.ts";
-import type { Magpie, ModelEntry, ToolDefinition } from "../magpie.ts";
+import type { ChatResult, Magpie, ModelEntry, ToolDefinition } from "../magpie.ts";
 import { getToolSchemas } from "../tools/index.ts";
 import { debugFallback } from "../util.ts";
 import { HISTORY_CAP, HISTORY_TOKENS, roughTokens } from "./history.ts";
@@ -32,6 +32,10 @@ export async function modelEntries(magpie: Pick<Magpie, "modelEntries">): Promis
 export async function modelEntry(magpie: Pick<Magpie, "modelEntries">, id: string): Promise<ModelEntry | undefined> {
   return (await modelEntries(magpie)).find((m) => m.id === id);
 }
+
+/** Whether a reply stopped at its length limit rather than where the model ended it. */
+export const cutAtLength = (res: Pick<ChatResult, "finishReason">): boolean =>
+  res.finishReason === "length" || res.finishReason === "max_tokens";
 
 /** The least reply limit asked for, however small the window. */
 const MIN_REPLY = 1_024;

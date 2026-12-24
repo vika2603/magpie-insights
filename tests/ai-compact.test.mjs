@@ -42,11 +42,12 @@ const turn = (n, tokens, extra = []) => [
 
 /**
  * A model that writes SUMMARY when asked without tools to summarise, else answers; `fail` makes the summary request
- * fail, and `steps` gives each request with tools its reply in turn.
+ * fail, `cuts` summaries stop at their length limit first, and `steps` gives each request with tools its reply in turn.
  */
-function modelOf({ fail = false, steps = [] } = {}) {
+function modelOf({ fail = false, cuts = 0, steps = [] } = {}) {
   const requests = [];
   let stepped = 0;
+  let cut = 0;
   const magpie = stubMagpie({
     models: async () => ["m"],
     modelEntries: async () => [MODEL],
@@ -55,6 +56,7 @@ function modelOf({ fail = false, steps = [] } = {}) {
       requests.push({ model, messages: structuredClone(messages), tools: Boolean(tools?.length), summarising });
       if (summarising) {
         if (fail) throw new Error("upstream said no");
+        if (cut++ < cuts) return { text: SUMMARY.slice(0, 40), toolCalls: [], finishReason: "length" };
         return { text: SUMMARY, toolCalls: [], finishReason: "stop" };
       }
       if (tools?.length && stepped < steps.length) return steps[stepped++];
@@ -212,6 +214,26 @@ test("a compaction that fails leaves the history as it was and says so", async (
   assert.deepEqual([notice.kind, notice.error], ["compact_failed", "upstream said no"]);
   assert.equal(th.error, "", "the turn itself goes on");
   assert.equal(th.items.at(-1).text, "Here it is.");
+});
+
+test("a summary that stops at its length limit is asked for once more, shorter, and never kept cut off", async () => {
+  for (const [cuts, kept] of [
+    [1, { kind: "compacted", summary: SUMMARY }],
+    [2, { kind: "compact_failed", error: "The summary did not fit the length limit of one reply." }],
+  ]) {
+    const { magpie, requests } = modelOf({ cuts });
+    const store = new AiStore();
+    const th = threadOf(store, [turn(1, 400), turn(2, 400)]);
+    compactNow({ magpie, ledger: ledgerOf([]), store, threadId: th.id, bin: "" });
+    await until(() => !th.running, "the compaction ends");
+    assert.equal(requests.length, 2);
+    assert.match(requests[1].messages[1].content, /at most 600 words/);
+    assert.partialDeepStrictEqual(th.items.at(-1), kept);
+    assert.equal(
+      th.messages.some((m) => m.content === "question 1"),
+      kept.kind === "compact_failed",
+    );
+  }
 });
 
 test("with automatic compaction off, a history near its budget is not summarised", async () => {

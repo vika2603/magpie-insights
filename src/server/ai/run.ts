@@ -8,17 +8,13 @@ import { isOverflow, NoAnswerError, TextError } from "../magpie.ts";
 import { getToolSchemas } from "../tools/index.ts";
 import { debugFallback } from "../util.ts";
 import { COMPACT_AT, COMPACT_WORTH, compactionPlan, compactMessages, openCalls } from "./compact.ts";
-import { type ModelRoom, sizing, tokenRatio, toolTokens } from "./context.ts";
+import { cutAtLength, type ModelRoom, sizing, tokenRatio, toolTokens } from "./context.ts";
 import { historyTokens, keptCall, MAX_MESSAGES, trimMessages } from "./history.ts";
 import { hasImages } from "./images.ts";
 import { clock } from "./messages.ts";
 import { ANSWER_WITHIN, GO_ON_LENGTH } from "./notices.ts";
 import type { AiThread } from "./store.ts";
 import type { TurnContext } from "./turn.ts";
-
-/** Whether a reply stopped at its length limit rather than where the model ended it. */
-export const cutAtLength = (res: Pick<ChatResult, "finishReason">): boolean =>
-  res.finishReason === "length" || res.finishReason === "max_tokens";
 
 /** How long a request that magpie did not answer waits before it is sent again, as while magpie restarts. */
 const RESEND_MS = 2000;

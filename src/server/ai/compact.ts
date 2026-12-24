@@ -4,8 +4,9 @@
 import { AI_COMPACT_AT } from "../../shared/constants.ts";
 import { t } from "../../shared/i18n.ts";
 import type { AiNoticeItem } from "../../shared/types.ts";
-import type { ChatMessage, Magpie } from "../magpie.ts";
+import type { ChatMessage, ChatResult, Magpie } from "../magpie.ts";
 import { safeErrorMessage } from "../util.ts";
+import { cutAtLength } from "./context.ts";
 import { hasPrompt, historyTokens, isSnapshot, roughTokens, SNAPSHOT_MARK, turnStarts } from "./history.ts";
 import { SYSTEM_NOTICE } from "./notices.ts";
 import type { AiThread } from "./store.ts";
@@ -33,6 +34,9 @@ const SUMMARY_ASK = `Summarise the conversation above. Write in the language the
 3. Decided or changed: the actions proposed, confirmed, canceled or run, with their outcomes, and any action card still waiting for the user.
 4. Open: what is still unanswered or unchecked, and what was about to be done next.
 Leave out greetings and anything the conversation does not say.`;
+
+/** Asks again for a summary that reached its reply limit, which cuts off its end: what was changed and what is open. */
+const SUMMARY_SHORTER = "Write at most 600 words, or 1,000 Chinese characters.";
 
 type Message = ChatMessage;
 
@@ -175,7 +179,8 @@ export interface CompactOptions {
 
 /**
  * Asks the model, without tools, to summarise the planned part of `messages`, and gives the history with the summary
- * in its place. A request that fails, or answers nothing, gives no history and a notice that says why.
+ * in its place. A request that fails, or whose answer is empty or stops at its length limit when asked twice, gives no
+ * history and a notice that says why.
  */
 export async function compactMessages({
   magpie,
@@ -189,18 +194,22 @@ export async function compactMessages({
 }: CompactOptions): Promise<Compaction> {
   const before = historyTokens(messages);
   const part = messages.slice(plan.start, plan.end);
-  let summary = "";
-  try {
-    const res = await magpie.chatStream({
+  const summarise = (ask: string): Promise<ChatResult> =>
+    magpie.chatStream({
       model,
       messages: [
         { role: "system", content: SUMMARY_SYSTEM },
-        { role: "user", content: `${transcriptOf(part, budget - roughTokens(SUMMARY_ASK))}\n\n---\n\n${SUMMARY_ASK}` },
+        { role: "user", content: `${transcriptOf(part, budget - roughTokens(ask))}\n\n---\n\n${ask}` },
       ],
       tools: null,
       maxTokens: Math.min(maxTokens, SUMMARY_TOKENS),
       signal,
     });
+  let summary = "";
+  try {
+    let res = await summarise(SUMMARY_ASK);
+    if (cutAtLength(res)) res = await summarise(`${SUMMARY_ASK}\n${SUMMARY_SHORTER}`);
+    if (cutAtLength(res)) throw new Error(t("The summary did not fit the length limit of one reply."));
     summary = (res.text || "").trim();
     if (!summary) throw new Error(t("The model answered with no summary."));
   } catch (e) {

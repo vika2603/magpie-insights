@@ -2366,6 +2366,7 @@ export const ZH: Record<string, string> = {
   "This reply stopped at the model's length limit. Ask to continue for the rest.":
     "这条回复达到了模型的单次回复长度上限而中断，可以让它继续写完其余内容。",
   "The model answered with no summary.": "模型没有给出摘要。",
+  "The summary did not fit the length limit of one reply.": "摘要超出了单次回复的长度上限。",
   "Wait for the reply to finish, or stop it, before compacting the conversation.":
     "请等回复结束或先停止它，再压缩对话。",
   "Nothing to compact yet: the conversation holds only its last exchange.": "暂无可压缩的内容：对话只有最近一轮。",
