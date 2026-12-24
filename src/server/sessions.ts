@@ -1,6 +1,6 @@
 // One session's conversation for the requests view (format=session), whether the ledger has requests of it or only
-// magpie lists it, and its questions with what each cost (format=session-questions). The conversation is read from the
-// first source that has it:
+// magpie lists it, and its questions and its agents with what each cost (format=session-questions, session-agents). The
+// conversation is read from the first source that has it:
 // 1. magpie (sessions/magpie.ts), over the transcript the agent keeps on this machine, when magpie is local;
 // 2. magpie's recordings of the gateway's conversations (setting `gatewayConversations`), which it writes beside its
 //    settings, so they are readable only when magpie runs where this service does;
@@ -11,6 +11,7 @@ import path from "node:path";
 import { t } from "../shared/i18n.ts";
 import type {
   NoTextReason,
+  SessionAgents,
   SessionHead,
   SessionPage,
   SessionPart,
@@ -41,7 +42,9 @@ import {
   recordedPart,
   recordParts,
 } from "./sessions/recording.ts";
+import { readTasks } from "./sessions/subagents.ts";
 import {
+  agentsOf,
   headOf,
   type LedgerHead,
   type LedgerTurn,
@@ -152,6 +155,8 @@ export type SessionReader = ((q: URLSearchParams) => Promise<Answer>) & {
   recorded(id: string): Promise<RecordedSession | { why: RecordedWhy; error?: string }>;
   /** The questions of session `id` with what each cost (format=session-questions). */
   questions(q: URLSearchParams): Promise<{ status: number; body: SessionQuestions } | Failure>;
+  /** What each agent of session `id` cost (format=session-agents). */
+  agents(q: URLSearchParams): Promise<{ status: number; body: SessionAgents } | Failure>;
 };
 
 const badRequest = (error: string, code = "bad_request"): Failure => ({ status: 400, body: { error, code } });
@@ -257,14 +262,18 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     }
   };
 
+  /** What magpie lists of session `id`, the agent's file of it among that. */
+  const listedAs = async (id: string): Promise<MagpieSession | undefined> => {
+    const itsOwn = (x: MagpieSession): boolean => x.id === id;
+    const kept = o.sessions.kept().find(itsOwn);
+    if (kept) return kept;
+    const listed = await o.sessions.list();
+    return listed.ok ? listed.value.find(itsOwn) : undefined;
+  };
+
   /** The questions of session `id` from the file magpie names for it; none for a session it does not list. */
   const askedIn = async (id: string): Promise<Asked[]> => {
-    const itsOwn = (x: MagpieSession): boolean => x.id === id;
-    let s = o.sessions.kept().find(itsOwn);
-    if (!s) {
-      const listed = await o.sessions.list();
-      s = listed.ok ? listed.value.find(itsOwn) : undefined;
-    }
+    const s = await listedAs(id);
     return s ? readAsked(s.agent, s.file) : [];
   };
 
@@ -473,8 +482,27 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     };
   };
 
+  const agents: SessionReader["agents"] = async (q) => {
+    const id = idOf(q);
+    if (!id) return badRequest(t("Missing or invalid session ID"));
+    const ledger = o.ledger();
+    if (!ledger.ready) return { status: 503, body: { error: t("Local copy of request records is not ready yet") } };
+    const of = agentsOf(sessionTurns(ledger, id));
+    const s = o.showText() ? await listedAs(id) : undefined;
+    const tasks = s && (await readTasks(s.agent, s.file, new Set(of.agents.map((x) => x.id))));
+    return { status: 200, body: { id, ...of, agents: of.agents.map((x) => ({ ...x, ...tasks?.get(x.id) })) } };
+  };
+
   const { showText: showsText, chatTitle, sessions: local } = o;
-  return Object.assign(read, { recorded: openRecorded, showsText, chatTitle, local, asked: readAsked, questions });
+  return Object.assign(read, {
+    recorded: openRecorded,
+    showsText,
+    chatTitle,
+    local,
+    asked: readAsked,
+    questions,
+    agents,
+  });
 }
 
 /** Whether a text has every one of `terms`, as magpie finds words: in any case, over the ends of lines. */

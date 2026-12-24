@@ -6,9 +6,11 @@ import { requestsText } from "../../shared/causes";
 import { t } from "../../shared/i18n";
 import type { SessionHead } from "../../shared/session";
 import { fmtCount, fmtDuration, fmtMoney, fmtPct, fmtSpan } from "../format";
-import { CloseIcon, MoreIcon, SearchIcon, SparkleIcon } from "./Icons";
+import { CloseIcon, ExpandCaret, MoreIcon, SearchIcon, SparkleIcon } from "./Icons";
 import { MenuItem, MenuPop } from "./Menu";
 import { imeKey } from "./Primitives";
+import { AgentsList, subagentsText } from "./SessionAgents";
+import { useKeptOpen } from "./SessionParts";
 
 /** What the list tells of a session, which its head shows until the session is read. */
 export interface SessionNamed {
@@ -44,8 +46,8 @@ const askText = (id: string, head: SessionHead): string =>
 
 export interface SessionActions {
   onClose: () => void;
-  /** Shows the session's requests in the request log. */
-  onRecords: (head: SessionHead) => void;
+  /** Shows the session's requests in the request log, or those of one subagent. */
+  onRecords: (head: SessionHead, subagent?: string) => void;
   onAskAi: (prompt: string) => void;
   onCopy: (text: string, btn: HTMLElement | null, what: string) => void;
 }
@@ -212,10 +214,13 @@ interface SessionAboutProps extends Pick<SessionActions, "onRecords"> {
   named: SessionNamed;
   /** Null until the session is read. */
   head: SessionHead | null;
+  /** The page reaches Insights only by loading again, so nothing more can be read of the session. */
+  nav: boolean;
 }
 
 /** Who ran the session, where and when, and what the whole of it came to. */
-export function SessionAbout({ named, head, onRecords }: SessionAboutProps) {
+export function SessionAbout({ named, head, nav, onRecords }: SessionAboutProps) {
+  const [open, toggle] = useKeptOpen("agents");
   const { title, agent, folder } = readOr(named, head);
   const models = head?.models ?? [];
   const facts = [
@@ -235,7 +240,29 @@ export function SessionAbout({ named, head, onRecords }: SessionAboutProps) {
           <span key={i}>{x}</span>
         ))}
       </p>
-      <p className="sp-figs">{head && <Figures head={head} onRecords={() => onRecords(head)} />}</p>
+      <p className="sp-figs">
+        {head && <Figures head={head} onRecords={() => onRecords(head)} />}
+        {head?.subagents && (
+          <span>
+            {nav ? (
+              subagentsText(head.subagents, head.cost)
+            ) : (
+              <button
+                type="button"
+                className="inline-link"
+                title={t("What the main agent and each subagent cost")}
+                aria-expanded={open}
+                onClick={toggle}
+              >
+                {subagentsText(head.subagents, head.cost)} <ExpandCaret open={open} />
+              </button>
+            )}
+          </span>
+        )}
+      </p>
+      {head?.subagents && open && !nav && (
+        <AgentsList id={named.id} head={head} onRecords={(subagent) => onRecords(head, subagent)} />
+      )}
     </div>
   );
 }

@@ -203,10 +203,11 @@ export function ReadingList({
   };
 
   const close = () => onGo({ sid: null, st: null });
-  const onRecords = (of: SessionHead) =>
+  const onRecords = (of: SessionHead, subagent?: string) =>
     onGo({
       ...(holds(filter, of) ? {} : WHOLE_LOG),
       session: filterValueOf(sid),
+      ...(subagent ? { subagent: filterValueOf(subagent) } : {}),
       mode: "records",
       sort: "recent",
       q: null,

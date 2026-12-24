@@ -100,6 +100,56 @@
   color: var(--red-ink);
 }
 
+/* ---- What each agent of the session cost ---- */
+.sp-agents {
+  max-height: min(340px, 45vh);
+  margin: 8px 0 2px;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+}
+.sp-agents > li + li {
+  border-top: 1px solid var(--line-2);
+}
+.sp-agent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 12px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  text-align: left;
+}
+button.sp-agent {
+  cursor: pointer;
+}
+button.sp-agent:hover {
+  background: var(--pill);
+}
+.sp-agent > b {
+  font-weight: 500;
+  color: var(--fg);
+}
+.sp-agent > :nth-child(2n) {
+  text-align: right;
+}
+.sp-agent-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+
 /* ---- The questions, each a bar as high as its cost; the strip stays in view over the conversation ---- */
 .sp-asked {
   --sp-bar-h: 36px;

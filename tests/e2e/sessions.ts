@@ -846,6 +846,94 @@ export function registerSessionsTests(): void {
     assert.deepEqual(pageErrors, []);
   });
 
+  test("a session's figures say how many subagents took how much, and open to the main agent and each subagent by its task, which leads to its requests; Back gives the open list back", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const id = "sess-asked-01";
+    const from = 76000;
+    const long =
+      "Read every log of the harbour master since the spring tide and list the boats that came in without a light";
+    // One of Claude Code's own, one of a workflow, and as many as do not fit the list.
+    const notes: [string, string, string, string][] = [
+      ["a1f0", "", "Explore", long],
+      ["a2f0", "workflows/run-1", "general-purpose", "Mend the third net"],
+    ];
+    const row = makeMockRows()[0];
+    const add = (k: number, cost: number, subagent = "") => ({
+      ...row,
+      t: new Date(askedAt[0] + 20_000 + k * 1000).toISOString(),
+      route_id: from + k,
+      session: id,
+      cost,
+      subagent,
+    });
+    const others = Array.from({ length: 20 }, (_, k) => add(k + 4, 0.1, `unnamed-subagent-with-a-long-id-${k}`));
+    ledger.merge([add(0, 2), add(1, 5, "a1f0"), add(2, 1, "a1f0"), add(3, 3, "a2f0"), ...others]);
+    for (const [sub, dir, agentType, description] of notes) {
+      const file = path.join(tmpDir, id, "subagents", dir, `agent-${sub}.meta.json`);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ agentType, description }));
+    }
+    const list = `document.querySelector(".sp-agents")`;
+    const button = `document.querySelector(".sp-figs [aria-expanded]")`;
+    const filled = () => waitFor(() => evalIn<boolean>(`${list}?.getAttribute("aria-busy") === "false"`));
+    try {
+      for (const [width, theme] of [
+        [1316, "light"],
+        [390, "dark"],
+      ] as const) {
+        await openSession(id, { width, theme });
+        assert.equal(await evalIn<string>(`${button}.textContent.trim()`), "22 subagents $11.00 (85%)");
+        assert.equal(await evalIn<boolean>(`${list} === null`), true);
+        await evalIn(`${button}.click()`);
+        await filled();
+        const got = await evalIn<{ rows: string[][]; fits: boolean; scrolls: boolean; low: string[] }>(`(() => {
+          const list = ${list};
+          return {
+            rows: [...list.querySelectorAll(".sp-agent")].slice(0, 4).map((x) => [...x.children].map((y) => y.textContent)),
+            fits: list.scrollWidth <= list.clientWidth && document.documentElement.scrollWidth <= innerWidth,
+            scrolls: list.scrollHeight > list.clientHeight && list.clientHeight <= 340,
+            low: ${LOW_CONTRAST_TEXT},
+          };
+        })()`);
+        const at = await clock(askedAt[0] + 21_000);
+        assert.deepEqual(
+          got.rows.map(([name, cost, , share]) => [name, cost, share]),
+          [
+            ["Main agent", "$2.00", "15%"],
+            [long, "$6.00", "46%"],
+            ["Mend the third net", "$3.00", "23%"],
+            ["Subagent unnamed-subagent-with-a-long-id-0", "$0.10", "1%"],
+          ],
+        );
+        assert.ok(got.rows[1][2].startsWith("Explore · ") && got.rows[1][2].includes(at), got.rows[1][2]);
+        assert.match(got.rows[1][2], / · 2\s+requests · \S+\s+tokens$/);
+        assert.deepEqual([got.fits, got.scrolls, got.low], [true, true, []], `${width}`);
+        await shot(`session-agents-${width}-${theme}`);
+      }
+
+      await openSession(id);
+      await evalIn(`${button}.click()`);
+      await filled();
+      await evalIn(`${list}.querySelectorAll("button")[0].click()`);
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".view-stage tr.req-row").length === 2`));
+      assert.deepEqual(
+        [await param("mode"), await param("session"), await param("subagent"), await param("sid")],
+        ["records", id, "a1f0", null],
+      );
+      await evalIn(`document.querySelector('.head-steps [aria-label="Back"]').click()`);
+      await filled();
+      assert.equal(await evalIn(`${button}.getAttribute("aria-expanded")`), "true");
+      await evalIn(`${button}.click()`);
+      await waitFor(() => evalIn<boolean>(`${list} === null`));
+    } finally {
+      ledger.drop(askedAt[0], askedAt[0] + 60_000, routeIn(from, from + 30));
+      fs.rmSync(path.join(tmpDir, id), { recursive: true, force: true });
+    }
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
   test("at 390px an open session takes the page, with its folds open nothing overflows, and All sessions leads back", async () => {
     clearErrors();
     await withQuestions(async () => {

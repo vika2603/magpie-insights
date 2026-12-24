@@ -106,7 +106,7 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
       aria-busy={busy !== ""}
       tabIndex={-1}
     >
-      {named && actions && <SessionAbout named={named} head={head} onRecords={actions.onRecords} />}
+      {named && actions && <SessionAbout named={named} head={head} nav={nav} onRecords={actions.onRecords} />}
 
       {view?.why && <p className="sp-note">{whyText(view.why)}</p>}
 

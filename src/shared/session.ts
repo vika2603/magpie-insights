@@ -115,6 +115,8 @@ export interface SessionHead {
   calls: number | null;
   errors: number | null;
   hitRate: number | null;
+  /** Its subagents and what they came to, where it has more than one agent. */
+  subagents?: { n: number; cost: number };
   /** The command that resumes it; "" when magpie does not list it. */
   resume: string;
   estimated?: true;
@@ -175,6 +177,34 @@ export interface SessionQuestions {
   id: string;
   questions: SessionQuestion[];
   before: { cost: number; requests: number };
+}
+
+/** What one agent of a session came to. */
+export interface SessionAgentCost {
+  /** The subagent's id; "" for the main agent. */
+  id: string;
+  /** What the subagent was started to do, and its kind, where its agent notes them and content is not turned off. */
+  task?: string;
+  type?: string;
+  /** The costliest first. */
+  models: string[];
+  /** When its first request was made. */
+  t: string;
+  requests: number;
+  tokens: number;
+  cost: number;
+  /** Requests whose cost is not known. */
+  unpriced: number;
+}
+
+/**
+ * What each agent of a session came to (format=session-agents): the main one, then its subagents, the costliest first.
+ * Those past the most listed are in `rest`, so that together they come to the session's cost.
+ */
+export interface SessionAgents {
+  id: string;
+  agents: SessionAgentCost[];
+  rest?: { n: number; cost: number };
 }
 
 /** The fewest of `costs` that came to half of `total`, with their share of it; null where that is most of them. */

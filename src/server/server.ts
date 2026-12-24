@@ -119,6 +119,7 @@ const FETCH_OPS: Record<string, OpName> = {
   "export-table": "export",
   session: "session",
   "session-questions": "questions",
+  "session-agents": "agents",
   "request-content": "content",
   "ai-dashboard": "dashboard",
   settings: "settings",

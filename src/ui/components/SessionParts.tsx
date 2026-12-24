@@ -49,7 +49,7 @@ export const PanelCtx = createContext<Panel>({
 });
 
 /** Whether a fold is open, as the panel keeps it under any of its `keys`; toggling it keeps the new state. */
-function useKeptOpen(...keys: string[]): [boolean, () => void] {
+export function useKeptOpen(...keys: string[]): [boolean, () => void] {
   const { open: openKeys } = useContext(PanelCtx);
   const [open, setOpen] = useState(() => keys.some((k) => openKeys.has(k)));
   const toggle = () => {
@@ -199,8 +199,8 @@ export const StepsRow = memo(function StepsRow({
 export const spentOn = (q: SessionQuestion): string =>
   [fmtMoney(q.cost), requestsText(q.requests), fmtDuration(q.durationMs)].join(" · ");
 
-/** A question's time, with its date when the session ran on more than one day. */
-export const askedAt = (q: SessionQuestion, dated: boolean): string => (dated ? fmtClock(q.t) : fmtClock(q.t).slice(6));
+/** The time of a question or a subagent's start, with its date when the session ran on more than one day. */
+export const askedAt = (q: { t: string }, dated: boolean): string => (dated ? fmtClock(q.t) : fmtClock(q.t).slice(6));
 
 function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void }) {
   const { nested, questions, dated } = useContext(PanelCtx);

@@ -120,6 +120,7 @@ export type OpName =
   | "session"
   | "content"
   | "questions"
+  | "agents"
   | "dashboard"
   | "settings"
   | "test-settings"
@@ -768,6 +769,8 @@ export function createOps(options: OpsOptions): Ops {
 
     // A session's questions, each with what the requests made for it cost.
     questions: async ({ q }) => readSession.questions(q),
+    // What each agent of a session cost.
+    agents: async ({ q }) => readSession.agents(q),
 
     // The figures of a dashboard's query-bound panels, read again with the range and filters the reader set: `panels`
     // is a JSON list of each panel's kind and query. A query that cannot be read answers its own error.

@@ -1,7 +1,7 @@
 // A session's requests as the ledger has them, and what they say of the session as a whole.
 import type { CauseId } from "../../shared/causes.ts";
 import { filterValueOf } from "../../shared/filters.ts";
-import type { SessionHead, SessionQuestions, SessionTurn } from "../../shared/session.ts";
+import type { SessionAgents, SessionHead, SessionQuestions, SessionTurn } from "../../shared/session.ts";
 import type { Ledger, RowTable } from "../ledger.ts";
 import { UNPRICED } from "../ledger.ts";
 import { answeredByOther, DIMENSIONS, EVERY, eachRow, isProbe, upKeyLabel } from "../stats.ts";
@@ -90,6 +90,36 @@ export function modelsByCost(turns: LedgerTurn[]): string[] {
 }
 
 const isCall = (x: LedgerTurn): boolean => !x.handedOn && x.kind !== "rejected";
+const costOf = (of: readonly { cost: number }[]): number => of.reduce((s, x) => s + x.cost, 0);
+
+/** Subagents listed: more than a session is known to have had, and their notes are read at once. */
+export const AGENTS_LISTED = 500;
+
+/** What each agent of the session came to. */
+export function agentsOf(turns: readonly LedgerTurn[]): Omit<SessionAgents, "id"> {
+  const main: LedgerTurn[] = [];
+  const subagents = new Map<string, LedgerTurn[]>();
+  for (const x of turns) {
+    const its = x.subagent ? subagents.get(x.subagent) : main;
+    if (its) its.push(x);
+    else subagents.set(x.subagent, [x]);
+  }
+  const cost = (id: string, its: LedgerTurn[]) => ({
+    id,
+    models: modelsByCost(its),
+    t: its[0].t,
+    requests: its.filter(isCall).length,
+    tokens: its.reduce((s, x) => s + x.in + x.out + x.cr + x.cw, 0),
+    cost: costOf(its),
+    unpriced: its.filter((x) => x.unpriced).length,
+  });
+  const started = [...subagents].map(([id, its]) => cost(id, its)).sort((a, b) => b.cost - a.cost);
+  const rest = started.slice(AGENTS_LISTED);
+  return {
+    agents: [...(main.length ? [cost("", main)] : []), ...started.slice(0, AGENTS_LISTED)],
+    ...(rest.length ? { rest: { n: rest.length, cost: costOf(rest) } } : {}),
+  };
+}
 
 /** The head of a session the ledger has requests of. */
 export type LedgerHead = SessionHead & { calls: number; errors: number };
@@ -99,13 +129,16 @@ export function headOf(turns: LedgerTurn[], folder: string): LedgerHead {
   const input = sum((x) => x.in + x.cr + x.cw);
   const first = turns[0].time;
   const last = turns[turns.length - 1].time;
+  const agents = new Set(turns.map((x) => x.subagent));
+  const n = agents.size - Number(agents.has(""));
   return {
     agent: mostOf(turns.map((x) => x.agentName || x.agent)),
     folder,
     cwd: "",
     title: "",
     models: modelsByCost(turns),
-    cost: sum((x) => x.cost),
+    cost: costOf(turns),
+    ...(n > 0 && agents.size > 1 ? { subagents: { n, cost: costOf(turns.filter((x) => x.subagent)) } } : {}),
     calls: turns.filter(isCall).length,
     errors: turns.filter((x) => x.kind === "error").length,
     hitRate: input > 0 ? sum((x) => x.cr) / input : null,
