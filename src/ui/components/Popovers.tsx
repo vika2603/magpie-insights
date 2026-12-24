@@ -12,7 +12,7 @@ import type { UrlChanges } from "../urlState";
 import { SegGroup } from "./Controls";
 import { dimLabel, filterParam, isFilter, useFilterSlots, valueName } from "./filterSlots";
 import { CheckIcon, SearchIcon } from "./Icons";
-import { imeKey } from "./Primitives";
+import { imeKey, isTouch } from "./Primitives";
 import "../styles/filter-picker.css";
 
 export interface PopAnchor {
@@ -41,7 +41,7 @@ export function modelFactsText(facts: AiModelFacts | undefined): string | undefi
 
 /** Focuses the search box of a picker that just opened, except on touch screens where it raises a keyboard. */
 function focusSearch(input: HTMLInputElement | null): void {
-  const coarse = window.matchMedia?.("(pointer: coarse)").matches || window.innerWidth <= 680;
+  const coarse = isTouch() || window.innerWidth <= 680;
   if (coarse) return;
   try {
     input?.focus({ preventScroll: true });

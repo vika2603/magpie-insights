@@ -629,4 +629,82 @@ export function registerAiDockTests(): void {
       restore();
     }
   });
+
+  test("by touch, on the AI page and in the dock, Enter makes a new line and the button sends, each button takes a finger's 44px, and a screen reader hears the reply begin and end", async () => {
+    assert.ok(cdp && magpieStub);
+    const stub = magpieStub;
+    clearErrors();
+    const places = [
+      { name: "page", query: "view=ai", input: "ai-input", send: "[data-ai-send]" },
+      { name: "dock", query: "view=usage&period=7d&coai=1", input: "coai-input", send: ".coai-dock .btn-primary" },
+    ];
+    await setViewport(390, 844, true);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, pageSession);
+    try {
+      for (const { name, query, input, send } of places) {
+        let letGo = () => {};
+        stub.chatHold = new Promise<void>((r) => {
+          letGo = r;
+        });
+        try {
+          await goto(`http://127.0.0.1:${pluginPort}/?${query}&thread=&lang=en&theme=light`);
+          await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("${input}"))`));
+          await evalIn(`(() => {
+            window.__heard = [];
+            const said = [...document.querySelectorAll(".sr-only[role=status]")].at(-1);
+            new MutationObserver(() => window.__heard.push(said.textContent)).observe(said, { childList: true, characterData: true, subtree: true });
+            document.getElementById("${input}").focus();
+          })()`);
+          await cdp.send("Input.insertText", { text: "answer when" }, pageSession);
+          const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
+          await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", ...enter }, pageSession);
+          await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...enter }, pageSession);
+          await cdp.send("Input.insertText", { text: "answer when let go" }, pageSession);
+          assert.deepEqual(
+            await evalIn(
+              `(() => { const b = document.getElementById("${input}"); return [b.value, b.enterKeyHint, b.getAttribute("aria-label")]; })()`,
+            ),
+            ["answer when\nanswer when let go", "enter", "Message to the assistant"],
+            name,
+          );
+          await evalIn(`document.querySelector("${send}").click()`);
+          const heard = () => evalIn<string[]>(`window.__heard`);
+          await waitFor(async () => (await heard()).length === 1);
+          letGo();
+          await waitFor(async () => (await heard()).length === 2, 8000);
+          assert.deepEqual(await heard(), ["Replying…", "The reply has ended"], name);
+          await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-stream .ai-msg-meta button"))`));
+          // Where a finger lands 21px from a button's middle, the button takes it, or another one as near.
+          const missed = await evalIn<string[]>(`(() => {
+            const out = [];
+            const all = document.querySelectorAll(
+              ".ai-box-bar button, .ai-subbar button, .ai-stream .ai-msg-meta button, .coai-head button, .coai-vision-row button",
+            );
+            for (const b of all) {
+              const r = b.getBoundingClientRect();
+              if (r.width >= 44 && r.height >= 44) continue;
+              if (!r.width || !document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest("button")) continue;
+              for (const [dx, dy] of [[-21, 0], [21, 0], [0, -21], [0, 21]]) {
+                const x = r.x + r.width / 2 + dx;
+                const y = r.y + r.height / 2 + dy;
+                if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+                if (!document.elementFromPoint(x, y)?.closest("button"))
+                  out.push([b.textContent.trim() || b.getAttribute("aria-label") || b.title, dx, dy, Math.round(r.width) + "x" + Math.round(r.height)].join(" "));
+              }
+            }
+            return out;
+          })()`);
+          assert.deepEqual(missed, [], name);
+          await shot(`touch-${name}-390-light-en`);
+        } finally {
+          letGo();
+          stub.chatHold = null;
+        }
+      }
+    } finally {
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false }, pageSession);
+    }
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
 }

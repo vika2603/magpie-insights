@@ -3,7 +3,7 @@ import { t } from "../../shared/i18n";
 import { AttachButton, AttachTray, canSendImages } from "../components/AiAttach";
 import { ContextMeter } from "../components/AiContext";
 import { AiStorageNotice } from "../components/AiStorageNotice";
-import { AiStream, ToLatest } from "../components/AiThread";
+import { AiStream, ToLatest, TurnVoice } from "../components/AiThread";
 import { ArrowIcon, ChevronIcon } from "../components/Icons";
 import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
 import { useComposer } from "../useComposer";
@@ -93,6 +93,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
         </div>
       </div>
 
+      <TurnVoice snapshot={snapshot} />
       <div className="ai-dock" {...att.dropProps}>
         <ToLatest below={below} running={running} onClick={toEnd} />
         <div className="ai-dock-inner">

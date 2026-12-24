@@ -2,10 +2,11 @@
 // come back when they were not sent.
 import type React from "react";
 import { useLayoutEffect, useRef } from "react";
+import { t } from "../shared/i18n";
 import { useDraft } from "./aiDraft";
 import type { PendingImage } from "./aiImages";
 import { canSendImages, useAttachments } from "./components/AiAttach";
-import { imeKey } from "./components/Primitives";
+import { imeKey, isTouch } from "./components/Primitives";
 import type { AiBridgeActions, AiBridgeSnapshot } from "./types";
 
 interface ComposerOptions {
@@ -54,15 +55,20 @@ export function useComposer({ snapshot, actions, maxHeight, shown = true }: Comp
     store.set({ text: [...back.map((m) => m.text), store.get().text].filter(Boolean).join("\n\n") });
   };
 
+  const touch = isTouch();
   const input = {
     ref: inputRef,
     className: "ai-textarea",
     rows: 1,
+    "aria-label": t("Message to the assistant"),
+    enterKeyHint: touch ? ("enter" as const) : ("send" as const),
     value: draft,
     onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => store.set({ text: e.target.value }),
     onPaste: att.onPaste,
     onKeyDown: (e: React.KeyboardEvent) => {
       if (e.key !== "Enter" || e.shiftKey || imeKey(e.nativeEvent)) return;
+      // On a phone's keyboard Enter is the only way to a new line; the button sends.
+      if (touch && !e.metaKey && !e.ctrlKey) return;
       e.preventDefault();
       void submit();
     },

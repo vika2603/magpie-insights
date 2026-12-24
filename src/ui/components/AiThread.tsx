@@ -100,7 +100,7 @@ function NoticeRow({ item, onContinue }: { item: AiNoticeItem; onContinue?: () =
 
 function UserMessage({ threadId, item, held = false }: { threadId: string; item: AiUserItem; held?: boolean }) {
   return (
-    <div className={`ai-msg-user${held ? " is-held" : ""}`}>
+    <div className={`ai-msg-user${held ? " is-held" : ""}`} role="article" aria-label={t("Your message")}>
       {item.images?.length ? (
         <UserImages threadId={threadId} images={item.images} withText={Boolean(item.text)} />
       ) : null}
@@ -204,7 +204,7 @@ function ReplyMeta({
 /** A finished reply; `children` goes under it. */
 function Reply({ item, children }: { item: AiAssistantItem; children?: React.ReactNode }) {
   return (
-    <div className="ai-msg-bot">
+    <div className="ai-msg-bot" role="article" aria-label={t("Assistant's reply")}>
       <div className="ai-output">
         <MarkdownView text={item.text} />
       </div>
@@ -434,6 +434,33 @@ export function AiStream({
       {running && <StatusRow text={doing} awaitingUser={awaitingUser} />}
       <HeldMessages threadId={threadId} items={thread?.held || []} />
       <Failure error={thread?.error || ""} items={items} running={running} actions={actions} />
+    </div>
+  );
+}
+
+/**
+ * Tells a screen reader when a reply begins, waits for the user, ends or fails, and not its text as it streams in. It
+ * is on the page before the first of these, or the reader would not hear it.
+ */
+export function TurnVoice({ snapshot }: { snapshot: AiBridgeSnapshot }) {
+  const { awaitingUser, open } = turnState(snapshot);
+  const { thread, running } = snapshot;
+  const id = thread?.id;
+  let phase = running ? "replying" : "still";
+  if (thread?.error) phase = "failed";
+  else if (awaitingUser) phase = "waiting";
+  const last = useRef({ id, phase, text: "" });
+  if (last.current.id && last.current.id !== id) last.current = { id, phase, text: "" };
+  else if (last.current.phase !== phase) {
+    let text = t("The reply has ended");
+    if (phase === "failed") text = t("The reply failed");
+    else if (phase === "waiting") text = t("{n} {n:change waits|changes wait} for you", { n: open });
+    else if (running) text = t("Replying…");
+    last.current = { id, phase, text };
+  } else last.current.id = id;
+  return (
+    <div className="sr-only" role="status">
+      {last.current.text}
     </div>
   );
 }

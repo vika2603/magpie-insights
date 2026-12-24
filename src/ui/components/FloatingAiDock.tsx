@@ -8,9 +8,9 @@ import { useComposer } from "../useComposer";
 import { useFollowBottom } from "../useFollowBottom";
 import { AttachButton, AttachTray, canSendImages } from "./AiAttach";
 import { AiStorageNotice } from "./AiStorageNotice";
-import { AiStream, ToLatest, turnState } from "./AiThread";
+import { AiStream, ToLatest, TurnVoice, turnState } from "./AiThread";
 import { ArrowIcon, ChevronIcon, SparkleIcon } from "./Icons";
-import { imeKey } from "./Primitives";
+import { imeKey, isTouch } from "./Primitives";
 
 interface FloatingAiDockProps {
   open: boolean;
@@ -271,7 +271,7 @@ export function FloatingAiDock({
   // On open, focus the input, but only with a fine pointer, so a phone does not raise its keyboard
   useEffect(() => {
     if (!open) return;
-    const coarse = window.matchMedia?.("(pointer: coarse)").matches || isNarrowScreen();
+    const coarse = isTouch() || isNarrowScreen();
     if (coarse) return;
     const timer = window.setTimeout(() => {
       try {
@@ -307,7 +307,7 @@ export function FloatingAiDock({
     // The prompt comes after what was written, which may be longer than the box.
     el.setSelectionRange(el.value.length, el.value.length);
     el.scrollTop = el.scrollHeight;
-    if (!(window.matchMedia?.("(pointer: coarse)").matches || isNarrowScreen())) el.focus({ preventScroll: true });
+    if (!(isTouch() || isNarrowScreen())) el.focus({ preventScroll: true });
   }, [prompts]);
 
   // The window is removed once it has shrunk back into the ball (its animation's end), or after the time that takes
@@ -550,7 +550,13 @@ export function FloatingAiDock({
               </button>
             )}
             {items.length > 0 && (
-              <button type="button" className="coai-icon-btn" title={t("Start new chat")} onClick={onNewThread}>
+              <button
+                type="button"
+                className="coai-icon-btn"
+                title={t("Start new chat")}
+                aria-label={t("Start new chat")}
+                onClick={onNewThread}
+              >
                 +
               </button>
             )}
@@ -558,6 +564,7 @@ export function FloatingAiDock({
               type="button"
               className="coai-icon-btn"
               title={t("Continue in full-screen AI assistant")}
+              aria-label={t("Continue in full-screen AI assistant")}
               onClick={onExpandFull}
             >
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -639,6 +646,7 @@ export function FloatingAiDock({
           )}
         </div>
 
+        <TurnVoice snapshot={snapshot} />
         <div className="coai-dock">
           <ToLatest below={below} running={running} onClick={toEnd} />
           <AiStorageNotice fault={snapshot.storage} />

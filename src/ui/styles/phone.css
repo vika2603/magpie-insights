@@ -16,6 +16,33 @@
   .acct-summary .acct-jump {
     --tap-y: 2px;
   }
+  /* The assistant's buttons are a little taller, and each takes a finger's 44px around its middle. */
+  :is(.ai-box-bar, .ai-err-row, .ai-subbar-actions, .coai-head-btns, .coai-vision-row) button:not(.x) {
+    height: 34px;
+  }
+  .coai-head-btns .coai-icon-btn {
+    min-width: 40px;
+  }
+  .ai-box-bar .ai-attach-btn {
+    width: 38px;
+  }
+  :is(.ai-box-bar, .ai-err-row, .ai-subbar-actions, .coai-head-btns, .coai-vision-row, .ai-msg-meta) button:not(.x) {
+    position: relative;
+  }
+  :is(.ai-box-bar, .ai-err-row, .ai-subbar-actions, .coai-head-btns, .coai-vision-row, .ai-msg-meta)
+    button:not(.x)::after,
+  .ai-latest::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: 44px;
+    transform: translate(-50%, -50%);
+  }
+  .ai-tool > summary {
+    padding-block: 5px;
+  }
   /* the name column's switch takes a finger's 44px around its knob */
   .name-fold {
     width: 44px;

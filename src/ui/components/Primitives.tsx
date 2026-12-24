@@ -52,6 +52,9 @@ export function imeKey(e: KeyboardEvent): boolean {
   return e.isComposing || e.keyCode === 229;
 }
 
+/** Whether a finger is the main pointer, as on a phone, whose keyboard comes up over the page and has no Shift+Enter. */
+export const isTouch = (): boolean => Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+
 /**
  * Props that make a clickable row or block reachable with Tab and usable with Enter or Space, as a button is.
  * A button, link or field inside it keeps its own clicks.
