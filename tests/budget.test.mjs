@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { BUN, NO_BUN } from "./bun.mjs";
 import { writeSyntheticStore } from "./synthetic.mjs";
 
 const DAY = 86400000;
@@ -116,28 +117,6 @@ const REPORT_ONLY = process.env.BUDGET_REPORT_ONLY === "1";
 
 const SERVER = fileURLToPath(new URL("../dist/server.mjs", import.meta.url));
 const HARNESS = fileURLToPath(new URL("./budget-harness.mjs", import.meta.url));
-
-/** The newest Bun that magpie keeps in its cache, or "" when there is none. */
-function magpieBun() {
-  const root = path.join(os.homedir(), ".cache", "magpie", "bun");
-  if (!fs.existsSync(root)) return "";
-  const versions = fs.readdirSync(root).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-  for (const v of versions) {
-    const bin = path.join(root, v, "magpie-bun");
-    if (fs.existsSync(bin)) return bin;
-  }
-  return "";
-}
-
-function bunOnPath() {
-  const name = process.platform === "win32" ? "bun.exe" : "bun";
-  for (const dir of (process.env.PATH || "").split(path.delimiter)) {
-    if (dir && fs.existsSync(path.join(dir, name))) return path.join(dir, name);
-  }
-  return "";
-}
-
-const BUN = process.env.BUN || magpieBun() || bunOnPath();
 
 async function freePort() {
   const probe = http.createServer();
@@ -259,7 +238,7 @@ async function stubMagpie() {
 }
 
 function skipReason() {
-  if (!BUN) return "no Bun: set BUN, or let magpie download its Bun to ~/.cache/magpie/bun";
+  if (!BUN) return NO_BUN;
   if (!fs.existsSync(SERVER)) return "run pnpm run build first";
   return false;
 }

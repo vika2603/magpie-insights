@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { BUN, NO_BUN } from "./bun.mjs";
 
 const HARNESS = fileURLToPath(new URL("./sql-harness.mjs", import.meta.url));
 
@@ -23,28 +24,7 @@ const BUILD_BUDGET = 0.6;
 const COPY_BUDGET_MB = 40;
 const REPORT_ONLY = process.env.BUDGET_REPORT_ONLY === "1";
 
-/** The newest Bun that magpie keeps in its cache, or "" when there is none. */
-function magpieBun() {
-  const root = path.join(os.homedir(), ".cache", "magpie", "bun");
-  if (!fs.existsSync(root)) return "";
-  const versions = fs.readdirSync(root).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-  for (const v of versions) {
-    const bin = path.join(root, v, "magpie-bun");
-    if (fs.existsSync(bin)) return bin;
-  }
-  return "";
-}
-
-function bunOnPath() {
-  const name = process.platform === "win32" ? "bun.exe" : "bun";
-  for (const dir of (process.env.PATH || "").split(path.delimiter)) {
-    if (dir && fs.existsSync(path.join(dir, name))) return path.join(dir, name);
-  }
-  return "";
-}
-
-const BUN = process.env.BUN || magpieBun() || bunOnPath();
-const skip = BUN ? false : "no Bun: set BUN, or let magpie download its Bun to ~/.cache/magpie/bun";
+const skip = BUN ? false : NO_BUN;
 
 /** What the harness saw running `part` under Bun. */
 async function harness(t, part) {
