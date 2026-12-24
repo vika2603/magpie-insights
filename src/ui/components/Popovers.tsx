@@ -1,7 +1,7 @@
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { accountName } from "../../shared/accountNames";
-import { rowsMatched, type Share, sortFits } from "../../shared/analysisTable";
+import { type Share, sortFitsPage } from "../../shared/analysisTable";
 import type { Metric } from "../../shared/constants";
 import { API_DIMS, FILTERS, METRIC_GROUPS, METRIC_NAMES, RATIO_METRICS } from "../../shared/constants";
 import { filterText, formatFilterValue, optionsOf, parseFilterValue } from "../../shared/filters";
@@ -194,15 +194,9 @@ function ListPickerPop({
    * back: the shown sort, unless the new table has no column for it or the pick changes the columns it names.
    */
   const sortAfter = (change: { metric?: Metric; split?: boolean; newCols?: boolean }): string | null => {
-    const sort = analysis?.sort || "";
-    if (!analysis || !sort || (change.newCols && /^-?(col|pct):/.test(sort))) return null;
-    const table = {
-      metric: change.metric ?? analysis.metric,
-      split: change.split ?? Boolean(analysis.colDim),
-      compare: Boolean(analysis.compare),
-      rowsMatched: rowsMatched(analysis),
-    };
-    return sortFits(sort, table) ? sort : null;
+    const { newCols, ...table } = change;
+    if (!analysis || (newCols && /^-?(col|pct):/.test(analysis.sort))) return null;
+    return sortFitsPage(analysis, table);
   };
 
   const spec = useMemo((): {

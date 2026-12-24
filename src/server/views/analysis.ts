@@ -6,7 +6,7 @@ import { type AccountNames, accountName } from "../../shared/accountNames.ts";
 import { sortFits } from "../../shared/analysisTable.ts";
 import { parseCellParam, pathKey, pathOf } from "../../shared/cellParam.ts";
 import type { DimensionId, Metric } from "../../shared/constants.ts";
-import { DAY, HOUR, METRIC_GROUPS, METRICS, RATIO_METRICS } from "../../shared/constants.ts";
+import { DAY, HOUR, MAX_ALSO, METRICS, RATIO_METRICS, tableColumns } from "../../shared/constants.ts";
 import { t } from "../../shared/i18n.ts";
 import type { Stat, TimeWindow } from "../../shared/types.ts";
 import type { Acc, Group, Pivot, PivotOrder, PivotRowView, Rows } from "../stats.ts";
@@ -38,8 +38,6 @@ import type { AnalysisCompare, AnalysisData, AnalysisTrend, CellPart, PivotCell,
 
 /** Metrics only collected for a pivot that shows them; see emptyAcc. */
 const PERCENTILES: readonly Metric[] = ["p50Ttft", "p95Ttft", "p50Ms", "p95Ms"];
-/** A table without columns shows the percentiles beside a metric of this group (tableColumns). */
-const LATENCY: readonly Metric[] = METRIC_GROUPS.find((g) => g.columns.includes("p95Ttft"))?.metrics ?? [];
 
 const TOP_ROWS = 40;
 const TOP_COLS = 8;
@@ -77,6 +75,8 @@ export interface AnalysisOptions {
   levels?: readonly string[];
   opened?: readonly string[];
   metric?: string;
+  /** The metrics beside it in a table without columns, in place of the others of its group. */
+  also?: readonly string[];
   /** Selected row or cell, as the `cell` parameter names it (shared/cellParam.ts). */
   cell?: string;
   /** Lists every row and column (up to a ceiling) instead of the top 40 and 8, and keeps fine time columns. */
@@ -437,6 +437,7 @@ export function analysis(
     levels = [],
     opened = [],
     metric = "cost",
+    also: beside = [],
     cell = "",
     all = false,
     whole = false,
@@ -459,13 +460,20 @@ export function analysis(
   const rows = select(tb, win, filters);
   const prevRows = prevWin ? select(tb, prevWin, filters) : null;
   const rank = RATIO_METRICS.includes(m) ? (s: Stat) => s.cost : (s: Stat) => s[m] ?? -1;
-  const latency = PERCENTILES.includes(m) || (!asked && LATENCY.includes(m));
+  const also = [...new Set(beside)].filter((x): x is Metric => oneOf(METRICS, x) && x !== m).slice(0, MAX_ALSO);
+  const latency = [m, ...(asked ? [] : tableColumns(m, false, also))].some((x) => PERCENTILES.includes(x));
   // A change sorts as it shows: by the baseline's value of the date, week or hour as far before as the baseline lies
   // (shiftOf), and not at all where the windows do not line up so.
   const shiftRow = prevWin ? shiftOf(rowDim, win, prevWin, ctx.clock) : null;
   const fits =
     !tableSorts ||
-    sortFits(sort, { metric: m, split: Boolean(asked), compare: Boolean(prevWin), rowsMatched: Boolean(shiftRow) });
+    sortFits(sort, {
+      metric: m,
+      also,
+      split: Boolean(asked),
+      compare: Boolean(prevWin),
+      rowsMatched: Boolean(shiftRow),
+    });
   const prevByRow =
     fits && /^-?delta$/.test(sort) && prevRows && shiftRow
       ? baselineByRow(prevRows, rowDim, m, shiftRow, latency)
@@ -503,6 +511,7 @@ export function analysis(
     colDim,
     colFrom: colDim !== asked ? asked : "",
     metric: m,
+    also,
     all,
     sort: order ? sort : "",
     rowsCut,

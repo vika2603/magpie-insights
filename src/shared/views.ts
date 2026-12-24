@@ -450,6 +450,8 @@ export interface AnalysisData {
   colDim: DimensionId | "";
   colFrom: DimensionId | "";
   metric: Metric;
+  /** The metrics picked to go beside it in a table without columns; none for the others of its group. */
+  also: Metric[];
   /** Whether every row and column was asked for instead of the top ones. */
   all: boolean;
   /** Row order the rows were picked and listed by (AnalysisOptions.sort); empty for the ranking. */

@@ -5,9 +5,10 @@ import { test } from "node:test";
 import { build } from "../src/server/build.ts";
 import { withLang } from "../src/server/lang.ts";
 import { LEVEL_ROWS } from "../src/server/views/analysisLevels.ts";
-import { prevOf } from "../src/shared/analysisTable.ts";
+import { flatColumns, prevOf, sortFitsPage } from "../src/shared/analysisTable.ts";
 import { cellParam, expandedParam, parseExpandedParam, pathKey, pathOf } from "../src/shared/cellParam.ts";
-import { OTHER } from "../src/shared/constants.ts";
+import { MAX_ALSO, METRICS, OTHER } from "../src/shared/constants.ts";
+import { tableCsv } from "../src/shared/tableExport.ts";
 import { buildViewportContext } from "../src/shared/viewport.ts";
 import { atNoon, DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 
@@ -149,4 +150,36 @@ test("a cell of a row under another is of the records of both, breaks down by ne
   assert.match(summary, /Claude Code › m1 × K1/);
   // Closed again, the cell under it is no cell of the table.
   assert.equal((await pivotOf(rows, { ...query, exp: [] })).cell, undefined);
+});
+
+test("metrics picked to go beside the table's own take its group's place in the page's table, its copy and what the assistant reads", async (t) => {
+  atNoon(t);
+  const now = Date.now();
+  const rows = [
+    req(now - HOUR, { model: "m1", cost: 3, ttft_ms: 900 }),
+    req(now - HOUR, { model: "m2", cost: 1, ttft_ms: 100, status: 500, err: "boom" }),
+  ];
+  const state = await stateOf(rows, { rows: "model", cols: "none", also: "failureRate,p95Ttft,cost,nope,failureRate" });
+  const d = state.data;
+  assert.deepEqual(d.also, ["failureRate", "p95Ttft"], "neither the metric itself, an unknown one nor one twice");
+  assert.deepEqual(flatColumns(d), ["cost", "failureRate", "p95Ttft"]);
+  assert.ok(d.rows[0].stat.p95Ttft > 0, "a percentile is worked out for the column that shows it");
+  const inEnglish = (fn) => withLang("en", fn);
+  const [head] = inEnglish(() => tableCsv({ view: "analysis", data: d })).text.split("\n");
+  assert.match(head, /Failure rate,TTFT p95$/);
+  assert.match(
+    inEnglish(() => buildViewportContext({ view: "analysis", ...state })).summary,
+    /^- m1: Estimated cost \$3\.00.* · Failure rate .+ · TTFT p95 /m,
+  );
+
+  const sorted = (q) => pivotOf(rows, { rows: "model", cols: "none", sort: "-eff:failureRate", ...q });
+  assert.deepEqual(
+    (await sorted({ also: "failureRate" })).rows.map((r) => r.id),
+    ["m2", "m1"],
+  );
+  assert.equal((await sorted({ also: "calls" })).sort, "", "a column that does not show sorts nothing");
+  assert.equal(sortFitsPage(await sorted({ also: "failureRate" }), { also: ["calls"] }), null);
+
+  const all = METRICS.filter((m) => m !== "cost").join();
+  assert.equal((await pivotOf(rows, { rows: "model", cols: "none", also: all })).also.length, MAX_ALSO);
 });

@@ -309,6 +309,28 @@ td.sess-cell .folder-tag {
 .menu-item:focus-visible {
   background: var(--pop-hover);
 }
+.menu-item:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.menu-tick {
+  display: inline-flex;
+  flex: none;
+  width: 20px;
+  color: var(--accent-ink);
+}
+/* Items of one kind, two beside each other */
+.menu-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex: none;
+}
+.menu-head {
+  grid-column: 1 / -1;
+  padding: 8px 9px 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
 .menu-note {
   margin: 6px 9px;
   font-size: 11.5px;

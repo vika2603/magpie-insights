@@ -46,6 +46,7 @@ export function AnalysisPresets({ data: d, onGo }: { data: AnalysisData; onGo: (
             levels: p.levels?.join() ?? null,
             cols: p.cols ?? "none",
             metric: p.metric,
+            also: null,
             exp: null,
             sort: null,
             cell: null,
@@ -87,15 +88,15 @@ export function SentencePick({
 interface AnalysisSentenceProps {
   d: AnalysisData;
   mName: string;
-  /** The card's ⋯ menu shows. */
-  menuOpen: boolean;
+  /** The menu that shows: the card's ⋯ or the metrics side by side. */
+  menu: string | undefined;
   onOpenPicker: (name: string, btn: HTMLElement) => void;
   onSwap(): void;
-  onOpenMenu(e: React.MouseEvent<HTMLElement>): void;
+  onOpenMenu(name: "card" | "metrics"): (e: React.MouseEvent<HTMLElement>) => void;
 }
 
 /** The card's head: one sentence of pickers, and the card's ⋯ menu. */
-export function AnalysisSentence({ d, mName, menuOpen, onOpenPicker, onSwap, onOpenMenu }: AnalysisSentenceProps) {
+export function AnalysisSentence({ d, mName, menu, onOpenPicker, onSwap, onOpenMenu }: AnalysisSentenceProps) {
   const split = Boolean(d.colDim);
   const cmp = d.compare;
   const [rowsBefore, rowsAfter] = around(t("rows by {dim}"), "{dim}");
@@ -104,6 +105,21 @@ export function AnalysisSentence({ d, mName, menuOpen, onOpenPicker, onSwap, onO
   return (
     <div className="aa-sentence">
       <SentencePick name="metric" label={t("Metric")} value={mName} onOpenPicker={onOpenPicker} />
+      {!split && (
+        <button
+          type="button"
+          className="aa-icon aa-add"
+          title={t("Metrics side by side")}
+          aria-label={t("Metrics side by side")}
+          aria-haspopup="menu"
+          aria-expanded={menu === "metrics"}
+          data-menu="metrics"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={onOpenMenu("metrics")}
+        >
+          +
+        </button>
+      )}
       <span className="aa-clause">
         <span className="aa-dot" aria-hidden="true" />
         {rowsBefore}
@@ -181,10 +197,10 @@ export function AnalysisSentence({ d, mName, menuOpen, onOpenPicker, onSwap, onO
         aria-label={t("More actions")}
         title={t("More actions")}
         aria-haspopup="menu"
-        aria-expanded={menuOpen}
+        aria-expanded={menu === "card"}
         data-menu="card"
         onMouseDown={(e) => e.stopPropagation()}
-        onClick={onOpenMenu}
+        onClick={onOpenMenu("card")}
       >
         <MoreIcon />
       </button>

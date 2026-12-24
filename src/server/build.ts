@@ -128,6 +128,7 @@ export async function build(
         levels: q.get("levels")?.split(",") || undefined,
         opened: parseExpandedParam(q.get("exp") || ""),
         metric: q.get("metric") || undefined,
+        also: q.get("also")?.split(",") || undefined,
         cell: q.get("cell") || "",
         all: q.get("all") === "1",
         parts: q.get("parts")?.split(",") || undefined,

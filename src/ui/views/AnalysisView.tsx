@@ -2,6 +2,7 @@ import type React from "react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   changeOf,
+  flatColumns,
   fmtChangeOf,
   foldRows,
   isTimeDim,
@@ -19,7 +20,7 @@ import {
 } from "../../shared/analysisTable";
 import { cellParam, expandedParam, pathOf } from "../../shared/cellParam";
 import type { Metric } from "../../shared/constants";
-import { METRIC_NAMES, OTHER, RATIO_METRICS, tableColumns } from "../../shared/constants";
+import { METRIC_NAMES, OTHER, RATIO_METRICS } from "../../shared/constants";
 import { t } from "../../shared/i18n";
 import type { LoadedPage } from "../../shared/types";
 import type { AnalysisRow, PivotHeader } from "../../shared/views";
@@ -47,6 +48,7 @@ import { AnalysisSentence, InfoIcon } from "./AnalysisMenus";
 import { CauseLine } from "./CauseLine";
 import { CellDetail } from "./CellDetail";
 import { CellTip } from "./CellTip";
+import { MetricsMenu } from "./MetricsMenu";
 import { TrendLine } from "./TrendLine";
 import { usePinnedColumns } from "./usePinnedColumns";
 import "../styles/analysis.css";
@@ -63,6 +65,8 @@ export interface AnalysisViewProps {
   onShowTip: ShowTipFn;
   onHideTip: HideTipFn;
 }
+
+type MenuName = "card" | "info" | "metrics";
 
 /** The page's phone layout (phone.css). */
 const PHONE = "(max-width: 720px)";
@@ -98,7 +102,7 @@ export function AnalysisView({
   // it. Time rows come in time order, which no column names.
   let ranking = "";
   if (!timeRows && additive) ranking = "-total";
-  else if (!timeRows && !split && tableColumns(m, Boolean(cmp)).includes("cost")) ranking = "-eff:cost";
+  else if (!timeRows && !split && flatColumns(d).includes("cost")) ranking = "-eff:cost";
   const shownSort = d.sort || ranking;
   const sortDesc = shownSort.startsWith("-");
   const sortBy = sortDesc ? shownSort.slice(1) : shownSort;
@@ -187,8 +191,8 @@ export function AnalysisView({
   const tableRef = usePinnedColumns();
 
   /* ---- Menus ---- */
-  const [menu, setMenu] = useState<{ name: "card" | "info"; anchor: HTMLElement } | null>(null);
-  const openMenu = (name: "card" | "info") => (e: React.MouseEvent<HTMLElement>) => {
+  const [menu, setMenu] = useState<{ name: MenuName; anchor: HTMLElement } | null>(null);
+  const openMenu = (name: MenuName) => (e: React.MouseEvent<HTMLElement>) => {
     const anchor = e.currentTarget;
     setMenu((prev) => (prev?.name === name ? null : { name, anchor }));
   };
@@ -300,7 +304,7 @@ export function AnalysisView({
         )}
       </td>
     );
-  const flatCols = split ? [] : tableColumns(m, Boolean(cmp));
+  const flatCols = split ? [] : flatColumns(d);
   const colCount = (split ? 2 + d.columns.length : 1 + flatCols.length) + (deltaCol ? 1 : 0) + (trend ? 1 : 0);
 
   const detailRow = (r: AnalysisRow) => {
@@ -553,10 +557,10 @@ export function AnalysisView({
           <AnalysisSentence
             d={d}
             mName={mName}
-            menuOpen={menu?.name === "card"}
+            menu={menu?.name}
             onOpenPicker={onOpenPicker}
             onSwap={swap}
-            onOpenMenu={openMenu("card")}
+            onOpenMenu={openMenu}
           />
         }
       >
@@ -668,6 +672,7 @@ export function AnalysisView({
           ))}
         </MenuPop>
       )}
+      {menu?.name === "metrics" && <MetricsMenu d={d} anchor={menu.anchor} onGo={onGo} onClose={() => setMenu(null)} />}
       {menu?.name === "info" && (
         <MenuPop anchor={menu.anchor} label={t("How to read this table")} width={320} onClose={() => setMenu(null)}>
           {infoLines.map((n) => (

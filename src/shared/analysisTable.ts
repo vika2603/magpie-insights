@@ -46,9 +46,9 @@ export function shownCell(d: AnalysisData, r: AnalysisRow, c: PivotHeader, mode:
 
 /**
  * The metrics a table without columns shows after the row's name: its metric, then (after the change, when there
- * is a baseline) the others of the metric's group.
+ * is a baseline) those picked to go beside it, else the others of the metric's group.
  */
-export const flatColumns = (d: AnalysisData): Metric[] => tableColumns(d.metric, Boolean(d.compare));
+export const flatColumns = (d: AnalysisData): Metric[] => tableColumns(d.metric, Boolean(d.compare), d.also);
 
 /** Whether rows line up with the baseline, so that each has a change and the table sorts by it. */
 export const rowsMatched = (d: AnalysisData): boolean => Boolean(d.compare) && d.compare?.unmatched !== d.rowDim;
@@ -146,15 +146,21 @@ export function changeUnit(m: Metric): string {
   return unit === "USD" || unit === "ms" ? unit : t(unit);
 }
 
+/** What of a table decides the sorts it offers. */
+interface SortableTable {
+  metric: Metric;
+  also: readonly Metric[];
+  split: boolean;
+  compare: boolean;
+  rowsMatched: boolean;
+}
+
 /**
  * Whether the page's table offers `sort` (see AnalysisOptions.sort): the name, the total, the change where rows line
  * up with the baseline, a column it shows, or a share of the row of an additive metric. The service orders the
  * page's rows only by such a sort, and a change of metric drops any other, so a lit header always names the order.
  */
-export function sortFits(
-  sort: string,
-  table: { metric: Metric; split: boolean; compare: boolean; rowsMatched: boolean },
-): boolean {
+export function sortFits(sort: string, table: SortableTable): boolean {
   const by = sort.startsWith("-") ? sort.slice(1) : sort;
   if (!by || by === "name" || by === "total") return true;
   if (by === "delta") return table.compare && table.rowsMatched;
@@ -164,13 +170,26 @@ export function sortFits(
   if (kind === "eff")
     return (
       !table.split &&
-      tableColumns(table.metric, table.compare)
+      tableColumns(table.metric, table.compare, table.also)
         .slice(1)
         .includes(arg as Metric)
     );
   if (kind === "col") return table.split;
   if (kind === "pct") return table.split && isAdditive(table.metric);
   return false;
+}
+
+/** The page's sort once `change` is made to its table; null when the table then has no column for it. */
+export function sortFitsPage(d: AnalysisData, change: Partial<SortableTable>): string | null {
+  const table = {
+    metric: d.metric,
+    also: d.also,
+    split: Boolean(d.colDim),
+    compare: Boolean(d.compare),
+    rowsMatched: rowsMatched(d),
+    ...change,
+  };
+  return d.sort && sortFits(d.sort, table) ? d.sort : null;
 }
 
 /** Rows a table shows at most before the rest fold. */

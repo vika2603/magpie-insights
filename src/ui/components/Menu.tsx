@@ -2,6 +2,7 @@
 import type React from "react";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { CheckIcon } from "./Icons";
 import { keepTabInside, popStyle } from "./Popovers";
 
 /**
@@ -63,17 +64,32 @@ export function MenuPop({
   );
 }
 
+/** One that is on or off has `checked`, its tick before its text. */
 export function MenuItem({
   onClick,
   title,
+  checked,
+  disabled,
   children,
 }: {
   onClick: () => void;
   title?: string;
+  checked?: boolean;
+  disabled?: boolean;
   children: React.ReactNode;
 }) {
+  const ticks = checked !== undefined;
   return (
-    <button type="button" role="menuitem" className="menu-item" title={title} onClick={onClick}>
+    <button
+      type="button"
+      role={ticks ? "menuitemcheckbox" : "menuitem"}
+      aria-checked={checked}
+      className="menu-item"
+      title={title}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {ticks && <span className="menu-tick">{checked && <CheckIcon />}</span>}
       {children}
     </button>
   );

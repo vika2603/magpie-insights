@@ -269,11 +269,15 @@ export const METRIC_GROUPS: readonly { name: string; metrics: readonly Metric[];
 /** The group of a metric. */
 export const groupOf = (m: Metric) => METRIC_GROUPS.find((g) => g.metrics.includes(m)) ?? METRIC_GROUPS[0];
 
+/** Metrics beside the table's own at most. */
+export const MAX_ALSO = 6;
+
 /**
- * Columns of an analysis table without a column split, by metric `m`: the metric, then the others of its group, at
- * most six columns with the change column when there is one.
+ * Columns of an analysis table without a column split, by metric `m`: the metric, then those picked to go beside it
+ * (`also`), else the others of its group, at most six columns with the change column when there is one.
  */
-export function tableColumns(m: Metric, withChange: boolean): Metric[] {
+export function tableColumns(m: Metric, withChange: boolean, also: readonly Metric[] = []): Metric[] {
+  if (also.length) return [m, ...also.filter((x) => x !== m)];
   const rest = groupOf(m).columns.filter((x) => x !== m);
   return [m, ...rest].slice(0, withChange ? 5 : 6);
 }

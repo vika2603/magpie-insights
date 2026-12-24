@@ -210,6 +210,62 @@ export function registerAnalysisTests(): void {
     }
   });
 
+  test("metrics side by side: ticked in the menu they become columns at once, a seventh cannot be, a sort by one taken away goes back to the ranking, and the default columns come back; not offered with a split", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    ledger.merge(analysisRows(66000, now));
+    const param = (name: string) => evalIn<string | null>(`new URLSearchParams(location.search).get("${name}")`);
+    const heads = () =>
+      evalIn<string>(
+        `[...document.querySelectorAll(".aa-table > .scroll thead th.n")].map((th) => th.title || th.textContent).join("|")`,
+      );
+    const item = (name: string) =>
+      `[...document.querySelectorAll(".menu-pop .menu-item")].find((b) => b.textContent === "${name}")`;
+    const tick = (name: string) => evalIn(`${item(name)}.click()`);
+    try {
+      for (const [width, height] of [
+        [1000, 900],
+        [390, 844],
+      ] as const) {
+        await setViewport(width, height, width < 500);
+        await goto(analysisUrl("rows=model&cols=none"));
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-menu=metrics]"))`));
+        const before = await heads();
+        await evalIn(`document.querySelector("[data-menu=metrics]").click()`);
+        await waitFor(() => evalIn<boolean>(`Boolean(${item("Failure rate")})`));
+        await tick("Failure rate");
+        await waitFor(async () => (await heads()).includes("Failure rate"));
+        assert.equal(
+          await param("also"),
+          "calls,avgCost,tokens,costPerMTok,failureRate",
+          "added after those that show",
+        );
+        assert.equal(await evalIn<string>(`${item("Failure rate")}.ariaChecked`), "true", "the menu stays open");
+        await tick("TTFT p95");
+        await waitFor(async () => (await param("also"))?.endsWith("p95Ttft") ?? false);
+        await waitFor(() => evalIn<boolean>(`${item("Cache hit rate")}.disabled`));
+        assert.equal(await evalIn<boolean>(`document.documentElement.scrollWidth <= innerWidth`), true);
+        await shot(`analysis-metrics-${width}`);
+        await tick("Back to the default columns");
+        await waitFor(async () => (await param("also")) === null && (await heads()) === before);
+      }
+      await setViewport(1000, 900, false);
+      await goto(analysisUrl("rows=model&cols=none&also=calls,failureRate&sort=-eff:failureRate"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-menu=metrics]"))`));
+      await evalIn(`document.querySelector("[data-menu=metrics]").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(${item("Failure rate")})`));
+      await tick("Failure rate");
+      await waitFor(async () => (await param("also")) === "calls" && (await param("sort")) === null);
+      await goto(analysisUrl("rows=model&cols=agent"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody td.aa-cell"))`));
+      assert.equal(await evalIn<boolean>(`Boolean(document.querySelector("[data-menu=metrics]"))`), false);
+      assert.deepEqual([...pageErrors, ...consoleErrors], []);
+    } finally {
+      ledger.drop(now - 24 * 3600_000, now, routeIn(66000, 66288));
+    }
+  });
+
   /** The analysis page at `q` in `lang` and `theme`. */
   const analysisIn = (q: string, lang: "en" | "zh", theme = "light") =>
     analysisUrl(q, theme).replace("&lang=en&", `&lang=${lang}&`);
