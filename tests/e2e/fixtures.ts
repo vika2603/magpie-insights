@@ -535,7 +535,7 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     traceCalls: 0,
     traceMostAtOnce: 0,
     traceDelayMs: 0,
-    /** What a question that asks to be answered when let go waits for. */
+    /** What a question that asks to be answered when let go waits for, and one that asks to pause halfway. */
     chatHold: null as Promise<void> | null,
     /** A refresh drops magpie's cached answers; the stub keeps none. */
     clear() {},
@@ -775,6 +775,13 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
         const text = "Let go.";
         onDelta?.(text);
         return { text, toolCalls: [], usage: { prompt_tokens: 20, completion_tokens: 3 } };
+      }
+      if (String(messages?.at(-1)?.content || "").includes("pause halfway")) {
+        onDelta?.("The first half. ");
+        await stub.chatHold;
+        onDelta?.("The second half.");
+        const usage = { prompt_tokens: 20, completion_tokens: 8 };
+        return { text: "The first half. The second half.", toolCalls: [], usage };
       }
       if (String(messages?.at(-1)?.content || "").includes("in parts")) {
         const parts = ["Part one. ", "Part two. ", "Part three. ", "Part four. ", "Part five."];

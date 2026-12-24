@@ -8,7 +8,9 @@ import type { AiItem, AiModelFit, FilterState } from "../../shared/types.ts";
 import type { ChatMessage } from "../magpie.ts";
 import type { ActionStep } from "../tools/steps.ts";
 import { errorCode } from "../util.ts";
-import { HISTORY_CAP, MAX_MESSAGES, trimMessages } from "./history.ts";
+import { HISTORY_CAP, MAX_MESSAGES, pushUserMessage, trimMessages } from "./history.ts";
+import { clock, userItem } from "./messages.ts";
+import { BROKE_OFF } from "./notices.ts";
 import type { AiAction, AiThread } from "./store.ts";
 
 /** Items kept per thread when saved to disk. */
@@ -129,39 +131,61 @@ export function threadOf(saved: SavedThread, id: string): AiThread {
     items,
     actions,
     wait: null,
+    held: [],
     ac: null,
     listeners: new Set(),
   };
 }
 
+/**
+ * What a running turn has shown or been sent and its thread's items and history do not hold yet: the reply as far as it
+ * came, and the messages the turn has not taken in. A service that stops now leaves them to the next one.
+ */
+function unsettled(t: AiThread): { items: AiItem[]; messages: ChatMessage[] } {
+  const items: AiItem[] = [];
+  const messages: ChatMessage[] = [];
+  if (t.streamingText.trim()) {
+    items.push({ role: "assistant", text: t.streamingText, model: t.model, at: clock() });
+    messages.push({ role: "assistant", content: t.streamingText }, { role: "user", content: BROKE_OFF });
+  }
+  for (const m of t.held) {
+    items.push(userItem(m));
+    pushUserMessage({ messages }, m);
+  }
+  return { items, messages };
+}
+
 /** A thread's cards as they are saved: one that is reading magpie's values again before it runs is still pending. */
-function savedCards(t: AiThread): Pick<SavedThread, "items" | "actions"> {
+function savedCards(t: AiThread, shown: readonly AiItem[]): Pick<SavedThread, "items" | "actions"> {
   const checking = new Set([...t.actions.values()].filter((a) => a.rechecking).map((a) => a.actionId));
   const actions = [...t.actions.values()].map(({ rechecking: _, ...a }) =>
     checking.has(a.actionId) ? { ...a, status: "pending" as const } : a,
   );
-  const items = t.items
+  const items = shown
     .slice(-MAX_SAVED_ITEMS)
     .map((x) => (x.role === "action" && checking.has(x.actionId) ? { ...x, status: "pending" as const } : x));
   return { items, actions };
 }
 
 /** A thread as it is saved, its history within the largest any model's next turn may carry. */
-export const savedThreadOf = (t: AiThread): SavedThread => ({
-  id: t.id,
-  title: t.title,
-  model: t.model,
-  effort: t.effort,
-  scope: t.scope,
-  scopeLabel: t.scopeLabel,
-  createdAt: t.createdAt,
-  updatedAt: t.updatedAt,
-  running: t.running,
-  error: t.error,
-  messages: trimMessages(t.messages, MAX_MESSAGES, HISTORY_CAP),
-  fit: t.fit,
-  ...savedCards(t),
-});
+export function savedThreadOf(t: AiThread): SavedThread {
+  const rest = unsettled(t);
+  return {
+    id: t.id,
+    title: t.title,
+    model: t.model,
+    effort: t.effort,
+    scope: t.scope,
+    scopeLabel: t.scopeLabel,
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
+    running: t.running,
+    error: t.error,
+    messages: trimMessages([...t.messages, ...rest.messages], MAX_MESSAGES, HISTORY_CAP),
+    fit: t.fit,
+    ...savedCards(t, [...t.items, ...rest.items]),
+  };
+}
 
 /** How long a file set aside is kept: it holds conversations the user may since have deleted from the list. */
 const SET_ASIDE_KEEP_MS = 30 * 24 * 3600_000;

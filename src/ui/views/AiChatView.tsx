@@ -5,7 +5,7 @@ import { useLiveText } from "../aiLive";
 import { AttachButton, AttachTray, canSendImages, useAttachments } from "../components/AiAttach";
 import { ContextMeter } from "../components/AiContext";
 import { AiStorageNotice } from "../components/AiStorageNotice";
-import { AiBatchBar, AiMessages, pendingCards } from "../components/AiThread";
+import { AiBatchBar, AiFailure, AiHeldMessages, AiMessages, pendingCards } from "../components/AiThread";
 import { ArrowIcon, ChevronIcon } from "../components/Icons";
 import { MarkdownView } from "../components/MarkdownView";
 import { imeKey } from "../components/Primitives";
@@ -42,11 +42,7 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
     waiting && !items.some((x) => x.role === "action" && (x.status === "running" || x.status === "queued"));
   const { count: pendingCount, high: highCount } = pendingCards(items);
   const batchBusy = Boolean(snapshot.busyActionId);
-  const lastUserAt = items.map((x) => x.role).lastIndexOf("user");
-  const lastUser = items[lastUserAt];
-  // Asking again would plan the same change while its card is open, or one an interrupted card may have made.
-  const canRetry =
-    pendingCount === 0 && !items.slice(lastUserAt + 1).some((x) => x.role === "action" && x.status === "interrupted");
+  const heldMessages = snapshot.thread?.held || [];
 
   // Grow the input box to fit its content.
   useLayoutEffect(() => {
@@ -68,7 +64,7 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
       box.scrollTop = box.scrollHeight;
       lastScrollTopRef.current = box.scrollTop;
     }
-  }, [items.length, streamText, statusText, snapshot.scrollForceSeq, snapshot.thread?.id]);
+  }, [items.length, heldMessages.length, streamText, statusText, snapshot.scrollForceSeq, snapshot.thread?.id]);
 
   // The card an address points at (`card`, as the hub's event of an AI change links to it) is brought into view once
   // its thread shows, in place of the thread's end.
@@ -113,7 +109,9 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
     autoScrollRef.current = true;
     const images = att.take();
     void actions.send(text, images).then((sent) => {
-      if (!sent) att.restore(images);
+      if (sent) return;
+      att.restore(images);
+      setDraft((typed) => typed || text);
     });
   };
 
@@ -216,21 +214,8 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
                 </div>
               )}
 
-              {snapshot.thread?.error && (
-                <div className="notice bad ai-err-row">
-                  <span>{t("Error: {error}", { error: snapshot.thread.error })}</span>
-                  <span className="grow" />
-                  {lastUser && lastUser.role === "user" && !running && canRetry && (
-                    <button
-                      type="button"
-                      className="text action"
-                      onClick={() => actions.send(lastUser.text, lastUser.images)}
-                    >
-                      {t("Retry")}
-                    </button>
-                  )}
-                </div>
-              )}
+              <AiHeldMessages threadId={snapshot.thread?.id || ""} items={heldMessages} />
+              <AiFailure error={snapshot.thread?.error || ""} items={items} running={running} actions={actions} />
             </div>
           )}
         </div>
@@ -252,10 +237,14 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !imeKey(e.nativeEvent)) {
                   e.preventDefault();
-                  if (!running || waiting) submitPrompt();
+                  submitPrompt();
                 }
               }}
-              placeholder={t("Ask about your data, or request magpie config changes")}
+              placeholder={
+                running
+                  ? t("Add to or correct the running task")
+                  : t("Ask about your data, or request magpie config changes")
+              }
             />
             <div className="ai-box-bar">
               <AttachButton att={att} snapshot={snapshot} />
@@ -313,19 +302,17 @@ export function AiChatView({ snapshot, actions, onDraft }: AiChatViewProps) {
                     {t("Stop")}
                   </button>
                 )}
-                {(!running || waiting) && (
-                  <span id="ai-send-wrap">
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      data-ai-send
-                      disabled={!snapshot.model || !canSendImages(att, snapshot)}
-                      onClick={submitPrompt}
-                    >
-                      {t("Send")}
-                    </button>
-                  </span>
-                )}
+                <span id="ai-send-wrap">
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    data-ai-send
+                    disabled={!snapshot.model || !canSendImages(att, snapshot)}
+                    onClick={submitPrompt}
+                  >
+                    {t("Send")}
+                  </button>
+                </span>
               </span>
             </div>
           </div>

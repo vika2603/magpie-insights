@@ -88,14 +88,14 @@ function dimension(v: unknown): number {
 
 /**
  * The images of a message: `raw` is its `images` field, each `{name, data, w, h, id?}` with the file's bytes as base64
- * in `data`; `kept` counts the images it reuses from earlier in the thread. An id the page chose is kept when it has
- * the right form, so the page shows its own copy at once. Throws a TextError (400) for one image too many, or for the
- * first that is not a PNG, JPEG, WebP or GIF image or is larger than AI_IMAGE_MAX_BYTES.
+ * in `data`. An id the page chose is kept when it has the right form, so the page shows its own copy at once. Throws a
+ * TextError (400) for one image too many, or for the first that is not a PNG, JPEG, WebP or GIF image or is larger than
+ * AI_IMAGE_MAX_BYTES.
  */
-export function parseImages(raw: unknown, kept = 0): IncomingImage[] {
+export function parseImages(raw: unknown): IncomingImage[] {
   if (raw === undefined || raw === null) return [];
   const list = Array.isArray(raw) ? raw : [raw];
-  if (list.length + kept > AI_IMAGE_MAX_COUNT) {
+  if (list.length > AI_IMAGE_MAX_COUNT) {
     throw new TextError(msg("A message takes up to {n} images"), { n: AI_IMAGE_MAX_COUNT }, 400);
   }
   const ids = new Set<string>();

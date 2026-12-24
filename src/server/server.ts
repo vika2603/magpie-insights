@@ -104,6 +104,7 @@ const FETCH_OPS: Record<string, OpName> = {
   "ai-chat": "ask",
   "ai-image": "image",
   "ai-stop": "stop",
+  "ai-continue": "continue",
   "ai-compact": "compact",
   "ai-delete": "delete",
   "ai-restore": "restore",
@@ -148,6 +149,15 @@ const NAV_OPS: NavOp[] = [
     when: (q) => q.get("stop") === "1",
     run: async (ops, q) => {
       await ops.table.stop({ q });
+    },
+  },
+  {
+    ai: true,
+    params: ["continue", "ae"],
+    when: (q) => q.get("continue") === "1",
+    // A refusal leaves the thread as it was on the page the redirect loads.
+    run: async (ops, q) => {
+      await ops.table.continue({ q });
     },
   },
   {

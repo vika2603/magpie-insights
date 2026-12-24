@@ -21,6 +21,7 @@ import type { PendingActionPlan } from "../tools/index.ts";
 import { debugFallback, safeErrorMessage } from "../util.ts";
 import { historyTokens } from "./history.ts";
 import { AiImages, IMAGE_BUDGET_BYTES, IMAGE_GRACE_MS, type IncomingImage } from "./images.ts";
+import { userItem } from "./messages.ts";
 import {
   IMAGE_TITLE,
   INTERRUPTED,
@@ -73,11 +74,15 @@ export type ActionOutcome =
   | { status: "declined"; message?: string }
   | { status: "stopped" };
 
-/** A message the user sent while the turn waited, with its images and the screen snapshot sent along with it. */
+/** A message the user sent, with its images and the screen snapshot sent along with it. */
 export interface HeldMessage {
   text: string;
   images?: AiImageRef[];
+  /** When it was sent, as the page shows it. */
+  at: string;
   viewport: string;
+  /** A stop came before the turn took it in: the history keeps it, unanswered. */
+  dropped?: boolean;
 }
 
 /** A running turn's wait for the user's decisions on the cards of one model reply; kept in memory only. */
@@ -86,13 +91,6 @@ export interface CardWait {
   ids: string[];
   /** Outcomes of the cards decided so far. */
   outcomes: Map<string, ActionOutcome>;
-  /**
-   * Messages sent meanwhile; once no card executes, they decline the cards still undecided. Those sent after the
-   * latest stop are a new request, which the next turn answers.
-   */
-  messages: HeldMessage[];
-  /** Messages a stop canceled before they were answered; the history keeps them, unanswered. */
-  dropped: HeldMessage[];
   /** Has the turn look at the wait again. */
   wake: () => void;
 }
@@ -123,6 +121,8 @@ export interface AiThread {
   actions: Map<string, AiAction>;
   /** The running turn's wait for the user's decisions, from its first card of a reply until they are all decided. */
   wait: CardWait | null;
+  /** Messages sent while the turn runs, until it takes them in (messages.ts); kept in memory only. */
+  held: HeldMessage[];
   /** Abort controller of the running turn; a turn whose controller was replaced stops writing. */
   ac: AbortController | null;
   /**
@@ -133,7 +133,8 @@ export interface AiThread {
   listeners: Set<AiListener>;
 }
 
-const shown = (text: string): string =>
+/** A thread's own texts, kept untranslated, in the reader's language; any other text as it is. */
+export const shown = (text: string): string =>
   text === NEW_TITLE || text === IMAGE_TITLE || text === INTERRUPTED || text === INTERRUPTED_WAIT ? t(text) : text;
 
 /** The directory of a threads file's images: beside it, named after it. */
@@ -156,6 +157,17 @@ export function waitsForUser(thread: AiThread): boolean {
 /** Whether a confirmed card of the thread runs or waits its turn under "Confirm all". */
 export const runsCard = (thread: AiThread): boolean =>
   [...thread.actions.values()].some((a) => a.status === "running" || a.status === "queued");
+
+/**
+ * Stops the thread's running turn. Everything it has not started is canceled: the cards still undecided, those
+ * "Confirm all" queued, and the messages it has not taken in, which stay in the thread unanswered. A card already
+ * executing finishes first; only messages sent after this stop are answered once it has.
+ */
+export function stopTurn(thread: AiThread): void {
+  if (!thread.running) return;
+  for (const m of thread.held) m.dropped = true;
+  thread.ac?.abort();
+}
 
 /** How long a deleted thread can be restored: the page's Undo window and a margin for its request to arrive. */
 const RESTORE_MS = AI_UNDO_DELETE_MS + 30_000;
@@ -360,7 +372,7 @@ export class AiStore {
   remove(id: unknown): boolean {
     const t = this.get(id);
     if (!t) return false;
-    if (t.running) t.ac?.abort();
+    stopTurn(t);
     this.threads.delete(t.id);
     const timer = setTimeout(() => {
       this.deleted.delete(t.id);
@@ -412,6 +424,7 @@ export class AiStore {
       items: [],
       actions: new Map(),
       wait: null,
+      held: [],
       ac: null,
       listeners: new Set(),
     };
@@ -468,6 +481,7 @@ export class AiStore {
       streamingText: t.streamingText,
       error: shown(t.error),
       items: this.showDashboard ? t.items.map((x) => this.shown(x)) : t.items,
+      held: t.held.map((m) => userItem(m)),
       updatedAt: new Date(t.updatedAt).toLocaleTimeString(localeTag(), { hour12: false }),
     };
   }

@@ -501,8 +501,8 @@ test("a message sent after Stop while a confirmed card executes is a new request
   assert.equal(toolResults(requests[1])[0].status, "succeeded", "the stopped turn kept the card's outcome");
   assert.deepEqual(requests[1].at(-1), { role: "user", content: "what is my spend today?" });
   assert.deepEqual(
-    th.items.map((x) => (x.role === "user" ? x.text : x.role)),
-    ["issue a key for ci", "action", "what is my spend today?", "assistant"],
+    th.items.map((x) => (x.role === "user" ? x.text : (x.kind ?? x.role))),
+    ["issue a key for ci", "action", "stopped", "what is my spend today?", "assistant"],
   );
   assert.equal(th.items.at(-1).text, "You spent $3 today.");
   assert.equal(events.filter((name) => name === "done").length, 1, "the thread's stream runs on to the answer");
@@ -656,8 +656,8 @@ test("a Stop cancels the messages sent before it while a card executes: Send the
     assert.equal(run.th.running, false);
     assert.deepEqual(run.issued, ["ci"], `${at}: the card that executed finished`);
     assert.deepEqual(
-      run.th.items.map((x) => (x.role === "user" ? x.text : x.role)),
-      ["issue a key for ci", "action", "what is my spend today?"],
+      run.th.items.map((x) => (x.role === "user" ? x.text : (x.kind ?? x.role))),
+      ["issue a key for ci", "action", "what is my spend today?", "stopped"],
       `${at}: the message stays in the thread as sent`,
     );
 
@@ -674,16 +674,23 @@ test("a Stop cancels the messages sent before it while a card executes: Send the
   }
 });
 
-test("a message held by a waiting turn reaches the pages following it at once, before any answer", async () => {
+test("a message sent while a card executes reaches the pages following the turn at once, as held until the turn takes it in", async () => {
   const run = await executing([{ toolCalls: [issueCall("w1", "ci")] }, { text: "You spent $3 today." }]);
   const seen = [];
   run.th.listeners.add((name, data) => {
+    if (name === "held") seen.push([name, data.messages.map((m) => m.text)]);
     if (name === "user" || name === "assistant_done") seen.push([name, data.text]);
   });
   await run.send("what is my spend today?");
-  assert.deepEqual(seen, [["user", "what is my spend today?"]]);
+  assert.deepEqual(seen, [["held", ["what is my spend today?"]]]);
+  assert.deepEqual(
+    run.store.serialize(run.th).held.map((m) => m.text),
+    ["what is my spend today?"],
+    "a page that opens now shows it too",
+  );
   await run.finish();
-  assert.deepEqual(seen, [
+  assert.deepEqual(seen.slice(1), [
+    ["held", []],
     ["user", "what is my spend today?"],
     ["assistant_done", "You spent $3 today."],
   ]);

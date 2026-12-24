@@ -1,4 +1,4 @@
-import type { AiImageRef, AiItem, AiModelFit, AiQuickPrompt, AiStorageFault } from "../shared/types";
+import type { AiItem, AiModelFit, AiQuickPrompt, AiStorageFault, AiUserItem } from "../shared/types";
 import type { PendingImage } from "./aiImages";
 import type { LiveStream } from "./aiLive";
 
@@ -21,6 +21,8 @@ export interface AiThread {
   streamingText?: string;
   error?: string;
   items: AiItem[];
+  /** Messages sent while the turn runs that it has not read yet. */
+  held?: AiUserItem[];
 }
 
 /** The composer's context meter: tokens of the chat's history, its budget, and whether it compacts on its own. */
@@ -62,13 +64,12 @@ export interface AiBridgeSnapshot {
 }
 
 export interface AiBridgeActions {
-  /**
-   * Sends a message with its images: new ones carry their bytes, and references to images the thread already has are
-   * sent again. Resolves false when it was not sent.
-   */
-  send: (text: string, images?: readonly (PendingImage | AiImageRef)[]) => Promise<boolean>;
+  /** Sends a message with its images; the running turn takes it in, if one runs. Resolves false when it was not sent. */
+  send: (text: string, images?: readonly PendingImage[]) => Promise<boolean>;
   switchModel: (model: string) => void;
   stop: () => void;
+  /** Goes on where a stop or a failure ended the last turn. */
+  resume: () => void;
   approveAction: (actionId: string, approve: boolean) => void;
   batchAction: (approve: boolean) => void;
   /** Plans the inverse of a done action as a new card to confirm. */

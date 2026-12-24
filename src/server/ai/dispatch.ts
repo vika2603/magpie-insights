@@ -18,10 +18,9 @@ import {
 } from "../tools/index.ts";
 import { safeErrorMessage } from "../util.ts";
 import { cancelWaitingCards } from "./actions.ts";
-import { pushUserMessage } from "./history.ts";
-import { userContent } from "./images.ts";
+import { addMessages, takeHeld } from "./messages.ts";
 import { isCurrent, stopped, type TurnRun } from "./run.ts";
-import type { ActionOutcome, AiAction, AiThread, CardWait, HeldMessage } from "./store.ts";
+import type { ActionOutcome, AiAction, AiThread, CardWait } from "./store.ts";
 
 /**
  * How long a turn waits without a decision on its cards before it ends, so a thread nobody answers does not stay
@@ -51,6 +50,8 @@ function parseArgs(raw: string | undefined): ToolArgs | null {
 
 const BROKEN_ARGS =
   "The arguments of this call are not a complete JSON object, so nothing ran. Call the tool again with all of its arguments.";
+const CUT_CALL =
+  "Your reply reached its length limit inside this call, so it did not run. Send it again with shorter arguments, or split it into several calls.";
 
 /** Adds a call's result to the model's history. */
 function answer(th: AiThread, tc: ToolCall, result: unknown): ChatMessage {
@@ -186,6 +187,7 @@ async function uiTool(run: TurnRun, { tc, name, args }: Call): Promise<boolean> 
     ctx.store.emit(th, "visual", shown);
     toolResp = reply;
   } catch (e) {
+    if (!isCurrent(run)) return false;
     toolResp = { error: safeErrorMessage(e) };
   }
   answer(th, tc, toolResp);
@@ -225,9 +227,10 @@ async function writeTool(run: TurnRun, { tc, name, args }: Call, cards: Map<stri
     th.items.push(cardItem);
     store.emit(th, "action", cardItem);
     cards.set(action.actionId, { action, reply: answer(th, tc, openResult(action)) });
-    th.wait ??= { ids: [], outcomes: new Map(), messages: [], dropped: [], wake: () => {} };
+    th.wait ??= { ids: [], outcomes: new Map(), wake: () => {} };
     th.wait.ids.push(action.actionId);
   } catch (e) {
+    if (!isCurrent(run)) return false;
     answer(th, tc, { error: safeErrorMessage(e) });
   }
   return true;
@@ -235,25 +238,31 @@ async function writeTool(run: TurnRun, { tc, name, args }: Call, cards: Map<stri
 
 /**
  * Answers a step's tool calls in order, each result added to the history so it stays paired whenever it is saved: a
- * write call's says its card is open until the user decides. A stop answers the calls left with an error, and a newer
- * turn owning the thread ends it at once. Gives the cards planned.
+ * write call's says its card is open until the user decides. With `cut`, the reply stopped at its length limit: its
+ * last call may lack arguments that no check can miss, so it does not run. Ends early once the turn no longer owns the
+ * thread, and a stop that waits for a card answers the calls left with an error. Gives the cards planned.
  */
-export async function dispatchTools(run: TurnRun, calls: readonly ToolCall[]): Promise<Map<string, PlannedCard>> {
+export async function dispatchTools(
+  run: TurnRun,
+  calls: readonly ToolCall[],
+  cut = false,
+): Promise<Map<string, PlannedCard>> {
   const { th } = run;
   const cards = new Map<string, PlannedCard>();
-  for (const tc of calls) {
+  for (const [i, tc] of calls.entries()) {
     if (!isCurrent(run)) break;
     if (run.ac.signal.aborted) {
       // Still answered so the assistant message's tool_calls stay paired.
-      answer(th, tc, { error: "The user aborted this turn" });
+      answer(th, tc, { error: "The user stopped this turn before this call ran." });
       continue;
     }
     const name = tc.function.name;
     const args = parseArgs(tc.function.arguments);
-    if (!args) {
-      // An upstream may refuse a history that holds arguments it cannot parse.
-      tc.function.arguments = "{}";
-      answer(th, tc, { error: BROKEN_ARGS });
+    // An upstream may refuse a history that holds arguments it cannot parse.
+    if (!args) tc.function.arguments = "{}";
+    const cutHere = cut && i === calls.length - 1;
+    if (!args || cutHere) {
+      answer(th, tc, { error: cutHere ? CUT_CALL : BROKEN_ARGS });
       continue;
     }
     const call: Call = { tc, name, args, label: TOOL_LABELS[name] ? t(TOOL_LABELS[name]) : name };
@@ -289,8 +298,8 @@ export async function awaitDecisions(run: TurnRun, wait: CardWait, answer: () =>
         return status === "running" || status === "queued";
       });
       if (stopped(run)) cancelWaitingCards(store, th, wait, { status: "stopped" });
-      else if (!executing && wait.messages.length) {
-        const message = wait.messages.map((m) => m.text || "(images only)").join("\n\n");
+      else if (!executing && th.held.length) {
+        const message = th.held.map((m) => m.text || "(images only)").join("\n\n");
         cancelWaitingCards(store, th, wait, { status: "declined", message });
       }
       answer();
@@ -321,29 +330,25 @@ export async function awaitDecisions(run: TurnRun, wait: CardWait, answer: () =>
   }
 }
 
-/**
- * How a step's wait for the user's decisions ended: a newer turn owns the thread; the user stopped the turn, with the
- * messages sent after that stop, which the next turn answers; or every card was decided, or the wait ran out, and the
- * messages sent meanwhile are in the history.
- */
-export type CardsSettled =
-  | { end: "gone" }
-  | { end: "stopped"; carried: HeldMessage[] }
-  | {
-      end: "decided";
-      /** CONFIRM_WAIT_MS passed without a decision; the undecided cards stay open. */
-      expired: boolean;
-      /** A confirmed card restarted magpie, which serves this turn's own requests: no model step follows it. */
-      restarted: boolean;
-    };
+/** How a step's wait for the user's decisions ended, the messages sent meanwhile then in the history. */
+export interface CardsSettled {
+  /** CONFIRM_WAIT_MS passed without a decision; the undecided cards stay open. */
+  expired: boolean;
+  /** A confirmed card restarted magpie, which serves this turn's own requests: no model step follows it. */
+  restarted: boolean;
+}
 
-/** Waits for the user's decisions on the cards of `wait`, rewriting each card's result in the history as it comes. */
+/**
+ * Waits for the user's decisions on the cards of `wait`, rewriting each card's result in the history as it comes. Null
+ * once the user stopped the turn.
+ */
 export async function settleCards(
   run: TurnRun,
   wait: CardWait,
   cards: ReadonlyMap<string, PlannedCard>,
-): Promise<CardsSettled> {
-  const { th, ac } = run;
+): Promise<CardsSettled | null> {
+  const { th } = run;
+  const { store } = run.ctx;
   const expired = await awaitDecisions(run, wait, () => {
     for (const [id, { action, reply }] of cards) {
       const outcome = wait.outcomes.get(id);
@@ -351,20 +356,9 @@ export async function settleCards(
     }
   });
   th.wait = null;
-  run.ctx.store.save();
-  if (!isCurrent(run)) return { end: "gone" };
-  if (ac.signal.aborted) {
-    if (wait.dropped.length) {
-      for (const m of wait.dropped) th.messages.push({ role: "user", content: userContent(m.text, m.images) });
-      const what = wait.dropped.length > 1 ? "messages above were" : "message above was";
-      th.messages.push({
-        role: "user",
-        content: `[System notice] The user stopped the turn before the ${what} answered; answer only if the user asks again.`,
-      });
-    }
-    return { end: "stopped", carried: wait.messages };
-  }
-  for (const m of wait.messages) pushUserMessage(th, m);
+  store.save();
+  if (stopped(run)) return null;
+  addMessages(store, th, takeHeld(store, th));
   const restarted = [...cards.values()].some(({ action }) => restartedBy(action, wait.outcomes.get(action.actionId)));
-  return { end: "decided", expired, restarted };
+  return { expired, restarted };
 }

@@ -47,7 +47,7 @@ export function registerAiPageTests(): void {
     await waitFor(() =>
       evalIn<boolean>(`Boolean(document.querySelector(".ai-stream")?.textContent?.includes("test passed"))`),
     );
-    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-ai-send]"))`));
+    await waitFor(() => evalIn<boolean>(`!document.querySelector("[data-ai-stop]")`));
     // Counts the Markdown parses of the finished reply: each one splits its text into lines.
     await evalIn(`(() => {
       window.__parses = 0;
@@ -64,7 +64,7 @@ export function registerAiPageTests(): void {
     await waitFor(
       () =>
         evalIn<boolean>(
-          `Boolean(document.querySelector(".ai-stream")?.textContent?.includes("Part five.") && document.querySelector("[data-ai-send]"))`,
+          `Boolean(document.querySelector(".ai-stream")?.textContent?.includes("Part five.") && !document.querySelector("[data-ai-stop]"))`,
         ),
       8000,
     );
@@ -868,7 +868,7 @@ export function registerAiPageTests(): void {
     await waitFor(
       () =>
         evalIn<boolean>(
-          `document.querySelector(".ai-stream")?.textContent.includes("I see 4 images.") && Boolean(document.querySelector("[data-ai-send]"))`,
+          `document.querySelector(".ai-stream")?.textContent.includes("I see 4 images.") && !document.querySelector("[data-ai-stop]")`,
         ),
       8000,
     );
@@ -1119,7 +1119,7 @@ export function registerAiPageTests(): void {
       await waitFor(
         () =>
           evalIn<boolean>(
-            `document.querySelectorAll(".ai-stream .ai-msg-bot").length === ${n + 1} && Boolean(document.querySelector("[data-ai-send]"))`,
+            `document.querySelectorAll(".ai-stream .ai-msg-bot").length === ${n + 1} && !document.querySelector("[data-ai-stop]")`,
           ),
         8000,
       );
@@ -1241,7 +1241,7 @@ export function registerAiPageTests(): void {
       await waitFor(
         () =>
           evalIn<boolean>(
-            `Boolean(document.querySelector(".ai-stream .ai-msg-bot")) && Boolean(document.querySelector("[data-ai-send]"))`,
+            `Boolean(document.querySelector(".ai-stream .ai-msg-bot")) && !document.querySelector("[data-ai-stop]")`,
           ),
         8000,
       );

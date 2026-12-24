@@ -529,14 +529,15 @@ export interface AiAssistantItem {
 
 /**
  * A line about the conversation rather than a message in it: its earlier part was compacted into `summary`, a
- * compaction failed and left it as it was, or a reply stopped at its length limit.
+ * compaction failed and left it as it was, a reply stopped at its length limit, or the turn ended before its answer,
+ * as the user stopped it or it failed.
  */
 export interface AiNoticeItem {
   role: "notice";
-  kind: "compacted" | "compact_failed" | "cut";
+  kind: "compacted" | "compact_failed" | "cut" | "stopped" | "failed";
   /** The summary that took the earlier conversation's place. */
   summary?: string;
-  /** Why the compaction failed. */
+  /** Why the compaction or the turn failed. */
   error?: string;
   /** Rough tokens of the conversation before and after the compaction. */
   before?: number;
@@ -580,6 +581,8 @@ export interface AiThreadView {
   streamingText: string;
   error: string;
   items: AiItem[];
+  /** Messages sent while the turn runs, which it has not taken in yet; they join the items once it does. */
+  held: AiUserItem[];
   updatedAt: string;
 }
 
@@ -632,6 +635,7 @@ export interface AiStorageFault {
 /** Events of a running turn, sent as SSE or as `window.__aiEv` calls in a streamed page. */
 export type AiEventName =
   | "thread"
+  | "held"
   | "user"
   | "status"
   | "delta"

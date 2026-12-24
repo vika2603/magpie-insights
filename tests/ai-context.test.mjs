@@ -424,14 +424,17 @@ function cutThen(then) {
     models: async () => ["m"],
     chatStream: async (opts) => {
       requests.push(structuredClone(opts.messages));
-      return requests.length === 1 ? { text: "First part, ", toolCalls: [], finishReason: "length" } : then(opts);
+      if (requests.length > 1) return then(opts);
+      opts.onDelta("First part, ");
+      return { text: "First part, ", toolCalls: [], finishReason: "length" };
     },
   });
   return { magpie, requests };
 }
 
-test("a continuation that fails shows the first part with the line saying it was cut, and the history ends on that part", async () => {
-  const { magpie, requests } = cutThen(async () => {
+test("a continuation that fails shows all that came with the line saying it was cut, and the history ends on that", async () => {
+  const { magpie, requests } = cutThen(async ({ onDelta }) => {
+    onDelta("and some more");
     throw new Error("upstream reset");
   });
   const th = startAgentTurn({
@@ -447,20 +450,21 @@ test("a continuation that fails shows the first part with the line saying it was
   assert.deepEqual(
     th.items.filter((x) => x.role !== "user").map((x) => [x.role, x.text ?? x.kind]),
     [
-      ["assistant", "First part, "],
+      ["assistant", "First part, and some more"],
       ["notice", "cut"],
     ],
   );
-  assert.deepEqual(th.messages.at(-1), { role: "assistant", content: "First part, " });
+  assert.deepEqual(th.messages.at(-1), { role: "assistant", content: "First part, and some more" });
   assert.ok(!th.messages.some((m) => String(m.content).includes("stopped at the length limit")), "no notice left");
   assert.equal(th.error, "");
 });
 
-test("a stop during a continuation leaves the first part shown and no notice asking to go on at the history's end", async () => {
+test("a stop during a continuation keeps both parts as one reply, and no line that asks to go on", async () => {
   let asked = false;
   const { magpie } = cutThen(
-    ({ signal }) =>
+    ({ signal, onDelta }) =>
       new Promise((_, reject) => {
+        onDelta("and some more");
         asked = true;
         signal.addEventListener("abort", () => reject(new Error("Stopped")), { once: true });
       }),
@@ -476,11 +480,13 @@ test("a stop during a continuation leaves the first part shown and no notice ask
   await until(() => asked, "the continuation is asked for");
   stopTurn(th);
   await until(() => !th.running, "the turn ends");
-  assert.deepEqual(th.messages.at(-1), { role: "assistant", content: "First part, " });
+  assert.deepEqual(th.messages.at(-2), { role: "assistant", content: "First part, and some more" });
   assert.ok(!th.messages.some((m) => String(m.content).includes("stopped at the length limit")));
   assert.deepEqual(
     th.items.filter((x) => x.role !== "user").map((x) => [x.role, x.text ?? x.kind]),
-    [["assistant", "First part, "]],
-    "a stop says nothing more",
+    [
+      ["assistant", "First part, and some more"],
+      ["notice", "stopped"],
+    ],
   );
 });

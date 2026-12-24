@@ -6,7 +6,8 @@ import { t } from "../../shared/i18n.ts";
 import type { AiNoticeItem } from "../../shared/types.ts";
 import type { ChatMessage, Magpie } from "../magpie.ts";
 import { safeErrorMessage } from "../util.ts";
-import { historyTokens, isUserMessage, roughTokens, SNAPSHOT_MARK, SYSTEM_NOTICE } from "./history.ts";
+import { historyTokens, isUserMessage, roughTokens, SNAPSHOT_MARK } from "./history.ts";
+import { SYSTEM_NOTICE } from "./notices.ts";
 import type { AiThread } from "./store.ts";
 
 /** The share of its budget a history reaches before it is compacted on its own. */

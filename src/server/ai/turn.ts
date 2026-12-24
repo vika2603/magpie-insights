@@ -3,10 +3,12 @@
 // A write call shows its card and waits, outside any model request, until the user decides; its result
 // then carries the outcome and the turn goes on. Every step is pushed to the thread's listeners. The turn's
 // state and model calls are in run.ts, its tool calls and the wait for cards in dispatch.ts.
-import { t } from "../../shared/i18n.ts";
-import type { AiImageRef, FilterState } from "../../shared/types.ts";
+import { msg, t } from "../../shared/i18n.ts";
+import type { AiImageRef, AiNoticeItem, FilterState } from "../../shared/types.ts";
+import { withLang } from "../lang.ts";
 import type { Ledger } from "../ledger.ts";
 import type { Magpie } from "../magpie.ts";
+import { TextError } from "../magpie.ts";
 import type { SessionReader } from "../sessions.ts";
 import { noteSessionHistory, UI_TOOLS } from "../tools/index.ts";
 import { debugFallback, maskKeys, safeErrorMessage } from "../util.ts";
@@ -19,9 +21,20 @@ import {
   HISTORY_CAP,
   historyTokens,
   MAX_MESSAGES,
-  pushUserMessage,
+  pushSteeredMessage,
   trimMessages,
 } from "./history.ts";
+import { addMessages, clock, holdMessage, takeHeld } from "./messages.ts";
+import {
+  ANSWER_NOW,
+  BROKE_OFF,
+  GO_ON_PAST_NOTE,
+  goOnNotice,
+  ranOut,
+  STOPPED_REPLY,
+  STOPPED_TURN,
+  stoppedBefore,
+} from "./notices.ts";
 import { buildSystemPrompt, pickDefaultModel } from "./prompt.ts";
 import {
   compactHistory,
@@ -29,14 +42,15 @@ import {
   modelStep,
   nearFull,
   newRun,
+  showNotice,
+  showReply,
   sizeRequests,
   stopped,
   type TurnRun,
   trimmed,
-  userItem,
 } from "./run.ts";
 import type { AiStore, AiThread, HeldMessage } from "./store.ts";
-import { waitsForUser } from "./store.ts";
+import { shown } from "./store.ts";
 import { IMAGE_TITLE } from "./threadsFile.ts";
 
 /**
@@ -107,15 +121,11 @@ export type TurnContext = Pick<
 >;
 
 /**
- * Starts a turn in the background and returns its thread at once. A new turn on a running thread
- * aborts the old one; the old turn then stops touching the thread (see `isCurrent`). A message sent
- * while the running turn waits for the user's decisions on its cards goes to that turn instead: once
- * no card executes, it declines the cards still undecided, and the same turn goes on with it.
+ * Sends a message to a thread and returns the thread at once: it starts a turn in the background, or, while one runs,
+ * goes to that turn, which takes it in before its next request (runSteps). A turn that waits for the user's decisions
+ * on its cards declines those still undecided with it.
  */
 export function startAgentTurn({
-  magpie,
-  ledger,
-  store,
   threadId = "",
   userText,
   images = [],
@@ -123,74 +133,55 @@ export function startAgentTurn({
   effort,
   scope = null,
   scopeLabel = "",
-  canWrite = false,
-  bin,
-  sessions,
   viewport = "",
-  autoCompact,
-  webTools = false,
+  ...ctx
 }: AgentTurnOptions): AiThread {
+  const { store, canWrite = false, webTools = false } = ctx;
   const text = String(userText || "")
     .trim()
     .slice(0, 12000);
-  let thread = threadId ? store.get(threadId) : null;
-  if (!text && !images.length) return thread || store.create({ model, scope, scopeLabel });
-  if (!thread) thread = store.create({ model, scope, scopeLabel });
+  const known = threadId ? store.get(threadId) : null;
+  if (!text && !images.length) return known || store.create({ model, scope, scopeLabel });
+  const th = known || store.create({ model, scope, scopeLabel });
   const message: HeldMessage = {
     text,
+    at: clock(),
     viewport: viewport ? maskKeys(String(viewport)).trim().slice(0, 8000) : "",
     ...(images.length ? { images } : {}),
   };
-  const wait = waitsForUser(thread) ? thread.wait : null;
-  if (wait) {
-    const item = userItem(text, images);
-    thread.items.push(item);
-    // Another page following the turn shows the message where it was sent, before any answer.
-    store.emit(thread, "user", item);
-    wait.messages.push(message);
-    wait.wake();
-    store.touch(thread);
-    return thread;
+  if (th.running) {
+    holdMessage(store, th, message);
+    return th;
   }
-  if (thread.running) thread.ac?.abort();
-  const th = thread;
-
   if (model) th.model = model;
   if (effort !== undefined) th.effort = effort;
   if (th.items.length === 0) th.title = text ? text.slice(0, 24) + (text.length > 24 ? "…" : "") : IMAGE_TITLE;
-  th.items.push(userItem(text, images));
-
-  if (th.messages.length === 0) {
+  leaveError(th);
+  if (th.messages.length === 0)
     th.messages.push({ role: "system", content: buildSystemPrompt(canWrite, th.scopeLabel, webTools) });
-  }
   ensurePairedMessages(th.messages);
   declineOpenCards(store, th);
-  pushUserMessage(th, message);
-  runTurn(th, { magpie, ledger, store, canWrite, bin, sessions, autoCompact, webTools });
+  addMessages(store, th, [message]);
+  runTurn(th, ctx);
   return th;
 }
 
-/**
- * Stops the thread's running turn. Everything it has not started is canceled: the cards still undecided, those
- * "Confirm all" queued, and the messages held while a card executed, which stay in the thread unanswered. A card
- * already executing finishes first; only messages sent after this stop are answered once it has.
- */
-export function stopTurn(thread: AiThread): void {
-  if (!thread.running) return;
-  const wait = thread.wait;
-  if (wait) {
-    wait.dropped.push(...wait.messages.splice(0));
-    wait.wake();
-  }
-  thread.ac?.abort();
+/** Leaves the last turn's failure in the thread as a line, as the thread goes on and shows it no more. */
+function leaveError(th: AiThread): void {
+  if (!th.error) return;
+  const line: AiNoticeItem = { role: "notice", kind: "failed", error: shown(th.error), at: clock() };
+  th.items.push(line);
 }
 
 export type ContinueOptions = TurnContext & { threadId: string };
 
+/** Whether the user has a card of the thread to decide that the model planned; an undo card is the user's own. */
+const hasOpenCard = (th: AiThread): boolean =>
+  [...th.actions.values()].some((a) => ["pending", "queued", "running"].includes(a.status) && !a.undoOf);
+
 /**
  * Lets the model answer the outcome notes of cards no turn waited for, without a new user message, once the user
- * has decided every card the model planned; an undo card, which the user asked for, does not hold it back. Returns
- * the thread when a turn started.
+ * has decided every card the model planned. Returns the thread when a turn started.
  */
 export function continueAfterActions({ threadId, ...ctx }: ContinueOptions): AiThread | null {
   const th = ctx.store.get(threadId);
@@ -200,20 +191,53 @@ export function continueAfterActions({ threadId, ...ctx }: ContinueOptions): AiT
     if (th.compacting) th.compacting.owed = true;
     return null;
   }
-  const undecided = new Set(["pending", "queued", "running"]);
-  for (const a of th.actions.values()) if (undecided.has(a.status) && !a.undoOf) return null;
+  if (hasOpenCard(th)) return null;
   ensurePairedMessages(th.messages);
   runTurn(th, ctx);
   return th;
+}
+
+/** A thread whose turn runs, or why none does. */
+export type Started = { thread: AiThread } | { error: string };
+
+const expiredThread = (): string => t("This conversation has expired. Please start a new one.");
+
+/**
+ * Goes on where a stop or a failure ended the last turn, as the page's Continue and Retry ask, with the model and
+ * effort picked meanwhile: on the history as it is, so nothing is asked twice and no result is read again.
+ */
+export function resumeTurn({
+  threadId,
+  model = "",
+  effort,
+  ...ctx
+}: ContinueOptions & { model?: string; effort?: string }): Started {
+  const th = ctx.store.get(threadId);
+  if (!th) return { error: expiredThread() };
+  // Another page asked first.
+  if (th.running) return { thread: th };
+  if (hasOpenCard(th)) return { error: t("Confirm or cancel the open card first.") };
+  ensurePairedMessages(th.messages);
+  const last = th.messages.at(-1);
+  if (!last || last.role === "assistant")
+    return { error: t("There is nothing to continue: the last reply is complete.") };
+  const goOn = goOnNotice(th.messages);
+  if (goOn) th.messages.push({ role: "user", content: goOn });
+  if (model) th.model = model;
+  if (effort !== undefined) th.effort = effort;
+  // Under a reply that was cut off, the line says why it reads on in another one.
+  if (th.items.at(-1)?.role === "assistant") leaveError(th);
+  runTurn(th, ctx);
+  return { thread: th };
 }
 
 /**
  * Compacts the thread's history now, keeping its last turn, as the page's "Compact now" asks: in the background, as a
  * turn that calls no tool and ends once the summary is in. An error when the thread runs or has nothing to compact.
  */
-export function compactNow({ threadId, ...ctx }: ContinueOptions): { thread: AiThread } | { error: string } {
+export function compactNow({ threadId, ...ctx }: ContinueOptions): Started {
   const th = ctx.store.get(threadId);
-  if (!th) return { error: t("This conversation has expired. Please start a new one.") };
+  if (!th) return { error: expiredThread() };
   if (th.running) return { error: t("Wait for the reply to finish, or stop it, before compacting the conversation.") };
   ensurePairedMessages(th.messages);
   if (!compactionPlan(th.messages, Number.POSITIVE_INFINITY, { keep: 1, open: openCalls(th) }))
@@ -222,28 +246,7 @@ export function compactNow({ threadId, ...ctx }: ContinueOptions): { thread: AiT
   return { thread: th };
 }
 
-/** How a turn's steps ended, which decides whether it answers once more without tools. */
-export interface StepsEnd {
-  /** The last step called tools. */
-  calledTools: boolean;
-  /** The last step called a tool whose result the model is still to read: anything but a chart. */
-  readsResults: boolean;
-  /** The last step's reply had text beside its calls. */
-  hadText: boolean;
-  /** The last step waited for the user's decisions on its cards. */
-  waited: boolean;
-  /** Why the turn stopped calling tools before the model was done: its steps ran out, or its history filled. */
-  cutOff: "steps" | "room" | null;
-  /** The last step's wait ran out without a decision (CONFIRM_WAIT_MS). */
-  expired: boolean;
-  /** A confirmed card restarted magpie, which serves this turn's own requests: no model step follows it. */
-  restarted: boolean;
-  /** Messages sent after a stop while a confirmed card still ran; the next turn answers them. */
-  carried: HeldMessage[];
-}
-
-const GO_ON_PAST_NOTE =
-  "[System notice] Your reply ended the turn but says what you are about to do. Do it now: call the tools you need, or give the whole answer.";
+const EMPTY_REPLY = msg("The model returned an empty reply");
 
 /** Picks the turn's model, the thread's or else magpie's default, and sizes its requests to the model's listing. */
 async function sizeTurn(run: TurnRun): Promise<void> {
@@ -258,7 +261,9 @@ async function sizeTurn(run: TurnRun): Promise<void> {
     if (isCurrent(run)) th.model = run.model;
   }
   if (!run.model)
-    throw new Error(t("No models are available in magpie. Enable at least one provider or model in magpie first."));
+    throw new TextError(
+      msg("No models are available in magpie. Enable at least one provider or model in magpie first."),
+    );
   const listed = await modelEntry(magpie, run.model);
   run.room = listed;
   sizeRequests(run);
@@ -267,124 +272,162 @@ async function sizeTurn(run: TurnRun): Promise<void> {
 }
 
 /**
+ * How a turn's steps ended: with the model's answer, or a wait for cards that ran out; as its steps or its history's
+ * room ran out before the model was done; or with a card that restarted magpie, which serves the turn's own requests.
+ */
+type StepsEnd = "done" | "steps" | "room" | "restarted";
+
+/** What the model has in hand once a step with tools is over. */
+interface StepLeft {
+  /** The reply's text beside its calls. */
+  text: string;
+  /** Results it is still to read, anything but a chart; decisions on its cards; or a message sent meanwhile. */
+  unread: boolean;
+}
+
+/**
+ * What an empty reply means: the line that asks the model once more, or null when the turn may end on it, as its words
+ * stood beside the last calls or its chart says it all. Throws when the user is owed an answer that does not come.
+ */
+function afterEmpty(left: StepLeft | null, nudged: boolean): string | null {
+  if (left && !(left.unread && left.text.trim().length <= NOTE_CHARS)) return null;
+  if (!left || nudged) throw new TextError(EMPTY_REPLY);
+  return ANSWER_NOW;
+}
+
+/**
  * Runs the model's steps with tools until it answers without them or is stopped, or until its steps or the history's
- * room run out. Compacts the history once on its way when it nears its budget, and waits for the user's decisions on
- * the cards a step planned before the next.
+ * room run out. Before each it compacts the history, once a turn, when that nears its budget, and takes in what the
+ * user sent meanwhile; after each it waits for the user's decisions on the cards the step planned.
  */
 async function runSteps(run: TurnRun): Promise<StepsEnd> {
   const { th } = run;
-  const end: StepsEnd = {
-    calledTools: false,
-    readsResults: false,
-    hadText: false,
-    waited: false,
-    cutOff: null,
-    expired: false,
-    restarted: false,
-    carried: [],
-  };
-  // Whether the turn has called a tool, whether it was already asked once to go on past a progress note, and whether
-  // it compacted its history on its way, which it does at most once.
-  let usedTools = false;
+  const { store } = run.ctx;
+  let left: StepLeft | null = null;
+  // Once a turn, a reply that is no answer yet is asked to go on.
   let nudged = false;
-  let compactedOnWay = false;
-  for (let step = 0; step < MAX_STEPS; step++) {
-    if (stopped(run)) break;
-    if (step > 0 && !compactedOnWay && nearFull(run)) {
-      compactedOnWay = true;
-      await compactHistory(run, false);
-      if (stopped(run)) break;
+  let compacted = false;
+  for (let step = 0; ; step++) {
+    if (step === MAX_STEPS) return "steps";
+    if (step > 0) {
+      if (!compacted && nearFull(run)) {
+        compacted = true;
+        await compactHistory(run, 2);
+        if (stopped(run)) return "done";
+      }
+      if (historyTokens(trimmed(run)) > run.budget) return "room";
+      const sent = takeHeld(store, th);
+      addMessages(store, th, sent, pushSteeredMessage);
+      if (sent.length) left = { text: "", unread: true };
     }
-    if (step > 0 && historyTokens(trimmed(run)) > run.budget) {
-      end.cutOff = "room";
-      break;
-    }
-    const label =
+    const res = await modelStep(
+      run,
+      run.tools,
       step === 0
         ? t("Waiting for {model} to respond…", { model: run.model })
-        : t("Analyzing tool results (step {step})…", { step: step + 1 });
-    const res = await modelStep(run, run.tools, label);
-    if (stopped(run)) break;
-    end.calledTools = Boolean(res.toolCalls?.length);
-    end.readsResults = (res.toolCalls || []).some((tc) => !UI_TOOLS.has(tc.function.name));
-    end.hadText = Boolean(res.text);
-    if (end.calledTools && step === MAX_STEPS - 1) end.cutOff = "steps";
-    end.waited = false;
-    if (!end.calledTools) {
-      // A model sometimes closes on what it is about to do and stops; once a turn, it is asked to go on.
-      if (usedTools && !nudged && step < MAX_STEPS - 1 && readsAsProgressNote(res.text || "")) {
-        nudged = true;
-        th.messages.push({ role: "user", content: GO_ON_PAST_NOTE });
-        continue;
-      }
-      break;
+        : t("Analyzing tool results (step {step})…", { step: step + 1 }),
+    );
+    if (stopped(run)) return "done";
+    if (!res.toolCalls.length) {
+      let nudge = res.text.trim() ? null : afterEmpty(left, nudged);
+      // A model sometimes closes on what it is about to do and stops.
+      if (!nudge && left && !nudged && readsAsProgressNote(res.text)) nudge = GO_ON_PAST_NOTE;
+      if (!nudge) return "done";
+      nudged = true;
+      th.messages.push({ role: "user", content: nudge });
+      continue;
     }
-    usedTools = true;
-
-    const cards = await dispatchTools(run, res.toolCalls);
-    if (!isCurrent(run)) break;
-    const wait = th.wait;
-    if (!wait) continue;
-    const settled = await settleCards(run, wait, cards);
-    if (settled.end === "gone") break;
-    if (settled.end === "stopped") {
-      end.carried = settled.carried;
-      break;
-    }
-    end.expired = settled.expired;
-    end.restarted = settled.restarted;
-    if (end.expired || end.restarted) break;
-    end.waited = true;
+    const cards = await dispatchTools(run, res.toolCalls, res.cut);
+    if (!isCurrent(run)) return "done";
+    const settled = th.wait ? await settleCards(run, th.wait, cards) : undefined;
+    if (settled === null || settled?.expired) return "done";
+    if (settled?.restarted) return "restarted";
+    left = {
+      text: res.text,
+      unread: Boolean(settled) || res.toolCalls.some((tc) => !UI_TOOLS.has(tc.function.name)),
+    };
   }
-  return end;
+}
+
+/** Asks once more without tools when a turn's steps or its history's room ran out, so what it found is answered. */
+export async function closingSummary(run: TurnRun, why: "steps" | "room"): Promise<void> {
+  run.th.messages.push({ role: "user", content: ranOut(why, MAX_STEPS) });
+  const res = await modelStep(run, null, t("Preparing final summary…"));
+  if (!stopped(run) && !res.text.trim()) throw new TextError(EMPTY_REPLY);
+}
+
+/** How a turn ended: its steps ran to their end, the user stopped it, it failed, or a card restarted magpie. */
+type TurnEnd = "done" | "stopped" | "failed" | "restarted";
+
+/**
+ * Keeps what the page has shown of a reply that a stop or a failure cut off, and tells the model so: a stop always, as
+ * a model otherwise takes the stopped task up again with the next message.
+ */
+function keepCutReply(run: TurnRun, how: "stopped" | "failed", dropped: readonly HeldMessage[]): void {
+  const { th, ctx } = run;
+  const text = th.streamingText;
+  const tell = (content: string): void => void th.messages.push({ role: "user", content });
+  if (text.trim()) {
+    th.messages.push({ role: "assistant", content: text });
+    showReply(run, text);
+    tell(how === "stopped" ? STOPPED_REPLY : BROKE_OFF);
+  } else if (how === "stopped" && !dropped.length) tell(STOPPED_TURN);
+  addMessages(ctx.store, th, dropped);
+  if (dropped.length) tell(stoppedBefore(dropped.length));
+  if (how === "stopped") showNotice(run, { kind: "stopped" });
 }
 
 /**
- * Asks once more without tools when the last step called tools whose results the model has not read (text beside the
- * calls is no conclusion), or that drew without a word, or when it waited for the user's decisions on its cards, so
- * the results, the outcome and any message sent meanwhile are answered. A turn cut off says so first.
+ * Ends the turn, unless it ended before: its history paired, a reply that was cut off kept, and the outcome notes
+ * added. Messages the turn did not take in start the next one at once, but for one a stop dropped, and after a failure
+ * or a restart of magpie, which Continue takes up; a card's outcome noted during Compact now is answered by a turn that
+ * goes on; otherwise the thread is saved and its listeners told it is done.
  */
-export async function closingSummary(run: TurnRun, end: StepsEnd): Promise<void> {
-  if (stopped(run) || end.expired || end.restarted || !end.calledTools) return;
-  if (!(end.cutOff || end.readsResults || !end.hadText || end.waited)) return;
-  if (end.cutOff)
-    run.th.messages.push({
-      role: "user",
-      content: `[System notice] This turn ${end.cutOff === "steps" ? `has used its ${MAX_STEPS} steps` : "has filled the room the model's window leaves for tool results"}: no tool can be called now. Answer from the results above, say plainly what is still unchecked, and say the user can ask you to continue.`,
-    });
-  await modelStep(run, null, t("Preparing final summary…"));
-}
-
-/**
- * Ends the turn, unless a newer one owns the thread: its history paired and the outcome notes added. Messages carried
- * past a stop start the next turn at once; a card's outcome noted during Compact now is answered by a turn that goes
- * on; otherwise the thread is saved and its listeners told it is done.
- */
-function settleTurn(run: TurnRun, carried: HeldMessage[]): void {
+function settleTurn(run: TurnRun, how: TurnEnd): void {
   const { th, ctx } = run;
   const { store } = ctx;
   if (!isCurrent(run)) return;
-  const owed = Boolean(th.compacting?.owed);
-  th.compacting = undefined;
+  const { compacting } = th;
+  const held = takeHeld(store, th);
+  const dropped = held.filter((m) => m.dropped);
+  const sent = held.filter((m) => !m.dropped);
   ensurePairedMessages(th.messages);
-  for (const note of th.pendingSystemNotes) th.messages.push({ role: "user", content: note });
-  th.pendingSystemNotes = [];
+  if ((how === "stopped" || how === "failed") && (!compacting || dropped.length)) keepCutReply(run, how, dropped);
+  for (const note of th.pendingSystemNotes.splice(0)) th.messages.push({ role: "user", content: note });
+  th.compacting = undefined;
   th.wait = null;
   th.running = false;
   th.statusText = "";
   th.streamingText = "";
   th.ac = null;
-  if (carried.length) {
-    // The stopped turn has settled; the messages sent since are a new request, answered without a break in the
-    // thread's stream.
+  if (sent.length) {
     declineOpenCards(store, th);
-    for (const m of carried) pushUserMessage(th, m);
-    runTurn(th, ctx);
-  } else if (!(owed && continueAfterActions({ ...ctx, threadId: th.id }))) {
-    // Outcomes noted during Compact now are answered by a turn that goes on in the thread's stream instead.
-    store.touch(th, true);
-    store.emit(th, "done", { thread: store.serialize(th), threads: store.list(), storage: store.fault() });
+    addMessages(store, th, sent);
+    if (how === "done" || how === "stopped") {
+      runTurn(th, ctx);
+      return;
+    }
   }
+  if (compacting?.owed && continueAfterActions({ ...ctx, threadId: th.id })) return;
+  store.touch(th, true);
+  store.emit(th, "done", { thread: store.serialize(th), threads: store.list(), storage: store.fault() });
+}
+
+/** Characters of an error the log keeps: a provider's message can be a whole page. */
+const LOG_ERROR_CHARS = 300;
+
+/** Shows the turn's failure on the page, and notes it in the service's log. */
+function reportFailure(run: TurnRun, e: unknown): void {
+  const { th, ctx } = run;
+  th.error = safeErrorMessage(e, t("AI processing failed"));
+  ctx.store.emit(th, "error", { message: th.error });
+  const why = withLang("en", () =>
+    e instanceof TextError ? t(e.text, e.params) : safeErrorMessage(e, "unknown error"),
+  );
+  const secs = Math.round((Date.now() - run.t0) / 1000);
+  console.error(
+    `[magpie-insights] AI turn failed: chat ${th.id}, model ${run.model || "none"}, request ${run.requests}, after ${secs} s: ${maskKeys(why).slice(0, LOG_ERROR_CHARS)}`,
+  );
 }
 
 /**
@@ -405,26 +448,28 @@ function runTurn(th: AiThread, ctx: TurnContext, compactOnly = false): void {
   th.ac = ac;
   const run = newRun(th, ctx, ac);
   ctx.store.touch(th);
+  // A stop ends the turn at once, whatever it waits for; only cards are settled first (settleCards), as one may run.
+  ac.signal.addEventListener("abort", () => {
+    if (!th.wait) settleTurn(run, "stopped");
+  });
 
   void (async () => {
-    let carried: HeldMessage[] = [];
+    let how: TurnEnd = "done";
     try {
       await sizeTurn(run);
-      if (compactOnly) {
-        await compactHistory(run, true);
-        return;
+      if (compactOnly) await compactHistory(run, 1);
+      else {
+        if (nearFull(run)) await compactHistory(run, 2);
+        const end = await runSteps(run);
+        if (end === "restarted") how = end;
+        else if (end !== "done") await closingSummary(run, end);
       }
-      if (nearFull(run)) await compactHistory(run, false);
-      const end = await runSteps(run);
-      carried = end.carried;
-      await closingSummary(run, end);
     } catch (e) {
       if (!stopped(run)) {
-        th.error = safeErrorMessage(e, t("AI processing failed"));
-        ctx.store.emit(th, "error", { message: th.error });
+        reportFailure(run, e);
+        how = "failed";
       }
-    } finally {
-      settleTurn(run, carried);
     }
+    settleTurn(run, ac.signal.aborted ? "stopped" : how);
   })();
 }

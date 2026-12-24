@@ -59,6 +59,16 @@ export const ZH: Record<string, string> = {
     "远程地址格式无效，请输入完整的 http:// 或 https:// 地址",
   "AI response timed out": "AI 响应超时",
   "The connection to magpie broke off in the middle of the reply": "回复中途与 magpie 的连接断开了",
+  "magpie did not answer: {error}": "magpie 没有响应：{error}",
+  "magpie did not answer; trying again…": "magpie 没有响应，正在重试…",
+  "The model returned an empty reply": "模型返回了空回复",
+  "The model's provider ended this reply with its content filter": "模型供应商的内容过滤中断了这条回复",
+  "Confirm or cancel the open card first.": "请先确认或取消还没处理的操作卡片。",
+  "There is nothing to continue: the last reply is complete.": "没有可继续的内容：上一条回复已经完整。",
+  "You stopped the reply here.": "你在这里停止了回复。",
+  Continue: "继续",
+  "The assistant reads this at its next step.": "助手进行到下一步时会读到。",
+  "Add to or correct the running task": "补充或纠正正在进行的任务",
   "{path} did not return JSON": "{path} 返回的不是 JSON",
   "{url} timed out": "{url} 超时",
   Stopped: "已停止",
@@ -1723,6 +1733,8 @@ export const ZH: Record<string, string> = {
   "{name} is not a PNG, JPEG, WebP or GIF image": "{name} 不是 PNG、JPEG、WebP 或 GIF 图片",
   "{model} can't read images. Pick a model that can, or remove the images.":
     "{model} 不能读图片。请换一个能读图片的模型，或移除图片。",
+  "The running reply uses {model}, which can't read images. Wait for it to finish, or remove the images.":
+    "正在进行的回复用的是 {model}，它不能读图片。请等回复结束，或移除图片。",
   "The reply waiting for your decision uses {model}, which can't read images. Confirm or cancel its card first, or remove the images.":
     "等待你决定的这次回复使用 {model}，它不能读图片。请先确认或取消其卡片，或移除图片。",
   "This image is no longer kept": "这张图片已不再保留",

@@ -32,18 +32,6 @@ function running(answers = [], { canWrite = false } = {}) {
 
 const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
 
-const steps = (end) => ({
-  calledTools: true,
-  readsResults: false,
-  hadText: true,
-  waited: false,
-  cutOff: null,
-  expired: false,
-  restarted: false,
-  carried: [],
-  ...end,
-});
-
 test("a model step whose reply stops at its length limit goes on once a turn, and shows the parts as one reply", async () => {
   const { run, th, requests } = running([
     { text: "First half, ", finishReason: "length" },
@@ -58,7 +46,12 @@ test("a model step whose reply stops at its length limit goes on once a turn, an
     th.items.filter((x) => x.role === "assistant").map((x) => x.text),
     ["First half, second half."],
   );
-  assert.equal(th.messages.at(-1).content, "second half.");
+  assert.deepEqual(
+    th.messages.at(-1),
+    { role: "assistant", content: "First half, second half." },
+    "the history holds the reply as the page shows it, without the line that asked for the rest",
+  );
+  assert.equal(th.messages.length, 3);
 
   const again = await modelStep(run, run.tools, "status");
   assert.equal(again.text, "Cut again");
@@ -124,6 +117,22 @@ test("a call whose arguments are cut off or no JSON object runs nothing and is a
   );
 });
 
+test("a reply cut at its length limit runs its calls but the last, which may lack arguments no check can miss", async () => {
+  const { run, th } = running();
+  const cutShort = { id: "c2", type: "function", function: { name: "query_usage", arguments: "" } };
+  await dispatchTools(run, [call("c1", "query_usage", { period: "today" }), cutShort], true);
+  assert.deepEqual(
+    th.items.map((x) => [x.name, x.args]),
+    [["query_usage", { period: "today" }]],
+  );
+  assert.match(JSON.parse(th.messages.at(-1).content).error, /length limit inside this call, so it did not run/);
+
+  const broken = { id: "c3", type: "function", function: { name: "query_usage", arguments: '{"period":"7' } };
+  await dispatchTools(run, [broken], true);
+  assert.match(JSON.parse(th.messages.at(-1).content).error, /length limit inside this call/);
+  assert.equal(broken.function.arguments, "{}");
+});
+
 test("a stopped turn answers its step's tool calls with an error, so they stay paired, and runs none", async () => {
   const { run, th, ac } = running();
   ac.abort();
@@ -131,8 +140,8 @@ test("a stopped turn answers its step's tool calls with an error, so they stay p
   assert.deepEqual(
     th.messages.filter((m) => m.role === "tool").map((m) => [m.tool_call_id, JSON.parse(m.content).error]),
     [
-      ["c1", "The user aborted this turn"],
-      ["c2", "The user aborted this turn"],
+      ["c1", "The user stopped this turn before this call ran."],
+      ["c2", "The user stopped this turn before this call ran."],
     ],
   );
   assert.equal(th.items.length, 0);
@@ -154,7 +163,7 @@ function openCard(th, id) {
   th.actions.set(id, action);
   const reply = { role: "tool", tool_call_id: action.toolCallId, content: '{"status":"awaiting_confirmation"}' };
   th.messages.push(reply);
-  th.wait ??= { ids: [], outcomes: new Map(), messages: [], dropped: [], wake: () => {} };
+  th.wait ??= { ids: [], outcomes: new Map(), wake: () => {} };
   th.wait.ids.push(id);
   return [id, { action, reply }];
 }
@@ -179,29 +188,28 @@ test("the wait for a step's cards rewrites each result as its card is decided, a
   assert.equal(JSON.parse(cards.get("a").reply.content).status, "succeeded");
   assert.equal(JSON.parse(cards.get("b").reply.content).status, "awaiting_confirmation", "b is still open");
 
-  wait.messages.push({ text: "Not this one.", viewport: "" });
+  th.held.push({ text: "Not this one.", at: "", viewport: "" });
   wait.wake();
-  assert.deepEqual(await settled, { end: "decided", expired: false, restarted: false });
+  assert.deepEqual(await settled, { expired: false, restarted: false });
   assert.deepEqual(JSON.parse(cards.get("b").reply.content).userMessage, "Not this one.");
   assert.equal(th.actions.get("b").status, "canceled");
   assert.equal(th.wait, null);
   assert.equal(th.messages.at(-1).content, "Not this one.", "the message sent meanwhile follows the results");
 });
 
-test("a stop during the wait cancels the cards still open and carries the messages sent after it to the next turn", async () => {
+test("a stop during the wait cancels the cards still open and leaves the messages sent after it to the next turn", async () => {
   const { run, th, ac } = running();
   const cards = new Map([openCard(th, "a"), openCard(th, "b")]);
   const wait = th.wait;
   const settled = settleCards(run, wait, cards);
-  wait.messages.push({ text: "after the stop", viewport: "" });
+  th.held.push({ text: "after the stop", at: "", viewport: "" });
   th.actions.get("a").status = "running";
   ac.abort();
   wait.outcomes.set("a", { status: "done", output: "ok" });
   wait.wake();
-  const end = await settled;
-  assert.equal(end.end, "stopped");
+  assert.equal(await settled, null);
   assert.deepEqual(
-    end.carried.map((m) => m.text),
+    th.held.map((m) => m.text),
     ["after the stop"],
   );
   assert.equal(JSON.parse(cards.get("a").reply.content).status, "succeeded", "the card that ran keeps its outcome");
@@ -209,23 +217,16 @@ test("a stop during the wait cancels the cards still open and carries the messag
   assert.ok(!th.messages.some((m) => m.content === "after the stop"), "the next turn adds it");
 });
 
-test("a turn answers once more without tools when its steps or room ran out or results are unread, and not otherwise", async () => {
-  const asked = async (end) => {
-    const { run, requests } = running([{ text: "Summary." }]);
-    await closingSummary(run, steps(end));
+test("a turn whose steps or room ran out answers once more without tools, told which it was; an empty answer is an error", async () => {
+  const asked = async (why, answer) => {
+    const { run, requests } = running([answer]);
+    await closingSummary(run, why);
     return requests;
   };
-  const room = await asked({ cutOff: "room", readsResults: true });
+  const room = await asked("room", { text: "Summary." });
   assert.equal(room.length, 1);
   assert.equal(room[0].tools, false);
   assert.match(room[0].messages.at(-1).content, /filled the room/);
-  assert.match((await asked({ cutOff: "steps" }))[0].messages.at(-1).content, /used its 50 steps/);
-  assert.equal((await asked({ readsResults: true }))[0].messages.at(-1).content, "question", "no notice");
-  assert.equal((await asked({ hadText: false })).length, 1, "a chart drawn without a word");
-  assert.equal((await asked({ waited: true })).length, 1, "an outcome to answer");
-
-  assert.equal((await asked({})).length, 0, "a chart drawn with words is an answer");
-  assert.equal((await asked({ calledTools: false, cutOff: "room" })).length, 0);
-  assert.equal((await asked({ readsResults: true, expired: true })).length, 0);
-  assert.equal((await asked({ readsResults: true, restarted: true })).length, 0);
+  assert.match((await asked("steps", { text: "Summary." }))[0].messages.at(-1).content, /used its 50 steps/);
+  await assert.rejects(asked("steps", { text: " " }), { text: "The model returned an empty reply" });
 });

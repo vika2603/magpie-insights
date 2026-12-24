@@ -3,10 +3,9 @@
 import { AI_HISTORY_TOKENS } from "../../shared/constants.ts";
 import type { ChatMessage } from "../magpie.ts";
 import { userContent } from "./images.ts";
+import { SYSTEM_NOTICE, steered } from "./notices.ts";
 import type { AiThread, HeldMessage } from "./store.ts";
 
-/** Starts a user message the assistant's code wrote, not the user. */
-export const SYSTEM_NOTICE = "[System notice]";
 /** Starts the system message that holds what the user had on screen. */
 export const SNAPSHOT_MARK = "[User's current screen snapshot]";
 /** Messages kept in a thread's model history at most; trimming always starts at a user message. */
@@ -58,9 +57,15 @@ export function messageTokens(m: HistoryMessage): number {
 export const historyTokens = (messages: readonly HistoryMessage[]): number =>
   messages.reduce((n, m) => n + messageTokens(m), 0);
 
-/** Whether a message is one the user wrote, not a system notice the turn added as a user message. */
-export const isUserMessage = (m: HistoryMessage): boolean =>
-  m.role === "user" && !(typeof m.content === "string" && m.content.startsWith(SYSTEM_NOTICE));
+/**
+ * Whether a message starts a turn: one the user wrote, not a system notice the loop added as a user message, nor one
+ * the user sent while a turn worked, which belongs to that turn.
+ */
+export function isUserMessage(m: HistoryMessage): boolean {
+  if (m.role !== "user") return false;
+  const text = Array.isArray(m.content) ? m.content[0]?.text : m.content;
+  return !(typeof text === "string" && text.startsWith(SYSTEM_NOTICE));
+}
 
 /**
  * Trims history to `max` messages and about `budget` tokens, keeping the leading system message and starting at a
@@ -139,7 +144,7 @@ export function ensurePairedMessages(messages: ChatMessage[]): void {
           (tc): ChatMessage => ({
             role: "tool",
             tool_call_id: tc.id,
-            content: JSON.stringify({ error: "This turn was aborted" }),
+            content: JSON.stringify({ error: "The turn ended before this call finished, so it has no result." }),
           }),
         ),
       );
@@ -149,7 +154,11 @@ export function ensurePairedMessages(messages: ChatMessage[]): void {
 }
 
 /** Adds a user message and its images to the model's history, after the snapshot of the screen it was sent from. */
-export function pushUserMessage(th: AiThread, { text, images, viewport }: HeldMessage): void {
+export function pushUserMessage(th: Pick<AiThread, "messages">, { text, images, viewport }: HeldMessage): void {
   if (viewport) th.messages.push({ role: "system", content: `${SNAPSHOT_MARK}\n${viewport}` });
   th.messages.push({ role: "user", content: userContent(text, images) });
 }
+
+/** Adds a message the user sent while the turn worked, as part of that turn. */
+export const pushSteeredMessage = (th: Pick<AiThread, "messages">, message: HeldMessage): void =>
+  pushUserMessage(th, { ...message, text: steered(message.text) });

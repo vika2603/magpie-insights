@@ -6,7 +6,7 @@ import { useLiveText } from "../aiLive";
 import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
 import { AttachButton, AttachTray, canSendImages, useAttachments } from "./AiAttach";
 import { AiStorageNotice } from "./AiStorageNotice";
-import { AiBatchBar, AiMessages, pendingCards } from "./AiThread";
+import { AiBatchBar, AiFailure, AiHeldMessages, AiMessages, pendingCards } from "./AiThread";
 import { ArrowIcon, ChevronIcon, SparkleIcon } from "./Icons";
 import { MarkdownView } from "./MarkdownView";
 import { imeKey } from "./Primitives";
@@ -272,6 +272,7 @@ export function FloatingAiDock({
 
   const { text: streamText, status: statusText } = useLiveText(snapshot.live);
   const items = snapshot.thread?.items || [];
+  const heldMessages = snapshot.thread?.held || [];
   const running = snapshot.running;
   // While the turn waits for a decision on its cards, a message declines them and the turn goes on with it.
   const waiting = running && Boolean(snapshot.thread?.waiting);
@@ -349,7 +350,7 @@ export function FloatingAiDock({
       sc.scrollTop = sc.scrollHeight;
       lastScrollTopRef.current = sc.scrollTop;
     }
-  }, [items.length, streamText, statusText, running, snapshot.scrollForceSeq, open]);
+  }, [items.length, heldMessages.length, streamText, statusText, running, snapshot.scrollForceSeq, open]);
 
   const handleScroll = () => {
     const sc = bodyRef.current;
@@ -513,7 +514,6 @@ export function FloatingAiDock({
   };
 
   const handleSubmit = () => {
-    if (running && !waiting) return;
     const text = draft.trim();
     if (!text && !att.images.length) return;
     if (!canSendImages(att, snapshot)) {
@@ -524,9 +524,15 @@ export function FloatingAiDock({
     autoScrollRef.current = true;
     const images = att.take();
     void actions.send(text, images).then((sent) => {
-      if (!sent) att.restore(images);
+      if (sent) return;
+      att.restore(images);
+      setDraft((typed) => typed || text);
     });
   };
+
+  let placeholder = t("Ask a question or request a config change…");
+  if (running) placeholder = t("Add to or correct the running task");
+  else if (shareVision) placeholder = t("Ask about anything shown in {view}…", { view: viewport.viewName });
 
   let launcherTitle = t("Screen-sharing AI ({label})", { label: viewport.label });
   if (running) {
@@ -723,13 +729,8 @@ export function FloatingAiDock({
                   </div>
                 ))}
 
-              {!running && snapshot.thread?.error && (
-                <div className="ai-msg-bot">
-                  <div className="ai-err-row">
-                    <span className="bad">{snapshot.thread.error}</span>
-                  </div>
-                </div>
-              )}
+              <AiHeldMessages threadId={snapshot.thread?.id || ""} items={heldMessages} />
+              <AiFailure error={snapshot.thread?.error || ""} items={items} running={running} actions={actions} />
             </div>
           )}
         </div>
@@ -744,11 +745,7 @@ export function FloatingAiDock({
               className="ai-textarea"
               rows={1}
               onPaste={att.onPaste}
-              placeholder={
-                shareVision
-                  ? t("Ask about anything shown in {view}…", { view: viewport.viewName })
-                  : t("Ask a question or request a config change…")
-              }
+              placeholder={placeholder}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -781,16 +778,14 @@ export function FloatingAiDock({
                   {t("Stop")}
                 </button>
               )}
-              {(!running || waiting) && (
-                <button
-                  type="button"
-                  className="btn-primary"
-                  disabled={(!draft.trim() && !att.images.length) || !canSendImages(att, snapshot)}
-                  onClick={handleSubmit}
-                >
-                  {t("Send")}
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={(!draft.trim() && !att.images.length) || !canSendImages(att, snapshot)}
+                onClick={handleSubmit}
+              >
+                {t("Send")}
+              </button>
             </div>
           </div>
         </div>

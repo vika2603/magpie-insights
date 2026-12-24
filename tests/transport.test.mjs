@@ -309,6 +309,59 @@ test("a page follows a running AI turn again over SSE after its connection dropp
   }
 });
 
+test("Continue reaches the thread through both transports, by the model and effort the page names, and answers why it cannot", async () => {
+  const asked = [];
+  const magpie = stubMagpie({
+    modelEntries: async () => [{ id: "m1", levels: ["high"] }],
+    chatStream: async ({ model, effort, onDelta }) => {
+      asked.push([model, effort]);
+      onDelta("Done.");
+      return { text: "Done.", toolCalls: [], model, usage: {} };
+    },
+  });
+  const aiStore = new AiStore();
+  const s = await listen({ magpie, aiStore });
+  try {
+    const { token } = stateOf((await s.request("GET", "/?view=ai")).body);
+    /** A thread whose last question got no answer. */
+    const failed = () => {
+      const th = aiStore.create({ model: "m0" });
+      th.messages.push({ role: "user", content: "hi" });
+      th.items.push({ role: "user", text: "hi", at: "" });
+      return th;
+    };
+    const ended = async (th) => {
+      for (let i = 0; i < 200 && th.running; i++) await new Promise((r) => setTimeout(r, 5));
+      assert.equal(th.running, false);
+    };
+
+    const first = failed();
+    const ask = (params) => s.request("GET", `/?format=ai-continue&lang=en&token=${token}&${params}`);
+    const res = await ask(`thread=${first.id}&am=m1&ae=high`);
+    assert.equal(res.status, 200);
+    assert.equal(JSON.parse(res.body).thread.running, true);
+    await ended(first);
+    assert.equal(first.items.at(-1).text, "Done.");
+    const again = await ask(`thread=${first.id}`);
+    assert.equal(again.status, 409);
+    assert.match(JSON.parse(again.body).error, /nothing to continue/);
+
+    const second = failed();
+    const nav = await s.request("GET", `/?view=ai&continue=1&thread=${second.id}&am=m1&ae=default&token=${token}`);
+    assert.equal(nav.status, 303);
+    assert.ok(!/continue|token|ae=/.test(nav.headers.location), nav.headers.location);
+    assert.match(nav.headers.location, new RegExp(`thread=${second.id}`));
+    await ended(second);
+    assert.equal(second.items.at(-1).text, "Done.");
+    assert.deepEqual(asked, [
+      ["m1", "high"],
+      ["m1", ""],
+    ]);
+  } finally {
+    await s.close();
+  }
+});
+
 test("navigation: `stop=1` on a data view without the dock is the stop-reason filter; refresh with a stale token only redirects", async () => {
   let polled = 0;
   const ledger = readyLedger([row()]);

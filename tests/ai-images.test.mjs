@@ -160,9 +160,9 @@ test("a message's images are checked by their bytes: at most 4 of them, each a P
     ];
     for (const [head, type] of heads) assert.equal(parseImages([{ name: "x.png", data: b64(head) }])[0].type, type);
 
-    const refused = (images, kept = 0) => {
+    const refused = (images) => {
       try {
-        parseImages(images, kept);
+        parseImages(images);
       } catch (e) {
         return { message: e.message, status: e.status };
       }
@@ -181,8 +181,6 @@ test("a message's images are checked by their bytes: at most 4 of them, each a P
     });
     const many = Array.from({ length: AI_IMAGE_MAX_COUNT + 1 }, () => ({ name: "a.png", data: b64(img) }));
     assert.deepEqual(refused(many), { message: "A message takes up to 4 images", status: 400 });
-    // Images sent again from earlier in the thread count toward the 4.
-    assert.match(refused([{ name: "a.png", data: b64(img) }], AI_IMAGE_MAX_COUNT).message, /up to 4/);
 
     // An id of another form, or one given twice, is replaced by a new one.
     const ids = parseImages([
@@ -592,13 +590,13 @@ test("a request carries at most 20 MB of images as base64, the newest first", as
   );
 });
 
-test("asking with images: refused for a model that does not read them before anything is kept; else the turn starts, the page gets each image by id, and a retry sends kept images again", () =>
+test("asking with images: refused for a model that does not read them before anything is kept; else the turn starts, and the page gets each image by id", () =>
   withLang("en", async () => {
     const dir = tmp();
     try {
       const file = path.join(dir, "ai-threads.json");
       const store = new AiStore(20, file);
-      const { magpie, requests } = recording();
+      const { magpie } = recording();
       const ops = opsOf(magpie, store);
       const q = new URLSearchParams();
       const img = png(5, 5);
@@ -626,21 +624,6 @@ test("asking with images: refused for a model that does not read them before any
       assert.deepEqual(got, { status: 200, body: { type: "image/png", data: b64(img) } });
       const other = await ops.table.image({ q: new URLSearchParams({ thread: th.id, image: "ffffffffffffffff" }) });
       assert.deepEqual([other.status, other.body.error], [404, "This image is no longer kept"]);
-
-      const { follow: again } = await ops.table.ask({
-        q,
-        body: { thread: th.id, ask: "see", am: "vision", keep: [ref.id] },
-      });
-      assert.equal(again, th);
-      await until(() => !th.running, "the retry ends");
-      assert.deepEqual(th.items.filter((x) => x.role === "user").at(-1).images, [ref]);
-      assert.equal(lastUser(requests.at(-1)).content[1].image_url.url, `data:image/png;base64,${b64(img)}`);
-      assert.deepEqual(fs.readdirSync(path.join(imagesDirOf(file), th.id)), [`${ref.id}.png`], "a retry keeps no copy");
-      const gone = await ops.table.ask({
-        q,
-        body: { thread: th.id, ask: "see", am: "vision", keep: ["eeeeeeeeeeeeeeee"] },
-      });
-      assert.equal(gone.status, 404);
 
       const page = await ops.table.view({ q: new URLSearchParams("view=ai") });
       assert.deepEqual(page.body.aiMeta.imageModels, ["vision"]);
@@ -677,6 +660,51 @@ test("images sent while the turn waits for a card are refused when the waiting t
     await until(() => !th.running, "the stopped turn ends");
   }));
 
+test("images sent while a tool runs join the turn when its model reads them, and are refused before anything is kept when it does not, whatever model the page names", () =>
+  withLang("en", async () => {
+    const quotasCall = { id: "q1", type: "function", function: { name: "inspect_quotas", arguments: "{}" } };
+    for (const [running, picked] of [
+      ["vision", "text"],
+      ["text", "vision"],
+    ]) {
+      const store = new AiStore();
+      const { magpie, requests } = recording({ firstTools: [quotasCall] });
+      let finish = () => {};
+      const tool = new Promise((r) => {
+        finish = r;
+      });
+      magpie.quotas = () => tool.then(() => ({ data: [] }));
+      const ops = opsOf(magpie, store);
+      const q = new URLSearchParams();
+      const { follow: th } = await ops.table.ask({ q, body: { ask: "which quota runs out first?", am: running } });
+      await until(() => th.messages.at(-1).tool_calls, "the tool runs");
+
+      const img = png(2, 2);
+      const images = [{ name: "a.png", data: b64(img) }];
+      const sent = await ops.table.ask({ q, body: { thread: th.id, ask: "as in this one", am: picked, images } });
+      if (running === "text") {
+        assert.deepEqual(sent, {
+          status: 400,
+          body: {
+            error: "The running reply uses text, which can't read images. Wait for it to finish, or remove the images.",
+            code: "no_image_input",
+          },
+        });
+        assert.deepEqual(th.held, []);
+      } else {
+        const [ref] = store.serialize(th).held[0].images;
+        const shown = await ops.table.image({ q: new URLSearchParams({ thread: th.id, image: ref.id }) });
+        assert.equal(shown.body.data, b64(img), "the page can show the image before the turn reads it");
+      }
+      finish();
+      await until(() => !th.running, "the turn ends");
+      assert.equal(requests.length, 2);
+      const [text, image] = running === "vision" ? lastUser(requests[1]).content : [];
+      assert.match(text?.text ?? "as in this one", /as in this one$/);
+      assert.equal(image?.image_url.url, running === "vision" ? `data:image/png;base64,${b64(img)}` : undefined);
+    }
+  }));
+
 test("images are refused when the turn stops waiting for its card while they are kept, as the new turn's model does not read them", () =>
   withLang("en", async () => {
     const store = new AiStore();
@@ -709,44 +737,6 @@ test("images are refused when the turn stops waiting for its card while they are
     assert.equal(th.items.filter((x) => x.role === "user").length, 1, "nothing was added to the thread");
     assert.equal(saved.length, 1);
     assert.equal(await store.images.read(th.id, saved[0]), null, "the refused message's image is not kept");
-  }));
-
-test("a retry that sends kept images again marks them as used before a model request reads them", () =>
-  withLang("en", async () => {
-    const dir = tmp();
-    try {
-      const file = path.join(dir, "ai-threads.json");
-      const store = new AiStore(20, file);
-      // The turn's own look at the model list waits, so no request reads the images before the check below.
-      let release = () => {};
-      const held = new Promise((r) => {
-        release = r;
-      });
-      let calls = 0;
-      const magpie = stubMagpie({
-        models: async () => ["vision"],
-        imageModels: () => (++calls === 1 ? Promise.resolve(["vision"]) : held.then(() => ["vision"])),
-        chatStream: async () => ({ text: "Red.", toolCalls: [] }),
-      });
-      const th = store.create({ model: "vision" });
-      const [ref] = await store.putImages(th, parseImages([{ name: "a.png", data: b64(png(2, 2)) }]));
-      th.items.push({ role: "user", text: "see", images: [ref] });
-      const at = path.join(imagesDirOf(file), th.id);
-      const old = new Date(Date.now() - 3600_000);
-      fs.utimesSync(at, old, old);
-
-      const body = { thread: th.id, ask: "again", am: "vision", keep: [ref.id] };
-      const { follow } = await opsOf(magpie, store).table.ask({ q: new URLSearchParams(), body });
-      const marked = Date.now() - fs.statSync(at).mtimeMs < IMAGE_GRACE_MS;
-      // The turn ends and its thread is written before the directory goes, whatever the checks find.
-      release();
-      await until(() => !th.running, "the turn ends");
-      await store.flush();
-      assert.equal(follow, th);
-      assert.ok(marked, "the retry marked the images as used");
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
   }));
 
 test("an empty images list without text starts no thread", () =>

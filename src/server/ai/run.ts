@@ -1,30 +1,40 @@
 // A running turn's state, which each part of its loop (turn.ts) reads and changes, and the parts that call the model:
 // one request with its usage counted, a step whose reply stopped at its length limit going on once, and the history's
 // compaction into the model's summary as it nears its budget.
-import { localeTag, t } from "../../shared/i18n.ts";
-import type { AiImageRef, AiNoticeItem, AiUsage, AiUserItem } from "../../shared/types.ts";
+import { msg, t } from "../../shared/i18n.ts";
+import type { AiNoticeItem, AiUsage } from "../../shared/types.ts";
 import type { ChatMessage, ChatResult, ToolDefinition } from "../magpie.ts";
+import { isOverflow, NoAnswerError, TextError } from "../magpie.ts";
 import { getToolSchemas } from "../tools/index.ts";
 import { debugFallback } from "../util.ts";
 import { COMPACT_AT, COMPACT_WORTH, compactionPlan, compactMessages, openCalls } from "./compact.ts";
 import { type ModelRoom, sizing, tokenRatio, toolTokens } from "./context.ts";
-import { historyTokens, MAX_MESSAGES, SYSTEM_NOTICE, trimMessages } from "./history.ts";
+import { historyTokens, MAX_MESSAGES, trimMessages } from "./history.ts";
 import { hasImages } from "./images.ts";
+import { clock } from "./messages.ts";
+import { GO_ON_LENGTH } from "./notices.ts";
 import type { AiThread } from "./store.ts";
 import type { TurnContext } from "./turn.ts";
-
-export const clock = (): string => new Date().toLocaleTimeString(localeTag(), { hour12: false });
 
 /** Whether a reply stopped at its length limit rather than where the model ended it. */
 export const cutAtLength = (res: Pick<ChatResult, "finishReason">): boolean =>
   res.finishReason === "length" || res.finishReason === "max_tokens";
 
-const GO_ON = `${SYSTEM_NOTICE} Your reply stopped at the length limit of one reply. Continue it from exactly where it stopped: do not repeat what you wrote or say that you are continuing.`;
+/** How long a request that magpie did not answer waits before it is sent again, as while magpie restarts. */
+const RESEND_MS = 2000;
+/** The share of a history that did not fit the model's window that is kept. */
+const KEEP_AFTER_OVERFLOW = 0.6;
 
-/** What a model step gives the loop: the reply as the page shows it, and its tool calls. */
-export type StepReply = Pick<ChatResult, "text" | "toolCalls">;
+/** What a model step gives the loop. */
+export interface StepReply {
+  /** The reply as the page shows it. */
+  text: string;
+  toolCalls: ChatResult["toolCalls"];
+  /** It stopped at its length limit, so its last tool call may lack arguments. */
+  cut: boolean;
+}
 
-const IDLE: StepReply = { text: "", toolCalls: [] };
+const IDLE: StepReply = { text: "", toolCalls: [], cut: false };
 
 /** A running turn: what it was started with, the model and room it runs in, and what it has counted so far. */
 export interface TurnRun {
@@ -53,14 +63,20 @@ export interface TurnRun {
   schemas: number;
   /** Rough tokens of history a request carries at most (sizing). */
   budget: number;
+  /** The most `budget` may be since a request did not fit the model's window; 0 while every one did. */
+  cap: number;
   /** The reply limit a request asks for (sizing). */
   maxTokens: number;
   /** The reasoning effort a request asks for; empty for the model's default. */
   effort: string;
   /** The usage of the turn's requests so far, summed. */
   usage: { prompt_tokens: number; completion_tokens: number };
+  /** Requests sent to the model so far. */
+  requests: number;
   /** Whether a reply of this turn that stopped at its length limit was already asked to go on. */
   continued: boolean;
+  /** Whether a request of this turn that magpie did not answer was already sent again. */
+  resent: boolean;
   /** The thread's images as data URLs, read once per turn. */
   imageUrls: Map<string, string | null>;
   /** Whether the model reads images, asked once per turn when the history holds any. */
@@ -86,27 +102,38 @@ export function newRun(th: AiThread, ctx: TurnContext, ac: AbortController): Tur
     room: undefined,
     schemas: toolTokens(tools),
     budget,
+    cap: 0,
     maxTokens,
     effort: "",
     usage: { prompt_tokens: 0, completion_tokens: 0 },
+    requests: 0,
     continued: false,
+    resent: false,
     imageUrls: new Map(),
     readable: null,
   };
 }
 
-/** Whether the turn still owns its thread. */
+/**
+ * Whether the turn still owns its thread. A stop ends it at once, while a request or a tool it waits for may go on in
+ * the background: what that brings back must change nothing.
+ */
 export const isCurrent = (run: TurnRun): boolean => run.th.ac === run.ac;
-/** Whether the turn was stopped, or a newer one owns its thread. */
+/** Whether the turn was stopped or has ended. */
 export const stopped = (run: TurnRun): boolean => !isCurrent(run) || run.ac.signal.aborted;
 
-/** A user item of the thread, with its images when it has any. */
-export const userItem = (text: string, images: AiImageRef[]): AiUserItem => ({
-  role: "user",
-  text,
-  at: clock(),
-  ...(images.length ? { images } : {}),
-});
+/** Says on the page what the turn is doing. */
+function showStatus(run: TurnRun, text: string): void {
+  run.th.statusText = text;
+  run.ctx.store.emit(run.th, "status", { text, model: run.model });
+}
+
+/** Adds a line about the conversation to the thread. */
+export function showNotice(run: TurnRun, notice: Pick<AiNoticeItem, "kind"> & Partial<AiNoticeItem>): void {
+  const item: AiNoticeItem = { role: "notice", at: clock(), ...notice };
+  run.th.items.push(item);
+  run.ctx.store.emit(run.th, "notice", item);
+}
 
 /**
  * Sizes the turn's requests to its model's listing and the thread's ratio of counted to rough tokens for that model, 1
@@ -116,7 +143,7 @@ export function sizeRequests(run: TurnRun, measured?: number): void {
   const { th, model } = run;
   const ratio = measured ?? th.fit[model]?.ratio;
   const sized = sizing(run.room, run.schemas, ratio ?? 1);
-  run.budget = sized.budget;
+  run.budget = run.cap ? Math.min(sized.budget, run.cap) : sized.budget;
   run.maxTokens = sized.maxTokens;
   if (ratio !== undefined) th.fit[model] = { ratio, budget: sized.counted };
 }
@@ -124,36 +151,58 @@ export function sizeRequests(run: TurnRun, measured?: number): void {
 /** The history cut to the turn's budget. */
 export const trimmed = (run: TurnRun): ChatMessage[] => trimMessages(run.th.messages, MAX_MESSAGES, run.budget);
 
-/** The history as the request sends it: with the images in it when the model reads them. */
-async function requestMessages(run: TurnRun): Promise<ChatMessage[]> {
+/** The messages as the request sends them: with the images in them when the model reads them. */
+async function withImages(run: TurnRun, messages: ChatMessage[]): Promise<ChatMessage[]> {
   const { th, ctx } = run;
-  if (!hasImages(th.messages)) return th.messages;
+  if (!hasImages(messages)) return messages;
   run.readable ??= (typeof ctx.magpie.imageModels === "function" ? ctx.magpie.imageModels() : Promise.resolve([]))
     .then((list) => list.includes(run.model))
     .catch(debugFallback("read magpie's image models", false));
-  return ctx.store.images.inline(th.id, th.messages, await run.readable, run.imageUrls);
+  return ctx.store.images.inline(th.id, messages, await run.readable, run.imageUrls);
 }
 
-/** One request of the model on the history as it is, its usage counted; null once the turn stopped. */
-export async function askModel(run: TurnRun, stepTools: ToolDefinition[] | null): Promise<ChatResult | null> {
+/**
+ * One request of the model on the history as it is, with `more` after it, its usage counted; null once the turn
+ * stopped. Only a request magpie never answered is sent again, once a turn: whatever it did answer, it has already
+ * retried itself.
+ */
+export async function askModel(
+  run: TurnRun,
+  stepTools: ToolDefinition[] | null,
+  more: ChatMessage[] = [],
+): Promise<ChatResult | null> {
   const { th, ctx } = run;
-  const messages = await requestMessages(run);
+  const messages = await withImages(run, [...th.messages, ...more]);
   if (stopped(run)) return null;
   const rough = historyTokens(messages) + toolTokens(stepTools);
-  const res = await ctx.magpie.chatStream({
-    model: run.model,
-    messages,
-    tools: stepTools,
-    maxTokens: run.maxTokens,
-    effort: run.effort,
-    signal: run.ac.signal,
-    onDelta: (delta) => {
-      if (!isCurrent(run)) return;
-      th.statusText = "";
-      th.streamingText += delta;
-      ctx.store.emit(th, "delta", { text: delta });
-    },
-  });
+  const ask = (): Promise<ChatResult> => {
+    run.requests++;
+    return ctx.magpie.chatStream({
+      model: run.model,
+      messages,
+      tools: stepTools,
+      maxTokens: run.maxTokens,
+      effort: run.effort,
+      signal: run.ac.signal,
+      onDelta: (delta) => {
+        if (!isCurrent(run)) return;
+        th.statusText = "";
+        th.streamingText += delta;
+        ctx.store.emit(th, "delta", { text: delta });
+      },
+    });
+  };
+  let res: ChatResult;
+  try {
+    res = await ask();
+  } catch (e) {
+    if (!(e instanceof NoAnswerError) || run.resent || stopped(run)) throw e;
+    run.resent = true;
+    showStatus(run, t("magpie did not answer; trying again…"));
+    await new Promise((r) => setTimeout(r, RESEND_MS));
+    if (stopped(run)) return null;
+    res = await ask();
+  }
   if (stopped(run)) return null;
   if (res.model) run.answered = res.model;
   if (res.usage) {
@@ -165,10 +214,28 @@ export async function askModel(run: TurnRun, stepTools: ToolDefinition[] | null)
   return res;
 }
 
-/** Shows a finished reply on the page. */
-function showReply(run: TurnRun, text: string): void {
+/**
+ * Asks the model for a step. A history that does not fit its window, as when magpie does not list the window, is
+ * compacted and cut, and the step asked for again, once a turn.
+ */
+async function askInWindow(run: TurnRun, stepTools: ToolDefinition[] | null): Promise<ChatResult | null> {
+  const { th } = run;
+  try {
+    return await askModel(run, stepTools);
+  } catch (e) {
+    if (!isOverflow(e) || run.cap || th.streamingText || stopped(run)) throw e;
+  }
+  run.cap = Math.floor(KEEP_AFTER_OVERFLOW * Math.min(run.budget, historyTokens(th.messages)));
+  run.budget = run.cap;
+  if (run.autoCompact) await compactHistory(run, 1);
+  if (stopped(run)) return null;
+  th.messages = trimmed(run);
+  return askModel(run, stepTools);
+}
+
+/** Shows a reply on the page, as far as it came. */
+export function showReply(run: TurnRun, text: string): void {
   const { th, ctx } = run;
-  if (!text || !isCurrent(run)) return;
   const usage: AiUsage | null = run.usage.prompt_tokens ? { ...run.usage } : null;
   const model = run.answered || run.model;
   th.items.push({ role: "assistant", text, model, ms: Date.now() - run.t0, usage, at: clock() });
@@ -176,63 +243,46 @@ function showReply(run: TurnRun, text: string): void {
   ctx.store.emit(th, "assistant_done", { text });
 }
 
-/** Says on the page that the reply shown stopped at its length limit. */
-function showCut(run: TurnRun): void {
-  if (!isCurrent(run)) return;
-  const notice: AiNoticeItem = { role: "notice", kind: "cut", at: clock() };
-  run.th.items.push(notice);
-  run.ctx.store.emit(run.th, "notice", notice);
-}
-
 /**
- * One model step on the history cut to the budget: its reply added to the history and shown. A reply that stopped at
- * its length limit is asked once a turn to go on where it stopped, and the page shows the two parts as one reply.
+ * One model step on the history cut to the budget: its reply added to the history and shown, but for an empty one, which
+ * some providers refuse in a history. A reply that stopped at its length limit is asked once a turn to go on where it
+ * stopped, and the two parts are one reply. Throws when the provider's content filter ended the reply.
  */
 export async function modelStep(
   run: TurnRun,
   stepTools: ToolDefinition[] | null,
   statusLabel: string,
 ): Promise<StepReply> {
-  const { th, ctx } = run;
+  const { th } = run;
   if (stopped(run)) return IDLE;
-  th.statusText = statusLabel;
+  showStatus(run, statusLabel);
   th.streamingText = "";
-  ctx.store.emit(th, "status", { text: th.statusText, model: run.model });
   th.messages = trimmed(run);
-  let res = await askModel(run, stepTools);
+  let res = await askInWindow(run, stepTools);
   if (!res) return IDLE;
-  let shown = res.text || "";
+  let text = res.text || "";
   if (cutAtLength(res) && !res.toolCalls?.length && !run.continued) {
     run.continued = true;
-    const goOn: ChatMessage = { role: "user", content: GO_ON };
-    th.messages.push({ role: "assistant", content: shown }, goOn);
-    let more: ChatResult | null = null;
-    try {
-      more = await askModel(run, stepTools);
-    } catch {
-      // A continuation that fails, or that a stop cuts off, leaves the reply at its first part.
-    }
-    if (!more) {
-      // The history ends on the first part, the notice asking to go on taken out again.
-      const at = th.messages.lastIndexOf(goOn);
-      if (at >= 0) th.messages.splice(at, 1);
-      showReply(run, shown);
-      if (stopped(run)) return IDLE;
-      showCut(run);
-      return { ...res, text: shown };
-    }
-    res = more;
-    shown += more.text || "";
+    const goOn: ChatMessage[] = [
+      { role: "assistant", content: text },
+      { role: "user", content: GO_ON_LENGTH },
+    ];
+    // One that fails leaves the reply at what the page has shown of it.
+    const more = await askModel(run, stepTools, goOn).catch(() => null);
+    if (stopped(run)) return IDLE;
+    if (more?.text || more?.toolCalls?.length) res = more;
+    text = more ? text + (more.text || "") : th.streamingText || text;
   }
-  th.messages.push(
-    res.toolCalls?.length
-      ? { role: "assistant", content: res.text || "", tool_calls: res.toolCalls }
-      : { role: "assistant", content: res.text || "" },
-  );
-  showReply(run, shown);
-  if (cutAtLength(res) && !res.toolCalls?.length) showCut(run);
-  // The turn judges the whole reply, as the page shows it, not the part that went on.
-  return { ...res, text: shown };
+  if (res.finishReason === "content_filter")
+    throw new TextError(msg("The model's provider ended this reply with its content filter"));
+  const toolCalls = res.toolCalls || [];
+  const reply: StepReply = { text, toolCalls, cut: cutAtLength(res) };
+  th.streamingText = "";
+  if (!text.trim() && !toolCalls.length) return reply;
+  th.messages.push({ role: "assistant", content: text, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) });
+  if (text.trim()) showReply(run, text);
+  if (reply.cut && !toolCalls.length) showNotice(run, { kind: "cut" });
+  return reply;
 }
 
 /** Whether the history is near enough its budget to be compacted on its own. */
@@ -240,19 +290,19 @@ export const nearFull = (run: TurnRun): boolean =>
   run.autoCompact && historyTokens(run.th.messages) > COMPACT_AT * run.budget;
 
 /**
- * Replaces the earlier conversation with the model's summary of it: the last turn or two are kept, or the last only
- * when the user asked. One that fails leaves the history as it was, and the page says so either way.
+ * Replaces the earlier conversation with the model's summary of it and keeps the last `keep` turns: two when the history
+ * nears its budget, if that is worth a request, and one when the user asked or a request did not fit the window. One
+ * that fails leaves the history as it was, and the page says so either way.
  */
-export async function compactHistory(run: TurnRun, byUser: boolean): Promise<void> {
+export async function compactHistory(run: TurnRun, keep: 1 | 2): Promise<void> {
   const { th, ctx, budget } = run;
   const plan = compactionPlan(th.messages, budget, {
-    keep: byUser ? 1 : 2,
+    keep,
     open: openCalls(th),
-    least: byUser ? 0 : budget * COMPACT_WORTH,
+    least: keep === 1 ? 0 : budget * COMPACT_WORTH,
   });
   if (!plan || stopped(run)) return;
-  th.statusText = t("Compacting the conversation…");
-  ctx.store.emit(th, "status", { text: th.statusText, model: run.model });
+  showStatus(run, t("Compacting the conversation…"));
   const { messages, notice } = await compactMessages({
     magpie: ctx.magpie,
     model: run.model,
@@ -265,7 +315,6 @@ export async function compactHistory(run: TurnRun, byUser: boolean): Promise<voi
   });
   if (stopped(run)) return;
   if (messages) th.messages = messages;
-  th.items.push(notice);
-  ctx.store.emit(th, "notice", notice);
+  showNotice(run, notice);
   ctx.store.save();
 }

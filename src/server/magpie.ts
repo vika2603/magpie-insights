@@ -558,12 +558,24 @@ function httpRequest(
 
 export class ApiError extends Error {
   status: number;
+  /** The code magpie gives the error, such as context_length_exceeded; empty when it gives none. */
+  code: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code = "") {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
+
+const OVERFLOW = "context_length_exceeded";
+
+/**
+ * Whether a chat request failed because the conversation is longer than the model's window. magpie gives every
+ * provider's wording of that this one code, which inside a stream stands in the message.
+ */
+export const isOverflow = (e: unknown): boolean =>
+  e instanceof ApiError && (e.code === OVERFLOW || e.message.includes(OVERFLOW));
 
 type TextParams = Record<string, string | number>;
 
@@ -585,12 +597,22 @@ export class TextError extends Error {
   }
 }
 
-/** magpie's error message: `{error: {message}}` from its API, `{error: "..."}` from its management API's own checks. */
-function errorMessageOf(body: unknown): string {
-  if (!body || typeof body !== "object" || !("error" in body)) return "";
-  const err = body.error;
-  if (typeof err === "string") return err;
-  return err && typeof err === "object" && "message" in err && typeof err.message === "string" ? err.message : "";
+/** A chat request magpie never answered: refused, or cut off before an answer began. */
+export class NoAnswerError extends TextError {
+  constructor(e: Error) {
+    super(msg("magpie did not answer: {error}"), { error: e.message });
+  }
+}
+
+/**
+ * magpie's error message and code: `{error: {message, code}}` from its API, `{error: "..."}` from its management API's
+ * own checks.
+ */
+function errorOf(body: unknown): { message: string; code: string } {
+  const err = body && typeof body === "object" && "error" in body ? body.error : null;
+  if (!err || typeof err !== "object") return { message: typeof err === "string" ? err : "", code: "" };
+  const { message, code } = err as { message?: unknown; code?: unknown };
+  return { message: typeof message === "string" ? message : "", code: typeof code === "string" ? code : "" };
 }
 
 /** The error of a call magpie answered with `status` outside 2xx: its message, else the answer's start. */
@@ -601,7 +623,8 @@ function apiErrorOf(status: number, text: string): ApiError {
   } catch {
     /* not JSON: the text is the message */
   }
-  return new ApiError(status, errorMessageOf(body) || text.slice(0, 200) || `HTTP ${status}`);
+  const { message, code } = errorOf(body);
+  return new ApiError(status, message || text.slice(0, 200) || `HTTP ${status}`, code);
 }
 
 /** The JSON answer of a call to `path`; throws magpie's error, or when a 2xx answer is not JSON. */
@@ -956,9 +979,9 @@ export class Magpie {
     onDelta = () => {},
   }: ChatStreamOptions): Promise<ChatResult> {
     // Socket and abort callbacks may run in another request's language context.
-    const timedOut = new Error(t("AI response timed out"));
-    const stopped = new Error(t("Stopped"));
-    const brokeOff = new Error(t("The connection to magpie broke off in the middle of the reply"));
+    const timedOut = new TextError(msg("AI response timed out"));
+    const stopped = new TextError(msg("Stopped"));
+    const brokeOff = new TextError(msg("The connection to magpie broke off in the middle of the reply"));
     return new Promise((resolve, reject) => {
       const reqBody: Record<string, unknown> = {
         model,
@@ -980,9 +1003,12 @@ export class Magpie {
       const target = `${this.base}/v1/chat/completions`;
       const mod = target.startsWith("https:") ? https : http;
       let done = false;
+      const onAbort = () => fail(stopped);
       const finish = (err: Error | null, val?: ChatResult) => {
         if (done) return;
         done = true;
+        // A turn's signal outlives its requests, and would keep each one's body.
+        signal?.removeEventListener("abort", onAbort);
         if (err) reject(err);
         else resolve(val as ChatResult);
       };
@@ -1015,8 +1041,10 @@ export class Magpie {
           if (!data || data === "[DONE]") return;
           try {
             const ev = JSON.parse(data) as ChatChunk;
-            if (ev.error) fail(new ApiError(502, errorMessageOf(ev) || data.slice(0, 200)));
-            else applyChunk(ev);
+            if (ev.error) {
+              const { message, code } = errorOf(ev);
+              fail(new ApiError(502, message || data.slice(0, 200), code));
+            } else applyChunk(ev);
           } catch {
             /* heartbeat or other non-JSON line */
           }
@@ -1073,14 +1101,12 @@ export class Magpie {
         });
       });
       req.on("timeout", () => fail(timedOut));
-      req.on("error", (e) => finish(answered ? brokeOff : e));
-      if (signal) {
-        if (signal.aborted) {
-          fail(stopped);
-          return;
-        }
-        signal.addEventListener("abort", () => fail(stopped), { once: true });
+      req.on("error", (e) => finish(answered ? brokeOff : new NoAnswerError(e)));
+      if (signal?.aborted) {
+        fail(stopped);
+        return;
       }
+      signal?.addEventListener("abort", onAbort, { once: true });
       req.end(payload);
     });
   }

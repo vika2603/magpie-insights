@@ -54,7 +54,7 @@ export function registerAiRepliesTests(): void {
     await waitFor(
       () =>
         evalIn<boolean>(
-          `Boolean(document.querySelector(".ai-stream .ai-dash") && document.querySelector(".ai-stream").textContent.includes("The dashboard shows the day.") && document.querySelector("[data-ai-send]"))`,
+          `Boolean(document.querySelector(".ai-stream .ai-dash") && document.querySelector(".ai-stream").textContent.includes("The dashboard shows the day.") && !document.querySelector("[data-ai-stop]"))`,
         ),
       8000,
     );
@@ -193,7 +193,7 @@ export function registerAiRepliesTests(): void {
     await waitFor(
       () =>
         evalIn<boolean>(
-          `Boolean(document.querySelector(".ai-stream")?.textContent.includes(${JSON.stringify(done)}) && document.querySelector("[data-ai-send]"))`,
+          `Boolean(document.querySelector(".ai-stream")?.textContent.includes(${JSON.stringify(done)}) && !document.querySelector("[data-ai-stop]"))`,
         ),
       8000,
     );

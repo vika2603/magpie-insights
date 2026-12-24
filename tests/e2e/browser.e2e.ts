@@ -8,6 +8,7 @@ import { registerAiActionsTests } from "./ai-actions.ts";
 import { registerAiDockTests } from "./ai-dock.ts";
 import { registerAiPageTests } from "./ai-page.ts";
 import { registerAiRepliesTests } from "./ai-replies.ts";
+import { registerAiTurnsTests } from "./ai-turns.ts";
 import { registerAnalysisTests } from "./analysis.ts";
 import { registerFailuresTests } from "./failures.ts";
 import { registerFiltersTests } from "./filters.ts";
@@ -44,5 +45,6 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   registerFramesTests();
   registerAiRepliesTests();
   registerAiActionsTests();
+  registerAiTurnsTests();
   registerFailuresTests();
 });

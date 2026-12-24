@@ -12,8 +12,6 @@ export interface PendingImage extends AiImageRef {
   url: string;
 }
 
-export const isPending = (img: AiImageRef): img is PendingImage => "data" in img;
-
 /** The file picker's filter. */
 export const IMAGE_ACCEPT = AI_IMAGE_TYPES.join(",");
 

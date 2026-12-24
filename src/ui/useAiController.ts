@@ -10,7 +10,6 @@ import type {
   AiActionItem,
   AiDashboardItem,
   AiEventName,
-  AiImageRef,
   AiItem,
   AiModelFacts,
   AiNoticeItem,
@@ -23,7 +22,7 @@ import type {
   PageState,
   VisualPayload,
 } from "../shared/types";
-import { isPending, type PendingImage, seedImage } from "./aiImages";
+import { type PendingImage, seedImage } from "./aiImages";
 import { createLiveStream } from "./aiLive";
 import type { ToastAction } from "./components/Primitives";
 import { call, failureMessage, HttpError, knownMode, type Mode, mode, pageToken, stream } from "./transport";
@@ -39,6 +38,7 @@ declare global {
 /** Payloads of a turn's events as the service sends them (src/server/ai/turn.ts, src/server/follow.ts). */
 interface AiEventData {
   thread: { thread: AiThreadView | null };
+  held: { messages: AiUserItem[] };
   user: AiUserItem;
   status: { text: string; model?: string; waiting?: boolean };
   delta: { text: string };
@@ -231,8 +231,14 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       if (!raw) return;
       const ev = { name, data: raw } as AiEvent;
       if (ev.name === "thread" && ev.data.thread) {
-        setThread(ev.data.thread);
-        hostRef.current.setUiParam("thread", ev.data.thread.id);
+        const shown = ev.data.thread;
+        setThread(shown);
+        // Deltas go on from the text the running reply has so far.
+        live.set({ text: shown.streamingText || "", status: shown.statusText || "" });
+        hostRef.current.setUiParam("thread", shown.id);
+      } else if (ev.name === "held") {
+        const { messages: held } = ev.data;
+        setThread((prev) => (prev ? { ...prev, held } : prev));
       } else if (ev.name === "status") {
         live.status(ev.data.text || "");
         const waiting = Boolean(ev.data.waiting);
@@ -404,12 +410,15 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     [navTarget],
   );
 
+  /** Resolves once the service took the last message sent: one sent right after it goes to the same thread. */
+  const takenRef = useRef<Promise<void>>(Promise.resolve());
+
   /**
-   * `fresh` starts a new thread instead of continuing the shown one. `images` are new ones, which carry their bytes,
-   * and references to images of the thread's earlier messages to send again. Resolves false when nothing was sent.
+   * Sends a message, which the shown thread's running turn takes in if one runs; `fresh` starts a new thread instead.
+   * Resolves false when nothing was sent.
    */
   const send = useCallback(
-    async (raw: string, fresh = false, images: readonly (PendingImage | AiImageRef)[] = []): Promise<boolean> => {
+    async (raw: string, fresh = false, images: readonly PendingImage[] = []): Promise<boolean> => {
       const text = String(raw || "").trim();
       if (!text && !images.length) return false;
       const h = hostRef.current;
@@ -444,21 +453,28 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         );
         return true;
       }
+      const earlier = takenRef.current;
+      let taken = (): void => {};
+      takenRef.current = new Promise((resolve) => {
+        taken = resolve;
+      });
+      await earlier;
       const before = fresh ? null : threadRef.current;
-      const added = images.filter(isPending);
-      for (const img of added) seedImage(img);
+      for (const img of images) seedImage(img);
       const refs = images.map(({ id, name, type, bytes, w, h: height }) => ({ id, name, type, bytes, w, h: height }));
       const item: AiUserItem = { role: "user", text, at: "", ...(refs.length ? { images: refs } : {}) };
-      setThread(
-        before
-          ? { ...before, running: true, waiting: false, error: "", items: [...(before.items || []), item] }
-          : { id: "", title: text.slice(0, 24), model: m, running: true, error: "", items: [item] },
-      );
-      live.set({ text: "", status: t("Connecting to {model}…", { model: m }) });
+      if (before?.running) setThread({ ...before, held: [...(before.held || []), item] });
+      else {
+        setThread(
+          before
+            ? { ...before, running: true, waiting: false, error: "", items: [...(before.items || []), item] }
+            : { id: "", title: text.slice(0, 24), model: m, running: true, error: "", items: [item] },
+        );
+        live.set({ text: "", status: t("Connecting to {model}…", { model: m }) });
+      }
       setScrollForceSeq((n) => n + 1);
-      const viewport = vision ? h.viewport() : "";
-      const kept = images.filter((img) => !isPending(img)).map((img) => img.id);
       try {
+        const viewport = vision ? h.viewport() : "";
         await runStream((signal) =>
           stream(
             "ai-chat",
@@ -473,23 +489,27 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
                 coView: h.view,
                 shareVision: vision,
                 ...(viewport ? { viewport } : {}),
-                ...(added.length
-                  ? { images: added.map(({ id, name, data, w, h: height }) => ({ id, name, data, w, h: height })) }
+                ...(images.length
+                  ? { images: images.map(({ id, name, data, w, h: height }) => ({ id, name, data, w, h: height })) }
                   : {}),
-                ...(kept.length ? { keep: kept } : {}),
               },
             },
-            applyEvent,
+            (name, data) => {
+              taken();
+              applyEvent(name, data);
+            },
           ),
         );
       } catch (e) {
-        // A stream this page dropped, as for a message sent while the turn waits for a confirmation, failed nothing.
+        // A stream this page dropped, as for the next message sent while the turn runs, failed nothing.
         if ((e as { name?: string }).name === "AbortError") return true;
         setThread(before);
         live.set({ status: "" });
         const message = failureMessage(e);
         if (message) h.toast(t("Failed to send: {message}", { message }));
         return false;
+      } finally {
+        taken();
       }
       return true;
     },
@@ -512,7 +532,10 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     // the turn going until its outcome is in, so the stream is kept while one does, and a message sent after this
     // stop, here or in another tab, is answered on it once that card has run.
     const ac = streamAcRef.current;
-    const asked = (): number => threadRef.current?.items.filter((x) => x.role === "user").length ?? 0;
+    const asked = (): number => {
+      const shown = threadRef.current;
+      return shown ? shown.items.filter((x) => x.role === "user").length + (shown.held?.length || 0) : 0;
+    };
     const askedAtStop = asked();
     const giveUp = (): void => {
       if (!ac || streamAcRef.current !== ac || asked() > askedAtStop) return;
@@ -666,21 +689,34 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     [applyResult, navOp],
   );
 
-  /** Compacts the shown thread's history now; the page follows the turn that does it as it follows a reply. */
-  const compact = useCallback(async () => {
-    const id = threadRef.current?.id || "";
-    if (!id) return;
-    if ((await mode()) === "navigate") {
-      hostRef.current.navigate(navOp({ compact: 1, thread: id }));
-      return;
-    }
-    try {
-      applyResult(await call<{ thread?: AiThread; threads?: AiThreadSummary[] }>("ai-compact", { thread: id }));
-    } catch (e) {
-      const message = failureMessage(e);
-      if (message) hostRef.current.toast(message);
-    }
-  }, [applyResult, navOp]);
+  /** Starts a turn of the shown thread that no message asks for; the page follows it as it follows a reply. */
+  const startTurn = useCallback(
+    async (op: "compact" | "continue", params: Record<string, string> = {}) => {
+      const id = threadRef.current?.id || "";
+      if (!id) return;
+      if ((await mode()) === "navigate") {
+        hostRef.current.navigate(navOp({ [op]: 1, thread: id, ...params }));
+        return;
+      }
+      try {
+        const asked = { thread: id, ...params };
+        applyResult(await call<{ thread?: AiThread; threads?: AiThreadSummary[] }>(`ai-${op}`, asked));
+      } catch (e) {
+        const message = failureMessage(e);
+        if (message) hostRef.current.toast(message);
+      }
+    },
+    [applyResult, navOp],
+  );
+
+  /** Compacts the shown thread's history now. */
+  const compact = useCallback(() => startTurn("compact"), [startTurn]);
+
+  /** Goes on where a stop or a failure ended the last turn, on the model and effort now picked. */
+  const resume = useCallback(
+    () => startTurn("continue", { am: modelRef.current, ae: effortRef.current || "default" }),
+    [startTurn],
+  );
 
   // Follows the shown thread while its turn runs, unless this page already receives it.
   useEffect(() => {
@@ -890,6 +926,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       send: (text, images) => send(text, false, images),
       switchModel: (m) => pickModel(m),
       stop: () => void stop(),
+      resume: () => void resume(),
       approveAction: (id, approve) => void resolveAction(id, approve),
       batchAction: (approve) => void resolveBatch(approve),
       undoAction: (id) => void undo(id),
@@ -907,7 +944,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       openContextMenu: (btn) => hostRef.current.openContextMenu(btn),
       compact: () => void compact(),
     }),
-    [send, pickModel, stop, resolveAction, resolveBatch, undo, compact],
+    [send, pickModel, stop, resume, resolveAction, resolveBatch, undo, compact],
   );
 
   return {

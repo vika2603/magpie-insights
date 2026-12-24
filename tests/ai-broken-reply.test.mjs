@@ -2,6 +2,7 @@
 // tool calls whose arguments arrive incomplete.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isOverflow, NoAnswerError } from "../src/server/magpie.ts";
 import { setLangSource } from "../src/shared/i18n.ts";
 import { chatGateway, sse } from "./fixtures.mjs";
 
@@ -67,6 +68,30 @@ test("a connection that breaks off fails the reply in plain words, in an answer 
   );
   await assert.rejects(ask(magpie), BROKE_OFF);
   await assert.rejects(ask(magpie), BROKE_OFF);
+});
+
+test("a request magpie never answers says so, and an error keeps magpie's code for it", async (t) => {
+  const { magpie } = await chatGateway(
+    t,
+    [],
+    [
+      (res) => res.destroy(),
+      (res) => res.writeHead(400).end('{"error":{"message":"prompt is too long","code":"context_length_exceeded"}}'),
+      (res) => res.writeHead(200).end(sse({ error: { message: "context_length_exceeded: too long" } })),
+      (res) => res.writeHead(429).end('{"error":{"message":"slow down","code":"rate_limited"}}'),
+    ],
+  );
+  await assert.rejects(ask(magpie), (e) => {
+    assert.ok(e instanceof NoAnswerError);
+    assert.match(e.message, /^magpie did not answer: ./);
+    return true;
+  });
+  for (const overflow of [true, true, false]) {
+    await assert.rejects(ask(magpie), (e) => {
+      assert.equal(isOverflow(e), overflow, e.message);
+      return true;
+    });
+  }
 });
 
 test("a stream that ends without a finish reason or [DONE] is a whole reply, as some vendors send none", async (t) => {

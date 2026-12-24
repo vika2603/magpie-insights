@@ -35,11 +35,13 @@ import {
   pickDefaultModel,
   resolveAction,
   resolveBatchActions,
+  resumeTurn,
   startAgentTurn,
   stopTurn,
   undoAction,
   waitsForUser,
 } from "./ai/index.ts";
+import type { Started, TurnContext } from "./ai/turn.ts";
 import type { ViewState } from "./build.ts";
 import { build, ledgerSpans } from "./build.ts";
 import type { ConfigStore } from "./config.ts";
@@ -92,6 +94,7 @@ export type OpName =
   | "ask"
   | "image"
   | "stop"
+  | "continue"
   | "compact"
   | "delete"
   | "restore"
@@ -197,7 +200,22 @@ async function listImageModels(magpie: Magpie): Promise<string[]> {
 
 /** The images a thread's messages carry. */
 const imagesOf = (thread: AiThread | null): AiImageRef[] =>
-  thread?.items.flatMap((x) => (x.role === "user" ? x.images || [] : [])) || [];
+  thread
+    ? [
+        ...thread.items.flatMap((x) => (x.role === "user" ? x.images || [] : [])),
+        ...thread.held.flatMap((m) => m.images || []),
+      ]
+    : [];
+
+/**
+ * The effort a message or a Continue names (`ae`): "" for the model's own, which the page calls "default", and
+ * undefined, which leaves the thread its effort, when it names none.
+ */
+function effortOf(input: OpInput): string | undefined {
+  const picked = arg(input, "ae").trim().toLowerCase();
+  if (picked === "default") return "";
+  return /^[a-z][a-z0-9_-]{0,19}$/.test(picked) ? picked : undefined;
+}
 
 /** The gateway key list (views/common.ts gatewayKeys) reads the account list too. */
 const KEY_SOURCES: readonly MagpieSource[] = ["admin/gateway-keys", "admin/account-groups", "accounts"];
@@ -457,23 +475,28 @@ export function createOps(options: OpsOptions): Ops {
     }
   };
 
+  /** What an AI turn runs with, as the settings are now. */
+  const turnContext = (): TurnContext => ({
+    magpie,
+    ledger,
+    store: aiStore,
+    canWrite: canWrite(),
+    bin: magpieBin,
+    sessions: readSession,
+    autoCompact: autoCompact(),
+    webTools: webTools(),
+  });
+
   /** After outcomes went into a thread's history as notes, the thread as its continuation turn starts, if one does. */
   const continued = (noted: boolean, threadId: string): { thread?: AiThreadView | null } => {
-    if (!noted) return {};
-    const opts = {
-      magpie,
-      ledger,
-      store: aiStore,
-      threadId,
-      canWrite: canWrite(),
-      bin: magpieBin,
-      sessions: readSession,
-      autoCompact: autoCompact(),
-      webTools: webTools(),
-    };
-    const thread = continueAfterActions(opts);
+    const thread = noted ? continueAfterActions({ ...turnContext(), threadId }) : null;
     return thread ? { thread: aiStore.serialize(thread) } : {};
   };
+
+  const started = (result: Started): OpResult =>
+    "error" in result
+      ? ok({ error: result.error }, 409)
+      : ok({ thread: aiStore.serialize(result.thread), threads: aiStore.list() });
 
   const sync = async (): Promise<void> => {
     magpie.clear();
@@ -494,53 +517,49 @@ export function createOps(options: OpsOptions): Ops {
       return ok({ ok: true });
     },
 
-    // Without a question or images, follows the thread's running turn (or reports the finished thread). Images come as
-    // `images` (parseImages), and `keep` names images of the thread's earlier messages to send again, as a retry does.
+    // Without a question or images (parseImages), follows the thread's running turn (or reports the finished thread).
     ask: async (input) => {
       const { q, body } = input;
       const text = arg(input, "ask").trim();
       const threadId = arg(input, "thread").trim();
       const existing = aiStore.get(threadId);
-      const keep = new Set(Array.isArray(body?.keep) ? body.keep.map(str) : []);
-      const kept = imagesOf(existing).filter((r) => keep.delete(r.id));
       let images: IncomingImage[];
       try {
-        images = parseImages(body?.images, kept.length);
+        images = parseImages(body?.images);
       } catch (e) {
         return ok({ error: safeErrorMessage(e), code: "bad_image" }, 400);
       }
-      if (keep.size) return ok({ error: t("This image is no longer kept"), code: "no_image" }, 404);
-      if (!text && !images.length && !kept.length) {
+      if (!text && !images.length) {
         return existing
           ? { follow: existing }
           : ok({ error: t("This conversation has expired. Please start a new one."), code: "no_thread" }, 404);
       }
       const model = arg(input, "am").trim() || aiModel;
-      // The page names the effort its message asks for, "default" for the model's own; without one the thread keeps its.
-      const pickedEffort = arg(input, "ae").trim().toLowerCase();
-      let effort: string | undefined;
-      if (pickedEffort === "default") effort = "";
-      else if (/^[a-z][a-z0-9_-]{0,19}$/.test(pickedEffort)) effort = pickedEffort;
-      const withImages = images.length > 0 || kept.length > 0;
+      const withImages = images.length > 0;
       const readers = withImages ? await listImageModels(magpie) : [];
       // The model a new turn asks when neither the page nor the thread names one, as runTurn settles it.
       const fallback = withImages && !model && !existing?.model ? pickDefaultModel(await listModels(magpie)) : "";
       /**
-       * The refusal of a message with images that the turn it goes to cannot read, else null. While the turn waits for
-       * a card, the message goes to that turn, which keeps the model it started with; else a new turn starts, as
-       * startAgentTurn settles it. Checked again right before the turn starts, as the wait may begin or end meanwhile.
+       * The refusal of a message with images that the turn it goes to cannot read, else null. While a turn runs, the
+       * message goes to that turn, which keeps the model it started with; else a new turn starts, as startAgentTurn
+       * settles it. Checked again right before the turn starts, as the running one may begin or end meanwhile.
        */
       const refusal = (thread: AiThread | null): OpResult | null => {
         if (!withImages) return null;
-        const waiting = thread && waitsForUser(thread) ? thread.model : "";
-        const asked = waiting || model || thread?.model || fallback;
+        const running = thread?.running ? thread.model : "";
+        const asked = running || model || thread?.model || fallback;
         if (readers.includes(asked)) return null;
-        const error = waiting
-          ? t(
-              "The reply waiting for your decision uses {model}, which can't read images. Confirm or cancel its card first, or remove the images.",
-              { model: asked },
-            )
-          : t("{model} can't read images. Pick a model that can, or remove the images.", { model: asked });
+        let error = t("{model} can't read images. Pick a model that can, or remove the images.", { model: asked });
+        if (thread && waitsForUser(thread))
+          error = t(
+            "The reply waiting for your decision uses {model}, which can't read images. Confirm or cancel its card first, or remove the images.",
+            { model: asked },
+          );
+        else if (running)
+          error = t(
+            "The running reply uses {model}, which can't read images. Wait for it to finish, or remove the images.",
+            { model: asked },
+          );
         return ok({ error, code: "no_image_input" }, 400);
       };
       const refused = refusal(existing);
@@ -554,17 +573,14 @@ export function createOps(options: OpsOptions): Ops {
       const shareVision = body?.shareVision !== false && q.get("shareVision") !== "0";
       if (!viewport && shareVision && isView(coView) && coView !== "ai") viewport = await serverViewport(coView, q);
       let target = existing;
-      let refs = kept;
-      if (images.length) {
+      let refs: AiImageRef[] = [];
+      if (withImages) {
         target ??= aiStore.create({ model, scope, scopeLabel });
         try {
-          refs = [...kept, ...(await aiStore.putImages(target, images))];
+          refs = await aiStore.putImages(target, images);
         } catch (e) {
           return ok({ error: t("Could not keep the images: {error}", { error: safeErrorMessage(e) }) }, 500);
         }
-      } else if (target && kept.length) {
-        // Marks them used as saving does, so another instance leaves them until this turn's requests read them.
-        await aiStore.images.touch(target.id);
       }
       const late = refusal(target);
       if (late) {
@@ -578,22 +594,15 @@ export function createOps(options: OpsOptions): Ops {
         return late;
       }
       const thread = startAgentTurn({
-        magpie,
-        ledger,
-        store: aiStore,
+        ...turnContext(),
         threadId: target?.id || threadId,
         userText: text,
         images: refs,
         model,
-        effort,
+        effort: effortOf(input),
         scope,
         scopeLabel,
-        canWrite: canWrite(),
-        bin: magpieBin,
-        sessions: readSession,
         viewport,
-        autoCompact: autoCompact(),
-        webTools: webTools(),
       });
       return { follow: thread };
     },
@@ -616,22 +625,19 @@ export function createOps(options: OpsOptions): Ops {
       return ok({ ok: true });
     },
 
+    // Takes a stopped or failed turn up again, in a turn the page follows until it ends.
+    continue: async (input) =>
+      started(
+        resumeTurn({
+          ...turnContext(),
+          threadId: arg(input, "thread"),
+          model: arg(input, "am").trim(),
+          effort: effortOf(input),
+        }),
+      ),
+
     // Compacts a thread's history now, as the page's "Compact now" asks, in a turn the page follows until it ends.
-    compact: async (input) => {
-      const result = compactNow({
-        magpie,
-        ledger,
-        store: aiStore,
-        threadId: arg(input, "thread"),
-        canWrite: canWrite(),
-        bin: magpieBin,
-        sessions: readSession,
-        autoCompact: autoCompact(),
-        webTools: webTools(),
-      });
-      if ("error" in result) return ok({ error: result.error }, 409);
-      return ok({ thread: aiStore.serialize(result.thread), threads: aiStore.list() });
-    },
+    compact: async (input) => started(compactNow({ ...turnContext(), threadId: arg(input, "thread") })),
 
     delete: async (input) => ok({ ok: aiStore.remove(arg(input, "thread")), threads: aiStore.list() }),
 
