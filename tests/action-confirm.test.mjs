@@ -199,16 +199,24 @@ test("a card whose object magpie deleted since it was shown does not run, and sh
   assert.deepEqual(res.item.stale, [{ label: "Name", shown: "core", now: null }]);
 });
 
-/** A magpie CLI that prints `table` for `gateway-key list` and notes every other command in `ran()`. */
+/**
+ * A magpie CLI that prints the table `list` was given for `gateway-key list`, and the text of `limits` for
+ * `gateway-key limit <id>`; it notes every other command in `ran()`.
+ */
 function fakeCli(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "insights-confirm-cli-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const table = path.join(dir, "list");
+  const shown = path.join(dir, "limits");
   const log = path.join(dir, "runs");
   const bin = path.join(dir, "magpie");
   fs.writeFileSync(
     bin,
-    `#!/bin/sh\nif [ "$1 $2" = "gateway-key list" ]; then cat '${table}'; else echo "$*" >> '${log}'; fi\n`,
+    `#!/bin/sh
+if [ "$1 $2" = "gateway-key list" ]; then cat '${table}'
+elif [ "$1 $2 $#" = "gateway-key limit 3" ]; then cat '${shown}'
+else echo "$*" >> '${log}'; fi
+`,
     { mode: 0o755 },
   );
   // As magpie prints the table: each column as wide as its widest cell and two spaces; the key cell is masked shorter
@@ -224,7 +232,8 @@ function fakeCli(t) {
         .trimEnd();
     fs.writeFileSync(table, `${line(cols)}\n${line(row)}\n`);
   };
-  return { bin, list, ran: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : []) };
+  const limits = (text) => fs.writeFileSync(shown, text);
+  return { bin, list, limits, ran: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : []) };
 }
 
 test("without an admin key the local CLI reads the values before a change, at planning and again at confirming; one it cannot read is unknown and the card still runs", async (t) => {
@@ -734,7 +743,7 @@ test("a cap added to a limit of its kind is titled as added, and its undo puts b
   assert.deepEqual(state.keys[0].limit, { period: "day", cost: 5 });
 });
 
-test("without an admin key, adding a limit through the CLI offers no Undo and says why before it is confirmed, as the key list shows the limit only in part", async (t) => {
+test("without an admin key, a limit added through the CLI is removed again by its Undo, found by what it is", async (t) => {
   const { magpie, posts } = fakeMagpie({ ...INITIAL, keys: [{ id: "k1", name: "team-a" }] }, "");
   const cli = fakeCli(t);
   cli.list("all");
@@ -749,26 +758,29 @@ test("without an admin key, adding a limit through the CLI offers no Undo and sa
   );
   const { change } = th.items[0];
   assert.deepEqual(
-    [change.route, change.rows, change.undo, change.noUndo],
-    [
-      "cli",
-      [{ label: "Weekly spend limit", before: "None", after: "$50" }],
-      undefined,
-      "Without an admin key, magpie's key list doesn't show a limit in full, so the card couldn't find this one again to remove it.",
-    ],
+    [change.route, change.rows, change.undo.args.action],
+    ["cli", [{ label: "Weekly spend limit", before: "None", after: "$50" }], "drop"],
   );
   assert.equal((await confirm(s, magpie, th, id, cli.bin)).item.status, "done");
   assert.deepEqual(cli.ran(), ["gateway-key limit k1 add week --cost 50"]);
   // as magpie lists the key now
   cli.list("all", "$0.00/$50.00 per week");
-  await assert.rejects(
-    undoAction({ magpie, store: s, threadId: th.id, actionId: id, bin: cli.bin }),
-    /can't be undone from its card/,
+  cli.limits(
+    [
+      "Key     team-a (k1)",
+      "Window  this week, 2026-12-21 00:00 – 2026-12-28 00:00 (local time)",
+      "Tokens  0 used, no cap",
+      "Cost    $0.00 used of $50.00, $50.00 left (estimate at Usage prices)",
+      "State   open",
+    ].join("\n"),
   );
+  const { item } = await undoAction({ magpie, store: s, threadId: th.id, actionId: id, bin: cli.bin });
+  assert.equal((await confirm(s, magpie, th, item.actionId, cli.bin)).item.status, "done");
+  assert.equal(cli.ran().at(-1), "gateway-key limit k1 remove 1");
   assert.deepEqual(posts, []);
 });
 
-test("without an admin key, a limit removed through the API goes back through the CLI with its cache reads and every model, and offers no Undo in turn", async (t) => {
+test("without an admin key, a limit removed through the API goes back through the CLI with its cache reads and every model", async (t) => {
   const limit = { period: "week", cost: 50, cacheReads: true, models: ["claude/a", "claude/b"] };
   const { magpie } = fakeMagpie({ ...INITIAL, keys: [{ id: "k1", name: "team-a", limit }] });
   const s = store();
@@ -783,8 +795,7 @@ test("without an admin key, a limit removed through the API goes back through th
     item.commandPreview,
     "magpie gateway-key limit k1 add week --cost 50 --cache-reads --model claude/a --model claude/b",
   );
-  assert.deepEqual([item.change.route, item.change.undo], ["cli", undefined]);
-  assert.match(item.change.noUndo, /key list doesn't show a limit in full/);
+  assert.deepEqual([item.change.route, item.change.undo.args.action], ["cli", "drop"]);
   assert.equal((await confirm(s, keyless, th, item.actionId, cli.bin)).item.status, "done");
   assert.deepEqual(cli.ran(), [
     "gateway-key limit k1 add week --cost 50 --cache-reads --model claude/a --model claude/b",

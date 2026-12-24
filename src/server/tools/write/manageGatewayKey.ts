@@ -4,6 +4,7 @@ import { msg, t } from "../../../shared/i18n.ts";
 import type { ActionChangeRow, ActionRisk } from "../../../shared/types.ts";
 import { joinNames, onOff, rowIf, usd } from "../change.ts";
 import { assertPositional } from "../cli.ts";
+import { shownSwitch } from "../cliKey.ts";
 import type { ChangeDraft, WriteToolSpec } from "../types.ts";
 import { toolSchema } from "../types.ts";
 import { keyCall, keyCli, keyOf, keySubject, listOf, single } from "./common.ts";
@@ -40,7 +41,7 @@ export const manageGatewayKey: WriteToolSpec = {
       required: ["action", "reason"],
     },
   ),
-  async plan(args, ctx, route) {
+  async plan(args, ctx) {
     const act = args.action;
     // A local magpie issues a short-lived key without an admin key, so this step takes either route.
     if (act === "issue") {
@@ -81,7 +82,9 @@ export const manageGatewayKey: WriteToolSpec = {
       const ok = act === "access" ? ["read-only", "full"].includes(val) : ["on", "off"].includes(val);
       if (!ok) throw new Error(`Invalid value for ${act}: ${val}`);
       const on = val === "on" || val === "read-only";
-      const was = { access: k.facts.readOnly, quotas: k.facts.quotas, memory: k.facts.memory }[act];
+      const { readOnly, quotas, memory } = k.facts;
+      let was = { access: readOnly, quotas, memory }[act];
+      if (was === null && act !== "access" && ctx.cli) was = await shownSwitch(ctx.bin, act, k.id);
       const change = (
         rows: ActionChangeRow[],
         effect: string,
@@ -110,7 +113,7 @@ export const manageGatewayKey: WriteToolSpec = {
         );
         return single(
           on ? t("Make key {name} read-only", { name: k.name }) : t("Give key {name} full access", { name: k.name }),
-          route === "cli" ? keyCli(act, k.id, val) : keyCall("access-key", { key: k.id, readOnly: on }),
+          k.route === "cli" ? keyCli(act, k.id, val) : keyCall("access-key", { key: k.id, readOnly: on }),
           draft,
         );
       }
@@ -126,7 +129,7 @@ export const manageGatewayKey: WriteToolSpec = {
           on
             ? t("Tell key {name} the quotas of what it may use", { name: k.name })
             : t("Stop telling key {name} its quotas", { name: k.name }),
-          route === "cli" ? keyCli(act, k.id, val) : keyCall("quotas-key", { key: k.id, quotas: on }),
+          k.route === "cli" ? keyCli(act, k.id, val) : keyCall("quotas-key", { key: k.id, quotas: on }),
           draft,
         );
       }

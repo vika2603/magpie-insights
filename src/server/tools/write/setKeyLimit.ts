@@ -23,14 +23,14 @@ import {
   usd,
 } from "../change.ts";
 import { assertPositional } from "../cli.ts";
+import { shownLimits } from "../cliKey.ts";
 import type { ActionStep } from "../steps.ts";
 import type { ChangeDraft, PlannedSteps, WriteToolSpec } from "../types.ts";
 import { toolSchema } from "../types.ts";
 import { keyCall, keyCli, keyOf, keySubject, single } from "./common.ts";
 
-/** Why a change whose limit names several models has no undo: one call adds a limit for one model. */
 const NO_UNDO_CLI_LIMIT = msg(
-  "Without an admin key, magpie's key list doesn't show a limit in full, so the card couldn't find this one again to remove it.",
+  "The magpie CLI shows a limit's cost to the cent, so the card couldn't find this one again to remove it.",
 );
 const NO_UNDO_UNKNOWN_LIMIT = msg("This limit has settings the card doesn't know, so it can't put it back as it was.");
 
@@ -169,7 +169,7 @@ export const setKeyLimit: WriteToolSpec = {
       required: ["keyId", "action", "reason"],
     },
   ),
-  async plan(args, ctx, route) {
+  async plan(args, ctx) {
     const act = args.action;
     if (UNDO_LIMIT_ACTIONS.has(String(act)) && !ctx.undo)
       throw new Error(`Unknown limit action: ${act}. Use one of: add, account, off, reset, remove`);
@@ -180,13 +180,10 @@ export const setKeyLimit: WriteToolSpec = {
       ...(Number(args.cost) > 0 ? { cost: Number(args.cost) } : {}),
       ...(Number(args.tokens) > 0 ? { tokens: Math.round(Number(args.tokens)) } : {}),
     };
-    const capOptions = [
-      ...(caps.cost ? ["--cost", String(caps.cost)] : []),
-      ...(caps.tokens ? ["--tokens", String(caps.tokens)] : []),
-      ...(model ? ["--model", model] : []),
-    ];
+    const { route } = k;
     const limitCli = (...rest: string[]): ActionStep => keyCli("limit", k.id, ...rest);
-    const limits = k.facts.limits;
+    const shown = k.facts.limits === null && route === "cli" ? await shownLimits(ctx.bin, k.id) : null;
+    const limits = k.facts.limits ?? shown?.limits ?? null;
     /** The change of a key's limits to `after`, for the card. */
     const draft = (
       after: StoredLimit[] | null,
@@ -198,8 +195,8 @@ export const setKeyLimit: WriteToolSpec = {
       ...rest,
     });
     /**
-     * A new limit, or a change of the key's limit of the same kind, which magpie keeps one of: through the API it is
-     * set at that limit's place; the CLI cannot change one, so it adds as asked.
+     * A new limit, or a change of the key's limit of the same kind, which magpie keeps one of and refuses to add
+     * another: the API sets it at that limit's place, and the CLI, asked without "add", at the one of its window.
      */
     const setLimit = (
       limit: StoredLimit,
@@ -213,7 +210,7 @@ export const setKeyLimit: WriteToolSpec = {
         return single(
           newTitle,
           route === "cli"
-            ? limitCli("add", ...cliLimitArgs(limit), ...capOptions)
+            ? limitCli("add", ...cliLimitArgs(limit), ...cliCapArgs(limit))
             : { addLimit: { key: k.id, limit: { ...limit } } },
           draft(limits ? [...limits, limit] : [limit], { ...rest, ...undo }),
         );
@@ -223,7 +220,7 @@ export const setKeyLimit: WriteToolSpec = {
       return single(
         changeTitle(k.name, old, merged),
         route === "cli"
-          ? limitCli("add", ...cliLimitArgs(limit), ...capOptions)
+          ? limitCli(...cliLimitArgs(merged), ...cliCapArgs(merged))
           : keyCall("limit-key", { key: k.id, limit: sendableLimit(merged), index: at }),
         draft(
           (limits as StoredLimit[]).map((l, i) => (i === at ? merged : l)),
@@ -237,11 +234,11 @@ export const setKeyLimit: WriteToolSpec = {
       return { tool: "set_key_limit", args: { keyId: k.id, action, ...more } };
     }
     /**
-     * Undo of adding `l`: removing it, found again by what it is. That needs the key's limits read in full, which
-     * only the management API gives; the CLI's list rounds costs and leaves out whether cache reads count.
+     * Undo of adding `l`: removing it, found again by what it is.
      */
     function dropUndo(l: StoredLimit): Pick<ChangeDraft, "undo" | "noUndo"> {
-      if (route === "cli") return { noUndo: t(NO_UNDO_CLI_LIMIT) };
+      if (route === "cli" && Number((l.cost ?? 0).toFixed(2)) !== (l.cost ?? 0))
+        return { noUndo: t(NO_UNDO_CLI_LIMIT) };
       return limits ? { undo: undoLimit("drop", { limit: sendableLimit(l) }) } : {};
     }
     /** Undo of replacing `old`, read from magpie, with `next`: putting `old` back whole, when the card knows it all. */
@@ -301,14 +298,11 @@ export const setKeyLimit: WriteToolSpec = {
             },
           ),
         );
-      if (route === "cli")
-        return blocked(
-          title,
-          t("Only magpie's management API can put this limit back as it was: add an admin key in the settings."),
-        );
       return single(
         title,
-        keyCall("limit-key", { key: k.id, limit: sendableLimit(target), index: at }),
+        route === "cli"
+          ? limitCli(...cliLimitArgs(target), ...cliCapArgs(target))
+          : keyCall("limit-key", { key: k.id, limit: sendableLimit(target), index: at }),
         draft(
           limits.map((l, i) => (i === at ? target : l)),
           {
@@ -451,7 +445,7 @@ export const setKeyLimit: WriteToolSpec = {
     // The CLI numbers limits from 1, as the model does; the API from 0.
     if (act === "reset") {
       const index = limitIndex(args.index, false);
-      const used = k.facts.used;
+      const used = k.facts.used ?? shown?.used ?? null;
       const usedText = (l: GatewayKeyLimit, zero = false) =>
         joinNames(
           [

@@ -146,7 +146,7 @@ export async function freshKeys(magpie: Reads & { hasAdmin: boolean }): Promise<
 
 /** How the values before a change are read: magpie's management API with the admin key, else the local magpie CLI. */
 export interface ReadContext {
-  magpie: Reads & { hasAdmin: boolean };
+  magpie: Reads & { hasAdmin: boolean; key?: string };
   /** Whether the local magpie CLI can run. */
   cli: boolean;
   bin?: string;
@@ -219,11 +219,22 @@ export function factsOfRecord(k: KeyRecord): KeyFacts {
   };
 }
 
-/** A key as the CLI's `gateway-key list` shows it. */
+/** A key as magpie lists it. */
 export interface ListedKey {
   id: string;
   name: string;
   facts: KeyFacts;
+  /**
+   * magpie's management API refuses to change it, as another key than the one asking with that may manage magpie or
+   * use Magpie Memory.
+   */
+  guarded?: boolean;
+}
+
+/** Whether `masked`, as magpie shows a key ("sk-ab…cd"), can be `key`. */
+function isMaskOf(masked: string | undefined, key: string | undefined): boolean {
+  const [head, tail] = (masked ?? "").split("…");
+  return Boolean(key && head && tail && key.startsWith(head) && key.endsWith(tail));
 }
 
 const KEY_LIST_COLUMNS = ["ID", "NAME", "STATE", "GATEWAY KEY", "LIMIT", "MODELS", "ACCOUNTS", "ACCESS"];
@@ -266,7 +277,14 @@ export function parseKeyList(text: string): ListedKey[] {
 export async function readKeys(ctx: ReadContext): Promise<ListedKey[] | null> {
   if (ctx.magpie.hasAdmin) {
     const keys = await freshKeys(ctx.magpie);
-    return keys?.map((k) => ({ id: k.id, name: k.name || k.id, facts: factsOfRecord(k) })) ?? null;
+    return (
+      keys?.map((k) => ({
+        id: k.id,
+        name: k.name || k.id,
+        facts: factsOfRecord(k),
+        guarded: Boolean(k.admin || k.memory) && !isMaskOf(k.masked, ctx.magpie.key),
+      })) ?? null
+    );
   }
   if (!readsCli(ctx)) return null;
   const out = await cliRead(ctx.bin, ["gateway-key", "list"]);

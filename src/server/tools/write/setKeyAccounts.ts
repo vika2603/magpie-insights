@@ -27,7 +27,7 @@ export const setKeyAccounts: WriteToolSpec = {
       required: ["keyId", "accounts", "reason"],
     },
   ),
-  async plan(args, ctx, route) {
+  async plan(args, ctx) {
     const [k, lookup, groups] = await Promise.all([keyOf(args, ctx), loadLookup(ctx.magpie), freshGroups(ctx)]);
     const list = positionalList(args.accounts, "accounts");
     if (!list.length) throw new Error("accounts must not be empty");
@@ -40,7 +40,7 @@ export const setKeyAccounts: WriteToolSpec = {
       all
         ? t("Let key {name} use every account", { name: k.name })
         : t("Limit key {name} to accounts {accounts}", { name: k.name, accounts }),
-      route === "cli"
+      k.route === "cli"
         ? keyCli("accounts", k.id, ...list)
         : keyCall("accounts-key", { key: k.id, accounts: all ? [] : list }),
       {

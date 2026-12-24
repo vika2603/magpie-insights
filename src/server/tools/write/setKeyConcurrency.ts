@@ -35,7 +35,7 @@ export const setKeyConcurrency: WriteToolSpec = {
       required: ["keyId", "reason"],
     },
   ),
-  async plan(args, ctx, route) {
+  async plan(args, ctx) {
     const k = await keyOf(args, ctx);
     const c = args.concurrency !== undefined && args.concurrency !== "" ? String(args.concurrency).trim() : "";
     const s = args.sessions !== undefined && args.sessions !== "" ? String(args.sessions).trim() : "";
@@ -55,7 +55,7 @@ export const setKeyConcurrency: WriteToolSpec = {
     if (c) {
       const maxConcurrency = capOf(c, "concurrency");
       steps.push(
-        route === "cli"
+        k.route === "cli"
           ? keyCli("concurrency", k.id, maxConcurrency ? String(maxConcurrency) : "off")
           : keyCall("concurrency-key", { key: k.id, maxConcurrency }),
       );
@@ -76,7 +76,7 @@ export const setKeyConcurrency: WriteToolSpec = {
     if (s) {
       const maxSessions = capOf(s, "session count");
       steps.push(
-        route === "cli"
+        k.route === "cli"
           ? keyCli("sessions", k.id, maxSessions ? String(maxSessions) : "off")
           : keyCall("sessions-key", { key: k.id, maxSessions }),
       );

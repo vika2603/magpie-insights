@@ -24,7 +24,9 @@ const ROUTINGS: Record<string, string> = {
   fast: "fast",
   cheap: "cheap",
   drain: "drain",
+  "pace-drain": "pace-drain",
   expiring: "expiring",
+  "free-cheap": "free-cheap",
   fit: "fit",
 };
 /** Session stickiness ("stays") as magpie stores it (`affinity`; "" is auto). */

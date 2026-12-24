@@ -1491,8 +1491,6 @@ export const ZH: Record<string, string> = {
     "Key「{name}」已没有限额 {limit}，无需撤销。",
   "Key {name}'s limit was changed since: it is now {limit}. The card leaves it as it is.":
     "Key「{name}」的这条限额之后被改过，现为 {limit}。卡片不会改动它。",
-  "Only magpie's management API can put this limit back as it was: add an admin key in the settings.":
-    "只有 magpie 管理 API 能把这条限额原样改回：请在设置中填写管理 Key。",
   "The limit is as it was before; what the key used toward it still counts.":
     "限额恢复为原样；该 Key 已计入的用量保持不变。",
   "Add back key {name}'s limit of {limit}": "为 Key「{name}」加回限额：{limit}",
@@ -1509,8 +1507,8 @@ export const ZH: Record<string, string> = {
   "Can't run": "无法执行",
   "Add a {limit} of {to} to key {name}": "为 Key「{name}」添加{limit}：{to}",
   "Remove key {name}'s {limit} of {from}": "删除 Key「{name}」的{limit}：{from}",
-  "Without an admin key, magpie's key list doesn't show a limit in full, so the card couldn't find this one again to remove it.":
-    "没有管理 Key 时，magpie 的 Key 列表不显示限额的全部设置，卡片之后无法准确找回这条限额来删除。",
+  "The magpie CLI shows a limit's cost to the cent, so the card couldn't find this one again to remove it.":
+    "magpie 命令行只把限额的费用显示到美分，卡片无法再次找到这条限额来删除它。",
   "This limit has settings the card doesn't know, so it can't put it back as it was.":
     "这条限额有卡片不认识的设置，无法原样恢复。",
   "It counts from zero again when it is added back: what the key used since {time} no longer counts toward it.":

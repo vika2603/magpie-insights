@@ -23,7 +23,7 @@ export const setKeyModels: WriteToolSpec = {
       required: ["keyId", "models", "reason"],
     },
   ),
-  async plan(args, ctx, route) {
+  async plan(args, ctx) {
     const k = await keyOf(args, ctx);
     const list = positionalList(args.models, "models");
     if (!list.length) throw new Error("models must not be empty");
@@ -49,7 +49,7 @@ export const setKeyModels: WriteToolSpec = {
     else if (before?.[0] === "-") undoModels = ["none"];
     return single(
       title,
-      route === "cli" ? keyCli("models", k.id, ...list) : keyCall("models-key", { key: k.id, models }),
+      k.route === "cli" ? keyCli("models", k.id, ...list) : keyCall("models-key", { key: k.id, models }),
       {
         subject: keySubject(k),
         rows: rowIf(t("Allowed models"), before && modelsText(before), modelsText(models)),
