@@ -63,6 +63,7 @@ export async function questionsOf({ sql, day, now }) {
   const [errorType, errorCount] = await top(`error_type, ${failed}`, week);
   const [failing] = await top(`provider, ${failed}`, week);
   const [status] = await top(`status, ${failed}`, `${week} and provider = '${failing}'`);
+  const [[otherModel]] = await sql(`select sum(n) from requests where ${week} and served = 'another-model'`);
   const [yesterday, before] = [await requestsOn(day(-1)), await requestsOn(day(-2))];
   const [costYesterday, costBefore] = [await costOn(day(-1)), await costOn(day(-2))];
 
@@ -82,6 +83,16 @@ export async function questionsOf({ sql, day, now }) {
         provider: names(seen.text, provider),
         figure: gives(seen.text, providerCost, 0.01),
       }),
+    },
+    {
+      id: "other-model",
+      turns: [
+        {
+          say: "Some answers this week read as if another model wrote them. Over the last 7 days, was every request answered by the model it was sent to?",
+        },
+      ],
+      expect: `no: ${otherModel} by another-model`,
+      check: (seen) => ({ figure: gives(seen.text, otherModel), model: names(seen.text, "another-model") }),
     },
     {
       id: "follow-up",

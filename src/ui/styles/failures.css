@@ -169,6 +169,10 @@
   gap: 5px;
   white-space: nowrap;
 }
+.fail-figures button.fig {
+  padding: 0;
+  font-size: inherit;
+}
 .fail-figures .figure-icon {
   color: var(--muted);
 }

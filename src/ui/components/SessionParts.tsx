@@ -392,7 +392,8 @@ function dotOf(kind: SessionTurn["kind"]): string {
 }
 
 export const TurnRow = memo(function TurnRow({ x }: { x: SessionTurn }) {
-  const model = x.requested && x.requested !== x.model ? `${x.requested} → ${x.model}` : x.model || x.requested;
+  // The model asked for, the one it was sent to and the one that answered, each where it differs from the one before.
+  const model = [x.requested, x.model, x.served].filter((m, i, all) => m && m !== all[i - 1]).join(" → ");
   const up =
     x.upBytes > 0
       ? t("prompt {total} · system {system} · tools {tools}", {

@@ -9,7 +9,7 @@ import { accountLabel, accountTip, pageNames } from "../accountNames";
 import { AccountName } from "../components/AccountName";
 import { SegGroup } from "../components/Controls";
 import { CopyIcon, ExpandCaret, SearchIcon, SparkleIcon } from "../components/Icons";
-import { Badge, Card, CardNote, HitRate, imeKey, pressable } from "../components/Primitives";
+import { AnsweredBy, Badge, Card, CardNote, HitRate, imeKey, pressable } from "../components/Primitives";
 import { EmptyRow, Pager, PhoneFigs, SortTh, sortedBy, TableScroll, Th } from "../components/Table";
 import { RECORD_SORT_ITEMS, SESSION_SORT_ITEMS } from "../constants";
 import { fmtClock, fmtCompact, fmtCount, fmtMoney, fmtMs, fmtPct, fmtUntil } from "../format";
@@ -487,6 +487,7 @@ export function RequestsView({
                               {t("Requested {model}", { model: r.requested })}
                             </div>
                           )}
+                          <AnsweredBy served={r.served} />
                           {(r.provider || r.account) && (
                             <div className="narrow-only">
                               {r.account ? (

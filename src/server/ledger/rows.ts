@@ -1,5 +1,6 @@
 // The ledger's rows: the fields of a row, how a row of magpie's requests API becomes one, record ids,
 // and the column lists the row table and the saved copy share.
+import { SERVED_UNKNOWN } from "../../shared/constants.ts";
 import type { RawRequestRow } from "../magpie.ts";
 import { maskKeys } from "../util.ts";
 
@@ -63,6 +64,8 @@ export interface RowRecord {
   queued: number;
   /** The agent canceled the request before it was answered: magpie's flag, else its rule (canceledBy). */
   canceled: boolean;
+  /** The model that answered where it is another than `model`, else ""; SERVED_UNKNOWN in rows saved before it was kept. */
+  served: string;
 }
 
 /** A row with the fields derived from the ledger's clock and key names, as RowTable.record gives it. */
@@ -124,9 +127,12 @@ export const STORED: readonly StoredField[] = [
   "ttft",
   "queued",
   "canceled",
+  "served",
 ];
-/** Columns of segments written before they named their columns, which lack `canceled`. */
-export const STORED_BEFORE_NAMES: readonly StoredField[] = STORED.filter((f) => f !== "canceled");
+/** Columns kept since later than the first copies, which a saved segment may lack. */
+type LaterField = "canceled" | "served";
+/** Columns of segments written before they named their columns. */
+export const STORED_BEFORE_NAMES: readonly StoredField[] = STORED.filter((f) => f !== "canceled" && f !== "served");
 export const STRING_FIELDS = [
   "agent",
   "agentName",
@@ -140,6 +146,7 @@ export const STRING_FIELDS = [
   "keyName",
   "model",
   "req",
+  "served",
   "effort",
   "ep",
   "session",
@@ -161,13 +168,13 @@ export const BOOLS = new Set<StoredField>(BOOL_FIELDS);
 
 /**
  * Stored columns of some rows as a segment holds them: string columns as indexes into `strings`,
- * booleans as 0 or 1. A copy from before `canceled` was kept lacks it.
+ * booleans as 0 or 1. A copy from before `canceled` or `served` was kept lacks it.
  */
 export interface Columns {
   n: number;
   /** Booleans are 0 or 1; strings are indexes into `strings`. */
   strings: readonly string[];
-  cols: { [K in Exclude<StoredField, "canceled">]: ArrayLike<number> } & { canceled?: ArrayLike<number> };
+  cols: { [K in Exclude<StoredField, LaterField>]: ArrayLike<number> } & { [K in LaterField]?: ArrayLike<number> };
 }
 
 /** The rows of `c` as records. */
@@ -183,6 +190,7 @@ export function recordsOf({ n, strings, cols }: Columns): RowRecord[] {
     }
     const rec = r as unknown as RowRecord;
     rec.canceled = cols.canceled ? cols.canceled[i] === 1 : canceledBy(rec.status, rec.errType, rec.err);
+    rec.served = cols.served ? strings[cols.served[i]] : SERVED_UNKNOWN;
     out.push(rec);
   }
   return out;
@@ -239,6 +247,16 @@ export const subMs = (time: string): number => {
 export const canceledBy = (status: number, errType: string, err: string): boolean =>
   status === 499 && (errType === "agent_canceled" || err === "the agent canceled the request");
 
+/**
+ * The other model magpie says answered a row; "" when the one sent did. The newest version a name such as x-latest
+ * stands for is no other model.
+ */
+function servedBy({ swapped, served = "", model = "" }: RawRequestRow): string {
+  if (!swapped) return "";
+  const latest = /([^/]+)-latest$/.exec(model);
+  return latest && served.slice(served.lastIndexOf("/") + 1).startsWith(`${latest[1]}-`) ? "" : served;
+}
+
 /** Keeps the fields statistics need from a request row; time in ms. */
 export function compact(row: RawRequestRow): RowRecord {
   const status = row.status || 0;
@@ -289,6 +307,7 @@ export function compact(row: RawRequestRow): RowRecord {
     queued: row.queued_ms || 0,
     // magpie's verdict where its API sends one (usageapi.Row.Canceled, omitted when false).
     canceled: typeof row.canceled === "boolean" ? row.canceled : canceledBy(status, errType, err),
+    served: servedBy(row),
   };
 }
 

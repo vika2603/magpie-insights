@@ -32,6 +32,7 @@ const CANDIDATES: readonly FilterKey[] = [
   "upstreamKey",
   "errorType",
   "source",
+  "served",
 ];
 /** How a request ended is a cause of failures only: of anything else it would name the status nearly all have. */
 const OUTCOMES: readonly FilterKey[] = ["status", "errorType"];
@@ -119,6 +120,7 @@ const COLUMNS = [
   "tier",
   "errType",
   "source",
+  "served",
 ] as const satisfies readonly (keyof RowTable)[];
 
 /** The value of row i in each of `dims`; one new to a dimension is added to it. */

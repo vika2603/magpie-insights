@@ -536,6 +536,21 @@ export class LedgerSync {
   }
 
   /**
+   * Reads again the recent days whose saved rows do not tell which model answered them (Ledger.servedUnknown), newest
+   * first and each as a task of its own, so that polls go on between them. Rows magpie no longer has stay as they are.
+   */
+  async fillServed(): Promise<void> {
+    const l = this.ledger;
+    for (const day of l.servedUnknown.splice(0)) {
+      if (l.stopped) return;
+      await this.queue(async () => {
+        await this.refetchDay(day, false);
+        await l.save();
+      });
+    }
+  }
+
+  /**
    * magpie's rolling window from an hour before the last successful poll or startup load began up to
    * `now`, so a poll after an idle spell, a sleep or failed polls closes the whole gap.
    */
@@ -730,7 +745,7 @@ export class LedgerSync {
   start(): void {
     this.sweptAt = this.ledger.now();
     this.loadKeyNames();
-    this.initial();
+    void this.initial().then(() => this.fillServed());
     this.timers.push(setInterval(() => this.tick(), POLL_MS));
     for (const t of this.timers) t.unref?.();
   }

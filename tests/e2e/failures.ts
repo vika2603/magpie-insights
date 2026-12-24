@@ -702,4 +702,55 @@ export function registerFailuresTests(): void {
       dropFailures(now);
     }
   });
+
+  test("requests another model answered are counted on the failures page, which opens them by the model sent and the one that answered; a request in the list names it, on a wide page and a phone", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    const long = "vendor/region/a-rather-long-model-name-20260101-preview-highspeed";
+    const swapped = (i: number, served: string) =>
+      ccRow(now - 60_000 * (i + 1), {
+        route_id: 74000 + i,
+        model: "claude-opus-5-5",
+        served,
+        swapped: true,
+        cost: 0.2,
+      });
+    try {
+      ledger.merge([swapped(0, "gpt-6.2-astra"), swapped(1, "gpt-6.2-astra"), swapped(2, long)]);
+      const says = `[...document.querySelectorAll(".fail-figures button.fig")].map((b) => b.textContent).join()`;
+      const fits = async (where: string) =>
+        assert.equal(await evalIn<boolean>(`document.documentElement.scrollWidth <= innerWidth`), true, where);
+      for (const [width, height, lang, text] of [
+        [1316, 900, "en", "Answered by another model 3"],
+        [390, 844, "zh", ZH["Answered by another model {n}"].replace("{n}", "3")],
+      ] as const) {
+        await setViewport(width, height, width < 500);
+        await goto(`http://127.0.0.1:${pluginPort}/?view=anomalies&period=7d&lang=${lang}&theme=light`);
+        await waitFor(async () => (await evalIn<string>(says)) === text);
+        await fits(`failures ${width}`);
+        await shot(`answered-by-failures-${width}-${lang}`);
+        await evalIn(`document.querySelector(".fail-figures button.fig").click()`);
+        await waitFor(() =>
+          evalIn<boolean>(
+            `new URLSearchParams(location.search).get("view") === "analysis" && document.querySelectorAll("table tbody tr").length > 0`,
+          ),
+        );
+        const table = await evalIn<string>(`document.querySelector("table").textContent`);
+        for (const name of ["claude-opus-5-5", "gpt-6.2-astra", long])
+          assert.ok(table.includes(name), `${name}: ${table}`);
+        assert.ok(!table.includes("claude-sonnet"), "only the requests another model answered");
+        await shot(`answered-by-analysis-${width}-${lang}`);
+        await goto(`http://127.0.0.1:${pluginPort}/?view=requests&mode=records&period=7d&lang=${lang}&theme=light`);
+        await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".answered-by").length === 3`));
+        assert.match(await evalIn<string>(`document.querySelector(".answered-by").textContent`), /gpt-6\.2-astra/);
+        await fits(`requests ${width}`);
+        await shot(`answered-by-requests-${width}-${lang}`);
+      }
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      ledger.drop(now - 3_600_000, now + 60_000, routeIn(74000, 74100));
+    }
+  });
 }

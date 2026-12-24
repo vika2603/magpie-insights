@@ -27,6 +27,9 @@ export interface RawRequestRow {
   callerKeyId?: string;
   callerKeyName?: string;
   model?: string;
+  /** The model the reply named, and whether magpie takes it for another than `model` (usage.Swapped). */
+  served?: string;
+  swapped?: boolean;
   req?: string;
   effort?: string;
   ep?: string;

@@ -67,6 +67,8 @@ export interface SessionTurn {
   /** The model the agent asked for, and the one that served it. */
   requested: string;
   model: string;
+  /** Another model that answered in place of `model`. */
+  served?: string;
   account: string;
   /** The account's id, which the page names it by (shared/accountNames.ts); "" without an account. */
   accountId: string;

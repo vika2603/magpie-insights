@@ -17,7 +17,16 @@ import type {
   TraceResponse,
   TraceRoute,
 } from "../magpie.ts";
-import { DIMENSIONS, gatewayKeyName, isFailed, isProbe, isRejected, keyServed, upKeyLabel } from "../stats.ts";
+import {
+  answeredByOther,
+  DIMENSIONS,
+  gatewayKeyName,
+  isFailed,
+  isProbe,
+  isRejected,
+  keyServed,
+  upKeyLabel,
+} from "../stats.ts";
 import type { DayClock } from "../util.ts";
 import { debugFallback, localStamp, maskKeys, safeErrorMessage } from "../util.ts";
 import { filterOptions } from "./filter.ts";
@@ -568,6 +577,7 @@ export function rowBase(tb: RowTable, i: number, kind: RecordKind): Omit<EventRo
     keyName: DIMENSIONS.callerKey.name(tb, i),
     model,
     requested: req && req !== model ? req : "",
+    ...(answeredByOther(tb, i) ? { served: tb.served.at(i) } : {}),
     provider: tb.providerName.at(i) || tb.provider.at(i),
     account: tb.account.at(i) || upKeyLabel(tb, i),
     accountId: DIMENSIONS.account.id(tb, i),

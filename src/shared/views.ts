@@ -175,6 +175,8 @@ export interface EventRow {
   keyName: string;
   model: string;
   requested: string;
+  /** The model that answered, where it was another than `model`. */
+  served?: string;
   provider: string;
   account: string;
   /** The account's id, which the page names it by (shared/accountNames.ts); "" without an account. */
@@ -516,6 +518,8 @@ export interface RecordRow {
   keyName: string;
   model: string;
   requested: string;
+  /** The model that answered, where it was another than `model`. */
+  served?: string;
   provider: string;
   account: string;
   /** The account's id, which the page names it by (shared/accountNames.ts); "" without an account. */
@@ -906,6 +910,8 @@ export interface FailuresHealth {
   /** Requests that took more than one try and were answered. */
   retriedOk: number;
   canceled: number;
+  /** Requests that another model answered than the one sent, as magpie tells. */
+  answeredByOther: number;
   /** The previous period, when it had requests. */
   prev: { label: string; failureRate: number | null } | null;
   bucket: Bucket;

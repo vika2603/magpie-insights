@@ -6,7 +6,7 @@ import type { CauseId } from "../../shared/causes.ts";
 import { CAUSES, isCause } from "../../shared/causes.ts";
 import type { DimensionId } from "../../shared/constants.ts";
 import type { RowTable } from "../ledger.ts";
-import { DIMENSIONS, isRejected, select, series, total } from "../stats.ts";
+import { answeredByOther, DIMENSIONS, isRejected, isRequest, select, series, total } from "../stats.ts";
 import { debugFallback, localStamp } from "../util.ts";
 import { attentionSpan, classify, needsYou } from "./attention.ts";
 import { previousWindow } from "./baseline.ts";
@@ -146,8 +146,10 @@ export async function anomalies(
   /** Every listed row, newest first. */
   const listed: number[] = [];
   const { idx } = rows;
+  let other = 0;
   for (let k = idx.length - 1; k >= 0; k--) {
     const i = idx[k];
+    if (isRequest(tb, i) && answeredByOther(tb, i)) other += tb.weight(i);
     if (!isAnomaly(tb, i)) continue;
     const cause = classify(tb, i);
     listed.push(i);
@@ -281,6 +283,7 @@ export async function anomalies(
     blocked: st.rejected,
     retriedOk: st.retriedOk,
     canceled: st.canceled,
+    answeredByOther: other,
     prev: prevWin && prevStat?.calls ? { label: prevWin.label, failureRate: prevStat.failureRate } : null,
     bucket: s.bucket,
     trend,

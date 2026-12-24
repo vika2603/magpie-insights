@@ -189,6 +189,7 @@ export async function writeSyntheticStore(dir, { rows, days, now, source = "loca
         ttft: gateway || rnd() < 0.2 ? Math.floor(10 ** (2.5 + rnd() * 1.5)) : 0,
         queued: 0,
         canceled,
+        served: status === 200 && j % 40 === 0 ? "another-model" : "",
       });
     }
     recs.sort((a, b) => a.t - b.t);

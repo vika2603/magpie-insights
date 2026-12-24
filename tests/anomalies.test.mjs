@@ -794,6 +794,24 @@ test("every failed request Requests & sessions lists is in the failures log for 
   }
 });
 
+test("requests another model answered are counted by the range and filters, a try handed on not among them", async () => {
+  const now = Date.now() - HOUR;
+  const other = { model: "opus", served: "gpt", swapped: true };
+  const l = ledgerOf([
+    req(now, other),
+    req(now + 1000, { ...other, callerKeyId: "k2" }),
+    req(now + 2000, { ...other, handed_on: true, status: 500, err: "boom" }),
+    req(now + 3000, { model: "opus", served: "opus-20260101" }),
+  ]);
+  assert.equal((await view(l, "period=7d")).health.answeredByOther, 2);
+  assert.equal((await view(l, "period=7d&callerKey=k2")).health.answeredByOther, 1);
+  const { records } = (await build(stubMagpie(), l, "requests", new URLSearchParams("period=7d&mode=records"))).data;
+  assert.deepEqual(
+    records.map((r) => r.served),
+    [undefined, "gpt", "gpt", "gpt"],
+  );
+});
+
 test("the answer sends no issue groups: folded, the log's newest 8; open, a page; each row with its cause and session", async () => {
   const now = Date.now() - HOUR;
   const l = ledgerOf([
@@ -804,6 +822,7 @@ test("the answer sends no issue groups: folded, the log's newest 8; open, a page
   for (const gone of ["kind", "counts", "tries", "groups", "groupTotal", "group", "groupParts", "trend"])
     assert.ok(!(gone in folded), gone);
   assert.deepEqual(Object.keys(folded.health).sort(), [
+    "answeredByOther",
     "blocked",
     "bucket",
     "canceled",

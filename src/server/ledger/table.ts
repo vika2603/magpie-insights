@@ -5,6 +5,7 @@
 // rollup entry (rollup.ts), whose number columns hold its rows' sums; Rollups holds the rest.
 // A number column starts as the narrowest unsigned array and widens when a value does not fit, up
 // to Float64Array, so every value reads back exactly.
+import { SERVED_UNKNOWN } from "../../shared/constants.ts";
 import { latencyBucket } from "../latency.ts";
 import type { DayClock } from "../util.ts";
 import { LOCAL_CLOCK, localDate, rowHourKey, sameClock, wallHour } from "../util.ts";
@@ -341,6 +342,7 @@ export class RowTable {
   keyName = new StrCol();
   model = new StrCol();
   req = new StrCol();
+  served = new StrCol();
   effort = new StrCol();
   ep = new StrCol();
   session = new StrCol();
@@ -621,6 +623,12 @@ export class RowTable {
     for (const f of STRING_FIELDS) {
       const c = this[f];
       const src = cols[f];
+      if (!src) {
+        const id = c.idOf(SERVED_UNKNOWN);
+        c.fit(this.cap);
+        c.ids.fill(id, at, end);
+        continue;
+      }
       ids.fill(-1);
       for (let i = 0; i < n; i++) if (ids[src[i]] < 0) ids[src[i]] = c.idOf(strings[src[i]]);
       c.fit(this.cap);

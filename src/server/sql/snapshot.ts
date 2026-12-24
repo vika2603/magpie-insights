@@ -108,6 +108,7 @@ export function snapshot(tb: RowTable, names: AccountNames | null): Snapshot {
   const byLabel: [ItemColumn, (i: number) => number][] = [
     ["model_id", label(tb.model)],
     ["requested_id", label(tb.req)],
+    ["served_id", label(tb.served)],
     ["subagent_id", label(tb.subagent)],
     ["effort_id", label(tb.effort)],
     ["endpoint_id", label(tb.ep, endpointOf)],

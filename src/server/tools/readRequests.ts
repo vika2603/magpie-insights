@@ -1,7 +1,7 @@
 // Read tools over the ledger's single requests: a search that lists them whole (find_requests) and a spend forecast to
 // the end of the day, week or month (forecast_spend).
 
-import { FILTERS, HOUR, RECORD_SORTS } from "../../shared/constants.ts";
+import { FILTERS, HOUR, RECORD_SORTS, SERVED_SAME, SERVED_UNKNOWN } from "../../shared/constants.ts";
 import { formatFilterValue, onlyFilterValue } from "../../shared/filters.ts";
 import { msg, t } from "../../shared/i18n.ts";
 import type { TimeWindow } from "../../shared/types.ts";
@@ -34,6 +34,7 @@ const MORE_FILTERS: Record<string, string> = {
   session: "session ID",
   folder: "project folder",
   requested: "the model or routing group the agent asked for, such as group/claude-opus-5-5",
+  served: `the model that answered, where magpie says it was another than the one sent; ${SERVED_SAME} where it was the one sent, ${SERVED_UNKNOWN} in older rows that do not tell`,
   purpose: "what the agent made the call for when it is not a conversation turn (review, compact …)",
   subagent: "subagent ID",
   tier: "service tier the upstream served at",
@@ -74,7 +75,7 @@ const findRequests = defineReadTool({
   label: msg("Find individual requests"),
   schema: toolSchema(
     "find_requests",
-    `Search the individual requests (rows) of the usage ledger, with or without a session, and list them whole: time, routeId, kind, cause, status, errorType, error message (up to 1,200 characters), gateway key, agent, requested and served model, provider, account, upstream key, effort, tier, source, tokens, cost, duration (ms), time to first token (ttftMs), queue wait (queuedMs), output speed (tps), tries, stop reason, session and folder. Use it to find why a request failed or was slow, an account's or key's failures, requests without a session, and every try of one request (routeId). ${KIND_MEANINGS}. ${CAUSE_MEANINGS}. Rows with fromSessionFile were read from an agent's session files: status 0 and no account are normal for them, not failures. Pages through matches with offset; total says how many match, kinds counts them by kind, and summary gives their totals.`,
+    `Search the individual requests (rows) of the usage ledger, with or without a session, and list them whole: time, routeId, kind, cause, status, errorType, error message (up to 1,200 characters), gateway key, agent, requested model, the model sent, answeredBy (only when another model answered), provider, account, upstream key, effort, tier, source, tokens, cost, duration (ms), time to first token (ttftMs), queue wait (queuedMs), output speed (tps), tries, stop reason, session and folder. Use it to find why a request failed or was slow, an account's or key's failures, requests without a session, and every try of one request (routeId). ${KIND_MEANINGS}. ${CAUSE_MEANINGS}. Rows with fromSessionFile were read from an agent's session files: status 0 and no account are normal for them, not failures. Pages through matches with offset; total says how many match, kinds counts them by kind, and summary gives their totals.`,
     {
       type: "object",
       properties: {

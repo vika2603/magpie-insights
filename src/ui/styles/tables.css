@@ -690,3 +690,7 @@ span.cell-name {
   position: fixed;
   z-index: 40;
 }
+/* The model that answered a request in place of the one sent */
+.answered-by {
+  color: var(--amber-ink);
+}

@@ -68,6 +68,7 @@ export const FILTERS = [
   "session",
   "folder",
   "requested",
+  "served",
   "purpose",
   "subagent",
   "tier",
@@ -76,6 +77,10 @@ export const FILTERS = [
   "source",
 ] as const;
 export type FilterKey = (typeof FILTERS)[number];
+
+/** Values of the `served` filter beside the names of other models: the model sent answered; it was not recorded. */
+export const SERVED_SAME = "same";
+export const SERVED_UNKNOWN = "?";
 
 /** Filters that magpie's /v1/magpie/usage/requests understands. */
 export const API_DIMS = ["callerKey", "model", "provider", "account", "agent"] as const satisfies readonly FilterKey[];
@@ -103,6 +108,7 @@ export const DIM_NAMES: Record<DimensionId, string> = {
   session: msg("Session"),
   folder: msg("Project folder"),
   requested: msg("Requested model"),
+  served: msg("Answered by"),
   purpose: msg("Purpose"),
   subagent: msg("Subagent"),
   tier: msg("Served tier"),

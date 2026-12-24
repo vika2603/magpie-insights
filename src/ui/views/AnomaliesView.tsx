@@ -16,16 +16,24 @@ import {
   requestsText,
   searchPhrase,
 } from "../../shared/causes";
-import { FILTERS } from "../../shared/constants";
-import { filterValueOf } from "../../shared/filters";
+import { FILTERS, SERVED_SAME, SERVED_UNKNOWN } from "../../shared/constants";
+import { filterValueOf, formatFilterValue } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { FilterState, LoadedPage } from "../../shared/types";
 import type { Attention, CauseGroup, FailuresData, FailuresHealth, Tally, TopTally } from "../../shared/views";
 import { accountTip, pageNames } from "../accountNames";
 import { AccountName } from "../components/AccountName";
 import { type BarStackBucket, BarStackChart } from "../components/Charts";
-import { AlertIcon, CheckIcon, ExpandCaret, EyeIcon, FigureIcon, SparkleIcon } from "../components/Icons";
-import { Badge, Card, CardNote, type HideTipFn, pressable, type ShowTipFn } from "../components/Primitives";
+import {
+  AlertIcon,
+  ArrowRightIcon,
+  CheckIcon,
+  ExpandCaret,
+  EyeIcon,
+  FigureIcon,
+  SparkleIcon,
+} from "../components/Icons";
+import { AnsweredBy, Badge, Card, CardNote, type HideTipFn, pressable, type ShowTipFn } from "../components/Primitives";
 import { EmptyRow, Pager, TableScroll } from "../components/Table";
 import { fmtAgo, fmtClock, fmtCount, fmtPct, fmtRangeName } from "../format";
 import type { LocalUi, UrlChanges } from "../urlState";
@@ -69,6 +77,15 @@ export function AnomaliesView({
         filter={state.filter}
         onShowTip={onShowTip}
         onHideTip={onHideTip}
+        onShowAnsweredBy={() =>
+          onGo({
+            view: "analysis",
+            rows: "model",
+            cols: "served",
+            metric: "calls",
+            served: formatFilterValue([SERVED_SAME, SERVED_UNKNOWN], true),
+          })
+        }
       />
       <CauseList causes={d.causes} open={d.now.open} openCause={openCause} onUi={onUi} onGo={onGo} onAskAi={onAskAi} />
       <FailureLog data={d} onGo={onGo} />
@@ -339,6 +356,7 @@ function HealthCard({
   filter,
   onShowTip,
   onHideTip,
+  onShowAnsweredBy,
 }: {
   health: FailuresHealth;
   /** The open needs-you items, which a range without failures names so as not to read as all clear. */
@@ -346,6 +364,8 @@ function HealthCard({
   filter: FilterState | undefined;
   onShowTip: ShowTipFn;
   onHideTip: HideTipFn;
+  /** Opens the requests another model answered, by the model sent and the one that answered. */
+  onShowAnsweredBy: () => void;
 }) {
   const label = (id: string) => (id === "blocked" ? t("Blocked by magpie") : t("Failed"));
   const stacks: BarStackBucket[] = h.trend.map((b) => {
@@ -422,6 +442,12 @@ function HealthCard({
             <FigureIcon kind="canceled" />
             {t("Cancelled by the caller {n}", { n: fmtCount(h.canceled) })}
           </span>
+        )}
+        {h.answeredByOther > 0 && (
+          <button type="button" className="text fig" onClick={onShowAnsweredBy}>
+            {t("Answered by another model {n}", { n: fmtCount(h.answeredByOther) })}
+            <ArrowRightIcon />
+          </button>
         )}
       </div>
       {charted && (
@@ -802,6 +828,7 @@ function LogTable({ data: d, onGo }: { data: FailuresData; onGo: (changes: UrlCh
                           {t("Requested {model}", { model: e.requested })}
                         </div>
                       )}
+                      <AnsweredBy served={e.served} />
                       {(e.provider || e.account) && (
                         <div className="narrow-only">
                           {e.account ? (

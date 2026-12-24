@@ -169,13 +169,13 @@ test("canceled is magpie's: its rule on status, error type and message, else its
     const buf = zlib.brotliDecompressSync(await fs.readFile(`${store}/${file}`));
     const headLen = buf.readUInt32LE(0);
     const head = JSON.parse(buf.subarray(4, 4 + headLen).toString("utf8"));
-    assert.equal(head.cols.at(-1), "canceled");
+    assert.deepEqual(head.cols.slice(-2), ["canceled", "served"]);
     delete head.cols;
     const oldHead = Buffer.from(JSON.stringify(head));
     const len = Buffer.alloc(4);
     len.writeUInt32LE(oldHead.length, 0);
-    // `canceled` is the last column, one byte a row.
-    const body = buf.subarray(4 + headLen, buf.length - rows.length);
+    // `canceled` and `served` are the last columns, one byte a row each.
+    const body = buf.subarray(4 + headLen, buf.length - 2 * rows.length);
     await fs.writeFile(`${store}/${file}`, zlib.brotliCompressSync(Buffer.concat([len, oldHead, body])));
     const third = new Ledger({ dir: store, source: "local", now: () => now, page: async () => ({ rows: [] }) });
     await third.restore();
@@ -185,6 +185,91 @@ test("canceled is magpie's: its rule on status, error type and message, else its
       [true, true, false, false, true],
     );
   });
+});
+
+/** Rewrites every saved segment of `store` as one from before `served` was kept, its last column. */
+async function dropServed(store, rowsOf) {
+  const zlib = await import("node:zlib");
+  for (const file of (await fs.readdir(store)).filter((n) => n.endsWith(".seg"))) {
+    const buf = zlib.brotliDecompressSync(await fs.readFile(`${store}/${file}`));
+    const headLen = buf.readUInt32LE(0);
+    const head = JSON.parse(buf.subarray(4, 4 + headLen).toString("utf8"));
+    assert.equal(head.cols.pop(), "served");
+    const old = Buffer.from(JSON.stringify(head));
+    const len = Buffer.alloc(4);
+    len.writeUInt32LE(old.length, 0);
+    // Few strings, so each row's is one byte.
+    const body = buf.subarray(4 + headLen, buf.length - rowsOf(head));
+    await fs.writeFile(`${store}/${file}`, zlib.brotliCompressSync(Buffer.concat([len, old, body])));
+  }
+}
+
+test("the model that answered is kept where magpie says it is another, and read again for recent days saved without it", async () => {
+  await withDir(async (dir) => {
+    const store = `${dir}/requests`;
+    const now = at("2026-12-20", 20);
+    const swapped = { model: "opus", served: "gpt", swapped: true };
+    const day = {
+      "2026-12-18": [
+        req(at("2026-12-18", 9), { route_id: 1, ...swapped }),
+        req(at("2026-12-18", 10), { route_id: 2, model: "opus", served: "opus-20260101" }),
+        // The newest version a name stands for is the model asked for.
+        req(at("2026-12-18", 11), { route_id: 3, model: "x/jev-latest", served: "jev-4.5", swapped: true }),
+      ],
+      "2026-12-10": [req(at("2026-12-10", 9), { route_id: 4, ...swapped })],
+      "2026-11-01": [req(at("2026-11-01", 9), { route_id: 5, ...swapped })],
+    };
+    // magpie no longer has this row of a day it still has.
+    const gone = req(at("2026-12-18", 8), { route_id: 6 });
+    const first = await savedLedger(store, [gone, ...Object.values(day).flat()], now);
+    const served = (l) => Object.fromEntries(l.records().map((r) => [r.routeId, r.served]));
+    assert.deepEqual(served(first), { 1: "gpt", 2: "", 3: "", 4: "gpt", 5: "gpt", 6: "" });
+    const asked = [];
+    const open = async () => {
+      const l = new Ledger({
+        dir: store,
+        source: "local",
+        now: () => now,
+        page: async (period) => {
+          asked.push(period);
+          return { rows: day[period.slice(0, 10)] || [] };
+        },
+      });
+      await l.restore();
+      return l;
+    };
+    const kept = await open();
+    assert.deepEqual([served(kept), kept.servedUnknown], [served(first), []]);
+
+    await dropServed(store, (head) => head.rows);
+    const old = await open();
+    assert.deepEqual(old.servedUnknown, ["2026-12-18", "2026-12-10"], "the recent days, newest first");
+    assert.deepEqual(new Set(Object.values(served(old))), new Set(["?"]));
+    old.markReady();
+    await old.sync.fillServed();
+    assert.deepEqual(asked, ["2026-12-18..2026-12-18", "2026-12-10..2026-12-10"]);
+    const filled = await open();
+    assert.deepEqual(Object.values(served(filled)).length, 6, "no row is lost");
+    assert.deepEqual([served(filled)[1], served(filled)[2], served(filled)[4]], ["gpt", "", "gpt"]);
+    assert.deepEqual([served(filled)[5], served(filled)[6]], ["?", "?"], "an older day, and a row magpie lacks");
+    assert.deepEqual(filled.servedUnknown, []);
+  });
+});
+
+test("the model that answered is a dimension and a filter, also where it was the one sent or is not known", () => {
+  const t0 = recentToday();
+  const l = ledgerOf([
+    req(t0, { model: "opus", served: "gpt", swapped: true }),
+    req(t0 + 1, { model: "opus", served: "opus" }),
+    req(t0 + 2, { model: "opus" }),
+  ]);
+  const rows = allRows(l.rows);
+  assert.deepEqual(
+    Array.from(rows.idx, (i) => [DIMENSIONS.served.id(rows.tb, i), DIMENSIONS.served.name(rows.tb, i)]),
+    [["gpt", "gpt"], ...Array(2).fill(["same", t("(the model sent)")])],
+  );
+  const { ui } = parseFilter(new URLSearchParams("period=7d&served=!same,?"), LOCAL_CLOCK);
+  assert.equal(select(l.rows, { start: 0, end: Date.now() + 1 }, ui).idx.length, 1);
 });
 
 test("copy: rows told apart only by microseconds stay apart across a save and restore", async () => {
@@ -367,7 +452,8 @@ test("copy: a format-3 copy is converted without losing a row and then removed; 
     };
     const l = new Ledger({ dir: store, source: "local", now: () => now, page });
     await l.initial();
-    const expected = raw.map((r) => compact(r)).sort((a, b) => a.t - b.t);
+    // Such a copy does not tell which model answered.
+    const expected = raw.map((r) => ({ ...compact(r), served: "?" })).sort((a, b) => a.t - b.t);
     assert.deepEqual(stored(l), expected);
     // The copy begins after the limit, so magpie's first day is read too.
     assert.deepEqual(asked, ["all", "2026-12-03", "2026-12-02", "2026-11-30"]);

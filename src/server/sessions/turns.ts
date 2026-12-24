@@ -5,7 +5,7 @@ import { filterValueOf } from "../../shared/filters.ts";
 import type { SessionHead, SessionQuestions, SessionTurn } from "../../shared/session.ts";
 import type { Ledger, RowTable } from "../ledger.ts";
 import { UNPRICED } from "../ledger.ts";
-import { DIMENSIONS, isProbe, select, upKeyLabel } from "../stats.ts";
+import { answeredByOther, DIMENSIONS, isProbe, select, upKeyLabel } from "../stats.ts";
 import { type DayClock, localStamp, maskKeys } from "../util.ts";
 import { classify } from "../views/attention.ts";
 import { recordKind } from "../views/requests.ts";
@@ -34,6 +34,7 @@ function turnOf(tb: RowTable, i: number): LedgerTurn {
     status: tb.status[i],
     requested: tb.req.at(i),
     model: tb.model.at(i),
+    ...(answeredByOther(tb, i) ? { served: tb.served.at(i) } : {}),
     account: tb.account.at(i) || upKeyLabel(tb, i) || tb.providerName.at(i) || tb.provider.at(i),
     accountId: DIMENSIONS.account.id(tb, i),
     in: tb.in[i],

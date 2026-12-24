@@ -4,6 +4,7 @@
 // before: `model=m1` is m1 alone, `model=m1,m2` either, `model=!m1,m2` neither.
 
 import { type AccountNames, accountName } from "./accountNames.ts";
+import { SERVED_SAME, SERVED_UNKNOWN } from "./constants.ts";
 import { t } from "./i18n.ts";
 import type { FilterOption, FilterOptions } from "./views.ts";
 
@@ -85,6 +86,12 @@ export function optionsOf(lists: FilterOptions | null | undefined, dim: string):
   return (lists as Partial<Record<string, FilterOption[]>> | null | undefined)?.[dim] || [];
 }
 
+/** Name of a value of the `served` dimension: another model that answered, or that the one sent did, or neither known. */
+export function servedName(id: string): string {
+  if (id === SERVED_SAME) return t("(the model sent)");
+  return id === SERVED_UNKNOWN ? t("(unknown)") : id;
+}
+
 /**
  * Display name of one value of filter `dim`: its option's name, else the id; a session by the first 8
  * characters of its id, as the session dimension names it; an account by its alias, which `names` holds.
@@ -95,6 +102,7 @@ export function filterValueName(
   names: AccountNames | null | undefined,
 ): (id: string) => string {
   if (dim === "session") return (id) => id.slice(0, 8);
+  if (dim === "served") return servedName;
   const list = optionsOf(lists, dim);
   const nameOf = (id: string) => list.find((x) => x.id === id)?.name || id;
   return dim === "account" ? (id) => accountName(names, id, nameOf(id)) : nameOf;

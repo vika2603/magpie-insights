@@ -9,8 +9,8 @@
 // nor a failed request. The row that ends the request carries the number of tries.
 
 import type { DimensionId } from "../shared/constants.ts";
-import { DIM_NAMES, HOUR, OTHER } from "../shared/constants.ts";
-import { filterMatcher } from "../shared/filters.ts";
+import { DIM_NAMES, HOUR, OTHER, SERVED_SAME, SERVED_UNKNOWN } from "../shared/constants.ts";
+import { filterMatcher, servedName } from "../shared/filters.ts";
 import { localeTag, msg, t } from "../shared/i18n.ts";
 import type { FilterState, Stat, TimeWindow } from "../shared/types.ts";
 import type { Bucket, PivotHeader, SeriesBucket, SplitValue } from "../shared/views.ts";
@@ -186,6 +186,11 @@ export const DIMENSIONS: Record<DimensionId, Dimension> = {
     id: (tb, i) => tb.req.at(i),
     name: (tb, i) => tb.req.at(i) || t("(not recorded)"),
   },
+  served: {
+    label: DIM_NAMES.served,
+    id: (tb, i) => tb.served.at(i) || SERVED_SAME,
+    name: (tb, i) => servedName(tb.served.at(i) || SERVED_SAME),
+  },
   purpose: {
     label: DIM_NAMES.purpose,
     id: (tb, i) => tb.purpose.at(i),
@@ -250,6 +255,12 @@ export const DIMENSIONS: Record<DimensionId, Dimension> = {
     time: true,
   },
 };
+
+/** Whether magpie says another model answered item i than the one sent. */
+export function answeredByOther(tb: RowTable, i: number): boolean {
+  const served = tb.served.at(i);
+  return served !== "" && served !== SERVED_UNKNOWN;
+}
 
 export const isDimension = (k: string): k is DimensionId => Object.hasOwn(DIMENSIONS, k);
 

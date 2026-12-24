@@ -290,6 +290,7 @@ const queryUsage = defineReadTool({
         })),
       // What needs the user now, whatever the range and filters, then the range's failures by cause.
       needsYou: an.now.open.map((a) => attentionForAi(a, names)),
+      ...(an.health.answeredByOther ? { requestsAnsweredByAnotherModel: an.health.answeredByOther } : {}),
       failureCauses: an.causes.slice(0, 12).map((g) => causeForAi(g, an.now.open, names)),
     };
   },

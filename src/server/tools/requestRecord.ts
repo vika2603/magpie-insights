@@ -12,7 +12,7 @@ import { t } from "../../shared/i18n.ts";
 import { maxOf } from "../ledger/rollup.ts";
 import type { RowTable } from "../ledger.ts";
 import { UNPRICED } from "../ledger.ts";
-import { DIMENSIONS, upKeyLabel } from "../stats.ts";
+import { answeredByOther, DIMENSIONS, upKeyLabel } from "../stats.ts";
 import { localStamp, maskKeys, round } from "../util.ts";
 import { classify } from "../views/attention.ts";
 import type { RowKeep } from "../views/requests.ts";
@@ -67,6 +67,7 @@ export function requestRecord(
     agent: str(tb.agentName.at(i) || tb.agent.at(i)),
     requested: req && req !== model ? req : undefined,
     model: str(model),
+    answeredBy: answeredByOther(tb, i) ? tb.served.at(i) : undefined,
     provider: str(tb.provider.at(i)),
     account: account ? accountForAi(names, DIMENSIONS.account.id(tb, i), account) : undefined,
     upstreamKey: str(upKeyLabel(tb, i)),

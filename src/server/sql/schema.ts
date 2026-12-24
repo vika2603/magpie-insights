@@ -16,6 +16,7 @@ export const ITEM_COLUMNS = [
   "key_id",
   "model_id",
   "requested_id",
+  "served_id",
   "provider_id",
   "account_id",
   "agent_id",
@@ -69,6 +70,7 @@ export type NameTable = keyof typeof NAME_TABLES;
 const LABEL_COLUMNS: readonly [ItemColumn, string][] = [
   ["model_id", "model"],
   ["requested_id", "requested"],
+  ["served_id", "served"],
   ["subagent_id", "subagent"],
   ["effort_id", "effort"],
   ["endpoint_id", "endpoint"],
@@ -135,6 +137,7 @@ export function finishStatements(shift: number): string[] {
     name("keys", "name", "key_id", "key_name"),
     labels.model,
     labels.requested,
+    labels.served,
     name("providers", "provider", "provider_id"),
     name("providers", "name", "provider_id", "provider_name"),
     name("accounts", "account", "account_id"),
@@ -190,10 +193,10 @@ const ROLLUP_RULE =
 /** The tool's description: the views, units, the rollup rule, local time and the page's filters, compactly. */
 export const SQL_DESCRIPTION = [
   "Run one read-only SQLite SELECT (or WITH) over the usage ledger, for what query_usage, pivot_usage, find_requests and the other tools can't express: custom filters, per-request thresholds, ratios, weekday or hour patterns. At most 200 rows come back (aggregate in SQL), and a query is stopped after 5 s. describe=true gives every table and column, the clock and the data's span.",
-  "View requests (what the views count as requests) and view usage (every item, magpie's own probes, local rejections and tries handed on included) have: t (UTC epoch ms), day (magpie's date YYYY-MM-DD), hour (wall-clock hour 0-23), weekday (1=Monday … 7=Sunday), week (its Monday), hour_start (YYYY-MM-DDTHH:00), n, rolled, key, key_name, model, requested, provider, provider_name, account, account_name, agent, agent_name, session, folder, subagent, effort, endpoint, purpose, tier, source, stop, access, status, error_type, error, failed, canceled, rejected, handed_on, probe, unpriced, is_request, answered, retried (0/1), tries, route_id, input, output, cache_read, cache_write, reasoning, context (= input+cache_read+cache_write; tokens), cost (USD), ms, ttft, queued (ms), ms_n, ttft_n, context_n, max_ms, max_ttft, max_context.",
+  "View requests (what the views count as requests) and view usage (every item, magpie's own probes, local rejections and tries handed on included) have: t (UTC epoch ms), day (magpie's date YYYY-MM-DD), hour (wall-clock hour 0-23), weekday (1=Monday … 7=Sunday), week (its Monday), hour_start (YYYY-MM-DDTHH:00), n, rolled, key, key_name, model, requested, served, provider, provider_name, account, account_name, agent, agent_name, session, folder, subagent, effort, endpoint, purpose, tier, source, stop, access, status, error_type, error, failed, canceled, rejected, handed_on, probe, unpriced, is_request, answered, retried (0/1), tries, route_id, input, output, cache_read, cache_write, reasoning, context (= input+cache_read+cache_write; tokens), cost (USD), ms, ttft, queued (ms), ms_n, ttft_n, context_n, max_ms, max_ttft, max_context.",
   ROLLUP_RULE,
   "day, hour, weekday and hour_start follow magpie's day clock (its time zone, days starting at its day start hour), as the page buckets them; each answer gives today and nowMs.",
-  "The page's filters are columns: callerKey is key ('none' for requests without a gateway key), account is account (provider/user, or provider/fingerprint for an upstream API key; account_name is its alias as the other tools write it), errorType is error_type, upstreamKey is account where the account is an upstream key; model, provider, agent, effort, access, status, endpoint, stop, session, folder, requested, purpose, subagent, tier and source by the same name.",
+  "The page's filters are columns: callerKey is key ('none' for requests without a gateway key), account is account (provider/user, or provider/fingerprint for an upstream API key; account_name is its alias as the other tools write it), errorType is error_type, upstreamKey is account where the account is an upstream key; model, provider, agent, effort, access, status, endpoint, stop, session, folder, requested, purpose, subagent, tier and source by the same name. served is the other model that answered in place of model, '' where model itself did and '?' in older items that do not tell.",
 ].join("\n");
 
 /** What describe=true returns besides the clock and the data's span: every table and view with its columns. */
@@ -205,7 +208,7 @@ export const SQL_SCHEMA = {
   },
   tables: {
     items:
-      "one row per item, every string but day as an id into a name table: t, day, hour, weekday, n, rolled, key_id → keys, provider_id → providers, account_id → accounts, agent_id → agents, session_id → sessions; model_id, requested_id, subagent_id, effort_id, endpoint_id, purpose_id, tier_id, source_id, stop_id, access_id, error_type_id, error_id → labels; status, flags (bits: 1 probe, 2 rejected, 4 failed, 8 handed on, 16 canceled, 32 unpriced), tries, route_id (0 on entries and session-file rows), input, output, cache_read, cache_write, reasoning (tokens), cost (USD), ms, ttft, queued (ms), ms_n, ttft_n, context_n, max_ms, max_ttft, max_context. Indexed on day and t.",
+      "one row per item, every string but day as an id into a name table: t, day, hour, weekday, n, rolled, key_id → keys, provider_id → providers, account_id → accounts, agent_id → agents, session_id → sessions; model_id, requested_id, served_id, subagent_id, effort_id, endpoint_id, purpose_id, tier_id, source_id, stop_id, access_id, error_type_id, error_id → labels; status, flags (bits: 1 probe, 2 rejected, 4 failed, 8 handed on, 16 canceled, 32 unpriced), tries, route_id (0 on entries and session-file rows), input, output, cache_read, cache_write, reasoning (tokens), cost (USD), ms, ttft, queued (ms), ms_n, ttft_n, context_n, max_ms, max_ttft, max_context. Indexed on day and t.",
     keys: "id, key (gateway key id, 'none' without one), name (its name, else the start of its id)",
     providers: "id, provider (id), name",
     accounts:
@@ -213,7 +216,7 @@ export const SQL_SCHEMA = {
     agents: "id, agent (id), name",
     sessions: "id, session, folder (its project folder where magpie's trace named one, else '')",
     labels:
-      "id, text: the strings of model, requested, subagent, effort, endpoint, purpose, tier, source, stop, access, error_type and error; id 0 is ''",
+      "id, text: the strings of model, requested, served, subagent, effort, endpoint, purpose, tier, source, stop, access, error_type and error; id 0 is ''",
   },
   units:
     "tokens for input, output, cache_read, cache_write, reasoning and context; USD for cost; milliseconds for t (UTC epoch), ms, ttft and queued",

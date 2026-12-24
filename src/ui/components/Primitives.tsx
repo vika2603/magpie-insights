@@ -118,6 +118,17 @@ export function Badge({ children, kind = "", title }: { children: React.ReactNod
   );
 }
 
+/** The model that answered a request in place of the one it was sent to; nothing where that one did. */
+export function AnsweredBy({ served }: { served?: string }) {
+  if (!served) return null;
+  const text = t("Answered by {model}", { model: served });
+  return (
+    <div className="clip answered-by" title={text}>
+      {text}
+    </div>
+  );
+}
+
 /** A record kind's name; a kind the page does not know is shown as sent. */
 export function kindLabel(kind: string): string {
   const label: string | undefined = KIND_LABELS[kind as RecordKind];
