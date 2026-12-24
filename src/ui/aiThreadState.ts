@@ -1,18 +1,18 @@
 // The shown conversation as the events of its turn and the reader's own messages change it.
-import type { AiEvent, AiItem, AiUserItem } from "../shared/types";
+import type { AiEvent, AiItem, AiThreadView, AiUserItem } from "../shared/types";
 import type { AiThread } from "./types";
 
 /** The thread with its action cards as `cards` has them, each matched by action id. */
-export function withCards(thread: AiThread | null, cards: readonly AiItem[]): AiThread | null {
+export function withCards(thread: AiThreadView | null, cards: readonly AiItem[]): AiThreadView | null {
   if (!thread) return thread;
   const byId = new Map(cards.flatMap((x) => (x.role === "action" ? [[x.actionId, x] as const] : [])));
   return { ...thread, items: thread.items.map((x) => (x.role === "action" && byId.get(x.actionId)) || x) };
 }
 
 /** The thread after an event of its running turn; the same one when the event says nothing of it. */
-export function afterEvent(thread: AiThread | null, ev: AiEvent): AiThread | null {
+export function afterEvent(thread: AiThreadView | null, ev: AiEvent): AiThreadView | null {
   if (!thread) return thread;
-  const add = (item: AiItem): AiThread => ({ ...thread, items: [...thread.items, item] });
+  const add = (item: AiItem): AiThreadView => ({ ...thread, items: [...thread.items, item] });
   switch (ev.name) {
     case "held":
       return { ...thread, held: ev.data.messages };
@@ -42,7 +42,11 @@ export function afterEvent(thread: AiThread | null, ev: AiEvent): AiThread | nul
  * The thread as the page shows it while messages are on their way to the service: a running turn is to read them all;
  * else the first starts one, on a chat of its own when there is none.
  */
-export function withSending(thread: AiThread | null, sending: readonly AiUserItem[], model: string): AiThread | null {
+export function withSending(
+  thread: AiThreadView | null,
+  sending: readonly AiUserItem[],
+  model: string,
+): AiThread | null {
   const [first, ...rest] = sending;
   if (!first) return thread;
   if (thread?.running) return { ...thread, held: [...(thread.held || []), ...sending] };

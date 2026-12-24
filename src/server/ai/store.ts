@@ -319,9 +319,9 @@ export class AiStore {
     });
   }
 
-  /** Notes that a thread changed, and saves it. */
+  /** Notes that a thread changed, at a time later than its last change, and saves it. */
   touch(thread: AiThread, immediate = false): void {
-    thread.updatedAt = Date.now();
+    thread.updatedAt = Math.max(Date.now(), thread.updatedAt + 1);
     this.save(immediate);
   }
 
@@ -533,7 +533,7 @@ export class AiStore {
       error: shown(t.error),
       items: this.showDashboard ? t.items.map((x) => this.shown(x)) : t.items,
       held: t.held.map((m) => userItem(m)),
-      updatedAt: new Date(t.updatedAt).toLocaleTimeString(localeTag(), { hour12: false }),
+      updatedAt: t.updatedAt,
     };
   }
 

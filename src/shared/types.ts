@@ -583,7 +583,8 @@ export interface AiThreadView {
   items: AiItem[];
   /** Messages sent while the turn runs, which it has not taken in yet; they join the items once it does. */
   held: AiUserItem[];
-  updatedAt: string;
+  /** When it last changed, in ms, and later with every change: of two views the one with the later is the newer. */
+  updatedAt: number;
 }
 
 /** How the gateway counted a thread's requests to one model. */

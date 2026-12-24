@@ -1,7 +1,7 @@
-// The running turn the page follows. Its events come from one source at a time: the document itself, which the service
-// goes on writing when it was asked for while the turn ran, or a stream. A stream opens with the whole conversation as
-// it is then, so one that takes the place of a source, whether that was cut off or still in use, leaves no gap and
-// repeats nothing.
+// The running turn the page follows. Its events come from one source at a time: a stream, or, for a page that cannot
+// fetch, the document itself, which the service goes on writing when it was asked for while the turn ran. A stream opens
+// with the whole conversation as it is then, so one that takes the place of a source, whether that was cut off or still
+// in use, leaves no gap and repeats nothing.
 import type { AiEvent, AiEvents } from "../shared/types";
 import { HttpError, mode, NetworkError, stream } from "./transport";
 
@@ -46,7 +46,7 @@ export interface TurnHost {
 export interface TurnFollower {
   /** Whether a source is in use, if only being asked for. */
   active(): boolean;
-  /** Takes the events the document carries, of the conversation it was loaded with. */
+  /** Takes the events the document carries, of the conversation it was loaded with, until the page can fetch. */
   readDocument(id: string): void;
   /** Follows a conversation's running turn, unless a source is in use. */
   follow(id: string): void;
@@ -117,23 +117,29 @@ export function createTurnFollower(host: TurnHost, io = { mode, stream }): TurnF
     leave,
 
     readDocument(id) {
+      const giveUp = (): void => {
+        leave();
+        follow(id);
+      };
       let heard = Date.now();
       let patience = UNPROVEN_MS;
       const watch = window.setInterval(() => {
-        if (Date.now() - heard < patience) return;
-        leave();
-        follow(id);
+        if (Date.now() - heard >= patience) giveUp();
       }, 1000);
-      use(() => {
+      const ending = (): void => {
         window.clearInterval(watch);
         onChunk = () => {};
-      });
+      };
+      use(ending);
       onChunk = (name, data) => {
         heard = Date.now();
         if (name === "ping") patience = SILENT_MS;
         else tell(name, data);
       };
       for (const [name, data] of early.splice(0)) onChunk(name, data);
+      void io.mode().then((m) => {
+        if (m === "fetch" && end === ending) giveUp();
+      });
     },
 
     send(params, body, taken) {

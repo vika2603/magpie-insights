@@ -372,40 +372,35 @@ export function registerAiTurnsTests(): void {
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("a page cut off from the service while a reply runs says so, and shows what became of the reply once the service is back, whether a stream or the document carried it", async () => {
+  test("a page cut off from the service while a reply runs says so, and shows what became of the reply once the service is back, also a page opened while the reply ran", async () => {
     clearErrors();
     await setViewport(1280, 800, false);
     const interrupted =
       "error: Error: The service restarted and interrupted this reply. You can send a follow-up to continue. [Continue]";
     for (const place of PLACES)
-      for (const from of ["stream", "document"] as const) {
-        // The silence that gives a document away takes 12 seconds.
-        if (place.name === "dock" && from === "document") continue;
+      for (const opened of [false, true])
         await heldBack(async () => {
           await open(place);
           await send(place, "pause halfway");
           await waitFor(
             async () => (await lines(place)).includes("reply: The first half.") && Boolean(await threadInUrl()),
           );
-          if (from === "document") await open(place, LOOKS[0], await threadInUrl());
-          else {
-            await intercept(`throw new TypeError("Failed to fetch");`);
-          }
+          if (opened) await open(place, LOOKS[0], await threadInUrl());
+          else await intercept(`throw new TypeError("Failed to fetch");`);
           // Saved a moment after the reply began.
           await new Promise((r) => setTimeout(r, 400));
           await startPlugin("a".repeat(32));
-          if (from === "stream") {
+          if (!opened) {
             const status = (): Promise<string> =>
               evalIn<string>(`document.querySelector(".ai-status-bar")?.textContent`);
             await waitFor(async () => (await status())?.includes("trying again"));
             await shot(`turn-cut-off-${place.name}`);
             await intercept("");
           }
-          await waitFor(async () => !(await running()), 20_000);
+          await waitFor(async () => !(await running()), 9000);
           const [asked, ...rest] = await lines(place);
-          assert.deepEqual([asked, rest.at(-1)], ["user: pause halfway", interrupted], `${place.name}, ${from}`);
+          assert.deepEqual([asked, rest.at(-1)], ["user: pause halfway", interrupted], `${place.name}, ${opened}`);
         });
-      }
     assert.deepEqual(pageErrors, []);
   });
 }

@@ -134,8 +134,8 @@ test("a stream that was cut goes on in another one after a moment, however long 
   assert.equal(f.streams.length, 5);
 });
 
-test("a document's events are taken from the first it brought, and one gone silent is given up for a stream", async (t) => {
-  const f = setup(t);
+test("a page that cannot fetch takes its document's events from the first it brought, and loads again once the document has gone silent", async (t) => {
+  const f = setup(t, { mode: "navigate" });
   // As the document's scripts call it, before the page follows them and after.
   window.__aiEv(...delta("one"));
   f.follower.readDocument("a1");
@@ -145,61 +145,75 @@ test("a document's events are taken from the first it brought, and one gone sile
     await f.pass(5000);
     window.__aiEv("ping");
   }
-  assert.deepEqual([f.streams.length, f.heard], [0, ["one", "two"]], "a ping only says that it is still there");
+  assert.deepEqual(f.heard, ["one", "two"], "a ping only says that it is still there");
   await f.pass(13_000);
-  assert.equal(f.streams.length, 1);
-  f.streams[0].say(...greeting("a1"));
   window.__aiEv(...delta("late"));
-  assert.deepEqual(f.heard, ["one", "two", "thread"], "the document is heard no more");
-  f.follower.leave();
+  assert.deepEqual([f.heard, f.streams.length], [["one", "two", "reload a1"], 0], "the document is heard no more");
 });
 
 test("a document whose pings never came through, as behind a proxy that holds them back, is given up only after a minute", async (t) => {
-  const f = setup(t);
+  const f = setup(t, { mode: "navigate" });
   f.follower.readDocument("a1");
   await f.pass(40_000);
   window.__aiEv(...delta("one"));
   await f.pass(59_000);
-  assert.equal(f.streams.length, 0);
+  assert.deepEqual(f.heard, ["one"]);
   await f.pass(2000);
-  assert.equal(f.streams.length, 1);
+  assert.deepEqual(f.heard, ["one", "reload a1"]);
+});
+
+test("a page that can fetch leaves its document for a stream, which tells at once when it is cut; not if the turn has ended by then", async (t) => {
+  const f = setup(t);
+  f.follower.readDocument("a1");
+  window.__aiEv(...delta("one"));
+  await f.settle();
+  assert.deepEqual([f.streams.length, f.streams[0].to], [1, "a1"]);
+  window.__aiEv(...delta("one"));
+  f.streams[0].say(...greeting("a1"));
+  assert.deepEqual(f.heard, ["one", "thread"]);
   f.follower.leave();
+
+  f.follower.readDocument("b2");
+  window.__aiEv(...done);
+  await f.settle();
+  assert.deepEqual([f.streams.length, f.heard.at(-1), f.follower.active()], [1, "done", false]);
 });
 
 test("a message's own stream takes over at its first event; one that is refused leaves the source in use alone", async (t) => {
   const f = setup(t);
-  f.follower.readDocument("a1");
-  const send = (ask, shown = true) => {
+  f.follower.follow("a1");
+  await f.settle();
+  const [before] = f.streams;
+  before.say(...greeting("a1"));
+  const send = (ask) => {
     const took = [];
     const sent = f.follower.send(new URLSearchParams(), { thread: "a1", ask }, (id) => {
       took.push(id);
-      return shown;
+      return true;
     });
-    return { sent, took };
+    return { sent, took, stream: f.streams.at(-1) };
   };
 
   const refused = send("refused");
-  window.__aiEv(...delta("one"));
-  f.streams[0].fail(new HttpError(400, "too long"));
+  before.say(...delta("one"));
+  refused.stream.fail(new HttpError(400, "too long"));
   await assert.rejects(refused.sent, /too long/);
-  window.__aiEv(...delta("two"));
-  assert.deepEqual([refused.took, f.heard], [[], ["one", "two"]]);
+  before.say(...delta("two"));
+  assert.deepEqual([refused.took, f.heard], [[], ["thread", "one", "two"]]);
 
-  const { sent, took } = send("taken");
-  window.__aiEv(...delta("three"));
-  f.streams[1].say(...greeting("a1"));
+  const { sent, took, stream } = send("taken");
+  before.say(...delta("three"));
+  stream.say(...greeting("a1"));
   await sent;
-  window.__aiEv(...delta("three"));
-  f.streams[1].say(...delta("four"));
-  assert.deepEqual([took, f.heard], [["a1"], ["one", "two", "three", "thread", "four"]]);
+  before.say(...delta("three"));
+  stream.say(...delta("four"));
+  assert.deepEqual([took, f.heard.slice(3)], [["a1"], ["three", "thread", "four"]]);
+  assert.ok(before.aborted());
 
-  f.streams[1].cut();
+  stream.cut();
   await f.pass(1000);
-  assert.deepEqual(
-    [f.streams.length, f.streams[2].to, f.streams[2].ask],
-    [3, "a1", undefined],
-    "followed, not sent again",
-  );
+  const next = f.streams.at(-1);
+  assert.deepEqual([f.streams.length, next.to, next.ask], [4, "a1", undefined], "followed, not sent again");
   f.follower.leave();
 });
 

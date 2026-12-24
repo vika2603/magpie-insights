@@ -1,29 +1,11 @@
-import type { AiItem, AiModelFit, AiQuickPrompt, AiStorageFault, AiUserItem } from "../shared/types";
+import type { AiQuickPrompt, AiStorageFault, AiThreadView } from "../shared/types";
 import type { PendingImage } from "./aiImages";
 import type { LiveStream } from "./aiLive";
 
 export type { AiActionItem, AiToolItem } from "../shared/types";
 
-export interface AiThread {
-  id: string;
-  title?: string;
-  model?: string;
-  /** The reasoning effort its messages ask for; empty for the model's default. */
-  effort?: string;
-  /** Rough tokens of its history, as the service last counted them. */
-  context?: number;
-  /** By model id, how the gateway counted the thread's requests to that model (AiThreadView.fit). */
-  fit?: Record<string, AiModelFit>;
-  running?: boolean;
-  /** The running turn waits for the user to confirm or cancel an action card. */
-  waiting?: boolean;
-  statusText?: string;
-  streamingText?: string;
-  error?: string;
-  items: AiItem[];
-  /** Messages sent while the turn runs that it has not read yet. */
-  held?: AiUserItem[];
-}
+/** A conversation as the page shows it: the service's view of it, or one whose first message is still on its way. */
+export type AiThread = Pick<AiThreadView, "id" | "items"> & Partial<AiThreadView>;
 
 /** The composer's context meter: tokens of the chat's history, its budget, and whether it compacts on its own. */
 export interface AiContextMeter {

@@ -11,6 +11,7 @@ import type {
   AiModelFacts,
   AiStorageFault,
   AiThreadSummary,
+  AiThreadView,
   AiUserItem,
   PageOf,
   PageState,
@@ -21,7 +22,7 @@ import { afterEvent, withCards, withSending } from "./aiThreadState";
 import type { ToastAction } from "./components/Primitives";
 import { call, failureMessage, knownMode, type Mode, mode, pageToken } from "./transport";
 import { createTurnFollower } from "./turnFollower";
-import type { AiBridgeActions, AiThread } from "./types";
+import type { AiBridgeActions } from "./types";
 import type { UrlChanges } from "./urlState";
 
 /** A question sent by navigation travels in the URL. */
@@ -107,8 +108,8 @@ function aiFromPage(state: PageState, query: URLSearchParams) {
 const imageModelOf = (imageModels: readonly string[], defaultModel: string): string =>
   imageModels.includes(defaultModel) ? defaultModel : imageModels[0] || "";
 
-function initialThreadOf(state: PageState): AiThread | null {
-  return ((state.view === "ai" ? state.data?.activeThread : state.coAiThread) as AiThread | undefined) || null;
+function initialThreadOf(state: PageState): AiThreadView | null {
+  return (state.view === "ai" ? state.data?.activeThread : state.coAiThread) || null;
 }
 
 export function useAiController(initial: PageState, initialQuery: URLSearchParams, host: AiHost) {
@@ -225,9 +226,19 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     [chatRef, follower, sendingRef],
   );
 
+  /** Whether the page knows its chat better than an answer that tells of it, which a turn's end may have overtaken. */
+  const knowsBetter = useCallback(
+    (next: AiThreadView | null): boolean => {
+      if (next && next.id !== chatRef.current.id) return false;
+      const shown = threadRef.current;
+      return awaitsNews() || Boolean(next && shown && next.updatedAt < shown.updatedAt);
+    },
+    [awaitsNews, chatRef, threadRef],
+  );
+
   /** Shows a thread as the service has it, or a new chat. The turn of a chat the page leaves goes on, unfollowed. */
   const show = useCallback(
-    (next: AiThread | null) => {
+    (next: AiThreadView | null) => {
       if (!next || next.id !== chatRef.current.id) {
         follower.leave();
         wantedRef.current = "";
@@ -310,7 +321,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
           metaVersionRef.current = meta.version;
         }
         if (d.activeThread && d.activeThread.id === wantedRef.current) {
-          if (threadId !== chatRef.current.id || !awaitsNews()) show(d.activeThread);
+          if (!knowsBetter(d.activeThread)) show(d.activeThread);
           hostRef.current.setUiParam("thread", threadId);
         }
         const current = modelRef.current;
@@ -323,7 +334,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         return modelRef.current;
       }
     },
-    [awaitsNews, chatRef, modelRef, modelsRef, setModel, setModels, show, takeMeta],
+    [knowsBetter, modelRef, modelsRef, setModel, setModels, show, takeMeta],
   );
 
   /** Sends a message to a chat, whose running turn takes it in if one runs. Resolves false when it was not sent. */
@@ -434,17 +445,17 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
 
   /** Takes an answer about a chat: its thread while the page is still at that chat, and the list. */
   const applyResult = useCallback(
-    (out: { thread?: AiThread | null; threads?: AiThreadSummary[] }, decided?: readonly AiItem[]) => {
+    (out: { thread?: AiThreadView | null; threads?: AiThreadSummary[] }, decided?: readonly AiItem[]) => {
       const next = out.thread;
       if (next && next.id === chatRef.current.id) {
-        // A turn this page follows goes on as the answer travels; its events have what came since, so only the
-        // cards the answer decided are taken.
-        if (follower.active()) setThread((prev) => withCards(prev, decided || next.items));
-        else show(next);
+        // A turn goes on as the answer travels, and its events have what came since: only the cards the answer
+        // decided are taken.
+        if (awaitsNews()) setThread((prev) => withCards(prev, decided || next.items));
+        else if (!knowsBetter(next)) show(next);
       }
       if (Array.isArray(out.threads)) setThreads(out.threads);
     },
-    [chatRef, follower, setThread, show],
+    [awaitsNews, chatRef, knowsBetter, setThread, show],
   );
 
   const resolveAction = useCallback(
@@ -457,7 +468,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       }
       setBusyActionId(actionId);
       try {
-        const out = await call<{ thread?: AiThread; threads?: AiThreadSummary[]; item?: AiActionItem }>(
+        const out = await call<{ thread?: AiThreadView; threads?: AiThreadSummary[]; item?: AiActionItem }>(
           "ai-action",
           {},
           { body: { thread: id, actionId, approve: approve ? "1" : "0" } },
@@ -496,7 +507,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       setBusyActionId("__batch__");
       try {
         const out = await call<{
-          thread?: AiThread;
+          thread?: AiThreadView;
           threads?: AiThreadSummary[];
           ok: number;
           failed: number;
@@ -542,7 +553,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       }
       setBusyActionId(actionId);
       try {
-        const out = await call<{ thread?: AiThread; threads?: AiThreadSummary[]; item?: AiActionItem }>(
+        const out = await call<{ thread?: AiThreadView; threads?: AiThreadSummary[]; item?: AiActionItem }>(
           "ai-undo",
           {},
           { body: { thread: id, actionId } },
@@ -570,7 +581,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       }
       try {
         const asked = { thread: id, ...params };
-        applyResult(await call<{ thread?: AiThread; threads?: AiThreadSummary[] }>(`ai-${op}`, asked));
+        applyResult(await call<{ thread?: AiThreadView; threads?: AiThreadSummary[] }>(`ai-${op}`, asked));
       } catch (e) {
         const message = failureMessage(e);
         if (message) hostRef.current.toast(message);
@@ -606,11 +617,11 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         return;
       }
       const shown = next.data.activeThread || null;
-      if ((!shown || shown.id === chatRef.current.id) && awaitsNews()) return;
+      if (knowsBetter(shown)) return;
       show(shown);
       takeThreads();
     },
-    [awaitsNews, chatRef, follower, modelRef, setModel, setModels, show, takeMeta],
+    [follower, knowsBetter, modelRef, setModel, setModels, show, takeMeta],
   );
 
   const openDock = useCallback(() => {

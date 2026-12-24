@@ -782,6 +782,38 @@ export function registerAiActionsTests(): void {
     }
   });
 
+  test("the answer to Confirm, when the reply ends before it arrives, does not bring back the chat as it was before", async () => {
+    const calls: unknown[] = [];
+    const restore = withAdmin(calls, 0, { keys: adminKeys() });
+    try {
+      clearErrors();
+      await planChange();
+      // The page gets the answer once the reply has ended; whether Stop shows again is noted from then on.
+      await evalIn(`(() => {
+        const fetch = window.fetch;
+        const stop = () => document.querySelector("[data-ai-stop]");
+        window.fetch = async (url, init) => {
+          const res = await fetch(url, init);
+          if (new URL(String(url), location.href).searchParams.get("format") !== "ai-action") return res;
+          const body = await res.text();
+          while (stop() || !document.querySelector(".ai-stream .ac.done")) await new Promise((r) => setTimeout(r, 20));
+          window.__again = false;
+          new MutationObserver(() => { if (stop()) window.__again = true; }).observe(document.body, { childList: true, subtree: true });
+          setTimeout(() => { window.__answered = true; }, 600);
+          return new Response(body, { status: res.status });
+        };
+      })()`);
+      await evalIn(`document.querySelector(".ai-action.pending .ai-action-btns .btn-primary").click()`);
+      await waitFor(() => evalIn<boolean>(`window.__answered === true`));
+      assert.equal(await evalIn(`window.__again`), false);
+      assert.equal(calls.length, 1);
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      restore();
+    }
+  });
+
   test("a card whose values magpie changed after it was planned runs nothing on Confirm, shows magpie's values now and runs once confirmed again; its Undo plans the inverse change as a card of its own, which puts the value back once confirmed", async () => {
     const calls: unknown[] = [];
     const keys = adminKeys();
