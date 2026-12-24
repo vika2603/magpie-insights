@@ -875,6 +875,8 @@ export interface PivotOrder {
 export interface PivotOptions {
   maxRows?: number;
   maxCols?: number;
+  /** The columns shown, in place of the top `maxCols`: those of the table these rows go under. */
+  cols?: ReadonlySet<string>;
   /** Ranking metric for choosing the shown rows and columns. */
   rank?: (s: Stat) => number;
   /** Order of every row before the first `maxRows` are kept; ties keep the rank order. */
@@ -899,7 +901,7 @@ export function pivot(
   rows: Rows,
   rowDim: DimensionId,
   colDim: DimensionId | "" | null,
-  { maxRows = 40, maxCols = 8, rank = (s) => s.cost, order = null, latency = false }: PivotOptions = {},
+  { maxRows = 40, maxCols = 8, cols: given, rank = (s) => s.cost, order = null, latency = false }: PivotOptions = {},
 ): Pivot {
   const R = DIMENSIONS[rowDim];
   const C = colDim ? DIMENSIONS[colDim] : null;
@@ -949,7 +951,8 @@ export function pivot(
   // Time columns are ordered by time and never truncated by rank.
   const allCols = C ? byRank(colAcc) : [];
   if (C?.time) allCols.sort((a, b) => (a.id < b.id ? -1 : 1));
-  const cols = C?.time ? allCols : allCols.slice(0, maxCols);
+  let cols = C?.time ? allCols : allCols.slice(0, maxCols);
+  if (given) cols = allCols.filter((c) => given.has(c.id));
   const colIds = new Set(cols.map((c) => c.id));
   const hasOtherCol = allCols.length > cols.length;
   const cellMemo = new Map<string, Record<string, Stat>>();

@@ -227,7 +227,35 @@ function ListPickerPop({
         items,
         pick: (v: string) => {
           const split = name === "cols" ? v !== "none" : Boolean(analysis?.colDim);
-          return { [name]: v, cell: null, sort: sortAfter({ split, newCols: name === "cols" && v !== cur }) };
+          const levels = (analysis?.levels ?? []).filter((x) => x !== v);
+          return {
+            [name]: v,
+            levels: levels.join() || null,
+            ...(name === "rows" || levels.length !== analysis?.levels.length ? { exp: null } : {}),
+            cell: null,
+            sort: sortAfter({ split, newCols: name === "cols" && v !== cur }),
+          };
+        },
+      };
+    }
+    if (name.startsWith("level:") && analysis) {
+      // The dimension of a level under the rows: any that is not in the table yet.
+      const { levels } = analysis;
+      const at = Number(name.slice("level:".length));
+      const taken: string[] = [analysis.rowDim, analysis.colDim, "session", ...levels.filter((_, i) => i !== at)];
+      const items: PickerItem[] = Object.entries(analysis.dims)
+        .filter(([id]) => !taken.includes(id) && !["day", "week", "hour"].includes(id))
+        .map(([id, label]) => ({ value: id, name: String(label) }));
+      if (at < levels.length) items.unshift({ value: "none", name: t("Remove this level") });
+      return {
+        placeholder: t("Search dimensions"),
+        current: levels[at] || "",
+        items,
+        pick: (v: string) => {
+          const next: string[] = [...levels];
+          if (v === "none") next.splice(at, 1);
+          else next[at] = v;
+          return { levels: next.join() || null, exp: null, cell: null };
         },
       };
     }

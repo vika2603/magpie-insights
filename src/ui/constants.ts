@@ -93,11 +93,20 @@ export const VIEW_FILTERS: Record<Exclude<ViewId, "ai">, { pick: FilterKey[]; mo
 export { DIM_NAMES } from "../shared/constants";
 
 /** Analysis presets, each named by the rows and columns it sets, with the metric it sets. */
-export const PRESETS: readonly { rows: DimensionId; cols: DimensionId; metric: Metric; name: string }[] = [
+export const PRESETS: readonly {
+  rows: DimensionId;
+  /** The levels under the rows. */
+  levels?: readonly DimensionId[];
+  /** None shows the metric's group side by side. */
+  cols?: DimensionId;
+  metric: Metric;
+  name: string;
+}[] = [
   { rows: "callerKey", cols: "model", metric: "cost", name: msg("Key × model") },
   { rows: "model", cols: "day", metric: "cost", name: msg("Model × date") },
   { rows: "agent", cols: "model", metric: "cost", name: msg("Agent × model") },
   { rows: "hourOfDay", cols: "weekday", metric: "calls", name: msg("Hour × weekday") },
+  { rows: "provider", levels: ["account", "model"], metric: "cost", name: msg("Provider › account › model") },
 ];
 
 export const TREND_DIMS: readonly [ApiDim, string][] = [

@@ -8,8 +8,11 @@ import {
   fmtCausePart,
   fmtChangeOf,
   listedRows,
+  ownIdOf,
   rowChange,
+  rowDimOf,
   rowsMatched,
+  rowsTo,
   shareMode,
   shownCell,
   unmatchedReason,
@@ -584,17 +587,30 @@ function listedNote(d: AnalysisData, list: ReturnType<typeof listedRows>): strin
   return t("rows: {n}, top {k} by {metric} listed", { n, k, metric });
 }
 
+/** Rows under opened rows the snapshot of the analysis lists at most. */
+const LEVEL_LINES = 60;
+
 function analysisSnapshot(d: AnalysisData, { share, names }: ViewportInput): ViewSnapshot {
   const lines: string[] = [];
   const named = (dim: string, x: { id: string; name: string }): string =>
     dim === "account" ? accountForAi(names, x.id, x.name) : x.name;
   const metric = d.metric || "cost";
-  const rowLabel = dimLabel(d, d.rowDim);
+  const rowLabel = [d.rowDim, ...d.levels].map((x) => dimLabel(d, x)).join(" › ");
   const colLabel = dimLabel(d, d.colDim);
   const metricName = METRIC_NAMES[metric] ? t(METRIC_NAMES[metric]) : metric;
   // A ratio's row and column figures are its value over all their requests, not a sum.
   const ratio = RATIO_METRICS.includes(metric);
   const rowId = d.rowDim || "-";
+  const rowName = (r: AnalysisRow) => named(rowDimOf(d, r), { id: ownIdOf(r), name: r.name });
+  /** A line for each of `list` and, further in, for the rows opened under it, up to LEVEL_LINES of those in all. */
+  let levelLines = LEVEL_LINES;
+  const linesOf = (list: readonly AnalysisRow[], line: (r: AnalysisRow) => string, depth = 0): void => {
+    for (const r of list) {
+      if (depth && levelLines-- <= 0) return;
+      lines.push(`${"  ".repeat(depth)}- ${line(r)}`);
+      linesOf(d.children?.[r.id] ?? [], line, depth + 1);
+    }
+  };
   lines.push(
     `\n${t("[Pivot settings]")}`,
     `- ${
@@ -675,7 +691,7 @@ function analysisSnapshot(d: AnalysisData, { share, names }: ViewportInput): Vie
         }`,
       );
     }
-    for (const r of list.rows) {
+    linesOf(list.rows, (r) => {
       const cellPairs: string[] = [];
       for (const c of cols) {
         const st = r.cells[c.id];
@@ -687,15 +703,15 @@ function analysisSnapshot(d: AnalysisData, { share, names }: ViewportInput): Vie
         cellPairs.push(`${named(d.colDim, c)}=${val}${extra}`);
       }
       const figures = {
-        name: named(d.rowDim, r),
+        name: rowName(r),
         total: fmtMetric(metric, r.stat[metric]),
         change: changeText(r),
         cells: cellPairs.slice(0, 8).join(", ") || t("no requests"),
       };
-      lines.push(
-        `- ${ratio ? t("{name} [overall {total}{change}]: {cells}", figures) : t("{name} [total {total}{change}]: {cells}", figures)}`,
-      );
-    }
+      return ratio
+        ? t("{name} [overall {total}{change}]: {cells}", figures)
+        : t("{name} [total {total}{change}]: {cells}", figures);
+    });
     const colTotals = cols
       .filter((c) => c.stat.cost || c.stat.calls)
       .map((c) => `${named(d.colDim, c)}=${fmtMetric(metric, c.stat[metric])}`);
@@ -708,23 +724,21 @@ function analysisSnapshot(d: AnalysisData, { share, names }: ViewportInput): Vie
     const list = listedRows(d, 20);
     const fig = (r: AnalysisRow, k: Metric) => `${t(METRIC_NAMES[k])} ${fmtMetric(k, r.stat[k])}`;
     lines.push(`\n${t("[Rows by {dim} ({rows})]", { dim: rowLabel, rows: listedNote(d, list) })}`);
-    for (const r of list.rows) {
-      lines.push(
-        `- ${t("{name}: {first}{change} · {rest}", {
-          name: named(d.rowDim, r),
-          first: fig(r, first),
-          change: changeText(r),
-          rest: rest.map((k) => fig(r, k)).join(" · "),
-        })}`,
-      );
-    }
+    linesOf(list.rows, (r) =>
+      t("{name}: {first}{change} · {rest}", {
+        name: rowName(r),
+        first: fig(r, first),
+        change: changeText(r),
+        rest: rest.map((k) => fig(r, k)).join(" · "),
+      }),
+    );
   }
   if (d.cell) {
     const c = d.cell;
-    const rowName = named(d.rowDim, { id: c.row, name: c.rowName || c.row });
+    const at = rowsTo(d, c.row).map(rowName).join(" › ") || c.rowName;
     const colName = c.colName ? named(d.colDim, { id: c.col ?? "", name: c.colName }) : "";
     lines.push(
-      `\n${t("[Selected pivot cell: {cell}]", { cell: `${rowName}${colName ? ` × ${colName}` : ""}` })}`,
+      `\n${t("[Selected pivot cell: {cell}]", { cell: `${at}${colName ? ` × ${colName}` : ""}` })}`,
       `- ${t("Cost {cost} · requests {calls} · tokens {tokens} · hit {hitRate} · TTFT {ttft} · failed {errors}", {
         cost: fmtMoney(c.cost),
         calls: fmtCount(c.calls),

@@ -1,6 +1,8 @@
 // Page state of one view: the parsed filters, the view's data, the ledger's status, each day's totals
 // for the date picker and, unless the page already has their version, the filter option lists.
+
 import type { AccountNames } from "../shared/accountNames.ts";
+import { parseExpandedParam } from "../shared/cellParam.ts";
 import type { ViewId } from "../shared/constants.ts";
 import { hubLoading } from "../shared/hub.ts";
 import type { FilterState, LedgerStatus, TimeWindow } from "../shared/types.ts";
@@ -123,6 +125,8 @@ export async function build(
       data = analysis(ctx, {
         row: q.get("rows") || undefined,
         col: q.has("cols") ? (q.get("cols") ?? undefined) : undefined,
+        levels: q.get("levels")?.split(",") || undefined,
+        opened: parseExpandedParam(q.get("exp") || ""),
         metric: q.get("metric") || undefined,
         cell: q.get("cell") || "",
         all: q.get("all") === "1",

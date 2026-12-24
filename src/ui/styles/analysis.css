@@ -243,7 +243,55 @@ button.aa-why-row:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* without columns to scroll to, a name has more room */
+@media (min-width: 720.02px) {
+  .tbl.aa-table:not(.aa-pinned) td.aa-name .aa-link {
+    max-width: 320px;
+  }
+}
 .tbl.aa-table tbody td[tabindex]:first-child:hover {
+  background: var(--pill);
+}
+/* ---- Levels: a row's name opens the rows under it, each further in than the row over it ---- */
+.aa-level {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  /* the caret's room, which a row without one keeps so that names line up */
+  padding-left: calc(var(--aa-depth) * 16px + 20px);
+}
+.aa-opens {
+  width: 100%;
+  padding-right: 0;
+  padding-block: 0;
+  padding-left: calc(var(--aa-depth) * 16px);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.aa-opens:hover .aa-link {
+  text-decoration: underline;
+}
+.aa-under-row {
+  background: color-mix(in srgb, var(--pill) 45%, transparent);
+}
+.aa-under-row td.aa-total b {
+  font-weight: 400;
+}
+.aa-then {
+  color: var(--muted);
+}
+.aa-add {
+  font-size: 15px;
+}
+td.aa-total[role="button"] {
+  cursor: pointer;
+}
+td.aa-total[role="button"]:hover {
   background: var(--pill);
 }
 td.aa-total b {
@@ -587,6 +635,7 @@ td.aa-cell {
 /* ---- Phone: 36px targets, presets scroll sideways, and the details stack ---- */
 @media (max-width: 720px) {
   .aa-presets .opt,
+  .aa-level,
   .aa-pick,
   .aa-icon,
   .aa-fold-btn {

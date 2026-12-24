@@ -1,11 +1,14 @@
 // The Analysis view's cells and notes: their keys, shading, figures and short metric names.
-import { isTimeDim, rankMetricOf, type Share, shownCell } from "../shared/analysisTable";
+import { isTimeDim, ownIdOf, rankMetricOf, rowDimOf, rowsTo, type Share, shownCell } from "../shared/analysisTable";
+import { pathOf } from "../shared/cellParam";
 import type { Metric } from "../shared/constants";
-import { METRIC_NAMES } from "../shared/constants";
+import { METRIC_NAMES, OTHER } from "../shared/constants";
 import { t } from "../shared/i18n";
 import type { AnalysisData, AnalysisRow } from "../shared/views";
+import { dimName } from "./accountNames";
 import { METRIC_SHORT } from "./constants";
-import { fmtCount, fmtPct } from "./format";
+import { filterOf, fmtCount, fmtPct } from "./format";
+import type { UrlChanges } from "./urlState";
 
 /** Joins a row id and a column id into a cell id, as the URL's `cell` holds it. */
 export const SEP = "\u001f";
@@ -17,6 +20,24 @@ export const shortName = (m: Metric) => t(METRIC_SHORT[m] ?? METRIC_NAMES[m]);
 
 /** The page's key of an open row, or of an open cell: its row and column ids joined by SEP. */
 export const cellKey = (row: string, col?: string): string => (col === undefined ? row : `${row}${SEP}${col}`);
+
+export const isOther = (r: AnalysisRow): boolean => ownIdOf(r) === OTHER;
+
+/** A row's name in its dimension. */
+export const rowText = (d: AnalysisData, r: AnalysisRow): string => dimName(rowDimOf(d, r), { ...r, id: ownIdOf(r) });
+
+/** A row's name after those of the rows over it. */
+export const rowPathText = (d: AnalysisData, r: AnalysisRow): string =>
+  rowsTo(d, r.id)
+    .map((x) => rowText(d, x))
+    .join(" › ");
+
+/** The filters that leave a row's records, those of the rows over it included; null when one of them has no filter. */
+export function rowFilter(d: AnalysisData, row: string): UrlChanges | null {
+  const dims = [d.rowDim, ...d.levels];
+  const filters = pathOf(row).map((id, i) => filterOf(dims[i], id));
+  return filters.every((f) => f !== null) ? Object.assign({}, ...filters) : null;
+}
 
 /** Text around a picker, from a sentence such as "rows by {dim}". */
 export const around = (text: string, slot: string): [string, string] => {

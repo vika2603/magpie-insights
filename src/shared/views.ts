@@ -387,7 +387,11 @@ export interface AnalysisCompare extends AnalysisBaseline {
 export type PivotCell = Pick<Stat, "calls" | "rejected" | "errors" | "cost" | "tokens" | "hitRate" | "avgTtft"> &
   Partial<Record<Metric, number | null>> & { unpriced?: number };
 
-export type AnalysisRow = PivotHeader & { cells: Record<string, PivotCell> };
+export type AnalysisRow = PivotHeader & {
+  cells: Record<string, PivotCell>;
+  /** For a row under another, its dimension; its id is then its path from the top row (shared/cellParam.ts). */
+  dim?: DimensionId;
+};
 
 /**
  * Each row's metric over the range, where neither axis is of time: by hour for a range of two days or less, else by
@@ -438,6 +442,10 @@ export interface AnalysisData {
   columns: PivotHeader[];
   total: Stat;
   rowDim: DimensionId;
+  /** The dimensions of the rows under an opened row, one level each. */
+  levels: DimensionId[];
+  /** The rows under each opened row, by its id. */
+  children?: Record<string, AnalysisRow[]>;
   /** Column dimension shown; it can be coarser than the one asked for (`colFrom`) when time columns are many. */
   colDim: DimensionId | "";
   colFrom: DimensionId | "";

@@ -1,6 +1,7 @@
 // What an analysis table shows, read alike by the page (AnalysisView), its CSV copy (tableExport.ts) and the AI
 // snapshot (viewport.ts) so that they cannot drift: its columns, a cell as a value or a share, a row's change
 // against the baseline, the sorts it offers, and the rows a summary lists.
+import { pathKey, pathOf } from "./cellParam.ts";
 import type { DimensionId, Metric } from "./constants.ts";
 import { METRIC_NAMES, OTHER, RATIO_METRICS, TIME_DIMS, tableColumns } from "./constants.ts";
 import { fmtChange, fmtCount, fmtMetric, fmtMsLike } from "./format.ts";
@@ -14,6 +15,20 @@ export type Share = (typeof SHARES)[number];
 const isRate = (m: Metric) => m === "hitRate" || m === "failureRate";
 export const isAdditive = (m: Metric) => !RATIO_METRICS.includes(m);
 export const isTimeDim = (d: DimensionId | ""): boolean => (TIME_DIMS as readonly string[]).includes(d);
+
+/** A row's dimension, the table's or its level's, and its own id in it, without those of the rows over it. */
+export const rowDimOf = (d: AnalysisData, r: AnalysisRow): DimensionId => r.dim ?? d.rowDim;
+export const ownIdOf = (r: AnalysisRow): string => (r.dim ? (pathOf(r.id).at(-1) ?? "") : r.id);
+
+/** The rows from the top one down to the row `id`; those the table does not have are left out. */
+export function rowsTo(d: AnalysisData, id: string): AnalysisRow[] {
+  const path = pathOf(id);
+  return path.flatMap((_, i) => {
+    const key = pathKey(path.slice(0, i + 1));
+    const list = i ? d.children?.[pathKey(path.slice(0, i))] : d.rows;
+    return list?.find((r) => r.id === key) ?? [];
+  });
+}
 
 /** How the cells show: as shares only for an additive metric split by columns. */
 export function shareMode(d: AnalysisData, share: string | null | undefined): Share {

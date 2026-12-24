@@ -5,7 +5,7 @@ import { t } from "../../shared/i18n";
 import type { Stat } from "../../shared/types";
 import type { AnalysisCell, AnalysisData } from "../../shared/views";
 import { dimName, dimTip } from "../accountNames";
-import { shortName } from "../analysisCells";
+import { rowFilter, shortName } from "../analysisCells";
 import { type BarStackBucket, BarStackChart } from "../components/Charts";
 import { ArrowIcon, ChevronIcon, CloseIcon, ExpandCaret, MoreIcon } from "../components/Icons";
 import { MenuItem, MenuPop } from "../components/Menu";
@@ -70,7 +70,7 @@ export function CellDetail({
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const m = d.metric;
   const title = `${rowName}${colName ? ` · ${colName}` : ""}`;
-  const fr = c ? filterOf(d.rowDim, c.row) : null;
+  const fr = c ? rowFilter(d, c.row) : null;
   const fc = c && d.colDim && c.col ? filterOf(d.colDim, c.col) : null;
   const partDim = c?.partDims[0];
   const parts = (partDim && c?.parts[partDim]) || [];
@@ -231,6 +231,8 @@ export function CellDetail({
                   ...fr,
                   ...(fc || {}),
                   rows: partDim,
+                  levels: null,
+                  exp: null,
                   cols: "none",
                   cell: null,
                   parts: null,

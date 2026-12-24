@@ -1,4 +1,6 @@
 // Analysis' presets, over its filters, and its card's head: a sentence of pickers, and the button of its menu.
+
+import { Fragment } from "react";
 import { t } from "../../shared/i18n";
 import type { AnalysisData } from "../../shared/views";
 import { around } from "../analysisCells";
@@ -6,6 +8,9 @@ import { SegGroup } from "../components/Controls";
 import { ChevronIcon, MoreIcon } from "../components/Icons";
 import { PRESETS } from "../constants";
 import type { UrlChanges } from "../urlState";
+
+/** Levels under the rows at most, as the service reads them (views/analysisLevels.ts). */
+const MAX_LEVELS = 3;
 
 export function InfoIcon() {
   return (
@@ -20,7 +25,13 @@ export function InfoIcon() {
 }
 
 export function AnalysisPresets({ data: d, onGo }: { data: AnalysisData; onGo: (changes: UrlChanges) => void }) {
-  const shown = PRESETS.find((p) => p.rows === d.rowDim && p.cols === d.colDim && p.metric === d.metric);
+  const shown = PRESETS.find(
+    (p) =>
+      p.rows === d.rowDim &&
+      (p.cols ?? "") === d.colDim &&
+      p.metric === d.metric &&
+      String(p.levels ?? "") === String(d.levels),
+  );
   return (
     <SegGroup
       className="view-tabs aa-presets"
@@ -29,7 +40,17 @@ export function AnalysisPresets({ data: d, onGo }: { data: AnalysisData; onGo: (
       current={shown?.name ?? ""}
       onSelect={(name) => {
         const p = PRESETS.find((x) => x.name === name);
-        if (p) onGo({ rows: p.rows, cols: p.cols, metric: p.metric, sort: null, cell: null, parts: null });
+        if (p)
+          onGo({
+            rows: p.rows,
+            levels: p.levels?.join() ?? null,
+            cols: p.cols ?? "none",
+            metric: p.metric,
+            exp: null,
+            sort: null,
+            cell: null,
+            parts: null,
+          });
       }}
     />
   );
@@ -87,6 +108,28 @@ export function AnalysisSentence({ d, mName, menuOpen, onOpenPicker, onSwap, onO
         <span className="aa-dot" aria-hidden="true" />
         {rowsBefore}
         <SentencePick name="rows" label={t("Row")} value={d.dims[d.rowDim]} onOpenPicker={onOpenPicker} />
+        {d.levels.map((dim, i) => (
+          <Fragment key={dim}>
+            <span className="aa-then" aria-hidden="true">
+              ›
+            </span>
+            <SentencePick name={`level:${i}`} label={t("Then by")} value={d.dims[dim]} onOpenPicker={onOpenPicker} />
+          </Fragment>
+        ))}
+        {d.levels.length < MAX_LEVELS && (
+          <button
+            type="button"
+            className="aa-icon aa-add"
+            title={t("Open rows further by another dimension")}
+            aria-label={t("Open rows further by another dimension")}
+            data-pick={`level:${d.levels.length}`}
+            aria-haspopup="dialog"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => onOpenPicker(`level:${d.levels.length}`, e.currentTarget)}
+          >
+            +
+          </button>
+        )}
         {rowsAfter}
       </span>
       <span className="aa-clause">

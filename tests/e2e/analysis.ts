@@ -65,7 +65,7 @@ export function registerAnalysisTests(): void {
   const analysisUrl = (q: string, theme = "light") =>
     `http://127.0.0.1:${pluginPort}/?view=analysis&period=7d&${q}&lang=en&theme=${theme}${theme === "dark" ? `&tk=${encodeURIComponent(DARK_TK)}` : ""}`;
 
-  test("analysis shows one card, with or without a split and with a cell open, under the view bar and four presets", async () => {
+  test("analysis shows one card, with or without a split and with a cell open, under the presets and the filters", async () => {
     assert.ok(ledger);
     clearErrors();
     await setViewport(1316, 1000, false);
@@ -84,7 +84,7 @@ export function registerAnalysisTests(): void {
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody td.aa-cell"))`));
       assert.deepEqual(await look(), {
         cards: 1,
-        presets: ["Key × model", "Model × date", "Agent × model", "Hour × weekday"],
+        presets: ["Key × model", "Model × date", "Agent × model", "Hour × weekday", "Provider › account › model"],
         lit: "Key × model",
         rows: 2,
         captions: 1,
@@ -100,6 +100,113 @@ export function registerAnalysisTests(): void {
       assert.deepEqual(pageErrors, []);
     } finally {
       ledger.drop(now - 24 * 3600_000, now, routeIn(32000, 32288));
+    }
+  });
+
+  test("levels: a preset opens provider, account and model inside each other beside their figures; a level is added and removed in the sentence, a cell under a row leads to the requests of both, and every row opens and closes from the menu; on a phone too", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    ledger.merge(
+      analysisRows(64000, now).map((r, i) => ({
+        ...r,
+        providerAccount: i % 3 ? "acct-alpha@example.com" : "acct-beta@example.com",
+      })),
+    );
+    const param = (name: string) => evalIn<string | null>(`new URLSearchParams(location.search).get("${name}")`);
+    const settled = () => waitFor(() => evalIn<boolean>(`!document.querySelector("[aria-busy=true]")`));
+    /** The table's rows as their depth, whether they are open ("" when they do not open) and their name. */
+    const tree = () =>
+      evalIn<string[]>(`[...document.querySelectorAll(".aa-table > .scroll tbody .aa-level")].map((x) =>
+        [x.style.getPropertyValue("--aa-depth"), x.getAttribute("aria-expanded") ?? "", x.querySelector(".aa-link").firstElementChild.textContent].join(" "))`);
+    const open = async (at: number) => {
+      const before = (await tree()).length;
+      await evalIn(`document.querySelectorAll(".aa-table > .scroll tbody .aa-level")[${at}].click()`);
+      await waitFor(async () => (await tree()).length !== before);
+      await settled();
+    };
+    try {
+      await setViewport(1316, 1000, false);
+      await goto(analysisUrl(""));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody td.aa-cell"))`));
+      await evalIn(`[...document.querySelectorAll(".aa-presets button")].at(-1).click()`);
+      await waitFor(async () => (await tree()).length > 0);
+      assert.deepEqual([await param("levels"), await param("cols")], ["account,model", "none"]);
+      const closed = await tree();
+      assert.ok(
+        closed.every((x) => x.startsWith("0 false ")),
+        closed.join(),
+      );
+      await open(0);
+      const opened = await tree();
+      assert.match(opened[0], /^0 true /);
+      assert.match(opened[1], /^1 false /);
+      await open(1);
+      const deepest = (await tree())[2];
+      assert.match(deepest, /^2 {2}/, "the last level does not open");
+      assert.equal(await evalIn<boolean>(`document.documentElement.scrollWidth <= innerWidth`), true);
+      await shot("analysis-levels");
+      // It is there again after a reload.
+      const before = await tree();
+      await evalIn("location.reload()");
+      await waitFor(async () => String(await tree()) === String(before));
+      await evalIn(`document.querySelectorAll(".aa-table > .scroll tbody tr")[2].querySelector(".aa-total").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-detail:not([aria-busy=true])"))`));
+      const names = before.slice(0, 3).map((x) => x.replace(/^\d (true|false)? ?/, ""));
+      assert.equal(await evalIn<string>(`document.querySelector(".aa-detail-name").textContent`), names.join(" › "));
+      await evalIn(`document.querySelector(".aa-requests").click()`);
+      await waitFor(async () => (await param("view")) === "requests");
+      assert.deepEqual(
+        [Boolean(await param("provider")), Boolean(await param("account")), await param("model")],
+        [true, true, names[2]],
+      );
+
+      // One level more, and that one away again.
+      await goto(analysisUrl("rows=agent&cols=model"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-add"))`));
+      assert.equal((await tree()).length, 0);
+      const pick = async (button: string, name: string) => {
+        await evalIn(`document.querySelector('${button}').click()`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".pop li"))`));
+        const items = await evalIn<string[]>(`[...document.querySelectorAll(".pop li")].map((x) => x.textContent)`);
+        await evalIn(`[...document.querySelectorAll(".pop li")].find((x) => x.textContent === "${name}").click()`);
+        return items;
+      };
+      const offered = await pick(".aa-add", "Upstream account");
+      for (const taken of ["Agent", "Model", "Date", "Hour", "Remove this level"])
+        assert.ok(!offered.includes(taken), taken);
+      await waitFor(async () => (await param("levels")) === "account" && (await tree()).length > 0);
+      const menu = async (item: string) => {
+        await evalIn(`document.querySelector("[data-menu=card]").click()`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".menu-pop"))`));
+        await evalIn(
+          `[...document.querySelectorAll(".menu-pop button")].find((b) => b.textContent === "${item}").click()`,
+        );
+      };
+      await menu("Open every row");
+      await waitFor(async () => (await tree()).some((x) => x.startsWith("1 ")));
+      await settled();
+      await menu("Close every row");
+      await waitFor(async () => !(await tree()).some((x) => x.startsWith("1 ")));
+      await settled();
+      await pick('[data-pick="level:0"]', "Remove this level");
+      await waitFor(async () => (await param("levels")) === null && (await tree()).length === 0);
+
+      await setViewport(390, 844, true);
+      await goto(analysisUrl("rows=provider&levels=account,model&cols=none"));
+      await waitFor(async () => (await tree()).length > 0);
+      await open(0);
+      assert.equal(await evalIn<boolean>(`document.documentElement.scrollWidth <= innerWidth`), true);
+      const low = await evalIn<number[]>(
+        `[...document.querySelectorAll(".aa-opens")].map((b) => b.getBoundingClientRect().height)`,
+      );
+      assert.ok(
+        low.every((h) => h >= 36),
+        low.join(),
+      );
+      assert.deepEqual([...pageErrors, ...consoleErrors], []);
+    } finally {
+      ledger.drop(now - 24 * 3600_000, now, routeIn(64000, 64288));
     }
   });
 

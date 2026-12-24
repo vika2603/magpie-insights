@@ -5,8 +5,10 @@ import {
   fmtChangeOf,
   foldRows,
   isTimeDim,
+  ownIdOf,
   prevOf,
   rowChange,
+  rowDimOf,
   rowsMatched,
   rowsNote,
   type Share,
@@ -15,14 +17,25 @@ import {
   totalChange,
   unmatchedReason,
 } from "../../shared/analysisTable";
-import { cellParam } from "../../shared/cellParam";
+import { cellParam, expandedParam, pathOf } from "../../shared/cellParam";
 import type { Metric } from "../../shared/constants";
 import { METRIC_NAMES, OTHER, RATIO_METRICS, tableColumns } from "../../shared/constants";
 import { t } from "../../shared/i18n";
 import type { LoadedPage } from "../../shared/types";
 import type { AnalysisRow, PivotHeader } from "../../shared/views";
 import { dimName, dimTip } from "../accountNames";
-import { cardNotes, cellKey, heatSteps, LOW_IS_NOTABLE, num, readingNotes, SEP, shortName } from "../analysisCells";
+import {
+  cardNotes,
+  cellKey,
+  heatSteps,
+  isOther,
+  LOW_IS_NOTABLE,
+  num,
+  readingNotes,
+  rowPathText,
+  SEP,
+  shortName,
+} from "../analysisCells";
 import { ExpandCaret } from "../components/Icons";
 import { MenuItem, MenuPop } from "../components/Menu";
 import { Card, type HideTipFn, pressable, type ShowTipFn } from "../components/Primitives";
@@ -114,13 +127,29 @@ export function AnalysisView({
     onGo({ cell: null }, { replace: true });
   };
 
+  /* ---- The rows opened to those under them: likewise at once ---- */
+  const { levels } = d;
+  const [asked, setAsked] = useState<ReadonlySet<string> | null>(null);
+  useEffect(() => setAsked(null), [d]);
+  const opened = asked ?? new Set(Object.keys(d.children ?? {}));
+  const setOpened = (next: ReadonlySet<string>) => {
+    setAsked(next);
+    onGo({ exp: expandedParam(next) }, { replace: true });
+  };
+  const toggleLevel = (id: string) => {
+    const next = new Set(opened);
+    if (!next.delete(id)) next.add(id);
+    setOpened(next);
+  };
+  const opens = (r: AnalysisRow, depth: number) => depth < levels.length && !isOther(r);
+
   /* ---- Row order: kept while the details are open or the pointer is on the table, so a refresh moves nothing ---- */
   const hoverRef = useRef(false);
   const orderRef = useRef<{ key: string; ids: string[] }>({ key: "", ids: [] });
   const orderKey = JSON.stringify([d.rowDim, d.colDim, m, d.sort, d.all, state.filter]);
   let rows = d.rows;
   const kept = orderRef.current;
-  if ((openId || hoverRef.current) && kept.key === orderKey) {
+  if ((openId || opened.size || hoverRef.current) && kept.key === orderKey) {
     const at = new Map(kept.ids.map((id, i) => [id, i]));
     const pos = (r: AnalysisRow) => (r.id === OTHER ? Number.POSITIVE_INFINITY : (at.get(r.id) ?? kept.ids.length));
     rows = [...d.rows].sort((a, b) => pos(a) - pos(b));
@@ -130,7 +159,8 @@ export function AnalysisView({
   /* ---- Fold: the first rows with at least 1% of the ranking's total (foldRows) ---- */
   const [foldOpen, setFoldOpen] = useState(false);
   const { shown, folded } = foldRows(d, rows);
-  const foldShown = foldOpen || folded.some((r) => r.id === openRow);
+  const openTop = openRow === null ? null : pathOf(openRow)[0];
+  const foldShown = foldOpen || folded.some((r) => r.id === openTop || opened.has(r.id));
   const rowsCounted = rowsNote(d, shown, folded);
 
   const shownValue = (r: AnalysisRow, c: PivotHeader) => shownCell(d, r, c, mode);
@@ -187,19 +217,46 @@ export function AnalysisView({
     );
   };
 
-  const rowName = (r: AnalysisRow) => (
-    <span className="aa-link" title={r.extra ? `${dimTip(d.rowDim, r, true)} · ${r.extra}` : dimTip(d.rowDim, r)}>
-      <span className={MONO_DIMS.includes(d.rowDim) && r.id !== OTHER ? "mono" : undefined}>
-        {dimName(d.rowDim, r, Boolean(r.extra))}
+  const rowName = (r: AnalysisRow) => {
+    const dim = rowDimOf(d, r);
+    const own = { ...r, id: ownIdOf(r) };
+    return (
+      <span className="aa-link" title={r.extra ? `${dimTip(dim, own, true)} · ${r.extra}` : dimTip(dim, own)}>
+        <span className={MONO_DIMS.includes(dim) && !isOther(r) ? "mono" : undefined}>
+          {dimName(dim, own, Boolean(r.extra))}
+        </span>
+        {r.extra && (
+          <>
+            {" "}
+            <span className="faint">{r.extra}</span>
+          </>
+        )}
       </span>
-      {r.extra && (
-        <>
-          {" "}
-          <span className="faint">{r.extra}</span>
-        </>
-      )}
-    </span>
-  );
+    );
+  };
+  /** A row's name, which opens the rows under it where there is a level under it. */
+  const nameOf = (r: AnalysisRow, depth: number) => {
+    if (!levels.length) return rowName(r);
+    const style = { "--aa-depth": depth } as React.CSSProperties;
+    if (!opens(r, depth))
+      return (
+        <span className="aa-level" style={style}>
+          {rowName(r)}
+        </span>
+      );
+    return (
+      <button
+        type="button"
+        className="aa-level aa-opens"
+        style={style}
+        aria-expanded={opened.has(r.id)}
+        onClick={() => toggleLevel(r.id)}
+      >
+        <ExpandCaret open={opened.has(r.id)} />
+        {rowName(r)}
+      </button>
+    );
+  };
 
   // The columns shown become the rows: a time dimension the service made coarser is swapped as shown. A sort by one
   // column names a column that is gone, and a share of the row is a share of the column once they swap.
@@ -210,6 +267,7 @@ export function AnalysisView({
     onGo({
       rows: d.colDim,
       cols: d.rowDim,
+      exp: null,
       cell: null,
       sort: /^-?(col|pct):/.test(d.sort) ? null : d.sort || null,
     });
@@ -235,7 +293,7 @@ export function AnalysisView({
             trend={trend}
             values={trend.rows[r.id]}
             metric={m}
-            label={`${dimName(d.rowDim, r)}: ${trendTitle}`}
+            label={`${rowPathText(d, r)}: ${trendTitle}`}
             onShowTip={onShowTip}
             onHideTip={onHideTip}
           />
@@ -254,7 +312,7 @@ export function AnalysisView({
           <CellDetail
             d={d}
             cell={cell}
-            rowName={dimName(d.rowDim, r)}
+            rowName={rowPathText(d, r)}
             colName={col ? dimName(d.colDim, col) : (openCol ?? "")}
             prev={prevOf(d, openId ?? "", openCol !== undefined)}
             deltaText={deltaText}
@@ -271,20 +329,24 @@ export function AnalysisView({
     );
   };
 
-  const splitRow = (r: AnalysisRow) => {
+  const rowClass = (depth: number, picked: boolean) =>
+    [depth ? "aa-under-row" : "", picked ? "picked" : ""].filter(Boolean).join(" ") || undefined;
+
+  const splitRow = (r: AnalysisRow, depth: number) => {
     const open = openRow === r.id;
     const delta = cmp ? rowDelta(r) : null;
+    // The name opens the row's details, or, with levels, the rows under it, and its total the details.
+    const details = {
+      role: "button",
+      "aria-pressed": open && openCol === undefined,
+      ...pressable(() => toggle(r.id)),
+    };
     return (
-      <tr key={r.id} className={open && openCol === undefined ? "picked" : undefined} aria-expanded={open || undefined}>
-        <td
-          className="aa-name"
-          role="button"
-          aria-pressed={open && openCol === undefined}
-          {...pressable(() => toggle(r.id))}
-        >
-          {rowName(r)}
+      <tr key={r.id} className={rowClass(depth, open && openCol === undefined)} aria-expanded={open || undefined}>
+        <td className="aa-name" {...(levels.length ? {} : details)}>
+          {nameOf(r, depth)}
         </td>
-        <td className="n aa-total">
+        <td className="n aa-total" {...(levels.length ? details : {})}>
           <b>{fmtValue(m, r.stat[m])}</b>
           {phone && delta && <small className="aa-under">{delta.text}</small>}
         </td>
@@ -313,7 +375,7 @@ export function AnalysisView({
               className={`n heat aa-cell${step ? ` aa-h${step}` : ""}${id === openId ? " picked-cell" : ""}`}
               role="button"
               aria-pressed={id === openId}
-              aria-label={`${dimName(d.rowDim, r)} · ${dimName(d.colDim, c)}: ${label}`}
+              aria-label={`${rowPathText(d, r)} · ${dimName(d.colDim, c)}: ${label}`}
               onMouseMove={(e) =>
                 onShowTip(
                   <CellTip d={d} r={r} c={c} x={x} id={id} unmatchedNote={unmatchedNote} deltaText={deltaText} />,
@@ -331,22 +393,22 @@ export function AnalysisView({
     );
   };
 
-  const flatRow = (r: AnalysisRow) => {
+  const flatRow = (r: AnalysisRow, depth: number) => {
     const open = openRow === r.id;
     const delta = cmp ? rowDelta(r) : null;
     const [first, ...rest] = flatCols;
     const fig = (k: Metric) => {
       const text = fmtValue(k, r.stat[k]);
-      return r.id !== OTHER && warns(k, r.stat, totalCost) ? <span className="aa-warn">{text}</span> : text;
+      return !isOther(r) && warns(k, r.stat, totalCost) ? <span className="aa-warn">{text}</span> : text;
     };
     return (
       <tr
         key={r.id}
-        className={open ? "picked" : undefined}
+        className={rowClass(depth, open)}
         aria-expanded={open || undefined}
         {...pressable(() => toggle(r.id))}
       >
-        <td className="aa-name">{rowName(r)}</td>
+        <td className="aa-name">{nameOf(r, depth)}</td>
         <td className="n aa-total">
           <b>{fig(first)}</b>
           {phone && delta && <small className="aa-under">{delta.text}</small>}
@@ -366,10 +428,21 @@ export function AnalysisView({
     );
   };
 
-  const rowsOf = (list: AnalysisRow[]) =>
+  const rowsOf = (list: AnalysisRow[], depth = 0): React.ReactNode[] =>
     list.flatMap((r) => {
-      const tr = split ? splitRow(r) : flatRow(r);
-      return openRow === r.id ? [tr, detailRow(r)] : [tr];
+      const out = [split ? splitRow(r, depth) : flatRow(r, depth)];
+      if (openRow === r.id) out.push(detailRow(r));
+      if (!opens(r, depth) || !opened.has(r.id)) return out;
+      const under = d.children?.[r.id];
+      if (under) return [...out, ...rowsOf(under, depth + 1)];
+      return [
+        ...out,
+        <tr key={`${r.id}${SEP}under`} className="sub" aria-busy="true">
+          <td colSpan={colCount} className="aa-loading">
+            {t("Loading…")}
+          </td>
+        </tr>,
+      ];
     });
 
   const foldRow = folded.length > 0 && (
@@ -568,6 +641,16 @@ export function AnalysisView({
           >
             {t("Copy CSV")}
           </MenuItem>
+          {levels.length > 0 && (
+            <MenuItem
+              onClick={() => {
+                setMenu(null);
+                setOpened(new Set(opened.size ? [] : shown.filter((r) => !isOther(r)).map((r) => r.id)));
+              }}
+            >
+              {opened.size ? t("Close every row") : t("Open every row")}
+            </MenuItem>
+          )}
           {(truncated || d.all || d.colFrom) && (
             <MenuItem
               onClick={() => {

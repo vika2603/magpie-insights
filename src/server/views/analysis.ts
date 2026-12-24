@@ -4,7 +4,7 @@
 
 import { type AccountNames, accountName } from "../../shared/accountNames.ts";
 import { sortFits } from "../../shared/analysisTable.ts";
-import { parseCellParam } from "../../shared/cellParam.ts";
+import { parseCellParam, pathKey, pathOf } from "../../shared/cellParam.ts";
 import type { DimensionId, Metric } from "../../shared/constants.ts";
 import { DAY, HOUR, METRIC_GROUPS, METRICS, RATIO_METRICS } from "../../shared/constants.ts";
 import { t } from "../../shared/i18n.ts";
@@ -28,6 +28,7 @@ import {
 } from "../stats.ts";
 import type { DayClock } from "../util.ts";
 import { addDays, dayStart, hourKey, hourStart, localDate, wallTime } from "../util.ts";
+import { addLevels, LEVEL_ROWS, levelsOf } from "./analysisLevels.ts";
 import type { BaselineWindow } from "./baseline.ts";
 import { baselineWindow } from "./baseline.ts";
 import { oneOf, sig } from "./common.ts";
@@ -72,6 +73,9 @@ export interface AnalysisOptions {
   row?: string;
   /** Column dimension; an empty string means no columns, undefined the default. */
   col?: string;
+  /** The dimensions of the rows under an opened row, one level each, and the rows opened, by their paths. */
+  levels?: readonly string[];
+  opened?: readonly string[];
   metric?: string;
   /** Selected row or cell, as the `cell` parameter names it (shared/cellParam.ts). */
   cell?: string;
@@ -348,8 +352,16 @@ function groupsOf({ tb, idx }: Rows, dims: readonly DimensionId[]): Group[][] {
   );
 }
 
+/** Where a trend over `win` begins: a range without a start ("all") at its first row, as series() lays its buckets out. */
+function trendStart({ tb, idx }: Rows, win: TimeWindow): number {
+  if (win.start) return win.start;
+  let from = win.end;
+  for (let k = 0; k < idx.length; k++) from = Math.min(from, tb.t[idx[k]]);
+  return from;
+}
+
 /**
- * Each row's metric over `win`, "Other" with the rows it holds: by hour for a range of two days or less and by day
+ * Each row's metric over `win` from `from` on, "Other" with the rows it holds: by hour for a range of two days or less and by day
  * beyond, in buckets of as many hours or days as keep them to 31 at most. A ratio has no value in a bucket of fewer
  * than 10 requests.
  */
@@ -360,15 +372,10 @@ function trendOf(
   m: Metric,
   win: TimeWindow,
   clock: DayClock,
+  from: number,
 ): AnalysisTrend {
   const bucket = bucketOf(win);
   const hourly = bucket === "hour";
-  // A range without a start ("all") begins at its first row, as series() lays its buckets out.
-  let from = win.start;
-  if (!from) {
-    from = win.end;
-    for (let k = 0; k < idx.length; k++) from = Math.min(from, tb.t[idx[k]]);
-  }
   const keys: string[] = [];
   let t = hourly ? hourStart(from, clock) : dayStart(localDate(0, from, clock), clock);
   for (
@@ -427,6 +434,8 @@ export function analysis(
   {
     row = "callerKey",
     col = "model",
+    levels = [],
+    opened = [],
     metric = "cost",
     cell = "",
     all = false,
@@ -483,8 +492,14 @@ export function analysis(
     order = null;
     p = pivot(rows, rowDim, colDim, { rank, order, latency, ...limits });
   }
+  const rowsOut = (pv: Pivot): AnalysisData["rows"] =>
+    pv.rows.map((r) => ({
+      ...r,
+      cells: Object.fromEntries(Object.entries(r.cells).map(([k, c]) => [k, cellOut(c, m)])),
+    }));
   const dataOf = (pv: Pivot, rowsCut: number): AnalysisData => ({
     rowDim,
+    levels: levelsOf(levels, [rowDim, colDim]),
     colDim,
     colFrom: colDim !== asked ? asked : "",
     metric: m,
@@ -492,10 +507,7 @@ export function analysis(
     sort: order ? sort : "",
     rowsCut,
     ...pv,
-    rows: (!order && DIMENSIONS[rowDim].time ? inTimeOrder(pv.rows) : pv.rows).map((r) => ({
-      ...r,
-      cells: Object.fromEntries(Object.entries(r.cells).map(([k, c]) => [k, cellOut(c, m)])),
-    })),
+    rows: !order && DIMENSIONS[rowDim].time ? inTimeOrder(rowsOut(pv)) : rowsOut(pv),
     dims: Object.fromEntries(Object.entries(DIMENSIONS).map(([k, d]) => [k, t(d.label)])) as Record<
       DimensionId,
       string
@@ -532,8 +544,9 @@ export function analysis(
     }
   }
   const timeAxis = DIMENSIONS[rowDim].time || (colDim && DIMENSIONS[colDim].time);
+  const from = trend && !timeAxis ? trendStart(rows, win) : 0;
   if (trend && !all && !whole && !timeAxis) {
-    data.trend = trendOf(rows, data.rows, rowDim, m, win, ctx.clock);
+    data.trend = trendOf(rows, data.rows, rowDim, m, win, ctx.clock, from);
     // Measured only when the rough size with the trend's passes the cap, as the rows are above.
     const size = JSON.stringify(data.trend).length;
     if (roughBytes(p) + size > MAX_BYTES && JSON.stringify(data).length > MAX_BYTES) delete data.trend;
@@ -542,23 +555,50 @@ export function analysis(
     const found = explain(rows, prevRows, m, filters);
     if (found) data.causes = found;
   }
+  const shownCols = new Set(p.columns.map((x) => x.id));
+  if (data.levels.length && opened.length && !whole)
+    addLevels(data, opened, rows, prevRows, shiftRow ?? (() => null), (own, before, dim) => {
+      const prev = /^-?delta$/.test(sort) && before ? baselineByRow(before, dim, m, (id) => id, latency) : null;
+      const byName =
+        dim === "account" && names ? (r: PivotRowView) => accountName(names, r.id, r.name, true) : undefined;
+      const pv = pivot(own, dim, colDim, {
+        rank,
+        order: order && orderOf(sort, m, prev, byName),
+        latency,
+        maxRows: LEVEL_ROWS,
+        cols: shownCols,
+      });
+      return {
+        rows: rowsOut(pv),
+        ...(before && prevWin ? { compare: comparePrevious(before, pv, dim, colDim, m, win, prevWin, ctx.clock) } : {}),
+        ...(data.trend ? { trend: trendOf(own, pv.rows, dim, m, win, ctx.clock, from).rows } : {}),
+      };
+    });
   const picked = parseCellParam(cell);
   if (!picked) return data;
-  const { row: rid, col: cid } = picked;
+  const { row: key, col: cid } = picked;
+  const path = pathOf(key);
+  const rid = path[path.length - 1];
+  const pathDims = [rowDim, ...data.levels].slice(0, path.length);
+  const siblings = path.length > 1 ? data.children?.[pathKey(path.slice(0, -1))] : data.rows;
+  if (!siblings || pathDims.length < path.length) return data;
   // OTHER stands for the values not listed on their own.
-  const shownRows = new Set(p.rows.map((x) => x.id));
-  const shownCols = new Set(p.columns.map((x) => x.id));
+  const shownRows = new Set(siblings.map((x) => pathOf(x.id)[path.length - 1]));
   const hit = (id: string, picked: string, shown: Set<string>) => (picked === OTHER ? !shown.has(id) : id === picked);
-  const R = DIMENSIONS[rowDim];
+  const P = pathDims.map((x) => DIMENSIONS[x]);
+  const R = P[P.length - 1];
   const C = colDim ? DIMENSIONS[colDim] : null;
   const mine = filterRows(
     rows,
-    (tb, i) => hit(R.id(tb, i), rid, shownRows) && (!C || cid === undefined || hit(C.id(tb, i), cid, shownCols)),
+    (tb, i) =>
+      P.every((x, k) => x === R || x.id(tb, i) === path[k]) &&
+      hit(R.id(tb, i), rid, shownRows) &&
+      (!C || cid === undefined || hit(C.id(tb, i), cid, shownCols)),
   );
   const st = total(mine, true);
-  const rowSpan = spanOf(rowDim, rid, win, ctx.clock);
+  const rowSpan = spanOf(rowDim, path[0], win, ctx.clock);
   const s = series(mine, spanOf(colDim, cid, rowSpan, ctx.clock));
-  const free = (d: string): d is DimensionId => isDimension(d) && d !== rowDim && d !== colDim;
+  const free = (d: string): d is DimensionId => isDimension(d) && d !== colDim && !pathDims.includes(d);
   let partDim: DimensionId | undefined = parts.find(free);
   let groups: Group[] = [];
   if (partDim) groups = group(mine, partDim);
@@ -580,9 +620,9 @@ export function analysis(
       .map((x) => ({ id: x.id, name: x.name, extra: x.extra, cost: x.stat.cost, calls: x.stat.calls }));
   const partDims = partDim ? [partDim] : [];
   data.cell = {
-    row: rid,
+    row: key,
     ...(cid === undefined ? {} : { col: cid }),
-    rowName: p.rows.find((x) => x.id === rid)?.name || rid,
+    rowName: siblings.find((x) => x.id === key)?.name || rid,
     colName: p.columns.find((x) => x.id === cid)?.name || "",
     ...st,
     bucket: s.bucket,

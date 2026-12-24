@@ -3,6 +3,7 @@ import { METRIC_NAMES, RATIO_METRICS } from "../../shared/constants";
 import { t } from "../../shared/i18n";
 import type { AnalysisData, AnalysisRow, PivotCell, PivotHeader } from "../../shared/views";
 import { dimName } from "../accountNames";
+import { rowPathText } from "../analysisCells";
 import { fmtCompact, fmtCount, fmtMetric, fmtMoney, fmtMs, fmtPct } from "../format";
 
 interface CellTipProps {
@@ -29,7 +30,7 @@ export function CellTip({ d, r, c, x, id, unmatchedNote, deltaText }: CellTipPro
   return (
     <>
       <b>
-        {dimName(d.rowDim, r)} · {dimName(d.colDim, c)}
+        {rowPathText(d, r)} · {dimName(d.colDim, c)}
       </b>
       <div>
         <span>{t("Cost")}</span> {fmtMoney(x.cost)}
