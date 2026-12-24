@@ -10,11 +10,12 @@ import { Magpie } from "../../src/server/magpie.ts";
 import { createMagpieSessions } from "../../src/server/sessions/magpie.ts";
 import { createSessionReader } from "../../src/server/sessions.ts";
 import { executeReadTool, findMagpieBin } from "../../src/server/tools/index.ts";
-import { stubMagpie } from "../fixtures.mjs";
+import { req, stubMagpie } from "../fixtures.mjs";
 import { fakeMagpieCli } from "../magpie-cli-fixture.mjs";
 import { writeFakeMagpie } from "../session-fixture.ts";
 import { writeSyntheticStore } from "../synthetic.mjs";
 
+const MIN = 60_000;
 const DAY = 86400000;
 
 const relay = (name, id, host) => `  ${name}  ${id}
@@ -102,6 +103,38 @@ const SESSIONS = {
   },
 };
 
+/** A session through the gateway: its questions, by the minute they were asked, and the cost of each request for them. */
+const ASKED = [
+  { minute: 0, text: "Rebuild the tide table of every harbour on the coast", costs: [9.5, 14.25, 17.5] },
+  { minute: 90, text: "Rename its last column", costs: [1.25] },
+];
+
+/** Puts that session into the ledger and its file into `dir`; returns it as magpie lists it. */
+function tideSession(ledger, dir, start) {
+  const line = (type, at, content) =>
+    JSON.stringify({ type, message: { role: type, content }, timestamp: new Date(at).toISOString() });
+  const lines = ASKED.flatMap(({ minute, text }) => {
+    const at = start + minute * MIN;
+    return [line("user", at, text), line("assistant", at + 20 * MIN, "Done.")];
+  });
+  const file = path.join(dir, "tides.jsonl");
+  fs.writeFileSync(file, lines.join("\n"));
+  ledger.merge(
+    ASKED.flatMap(({ minute, costs }) =>
+      costs.map((cost, k) =>
+        req(start + (minute + 1 + 5 * k) * MIN, { agent: "claude", session: "c04d7718-tides", model: "model-1", cost }),
+      ),
+    ),
+  );
+  return {
+    title: "Tide tables",
+    cwd: "/home/ada/work/boats",
+    last: start + 111 * MIN,
+    path: file,
+    parts: ASKED.flatMap(({ text }) => [said("user", text), said("assistant", "Done.")]),
+  };
+}
+
 export async function openWorld() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "insights-eval-"));
   const cleanups = [() => fs.rmSync(dir, { recursive: true, force: true })];
@@ -128,7 +161,8 @@ export async function openWorld() {
     chatStream: (request) => gateway.chatStream(request),
   });
   const { bin } = fakeMagpieCli({ after: (fn) => cleanups.push(fn) }, ANSWERS, findMagpieBin());
-  const cli = writeFakeMagpie(path.join(dir, "sessions"), SESSIONS, []);
+  const tides = tideSession(ledger, dir, now - 2 * DAY);
+  const cli = writeFakeMagpie(path.join(dir, "sessions"), { ...SESSIONS, "claude:c04d7718-tides": tides }, []);
   const sessions = createSessionReader({
     magpie,
     ledger: () => ledger,

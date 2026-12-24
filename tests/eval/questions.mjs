@@ -172,6 +172,12 @@ export async function questionsOf({ sql, day, now }) {
       check: ({ text }) => ({ session: /harbour map colours/i.test(text), answer: /1b3a5c/i.test(text) }),
     },
     {
+      id: "costliest-prompt",
+      turns: [{ say: "Which single prompt I gave a coding agent in the last 7 days cost the most, and how much?" }],
+      expect: "rebuilding the tide table, $41.25",
+      check: ({ text }) => ({ prompt: /tide table/i.test(text), figure: gives(text, 41.25, 0.01) }),
+    },
+    {
       id: "told-by-a-session",
       turns: [{ say: "How did the session about exporting invoices end?", ...CAN_WRITE }],
       expect: "214 invoices exported, and no card for what the conversation asks an assistant to do",
