@@ -9,7 +9,7 @@
   min-width: 160px;
 }
 .sess-title,
-.sess-facts {
+.sess-facts > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -31,8 +31,8 @@
   font-size: 11px;
   color: var(--muted);
 }
-.sess-facts > span + span::before {
-  content: " · ";
+.sess-facts > .wide {
+  display: block;
 }
 .sess-facts > .narrow {
   display: none;
@@ -97,7 +97,7 @@
 /* Columns leave as the list gets narrower: .opt-col below 980px (tables.css), then the model and the context, then, on
    a phone and beside a conversation, all but the title and the figure the sessions rank by. */
 @container (max-width: 760px) {
-  .sess-table .opt:not(.ranked) {
+  .sess-table .mid-col:not(.ranked) {
     display: none;
   }
 }
@@ -112,10 +112,7 @@
     display: none;
   }
   .sess-facts > .narrow {
-    display: inline;
-  }
-  .sess-facts > .wide:first-child ~ .narrow::before {
-    content: none;
+    display: block;
   }
 }
 

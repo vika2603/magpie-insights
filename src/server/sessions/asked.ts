@@ -1,7 +1,7 @@
 // When each question of a session was asked, and where in its conversation: read from the agent's own file, as magpie
-// gives a conversation's parts without their times. Claude Code's and Codex's files are known, plain or packed as
-// Codex packs its older ones; any other gives none. A file is read once, a chunk at a time, and again only when it
-// changed.
+// gives a conversation's parts without their times. The parts are counted by the rules magpie makes them by (its
+// internal/sessions/content.go). Claude Code's and Codex's files are known, plain or packed as Codex packs its older
+// ones; any other gives none. A file is read once, a chunk at a time, and again only when it changed.
 import type { Stats } from "node:fs";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -16,8 +16,8 @@ export interface Asked {
   /** Its first words, keys masked. */
   text: string;
   /**
-   * Its place among the conversation's parts as magpie counts them. The count here follows magpie's and may be a few
-   * parts off, so the message is looked for around it (sessions.ts).
+   * Its place among the conversation's parts as magpie counts them; a few parts off where magpie counts by other rules,
+   * or joins a branch to the session it left, so its words are looked for around it (sessions.ts).
    */
   at: number;
 }
@@ -26,37 +26,47 @@ export interface Asked {
 export const ASKED_CHARS = 200;
 /** Files whose questions are kept, those read longest ago dropped first. */
 const KEPT_FILES = 32;
-/** Bytes of a line's start that name its kind in a Codex file. */
-const HEAD_BYTES = 400;
 /** The first bytes of a file packed with Zstandard. */
 const ZSTD = 0xfd2fb528;
 
 const NEWLINE = 10;
-/** The marks Claude Code puts around pasted text, which magpie leaves out. */
-const PASTED = /<\/?pasted_content[^>]*>/g;
 
 type Json = Record<string, unknown>;
 const record = (v: unknown): Json => (v && typeof v === "object" ? (v as Json) : {});
 const list = (v: unknown): Json[] => (Array.isArray(v) ? v.map(record) : []);
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
+const texts = (v: unknown): string =>
+  list(v)
+    .map((b) => text(b.text))
+    .join("\n");
+
+/** The marks Claude Code puts around pasted text, and Codex around an image. */
+const MARKS = /<\/?(?:pasted_content|image)\b[^>]*>/g;
+/** A command of the user's that Claude Code put a prompt in place of: its name and arguments. */
+const COMMAND =
+  /^\s*<command-message>[^<]*<\/command-message>\s*<command-name>([^<]*)<\/command-name>(?:\s*<command-args>([^<]*))?/;
+
+/** What the user wrote in a message, without the marks the agent put in it. */
+export function ownWords(said: string): string {
+  const command = COMMAND.exec(said);
+  return (command ? `${command[1]} ${command[2] ?? ""}` : said.replace(MARKS, "")).trim();
+}
 
 /** Takes a file's lines in order, counting the conversation's parts and noting the questions among them. */
 class Outline {
   readonly asked: Asked[] = [];
   private parts = 0;
 
-  /** Counts one part, a question when `said` is the user's own words, sent at `time`. */
-  part(sent = "", time = ""): void {
+  /** Counts the part that says `said`, when it says anything; a question when `mine`, the user's words in it, are any. */
+  part(said: string, mine = "", time: unknown = ""): void {
+    if (!/\S/.test(said)) return;
     const at = this.parts++;
-    const t = Date.parse(time);
-    const said = sent
-      .slice(0, 4 * ASKED_CHARS)
-      .replace(PASTED, "")
-      .trim();
-    if (!said || !Number.isFinite(t)) return;
+    const words = ownWords(mine);
+    const t = Date.parse(text(time));
+    if (!words || !Number.isFinite(t)) return;
     this.asked.push({
       time: t,
-      text: maskKeys(said.slice(0, 2 * ASKED_CHARS))
+      text: maskKeys(words.slice(0, 2 * ASKED_CHARS))
         .trim()
         .slice(0, ASKED_CHARS),
       at,
@@ -64,50 +74,72 @@ class Outline {
   }
 }
 
-/** Messages Claude Code writes in the user's place. */
-const NOT_ASKED = /^\s*(?:<[a-z]+[-_][a-z_-]+>|\[Request interrupted)/;
+/** What Claude Code writes in the user's place. */
+const CLAUDE_WROTE = /^\s*(?:<(?!command-message>)[a-z]+[-_][a-z_-]+>|\[Request interrupted)/;
 
 function claudeLine(line: Buffer, out: Outline): void {
   const user = line.includes('"type":"user"');
   if (!user && !line.includes('"type":"assistant"')) return;
   const j = parse(line);
-  if ((j.type !== "user" && j.type !== "assistant") || j.isMeta || j.isSidechain) return;
+  if (j.type !== "assistant" && (j.type !== "user" || j.isMeta)) return;
   const { content } = record(j.message);
-  const mine = j.type === "user" && !j.isCompactSummary;
+  const mine = j.type === "user" && !j.isCompactSummary && !j.isSidechain;
   for (const b of typeof content === "string" ? [{ type: "text", text: content }] : list(content)) {
-    if (b.type === "text" || b.type === "thinking") {
-      const said = text(b.type === "text" ? b.text : (b as Json).thinking);
-      if (said.trim()) out.part(mine && !NOT_ASKED.test(said) ? said : "", text(j.timestamp));
-    } else if (!onlyReferences(b)) out.part();
+    const said = claudeSaid(b);
+    out.part(said, mine && b.type === "text" && !CLAUDE_WROTE.test(said) ? said : "", j.timestamp);
   }
 }
 
-/** A tool search's result, which names tools and has nothing magpie shows. */
-const onlyReferences = (b: Json): boolean =>
-  b.type === "tool_result" && Array.isArray(b.content) && list(b.content).every((x) => x.type === "tool_reference");
+/** What a block says; one of a kind magpie does not show says nothing. */
+function claudeSaid(b: Json): string {
+  switch (b.type) {
+    case "text":
+      return text(b.text);
+    case "thinking":
+      return text(b.thinking);
+    case "tool_use":
+      return "input" in b ? "{}" : "";
+    case "tool_result":
+      // A tool search's result names tools, and has neither.
+      return Array.isArray(b.content) ? list(b.content).map(claudeSaid).join("\n") : text(b.content);
+    case "image":
+      return "[image]";
+    default:
+      return "";
+  }
+}
 
-/** What Codex writes in the user's place: where it runs, the folder's instructions, and the marks around an image. */
-const CODEX_CONTEXT = /^\s*(?:<[a-z_]+>|<\/?image[ >]|# AGENTS\.md)/;
-const CODEX_ITEM = /"type":"response_item","payload":\{(?:"id":"[^"]*",)?"type":"([a-z_]+)"/;
-const CODEX_ROLE = /^(?:,"(?:id|status|phase)":"[^"]*")*,"role":"([a-z]+)"/;
+/** What Codex writes in the user's place: where it runs, the folder's instructions, a turn's end. */
+const CODEX_WROTE = /^\s*(?:<[a-z_]+>|# AGENTS\.md)/;
 
 function codexLine(line: Buffer, out: Outline): void {
-  const head = line.toString("latin1", 0, HEAD_BYTES);
-  const m = CODEX_ITEM.exec(head);
-  if (!m) return;
-  const kind = m[1];
-  const role = CODEX_ROLE.exec(head.slice(m.index + m[0].length))?.[1];
-  if (kind === "message" && role === "user") {
-    const j = parse(line);
-    const said = list(record(j.payload).content)
-      .map((b) => text(b.text))
-      .filter((x) => x && !CODEX_CONTEXT.test(x))
-      .join("\n");
-    out.part(said, text(j.timestamp));
-  } else if (kind === "reasoning") {
-    if (!line.includes('"summary":[]')) out.part();
-  } else if (kind.endsWith("_call") || kind.endsWith("_output") || (kind === "message" && role === "assistant"))
-    out.part();
+  if (!line.includes('"type":"response_item"')) return;
+  const j = parse(line);
+  const p = record(j.payload);
+  const mine = p.type === "message" && p.role === "user";
+  const own = mine ? list(p.content).filter((b) => !CODEX_WROTE.test(text(b.text))) : [];
+  out.part(codexSaid(p), texts(own), j.timestamp);
+}
+
+function codexSaid(p: Json): string {
+  switch (p.type) {
+    case "message":
+      return p.role === "user" || p.role === "assistant" ? texts(p.content) : "";
+    case "reasoning":
+    case "magpie_reasoning":
+      return texts(p.summary);
+    case "function_call":
+      return text(p.arguments);
+    case "custom_tool_call":
+      return text(p.input);
+    case "local_shell_call":
+      return String(record(p.action).command ?? "");
+    case "function_call_output":
+    case "custom_tool_call_output":
+      return typeof p.output === "object" && p.output ? "{}" : text(p.output);
+    default:
+      return "";
+  }
 }
 
 function parse(line: Buffer): Json {

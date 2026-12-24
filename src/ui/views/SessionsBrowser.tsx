@@ -6,14 +6,17 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef } from "react
 import { NONE_KEY } from "../../shared/constants";
 import { filterValueOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
-import type { NoTextReason, SessionHead, SessionPage } from "../../shared/session";
+import { type NoTextReason, type SessionHead, type SessionPage, termsOf } from "../../shared/session";
 import type { FilterState } from "../../shared/types";
 import type { SessionPassage, SessionRow, SessionsData } from "../../shared/views";
 import { ArrowLeftIcon } from "../components/Icons";
 import { BrandDot, Card, CardNote, ErrCount, HitRate, pressable } from "../components/Primitives";
-import { SESSION_SCROLL, SessionPanel, type SessionPlace } from "../components/SessionPanel";
+import { folderName, type SessionNamed, sessionName } from "../components/SessionHead";
+import { SessionPanel } from "../components/SessionPanel";
 import { EmptyRow, Pager, TableScroll, Th } from "../components/Table";
+import { SESSION_SCROLL, type SessionPlace } from "../components/useSession";
 import { firstDay, fmtAgo, fmtClock, fmtCompact, fmtCount, fmtDayName, fmtMoney, lastDay, magpieDate } from "../format";
+import { patternOf } from "../foundWords";
 import { stopRestore } from "../scrollRestore";
 import { useTicking } from "../ticker";
 import type { UrlChanges } from "../urlState";
@@ -23,8 +26,6 @@ import "../styles/session-list.css";
 const ACTIVE_MS = 2 * 60_000;
 const HOUR_MS = 3600_000;
 const COLS = 8;
-/** Characters after a passage's words that tell its place from others with the same words. */
-const PLACE_CHARS = 40;
 
 export interface SessionsBrowserProps {
   data: SessionsData;
@@ -38,9 +39,8 @@ export interface SessionsBrowserProps {
   given?: SessionPage;
   onGo: (changes: UrlChanges, opts?: { replace?: boolean }) => void;
   onAskAi: (prompt: string) => void;
+  onCopy: (text: string, btn: HTMLElement | null, what: string) => void;
 }
-
-const folderName = (folder: string): string => folder.split("/").pop() || "";
 
 /** The day over a part of the list. */
 function dayText(day: string): string {
@@ -64,28 +64,29 @@ function ActiveDot({ at }: { at: number }) {
   return active ? <i className="live-pulse" role="img" aria-label={t("Active now")} title={t("Active now")} /> : null;
 }
 
-/** What the session is called: its title, or without one its agent, folder and the start of its id. */
 function SessionName({ s }: { s: SessionRow }) {
-  const bare = [s.agent, folderName(s.folder), s.id.slice(0, 8)].filter(Boolean).join(" · ");
+  const name = sessionName(s);
   return (
-    <div className="sess-title">
+    <div className="sess-title" title={`${name}\n${s.id}`}>
       <ActiveDot at={s.lastMs} />
-      <span className={s.title ? undefined : "bare"} title={[s.title || bare, s.id].join("\n")}>
-        {s.title || bare}
-      </span>
+      <span className={s.title ? undefined : "bare"}>{name}</span>
     </div>
   );
 }
 
-/** The line under a session's name; `wide` parts leave a narrow list, where the `narrow` one stands for a column. */
+/** The line under a session's name: `wide` with room for its folder and key, `narrow` in place of the list's columns. */
 function SessionFacts({ s, dated }: { s: SessionRow; dated: boolean }) {
+  // One without a title is called by its agent and folder.
+  const agent = s.title ? s.agent : "";
   const key = s.keyId && s.keyId !== NONE_KEY ? s.keyName : "";
+  const facts = [agent, s.title && folderName(s.folder), key].filter(Boolean).join(" · ");
   return (
-    <div className="sess-facts" title={[s.agent, s.folder, key].filter(Boolean).join(" · ")}>
-      {s.title && s.agent && <span>{s.agent}</span>}
-      {s.title && s.folder && <span className="wide">{folderName(s.folder)}</span>}
-      {key && <span className="wide">{key}</span>}
+    <div className="sess-facts">
+      <span className="wide" title={[facts, s.folder].filter(Boolean).join("\n")}>
+        {facts}
+      </span>
       <span className="narrow">
+        {agent && `${agent} · `}
         <LastActive s={s} dated={dated} />
       </span>
     </div>
@@ -95,13 +96,22 @@ function SessionFacts({ s, dated }: { s: SessionRow; dated: boolean }) {
 /** Where in the conversation the words searched were said, each of them marked. */
 function Passage({ said, search }: { said: SessionPassage; search: string }) {
   const text = `${said.before}${said.match}${said.after}`;
-  const words = search
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const terms = termsOf(search);
+  const marks = terms.length ? [...text.matchAll(patternOf(terms))] : [];
+  let from = 0;
   return (
     <div className="sess-passage" title={text}>
-      {text.split(new RegExp(`(${words.join("|")})`, "i")).map((x, i) => (i % 2 ? <mark key={i}>{x}</mark> : x))}
+      {marks.map((m) => {
+        const before = text.slice(from, m.index);
+        from = m.index + m[0].length;
+        return (
+          <Fragment key={m.index}>
+            {before}
+            <mark>{m[0]}</mark>
+          </Fragment>
+        );
+      })}
+      {text.slice(from)}
     </div>
   );
 }
@@ -137,13 +147,11 @@ function whyText(why: NoTextReason): string {
   return t("magpie's own list of sessions could not be read: only those with requests are listed, without titles.");
 }
 
-/** Where a session found by its words opens: at the passage shown, by more of its text than the words when it can be. */
+/** Where a session found by its words opens: at them, or for a magpie that finds only a phrase, at the passage's. */
 function placeOf(s: SessionRow | undefined, search: string, at: string): SessionPlace | undefined {
   if (at) return { time: at };
   if (!s?.passage) return undefined;
-  const { match, after } = s.passage;
-  const phrases = match ? [`${match}${after.replace(/…$/, "").slice(0, PLACE_CHARS)}`, match] : [search];
-  return { find: [...new Set(phrases.map((x) => x.replace(/^-+/, "").trim()))].filter(Boolean) };
+  return { find: [...new Set([search, s.passage.match].map((x) => x.replace(/^-+/, "").trim()))].filter(Boolean) };
 }
 
 const WHOLE_LOG: UrlChanges = { period: "all", day: null, from: null, to: null, fromAt: null, toAt: null, hours: null };
@@ -218,14 +226,25 @@ function useOpenSession(sid: string, onGo: SessionsBrowserProps["onGo"]) {
   return { listRef, paneRef, open };
 }
 
-export function SessionsBrowser({ data: d, filter, stats, sid, at, given, onGo, onAskAi }: SessionsBrowserProps) {
+export function SessionsBrowser({
+  data: d,
+  filter,
+  stats,
+  sid,
+  at,
+  given,
+  onGo,
+  onAskAi,
+  onCopy,
+}: SessionsBrowserProps) {
   const { listRef, paneRef, open } = useOpenSession(sid, onGo);
   const rows = d.sessions;
   const ranked = d.sort === "calls" || d.sort === "maxContext" ? d.sort : "cost";
   const keep = (col: string) => (col === ranked ? " ranked" : "");
   const byDay = d.sort === "recent";
   const most = Math.max(0.01, ...rows.map((s) => s.cost));
-  const listed = rows.some((s) => s.id === sid);
+  const picked = rows.find((s) => s.id === sid);
+  const named: SessionNamed = picked ?? { id: sid, title: "", agent: "", folder: "" };
 
   useEffect(() => {
     if (!sid) return;
@@ -352,10 +371,10 @@ export function SessionsBrowser({ data: d, filter, stats, sid, at, given, onGo, 
             <thead>
               <tr>
                 <th>{t("Session")}</th>
-                <Th className="opt" label={t("Model")} full={t("Primary model")} />
+                <Th className="mid-col" label={t("Model")} full={t("Primary model")} />
                 <th className={`n${keep("calls")}`}>{t("Requests")}</th>
                 <th className={`n${keep("cost")}`}>{t("Cost")}</th>
-                <Th className={`n opt${keep("maxContext")}`} label={t("Context")} full={t("Peak context")} />
+                <Th className={`n mid-col${keep("maxContext")}`} label={t("Context")} full={t("Peak context")} />
                 <th className="n opt-col">{t("Cache hit")}</th>
                 <th className="n opt-col">{t("Failed")}</th>
                 <th className="n">{t("Last active")}</th>
@@ -374,14 +393,14 @@ export function SessionsBrowser({ data: d, filter, stats, sid, at, given, onGo, 
                       aria-current={on || undefined}
                       {...pressable(() => open(s.id))}
                       // Beside a conversation the list is one stop of the Tab order; the arrows go through it.
-                      tabIndex={listed && !on ? -1 : 0}
+                      tabIndex={picked && !on ? -1 : 0}
                     >
                       <td className="sess-cell">
                         <SessionName s={s} />
                         <SessionFacts s={s} dated={!byDay} />
                         {s.passage && <Passage said={s.passage} search={d.search} />}
                       </td>
-                      <td className="opt">
+                      <td className="mid-col">
                         <span
                           className="brand-inline"
                           title={s.modelsCount > 1 ? `${s.topModel} +${s.modelsCount - 1}` : s.topModel}
@@ -395,7 +414,7 @@ export function SessionsBrowser({ data: d, filter, stats, sid, at, given, onGo, 
                       <td className={`n cost-strong${keep("cost")}`}>
                         <CostCell s={s} most={most} />
                       </td>
-                      <td className={`n opt${keep("maxContext")}`}>
+                      <td className={`n mid-col${keep("maxContext")}`}>
                         {s.maxContext === null ? "—" : fmtCompact(s.maxContext)}
                       </td>
                       <td className="n opt-col">
@@ -446,15 +465,10 @@ export function SessionsBrowser({ data: d, filter, stats, sid, at, given, onGo, 
             <SessionPanel
               key={sid}
               id={sid}
-              place={placeOf(
-                rows.find((s) => s.id === sid),
-                d.search,
-                at,
-              )}
+              place={placeOf(picked, d.search, at)}
               given={given?.id === sid ? given : undefined}
-              onClose={close}
-              onRecords={onRecords}
-              onAskAi={onAskAi}
+              named={named}
+              actions={{ onClose: close, onRecords, onAskAi, onCopy }}
             />
           </div>
         </div>

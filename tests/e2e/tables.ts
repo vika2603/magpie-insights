@@ -213,10 +213,10 @@ export function registerTablesTests(): void {
     })()`);
     assert.ok(end.copyBottom <= end.tableBottom, `the copy stays within the table: ${JSON.stringify(end)}`);
 
-    // The session table, wider than its card at 820px and scrolled sideways: the copy follows the columns, and its
+    // The request log, wider than its card at 820px and scrolled sideways: the copy follows the columns, and its
     // corner cell stays over the header cells that scroll under it.
     await setViewport(820, 600, false);
-    await goto(`http://127.0.0.1:${pluginPort}/?view=requests&period=7d&mode=sessions&lang=en&theme=light`);
+    await goto(`http://127.0.0.1:${pluginPort}/?view=requests&period=7d&mode=records&lang=en&theme=light`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .tbl > .tbl-head"))`));
     await evalIn(`document.querySelector(".view-stage .tbl > .scroll > table").style.minWidth = "1400px"`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .tbl.wide"))`));
@@ -311,10 +311,10 @@ export function registerTablesTests(): void {
       assert.ok(names.length >= 2, JSON.stringify(names));
       for (const n of names) assert.deepEqual([n.lines, n.title], [1, n.text], JSON.stringify(n));
 
-      // The session id and its time keep a line each.
+      // A session's title and what is under it keep a line each.
       await open("view=requests&period=7d&mode=sessions");
-      const lines = await evalIn<number[]>(`[...document.querySelectorAll("td.sess-cell")].map((td) =>
-        [...td.querySelectorAll(":scope > span, :scope > div")].map((x) => x.getClientRects().length).reduce((a, b) => Math.max(a, b), 0))`);
+      const lines = await evalIn<number[]>(`[...document.querySelectorAll("td.sess-cell > div")].map((x) =>
+        Math.round(x.getBoundingClientRect().height / parseFloat(getComputedStyle(x).lineHeight)))`);
       assert.ok(lines.length && lines.every((n) => n === 1), `session cell lines: ${lines}`);
 
       // The key's cost per request, cache hit rate and failure rate are each tinted, whole, in their metric's table.
@@ -471,11 +471,11 @@ export function registerTablesTests(): void {
       })
       .map((x) => x.textContent)`;
     const sessionsScroll = `(() => {
-      const box = document.querySelector(".view-stage .scroll");
+      const box = document.querySelector(".view-stage .sess-table > .scroll");
       return box ? box.scrollWidth - box.clientWidth : -1;
     })()`;
     // A cut name that reaches past its cell's content edge, over the next column, and by how much
-    const spilled = `[...document.querySelectorAll("td :is(.clip, .sess-id, .folder-tag, .brand-inline)")]
+    const spilled = `[...document.querySelectorAll("td :is(.clip, .sess-id, .folder-tag, .brand-inline, .sess-title, .sess-facts > span)")]
       .filter((el) => el.offsetWidth)
       .map((el) => {
         const td = el.closest("td");
@@ -484,10 +484,9 @@ export function registerTablesTests(): void {
       })
       .filter((x) => x.by > 1)
       .map((x) => x.el.className + " '" + x.el.textContent.trim().slice(0, 20) + "' +" + x.by)`;
-    // What in an open session panel reaches past the box its table is in, and is not cut by a box of its own inside
-    // the panel, and by how much
+    // What in an open session reaches past its pane, and is not cut by a box of its own inside it, and by how much
     const panelPast = `(() => {
-      const box = document.querySelector(".view-stage .scroll");
+      const box = document.querySelector(".sess-scroll");
       const edge = box.getBoundingClientRect().left + box.clientLeft + box.clientWidth;
       const sp = document.querySelector(".sp");
       const out = [];
@@ -503,7 +502,6 @@ export function registerTablesTests(): void {
       }
       return out.map((o) => o.el.className + " '" + o.el.textContent.trim().slice(0, 20) + "' +" + o.by);
     })()`;
-    const tableWidth = `document.querySelector(".view-stage .scroll table").getBoundingClientRect().width`;
     // Gateway keys in the request log cut narrower than their cap
     const keysBelowCap = `(() => {
       const cut = [...document.querySelectorAll("tr.req-row td.cell-name .clip")].filter((el) => el.scrollWidth > el.clientWidth);
@@ -548,9 +546,7 @@ export function registerTablesTests(): void {
             assert.ok((await evalIn<number>(sessionsScroll)) <= 1, `${width}: the session table scrolls`);
           }
           if (q.endsWith("mode=sessions")) {
-            // The same with the long session's conversation open under its row, every fold open: the panel keeps to
-            // the table's box and moves no column.
-            const closedWidth = await evalIn<number>(tableWidth);
+            // The same with the long session open, beside the list from 1000px and in its place below, every fold open.
             await evalIn(`document.querySelector('[data-sess-row="${session}"]').click()`);
             await waitFor(() =>
               evalIn<boolean>(
@@ -559,13 +555,12 @@ export function registerTablesTests(): void {
             );
             await evalIn(`document.querySelectorAll(".sp .sp-fold-line, .sp .sp-toggle").forEach((b) => b.click())`);
             await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".sp .sp-fold.open").length >= 2`));
-            const open = `${width} ${q} with a panel open`;
+            const open = `${width} ${q} with a session open`;
             assert.deepEqual(await evalIn<string[]>(overflowing), [], open);
             assert.deepEqual(await evalIn<string[]>(spilled), [], open);
             assert.deepEqual(await evalIn<string[]>(untitled), [], open);
             assert.deepEqual(await evalIn<string[]>(panelPast), [], open);
-            assert.ok(Math.abs((await evalIn<number>(tableWidth)) - closedWidth) <= 1, `${open}: the table's width`);
-            if (width >= 1000) assert.ok((await evalIn<number>(sessionsScroll)) <= 1, `${open}: the table scrolls`);
+            if (width >= 1000) assert.ok((await evalIn<number>(sessionsScroll)) <= 1, `${open}: the list scrolls`);
           }
           if (q.endsWith("mode=records") && width === 1280) {
             assert.deepEqual(await evalIn<string[]>(keysBelowCap), [], `${width}: gateway keys below their cap`);

@@ -363,6 +363,7 @@ export function RequestsView({
           given={state.session}
           onGo={onGo}
           onAskAi={onAskAi}
+          onCopy={onCopy}
         />
       </>
     );

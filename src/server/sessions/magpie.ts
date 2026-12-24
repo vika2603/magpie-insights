@@ -9,7 +9,7 @@ import type { NoTextReason, SessionPart } from "../../shared/session.ts";
 import type { SessionPassage } from "../../shared/views.ts";
 import { runMagpieCli } from "../tools/cli.ts";
 import { maskKeys } from "../util.ts";
-import { FULL_CHARS, PAGE_CHARS, PART_CHARS, partOf, str } from "./parts.ts";
+import { FULL_CHARS, PART_CHARS, partOf, str } from "./parts.ts";
 
 /** A session as magpie lists it, from the transcript its agent keeps. Its title and folder have keys masked. */
 export interface MagpieSession {
@@ -46,11 +46,13 @@ export interface SessionText {
   /** The position it starts at, and where the parts after it do; null at the end. */
   from: number;
   next: number | null;
+  /** For a find: magpie says that no part has the words, and these are the first. */
+  missed?: true;
 }
 
 /**
- * What to read: the parts from a position on or before one, as many as a page holds; the page a phrase is found on; or
- * one part whole.
+ * What to read: the parts from a position on or before one, as many as a page holds; the page words are found on, those
+ * in quotes side by side; or one part whole.
  */
 export type ReadWhat = { from: number } | { before: number } | { find: string } | { part: number };
 
@@ -75,8 +77,8 @@ const SEARCH_MS = 60_000;
 const LIST_LIMIT = 100_000;
 /** Sessions one search gives at most, the most magpie allows. */
 const SEARCH_LIMIT = 100;
-/** The largest page of a conversation magpie gives. */
-const MAX_CHARS = 100_000;
+/** Parts read back from a place, about as many as one page of magpie's holds. */
+const BACK_PARTS = 120;
 
 const AGENT_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
@@ -108,7 +110,7 @@ function sessionOf(raw: unknown): MagpieSession {
 
 /** Characters of a passage kept on each side of its match. */
 const PASSAGE_SIDE = 120;
-/** A run of a credential's characters at a passage's start, which may be the end of one cut there. */
+/** A run of a credential's characters where a text was cut at its start, which may be the end of one. */
 const CUT_TOKEN = /^…[\w+/=.-]{12,}/;
 
 /**
@@ -131,6 +133,9 @@ export function passageOf(raw: unknown): SessionPassage {
   };
 }
 
+/** A part magpie cut to PART_CHARS around the words found has an ellipsis more at each end. */
+const CUT_MARKS = 2;
+
 function sessionTextOf(data: unknown, whole: boolean): SessionText {
   const j = record(data);
   const tr = record(j.transcript);
@@ -138,10 +143,14 @@ function sessionTextOf(data: unknown, whole: boolean): SessionText {
   const raw = Array.isArray(tr.parts) ? tr.parts : [];
   const parts: SessionPart[] = [];
   raw.forEach((x, k) => {
-    const p = partOf(x, from + k, whole ? FULL_CHARS : PART_CHARS);
+    const p = partOf(x, from + k, whole ? FULL_CHARS : PART_CHARS + CUT_MARKS);
     if (!p) return;
     const left = num(record(x).cut);
-    if (left > 0) p.cut = (p.cut || 0) + left;
+    if (left > 0) {
+      p.cut = (p.cut || 0) + left;
+      // A long part is cut around the words found in it.
+      p.text = p.text.replace(CUT_TOKEN, "…");
+    }
     if (p.cut) p.ref = String(p.at);
     parts.push(p);
   });
@@ -190,46 +199,37 @@ export function createMagpieSessions({
     return { ok: false, why, error: r.ok ? t("magpie's answer could not be read") : r.stderr };
   };
 
+  /**
+   * A page of a conversation, as long as magpie makes one, which takes it no longer than a short one; or, `whole`, the
+   * part at `from` alone.
+   */
   const show = async (
     ref: string,
-    {
-      from = 0,
-      find = "",
-      maxChars,
-      whole = false,
-    }: { from?: number; find?: string; maxChars: number; whole?: boolean },
+    { from = 0, find = "", whole = false }: { from?: number; find?: string; whole?: boolean },
   ): Promise<Answer<SessionText>> => {
-    const args = ["show", ref, "--json", "--max-chars", String(maxChars)];
+    const args = ["show", ref, "--json"];
     if (from) args.push("--from", String(from));
     if (find) args.push("--find", find);
-    if (whole) args.push("--full");
+    // The page starts at the part, which is then its first whatever its length.
+    if (whole) args.push("--full", "--max-chars", "1");
     // A part loaded whole may be megabytes before it is cut.
     const r = await run(args, whole ? 64 : 8);
     return r.ok ? { ok: true, value: sessionTextOf(r.value, whole) } : r;
   };
 
-  /** The parts before position `before`, as many as PAGE_CHARS holds, nearest first kept. */
+  /** The parts right before position `before`. */
   const showBefore = async (ref: string, before: number): Promise<Answer<SessionText>> => {
-    const back = (n: number) => show(ref, { from: Math.max(0, before - n), maxChars: MAX_CHARS });
-    const textOf = (v: SessionText) => v.parts.reduce((s, p) => s + (p.at < before ? p.text.length : 0), 0);
-    // A page ends where MAX_CHARS is full, which may be before `before`; twelve parts of at most PART_CHARS each always
-    // fit. Parts further back are read at the same time and kept when that page reaches `before` too and the twelve
-    // hold little text.
-    const [near, wide] = await Promise.all([back(12), before > 12 ? back(60) : null]);
-    let r = near;
-    if (!r.ok) return r;
-    if (wide?.ok && (wide.value.next === null || wide.value.next >= before) && textOf(r.value) < PAGE_CHARS / 2)
-      r = wide;
-    const all = r.value.parts.filter((p) => p.at < before);
     const parts: SessionPart[] = [];
-    let chars = 0;
-    for (let k = all.length - 1; k >= 0; k--) {
-      if (parts.length && chars + all[k].text.length > PAGE_CHARS) break;
-      chars += all[k].text.length;
-      parts.unshift(all[k]);
-    }
-    const from = parts.length ? parts[0].at : before;
-    return { ok: true, value: { ...r.value, parts, from, next: before } };
+    let from = Math.max(0, before - BACK_PARTS);
+    let r: Answer<SessionText>;
+    // A page of long parts ends before `before`, and is read on from there.
+    do {
+      r = await show(ref, { from });
+      if (!r.ok) return r;
+      parts.push(...r.value.parts.filter((p) => p.at < before));
+      from = r.value.next ?? before;
+    } while (from < before);
+    return { ok: true, value: { ...r.value, parts, from: parts[0]?.at ?? before, next: before } };
   };
 
   return {
@@ -268,10 +268,14 @@ export function createMagpieSessions({
       if (!ID_RE.test(id)) return { ok: false, why: "unread", error: "" };
       const ref = AGENT_RE.test(name) ? `${name}:${id}` : id;
       if ("before" in what) return showBefore(ref, what.before);
-      // The page starts at the part, which is then its first whatever its length.
-      if ("part" in what) return show(ref, { from: what.part, maxChars: 1, whole: true });
-      if ("find" in what) return show(ref, { find: what.find, maxChars: PAGE_CHARS });
-      return show(ref, { from: what.from, maxChars: PAGE_CHARS });
+      if ("part" in what) return show(ref, { from: what.part, whole: true });
+      if ("find" in what) {
+        const found = await show(ref, { find: what.find });
+        if (found.ok || !/not in the session/i.test(found.error)) return found;
+        const first = await show(ref, {});
+        return first.ok ? { ok: true, value: { ...first.value, missed: true } } : first;
+      }
+      return show(ref, { from: what.from });
     },
 
     refresh: () => {

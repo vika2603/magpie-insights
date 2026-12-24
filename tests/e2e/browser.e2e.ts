@@ -18,6 +18,7 @@ import { registerHeaderTests } from "./header.ts";
 import { registerOpeningTests } from "./opening.ts";
 import { registerOverviewTests } from "./overview.ts";
 import { registerRequestsTests } from "./requests.ts";
+import { registerSessionsTests } from "./sessions.ts";
 import { registerSettingsTests } from "./settings.ts";
 import { registerShellTests } from "./shell.ts";
 import { registerTablesTests } from "./tables.ts";
@@ -42,6 +43,7 @@ describe("browser end-to-end regression (Chrome CDP)", () => {
   registerOverviewTests();
   registerAiPageTests();
   registerRequestsTests();
+  registerSessionsTests();
   registerFramesTests();
   registerAiRepliesTests();
   registerAiActionsTests();

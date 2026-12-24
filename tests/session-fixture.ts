@@ -71,29 +71,49 @@ if (data.denied.includes(agent))
   fail("magpie is not allowed to read this agent's sessions (Settings, Sessions): magpie sessions read on " + agent + " allows it");
 const s = data.sessions[ref];
 if (!s) fail("no session " + ref + " (magpie sessions search finds them)");
-const max = Number(opt("--max-chars")) || 1e9;
 const full = args.includes("--full");
 let from = Number(opt("--from") || 0);
-const find = opt("--find");
-// As magpie 0.1.5550 finds: the words as one phrase, in any case, in the user's and the model's messages only (not in
-// thinking, tool calls or tool results); a page that starts a few parts before a place they are, not always the first
-// (here two parts before the second, when there are two); words not found give the first page, and so does --from,
-// which turns --find off.
-if (find && !args.includes("--from")) {
-  const words = find.toLowerCase();
-  const hits = s.parts.flatMap((p, i) => (p.kind === "text" && p.text.toLowerCase().includes(words) ? [i] : []));
+// --from turns --find off.
+const find = args.includes("--from") ? "" : (opt("--find") || "").toLowerCase();
+const flat = (text) => text.replace(/\\s+/g, " ");
+if (find && data.older) {
+  // As magpie 0.1.5550 finds: the words as one phrase, in the user's and the model's messages only; a page that starts a
+  // few parts before a place they are, not always the first (here two parts before the second, when there are two);
+  // words not found give the first page.
+  const hits = s.parts.flatMap((p, i) => (p.kind === "text" && p.text.toLowerCase().includes(find) ? [i] : []));
   if (hits.length) from = Math.max(0, hits[Math.min(1, hits.length - 1)] - 2);
+} else if (find) {
+  // As magpie 0.1.5959 finds: the first message of the user's or the model's with every word, or with those in quotes
+  // side by side, else the first part of another kind; a page that starts three parts before it; a long part cut around
+  // the words, on one line.
+  const terms = (find.match(/"[^"]+"|[^\\s"]+/g) || []).map((x) => x.replaceAll('"', ""));
+  const has = (p) => !["context", "image"].includes(p.kind) && terms.every((x) => flat(p.text).toLowerCase().includes(x));
+  let hit = s.parts.findIndex((p) => p.kind === "text" && has(p));
+  if (hit < 0) hit = s.parts.findIndex(has);
+  if (hit < 0) fail("not in the session");
+  from = Math.max(0, hit - 3);
+  const p = s.parts[hit];
+  if (!full && p.text.length > 8000) {
+    const text = flat(p.text);
+    const lo = Math.max(0, Math.min(text.length - 8000, text.toLowerCase().indexOf(terms[0]) - 4000));
+    const shown = text.slice(lo, lo + 8000);
+    s.parts[hit] = { ...p, text: (lo ? "…" : "") + shown + (lo + 8000 < text.length ? "…" : ""), cut: p.text.length - 8000 };
+  }
 }
+// A page holds up to --max-chars, or without it ends once it has 400,000 bytes; here also at 100 parts, so that a short
+// transcript has more than one.
+const most = Number(opt("--max-chars"));
 const out = [];
-let chars = 0;
+let size = 0;
 for (let i = from; i < s.parts.length && out.length < 100; i++) {
   const p = { ...s.parts[i] };
-  if (!full && p.text.length > 8000) {
+  if (!full && !p.cut && p.text.length > 8000) {
     p.cut = p.text.length - 8000;
     p.text = p.text.slice(0, 8000);
   }
-  if (out.length && chars + p.text.length > max) break;
-  chars += p.text.length;
+  const bytes = Buffer.byteLength(p.text);
+  if (most ? out.length && size + bytes > Math.min(Math.max(most, 1000), 100000) : size >= 400000) break;
+  size += bytes;
   out.push(p);
 }
 const end = from + out.length;
@@ -106,18 +126,19 @@ process.stdout.write(JSON.stringify(body));
 `;
 
 /**
- * Writes the CLI to `dir/magpie` with `sessions` (ref → { title, cwd, parts }) and the agents it may not read;
- * returns its path and a reader of the calls made so far.
+ * Writes the CLI to `dir/magpie` with `sessions` (ref → { title, cwd, parts }) and the agents it may not read, finding
+ * words as an `older` magpie when so told; returns its path and a reader of the calls made so far.
  */
 export function writeFakeMagpie(
   dir: string,
   sessions: Record<string, FixtureSession>,
   denied = ["pi"],
+  { older = false } = {},
 ): { bin: string; calls: () => string[][] } {
   fs.mkdirSync(dir, { recursive: true });
   const bin = path.join(dir, "magpie");
   fs.writeFileSync(bin, `#!${process.execPath}\n${SCRIPT}`, { mode: 0o755 });
-  const data: { denied: string[]; sessions: Record<string, unknown> } = { denied, sessions: {} };
+  const data: { older: boolean; denied: string[]; sessions: Record<string, unknown> } = { older, denied, sessions: {} };
   for (const [ref, s] of Object.entries(sessions)) {
     const [agent, id] = ref.split(":");
     const time = (ms = Date.now() - 3_600_000) => new Date(ms).toISOString();
@@ -182,6 +203,46 @@ export function conversation(turns: number, { answerChars = 600 } = {}): Fixture
     parts.push({ role: "tool", kind: "tool_result", text: `step-${k}/a\nstep-${k}/b` });
   }
   return parts;
+}
+
+/** A question of a made-up session: when it was asked, ms, and the tools that ran, by name and command, for its answer. */
+export interface FixtureQuestion {
+  time: number;
+  text: string;
+  tools?: [name: string, command: string][];
+  answer: string;
+}
+
+/** A Claude Code session of `questions`: its parts as magpie gives them, and the file Claude Code keeps of it. */
+export function claudeSession(questions: readonly FixtureQuestion[]): { parts: FixturePart[]; file: string } {
+  const parts: FixturePart[] = [];
+  const lines: string[] = [];
+  const model = "claude-opus-5-5";
+  for (const { time, text, tools = [], answer } of questions) {
+    const line = (type: "user" | "assistant", content: unknown): void => {
+      const timestamp = new Date(time + lines.length).toISOString();
+      lines.push(JSON.stringify({ type, message: { role: type, content }, timestamp, isSidechain: false }));
+    };
+    const say = (part: FixturePart, block: unknown): void => {
+      line("assistant", [block]);
+      parts.push({ ...part, model });
+    };
+    line("user", text);
+    parts.push({ role: "user", kind: "text", text });
+    const thinking = "What has to be read first.";
+    say({ role: "assistant", kind: "thinking", text: thinking }, { type: "thinking", thinking });
+    for (const [name, command] of tools) {
+      const input = { command };
+      say(
+        { role: "assistant", kind: "tool_use", name, text: JSON.stringify(input) },
+        { type: "tool_use", name, input },
+      );
+      line("user", [{ type: "tool_result", content: "done" }]);
+      parts.push({ role: "tool", kind: "tool_result", text: "done" });
+    }
+    say({ role: "assistant", kind: "text", text: answer }, { type: "text", text: answer });
+  }
+  return { parts, file: `${lines.join("\n")}\n` };
 }
 
 /** One recorded request as magpie writes it: one JSON line. */

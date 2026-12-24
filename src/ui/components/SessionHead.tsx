@@ -1,0 +1,270 @@
+// The head of an open session: what it is called, what can be done with it, who ran it where and when, and what the whole
+// of it came to. Its first row stays in view, and turns into a box for the words looked for in the conversation.
+import { useEffect, useRef, useState } from "react";
+import { requestsText } from "../../shared/causes";
+import { t } from "../../shared/i18n";
+import type { SessionHead } from "../../shared/session";
+import { fmtCount, fmtDuration, fmtMoney, fmtPct, fmtSpan } from "../format";
+import { CloseIcon, MoreIcon, SearchIcon, SparkleIcon } from "./Icons";
+import { MenuItem, MenuPop } from "./Menu";
+import { imeKey } from "./Primitives";
+import { SESSION_STICKY } from "./useSession";
+
+/** What the list tells of a session, which its head shows until the session is read. */
+export interface SessionNamed {
+  id: string;
+  title: string;
+  agent: string;
+  folder: string;
+}
+
+export const folderName = (folder: string): string => folder.split("/").pop() || "";
+
+/** What a session is called: its title, or without one its agent, folder and the start of its id. */
+export const sessionName = (s: SessionNamed): string =>
+  s.title || [s.agent, folderName(s.folder), s.id.slice(0, 8)].filter(Boolean).join(" · ");
+
+/** What the AI is asked about the session. */
+const askText = (id: string, head: SessionHead): string =>
+  t(
+    "Help me break down session {id} (agent={agent}, models={models}{folder}, total cost={cost}, requests={calls}): explain what its cost went to, and check whether its cache hit rate and context can be improved.",
+    {
+      id,
+      agent: head.agent || "—",
+      models: head.models.join(", ") || "—",
+      folder: head.folder ? t(", folder={folder}", { folder: head.folder }) : "",
+      cost: fmtMoney(head.cost),
+      calls: fmtCount(head.calls),
+    },
+  );
+
+export interface SessionActions {
+  onClose: () => void;
+  /** Shows the session's requests in the request log. */
+  onRecords: (head: SessionHead) => void;
+  onAskAi: (prompt: string) => void;
+  onCopy: (text: string, btn: HTMLElement | null, what: string) => void;
+}
+
+/** What the reader looks for in the conversation. */
+export interface SessionFind {
+  /** The words in the box; null while it is closed. */
+  words: string | null;
+  busy: boolean;
+  missed: boolean;
+  /** Opens the box, with the words last found in it. */
+  open: () => void;
+  set: (words: string) => void;
+  run: () => void;
+  close: () => void;
+}
+
+function FindRow({ find, focus }: { find: SessionFind; focus: boolean }) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (focus) inputRef.current?.select();
+  }, [focus]);
+  const words = find.words ?? "";
+  return (
+    <form
+      className={`sp-top ${SESSION_STICKY}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        find.run();
+      }}
+    >
+      <label className="search-box">
+        <SearchIcon />
+        <input
+          ref={inputRef}
+          type="search"
+          value={words}
+          placeholder={t("Find words in the conversation")}
+          aria-label={t("Find words in the conversation")}
+          onChange={(e) => find.set(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || imeKey(e.nativeEvent)) return;
+            // It closes the box, not the session.
+            e.stopPropagation();
+            find.close();
+          }}
+        />
+      </label>
+      <button type="submit" className="text" disabled={find.busy || !words.trim()}>
+        {find.busy ? t("Finding…") : t("Find")}
+      </button>
+      <span className="sp-miss" role="status" title={t("No message or tool call has all of these words.")}>
+        {find.missed && t("Not found")}
+      </span>
+      <button
+        type="button"
+        className="text icon-btn"
+        title={t("Stop finding (Esc)")}
+        aria-label={t("Stop finding")}
+        onClick={find.close}
+      >
+        <CloseIcon />
+      </button>
+    </form>
+  );
+}
+
+interface SessionTopProps extends SessionActions {
+  named: SessionNamed;
+  /** Null until the session is read. */
+  head: SessionHead | null;
+  /** Null where the conversation cannot be searched. */
+  find: SessionFind | null;
+}
+
+export function SessionTop({ named, head, find, onClose, onRecords, onAskAi, onCopy }: SessionTopProps) {
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const findRef = useRef<HTMLButtonElement | null>(null);
+  // The keys go to the box the reader opens, and back to the button that opened it; not to one that comes with the
+  // session, for words not found.
+  const [opened, setOpened] = useState(false);
+  const finding = find !== null && find.words !== null;
+  useEffect(() => {
+    if (finding || !opened) return;
+    setOpened(false);
+    findRef.current?.focus();
+  }, [finding, opened]);
+  const { id } = named;
+  const shown = head ? { id, title: head.title, agent: head.agent, folder: head.folder } : named;
+  const copy = (text: string, what: string) => {
+    setMenu(null);
+    onCopy(text, menu, what);
+  };
+  const models = head?.models ?? [];
+  const facts = [
+    shown.title && shown.agent,
+    shown.title && folderName(shown.folder) && (
+      <span title={head?.cwd || shown.folder}>{folderName(shown.folder)}</span>
+    ),
+    models.length > 0 && (
+      <span title={models.join(", ")}>{models[0] + (models.length > 1 ? ` +${models.length - 1}` : "")}</span>
+    ),
+    head && fmtSpan(head.first, head.last),
+    head && head.durationMs > 0 && fmtDuration(head.durationMs),
+  ].filter(Boolean);
+
+  return (
+    <>
+      {finding ? (
+        <FindRow find={find} focus={opened} />
+      ) : (
+        <div className={`sp-top ${SESSION_STICKY}`}>
+          <h2 className={`sp-title${shown.title ? "" : " bare"}`} title={shown.title || undefined}>
+            {sessionName(shown)}
+          </h2>
+          {find && (
+            <button
+              ref={findRef}
+              type="button"
+              className="text icon-btn"
+              title={t("Find words in the conversation")}
+              aria-label={t("Find words in the conversation")}
+              onClick={() => {
+                find.open();
+                setOpened(true);
+              }}
+            >
+              <SearchIcon />
+            </button>
+          )}
+          {head && (
+            <>
+              <button
+                type="button"
+                className="text icon-btn"
+                title={t("Break down with AI")}
+                aria-label={t("Break down with AI")}
+                onClick={() => onAskAi(askText(id, head))}
+              >
+                <SparkleIcon />
+              </button>
+              <button
+                type="button"
+                className="text icon-btn"
+                title={t("More actions")}
+                aria-label={t("More actions")}
+                aria-haspopup="menu"
+                aria-expanded={menu !== null}
+                onClick={(e) => setMenu(menu ? null : e.currentTarget)}
+              >
+                <MoreIcon />
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="text icon-btn sp-close"
+            title={t("Close (Esc)")}
+            aria-label={t("Close")}
+            onClick={onClose}
+          >
+            <CloseIcon />
+          </button>
+        </div>
+      )}
+      <div className="sp-head">
+        <p className="sp-facts">
+          {facts.map((x, i) => (
+            // The facts keep their places as the head comes in.
+            <span key={i}>{x}</span>
+          ))}
+        </p>
+        <p className="sp-figs">{head && <Figures head={head} onRecords={() => onRecords(head)} />}</p>
+      </div>
+      {menu && head && (
+        <MenuPop anchor={menu} label={t("More actions")} width={250} onClose={() => setMenu(null)}>
+          {head.resume && (
+            <MenuItem title={head.resume} onClick={() => copy(head.resume, t("the command"))}>
+              {t("Copy the command that resumes it")}
+            </MenuItem>
+          )}
+          <MenuItem title={id} onClick={() => copy(id, t("Session ID"))}>
+            {t("Copy the session ID")}
+          </MenuItem>
+          {head.cwd && (
+            <MenuItem title={head.cwd} onClick={() => copy(head.cwd, t("the folder"))}>
+              {t("Copy the folder's path")}
+            </MenuItem>
+          )}
+        </MenuPop>
+      )}
+    </>
+  );
+}
+
+/** What the whole session came to; its requests lead to the request log. */
+function Figures({ head, onRecords }: { head: SessionHead; onRecords: () => void }) {
+  if (head.calls === null)
+    return (
+      <>
+        <b>≈ {fmtMoney(head.cost)}</b>
+        <span>{t("magpie's estimate from the transcript; it did not go through the gateway")}</span>
+      </>
+    );
+  return (
+    <>
+      <span>
+        {t("Whole session")} <b>{fmtMoney(head.cost)}</b>
+      </span>
+      <span>
+        <button
+          type="button"
+          className="inline-link"
+          title={t("View all requests in this session")}
+          onClick={onRecords}
+        >
+          {requestsText(head.calls)}
+        </button>
+      </span>
+      {head.hitRate !== null && <span>{t("{pct} cache hit", { pct: fmtPct(head.hitRate) })}</span>}
+      {head.errors !== null && head.errors > 0 && (
+        <span className="bad">{t("{n} failed", { n: fmtCount(head.errors) })}</span>
+      )}
+    </>
+  );
+}

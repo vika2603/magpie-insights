@@ -70,27 +70,31 @@ export const manyKeys = (base: number, now = Date.now()): RawRequestRow[] =>
   }));
 
 /**
- * In the page `sid`, with the long fixture session's panel open: loads its other three pages, scrolls to 2400, views
- * the session's requests and comes Back. The range the panel showed, and what the page shows once back.
+ * In the page `sid`, with the long fixture session open: reads on until its four pages are loaded, scrolls to 2400,
+ * views the session's requests and comes Back. What its pane showed, and what it shows once back.
  */
 export const backFromSessionRequests = async (sid: string) => {
-  const count = () => evalIn<number>(`document.querySelectorAll(".sp-convo > .sp-item").length`, sid);
-  const button = (text: string) =>
-    `[...document.querySelectorAll(".sp button")].find((b) => b.textContent === ${JSON.stringify(text)})`;
-  const idle = () => evalIn<boolean>(`document.querySelector(".sp")?.getAttribute("aria-busy") === "false"`, sid);
-  await waitFor(idle);
-  for (let page = 0; page < 3; page++) {
-    const n = await count();
-    await evalIn(`${button("Load more")}.click()`, sid);
-    await waitFor(async () => (await count()) > n && (await idle()));
-  }
-  assert.equal(await count(), 240, "four pages of 15 exchanges, 4 rows each");
-  assert.equal(await evalIn<boolean>(`Boolean(${button("Load more")})`, sid), false);
-  await evalIn(`window.scrollTo(0, 2400)`, sid);
-  await waitFor(() => evalIn<boolean>(`Math.round(scrollY) === 2400`, sid));
-  const range = await evalIn<string>(`document.querySelector(".sp-range").textContent`, sid);
+  const pane = `document.querySelector(".sess-scroll")`;
+  const shown = () =>
+    evalIn<{ items: number; y: number; busy: string }>(
+      `({
+        items: document.querySelectorAll(".sp-convo > .sp-item").length,
+        y: Math.round(${pane}.scrollTop),
+        busy: document.querySelector(".sp").getAttribute("aria-busy"),
+      })`,
+      sid,
+    );
+  await waitFor(async () => {
+    await evalIn(`${pane}.scrollTop = ${pane}.scrollHeight`, sid);
+    const { items, busy } = await shown();
+    return items === 240 && busy === "false";
+  }, 15_000);
+  await evalIn(`${pane}.scrollTop = 2400`, sid);
+  await new Promise((r) => setTimeout(r, 100));
+  const left = await shown();
+  assert.deepEqual(left, { items: 240, y: 2400, busy: "false" }, "four pages of 15 exchanges, 4 rows each");
 
-  await evalIn(`${button("View all requests in this session")}.click()`, sid);
+  await evalIn(`document.querySelector(".sp-figs button").click()`, sid);
   await waitFor(() =>
     evalIn<boolean>(
       `new URLSearchParams(location.search).get("mode") === "records" && !document.querySelector(".sp")`,
@@ -105,16 +109,7 @@ export const backFromSessionRequests = async (sid: string) => {
     ),
   );
   await new Promise((r) => setTimeout(r, 400));
-  const back = await evalIn<{ n: number; y: number; range: string; busy: string }>(
-    `({
-        n: document.querySelectorAll(".sp-convo > .sp-item").length,
-        y: scrollY,
-        range: document.querySelector(".sp-range").textContent,
-        busy: document.querySelector(".sp").getAttribute("aria-busy"),
-      })`,
-    sid,
-  );
-  return { range, back };
+  return { left, back: await shown() };
 };
 
 /** The proxied frame's session whose page passes `check` (a JS expression). */

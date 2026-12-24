@@ -9,9 +9,10 @@ export type SessionSource = "cli" | "recording" | "timeline";
 
 /**
  * Why a session shows only its timeline: the plugin setting is off, magpie is remote, the session is a subagent's,
- * magpie has no transcript of it, magpie may not read the agent's sessions, or the source could not be read.
+ * magpie has no transcript of it, "unkept" when it does not record the gateway's conversations either, magpie may not
+ * read the agent's sessions, or the source could not be read.
  */
-export type NoTextReason = "off" | "remote" | "subagent" | "none" | "denied" | "unread";
+export type NoTextReason = "off" | "remote" | "subagent" | "none" | "unkept" | "denied" | "unread";
 
 /** One part of the conversation, as magpie's transcripts name them. */
 export interface SessionPart {
@@ -36,6 +37,8 @@ export interface SessionPart {
   gone?: number;
   /** `at` of the request in `turns` that this part belongs to, for a recorded request the ledger joins. */
   turn?: number;
+  /** For a message that is one of the session's questions: its place among them (SessionQuestion.at). */
+  question?: number;
   /** For kind "more": how many parts it stands for. */
   hidden?: number;
   /** For kind "subagent": the subagent whose requests are read on their own (`agent` of the request). */
@@ -130,13 +133,8 @@ export interface SessionPage {
   canFind: boolean;
   /** For a find: whether the words were found; the page then starts a little before a place they were. */
   found?: boolean;
-  /** For a find: `at` of the first part of the page that holds the words. */
+  /** `at` of the part a find found, or that is the question asked for. */
   hit?: number;
-  /**
-   * For a find whose words no part of the page shows: `hit` is a message cut short, whose rest holds them, rather than
-   * the page's first part.
-   */
-  hitCut?: boolean;
   /** The subagent whose requests the page holds; absent for the main agent's. */
   agent?: string;
 }
@@ -168,4 +166,15 @@ export interface SessionQuestions {
 /** A part loaded whole, up to a limit, or the parts a part of kind "more" stood for. */
 export interface SessionPartPage {
   parts: SessionPart[];
+}
+
+/**
+ * What a search, or a find in one session, asks a part of a conversation to have, as magpie reads the words typed: each
+ * word somewhere in it, and words in quotes side by side. In lower case.
+ */
+export function termsOf(words: string): string[] {
+  const terms = [...words.toLowerCase().matchAll(/"([^"]+)"|[^\s"]+/g)].map(([word, quoted]) =>
+    (quoted ?? word).replace(/\s+/g, " ").trim(),
+  );
+  return [...new Set(terms)].filter(Boolean);
 }

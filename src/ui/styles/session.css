@@ -1,67 +1,144 @@
-/* A session's conversation (SessionPanel): one column of text as wide as reads well, tool calls and thinking as
-   one-line rows that open in place. */
+/* An open session (SessionPanel): its head, the strip of its questions, and the conversation, one column of text as wide
+   as reads well with the steps between messages as one-line rows that open in place. */
 .sp {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 10px 12px 2px;
+  padding: 0 12px 2px;
   font-size: 12.5px;
   white-space: normal;
 }
 .sp:focus {
   outline: none;
 }
-.sp-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 4px 12px;
-  font-size: 12px;
-  color: var(--muted);
+.sp > :not(.sp-timeline) {
+  width: 100%;
+  max-width: 860px;
+  box-sizing: border-box;
 }
-/* The facts wrap within their own block, and the actions keep the right of its first line */
-.sp-headline {
+
+/* What stays in view over the conversation, as wide as the pane: its background covers the marks beside the text too */
+.sp-stick {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--card);
+  box-shadow:
+    -12px 0 var(--card),
+    12px 0 var(--card);
+}
+.sp-top {
   display: flex;
-  flex: 1 1 320px;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
-  min-width: 0;
-  padding-top: 3px;
-}
-.sp-actions {
-  display: flex;
-  flex: none;
-  gap: 4px;
-  margin-left: auto;
-}
-.sp-close {
-  font-size: 17px;
-  line-height: 1;
-}
-.sp-src {
-  color: var(--fg-2);
-  font-weight: 600;
-}
-.sp-scope {
-  color: var(--fg-2);
+  gap: 2px;
+  height: 46px;
 }
 .sp-title {
+  flex: 1;
   min-width: 0;
-  max-width: 100%;
+  margin: 0 10px 0 0;
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 15px;
+  font-weight: calc(600 + var(--ui-shift, 0));
+  line-height: 1.35;
+  overflow-wrap: anywhere;
   color: var(--fg);
 }
-.sp-folder {
+.sp-title.bare {
+  font-weight: 400;
+  color: var(--fg-2);
+}
+.sp-head {
+  margin-top: -12px;
+}
+.sp-facts,
+.sp-figs {
+  margin: 3px 0 0;
+  /* a line's height while the session is read, so that the conversation does not move as they come */
+  min-height: 18px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+}
+/* Each fact brings the dot before it; that of the first in a line lies left of the text and is cut off */
+.sp-facts,
+.sp-figs {
+  display: flex;
+  flex-wrap: wrap;
+  margin-left: -15px;
+  clip-path: inset(-4px -4px -4px 15px);
+}
+.sp-facts > *,
+.sp-figs > * {
+  position: relative;
+  padding-left: 15px;
+}
+.sp-facts > *::before,
+.sp-figs > *::before {
+  content: "·";
+  position: absolute;
+  left: 6px;
+}
+.sp-figs b {
+  font-weight: calc(600 + var(--ui-shift, 0));
+  color: var(--fg);
+}
+.sp-figs .inline-link {
+  font-size: inherit;
+}
+.sp-figs .bad {
+  color: var(--red-ink);
+}
+
+/* ---- The questions, each a bar as high as its cost; the strip stays in view over the conversation ---- */
+.sp-asked {
+  top: 46px;
+  z-index: 2;
+  padding: 2px 0 7px;
+  border-bottom: 1px solid var(--line-2);
+}
+.sp-bars {
+  display: flex;
+  height: 36px;
+  border-radius: 4px;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.sp-bars > i {
+  flex: 1 1 0;
   min-width: 0;
-  max-width: min(360px, 100%);
+  max-width: 22px;
+  display: flex;
+  align-items: flex-end;
+  /* the gap between bars is part of each, so that every place in the strip belongs to one */
+  padding-right: clamp(0px, 12%, 2px);
+}
+.sp-bars > i > b {
+  flex: 1;
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: color-mix(in srgb, var(--fg) 24%, transparent);
+}
+.sp-bars > .over > b {
+  background: color-mix(in srgb, var(--fg) 48%, transparent);
+}
+.sp-bars > .here > b {
+  background: var(--accent);
+}
+.sp-asked-line {
+  margin: 5px 0 0;
+  height: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--muted);
 }
+
 .sp-note {
   margin: 0;
   max-width: 860px;
@@ -71,22 +148,18 @@
 .sp-note.bad {
   color: var(--red-ink);
 }
-.sp-find {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.sp-find .search-box {
-  flex: 1 1 200px;
-  max-width: 320px;
+.sp-top > .search-box {
+  flex: 0 1 320px;
   min-width: 0;
 }
-.sp-find .search-box input {
+.sp-top > .search-box input {
   width: 100%;
   min-width: 0;
 }
 .sp-miss {
+  flex: 1;
+  padding-left: 6px;
+  white-space: nowrap;
   font-size: 12px;
   color: var(--muted);
 }
@@ -103,23 +176,35 @@
 .sp-convo {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-width: 860px;
+  gap: 10px;
 }
 .sp-item {
+  position: relative;
   min-width: 0;
+}
+.sp-item:not(:first-child):has(> .sp-user) {
+  margin-top: 8px;
 }
 .sp-user {
   padding: 8px 12px;
   border-radius: 8px;
-  background: var(--card);
-  border: 1px solid var(--line-2);
+  background: var(--pill);
 }
 .sp-who,
 .sp-label {
   margin-bottom: 2px;
   font-size: 11px;
   color: var(--muted);
+}
+.sp-who {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+  color: var(--fg-2);
+}
+.sp-spent {
+  font-variant-numeric: tabular-nums;
 }
 .sp-plain {
   white-space: pre-wrap;
@@ -148,6 +233,20 @@
 }
 .sp-meta {
   margin-top: 3px;
+}
+/* where the user stopped the model, on a line across the conversation */
+.sp-stopped {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.sp-stopped::before,
+.sp-stopped::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line-2);
 }
 /* Figures whose ledger row another fits nearly as well */
 .sp-doubt {
@@ -200,6 +299,14 @@
   padding-left: 11px;
   border-left: 2px solid var(--line);
 }
+.sp-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .sp-fold-body > .sp-plain {
   max-height: 360px;
   overflow: auto;
@@ -234,12 +341,18 @@
   padding-left: 0;
   font-size: 11.5px;
 }
-/* The part a find landed on */
-.sp-item.hit {
-  margin: -4px -8px;
-  padding: 4px 8px;
-  border-radius: 8px;
-  background: var(--sel);
+/* The part a find ended at, and the words in it (ui/foundWords.ts) */
+.sp-item.hit::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 -8px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+::highlight(found-words) {
+  background-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--fg);
 }
 /* A subagent's conversation opens inside its parent's, one step in */
 .sp.nested {
@@ -263,7 +376,12 @@
   gap: 8px 12px;
   padding: 2px 0 4px;
 }
-.sp-range {
+/* With more to come there is room below, so that a message near the end of what is loaded still reaches the pane's top */
+.sp-foot.more {
+  align-content: flex-start;
+  min-height: 100vh;
+}
+.sp-src {
   font-size: 11.5px;
   color: var(--muted);
 }
@@ -323,9 +441,15 @@
   .sp {
     padding: 8px 2px 2px;
   }
-  .sp-head .text,
   .sp-foot .text {
     min-height: 32px;
+  }
+  .sp-top .icon-btn {
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .sp-bars {
+    height: 44px;
   }
   .sp-turn {
     grid-template-columns: 58px minmax(0, 1fr) auto;

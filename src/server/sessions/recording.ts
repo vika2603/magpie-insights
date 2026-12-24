@@ -6,15 +6,17 @@ import { joinRecords, type RecordFeatures } from "../join.ts";
 import { type PartShape, type RawPart, type RawRecord, type ReadOptions, readRecord, readStop } from "../recorded.ts";
 import { type LineRef, type RecordingIndex, recordingOn } from "../recordings.ts";
 import { safeErrorMessage } from "../util.ts";
-import { FULL_CHARS, MASK_MARGIN, PAGE_CHARS, PART_CHARS, partOf, str } from "./parts.ts";
+import { FULL_CHARS, MASK_MARGIN, PART_CHARS, partOf, str } from "./parts.ts";
 import { type LedgerTurn, modelsByCost, sent } from "./turns.ts";
 
+/** Characters of text the recorded requests of a page hold; the one that goes over them is still read. */
+const PAGE_CHARS = 50_000;
 /** Characters a recorded context counts for in a page's budget. */
 const CONTEXT_CHARS = 500;
 /** Recorded requests read for one page at most, however short. */
 const RECORDS_PAGE = 60;
 /** Bytes of texts read from one recorded request for a page, past which its parts are left for a later read. */
-const KEEP_BYTES = 2 * 200_000;
+const KEEP_BYTES = 400_000;
 
 /** Reads recorded requests, keeping each file open while a page is read. */
 export class LineReader {

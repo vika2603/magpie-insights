@@ -176,7 +176,7 @@ export function registerFramesTests(): void {
     }
   });
 
-  test("inside magpie's frame, Back from a session's requests shows its panel with every page it had loaded, where it was scrolled", async () => {
+  test("inside magpie's frame, Back from a session's requests shows it with every page it had loaded, where it was scrolled", async () => {
     assert.ok(ledger);
     clearErrors();
     await setViewport(1316, 900, false);
@@ -191,9 +191,8 @@ export function registerFramesTests(): void {
       assert.equal(await evalIn<string>("window.origin", sid), "null", "an opaque origin");
       await evalIn(`(${row}.scrollIntoView({ block: "center" }), ${row}.click())`, sid);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sp .sp-item"))`, sid));
-      const { range, back } = await backFromSessionRequests(sid);
-      assert.deepEqual([back.n, back.range, back.busy], [240, range, "false"]);
-      assert.ok(Math.abs(back.y - 2400) <= 2, `scrolled to ${back.y}`);
+      const { left, back } = await backFromSessionRequests(sid);
+      assert.deepEqual(back, left);
       assert.deepEqual(pageErrors, []);
     } finally {
       ledger.drop(now - 31 * 60_000, now, routeIn(9971, 9972));

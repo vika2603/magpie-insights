@@ -3,14 +3,15 @@
 import type { SessionPage, SessionPart } from "../../shared/session.ts";
 import { maskKeys } from "../util.ts";
 
-/** Characters of text a page holds, as the CLI counts them. */
-export const PAGE_CHARS = 50_000;
 /** Characters of one part shown before it is cut; the CLI cuts at the same length. */
 export const PART_CHARS = 8000;
 /** Characters of one part loaded whole. */
 export const FULL_CHARS = 60_000;
-/** Bytes of one answer as JSON. */
-export const MAX_ANSWER_BYTES = 200_000;
+/**
+ * Bytes of one answer as JSON: enough for most pages of magpie's whole, whose text is at most about 400,000 bytes, and
+ * for any part of FULL_CHARS.
+ */
+export const MAX_ANSWER_BYTES = 600_000;
 /**
  * Characters read past a part's length before it is masked and cut there, so that a credential across the cut is
  * still whole when it is masked.
@@ -39,21 +40,15 @@ export function partOf(raw: unknown, at: number, limit = PART_CHARS): SessionPar
   return part;
 }
 
-/** A part's text cut to `chars`, the rest counted as cut. */
-export function cutPart(p: SessionPart, chars: number): SessionPart {
-  if (p.text.length <= chars) return p;
-  return { ...p, text: p.text.slice(0, chars), cut: (p.cut || 0) + p.text.length - chars };
-}
-
 export const bytesOf = (v: unknown): number => Buffer.byteLength(JSON.stringify(v));
 
 /** Bytes a part of kind "more" takes in an answer. */
 const MORE_BYTES = 200;
 
 /**
- * Parts of one position within `budget` bytes of JSON: the first ones as they are, the rest behind one part of kind
- * "more" whose `ref` loads them (a recorded request's parts have refs `<request>.<part>`), and a first part too large
- * alone cut. Subagent marks are kept after them.
+ * Parts of one position within `budget` bytes of JSON: the first ones, at least one, as they are, and the rest behind
+ * one part of kind "more" whose `ref` loads them (a recorded request's parts have refs `<request>.<part>`). Subagent
+ * marks are kept after them.
  */
 export function fitParts(parts: SessionPart[], budget: number): SessionPart[] {
   const body = parts.filter((p) => p.kind !== "subagent");
@@ -62,17 +57,9 @@ export function fitParts(parts: SessionPart[], budget: number): SessionPart[] {
   const kept: SessionPart[] = [];
   let k = 0;
   for (; k < body.length; k++) {
-    let p = body[k];
-    let n = bytesOf(p) + 1;
-    if (used + n > budget) {
-      if (kept.length) break;
-      for (let chars = PART_CHARS / 2; used + n > budget && chars >= 250; chars /= 2) {
-        p = cutPart(p, chars);
-        n = bytesOf(p) + 1;
-      }
-    }
-    kept.push(p);
-    used += n;
+    used += bytesOf(body[k]) + 1;
+    if (used > budget && kept.length) break;
+    kept.push(body[k]);
   }
   const rest = body.slice(k);
   if (rest.length) {

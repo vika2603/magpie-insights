@@ -107,6 +107,9 @@ body.busy .page-head::after {
   border-color: var(--accent);
   color: var(--fg-2);
 }
+.search-box > svg {
+  flex: none;
+}
 /* the field fills its box's height, so its own target is as tall as the box */
 .search-box input {
   align-self: stretch;

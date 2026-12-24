@@ -62,7 +62,8 @@ test("sessions: the CLI's transcript is read page by page, forward, backward and
   parts[40] = { role: "user", kind: "text", text: "and an OCELOT there" };
   parts[30] = { role: "assistant", kind: "text", text: `${"A long answer. ".repeat(600)}The heron sleeps.` };
   parts[50] = { role: "user", kind: "text", text: "Use token=Zq81LmX0pQ7rVb2 for the build" };
-  const { bin, calls } = writeFakeMagpie(dir, { "claude:s1": { title: `Fix ${KEY}`, cwd: "/work/app", parts } });
+  const sessions = { "claude:s1": { title: `Fix ${KEY}`, cwd: "/work/app", parts } };
+  const { bin, calls } = writeFakeMagpie(dir, sessions);
   const read = reader({ ledger: ledgerOf(sessionRows("s1", 5)), bin });
 
   const first = await read("id=s1");
@@ -77,7 +78,7 @@ test("sessions: the CLI's transcript is read page by page, forward, backward and
   assert.equal(first.head.calls, 5);
   assert.deepEqual([first.head.folder, first.head.cwd], ["work/app", "/work/app"]);
   assert.equal(first.head.title, "Fix sk-***");
-  assert.deepEqual(calls()[0].slice(0, 6), ["sessions", "show", "claude:s1", "--json", "--max-chars", "50000"]);
+  assert.deepEqual(calls()[0], ["sessions", "show", "claude:s1", "--json"]);
 
   // A part the CLI cut loads whole, and every text is masked.
   const long = first.parts.find((p) => p.at === 7);
@@ -101,29 +102,42 @@ test("sessions: the CLI's transcript is read page by page, forward, backward and
   assert.equal(back.parts[back.parts.length - 1].at, 59, "a page before a place ends right before it");
   assert.equal(back.start, back.parts[0].at);
 
-  // magpie's CLI starts a found page a few parts before a place the words are, which may not be the first, and
-  // answers words it does not find with the first page.
+  // A found page starts a few parts before the first message with every word.
   const found = await read("id=s1&src=cli&find=zebra");
-  assert.deepEqual([found.found, found.start, found.hit], [true, 10, 12]);
+  assert.deepEqual([found.found, found.start, found.hit], [true, 9, 12]);
   assert.ok(!JSON.stringify(found).includes(KEY));
   const near = await read("id=s1&src=cli&find=WALRUS");
   assert.deepEqual([near.found, near.start, near.hit], [true, 0, 2], "found on the first page, past its first part");
-  // Thinking, tool calls and their results are not searched, and words are found only as a phrase.
-  assert.equal((await read("id=s1&src=cli&find=lynx")).found, false);
-  assert.equal((await read("id=s1&src=cli&find=walrus%20answer")).found, false);
-  const later = await read("id=s1&src=cli&find=ocelot");
-  assert.deepEqual([later.found, later.start, later.hit], [true, 38, 40], "the first place on the page that was found");
-  // Words past where a message is cut: that message is marked, its rest holding them.
+  assert.equal((await read("id=s1&src=cli&find=build%20zebra")).hit, 12, "the words in any order");
+  assert.equal((await read("id=s1&src=cli&find=%22build%20zebra%22")).found, false, "words in quotes side by side");
+  assert.equal((await read("id=s1&src=cli&find=%22zebra%20build%22")).hit, 12);
+  assert.equal((await read("id=s1&src=cli&find=ocelot")).hit, 20);
+  // Words no message has are found in a tool call, its result or thinking, and a message before those.
+  assert.equal((await read("id=s1&src=cli&find=lynx")).hit, 1);
+  assert.equal((await read("id=s1&src=cli&find=step-50/a")).hit, 254);
+  // A long part comes cut around the words, and a key cut there is not shown.
   const cut = await read("id=s1&src=cli&find=heron%20sleeps");
-  assert.deepEqual([cut.found, cut.start, cut.hit, cut.hitCut], [true, 28, 30, true]);
+  assert.deepEqual([cut.found, cut.start, cut.hit], [true, 27, 30]);
   const marked = cut.parts.find((p) => p.at === 30);
-  assert.ok(marked.cut > 0 && marked.ref === "30" && !marked.text.includes("heron"));
-  assert.equal(found.hitCut, undefined);
+  assert.ok(marked.cut > 0 && marked.ref === "30" && marked.text.includes("The heron sleeps."));
   // Words that masking changed: the page's first part.
   const masked = await read("id=s1&src=cli&find=Zq81LmX0pQ7rVb2");
-  assert.deepEqual([masked.found, masked.start, masked.hit, masked.hitCut], [true, 48, 48, undefined]);
+  assert.deepEqual([masked.found, masked.start, masked.hit], [true, 47, 47]);
   const missing = await read("id=s1&src=cli&find=nowhere-to-be-found");
   assert.deepEqual([missing.found, missing.start, missing.hit], [false, 0, undefined]);
+
+  // An older magpie finds a phrase in messages alone, gives the first page for one it does not find, and cuts a long
+  // message at its start.
+  const older = reader({
+    ledger: ledgerOf(sessionRows("s1", 5)),
+    bin: writeFakeMagpie(dir, sessions, [], { older: true }).bin,
+  });
+  assert.equal((await older("id=s1&src=cli&find=step-50/a")).found, false);
+  const later = await older("id=s1&src=cli&find=ocelot");
+  assert.deepEqual([later.found, later.start, later.hit], [true, 38, 40], "the first place on the page that was found");
+  const past = await older("id=s1&src=cli&find=heron%20sleeps");
+  assert.deepEqual([past.found, past.start, past.hit], [true, 28, 30]);
+  assert.ok(!past.parts.find((p) => p.at === 30).text.includes("heron"));
 
   assert.equal((await read("id=s1&find=-rf")).status, 400, "find words are never read as an option");
 });
@@ -324,7 +338,7 @@ test("sessions: sources are tried in order, and the timeline says why it has no 
   writeMagpieSettings(settingsFile, false);
   assert.equal((await read("id=in-cli")).source, "cli");
   const off = await read("id=in-rec");
-  assert.deepEqual([off.source, off.why], ["timeline", "none"], "recordings are read only while magpie records");
+  assert.deepEqual([off.source, off.why], ["timeline", "unkept"], "recordings are read only while magpie records");
   writeMagpieSettings(settingsFile, true);
   assert.equal((await read("id=in-rec")).source, "recording");
 
@@ -385,10 +399,10 @@ test("sessions: an answer stays within its size, leaving out whole places from i
       last: "",
       durationMs: 0,
     },
-    parts: Array.from({ length: 12 }, (_, k) => big(k)),
+    parts: Array.from({ length: 40 }, (_, k) => big(k)),
     turns: [],
     start: 0,
-    next: 12,
+    next: 40,
     canFind: true,
   };
   const ahead = capPage(page, true);
@@ -397,12 +411,12 @@ test("sessions: an answer stays within its size, leaving out whole places from i
   assert.equal(ahead.start, 0);
   const behind = capPage(page, false);
   assert.ok(Buffer.byteLength(JSON.stringify(behind)) <= MAX_ANSWER_BYTES);
-  assert.equal(behind.next, 12);
+  assert.equal(behind.next, 40);
   assert.equal(behind.start, behind.parts[0].at);
-  assert.equal(behind.parts[behind.parts.length - 1].at, 11);
+  assert.equal(behind.parts[behind.parts.length - 1].at, 39);
 
   // One recorded request of many parts keeps the first ones whole and the rest behind one part that loads them.
-  for (const n of [12, 300, 800]) {
+  for (const n of [40, 300, 800]) {
     const parts = Array.from({ length: n }, (_, k) => ({ ...big(0, k), turn: 0 }));
     const one = capPage({ ...page, source: "recording", parts, next: 1 }, true);
     assert.ok(Buffer.byteLength(JSON.stringify(one)) <= MAX_ANSWER_BYTES, `${n} parts`);
@@ -420,26 +434,30 @@ test("sessions: an answer stays within its size, leaving out whole places from i
     });
     assert.equal(one.next, 1);
   }
-  // A part too large alone is cut.
-  const huge = { at: 0, ref: "0", role: "user", kind: "text", text: "\u0001".repeat(60_000) };
-  const cut = capPage({ ...page, parts: [huge], next: 1 }, true);
-  assert.ok(Buffer.byteLength(JSON.stringify(cut)) <= MAX_ANSWER_BYTES);
-  assert.ok(cut.parts.length === 1 && cut.parts[0].cut > 0);
 });
 
-test("sessions: a page of the CLI in wide characters and a part loaded whole stay within the answer size", async (t) => {
+test("sessions: pages of the CLI in wide characters and a part loaded whole stay within the answer size, no part left out between them", async (t) => {
   const dir = tempDir(t, "size");
   const parts = Array.from({ length: 30 }, (_, k) => ({
     role: "user",
     kind: "text",
     text: `${k}${"汉".repeat(7990)}`,
   }));
-  parts.push({ role: "tool", kind: "tool_result", text: "汉".repeat(200_000) });
+  parts.push({ role: "tool", kind: "tool_result", text: "\u0001".repeat(200_000) });
   const { bin } = writeFakeMagpie(dir, { "claude:w": { parts } });
   const read = reader({ ledger: ledgerOf(sessionRows("w", 1)), bin });
   const first = await read("id=w");
   assert.ok(Buffer.byteLength(JSON.stringify(first)) <= MAX_ANSWER_BYTES);
   assert.equal(first.next, first.parts[first.parts.length - 1].at + 1, "the next page starts after the last part sent");
+  assert.ok(first.parts.length >= 16, `a page holds what one read of magpie's does, not ${first.parts.length} parts`);
+  // One read of magpie's from further back ends before the place.
+  const back = await read("id=w&src=cli&before=30");
+  assert.ok(Buffer.byteLength(JSON.stringify(back)) <= MAX_ANSWER_BYTES);
+  assert.deepEqual([back.next, back.parts.length > first.parts.length], [30, true]);
+  assert.deepEqual(
+    ats(back),
+    Array.from({ length: 30 - back.start }, (_, k) => back.start + k),
+  );
   const whole = await read("id=w&src=cli&part=30");
   assert.ok(Buffer.byteLength(JSON.stringify(whole)) <= MAX_ANSWER_BYTES);
   assert.ok(whole.parts[0].text.length <= FULL_CHARS && whole.parts[0].cut > 0);

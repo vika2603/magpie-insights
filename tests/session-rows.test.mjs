@@ -1,0 +1,72 @@
+// The rows a session's conversation is drawn as (src/ui/components/sessionRows.ts), and the words a find looks for.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { termsOf } from "../src/shared/session.ts";
+import { buildRows, foldSteps, showsPart, toolSummary, toolsOf } from "../src/ui/components/sessionRows.ts";
+
+const part = (at, role, kind, more = {}) => ({ at, role, kind, text: `${kind} ${at}`, ...more });
+const call = (at, name) => part(at, "assistant", "tool_use", { name });
+const result = (at) => part(at, "tool", "tool_result");
+const user = (at) => part(at, "user", "text");
+const answer = (at, more) => part(at, "assistant", "text", more);
+
+test("session rows: a call carries its result, in the order the calls were made, and one not read yet has none", () => {
+  const rows = buildRows({ parts: [user(0), call(1, "Read"), call(2, "Bash"), result(3), result(4), call(5, "Edit")] });
+  assert.deepEqual(
+    rows.map((r) => [r.part.at, r.result?.at]),
+    [
+      [0, undefined],
+      [1, 3],
+      [2, 4],
+      [5, undefined],
+    ],
+  );
+  assert.deepEqual(
+    [3, 4, 5, 6].map((at) => rows.findIndex((r) => showsPart(r, at))),
+    [1, 2, 3, -1],
+  );
+});
+
+test("session rows: a row whose parts did not change is the same object as before, and keeps its key as pages come above", () => {
+  const later = [user(4), call(5, "Bash"), result(6)];
+  const was = new Map(buildRows({ parts: later }).map((r) => [r.key, r]));
+  const rows = buildRows({ parts: [user(0), answer(1), ...later] }, was);
+  assert.equal(rows[2], was.get(rows[2].key));
+  assert.equal(rows[3], was.get(rows[3].key));
+});
+
+test("session rows: answers name their model at the first and where it changes, in a session of several only", () => {
+  const parts = [answer(0, { model: "a" }), answer(1, { model: "a" }), answer(2, { model: "b" })];
+  const labels = (all) => buildRows({ parts, labels: all }).map((r) => r.label);
+  assert.deepEqual(labels(true), ["a", undefined, "b"]);
+  assert.deepEqual(labels(false), [undefined, undefined, undefined]);
+});
+
+test("session rows: the steps between two messages fold into one item, a step alone stays a row", () => {
+  const thinking = part(1, "assistant", "thinking");
+  const parts = [user(0), thinking, call(2, "mcp__docs__search"), result(3), call(4, "Bash"), result(5), answer(6)];
+  const items = foldSteps(buildRows({ parts: [...parts, call(7, "Bash"), result(8), user(9)] }));
+  assert.deepEqual(
+    items.map((x) => ("steps" in x ? x.steps.map((r) => r.part.at) : x.row.part.at)),
+    [0, [1, 2, 4], 6, 7, 9],
+  );
+  const { steps } = items[1];
+  assert.deepEqual(toolsOf(steps), [
+    { name: "search", n: 1 },
+    { name: "Bash", n: 1 },
+  ]);
+  assert.deepEqual(toolsOf([...steps, steps[2]])[0], { name: "Bash", n: 2 }, "the tool that ran most is first");
+});
+
+test("session rows: a call's line is the telling part of its input, also of one cut short", () => {
+  assert.equal(toolSummary('{"description":"Run it","command":"pnpm  test\\n --all"}'), "pnpm test --all");
+  assert.equal(toolSummary('{"file_path":"/a/b.ts","old_string":"x'), "/a/b.ts");
+  assert.equal(toolSummary("plain words"), "plain words");
+  assert.equal(toolSummary(`{"command":"${"x".repeat(300)}"}`).length, 140);
+});
+
+test("a find looks for each word, and for words in quotes side by side, in any case", () => {
+  assert.deepEqual(termsOf('  Mend "The  NETS" mend'), ["mend", "the nets"]);
+  assert.deepEqual(termsOf('an "open quote'), ["an", "open", "quote"]);
+  assert.deepEqual(termsOf(' "" '), []);
+});

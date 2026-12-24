@@ -1,0 +1,849 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { DARK_TK, LIGHT_TK, LOW_CONTRAST_TEXT, makeMockRows } from "./fixtures.ts";
+import {
+  askedAt,
+  cdp,
+  clearErrors,
+  consoleErrors,
+  evalIn,
+  goto,
+  ledger,
+  pageErrors,
+  pageSession,
+  pluginPort,
+  routeIn,
+  sessionCli,
+  setViewport,
+  tmpDir,
+  waitFor,
+} from "./harness.ts";
+import { backFromSessionRequests, shot } from "./helpers.ts";
+
+const PANE = `document.querySelector(".sess-scroll")`;
+const rowOf = (id: string) => `document.querySelector('[data-sess-row="${id}"]')`;
+const param = (name: string) => evalIn<string | null>(`new URLSearchParams(location.search).get("${name}")`);
+const idle = () =>
+  waitFor(() =>
+    evalIn<boolean>(
+      `Boolean(document.querySelector(".sp .sp-item, .sp .sp-turn")) && document.querySelector(".sp").getAttribute("aria-busy") === "false"`,
+    ),
+  );
+const named = (scope: string, text: string) =>
+  `[...document.querySelectorAll("${scope} button")].find((b) => b.textContent === ${JSON.stringify(text)})`;
+
+const KEYS: Record<string, { code: string; windowsVirtualKeyCode: number; text?: string }> = {
+  Enter: { code: "Enter", windowsVirtualKeyCode: 13, text: "\r" },
+  Escape: { code: "Escape", windowsVirtualKeyCode: 27 },
+  End: { code: "End", windowsVirtualKeyCode: 35 },
+  Home: { code: "Home", windowsVirtualKeyCode: 36 },
+  ArrowRight: { code: "ArrowRight", windowsVirtualKeyCode: 39 },
+  ArrowDown: { code: "ArrowDown", windowsVirtualKeyCode: 40 },
+  j: { code: "KeyJ", windowsVirtualKeyCode: 74, text: "j" },
+  k: { code: "KeyK", windowsVirtualKeyCode: 75, text: "k" },
+};
+/** Presses a key of the keyboard in the page. */
+const press = async (key: string): Promise<void> => {
+  for (const type of ["keyDown", "keyUp"])
+    await cdp?.send("Input.dispatchKeyEvent", { type, key, ...KEYS[key] }, pageSession);
+};
+const typeIn = (text: string) => cdp?.send("Input.insertText", { text }, pageSession);
+
+const listUrl = (query = "", theme = "light") =>
+  `http://127.0.0.1:${pluginPort}/?view=requests&period=7d&mode=sessions&lang=en&theme=${theme}&tk=${encodeURIComponent(theme === "dark" ? DARK_TK : LIGHT_TK)}${query}`;
+
+/** The sessions list at `width`, with the session `id` open beside it, or over it on a narrow page. */
+const openSession = async (id = "sess-alpha-01", { width = 1316, theme = "light", query = "" } = {}): Promise<void> => {
+  await setViewport(width, 900, width < 600);
+  await goto(listUrl(query, theme));
+  await waitFor(() => evalIn<boolean>(`Boolean(${rowOf(id)})`));
+  await evalIn(`(${rowOf(id)}.scrollIntoView({ block: "center" }), ${rowOf(id)}.click())`);
+  await idle();
+};
+
+/** Requests of the session `id` in the ledger while `fn` runs: at `times`, each costing `costs[k]`. */
+const withRequests = async (
+  id: string,
+  times: number[],
+  fn: () => Promise<void>,
+  costs: (k: number) => number = () => 0.1,
+): Promise<void> => {
+  assert.ok(ledger);
+  const row = makeMockRows()[0];
+  const from = 75000;
+  ledger.merge(
+    times.map((t, k) => ({ ...row, t: new Date(t).toISOString(), route_id: from + k, session: id, cost: costs(k) })),
+  );
+  try {
+    await fn();
+  } finally {
+    ledger.drop(Math.min(...times) - 1000, Math.max(...times) + 1000, routeIn(from, from + times.length));
+  }
+};
+
+/** The session with 30 dated questions: one request 20 s after each; the fourth cost $5, the 21st $4. */
+const withQuestions = (fn: () => Promise<void>) =>
+  withRequests(
+    "sess-asked-01",
+    askedAt.map((t) => t + 20_000),
+    fn,
+    (k) => ({ 3: 5, 20: 4 })[k] ?? 0.1,
+  );
+const clock = (ms: number) => evalIn<string>(`new Date(${ms}).toTimeString().slice(0, 5)`);
+
+/** Which question the strip marks, and how far under what sticks to the pane's top its message is. */
+const atQuestion = (k: number) =>
+  evalIn<{ here: number; under: number | null }>(`(() => {
+    const el = document.querySelector('[data-question="${k}"]');
+    const strip = document.querySelector(".sp-asked").getBoundingClientRect();
+    return {
+      here: [...document.querySelectorAll(".sp-bars > i")].findIndex((x) => x.classList.contains("here")),
+      under: el && Math.round(el.getBoundingClientRect().top - strip.bottom),
+    };
+  })()`);
+
+export function registerSessionsTests(): void {
+  test("the sessions list has every session under its title by day, those before the range after a line, and one that never went through the gateway with its estimate", async () => {
+    clearErrors();
+    await setViewport(1316, 900, false);
+    await goto(listUrl().replace("period=7d", "period=24h"));
+    await waitFor(() => evalIn<boolean>(`Boolean(${rowOf("sess-old-01")})`));
+    const got = await evalIn<Record<string, unknown>>(`(() => {
+      const rows = [...document.querySelectorAll(".sess-table > .scroll tbody > tr")];
+      const at = (el) => rows.indexOf(el);
+      const old = ${rowOf("sess-old-01")};
+      const cells = [...old.cells].map((c) => c.textContent);
+      const day = rows.slice(0, at(old)).findLast((r) => r.classList.contains("sess-day"));
+      return {
+        title: ${rowOf("sess-alpha-01")}.querySelector(".sess-title").textContent,
+        id: ${rowOf("sess-alpha-01")}.textContent.includes("sess-alpha-01"),
+        first: rows[0].className,
+        inRange: at(${rowOf("sess-alpha-01")}) < at(document.querySelector(".sess-earlier")),
+        before: at(old) > at(document.querySelector(".sess-earlier")),
+        dated: /^[A-Z][a-z]{2}, [A-Z][a-z]{2} \\d+$/.test(day.textContent),
+        old: [cells[2], cells[3], cells[5], cells[6]],
+        tab: document.querySelector(".req-bar .segs [aria-pressed=true], .req-bar .segs [aria-selected=true]")?.textContent.startsWith("Sessions: "),
+      };
+    })()`);
+    assert.deepEqual(got, {
+      title: "Fixture session",
+      id: false,
+      first: "sess-day",
+      inRange: true,
+      before: true,
+      dated: true,
+      old: ["—", "≈ $1.25", "—", "—"],
+      tab: true,
+    });
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("a session opens beside the list, which narrows to titles: what it is and came to, the question, the answer in Markdown, thinking folded, a tool call that opens to its input and result, and the next page as the end is neared", async () => {
+    clearErrors();
+    await openSession();
+    const shown = await evalIn<Record<string, unknown>>(`(() => {
+      const sp = document.querySelector(".sp");
+      const list = document.querySelector(".sess-list").getBoundingClientRect();
+      return {
+        beside: list.width === 320 && Math.abs(sp.closest(".sess-read").getBoundingClientRect().left - list.right) < 1,
+        current: ${rowOf("sess-alpha-01")}.getAttribute("aria-current"),
+        label: sp.getAttribute("aria-label"),
+        title: sp.querySelector(".sp-title").textContent,
+        facts: [...sp.querySelectorAll(".sp-facts > span")].slice(0, 3).map((x) => x.textContent),
+        figs: [...sp.querySelectorAll(".sp-figs > span")].map((x) => x.textContent),
+        question: sp.querySelector(".sp-user .sp-plain").textContent,
+        bold: sp.querySelector(".sp-answer strong").textContent,
+        thinking: sp.querySelector(".sp-fold.think .sp-fold-line").textContent,
+        open: sp.querySelectorAll(".sp-fold.open").length,
+        tool: sp.querySelector(".sp-fold.tool .sp-fold-line").textContent,
+        earlier: Boolean(${named(".sp", "Load earlier")}),
+      };
+    })()`);
+    assert.deepEqual(shown, {
+      beside: true,
+      current: "true",
+      label: "Conversation of Fixture session",
+      title: "Fixture session",
+      facts: ["Claude Code", "fixture", "claude-opus-5-5 +1"],
+      figs: ["Whole session $0.42", "2 requests", "80.5% cache hit", "1 failed"],
+      question: "Question 0: what does step 0 change?",
+      bold: "Answer 0.",
+      thinking: "Thinking22 characters",
+      open: 0,
+      tool: "Bashls step-0",
+      earlier: false,
+    });
+    assert.deepEqual(
+      sessionCli
+        ?.calls()
+        .filter((c) => c[1] === "show")
+        .at(-1)
+        ?.slice(0, 3),
+      ["sessions", "show", "claude:sess-alpha-01"],
+      "the CLI is asked for the ledger's agent and session",
+    );
+
+    await evalIn(`document.querySelector(".sp-fold.tool .sp-fold-line").click()`);
+    const pres = await evalIn<string[]>(
+      `[...document.querySelectorAll(".sp-fold.tool.open .sp-pre")].map((p) => p.textContent)`,
+    );
+    assert.ok(pres[0].includes('"command": "ls step-0"'), pres[0]);
+    assert.equal(pres[1], "step-0/a\nstep-0/b");
+
+    // A page of 100 parts is 20 exchanges of 4 rows; the second and last comes while the reader is still in the first.
+    const items = `document.querySelectorAll(".sp-convo > .sp-item").length`;
+    assert.equal(await evalIn<number>(items), 80);
+    await evalIn(`${PANE}.scrollTop = ${PANE}.scrollHeight - ${PANE}.clientHeight - 700`);
+    const top = `Math.round(document.querySelector(".sp-convo > .sp-item:nth-child(78)").getBoundingClientRect().top)`;
+    const was = await evalIn<number>(top);
+    await waitFor(() => evalIn<boolean>(`${items} === 160`));
+    assert.equal(await evalIn<number>(top), was, "nothing on screen moves");
+    assert.equal(await evalIn<boolean>(`Boolean(${named(".sp", "Load more")})`), false);
+    assert.equal(await evalIn<string>(`document.querySelector(".sp-src").textContent`), "From the local transcript");
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("the strip has a bar per question as high as its cost, says how few took how much, and goes to a question by a click or the keys, loaded or not", async () => {
+    clearErrors();
+    await withQuestions(async () => {
+      await openSession("sess-asked-01");
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".sp-bars > i").length === 30`));
+      const strip = await evalIn<{ line: string; high: number[]; head: string[]; role: (string | null)[] }>(`(() => {
+        const bars = [...document.querySelectorAll(".sp-bars > i > b")].map((b) => b.getBoundingClientRect().height);
+        const slider = document.querySelector(".sp-bars");
+        return {
+          line: document.querySelector(".sp-asked-line").textContent,
+          high: bars.flatMap((h, k) => (h > 10 ? [k] : [])),
+          head: [...document.querySelector('[data-question="0"] .sp-who').children].map((x) => x.textContent),
+          role: ["role", "aria-valuenow", "aria-valuemax"].map((x) => slider.getAttribute(x)),
+        };
+      })()`);
+      assert.deepEqual(strip, {
+        line: "30 questions, 2 of them 76% of the cost",
+        high: [3, 20],
+        head: [`You · ${await clock(askedAt[0])}`, "$0.10 · 1 request · 24s"],
+        role: ["slider", "1", "30"],
+      });
+
+      // The question under the pointer is told of in the strip's line.
+      const bar = (k: number) =>
+        evalIn<{ x: number; y: number }>(`(() => {
+          const r = document.querySelectorAll(".sp-bars > i")[${k}].getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + 4 };
+        })()`);
+      const mouse = async (type: string, k: number) =>
+        cdp?.send(
+          "Input.dispatchMouseEvent",
+          { type, ...(await bar(k)), button: type === "mouseMoved" ? "none" : "left", clickCount: 1 },
+          pageSession,
+        );
+      await mouse("mouseMoved", 20);
+      await waitFor(async () =>
+        (await evalIn<string>(`document.querySelector(".sp-asked-line").textContent`)).startsWith(
+          `Question 21 · ${await clock(askedAt[20])} · $4.00 · 1 request · 24s · Asked 20: how do the nets`,
+        ),
+      );
+
+      // Question 21 is on a page not read yet.
+      assert.equal(await evalIn<boolean>(`Boolean(document.querySelector('[data-question="20"]'))`), false);
+      await mouse("mousePressed", 20);
+      await mouse("mouseReleased", 20);
+      await waitFor(async () => (await atQuestion(20)).here === 20);
+      assert.deepEqual(await atQuestion(20), { here: 20, under: 12 });
+
+      await evalIn(`document.querySelector(".sp-bars").focus()`);
+      await press("ArrowRight");
+      await waitFor(async () => (await atQuestion(21)).here === 21);
+      assert.equal((await atQuestion(21)).under, 12);
+      await press("End");
+      await waitFor(async () => (await atQuestion(29)).here === 29);
+      await press("Home");
+      await waitFor(async () => (await atQuestion(0)).here === 0);
+
+      // Reading on moves the mark.
+      await evalIn(
+        `${PANE}.scrollTop += document.querySelector('[data-question="2"]').getBoundingClientRect().top - ${PANE}.getBoundingClientRect().top - 100`,
+      );
+      await waitFor(async () => (await atQuestion(2)).here === 2);
+    });
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("the steps between two messages fold into a line that names the tools that ran most, and stay open as earlier pages come above them", async () => {
+    clearErrors();
+    await withQuestions(async () => {
+      await openSession("sess-asked-01", {
+        query: `&sid=sess-asked-01&st=${encodeURIComponent(new Date(askedAt[21] + 20_000).toISOString())}`,
+      });
+      await waitFor(async () => (await atQuestion(21)).here === 21);
+      const steps = `document.querySelector('[data-question="21"]').nextElementSibling`;
+      assert.equal(await evalIn<string>(`${steps}.querySelector(".sp-fold-line").textContent`), "5 stepsBash 3 · Read");
+      await evalIn(`${steps}.querySelector(".sp-fold-line").click()`);
+      assert.deepEqual(
+        await evalIn<string[]>(`[...${steps}.querySelectorAll(".sp-steps .sp-fold-line")].map((x) => x.textContent)`),
+        ["Thinking26 characters", "Bashmake 21", "Bashmake test 21", "Bashls nets 21", "Readcat knots.txt 21"],
+      );
+      const first = `document.querySelector(".sp-convo > .sp-item")`;
+      const was = await evalIn<{ at: number; top: number }>(
+        `({ at: Number(${first}.dataset.at), top: Math.round(${steps}.getBoundingClientRect().top) })`,
+      );
+      await evalIn(`${named(".sp", "Load earlier")}.click()`);
+      await waitFor(() => evalIn<boolean>(`Number(${first}.dataset.at) < ${was.at}`));
+      assert.deepEqual(
+        await evalIn(
+          `[${steps}.querySelector(".sp-fold").classList.contains("open"), Math.round(${steps}.getBoundingClientRect().top)]`,
+        ),
+        [true, was.top],
+      );
+    });
+    assert.deepEqual(pageErrors, []);
+  });
+
+  test("what the agent wrote in the user's place is not shown as said by them: a stop is a line across, a summary to go on from a fold", async () => {
+    clearErrors();
+    await openSession("sess-old-01");
+    const shown = await evalIn<{ said: number; stopped: string[]; folds: string[] }>(`({
+      said: document.querySelectorAll(".sp .sp-user").length,
+      stopped: [...document.querySelectorAll(".sp .sp-stopped")].map((x) => x.textContent),
+      folds: [...document.querySelectorAll(".sp .sp-fold.context b")].map((x) => x.textContent),
+    })`);
+    assert.deepEqual(shown, {
+      said: 3,
+      stopped: ["Stopped by the user"],
+      folds: ["Summary of the conversation before"],
+    });
+    await evalIn(`document.querySelector(".sp .sp-fold.context .sp-fold-line").click()`);
+    await waitFor(() =>
+      evalIn<boolean>(
+        `(document.querySelector(".sp .sp-fold.context .sp-fold-body")?.textContent || "").includes("The lamp is lit.")`,
+      ),
+    );
+    assert.deepEqual([...consoleErrors, ...pageErrors], []);
+  });
+
+  test("the arrow keys and j and k go from session to session, and Esc, the close button and Back give the list back as it was, at the session read last", async () => {
+    clearErrors();
+    await openSession();
+    const ids = await evalIn<string[]>(
+      `[...document.querySelectorAll("[data-sess-row]")].map((r) => r.dataset.sessRow)`,
+    );
+    const at = ids.indexOf("sess-alpha-01");
+    assert.ok(at >= 0 && at + 2 < ids.length);
+    await press("ArrowDown");
+    await waitFor(async () => (await param("sid")) === ids[at + 1]);
+    await press("j");
+    await waitFor(async () => (await param("sid")) === ids[at + 2]);
+    await press("k");
+    await waitFor(async () => (await param("sid")) === ids[at + 1]);
+    assert.equal(await evalIn<string>(`document.activeElement.dataset.sessRow`), ids[at + 1]);
+
+    const closed = async (how: string) => {
+      await waitFor(() => evalIn<boolean>(`!document.querySelector(".sp")`));
+      assert.deepEqual(
+        await evalIn(
+          `[new URLSearchParams(location.search).get("sid"), document.querySelectorAll("[data-sess-row]").length]`,
+        ),
+        [null, ids.length],
+        how,
+      );
+    };
+    await press("Escape");
+    await closed("Esc");
+    await waitFor(() => evalIn<boolean>(`document.activeElement.dataset.sessRow === ${JSON.stringify(ids[at + 1])}`));
+    await press("Enter");
+    await idle();
+    await evalIn(`document.querySelector(".sp-close").click()`);
+    await closed("the close button");
+    await evalIn(`${rowOf("sess-alpha-01")}.click()`);
+    await idle();
+    await press("j");
+    await waitFor(async () => (await param("sid")) === ids[at + 1]);
+    await evalIn(`document.querySelector('.head-steps [aria-label="Back"]').click()`);
+    await closed("one step Back, however many sessions were read");
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("words searched in the list open a session where they are, in the folds that hold them, marked; the box in its head finds others, and says when no part has them all", async () => {
+    clearErrors();
+    await setViewport(1316, 900, false);
+    await goto(listUrl());
+    await evalIn(`document.querySelector("#req-search").focus()`);
+    await typeIn("knots.txt 21");
+    await press("Enter");
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".sess-passage mark").length >= 2`));
+    assert.deepEqual(
+      await evalIn(
+        `[...document.querySelectorAll("[data-sess-row]")].map((r) => [r.dataset.sessRow, r.querySelector(".sess-passage mark").textContent])`,
+      ),
+      [["sess-asked-01", "knots.txt"]],
+    );
+    await evalIn(`${rowOf("sess-asked-01")}.click()`);
+    await idle();
+    const found = () =>
+      evalIn<{ marks: string[]; hits: number; step: string; under: number; box: string | null; note: string }>(`(() => {
+        const hit = document.querySelector(".sp-item.hit");
+        return {
+          marks: [...new Set([...(CSS.highlights.get("found-words") || [])].map((r) => r.toString()))],
+          hits: document.querySelectorAll(".sp-item.hit").length,
+          step: hit?.querySelector(".sp-fold-line, .sp-plain")?.textContent ?? "",
+          under: hit && Math.round(hit.getBoundingClientRect().top - document.querySelector(".sp-top").getBoundingClientRect().bottom),
+          box: document.querySelector(".sp-top input")?.value ?? null,
+          note: document.querySelector(".sp-miss")?.textContent ?? "",
+        };
+      })()`);
+    assert.deepEqual(await found(), {
+      marks: ["knots.txt", "21"],
+      hits: 1,
+      step: "Readcat knots.txt 21",
+      under: 12,
+      box: null,
+      note: "",
+    });
+    assert.equal(await evalIn<string>(`document.querySelector(".sp-title").textContent`), "Mend the harbour nets");
+
+    // The box opens with the words last found, to be typed over.
+    await evalIn(`document.querySelector('.sp-top [aria-label="Find words in the conversation"]').click()`);
+    await waitFor(async () => (await found()).box === "knots.txt 21");
+    await typeIn('"in WIND 12"');
+    await press("Enter");
+    await waitFor(async () => (await found()).step.startsWith("Asked 12"));
+    assert.deepEqual((await found()).marks, ["in wind 12"], "in any case, and side by side when in quotes");
+    await typeIn(" or not");
+    await press("Enter");
+    await waitFor(async () => (await found()).note === "Not found");
+    assert.deepEqual([(await found()).marks, (await found()).hits], [[], 0]);
+
+    // Esc closes the box, and gives the keys back to its button; the next Esc closes the session.
+    await press("Escape");
+    await waitFor(async () => (await found()).box === null);
+    assert.equal(
+      await evalIn<string>(`document.activeElement.getAttribute("aria-label")`),
+      "Find words in the conversation",
+    );
+    await press("Escape");
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".sp")`));
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("a find brings words far down a long message into view, showing it whole", async () => {
+    clearErrors();
+    await openSession("sess-cut-01");
+    await evalIn(`document.querySelector('.sp-top [aria-label="Find words in the conversation"]').click()`);
+    await waitFor(() => evalIn<boolean>(`document.activeElement.type === "search"`));
+    await typeIn("heron river");
+    await press("Enter");
+    await waitFor(() => evalIn<boolean>(`CSS.highlights.get("found-words")?.size === 2`));
+    assert.deepEqual(
+      await evalIn(`(() => {
+        const pane = ${PANE}.getBoundingClientRect();
+        const word = [...CSS.highlights.get("found-words")][0].getBoundingClientRect();
+        return { word: word.top > pane.top + 46 && word.bottom < pane.bottom, rest: /^Show the rest/.test(document.querySelector(".sp-item.hit .sp-tail button")?.textContent) };
+      })()`),
+      { word: true, rest: true },
+    );
+    assert.deepEqual(pageErrors, []);
+  });
+
+  test("a message with little after it on the page loaded is brought to the pane's top all the same, and stays there as the rest comes", async () => {
+    clearErrors();
+    await openSession("sess-old-01");
+    await evalIn(`document.querySelector(".sp-top [aria-label='Find words in the conversation']").click()`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sp-top input"))`));
+    await typeIn("winds the clockwork");
+    await press("Enter");
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sp-item.hit"))`));
+    // The next page is read by itself.
+    await waitFor(() =>
+      evalIn<boolean>(`document.querySelector(".sp-convo").textContent.includes("The keeper does.")`),
+    );
+    const [gap, answer] = await evalIn<[number, string]>(`(() => {
+      const stuck = [...${PANE}.querySelectorAll(".sp-stick")].at(-1).getBoundingClientRect().bottom;
+      return [
+        Math.round(document.querySelector(".sp-item.hit").getBoundingClientRect().top - stuck),
+        document.querySelector(".sp-convo > :last-child .sp-answer").textContent.slice(0, 16),
+      ];
+    })()`);
+    assert.equal(gap, 12);
+    assert.equal(answer, "The keeper does.", "a mark of the agent's own app is left out");
+    assert.deepEqual([...consoleErrors, ...pageErrors], []);
+  });
+
+  test("a request in the log names its session, and opens the conversation at the question it was made for", async () => {
+    clearErrors();
+    await withQuestions(async () => {
+      await setViewport(1316, 900, false);
+      await goto(listUrl("&session=sess-asked-01").replace("mode=sessions", "mode=records"));
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".view-stage tr.req-row").length === 30`));
+      const row = `document.querySelectorAll(".view-stage tr.req-row")[29 - 20]`;
+      assert.match(await evalIn<string>(`${row}.textContent`), /Mend the harbour nets/);
+      await evalIn(`${row}.click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(${named(".view-stage", "Open in the conversation")})`));
+      await evalIn(`${named(".view-stage", "Open in the conversation")}.click()`);
+      await idle();
+      await waitFor(async () => (await atQuestion(20)).here === 20);
+      assert.deepEqual([await param("sid"), await atQuestion(20)], ["sess-asked-01", { here: 20, under: 12 }]);
+      // A link to it opens there too.
+      await evalIn("location.reload()");
+      await waitFor(async () => (await atQuestion(20)).under === 12);
+    });
+    assert.deepEqual(pageErrors, []);
+  });
+
+  test("a session magpie has no transcript of shows its requests, and says why and how to keep conversations from now on", async () => {
+    clearErrors();
+    await openSession("sess-beta-01");
+    assert.deepEqual(
+      await evalIn(`({
+        title: document.querySelector(".sp-title").textContent,
+        note: document.querySelector(".sp-note").textContent,
+        turns: document.querySelectorAll(".sp .sp-turn").length,
+        source: document.querySelector(".sp-src").textContent,
+        find: Boolean(document.querySelector('.sp-top [aria-label="Find words in the conversation"]')),
+        strip: Boolean(document.querySelector(".sp-asked")),
+      })`),
+      {
+        title: "Codex · sess-bet",
+        note: 'magpie has no transcript of this session: its agent kept none, or has deleted it. To keep conversations from now on, turn on "Record gateway conversations" in magpie\'s Sessions.',
+        turns: 1,
+        source: "No text, only the request timeline",
+        find: false,
+        strip: false,
+      },
+    );
+    assert.deepEqual(pageErrors, []);
+  });
+
+  test("a session's menu copies the command that resumes it and its id, and its requests open in the log", async () => {
+    clearErrors();
+    await openSession();
+    const menu = `document.querySelector('.sp-top [aria-haspopup="menu"]')`;
+    const toast = () => evalIn<string>(`document.querySelector("#toast")?.textContent || ""`);
+    // Copying takes a press of the user's, which a click from here is not.
+    await evalIn(
+      `(window.__copied = [], document.execCommand = () => window.__copied.push(document.activeElement.value) > 0)`,
+    );
+    for (const [item, said] of [
+      ["Copy the command that resumes it", "Copied the command"],
+      ["Copy the session ID", "Copied Session ID"],
+      ["Copy the folder's path", "Copied the folder"],
+    ]) {
+      await evalIn(`${menu}.click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".menu-item"))`));
+      await evalIn(
+        `[...document.querySelectorAll(".menu-item")].find((b) => b.textContent === ${JSON.stringify(item)}).click()`,
+      );
+      await waitFor(async () => (await toast()) === said);
+    }
+    assert.deepEqual(await evalIn("window.__copied"), [
+      "claude --resume sess-alpha-01",
+      "sess-alpha-01",
+      "/work/fixture",
+    ]);
+
+    await evalIn(`document.querySelector(".sp-figs button").click()`);
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".view-stage tr.req-row").length === 2`));
+    assert.deepEqual(
+      [await param("mode"), await param("session"), await param("sid")],
+      ["records", "sess-alpha-01", null],
+    );
+    assert.deepEqual(pageErrors, []);
+  });
+
+  test("at 390px an open session takes the page, with its folds open nothing overflows, and All sessions leads back", async () => {
+    clearErrors();
+    await withQuestions(async () => {
+      await openSession("sess-asked-01", { width: 390 });
+      await evalIn(`document.querySelectorAll(".sp .sp-fold-line").forEach((b) => b.click())`);
+      await evalIn(`document.querySelectorAll(".sp-steps .sp-fold-line").forEach((b) => b.click())`);
+      await shot("session-390-light-en");
+      const fit = await evalIn<{ page: number; inner: number; list: boolean; out: string[] }>(`(() => {
+        const sp = document.querySelector(".sp");
+        // Text in a box of its own may scroll inside it.
+        const out = [...sp.querySelectorAll("*")]
+          .filter((e) => !e.parentElement.closest(".sp-pre, .sp-fold-body > .sp-plain, .ai-output pre, .ai-output .scroll"))
+          .filter((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && (b.right > innerWidth + 0.5 || b.left < -0.5); })
+          .map((e) => e.tagName + "." + e.className);
+        return { page: document.documentElement.scrollWidth, inner: innerWidth, list: document.querySelector(".sess-list").getClientRects().length > 0, out };
+      })()`);
+      assert.deepEqual(fit, { page: 390, inner: 390, list: false, out: [] });
+      await evalIn(`document.querySelector(".sess-back").click()`);
+      await waitFor(() =>
+        evalIn<boolean>(
+          `!document.querySelector(".sp") && document.querySelector(".sess-list").getClientRects().length > 0`,
+        ),
+      );
+    });
+    assert.deepEqual(pageErrors, []);
+  });
+
+  test("an open session's text reaches 4.5:1 in light and dark, with its folds and its find box open, and as a timeline", async () => {
+    const contrast = LOW_CONTRAST_TEXT.replace(
+      `document.querySelectorAll("body *")`,
+      `document.querySelectorAll(".sp *")`,
+    );
+    assert.notEqual(contrast, LOW_CONTRAST_TEXT);
+    await withQuestions(async () => {
+      for (const theme of ["light", "dark"]) {
+        await openSession("sess-asked-01", { theme });
+        await evalIn(`document.querySelectorAll(".sp .sp-fold-line").forEach((b) => b.click())`);
+        assert.deepEqual(await evalIn<string[]>(contrast), [], `${theme} conversation`);
+        await evalIn(`document.querySelector('.sp-top [aria-label="Find words in the conversation"]').click()`);
+        assert.deepEqual(await evalIn<string[]>(contrast), [], `${theme} find box`);
+        await openSession("sess-beta-01", { theme });
+        assert.deepEqual(await evalIn<string[]>(contrast), [], `${theme} timeline`);
+      }
+    });
+  });
+
+  test("Back to the step a session was open on shows it as it was left, and coming to it by the tabs reads it again", async () => {
+    clearErrors();
+    await openSession();
+    const reads = () =>
+      (sessionCli?.calls() || []).filter((c) => c[1] === "show" && c[2] === "claude:sess-alpha-01").length;
+    const tab = async (name: string, view: string) => {
+      await evalIn(
+        `[...document.querySelectorAll(".ptabs button")].find((b) => b.textContent.includes(${JSON.stringify(name)})).click()`,
+      );
+      await shownView(view);
+    };
+    const shownView = (view: string) =>
+      waitFor(
+        async () =>
+          (await param("view")) === view && (await evalIn<boolean>(`!document.querySelector("[aria-busy=true]")`)),
+      );
+    const tool = `document.querySelector(".sp-fold.tool .sp-fold-line")`;
+    await evalIn(`${tool}.click()`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sp-fold.tool.open"))`));
+    await evalIn(`${PANE}.scrollTop = 500`);
+    await new Promise((r) => setTimeout(r, 100));
+    const before = reads();
+
+    await tab("Usage", "usage");
+    await evalIn(`document.querySelector('.head-steps [aria-label="Back"]').click()`);
+    await shownView("requests");
+    await idle();
+    assert.deepEqual(
+      [await evalIn(`[${tool}.getAttribute("aria-expanded"), Math.round(${PANE}.scrollTop)]`), reads()],
+      [["true", 500], before],
+      "with its fold open, where it was scrolled, without reading it again",
+    );
+
+    // A visit by the tabs is a new step, at the same session.
+    await tab("Usage", "usage");
+    await tab("Requests", "requests");
+    await idle();
+    assert.deepEqual([reads(), await evalIn(`${tool}.getAttribute("aria-expanded")`)], [before + 1, "false"]);
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("with conversation content turned off, Back to a step a session was open on shows no text it had kept", async () => {
+    clearErrors();
+    const setConversation = async (on: boolean) => {
+      await evalIn(`document.querySelector("[data-open-settings]").click()`);
+      await waitFor(() =>
+        evalIn<boolean>(`Boolean(document.querySelector(".cfg-modal #cfg-conversation:not(:disabled)"))`),
+      );
+      await evalIn(`(() => {
+        const box = document.querySelector("#cfg-conversation");
+        if (box.checked !== ${on}) box.click();
+        document.querySelector(".cfg-modal button[type=submit]").click();
+      })()`);
+      await waitFor(() => evalIn<boolean>(`!document.querySelector(".cfg-modal")`), 8000);
+      await waitFor(() => evalIn<boolean>(`!document.querySelector("[aria-busy=true]")`));
+    };
+    await openSession();
+    assert.match(await evalIn<string>(`document.querySelector(".sp").textContent`), /Question 0/);
+    await evalIn(`document.querySelector(".sp-figs button").click()`);
+    await waitFor(async () => (await param("mode")) === "records");
+    try {
+      await setConversation(false);
+      await evalIn(`document.querySelector('.head-steps [aria-label="Back"]').click()`);
+      await waitFor(async () => (await param("mode")) === "sessions");
+      await waitFor(() =>
+        evalIn<boolean>(
+          `Boolean(document.querySelector(".sp .sp-note")) && document.querySelector(".sp").getAttribute("aria-busy") === "false"`,
+        ),
+      );
+      assert.deepEqual(
+        await evalIn(`({
+          text: /Question \\d|Fixture session/.test(document.querySelector(".sess-browser").textContent),
+          convo: Boolean(document.querySelector(".sp-convo")),
+          note: document.querySelector(".sp .sp-note").textContent,
+        })`),
+        { text: false, convo: false, note: "Conversation content is turned off in the plugin settings." },
+      );
+    } finally {
+      await setConversation(true);
+    }
+    assert.deepEqual(pageErrors, []);
+  });
+
+  test("Back from a session's requests shows it with every page it had loaded, where it was scrolled", async () => {
+    clearErrors();
+    await withRequests("sess-long-01", [Date.now() - 30 * 60_000], async () => {
+      await openSession("sess-long-01", { theme: "dark" });
+      const { left, back } = await backFromSessionRequests(pageSession);
+      assert.deepEqual(back, left);
+    });
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("a recorded session shows its main agent's conversation, a subagent in a fold where it began that opens its own conversation, and a request's further parts on demand", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const { recordLine } = await import("../session-fixture.ts");
+    const recordings = path.join(tmpDir, "gateway-conversations");
+    const settingsFile = path.join(tmpDir, "magpie-settings.json");
+    fs.writeFileSync(settingsFile, JSON.stringify({ gatewayConversations: true }));
+    const base = Date.now() - 20 * 60_000;
+    const sub = "agent-e2e-sub-01";
+    const wide = Array.from({ length: 30 }, (_, k) => ({
+      role: "assistant",
+      kind: "text",
+      text: `Part ${k} ${"汉".repeat(7900)}`,
+    }));
+    // The main agent calls a subagent, which reads a file; their requests interleave in the recording.
+    const plan: [string, number, unknown[], unknown[]][] = [
+      [
+        "main",
+        0,
+        [{ role: "user", kind: "text", text: "Main question" }],
+        [{ role: "assistant", kind: "text", text: "Main answer one" }],
+      ],
+      [
+        "main",
+        10,
+        [],
+        [{ role: "assistant", kind: "tool_use", name: "Task", text: '{"prompt":"inspect the fixture"}' }],
+      ],
+      [
+        "sub",
+        11,
+        [{ role: "user", kind: "text", text: "Subagent task" }],
+        [{ role: "assistant", kind: "tool_use", name: "Read", text: '{"file_path":"fixture.txt"}' }],
+      ],
+      [
+        "sub",
+        12,
+        [{ role: "tool", kind: "tool_result", text: "fixture file body" }],
+        [{ role: "assistant", kind: "text", text: "Subagent answer" }],
+      ],
+      [
+        "main",
+        20,
+        [{ role: "tool", kind: "tool_result", text: "Task finished" }],
+        [{ role: "assistant", kind: "text", text: "Main answer two" }, ...wide],
+      ],
+    ];
+    const template = makeMockRows()[0];
+    ledger.merge(
+      plan.map(([who, sec], k) => ({
+        ...template,
+        t: new Date(base + sec * 1000 + 2).toISOString(),
+        route_id: 9950 + k,
+        session: "sess-rec-01",
+        model: who === "main" ? "claude-opus-5-5" : "claude-haiku-5-5",
+        req: who === "main" ? "claude-opus-5-5" : "claude-haiku-5-5",
+        cost: 4,
+        ...(who === "sub" ? { subagent: sub } : {}),
+      })),
+    );
+    for (const [who, sec, input, output] of plan) {
+      const time = base + sec * 1000;
+      const file = path.join(recordings, new Date(time).toISOString().slice(0, 10), "e2e", "turns.jsonl");
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const model = who === "main" ? "claude-opus-5-5" : "claude-haiku-5-5";
+      fs.appendFileSync(
+        file,
+        recordLine({ session: "sess-rec-01", time, model, input, output } as Parameters<typeof recordLine>[0]),
+      );
+    }
+    try {
+      await openSession("sess-rec-01", { theme: "dark" });
+      const main = `[...document.querySelectorAll(".sp:not(.nested) > .sp-convo > .sp-item")]`;
+      const items = () =>
+        evalIn<string[]>(
+          `${main}.map((li) => li.querySelector(".sp-fold-line, .sp-plain, .sp-answer")?.textContent || "")`,
+        );
+      const first = await items();
+      assert.deepEqual(first.slice(0, 3), ["Main question", "Main answer one", "Taskinspect the fixture"]);
+      assert.match(
+        first[3],
+        new RegExp(
+          `^Subagent ${sub.slice(0, 12)}2 requests · claude-haiku-5-5 · \\$8\\.00 · \\d\\d:\\d\\d:\\d\\d–\\d\\d:\\d\\d:\\d\\d$`,
+        ),
+      );
+
+      // The subagent's own conversation, its tool call paired with its own result.
+      await evalIn(`document.querySelector(".sp-fold.subagent .sp-fold-line").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sp.nested .sp-item"))`));
+      await evalIn(`document.querySelector(".sp.nested .sp-fold.tool .sp-fold-line").click()`);
+      const nested = await evalIn<Record<string, unknown>>(`(() => {
+        const n = document.querySelector(".sp.nested");
+        return {
+          label: n.getAttribute("aria-label"),
+          head: Boolean(n.querySelector(".sp-head, .sp-find")),
+          items: [...n.querySelectorAll(".sp-convo > .sp-item")].map((li) => (li.querySelector(".sp-fold-line, .sp-plain, .sp-answer")?.textContent || "").slice(0, 40)),
+          result: n.querySelectorAll(".sp-fold.tool .sp-pre")[1]?.textContent,
+        };
+      })()`);
+      assert.deepEqual(nested, {
+        label: `Conversation of subagent ${sub.slice(0, 12)}`,
+        head: false,
+        items: ["Subagent task", "Readfixture.txt", "Subagent answer"],
+        result: "fixture file body",
+      });
+
+      // The main agent's next request, read as the end is near: its Task call gets its result, and the request's parts
+      // past the answer's size come on demand.
+      await waitFor(() =>
+        evalIn<boolean>(
+          `[...document.querySelectorAll(".sp button")].some((b) => /^Show \\d+ more parts$/.test(b.textContent))`,
+        ),
+      );
+      await evalIn(
+        `document.querySelector(".sp:not(.nested) > .sp-convo > .sp-item .sp-fold.tool .sp-fold-line").click()`,
+      );
+      assert.equal(
+        await evalIn<string>(
+          `document.querySelectorAll(".sp:not(.nested) > .sp-convo > .sp-item .sp-fold.tool .sp-pre")[1]?.textContent`,
+        ),
+        "Task finished",
+      );
+      const parts = () => evalIn<number>(`${main}.filter((li) => li.textContent.startsWith("Part ")).length`);
+      const shown = await parts();
+      const more = await evalIn<string>(
+        `[...document.querySelectorAll(".sp button")].find((b) => /^Show \\d+ more parts$/.test(b.textContent)).textContent`,
+      );
+      assert.equal(more, `Show ${30 - shown} more parts`);
+      await evalIn(
+        `[...document.querySelectorAll(".sp button")].find((b) => /^Show \\d+ more parts$/.test(b.textContent)).click()`,
+      );
+      await waitFor(async () => (await parts()) > shown);
+      const after = await parts();
+      assert.equal(
+        await evalIn<string>(`document.querySelector(".sp:not(.nested) > .sp-foot").textContent`),
+        "From magpie's gateway recording",
+      );
+      const left = await evalIn<string | null>(
+        `[...document.querySelectorAll(".sp button")].find((b) => /^Show \\d+ more parts$/.test(b.textContent))?.textContent ?? null`,
+      );
+      assert.equal(left, after < 30 ? `Show ${30 - after} more parts` : null);
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      ledger.drop(base - 60_000, base + 60_000, routeIn(9950, 9960));
+      fs.rmSync(recordings, { recursive: true, force: true });
+      fs.rmSync(settingsFile, { force: true });
+    }
+  });
+}

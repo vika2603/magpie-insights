@@ -353,6 +353,8 @@ let onFetchPaused: (requestId: string, sid?: string) => void = (requestId, sid) 
 };
 /** magpie's CLI as the session panel reads it: a script over made-up transcripts (tests/session-fixture.ts). */
 export let sessionCli: { bin: string; calls: () => string[][] } | null = null;
+/** When each question of the session sess-asked-01 was asked, ms. */
+export let askedAt: number[] = [];
 export const consoleErrors: string[] = [];
 export const pageErrors: string[] = [];
 
@@ -429,16 +431,65 @@ const setUp = async (): Promise<void> => {
   });
   const magpie = makeStubMagpie(rows);
   magpieStub = magpie as unknown as MagpieStub;
-  const { conversation, writeFakeMagpie } = await import("../session-fixture.ts");
+  const { claudeSession, conversation, writeFakeMagpie } = await import("../session-fixture.ts");
+  const MIN = 60_000;
+  askedAt = Array.from({ length: 30 }, (_, k) => Date.now() - (310 - 10 * k) * MIN);
+  const asked = claudeSession(
+    askedAt.map((time, k) => ({
+      time,
+      text: `Asked ${k}: how do the nets hold in wind ${k}?`,
+      tools: (k % 3 ? ["make"] : ["make", "make test", "ls nets", "cat knots.txt"]).map((command, j) => [
+        j === 3 ? "Read" : "Bash",
+        `${command} ${k}`,
+      ]),
+      answer: `**Told ${k}.** ${"The knots hold. ".repeat(60)}`,
+    })),
+  );
+  const askedFile = path.join(tmpDir, "sess-asked-01.jsonl");
+  fs.writeFileSync(askedFile, asked.file);
   const cli = writeFakeMagpie(path.join(tmpDir, "magpie-cli"), {
+    "claude:sess-asked-01": {
+      title: "Mend the harbour nets",
+      cwd: "/work/harbour",
+      path: askedFile,
+      parts: asked.parts,
+      start: askedAt[0],
+      last: askedAt[29] + MIN,
+    },
+    // Three days old, never through the gateway.
+    "claude:sess-old-01": {
+      title: "Paint the lighthouse",
+      cwd: "/work/lighthouse",
+      // Stopped, and compacted, as Claude Code writes them in the user's place.
+      parts: [
+        ...conversation(2),
+        { role: "user", kind: "text", text: "[Request interrupted by user for tool use]" },
+        {
+          role: "user",
+          kind: "text",
+          text: "This session is being continued from a previous conversation that ran out of context. The lamp is lit.",
+        },
+        // A question with more steps than a page holds.
+        { role: "user", kind: "text", text: "Who winds the clockwork?" },
+        ...conversation(60).filter((p) => p.kind === "tool_use" || p.kind === "tool_result"),
+        {
+          role: "assistant",
+          kind: "text",
+          text: `\uE200cite\uE202turn0\uE201The keeper does. ${"Every night. ".repeat(600)}`,
+        },
+      ],
+      start: Date.now() - 73 * 60 * MIN,
+      last: Date.now() - 72 * 60 * MIN,
+      models: [{ model: "claude-opus-5-5", cost: 1.25 }],
+    },
     "claude:sess-alpha-01": {
       title: "Fixture session",
       cwd: "/work/fixture",
       parts: conversation(40, { answerChars: 1500 }),
     },
-    // Four pages of 15 exchanges.
+    // Three pages of 20 exchanges.
     "claude:sess-long-01": { title: "Long fixture session", parts: conversation(60, { answerChars: 3200 }) },
-    // Exchange 5's answer runs past where a part is cut, and ends with a phrase.
+    // Exchange 5's answer is longer than magpie gives of a part, and ends with a phrase.
     "claude:sess-cut-01": {
       title: "Cut fixture session",
       parts: conversation(10).map((p, k) =>

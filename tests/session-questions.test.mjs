@@ -54,6 +54,7 @@ function claudeSession(start, plan) {
     say("user", k % 2 ? [{ type: "text", text: words }] : words, at);
     parts.push(text("user", words));
     say("user", "A subagent's task", at + 1, { isSidechain: true });
+    parts.push(text("user", "A subagent's task"));
     say("assistant", [{ type: "thinking", thinking: "" }], at + 1000);
     say("assistant", [{ type: "tool_use", name: "Bash", input: { command: "ls" } }], at + 2000);
     parts.push({ role: "assistant", kind: "tool_use", name: "Bash", text: "{}" });
@@ -112,9 +113,9 @@ test("session questions: each has its first words, time and duration, and the co
   assert.equal(q.before.cost + q.questions.reduce((n, x) => n + x.cost, 0), head.cost);
 
   // The same words asked twice open where each was asked; a request's time opens the question it was made for.
-  assert.equal((await read("id=s1&question=1")).hit, 4);
-  assert.equal((await read("id=s1&question=3")).hit, 12);
-  assert.equal((await read(`id=s1&time=${encodeURIComponent(iso(start + 31 * MIN))}`)).hit, 8);
+  assert.equal((await read("id=s1&question=1")).hit, 5);
+  assert.equal((await read("id=s1&question=3")).hit, 15);
+  assert.equal((await read(`id=s1&time=${encodeURIComponent(iso(start + 31 * MIN))}`)).hit, 10);
   assert.equal((await read(`id=s1&time=${encodeURIComponent(iso(start - MIN))}`)).hit, undefined);
   assert.deepEqual([(await read("id=s1&question=99")).start, (await read("id=s1&question=x")).status], [0, 400]);
 });
@@ -133,8 +134,45 @@ test("session questions: a question counted some parts off opens at its own word
   fs.writeFileSync(path.join(dir, "s1.jsonl"), file);
   for (const k of [0, 5, 15, 25, 29]) {
     const page = await read(`id=s1&question=${k}`);
-    assert.equal(page.hit, 7 + 4 * k, `question ${k + 1}`);
+    assert.equal(page.hit, 7 + 5 * k, `question ${k + 1}`);
   }
+});
+
+test("session questions: one that starts with a mark of the agent's is shown in the user's own words, not as context", async (t) => {
+  const start = Date.now() - 2 * HOUR;
+  const said = [
+    '<pasted_content id="p1">a chart</pasted_content>\nMend the nets on it',
+    "<command-message>tide</command-message>\n<command-name>/tide</command-name>\n<command-args>at noon</command-args>",
+    "<command-name>/clear</command-name>\n<command-message>clear</command-message>",
+    "Paint the boat",
+  ];
+  const file = said
+    .map((content, k) => line({ type: "user", message: { role: "user", content }, timestamp: iso(start + k * MIN) }))
+    .join("");
+  const { questions, read, dir } = setup(t, {
+    sessions: (d) => ({
+      "claude:s1": {
+        path: path.join(d, "s1.jsonl"),
+        parts: said.map((x) => ({ role: "user", kind: x.startsWith("<") ? "context" : "text", text: x })),
+      },
+    }),
+  });
+  fs.writeFileSync(path.join(dir, "s1.jsonl"), file);
+  const asked = ["a chart\nMend the nets on it", "/tide at noon", "Paint the boat"];
+  assert.deepEqual(
+    (await questions("id=s1")).questions.map((q) => q.text),
+    asked,
+  );
+  assert.deepEqual(
+    (await read("id=s1")).parts.map((p) => [p.kind, p.question, p.question === undefined ? "" : p.text]),
+    [
+      ["text", 0, asked[0]],
+      ["text", 1, asked[1]],
+      ["context", undefined, ""],
+      ["text", 2, asked[2]],
+    ],
+  );
+  assert.deepEqual(await Promise.all([0, 1, 2].map(async (k) => (await read(`id=s1&question=${k}`)).hit)), [0, 1, 3]);
 });
 
 test("session questions: Codex's files are read too, packed or not, and again only when they change", async (t) => {
@@ -154,16 +192,29 @@ test("session questions: Codex's files are read too, packed or not, and again on
     item({ type: "reasoning", summary: [], encrypted_content: "x" }, start + MIN),
     item({ type: "function_call", name: "exec", arguments: "{}", call_id: "1" }, start + MIN),
     item({ type: "function_call_output", call_id: "1", output: "12" }, start + MIN),
-    item({ type: "message", role: "assistant", content: [{ type: "output_text", text: "12" }] }, start + MIN),
-    item(user("m2", "And the sails"), start + 5 * MIN),
+    // Told to no one, so magpie counts none of these: a search's call, an answer of a tool's that says nothing.
+    item({ type: "web_search_call", action: { query: "oars" } }, start + MIN),
+    item({ type: "function_call", name: "exec", arguments: "{}", call_id: "2" }, start + MIN),
+    item({ type: "function_call_output", call_id: "2", output: "\n" }, start + MIN),
+    item(
+      {
+        type: "message",
+        encrypted_content: "x".repeat(900),
+        role: "assistant",
+        content: [{ type: "output_text", text: "12" }],
+      },
+      start + MIN,
+    ),
+    item(user("m2", "<image name=[Image #1]>", "</image>", "And the sails"), start + 5 * MIN),
   ].join("");
   const parts = [
     { role: "user", kind: "context", text: "x" },
     text("user", "Count the oars"),
     { role: "assistant", kind: "tool_use", name: "exec", text: "{}" },
     { role: "tool", kind: "tool_result", text: "12" },
+    { role: "assistant", kind: "tool_use", name: "exec", text: "{}" },
     text("assistant", "12"),
-    text("user", "And the sails"),
+    { role: "user", kind: "context", text: "<image name=[Image #1]>\n</image>\nAnd the sails" },
   ];
   const at = (minute, cost) => req(start + minute * MIN, { agent: "codex", session: "c1", cost });
   const { questions, read, dir } = setup(t, {
@@ -181,7 +232,9 @@ test("session questions: Codex's files are read too, packed or not, and again on
     ["Count the oars", 1],
     ["And the sails", 2],
   ]);
-  assert.equal((await read("id=c1&question=1")).hit, 5);
+  const second = await read("id=c1&question=1");
+  assert.equal(second.hit, 6);
+  assert.deepEqual([second.parts.at(-1).kind, second.parts.at(-1).text], ["text", "And the sails"]);
   assert.deepEqual(await asked("p1"), [], "a file of another agent is not guessed at");
   fs.writeFileSync(packed, `${file}${item(user("m3", "And the masts"), start + 7 * MIN)}`);
   assert.equal((await asked("c1")).length, 3);

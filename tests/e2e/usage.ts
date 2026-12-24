@@ -518,23 +518,21 @@ export function registerUsageTests(): void {
 
           for (const [sort, col] of [
             ["cost", "Cost"],
-            ["calls", "Turns"],
+            ["calls", "Requests"],
             ["maxContext", "Context"],
             ["recent", "Cost"],
           ]) {
             await goto(url(`view=requests&mode=sessions&sort=${sort}`));
             await ready(".view-stage tr.req-row");
-            await expectTables(`sessions by ${sort}`, [["Session & folder", col]]);
+            const [list] = await evalIn<{ head: string[]; cells: number[]; out: string[]; scrolls: boolean }[]>(
+              rankTables.replace(".phone-list", ".sess-table").replace("tr:not(.sub, .empty-row)", "tr.req-row"),
+            );
+            assert.deepEqual(
+              [list.head, list.cells, list.out, list.scrolls],
+              [["Session", col].map(say1), [2], [], false],
+              `${at} sessions by ${sort}`,
+            );
           }
-          const sessFigs = await openFirst(".view-stage tr.req-row");
-          assert.deepEqual(
-            sessFigs,
-            {
-              names: ["Key & agent", "Model", "Turns", "Cost/turn", "Context", "Cache hit", "Failed"].map(say1),
-              past: [],
-            },
-            at,
-          );
 
           for (const [sort, col] of [
             ["recent", "Cost"],
@@ -678,7 +676,7 @@ export function registerUsageTests(): void {
     }
   });
 
-  test("on a phone an open ranking row offers the controls its hidden cells hold: a session's breakdown by the AI and the log of a request's session", async () => {
+  test("on a phone an open request offers the control its hidden cells hold, the log of its session, and a session's breakdown by the AI is in its head", async () => {
     assert.ok(ledger);
     clearErrors();
     const now = Date.now();
@@ -698,18 +696,17 @@ export function registerUsageTests(): void {
 
       await goto(url("view=requests&mode=sessions&callerKey=k-admin"));
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage tr.req-row"))`));
-      assert.deepEqual(await evalIn(hidden), ["Break down with AI"], "sessions");
-      await evalIn(`document.querySelector(".view-stage tr.req-row").click()`);
-      await waitFor(() => evalIn<boolean>(`${acts}.length > 0`));
-      assert.deepEqual(await evalIn(acts), ["Break down with AI"], "an open session");
-      await evalIn(`document.querySelector(".view-stage tr.sub").scrollIntoView({ block: "center" })`);
-      await shot("phone-acts-sessions-390-light-en");
+      assert.deepEqual(await evalIn(hidden), [], "sessions");
       const session = await evalIn<string>(`document.querySelector(".view-stage tr.req-row").dataset.sessRow`);
-      await evalIn(`document.querySelector(".view-stage tr.sub .phone-acts button").click()`);
+      await evalIn(`document.querySelector(".view-stage tr.req-row").click()`);
+      await waitFor(() =>
+        evalIn<boolean>(`Boolean(document.querySelector(".sp-top [aria-label='Break down with AI']"))`),
+      );
+      await evalIn(`document.querySelector(".sp-top [aria-label='Break down with AI']").click()`);
       await waitFor(
         () =>
           evalIn<boolean>(
-            `(document.querySelector(".coai-body")?.textContent || "").includes(${JSON.stringify(`Help me break down high-cost session ${session}`)})`,
+            `(document.querySelector(".coai-body")?.textContent || "").includes(${JSON.stringify(`Help me break down session ${session}`)})`,
           ),
         8000,
       );

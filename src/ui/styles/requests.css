@@ -69,6 +69,15 @@
   gap: 10px;
   margin: 10px 0 6px;
 }
+/* The box gives way before the row wraps */
+.req-bar > .search-box {
+  flex: 1000 1 130px;
+  max-width: 216px;
+}
+.req-bar > .search-box input {
+  width: 100%;
+  min-width: 0;
+}
 .tok-cell {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -126,7 +135,7 @@
 /* a session's title in the request log, cut as its id is without one */
 .sess-name {
   display: inline-block;
-  max-width: 150px;
+  max-width: 128px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

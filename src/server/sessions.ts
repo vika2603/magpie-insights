@@ -18,10 +18,11 @@ import type {
   SessionQuestions,
   SessionSource,
 } from "../shared/session.ts";
+import { termsOf } from "../shared/session.ts";
 import type { Ledger } from "./ledger.ts";
 import type { RawPart, RawRecord, ReadOptions } from "./recorded.ts";
 import { RecordingIndex, recordingOn } from "./recordings.ts";
-import { type Asked, createAskedReader } from "./sessions/asked.ts";
+import { type Asked, createAskedReader, ownWords } from "./sessions/asked.ts";
 import type {
   Answer as MagpieAnswer,
   MagpieSession,
@@ -29,7 +30,7 @@ import type {
   ReadWhat,
   SessionText,
 } from "./sessions/magpie.ts";
-import { bytesOf, capPage, cutPart, FULL_CHARS, fitParts, MAX_ANSWER_BYTES, str } from "./sessions/parts.ts";
+import { bytesOf, capPage, fitParts, MAX_ANSWER_BYTES, str } from "./sessions/parts.ts";
 import {
   type JoinCache,
   joinedLines,
@@ -162,6 +163,30 @@ const ASKED_BACK = 4;
 const ASKED_ALIKE = 60;
 const plain = (s: string): string => s.replace(/\s+/g, " ").trim().slice(0, ASKED_ALIKE);
 
+/** Whether the part is the question. One that starts with a mark of the agent's magpie takes for context. */
+const isAsked = (p: SessionPart, q: Asked): boolean =>
+  p.role === "user" &&
+  (p.kind === "text" || (p.kind === "context" && p.at === q.at)) &&
+  plain(ownWords(p.text)).startsWith(plain(q.text));
+
+/**
+ * `parts` with each question among them marked as such, in the user's own words: the one with its words nearest to it,
+ * as the two counts of the parts may differ, and after the question before it.
+ */
+function markQuestions(parts: SessionPart[], asked: readonly Asked[]): SessionPart[] {
+  let last = -1;
+  return parts.map((p) => {
+    if (p.role !== "user") return p;
+    const apart = (k: number): number => Math.abs(asked[k].at - p.at);
+    let found = -1;
+    for (let k = last + 1; k < asked.length; k++)
+      if ((found < 0 || apart(k) < apart(found)) && isAsked(p, asked[k])) found = k;
+    if (found < 0) return p;
+    last = found;
+    return { ...p, kind: "text", text: ownWords(p.text), question: found };
+  });
+}
+
 /**
  * Reads one session's conversation (format=session): `id`, and `src`, `agent` (a subagent's id, whose recorded
  * requests are read alone), `from`, `before`, `find` or `part`, or, to start at a question, its place `question` or
@@ -209,8 +234,12 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
 
   /** The questions of session `id` from the file magpie names for it; none for a session it does not list. */
   const askedIn = async (id: string): Promise<Asked[]> => {
-    const listed = await o.sessions.list();
-    const s = listed.ok ? listed.value.find((x) => x.id === id) : undefined;
+    const itsOwn = (x: MagpieSession): boolean => x.id === id;
+    let s = o.sessions.kept().find(itsOwn);
+    if (!s) {
+      const listed = await o.sessions.list();
+      s = listed.ok ? listed.value.find(itsOwn) : undefined;
+    }
     return s ? readAsked(s.agent, s.file) : [];
   };
 
@@ -226,11 +255,8 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
   ): Promise<{ text: SessionText; hit: number } | null> => {
     const q = (await askedIn(id))[k];
     if (!q) return null;
-    const words = plain(q.text);
     const nearest = (v: SessionText): number | undefined =>
-      v.parts
-        .filter((p) => p.role === "user" && p.kind === "text" && plain(p.text).startsWith(words))
-        .sort((a, b) => Math.abs(a.at - q.at) - Math.abs(b.at - q.at))[0]?.at;
+      v.parts.filter((p) => isAsked(p, q)).sort((a, b) => Math.abs(a.at - q.at) - Math.abs(b.at - q.at))[0]?.at;
     const start = Math.max(0, q.at - ASKED_BACK);
     const ahead = await o.sessions.read(id, agent, { from: start });
     const after = ahead.ok ? nearest(ahead.value) : undefined;
@@ -242,7 +268,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       if (page.ok) return { text: page.value, hit: before };
     }
     if (ahead.ok && after !== undefined) return { text: ahead.value, hit: after };
-    const found = await o.sessions.read(id, agent, { find: words });
+    const found = await o.sessions.read(id, agent, { find: plain(q.text) });
     const hit = found.ok ? nearest(found.value) : undefined;
     return found.ok && hit !== undefined ? { text: found.value, hit } : null;
   };
@@ -308,15 +334,6 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
           parts = await recordedPart(index, joins, turns, id, agent, partRef);
         if (!parts) return { status: 404, body: { error: t("This part could not be read again."), code: "no_part" } };
         if (partRef.endsWith("-")) parts = fitParts(parts, MAX_ANSWER_BYTES - bytesOf({ parts: [] }));
-        else {
-          const part = parts[0];
-          for (
-            let chars = FULL_CHARS;
-            bytesOf({ parts }) > MAX_ANSWER_BYTES && chars >= 1000;
-            chars = Math.floor(chars / 2)
-          )
-            parts = [cutPart(part, chars)];
-        }
         return { status: 200, body: { parts } };
       } catch (e) {
         return { status: 502, body: { error: safeErrorMessage(e) } };
@@ -370,7 +387,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
         const v = r.value;
         const page: SessionPage = {
           ...base("cli", v.session),
-          parts: v.parts,
+          parts: markQuestions(v.parts, await readAsked(v.session.agent, v.session.file)),
           turns: [],
           start: v.parts.length ? v.parts[0].at : v.from,
           next: v.next,
@@ -395,7 +412,10 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
         status: rec ? 502 : 404,
         body: { error: rec?.error || t("magpie's recording of this session is gone.") },
       };
-    if (subagent && why === "none") why = "subagent";
+    if (why === "none") {
+      if (subagent) why = "subagent";
+      else if (!(await recordingOn(o.sources.settingsFile))) why = "unkept";
+    }
     return timeline(why);
   };
 
@@ -415,21 +435,23 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
 }
 
 /**
- * Where the words of a find are on its page. magpie finds them as one phrase, in any case, in the user's and the
- * model's messages only (not in thinking, tool calls or their results). It starts a found page a few parts before a
- * place they are, not always the first, and answers words it does not find with the first page; only a found page
- * starts after the first part.
+ * Where the words of a find are on its page. magpie finds the first message of the user's or the model's that has every
+ * word, else the first part of another kind that does, and starts the page a few parts before it. An older one (0.1.5550)
+ * looks for the words as one phrase, in messages alone, and gives the first page for words it does not find.
  */
-function foundIn(v: SessionText, find: string): Pick<SessionPage, "found" | "hit" | "hitCut"> {
-  const words = find.toLowerCase();
-  const hit = v.parts.find((p) => p.kind === "text" && p.text.toLowerCase().includes(words))?.at;
+function foundIn(v: SessionText, find: string): Pick<SessionPage, "found" | "hit"> {
+  if (v.missed) return { found: false };
+  const terms = termsOf(find);
+  const has = (p: SessionPart): boolean => {
+    const text = p.text.replace(/\s+/g, " ").toLowerCase();
+    return p.kind !== "context" && terms.every((x) => text.includes(x));
+  };
+  const hit = (v.parts.find((p) => p.kind === "text" && has(p)) ?? v.parts.find(has))?.at;
   if (hit !== undefined) return { found: true, hit };
   if (v.from <= 0) return { found: false };
-  // Found where no part shows the words: past where a message is cut, or where masking changed them. The first message
-  // cut short is marked, else the page's first part.
-  const cut = v.parts.find((p) => p.kind === "text" && p.cut);
-  const at = (cut ?? v.parts[0])?.at;
-  return { found: true, ...(at !== undefined ? { hit: at } : {}), ...(cut ? { hitCut: true } : {}) };
+  // Found where no part shows the words: in the rest of a message cut short, else where masking changed them.
+  const at = (v.parts.find((p) => p.kind === "text" && p.cut) ?? v.parts[0])?.at;
+  return { found: true, ...(at === undefined ? {} : { hit: at }) };
 }
 
 /** Part `partRef` of the transcript whole; null when there is none. */
