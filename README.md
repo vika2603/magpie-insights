@@ -20,7 +20,7 @@ If the plugin is off, turn it on in magpie's Plugins page.
 
 - **Overview**: what needs you now, followed by today's usage, accounts, failures and sessions on one page.
 - **Usage**: requests, tokens, cost and failures for any range up to 366 days, compared with the previous period, and this month's spend projected to its end.
-- **Analysis**: a pivot table of any two dimensions, such as gateway key, model, provider, account, agent, project folder, day or hour.
+- **Analysis**: a pivot table of any two dimensions, such as gateway key, model, provider, account, agent, project folder, day or hour. A line above it says what made the figure rise or fall against the previous period, such as one model in one project folder; click that slice to look into it the same way.
 - **Requests & sessions**: the costliest sessions and their conversations, single requests, and live traffic with each routing decision.
 - **Accounts & limits**: every account's quota windows, resets and cooldowns, with a forecast of when it runs out.
 - **Failures & retries**: failures grouped by cause, each one saying whether you need to act.
