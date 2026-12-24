@@ -632,20 +632,32 @@ export interface AiStorageFault {
   setAside?: string;
 }
 
-/** Events of a running turn, sent as SSE or as `window.__aiEv` calls in a streamed page. */
-export type AiEventName =
-  | "thread"
-  | "held"
-  | "user"
-  | "status"
-  | "delta"
-  | "assistant_done"
-  | "tool"
-  | "visual"
-  | "action"
-  | "notice"
-  | "error"
-  | "done";
+/**
+ * What the events of a running turn carry. They reach the page as SSE, or as `window.__aiEv` calls in a document that
+ * was asked for while the turn ran.
+ */
+export interface AiEvents {
+  /** The whole conversation as it is when a stream opens, which starts with it; a document has it in its page state. */
+  thread: { thread: AiThreadView | null };
+  /** The messages the turn has not taken in yet. */
+  held: { messages: AiUserItem[] };
+  user: AiUserItem;
+  status: { text: string; model?: string; waiting?: boolean };
+  /** The next part of the running reply. */
+  delta: { text: string };
+  /** A reply as it was finished or cut off, in the place of its parts. */
+  assistant_done: AiAssistantItem;
+  tool: AiToolItem;
+  visual: VisualPayload | AiDashboardItem;
+  /** A card, as it is shown and again each time its state changes. */
+  action: AiActionItem;
+  notice: AiNoticeItem;
+  error: { message: string };
+  done: { thread: AiThreadView | null; threads: AiThreadSummary[]; storage: AiStorageFault | null };
+}
+
+export type AiEventName = keyof AiEvents;
+export type AiEvent = { [K in AiEventName]: { name: K; data: AiEvents[K] } }[AiEventName];
 
 /* ------------------------------ Page state ------------------------------ */
 

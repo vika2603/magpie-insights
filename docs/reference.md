@@ -53,7 +53,7 @@ You can change settings in two places: the Settings button at the top right of t
 | Option             | Default | Meaning                                                                                                                                                          |
 | ------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `key`              | empty   | magpie admin gateway key. Needed for gateway-key limits and account groups (admin endpoints); without it, the AI assistant's changes use the local magpie CLI.   |
-| `url`              | empty   | Address of a magpie on another computer. Empty means the local magpie. Records and AI chats are kept per address; a new one stops the replies still running.      |
+| `url`              | empty   | Address of a magpie on another computer. Empty means the local magpie. Records and AI chats are kept per address; a new one stops the replies still running.     |
 | `aiModel`          | empty   | Default model for the AI assistant. When empty, Insights picks the first available model from a built-in preference list, or else the first model magpie offers. |
 | `showConversation` | `true`  | Whether a session opened in Requests & sessions shows its conversation and the AI assistant may read it; `false` leaves only its requests.                       |
 | `autoCompact`      | `true`  | Whether an AI chat whose history nears the room the model's window leaves for it is compacted into the model's summary of its earlier turns; `false` cuts them.  |

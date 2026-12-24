@@ -8,6 +8,7 @@ import { localeTag, t } from "../../shared/i18n.ts";
 import type {
   AiDashboardItem,
   AiEventName,
+  AiEvents,
   AiImageRef,
   AiItem,
   AiModelFit,
@@ -66,7 +67,7 @@ export type AiAction = PendingActionPlan & {
   decidedAt?: number;
 };
 
-export type AiListener = (event: AiEventName, data: unknown) => void;
+export type AiListener = <K extends AiEventName>(event: K, data: AiEvents[K]) => void;
 
 /** How the user decided on an action card a turn waits for. */
 export type ActionOutcome =
@@ -499,7 +500,7 @@ export class AiStore {
     }
   }
 
-  emit(thread: AiThread, event: AiEventName, data: unknown): void {
+  emit<K extends AiEventName>(thread: AiThread, event: K, data: AiEvents[K]): void {
     for (const fn of thread.listeners) {
       try {
         fn(event, data);

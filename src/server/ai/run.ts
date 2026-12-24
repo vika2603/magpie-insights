@@ -2,7 +2,7 @@
 // one request with its usage counted, a step whose reply stopped at its length limit going on once, and the history's
 // compaction into the model's summary as it nears its budget.
 import { msg, t } from "../../shared/i18n.ts";
-import type { AiNoticeItem, AiUsage } from "../../shared/types.ts";
+import type { AiAssistantItem, AiNoticeItem, AiUsage } from "../../shared/types.ts";
 import type { ChatMessage, ChatResult, ToolDefinition } from "../magpie.ts";
 import { isOverflow, NoAnswerError, TextError } from "../magpie.ts";
 import { getToolSchemas } from "../tools/index.ts";
@@ -239,9 +239,10 @@ export function showReply(run: TurnRun, text: string): void {
   const { th, ctx } = run;
   const usage: AiUsage | null = run.usage.prompt_tokens ? { ...run.usage } : null;
   const model = run.answered || run.model;
-  th.items.push({ role: "assistant", text, model, ms: Date.now() - run.t0, usage, at: clock() });
+  const item: AiAssistantItem = { role: "assistant", text, model, ms: Date.now() - run.t0, usage, at: clock() };
+  th.items.push(item);
   th.streamingText = "";
-  ctx.store.emit(th, "assistant_done", { text });
+  ctx.store.emit(th, "assistant_done", item);
 }
 
 /**
