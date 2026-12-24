@@ -8,7 +8,7 @@ import type { AiImageRef, FilterState } from "../../shared/types.ts";
 import type { Ledger } from "../ledger.ts";
 import type { Magpie } from "../magpie.ts";
 import type { SessionReader } from "../sessions.ts";
-import { UI_TOOLS } from "../tools/index.ts";
+import { noteSessionHistory, UI_TOOLS } from "../tools/index.ts";
 import { debugFallback, maskKeys, safeErrorMessage } from "../util.ts";
 import { declineOpenCards } from "./actions.ts";
 import { compactionPlan, openCalls } from "./compact.ts";
@@ -399,6 +399,7 @@ function runTurn(th: AiThread, ctx: TurnContext, compactOnly = false): void {
   th.compacting = compactOnly ? { owed: false } : undefined;
   // Within the largest budget until the model's own is known.
   th.messages = trimMessages(th.messages, MAX_MESSAGES, HISTORY_CAP);
+  if (ctx.webTools) noteSessionHistory(th.messages);
 
   const ac = new AbortController();
   th.ac = ac;

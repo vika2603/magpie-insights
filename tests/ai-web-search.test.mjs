@@ -7,6 +7,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { AiStore, startAgentTurn } from "../src/server/ai/index.ts";
 import { Magpie } from "../src/server/magpie.ts";
 import { executeReadTool } from "../src/server/tools/index.ts";
 import { parseSearchText } from "../src/server/tools/readWeb.ts";
@@ -245,6 +246,47 @@ test("a query or address that holds an account's email, a key or a session's tex
   const ok = await search("codex usage limits reset");
   assert.equal(ok.hits.length, 2);
   assert.deepEqual(cli.ran(), ["tool web_search --query=codex usage limits reset --json"]);
+});
+
+test("a chat that goes on after a restart still may not send out the session text it holds, whole or cut to its start", async (t) => {
+  t.after(forgetSessionText);
+  const passage = "Please refactor the billing reconciliation job for Northwind\nso it retries the ledger export twice";
+  const copied = "billing reconciliation job for Northwind so it retries the ledger";
+  const call = (id, name, args) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const read = JSON.stringify({ entries: [{ text: passage }] });
+  for (const held of [read, `[An earlier result, cut from 9000 characters]\n${read.slice(0, -6)}`]) {
+    forgetSessionText();
+    const store = new AiStore();
+    const th = store.create({ model: "m" });
+    th.messages.push(
+      { role: "system", content: "sys" },
+      { role: "user", content: "read it" },
+      { role: "assistant", content: "", tool_calls: [call("c1", "read_session_content", { mode: "user_text" })] },
+      { role: "tool", tool_call_id: "c1", content: held },
+      { role: "assistant", content: "Read." },
+    );
+    let asked = 0;
+    const magpie = stubMagpie({
+      models: async () => ["m"],
+      chatStream: async () =>
+        asked++
+          ? { text: "Done.", toolCalls: [] }
+          : { text: "", toolCalls: [call("c2", "web_search", { query: copied })] },
+    });
+    const turn = {
+      magpie,
+      ledger: ledgerOf([]),
+      store,
+      threadId: th.id,
+      userText: "search it",
+      bin: "",
+      webTools: true,
+    };
+    startAgentTurn(turn);
+    while (th.running) await new Promise((r) => setImmediate(r));
+    const result = th.messages.find((m) => m.tool_call_id === "c2");
+    assert.match(JSON.parse(result.content).error, /holds a passage of a session's conversation/);
+  }
 });
 
 test("session text kept by the guard is compared after normalizing, and short common phrases are let through", (t) => {

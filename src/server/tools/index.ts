@@ -5,7 +5,7 @@ import type { AccountNames } from "../../shared/accountNames.ts";
 import { msg, t } from "../../shared/i18n.ts";
 import type { AiDashboardItem, VisualPayload } from "../../shared/types.ts";
 import { currentNames } from "../lookup.ts";
-import type { ToolDefinition } from "../magpie.ts";
+import type { ChatMessage, ToolDefinition } from "../magpie.ts";
 import type { DayClock } from "../util.ts";
 import { modelStamp } from "../util.ts";
 import { noteSessionText } from "../web/privacy.ts";
@@ -147,6 +147,28 @@ function withModelTimes(v: unknown, clock: DayClock): unknown {
 
 /** Tools whose answers hold sessions' conversation, which the web tools must not send out (web/privacy.ts). */
 const SESSION_TEXT_TOOLS: ReadonlySet<string> = new Set(["read_session_content", "inspect_agent_sessions"]);
+
+/**
+ * Has the web tools' guard know the session text a conversation already holds: it keeps what the tools read in memory
+ * only, and a chat goes on after a restart.
+ */
+export function noteSessionHistory(messages: readonly ChatMessage[]): void {
+  const calls = new Set<string>();
+  for (const m of messages) {
+    if (m.role === "assistant") {
+      for (const tc of m.tool_calls ?? []) if (SESSION_TEXT_TOOLS.has(tc.function.name)) calls.add(tc.id);
+    } else if (m.role === "tool" && calls.has(m.tool_call_id)) {
+      let result: unknown;
+      try {
+        result = JSON.parse(m.content);
+      } catch {
+        // A result cut to its start (trimMessages) parses no more; its escaped line breaks would join words.
+        result = m.content.replace(/\\[nrt]/g, " ");
+      }
+      noteSessionText(result);
+    }
+  }
+}
 
 /**
  * Runs a read tool and returns compact JSON for the model, or `{ error }`. Times are wall-clock times

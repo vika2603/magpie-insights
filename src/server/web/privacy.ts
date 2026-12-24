@@ -31,7 +31,7 @@ const normalize = (s: string): string =>
 export function noteSessionText(value: unknown, depth = 0): void {
   if (typeof value === "string") {
     const n = normalize(value);
-    if (n.length < SESSION_MIN) return;
+    if (n.length < SESSION_MIN || sessionTexts.includes(n)) return;
     sessionTexts.push(n);
     sessionChars += n.length;
     while (sessionChars > SESSION_CHARS_MAX && sessionTexts.length > 1)
