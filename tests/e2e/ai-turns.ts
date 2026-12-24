@@ -267,9 +267,7 @@ export function registerAiTurnsTests(): void {
         await waitFor(async () => (await lines(place)).length === 4);
         const letGoAgain = hold();
         letGo();
-        await waitFor(
-          async () => (await lines(place)).length === 4 && !(await lines(place)).at(-1)?.startsWith("note"),
-        );
+        await waitFor(async () => (await lines(place)).at(-1) === "reply: The first half.");
         assert.deepEqual(await lines(place), [
           "user: pause halfway",
           "reply: The first half. The second half.",
