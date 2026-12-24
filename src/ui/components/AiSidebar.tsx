@@ -50,10 +50,11 @@ function Ago({ iso }: { iso: string }) {
 }
 
 function Mark({ thread }: { thread: AiThreadSummary }) {
-  if (thread.running) {
+  // A turn stands still while its cards wait for the reader.
+  if (!thread.pending) {
+    if (!thread.running) return null;
     return <span className="ai-side-mark is-running" role="img" aria-label={t("Replying")} title={t("Replying")} />;
   }
-  if (!thread.pending) return null;
   const label = t("{n} {n:change waits|changes wait} for you", { n: thread.pending });
   return (
     <span className="ai-side-mark is-waiting" role="img" aria-label={label} title={label}>

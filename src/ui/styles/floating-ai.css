@@ -73,6 +73,15 @@
   pointer-events: none;
 }
 
+/* How many changes wait for the reader; the look is the conversation list's (.ai-side-mark) */
+.coai-fab-waits {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  box-shadow: 0 0 0 2px var(--card);
+  pointer-events: none;
+}
+
 /* The window opens as a circle widening from the ball's place (its top right corner, or its bottom right corner when it
    grows up) and closes the same way back; 150% of circle()'s reference length reaches the far corner. */
 @keyframes coai-grow {
@@ -393,6 +402,7 @@
 
 /* Bottom input area (the whole block is the input container, without a nested rounded bordered box) */
 .coai-dock {
+  position: relative;
   flex: none;
   padding: 10px 13px calc(10px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--line-2);

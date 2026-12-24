@@ -314,6 +314,10 @@ body.is-ai header.bar .page-head {
   font-size: 12px;
   color: var(--muted);
 }
+.ai-status-time {
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
 .ai-err-row {
   display: flex;
   align-items: center;
@@ -349,10 +353,41 @@ body.is-ai header.bar .page-head {
 
 /* Fixed bottom input bar (single-layer input box on the full-screen AI page; toolbar buttons are flat and borderless, not boxed) */
 .ai-dock {
+  position: relative;
   flex: none;
   padding: 6px 16px 14px;
   background: var(--bg);
   border-top: 0;
+}
+/* The way back to the conversation's end, over the composer; its box is no taller, so nothing moves */
+.ai-latest {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0 9px 0 6px;
+  transform: translateX(-50%);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  color: var(--fg-2);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ai-latest span {
+  padding-left: 5px;
+}
+.ai-latest:hover {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
 }
 .ai-dock-inner {
   max-width: 880px;

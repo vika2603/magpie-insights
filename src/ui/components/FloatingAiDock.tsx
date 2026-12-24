@@ -5,11 +5,11 @@ import type { ViewportContext } from "../../shared/viewport";
 import { useLiveText } from "../aiLive";
 import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
 import { useComposer } from "../useComposer";
+import { useFollowBottom } from "../useFollowBottom";
 import { AttachButton, AttachTray, canSendImages } from "./AiAttach";
 import { AiStorageNotice } from "./AiStorageNotice";
-import { AiBatchBar, AiFailure, AiHeldMessages, AiMessages, pendingCards } from "./AiThread";
+import { AiStream, ToLatest, turnState } from "./AiThread";
 import { ArrowIcon, ChevronIcon, SparkleIcon } from "./Icons";
-import { MarkdownView } from "./MarkdownView";
 import { imeKey } from "./Primitives";
 
 interface FloatingAiDockProps {
@@ -189,10 +189,7 @@ export function FloatingAiDock({
   const { held, att, input, submit } = useComposer({ snapshot, actions, maxHeight: 110, shown: drawn });
   const inputRef = input.ref;
 
-  const bodyRef = useRef<HTMLDivElement | null>(null);
-  const autoScrollRef = useRef(true);
-  const lastScrollTopRef = useRef(0);
-  const lastForceSeqRef = useRef(snapshot.scrollForceSeq);
+  const { scrollProps, below, toEnd } = useFollowBottom(snapshot, open);
   const placeRef = useRef(place);
   placeRef.current = place;
   const ballRef = useRef<HTMLButtonElement | null>(null);
@@ -267,17 +264,9 @@ export function FloatingAiDock({
     return () => win.removeEventListener("wheel", onWheel);
   }, [open]);
 
-  const { text: streamText, status: statusText } = useLiveText(snapshot.live);
-  const items = snapshot.thread?.items || [];
-  const heldMessages = snapshot.thread?.held || [];
+  const { status: statusText } = useLiveText(snapshot.live);
+  const { items, awaitingUser, open: openCards } = turnState(snapshot);
   const running = snapshot.running;
-  // While the turn waits for a decision on its cards, a message declines them and the turn goes on with it.
-  const waiting = running && Boolean(snapshot.thread?.waiting);
-  // Once a card is confirmed, the status line follows its execution until the turn waits again.
-  const awaitingUser =
-    waiting && !items.some((x) => x.role === "action" && (x.status === "running" || x.status === "queued"));
-  const { count: pendingCount, high: highCount } = pendingCards(items);
-  const batchBusy = Boolean(snapshot.busyActionId);
 
   // On open, focus the input, but only with a fine pointer, so a phone does not raise its keyboard
   useEffect(() => {
@@ -320,30 +309,6 @@ export function FloatingAiDock({
     el.scrollTop = el.scrollHeight;
     if (!(window.matchMedia?.("(pointer: coarse)").matches || isNarrowScreen())) el.focus({ preventScroll: true });
   }, [prompts]);
-
-  // Follow the bottom while streaming (scrolling up releases it)
-  useLayoutEffect(() => {
-    const sc = bodyRef.current;
-    if (!sc) return;
-    if (snapshot.scrollForceSeq !== lastForceSeqRef.current) {
-      lastForceSeqRef.current = snapshot.scrollForceSeq;
-      autoScrollRef.current = true;
-    }
-    if (autoScrollRef.current) {
-      sc.scrollTop = sc.scrollHeight;
-      lastScrollTopRef.current = sc.scrollTop;
-    }
-  }, [items.length, heldMessages.length, streamText, statusText, running, snapshot.scrollForceSeq, open]);
-
-  const handleScroll = () => {
-    const sc = bodyRef.current;
-    if (!sc) return;
-    const cur = sc.scrollTop;
-    const dist = sc.scrollHeight - cur - sc.clientHeight;
-    if (cur < lastScrollTopRef.current - 2) autoScrollRef.current = false;
-    else if (dist < 24) autoScrollRef.current = true;
-    lastScrollTopRef.current = cur;
-  };
 
   // The window is removed once it has shrunk back into the ball (its animation's end), or after the time that takes
   // where no animation runs, as in a view WebKit does not draw. A window closed while it had the focus gives the
@@ -500,24 +465,32 @@ export function FloatingAiDock({
   if (running) placeholder = t("Add to or correct the running task");
   else if (shareVision) placeholder = t("Ask about anything shown in {view}…", { view: viewport.viewName });
 
+  // Cards that wait for the reader come before a turn that runs, as it stands still until they decide.
+  const waits = openCards > 0 && (!running || awaitingUser);
+  const works = running && !waits;
   let launcherTitle = t("Screen-sharing AI ({label})", { label: viewport.label });
-  if (running) {
+  let launcherName = t("Open screen-sharing AI");
+  if (waits) {
+    launcherName = t("{n} {n:change waits|changes wait} for you", { n: openCards });
+    launcherTitle = t("{what} · Click to view", { what: launcherName });
+  } else if (running) {
+    launcherName = t("Screen-sharing AI is analyzing, click to expand");
     launcherTitle = t("Analyzing: {status} · Click to view", { status: statusText || t("Thinking…") });
   } else if (hasUnread) {
     launcherTitle = t("Screen-sharing AI finished analysis · Click to view results");
   }
   const box = winBox(place);
   // The ball stays while it shows a running turn, a card that waits for the reader or a result they have not read.
-  const stepsAway = away && !ballDragging && !running && !hasUnread && pendingCount === 0;
+  const stepsAway = away && !ballDragging && !running && !hasUnread && !waits;
   const ball = (
     <button
       type="button"
       id="coai-fab"
       ref={ballRef}
-      className={`coai-fab${drawn ? " under" : ""}${stepsAway ? " away" : ""}${running ? " is-running" : ""}${ballDragging ? " dragging" : ""}`}
+      className={`coai-fab${drawn ? " under" : ""}${stepsAway ? " away" : ""}${works ? " is-running" : ""}${ballDragging ? " dragging" : ""}`}
       style={{ top: ballTop(place), right: box.right }}
       title={`${launcherTitle}\n${t("Drag up or down to move it")}`}
-      aria-label={running ? t("Screen-sharing AI is analyzing, click to expand") : t("Open screen-sharing AI")}
+      aria-label={launcherName}
       aria-expanded={open}
       aria-controls={drawn ? "coai-win" : undefined}
       aria-hidden={drawn || undefined}
@@ -525,8 +498,13 @@ export function FloatingAiDock({
       onPointerDown={onBallDown}
       onClick={onBallClick}
     >
-      {running && <span className="coai-fab-ring" aria-hidden="true" />}
-      {!running && hasUnread && !open && <span className="coai-fab-unread" aria-hidden="true" />}
+      {works && <span className="coai-fab-ring" aria-hidden="true" />}
+      {waits && !open && (
+        <span className="ai-side-mark is-waiting coai-fab-waits" aria-hidden="true">
+          {openCards}
+        </span>
+      )}
+      {!running && !waits && hasUnread && !open && <span className="coai-fab-unread" aria-hidden="true" />}
       <SparkleIcon size={16} />
     </button>
   );
@@ -624,7 +602,7 @@ export function FloatingAiDock({
           {shareVision && previewVision && <div className="coai-vision-preview">{viewport.summary}</div>}
         </div>
 
-        <div className="coai-body" ref={bodyRef} onScroll={handleScroll}>
+        <div className="coai-body" {...scrollProps}>
           {!items.length && !running ? (
             <div className="coai-empty">
               <div className="coai-empty-tip">
@@ -637,15 +615,7 @@ export function FloatingAiDock({
                     )}
               </div>
               {viewport.suggestions.map((s) => (
-                <button
-                  key={s.title}
-                  type="button"
-                  className="coai-suggest"
-                  onClick={() => {
-                    autoScrollRef.current = true;
-                    actions.send(s.prompt);
-                  }}
-                >
+                <button key={s.title} type="button" className="coai-suggest" onClick={() => actions.send(s.prompt)}>
                   <span>{s.title}</span>
                   <ArrowIcon dir="upRight" />
                 </button>
@@ -657,10 +627,7 @@ export function FloatingAiDock({
                   type="button"
                   className="coai-suggest"
                   data-dash-prompt
-                  onClick={() => {
-                    autoScrollRef.current = true;
-                    actions.send(t(s.prompt));
-                  }}
+                  onClick={() => actions.send(t(s.prompt))}
                 >
                   <span>{t(s.title)}</span>
                   <ArrowIcon dir="upRight" />
@@ -668,40 +635,12 @@ export function FloatingAiDock({
               ))}
             </div>
           ) : (
-            <div className="ai-stream">
-              <AiMessages
-                threadId={snapshot.thread?.id || ""}
-                items={items}
-                running={running}
-                busyActionId={snapshot.busyActionId}
-                actions={actions}
-              />
-
-              {pendingCount >= 2 && (!running || waiting) && (
-                <AiBatchBar count={pendingCount} high={highCount} busy={batchBusy} actions={actions} />
-              )}
-
-              {running && streamText && (
-                <div className="ai-msg-bot">
-                  <div className="ai-output">
-                    <MarkdownView text={streamText} streaming />
-                  </div>
-                </div>
-              )}
-              {running && (statusText || !streamText) && (
-                <div className="ai-status-bar">
-                  {!awaitingUser && <i className="ai-spinner" />}
-                  <span>{awaitingUser ? t("Waiting for your confirmation…") : statusText || t("Thinking…")}</span>
-                </div>
-              )}
-
-              <AiHeldMessages threadId={snapshot.thread?.id || ""} items={heldMessages} />
-              <AiFailure error={snapshot.thread?.error || ""} items={items} running={running} actions={actions} />
-            </div>
+            <AiStream snapshot={snapshot} actions={actions} />
           )}
         </div>
 
         <div className="coai-dock">
+          <ToLatest below={below} running={running} onClick={toEnd} />
           <AiStorageNotice fault={snapshot.storage} />
           <div className={`ai-box${att.dragging ? " dropping" : ""}`}>
             <AttachTray att={att} snapshot={snapshot} actions={actions} />

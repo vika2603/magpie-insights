@@ -1,15 +1,13 @@
-import type React from "react";
 import { useEffect, useRef } from "react";
 import { t } from "../../shared/i18n";
-import { useLiveText } from "../aiLive";
 import { AttachButton, AttachTray, canSendImages } from "../components/AiAttach";
 import { ContextMeter } from "../components/AiContext";
 import { AiStorageNotice } from "../components/AiStorageNotice";
-import { AiBatchBar, AiFailure, AiHeldMessages, AiMessages, pendingCards } from "../components/AiThread";
+import { AiStream, ToLatest } from "../components/AiThread";
 import { ArrowIcon, ChevronIcon } from "../components/Icons";
-import { MarkdownView } from "../components/MarkdownView";
 import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
 import { useComposer } from "../useComposer";
+import { useFollowBottom } from "../useFollowBottom";
 
 interface AiChatViewProps {
   snapshot: AiBridgeSnapshot;
@@ -18,36 +16,9 @@ interface AiChatViewProps {
 
 export function AiChatView({ snapshot, actions }: AiChatViewProps) {
   const { att, input, submit } = useComposer({ snapshot, actions, maxHeight: 140 });
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const autoScrollRef = useRef(true);
-  const lastScrollTopRef = useRef(0);
-  const lastForceSeqRef = useRef(snapshot.scrollForceSeq);
-
-  const { text: streamText, status: statusText } = useLiveText(snapshot.live);
+  const { boxRef, scrollProps, below, toEnd, stay } = useFollowBottom(snapshot);
   const items = snapshot.thread?.items || [];
   const running = snapshot.running;
-  // While the turn waits for a decision on its cards, a message declines them and the turn goes on with it.
-  const waiting = running && Boolean(snapshot.thread?.waiting);
-  // Once a card is confirmed, the status line follows its execution until the turn waits again.
-  const awaitingUser =
-    waiting && !items.some((x) => x.role === "action" && (x.status === "running" || x.status === "queued"));
-  const { count: pendingCount, high: highCount } = pendingCards(items);
-  const batchBusy = Boolean(snapshot.busyActionId);
-  const heldMessages = snapshot.thread?.held || [];
-
-  // Sending a message always scrolls to the bottom; streamed deltas follow the bottom only while the user has not scrolled up.
-  useEffect(() => {
-    const box = scrollRef.current;
-    if (!box) return;
-    if (snapshot.scrollForceSeq !== lastForceSeqRef.current) {
-      lastForceSeqRef.current = snapshot.scrollForceSeq;
-      autoScrollRef.current = true;
-    }
-    if (autoScrollRef.current) {
-      box.scrollTop = box.scrollHeight;
-      lastScrollTopRef.current = box.scrollTop;
-    }
-  }, [items.length, heldMessages.length, streamText, statusText, snapshot.scrollForceSeq, snapshot.thread?.id]);
 
   // The card an address points at (`card`, as the hub's event of an AI change links to it) is brought into view once
   // its thread shows, in place of the thread's end.
@@ -56,42 +27,16 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
   useEffect(() => {
     const key = `${snapshot.thread?.id}|${focusCard}`;
     if (!focusCard || focusedRef.current === key) return;
-    const el = scrollRef.current?.querySelector(".ai-action.is-focus");
+    const el = boxRef.current?.querySelector(".ai-action.is-focus");
     if (!el) return;
     focusedRef.current = key;
-    autoScrollRef.current = false;
+    stay();
     el.scrollIntoView({ block: "center" });
   }, [snapshot.thread?.id, focusCard, items.length]);
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (e.deltaY < 0) autoScrollRef.current = false;
-  };
-
-  const handleTouchStart = () => {
-    if (scrollRef.current) lastScrollTopRef.current = scrollRef.current.scrollTop;
-  };
-
-  const handleScroll = () => {
-    const box = scrollRef.current;
-    if (!box) return;
-    const cur = box.scrollTop;
-    const gap = box.scrollHeight - cur - box.clientHeight;
-    if (cur < lastScrollTopRef.current - 2) autoScrollRef.current = false;
-    else if (gap <= 20) autoScrollRef.current = true;
-    lastScrollTopRef.current = cur;
-  };
-
   return (
     <>
-      <div
-        className="ai-main"
-        id="ai-scroll"
-        ref={scrollRef}
-        onWheel={handleWheel}
-        onTouchStart={handleTouchStart}
-        onScroll={handleScroll}
-        {...att.dropProps}
-      >
+      <div className="ai-main" id="ai-scroll" {...scrollProps} {...att.dropProps}>
         <div className="ai-inner" id="ai-inner">
           {snapshot.packetText && (
             <section className="subscription-card">
@@ -129,10 +74,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
                     type="button"
                     className="ai-quick-row"
                     title={q.desc}
-                    onClick={() => {
-                      autoScrollRef.current = true;
-                      actions.send(q.prompt);
-                    }}
+                    onClick={() => actions.send(q.prompt)}
                   >
                     <div className="ai-quick-row-body">
                       <b>{q.title}</b>
@@ -146,48 +88,13 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
               </div>
             </div>
           ) : (
-            <div className="ai-stream">
-              <AiMessages
-                threadId={snapshot.thread?.id || ""}
-                items={items}
-                running={running}
-                busyActionId={snapshot.busyActionId}
-                actions={actions}
-                fullMeta
-                focusCard={focusCard}
-              />
-
-              {pendingCount >= 2 && (!running || waiting) && (
-                <AiBatchBar count={pendingCount} high={highCount} busy={batchBusy} actions={actions} />
-              )}
-
-              {streamText && (
-                <div className="ai-msg-bot">
-                  <div className="ai-output" id="ai-live-stream">
-                    <MarkdownView text={streamText} streaming />
-                  </div>
-                </div>
-              )}
-
-              {running && (
-                <div className="ai-status-bar">
-                  {!awaitingUser && <i className="ai-spinner" />}
-                  <span id="ai-live-status">
-                    {awaitingUser
-                      ? t("Waiting for your confirmation…")
-                      : statusText || t("Running ({model})…", { model: snapshot.model })}
-                  </span>
-                </div>
-              )}
-
-              <AiHeldMessages threadId={snapshot.thread?.id || ""} items={heldMessages} />
-              <AiFailure error={snapshot.thread?.error || ""} items={items} running={running} actions={actions} />
-            </div>
+            <AiStream snapshot={snapshot} actions={actions} fullMeta focusCard={focusCard} />
           )}
         </div>
       </div>
 
       <div className="ai-dock" {...att.dropProps}>
+        <ToLatest below={below} running={running} onClick={toEnd} />
         <div className="ai-dock-inner">
           <AiStorageNotice fault={snapshot.storage} />
           <div className={`ai-box${att.dragging ? " dropping" : ""}`}>

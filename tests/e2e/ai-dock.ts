@@ -15,7 +15,7 @@ import {
   setViewport,
   waitFor,
 } from "./harness.ts";
-import { ball, dropPrefixed, prefixedRows } from "./helpers.ts";
+import { ball, dropPrefixed, prefixedRows, saveThreads, shot, withAdmin } from "./helpers.ts";
 
 export function registerAiDockTests(): void {
   test("a wheel over the AI window scrolls the window only: never the page under it, at the conversation's ends or over its title bar", async () => {
@@ -531,5 +531,102 @@ export function registerAiDockTests(): void {
     );
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
+  });
+
+  test("scrolled up in a conversation, on the AI page and in the dock, it stays there while the reply comes, and a button over the composer says so and leads back to the end", async () => {
+    assert.ok(magpieStub);
+    const stub = magpieStub;
+    const at = Date.now();
+    const said = Array.from({ length: 12 }, (_, i) => [
+      { role: "user", text: `Question ${i}` },
+      { role: "assistant", text: `Answer ${i}.\n\nIt has a second paragraph.`, model: "claude-sonnet-5-5", ms: 900 },
+    ]).flat();
+    const messages = said.map(({ role, text }) => ({ role, content: text }));
+    const saved = { createdAt: at, updatedAt: at, running: false, error: "" };
+    const talk = { id: "10a6ca1c", title: "Long talk", model: "claude-sonnet-5-5", items: said, messages, ...saved };
+    await saveThreads([talk]);
+    const places = [
+      { name: "page", query: "view=ai", input: "ai-input", box: "#ai-scroll" },
+      { name: "dock", query: "view=usage&period=7d&coai=1", input: "coai-input", box: ".coai-body" },
+    ];
+    clearErrors();
+    await setViewport(1280, 640, false);
+    for (const { name, query, input, box } of places) {
+      let letGo = () => {};
+      stub.chatHold = new Promise<void>((r) => {
+        letGo = r;
+      });
+      try {
+        await goto(`http://127.0.0.1:${pluginPort}/?${query}&thread=10a6ca1c&lang=en&theme=light`);
+        await waitFor(() => evalIn<boolean>(`document.querySelectorAll("${box} .ai-msg-bot").length >= 12`));
+        const left = () =>
+          evalIn<number>(
+            `(() => { const b = document.querySelector("${box}"); return b.scrollHeight - b.scrollTop - b.clientHeight; })()`,
+          );
+        const button = () => evalIn<string | null>(`document.querySelector(".ai-latest")?.textContent ?? null`);
+        await waitFor(async () => (await left()) <= 1);
+        assert.equal(await button(), null, `${name}: at the end`);
+        await evalIn(`(() => {
+          const el = document.getElementById("${input}");
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, "answer when let go");
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        })()`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("${box} .ai-status-bar"))`));
+        await waitFor(async () => (await left()) <= 1);
+        await evalIn(`document.querySelector("${box}").scrollTop = 40`);
+        await waitFor(async () => (await button()) === "");
+        letGo();
+        await waitFor(async () => (await button()) === "New messages", 8000);
+        assert.equal(await evalIn<number>(`document.querySelector("${box}").scrollTop`), 40, `${name}: it stays`);
+        await shot(`latest-${name}-1280-light-en`);
+        await evalIn(`document.querySelector(".ai-latest").click()`);
+        await waitFor(async () => (await button()) === null && (await left()) <= 1);
+      } finally {
+        letGo();
+        stub.chatHold = null;
+      }
+    }
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("while a change waits for the reader's decision the closed dock's ball counts it instead of turning, and the list of conversations does too", async () => {
+    clearErrors();
+    const restore = withAdmin([]);
+    try {
+      await setViewport(1280, 800, false);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&coai=1&lang=en&theme=light`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("coai-input"))`));
+      await evalIn(`(() => {
+        const el = document.getElementById("coai-input");
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, "cap team-alpha at 2 concurrent requests");
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      })()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".coai-body .ai-action.pending"))`), 8000);
+      await evalIn(`document.querySelector('.coai-head [aria-label="Collapse"]').click()`);
+      await waitFor(() => evalIn<boolean>(`!document.getElementById("coai-win")`));
+      assert.deepEqual(
+        await evalIn(`(() => {
+          const b = document.getElementById("coai-fab");
+          return [b.textContent, b.getAttribute("aria-label"), b.title.split("\\n")[0], b.classList.contains("is-running"), Boolean(b.querySelector(".coai-fab-ring"))];
+        })()`),
+        ["1", "1 change waits for you", "1 change waits for you · Click to view", false, false],
+      );
+      await shot("ball-waits-1280-light-en");
+      await evalIn(`document.getElementById("coai-fab").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".coai-body .ai-action.pending"))`));
+      await evalIn(`document.querySelector(".coai-body .ai-action.pending .text.action").click()`);
+      await waitFor(
+        () =>
+          evalIn<boolean>(`document.querySelector(".coai-body").textContent.includes("Left team-alpha as it was.")`),
+        8000,
+      );
+      assert.equal(await evalIn(`document.querySelector("#coai-fab .coai-fab-waits")`), null);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      restore();
+    }
   });
 }

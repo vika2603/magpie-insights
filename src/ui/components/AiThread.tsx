@@ -1,15 +1,20 @@
-// The assistant's thread as the AI page and the dock show it: the finished messages, those the running turn has not
-// read yet, how the last turn ended, and the bar that confirms or cancels every pending action at once.
-import React, { memo } from "react";
+// The assistant's thread as the AI page and the dock show it: the finished messages, the reply under way and what the
+// turn does, the messages it has not read yet, how the last turn ended, and the bar that confirms or cancels every
+// pending action at once.
+import React, { memo, useRef } from "react";
 import { fmtTokens } from "../../shared/format";
 import { t } from "../../shared/i18n";
 import type { AiActionStatus, AiItem, AiNoticeItem, AiToolItem, AiUserItem } from "../../shared/types";
+import { useLiveText } from "../aiLive";
 import { fmtCompact, fmtMs } from "../format";
-import type { AiBridgeActions } from "../types";
+import { useTicking } from "../ticker";
+import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
+import type { Below } from "../useFollowBottom";
 import { ActionCard } from "./ActionCard";
 import { UserImages } from "./AiAttach";
 import { ChartView } from "./ChartView";
 import { DashboardView } from "./DashboardView";
+import { ArrowIcon } from "./Icons";
 import { MarkdownView } from "./MarkdownView";
 
 /** The busy id a "Confirm all" or "Cancel all" sets while it runs (useAiController). */
@@ -31,7 +36,7 @@ function ToolRow({ item }: { item: AiToolItem }) {
     <summary>
       <b>{item.plain || item.label}</b>
       <span>{item.summary}</span>
-      <span className="faint">{item.ms}ms</span>
+      <span className="faint">{fmtMs(item.ms)}</span>
     </summary>
   );
   if (!raw) return <div className="ai-tool">{summary}</div>;
@@ -104,7 +109,7 @@ function UserMessage({ threadId, item, held = false }: { threadId: string; item:
 }
 
 /** The messages sent while the turn runs, which it has not read yet. */
-export function AiHeldMessages({ threadId, items }: { threadId: string; items: readonly AiUserItem[] }) {
+function HeldMessages({ threadId, items }: { threadId: string; items: readonly AiUserItem[] }) {
   if (!items.length) return null;
   return (
     <>
@@ -126,7 +131,7 @@ function canContinue(items: readonly AiItem[]): boolean {
 }
 
 /** Why the last turn failed, and the button that goes on from there, called Retry where the turn got nowhere. */
-export function AiFailure({
+function Failure({
   error,
   items,
   running,
@@ -156,7 +161,7 @@ export function AiFailure({
  * so they are not reconciled once per chunk. With `fullMeta`, a reply's meta line marks its counts as tokens and ends
  * in the time it came.
  */
-export const AiMessages = memo(function AiMessages({
+const Messages = memo(function Messages({
   threadId,
   items,
   running,
@@ -258,7 +263,7 @@ export const AiMessages = memo(function AiMessages({
 });
 
 /** Confirms or cancels the thread's `count` pending actions at once; Confirm all leaves the `high`-risk ones out. */
-export function AiBatchBar({
+function BatchBar({
   count,
   high,
   busy,
@@ -293,7 +298,7 @@ export function AiBatchBar({
  * The thread's pending action cards that can be confirmed, and of those the high-risk ones "Confirm all" leaves out. A
  * card that cannot run is only canceled, on its own or with Cancel all.
  */
-export function pendingCards(items: readonly AiItem[]): { count: number; high: number } {
+function pendingCards(items: readonly AiItem[]): { count: number; high: number } {
   let count = 0;
   let high = 0;
   for (const x of items)
@@ -302,4 +307,103 @@ export function pendingCards(items: readonly AiItem[]): { count: number; high: n
       if (x.change?.risk === "high") high++;
     }
   return { count, high };
+}
+
+/** What the thread's turn is at. */
+export function turnState({ thread, running }: AiBridgeSnapshot) {
+  const items = thread?.items ?? [];
+  // While the turn waits for a decision on its cards, a message declines them and the turn goes on with it.
+  const waiting = running && Boolean(thread?.waiting);
+  let open = 0;
+  let executing = false;
+  for (const x of items) {
+    if (x.role !== "action") continue;
+    if (x.status === "pending") open++;
+    if (x.status === "running" || x.status === "queued") executing = true;
+  }
+  return {
+    items,
+    waiting,
+    /** The turn stands still until the user decides; once a card is confirmed, it follows that card's execution. */
+    awaitingUser: waiting && !executing,
+    /** Cards the user has not decided, those that cannot run included. */
+    open,
+  };
+}
+
+/** Seconds a step takes before its time shows. */
+const SLOW_STEP = 3;
+
+/** What the running turn does now, and for how long once that takes a while. */
+function StatusRow({ text, awaitingUser }: { text: string; awaitingUser: boolean }) {
+  const step = useRef({ text, at: Date.now() });
+  if (step.current.text !== text) step.current = { text, at: Date.now() };
+  const { at } = step.current;
+  const seconds = useTicking((now) => Math.floor((now - at) / 1000));
+  return (
+    <div className="ai-status-bar">
+      {!awaitingUser && <i className="ai-spinner" />}
+      <span id="ai-live-status">{text}</span>
+      {!awaitingUser && seconds >= SLOW_STEP && <span className="ai-status-time">{t("{n}s", { n: seconds })}</span>}
+    </div>
+  );
+}
+
+/** The thread's messages and its running turn. `fullMeta` and `focusCard` are as Messages takes them. */
+export function AiStream({
+  snapshot,
+  actions,
+  fullMeta,
+  focusCard,
+}: {
+  snapshot: AiBridgeSnapshot;
+  actions: AiBridgeActions;
+  fullMeta?: boolean;
+  focusCard?: string;
+}) {
+  const { text, status } = useLiveText(snapshot.live);
+  const { thread, running, busyActionId } = snapshot;
+  const { items, waiting, awaitingUser } = turnState(snapshot);
+  const { count, high } = pendingCards(items);
+  const threadId = thread?.id || "";
+  let doing = status || (text ? t("Replying…") : t("Running ({model})…", { model: snapshot.model }));
+  if (awaitingUser) doing = t("Waiting for your confirmation…");
+  return (
+    <div className="ai-stream">
+      <Messages
+        threadId={threadId}
+        items={items}
+        running={running}
+        busyActionId={busyActionId}
+        actions={actions}
+        fullMeta={fullMeta}
+        focusCard={focusCard}
+      />
+      {count >= 2 && (!running || waiting) && (
+        <BatchBar count={count} high={high} busy={Boolean(busyActionId)} actions={actions} />
+      )}
+      {running && text && (
+        <div className="ai-msg-bot">
+          <div className="ai-output" id="ai-live-stream">
+            <MarkdownView text={text} streaming />
+          </div>
+        </div>
+      )}
+      {running && <StatusRow text={doing} awaitingUser={awaitingUser} />}
+      <HeldMessages threadId={threadId} items={thread?.held || []} />
+      <Failure error={thread?.error || ""} items={items} running={running} actions={actions} />
+    </div>
+  );
+}
+
+/** Over the composer while the reader is up in the conversation: the way back to its end, and what goes on there. */
+export function ToLatest({ below, running, onClick }: { below: Below; running: boolean; onClick: () => void }) {
+  if (!below) return null;
+  const label = t("Go to the latest message");
+  return (
+    <button type="button" className="ai-latest" aria-label={label} title={label} onClick={onClick}>
+      {below === "new" && <span>{running ? t("Replying…") : t("New messages")}</span>}
+      <ArrowIcon dir="down" />
+    </button>
+  );
 }
