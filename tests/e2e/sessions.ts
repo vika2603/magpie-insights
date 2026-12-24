@@ -351,6 +351,52 @@ export function registerSessionsTests(): void {
     assert.deepEqual(consoleErrors, []);
   });
 
+  test("a strip with more questions than fit keeps its bars wide enough to point at, scrolls to the question gone to, and marks the costliest on its scrollbar", async () => {
+    clearErrors();
+    await withQuestions(async () => {
+      await openSession("sess-asked-01");
+      await setViewport(320, 800, false);
+      const strip = () =>
+        evalIn<{ bar: number; left: number; inView: number[]; marks: string[] }>(`(() => {
+          const box = document.querySelector(".sp-bars");
+          const room = box.getBoundingClientRect();
+          const bars = [...box.children].map((x) => x.getBoundingClientRect());
+          return {
+            bar: bars[0].width,
+            left: box.scrollLeft,
+            inView: bars.flatMap((r, k) => (r.left >= room.left - 1 && r.right <= room.right + 1 ? [k] : [])),
+            marks: [...document.querySelectorAll(".sp-dearest > i")].map((x) => x.style.left).slice(0, 2),
+          };
+        })()`);
+      await waitFor(async () => (await strip()).marks.length > 0);
+      const start = await strip();
+      assert.deepEqual([start.bar, start.left, start.inView[0], start.inView.includes(29)], [10, 0, 0, false]);
+      assert.deepEqual(
+        start.marks,
+        [`${(3.5 / 30) * 100}%`, `${(20.5 / 30) * 100}%`].map((x) => `${Number.parseFloat(x).toFixed(4)}%`),
+      );
+
+      await evalIn(`document.querySelector(".sp-bars").focus()`);
+      await press("End");
+      await waitFor(async () => (await strip()).inView.includes(29));
+      await waitFor(async () => (await atQuestion(29)).here === 29);
+
+      // A bar is found by its place on screen, wherever the strip is scrolled to.
+      const at = await evalIn<{ x: number; y: number }>(`(() => {
+        const r = document.querySelectorAll(".sp-bars > i")[25].getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + 4 };
+      })()`);
+      for (const type of ["mousePressed", "mouseReleased"])
+        await cdp?.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 }, pageSession);
+      await waitFor(async () => (await atQuestion(25)).here === 25);
+      await evalIn(`document.querySelector(".sp-bars").focus()`);
+      await press("Home");
+      await waitFor(async () => (await strip()).left === 0);
+    });
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
   test("the steps between two messages fold into a line that names the tools that ran most, and stay open as earlier pages come above them", async () => {
     clearErrors();
     await withQuestions(async () => {

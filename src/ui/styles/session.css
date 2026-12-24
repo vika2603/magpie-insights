@@ -102,6 +102,7 @@
 
 /* ---- The questions, each a bar as high as its cost; the strip stays in view over the conversation ---- */
 .sp-asked {
+  --sp-bar-h: 36px;
   position: sticky;
   top: 0;
   z-index: 2;
@@ -115,19 +116,43 @@
 }
 .sp-bars {
   display: flex;
-  height: 36px;
+  /* the bars, and under them the room of a scrollbar, there or not */
+  height: calc(var(--sp-bar-h) + 5px);
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
   border-radius: 4px;
   cursor: pointer;
-  touch-action: pan-y;
+}
+.sp-bars::-webkit-scrollbar {
+  height: 5px;
+}
+.sp-bars::-webkit-scrollbar-thumb {
+  border-width: 1px 0 0;
 }
 .sp-bars > i {
-  flex: 1 1 0;
-  min-width: 0;
+  /* wide enough to point at: more questions than fit are scrolled to */
+  flex: 1 0 10px;
   max-width: 22px;
+  height: var(--sp-bar-h);
+  box-sizing: border-box;
   display: flex;
   align-items: flex-end;
   /* the gap between bars is part of each, so that every place in the strip belongs to one */
-  padding-right: clamp(0px, 12%, 2px);
+  padding-right: 2px;
+}
+/* On the scrollbar, where the questions that cost most are */
+.sp-dearest {
+  position: absolute;
+  inset: calc(var(--sp-bar-h) + 9px) 0 auto;
+  height: 4px;
+  pointer-events: none;
+}
+.sp-dearest > i {
+  position: absolute;
+  width: 2px;
+  height: 100%;
+  margin-left: -1px;
+  background: var(--fg-2);
 }
 .sp-bars > i > b {
   flex: 1;
@@ -142,7 +167,7 @@
   background: var(--accent);
 }
 .sp-asked-line {
-  margin: 5px 0 0;
+  margin: 0;
   height: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -467,8 +492,8 @@
   .sp-top > .text > span {
     display: none;
   }
-  .sp-bars {
-    height: 44px;
+  .sp-asked {
+    --sp-bar-h: 44px;
   }
   .sp-turn {
     grid-template-columns: 58px minmax(0, 1fr) auto;

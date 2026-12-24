@@ -1,12 +1,18 @@
-// The questions of a session as a strip of bars, each as high as what the question cost: the reader sees at once which
-// of them the money went to, and goes to one with a click or the arrow keys.
+// The questions of a session as a strip of bars, the higher the more the question cost: the reader sees at once which of
+// them the money went to, and goes to one with a click or the arrow keys. Heights go by the square root of the cost, so
+// that beside one question of $50 those of $0.10 and $1 still differ. A strip with more questions than fit scrolls
+// sideways, along with the conversation, and marks the costliest on its scrollbar.
 import type React from "react";
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { SessionQuestion, SessionQuestions } from "../../shared/session";
 import { fmtCount, fmtPct } from "../format";
+import { useSize } from "../useSize";
 import { askedAt, spentOn } from "./SessionParts";
 import { type Loaded, SESSION_SCROLL, SESSION_STRIP, topOf } from "./useSession";
+
+/** Questions marked on the scrollbar of a strip that scrolls. */
+const DEAREST = 10;
 
 /**
  * The question whose part of the conversation is at the pane's top, or -1; `shown` changes with what the conversation
@@ -112,22 +118,52 @@ export const EmptyStrip = () => (
   </div>
 );
 
+/** Scrolls `box` to have its bar `k` in the middle when it is out of view or about to be. */
+function follow(box: HTMLElement, k: number, smooth: boolean): void {
+  const bar = box.children[k]?.getBoundingClientRect();
+  if (!bar) return;
+  const left = bar.left - box.getBoundingClientRect().left;
+  const edge = 2 * bar.width;
+  if (left >= edge && left + bar.width <= box.clientWidth - edge) return;
+  const still = !smooth || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  box.scrollTo({
+    left: box.scrollLeft + left - (box.clientWidth - bar.width) / 2,
+    behavior: still ? "instant" : "smooth",
+  });
+}
+
 export function QuestionStrip({ asked, here, dated, onGo }: QuestionStripProps) {
-  const barsRef = useRef<HTMLDivElement | null>(null);
-  /** The question under the pointer. */
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  /** The question under the pointer, and where the pointer is. */
   const [over, setOver] = useState(-1);
+  const xRef = useRef(0);
   const { questions } = asked;
   const last = questions.length - 1;
   const most = Math.max(...questions.map((q) => q.cost)) || 1;
   const now = Math.max(here, 0);
 
-  // The bars are of one width, so the nearest one is told from the place alone, however thin they are.
-  const under = (e: React.MouseEvent): number => {
-    const bars = barsRef.current?.children;
+  const { w } = useSize(box, false);
+  const scrolls = box !== null && w > 0 && box.scrollWidth > w;
+  const dearest = scrolls
+    ? [...questions]
+        .filter((q) => q.cost > 0)
+        .sort((a, b) => b.cost - a.cost)
+        .slice(0, DEAREST)
+    : [];
+  const placedRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!box || !scrolls) return;
+    follow(box, now, placedRef.current);
+    placedRef.current = true;
+  }, [box, scrolls, now]);
+
+  // The bars are of one width, so the one at a place is told from the place alone.
+  const under = (x: number): number => {
+    const bars = box?.children;
     if (!bars?.length) return 0;
     const left = bars[0].getBoundingClientRect().left;
     const width = bars[last].getBoundingClientRect().right - left;
-    return Math.max(0, Math.min(last, Math.floor(((e.clientX - left) / width) * questions.length)));
+    return Math.max(0, Math.min(last, Math.floor(((x - left) / width) * questions.length)));
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
     const to = { ArrowLeft: now - 1, ArrowRight: now + 1, Home: 0, End: last }[e.key];
@@ -139,7 +175,7 @@ export function QuestionStrip({ asked, here, dated, onGo }: QuestionStripProps) 
   return (
     <div className={SESSION_STRIP}>
       <div
-        ref={barsRef}
+        ref={setBox}
         className="sp-bars"
         role="slider"
         tabIndex={0}
@@ -148,9 +184,13 @@ export function QuestionStrip({ asked, here, dated, onGo }: QuestionStripProps) 
         aria-valuemax={questions.length}
         aria-valuenow={now + 1}
         aria-valuetext={lineOf(questions[now], dated)}
-        onPointerMove={(e) => setOver(under(e))}
+        onPointerMove={(e) => {
+          xRef.current = e.clientX;
+          setOver(under(e.clientX));
+        }}
         onPointerLeave={() => setOver(-1)}
-        onClick={(e) => onGo(under(e))}
+        onScroll={() => over >= 0 && setOver(under(xRef.current))}
+        onClick={(e) => onGo(under(e.clientX))}
         onKeyDown={onKeyDown}
       >
         {questions.map((q) => (
@@ -158,10 +198,17 @@ export function QuestionStrip({ asked, here, dated, onGo }: QuestionStripProps) 
             key={q.at}
             className={[q.at === here && "here", q.at === over && "over"].filter(Boolean).join(" ") || undefined}
           >
-            <b style={{ height: `${(q.cost / most) * 100}%` }} />
+            <b style={{ height: `${Math.sqrt(q.cost / most) * 100}%` }} />
           </i>
         ))}
       </div>
+      {scrolls && (
+        <div className="sp-dearest" aria-hidden="true">
+          {dearest.map((q) => (
+            <i key={q.at} style={{ left: `${((q.at + 0.5) / questions.length) * 100}%` }} />
+          ))}
+        </div>
+      )}
       <p className="sp-asked-line">{over >= 0 ? lineOf(questions[over], dated) : summaryOf(asked)}</p>
     </div>
   );
