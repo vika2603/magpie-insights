@@ -1474,4 +1474,111 @@ export function registerAiPageTests(): void {
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
   });
+
+  test("a reply's lists, quote, code and links read as written, wide and on a phone; its code can be copied, and in magpie's frame, which opens no links, so can an address", async () => {
+    clearErrors();
+    const now = Date.now();
+    const text = [
+      "Two ways to cut the cost, *cheapest first*:",
+      "",
+      "1. Move `team-alpha` to a smaller model:",
+      "   - its long sessions, see [the routing docs](https://docs.example/routing)",
+      "   - ~~its batch jobs~~ (already moved)",
+      "2. Lower the limit:",
+      "",
+      "   ```sh",
+      "   magpie keys limit team-alpha --daily 20 --note 'a line far longer than any phone is wide, so it scrolls in its box'",
+      "   ```",
+      "",
+      "- [x] read the week",
+      "- [ ] change a route",
+      "",
+      "> A limit takes effect with the next request.",
+      "",
+      "| Command | For |",
+      "| --- | :-: |",
+      "| `magpie log \\| tail` | the log |",
+    ].join("\n");
+    const talk = {
+      id: "10a6ca1e",
+      title: "Cut the cost",
+      model: "claude-sonnet-5-5",
+      items: [
+        { role: "user", text: "How do I cut the cost?" },
+        { role: "assistant", text, model: "claude-sonnet-5-5", ms: 4000 },
+      ],
+      messages: [{ role: "user", content: "How do I cut the cost?" }],
+      createdAt: now,
+      updatedAt: now,
+      running: false,
+      error: "",
+    };
+    await saveThreads([talk]);
+    const code = `magpie keys limit team-alpha --daily 20 --note 'a line far longer than any phone is wide, so it scrolls in its box'`;
+    const copied = (sid?: string) => evalIn<string>(`window.__copied ?? ""`, sid);
+    const watchCopy = (sid?: string) =>
+      evalIn(
+        `(() => { document.execCommand = (cmd) => { window.__copied = document.body.lastElementChild.value; return cmd === "copy"; }; })()`,
+        sid,
+      );
+    const said = (sid?: string) => evalIn<string>(`document.querySelector(".toast")?.textContent ?? ""`, sid);
+    for (const [width, lang, theme] of [
+      [1316, "en", "light"],
+      [390, "zh", "dark"],
+    ] as const) {
+      const at = `${width} ${lang} ${theme}`;
+      const tk = encodeURIComponent(theme === "dark" ? DARK_TK : LIGHT_TK);
+      await setViewport(width, 844, width < 500);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=ai&thread=10a6ca1e&lang=${lang}&theme=${theme}&tk=${tk}`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-output table"))`));
+      const seen = await evalIn(`(() => {
+        const out = document.querySelector(".ai-stream .ai-output");
+        const box = document.getElementById("ai-scroll");
+        const link = out.querySelector("a");
+        return {
+          blocks: [...out.children].map((x) => x.tagName),
+          nested: [...out.querySelectorAll("ol > li")].map((li) => [...li.children].map((x) => x.tagName)),
+          struck: out.querySelector("del").textContent,
+          ticked: [...out.querySelectorAll(".md-task > input")].map((x) => x.checked),
+          link: [link.textContent, link.href, link.target, link.rel],
+          cell: out.querySelector("td").textContent,
+          wide: box.scrollWidth - box.clientWidth,
+          codeScrolls: out.querySelector("pre").scrollWidth > out.querySelector("pre").clientWidth,
+        };
+      })()`);
+      assert.deepEqual(
+        seen,
+        {
+          blocks: ["P", "OL", "UL", "BLOCKQUOTE", "DIV"],
+          nested: [["CODE", "UL"], ["DIV"]],
+          struck: "its batch jobs",
+          ticked: [true, false],
+          link: ["the routing docs", "https://docs.example/routing", "_blank", "noopener noreferrer"],
+          cell: "magpie log | tail",
+          wide: 0,
+          codeScrolls: width < 500,
+        },
+        at,
+      );
+      await shot(`markdown-${width}-${theme}-${lang}`);
+      await watchCopy();
+      await evalIn(`document.querySelector(".md-code-bar button").click()`);
+      assert.equal(await copied(), code, at);
+      await waitFor(
+        async () => (await said()) === (lang === "zh" ? "\u5df2\u590d\u5236\u4ee3\u7801" : "Copied the code"),
+      );
+    }
+
+    await setViewport(1280, 800, false);
+    await goto(`http://127.0.0.1:${proxyPort}/host?view=ai&thread=10a6ca1e`);
+    const sid = await waitFor(() => frameWhere(`Boolean(document.querySelector(".ai-output .md-link"))`), 8000);
+    await watchCopy(sid);
+    assert.equal(await evalIn(`document.querySelectorAll(".ai-output a").length`, sid), 0);
+    await evalIn(`document.querySelector(".ai-output .md-link").click()`, sid);
+    assert.equal(await copied(sid), "https://docs.example/routing");
+    await waitFor(async () => (await said(sid)) === "Copied the address: open it in a browser");
+    await shot("markdown-framed");
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
 }

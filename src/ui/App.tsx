@@ -6,6 +6,7 @@ import { useFileDropGuard } from "./components/AiAttach";
 import { ContextMenu } from "./components/AiContext";
 import { CalendarPop } from "./components/CalendarPop";
 import { FloatingAiDock } from "./components/FloatingAiDock";
+import { CopyText } from "./components/MarkdownView";
 import { PAGE_MENU, PageFooter, PageHeader, PageMenu } from "./components/PageChrome";
 import { CopyFallbackPop, PickerPop } from "./components/Popovers";
 import { ToastLayer } from "./components/Primitives";
@@ -221,7 +222,7 @@ export function App() {
   const magpieSlow = useMagpieSlow(state, refreshShown, queryRef);
 
   return (
-    <>
+    <CopyText value={copyText}>
       <PageHeader
         steps={steps}
         current={loading?.view || state.view}
@@ -381,6 +382,6 @@ export function App() {
 
       <TooltipHost />
       <ToastLayer text={toast.text} action={toast.action} />
-    </>
+    </CopyText>
   );
 }

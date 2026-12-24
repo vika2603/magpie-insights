@@ -59,13 +59,13 @@ function render(script, text, limitMs = 3000) {
 
 test("a bold run streaming in without its closing ** yet parses in linear time, and code in bold still renders as code", async () => {
   const script = await rendererScript();
-  const open = await render(script, `**${" `a`".repeat(40)} end`);
+  const open = await render(script, `**x${" `a`".repeat(40)} end`);
   assert.ok(open.ms < 50, `${open.ms.toFixed(1)} ms`);
-  assert.equal(open.html, `<p>**${" <code>a</code>".repeat(40)} end</p>`);
+  assert.equal(open.html, `<p>**x${" <code>a</code>".repeat(40)} end</p>`);
 
-  const closed = await render(script, `**${" `a`".repeat(40)} end**`);
+  const closed = await render(script, `**x${" `a`".repeat(40)} end**`);
   assert.ok(closed.ms < 50, `${closed.ms.toFixed(1)} ms`);
-  assert.equal(closed.html, `<p><strong>${" <code>a</code>".repeat(40)} end</strong></p>`);
+  assert.equal(closed.html, `<p><strong>x${" <code>a</code>".repeat(40)} end</strong></p>`);
 
   const { html } = await render(script, "Run **the `npm run check` script** first, then **`<b>x</b>` and `y`**.");
   assert.equal(

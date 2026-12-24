@@ -1,44 +1,64 @@
-import React, { memo, useLayoutEffect, useRef, useState } from "react";
+import type React from "react";
+import { createContext, memo, useContext, useLayoutEffect, useRef, useState } from "react";
+import { t } from "../../shared/i18n";
+import { type Block, type Cell, type Inline, type ListItem, parseMarkdown } from "../../shared/markdown";
 
-// A code span binds before bold, as in CommonMark: a bold run may hold one, and `**` inside one is text. Inside a
-// bold run each character matches one way only, a backtick as a code span's start or else (by the lookahead) as
-// text, so a run still missing its closing `**`, as while a reply streams, fails in linear time.
-const INLINE = /`[^`\n]+`|\*\*(?:`[^`\n]+`|`(?![^`\n]+`)|[^*`\n])+?\*\*/g;
+/** Copies a text for the reader, with what it is for the message that says so; null where the page offers no copy. */
+export const CopyText = createContext<((text: string, btn: HTMLElement | null, what: string) => void) | null>(null);
 
-function renderInline(text: string): React.ReactNode[] {
-  const out: React.ReactNode[] = [];
-  const re = new RegExp(INLINE);
-  let last = 0;
-  let match: RegExpExecArray | null;
-  let k = 0;
-  while ((match = re.exec(text)) !== null) {
-    if (match.index > last) out.push(text.slice(last, match.index));
-    const tok = match[0];
-    if (tok.startsWith("`")) {
-      out.push(<code key={k++}>{tok.slice(1, -1)}</code>);
-    } else {
-      out.push(<strong key={k++}>{renderInline(tok.slice(2, -2))}</strong>);
-    }
-    last = match.index + tok.length;
-  }
-  if (last < text.length) out.push(text.slice(last));
-  return out;
+/** magpie shows the page in a frame that may open nothing, so a link there is copied to be opened in a browser. */
+const FRAMED = typeof window !== "undefined" && window.parent !== window;
+
+function Link({ href, children }: { href: string; children: React.ReactNode }) {
+  const copy = useContext(CopyText);
+  if (!FRAMED)
+    return (
+      <a href={href} title={href} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    );
+  if (!copy) return children;
+  return (
+    <button
+      type="button"
+      className="md-link"
+      title={t("{url}\nClick to copy the address", { url: href })}
+      onClick={(e) => copy(href, e.currentTarget, t("the address: open it in a browser"))}
+    >
+      {children}
+    </button>
+  );
 }
 
-const isTableStart = (lines: string[], idx: number): boolean =>
-  idx + 1 < lines.length && lines[idx].includes("|") && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[idx + 1]);
-
-const isSpecial = (lines: string[], idx: number): boolean =>
-  /^\s*(#{1,6}(\s|$)|```|---+\s*$|[-*]\s+|\d+\.\s+)/.test(lines[idx]) || isTableStart(lines, idx);
+const inline = (nodes: readonly Inline[]): React.ReactNode =>
+  nodes.map((x, k) => {
+    if (typeof x === "string") return x;
+    switch (x.type) {
+      case "br":
+        return <br key={k} />;
+      case "code":
+        return <code key={k}>{x.text}</code>;
+      case "link":
+        return (
+          <Link key={k} href={x.href}>
+            {inline(x.children)}
+          </Link>
+        );
+      default: {
+        const Tag = x.type;
+        return <Tag key={k}>{inline(x.children)}</Tag>;
+      }
+    }
+  });
 
 /** A figure such as 1,204, -3.5%, $12.40, 1.2K or 350ms; a dash stands for none. */
 const NUMBER_CELL = /^[-+~≈<>]?[$¥€£]?\d[\d,.]*\s?[%A-Za-z×]{0,3}$/;
 const EMPTY_CELL = /^(|-|—|–|n\/a)$/i;
 
-/** Columns whose every filled cell is a figure: they keep each figure on one line, right-aligned (td.n). */
-function numberColumns(head: string[], rows: string[][]): boolean[] {
-  return head.map((_, ci) => {
-    const cells = rows.map((r) => r[ci] ?? "").filter((c) => !EMPTY_CELL.test(c));
+/** Columns whose every filled cell is a figure, bold or not: they keep each on one line, right-aligned (td.n). */
+function numberColumns(columns: number, rows: readonly Cell[][]): boolean[] {
+  return Array.from({ length: columns }, (_, ci) => {
+    const cells = rows.map((r) => r[ci].text.replaceAll("**", "")).filter((c) => !EMPTY_CELL.test(c));
     return cells.length > 0 && cells.every((c) => NUMBER_CELL.test(c));
   });
 }
@@ -77,17 +97,18 @@ export function EdgeScroll({ className, children }: { className: string; childre
  * A reply's table. Its text cells wrap, so it fits a phone unless its columns are too many or a word too long; then
  * it scrolls sideways in its box, with the right edge fading while columns lie out of view there.
  */
-function MdTable({ head, rows }: { head: string[]; rows: string[][] }) {
-  const num = numberColumns(head, rows);
-  const n = (ci: number) => (num[ci] ? "n" : undefined);
+function MdTable({ head, align, rows }: Extract<Block, { type: "table" }>) {
+  const num = numberColumns(head.length, rows);
+  const look = (ci: number) =>
+    num[ci] ? { className: "n" } : { style: align[ci] && align[ci] !== "left" ? { textAlign: align[ci] } : undefined };
   return (
     <EdgeScroll className="md-table">
       <table>
         <thead>
           <tr>
             {head.map((c, ci) => (
-              <th key={ci} className={n(ci)}>
-                {renderInline(c)}
+              <th key={ci} {...look(ci)}>
+                {inline(c)}
               </th>
             ))}
           </tr>
@@ -96,8 +117,8 @@ function MdTable({ head, rows }: { head: string[]; rows: string[][] }) {
           {rows.map((r, ri) => (
             <tr key={ri}>
               {r.map((c, ci) => (
-                <td key={ci} className={n(ci)}>
-                  {renderInline(c)}
+                <td key={ci} {...look(ci)}>
+                  {inline(c.children)}
                 </td>
               ))}
             </tr>
@@ -108,148 +129,86 @@ function MdTable({ head, rows }: { head: string[]; rows: string[][] }) {
   );
 }
 
+function CodeBlock({ lang, text }: { lang: string; text: string }) {
+  const copy = useContext(CopyText);
+  return (
+    <div className="md-code">
+      {copy && text && (
+        <div className="md-code-bar">
+          <span>{lang}</span>
+          <button type="button" className="text" onClick={(e) => copy(text, e.currentTarget, t("the code"))}>
+            {t("Copy")}
+          </button>
+        </div>
+      )}
+      <pre>
+        <code>{text}</code>
+      </pre>
+    </div>
+  );
+}
+
+function Item({ item: { done, children } }: { item: ListItem }) {
+  // An item's first text stands beside its mark, without a paragraph's space.
+  const [first, ...rest] = children;
+  const lead = first?.type === "paragraph";
+  return (
+    <li className={done === undefined ? undefined : "md-task"}>
+      {done !== undefined && <input type="checkbox" checked={done} disabled readOnly />}
+      {lead && inline(first.children)}
+      <Blocks blocks={lead ? rest : children} />
+    </li>
+  );
+}
+
+function Blocks({ blocks }: { blocks: readonly Block[] }) {
+  return blocks.map((b, k) => {
+    switch (b.type) {
+      case "heading": {
+        const Tag = `h${b.level}` as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
+        return <Tag key={k}>{inline(b.children)}</Tag>;
+      }
+      case "paragraph":
+        return <p key={k}>{inline(b.children)}</p>;
+      case "code":
+        return <CodeBlock key={k} lang={b.lang} text={b.text} />;
+      case "rule":
+        return <hr key={k} />;
+      case "quote":
+        return (
+          <blockquote key={k}>
+            <Blocks blocks={b.children} />
+          </blockquote>
+        );
+      case "table":
+        return <MdTable key={k} {...b} />;
+      default: {
+        const items = b.items.map((x, ii) => <Item key={ii} item={x} />);
+        return b.start === null ? (
+          <ul key={k}>{items}</ul>
+        ) : (
+          <ol key={k} start={b.start}>
+            {items}
+          </ol>
+        );
+      }
+    }
+  });
+}
+
 interface MarkdownViewProps {
   text: string;
   streaming?: boolean;
 }
 
-/** Safe React Markdown renderer: no dangerouslySetInnerHTML, guarded against infinite loops, tolerates half-streamed lines.
- *  Memoized: a streamed chunk parses only the message it extends, not every finished one before it. */
+/**
+ * A text written by a model, drawn from its tree (shared/markdown.ts), never as HTML. Memoized: a streamed chunk parses
+ * only the message it extends, not every finished one before it.
+ */
 export const MarkdownView = memo(function MarkdownView({ text, streaming = false }: MarkdownViewProps) {
-  if (!text) return streaming ? <span className="ai-cursor" /> : null;
-  const lines = String(text).replace(/\r\n/g, "\n").split("\n");
-  const blocks: React.ReactNode[] = [];
-  let i = 0;
-  let k = 0;
-
-  while (i < lines.length) {
-    const before = i;
-    const line = lines[i];
-    const trimmed = line.trim();
-    if (!trimmed) {
-      i++;
-      continue;
-    }
-
-    if (/^```/.test(trimmed)) {
-      const code: string[] = [];
-      i++;
-      while (i < lines.length && !/^```/.test(lines[i].trim())) {
-        code.push(lines[i]);
-        i++;
-      }
-      if (i < lines.length) i++;
-      blocks.push(
-        <pre key={k++}>
-          <code>{code.join("\n")}</code>
-        </pre>,
-      );
-      continue;
-    }
-
-    if (/^---+$/.test(trimmed)) {
-      blocks.push(<hr key={k++} />);
-      i++;
-      continue;
-    }
-
-    const h = line.match(/^\s*(#{1,6})(?:\s+(.*))?$/);
-    if (h) {
-      const level = h[1].length;
-      const body = h[2] || "";
-      if (body) {
-        const content = renderInline(body);
-        if (level === 1) blocks.push(<h1 key={k++}>{content}</h1>);
-        else if (level === 2) blocks.push(<h2 key={k++}>{content}</h2>);
-        else if (level === 3) blocks.push(<h3 key={k++}>{content}</h3>);
-        else if (level === 4) blocks.push(<h4 key={k++}>{content}</h4>);
-        else if (level === 5) blocks.push(<h5 key={k++}>{content}</h5>);
-        else blocks.push(<h6 key={k++}>{content}</h6>);
-      }
-      i++;
-      continue;
-    }
-
-    if (line.includes("|") && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
-      const parseRow = (r: string) =>
-        r
-          .trim()
-          .replace(/^\||\|$/g, "")
-          .split("|")
-          .map((c) => c.trim());
-      const head = parseRow(line);
-      i += 2;
-      const rows: string[][] = [];
-      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
-        rows.push(parseRow(lines[i]));
-        i++;
-      }
-      blocks.push(<MdTable key={k++} head={head} rows={rows} />);
-      continue;
-    }
-
-    if (/^\s*[-*]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
-        const body = lines[i].replace(/^\s*[-*]\s+/, "");
-        if (body) items.push(body);
-        i++;
-      }
-      if (items.length) {
-        blocks.push(
-          <ul key={k++}>
-            {items.map((x, idx) => (
-              <li key={idx}>{renderInline(x)}</li>
-            ))}
-          </ul>,
-        );
-      }
-      continue;
-    }
-
-    if (/^\s*\d+\.\s+/.test(line)) {
-      const start = Number(line.match(/^\s*(\d+)\./)?.[1]) || 1;
-      const items: string[] = [];
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        const body = lines[i].replace(/^\s*\d+\.\s+/, "");
-        if (body) items.push(body);
-        i++;
-      }
-      if (items.length) {
-        blocks.push(
-          <ol key={k++} start={start}>
-            {items.map((x, idx) => (
-              <li key={idx}>{renderInline(x)}</li>
-            ))}
-          </ol>,
-        );
-      }
-      continue;
-    }
-
-    const para: string[] = [];
-    while (i < lines.length && lines[i].trim() && !isSpecial(lines, i)) {
-      para.push(lines[i]);
-      i++;
-    }
-    if (para.length) {
-      blocks.push(
-        <p key={k++}>
-          {para.map((pLine, idx) => (
-            <React.Fragment key={idx}>
-              {idx > 0 && <br />}
-              {renderInline(pLine)}
-            </React.Fragment>
-          ))}
-        </p>,
-      );
-    }
-    if (i === before) i++;
-  }
-
   return (
     <>
-      {blocks}
+      <Blocks blocks={parseMarkdown(text)} />
       {streaming && <span className="ai-cursor" />}
     </>
   );

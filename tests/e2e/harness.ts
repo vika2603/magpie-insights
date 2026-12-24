@@ -584,8 +584,8 @@ const setUp = async (): Promise<void> => {
       // image.copy and image.save, keeping each picture's size and its centre pixel in window.__images.
       const bridge = hostPage.searchParams.get("bridge") === "1";
       const origin = bridge ? `&_o=${encodeURIComponent(`http://127.0.0.1:${proxyPort}`)}` : "";
-      // `view`, `period`, `rows`, `cols` and `mode` pass on to the page.
-      const view = ["view", "period", "rows", "cols", "mode"]
+      // `view`, `period`, `rows`, `cols`, `mode` and `thread` pass on to the page.
+      const view = ["view", "period", "rows", "cols", "mode", "thread"]
         .filter((k) => hostPage.searchParams.has(k))
         .map((k) => `&${k}=${encodeURIComponent(hostPage.searchParams.get(k) || "")}`)
         .join("");
