@@ -89,6 +89,8 @@ interface Leaf {
   acc: Acc;
   /** Its part of the change. */
   weight: number;
+  /** Whether a cause found holds it. */
+  taken: boolean;
 }
 
 interface Dim {
@@ -97,7 +99,7 @@ interface Dim {
   index: Map<string, number>;
 }
 
-const recordsOf = ({ acc }: Leaf): number => acc.tries + acc.rejected;
+const recordsOf = (acc: Acc): number => acc.tries + acc.rejected;
 
 /** The records of one period as leaves; values new to `dims` are added to them. */
 function leavesOf({ tb, idx }: Rows, period: 0 | 1, dims: readonly Dim[]): Leaf[] {
@@ -121,7 +123,7 @@ function leavesOf({ tb, idx }: Rows, period: 0 | 1, dims: readonly Dim[]): Leaf[
     }
     const tuple = at.join();
     let leaf = leaves.get(tuple);
-    if (!leaf) leaves.set(tuple, (leaf = { at: [...at], period, acc: emptyAcc(), weight: 0 }));
+    if (!leaf) leaves.set(tuple, (leaf = { at: [...at], period, acc: emptyAcc(), weight: 0, taken: false }));
     to[0] = leaf.acc;
     add(to, tb, i);
   }
@@ -135,7 +137,10 @@ function sumOf(leaves: readonly Leaf[], period: 0 | 1): Acc {
   return sum;
 }
 
-/** The totals of one dimension's values within a slice, by the value's index; by period, the baseline first. */
+/**
+ * The totals of one dimension's values within a slice, by the value's index; by period, the baseline first. `records`
+ * counts every record, the others only those no cause holds yet.
+ */
 interface Tally {
   up: Float64Array;
   down: Float64Array;
@@ -148,10 +153,11 @@ function tallyOf(leaves: readonly Leaf[], d: number, size: number): Tally {
   const out: Tally = { up: zeros(), down: zeros(), calls: [zeros(), zeros()], records: [zeros(), zeros()] };
   for (const x of leaves) {
     const v = x.at[d];
+    out.records[x.period][v] += recordsOf(x.acc);
+    if (x.taken) continue;
+    out.calls[x.period][v] += x.acc.calls;
     if (x.weight > 0) out.up[v] += x.weight;
     else out.down[v] -= x.weight;
-    out.calls[x.period][v] += x.acc.calls;
-    out.records[x.period][v] += recordsOf(x);
   }
   return out;
 }
@@ -160,6 +166,8 @@ function tallyOf(leaves: readonly Leaf[], d: number, size: number): Tally {
 type Slice = { dim: number; value: number }[];
 
 interface SliceLimits {
+  /** Records of each period. */
+  all: [number, number];
   /** The least a slice's part of the change may be. */
   floor: number;
   /** Requests it needs in one of the periods. */
@@ -169,14 +177,16 @@ interface SliceLimits {
 }
 
 /**
- * The slice of `live` that explains most, null when none reaches the limits. It scores its part of the change, less
- * what moved the other way within it, and nothing where it holds every record of both periods: that says no more than
- * the change itself. A slice within another can score no more than the larger of the rises and the falls there, so
+ * The slice that explains most of what no cause holds yet, null when none reaches the limits. It scores its part of the
+ * change, less what moved the other way within it, and nothing where it holds every record of both periods: that says
+ * no more than the change itself. A slice within another can score no more than the larger of the rises and the falls there, so
  * most combinations are never read.
  */
-function bestSlice(live: readonly Leaf[], dims: readonly Dim[], { floor, minCalls, named }: SliceLimits): Slice | null {
-  const all = [0, 0];
-  for (const x of live) all[x.period] += recordsOf(x);
+function bestSlice(
+  leaves: readonly Leaf[],
+  dims: readonly Dim[],
+  { all, floor, minCalls, named }: SliceLimits,
+): Slice | null {
   const shareOf = (n: number, period: 0 | 1): number => (all[period] ? n / all[period] : 1);
   let best: Slice | null = null;
   let bestScore = 0;
@@ -212,7 +222,7 @@ function bestSlice(live: readonly Leaf[], dims: readonly Dim[], { floor, minCall
         if ((bounds.get(value) ?? 0) > bestScore) search(group, [...slice, { dim, value }]);
     }
   };
-  search(live, []);
+  search(leaves, []);
   return best;
 }
 
@@ -246,6 +256,7 @@ export function explain(rows: Rows, prevRows: Rows, metric: Metric, filters: Fil
   }
   const larger = Math.max(Math.abs(before), Math.abs(now));
   const limits: SliceLimits = {
+    all: [recordsOf(totals[0]), recordsOf(totals[1])],
     floor: MIN_SHARE * Math.max(Math.abs(change), MIN_SHARE * larger),
     minCalls: per ? RATIO_MIN_CALLS : 0,
     named: (d, v) => {
@@ -256,12 +267,12 @@ export function explain(rows: Rows, prevRows: Rows, metric: Metric, filters: Fil
     },
   };
   const list: AnalysisCause[] = [];
-  let live = leaves;
   while (list.length < MAX_CAUSES && limits.floor > 0) {
-    const slice = bestSlice(live, dims, limits);
+    const slice = bestSlice(leaves, dims, limits);
     if (!slice) break;
     const holds = (x: Leaf): boolean => slice.every(({ dim, value }) => x.at[dim] === value);
-    const mine = live.filter(holds);
+    const whole = leaves.filter(holds);
+    const mine = whole.filter((x) => !x.taken);
     const accs = [sumOf(mine, 0), sumOf(mine, 1)];
     list.push({
       parts: slice.map(({ dim, value }) => ({ dim: dims[dim].key, ...dims[dim].values[value] })),
@@ -270,12 +281,12 @@ export function explain(rows: Rows, prevRows: Rows, metric: Metric, filters: Fil
       change: sig(mine.reduce((n, x) => n + x.weight, 0)),
       callsBefore: accs[0].calls,
       callsNow: accs[1].calls,
-      ...(mine.length < leaves.filter(holds).length ? { overlaps: true } : {}),
+      ...(mine.length < whole.length ? { overlaps: true } : {}),
     });
-    live = live.filter((x) => !holds(x));
+    for (const x of mine) x.taken = true;
   }
   list.sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
-  const rest = live.reduce((n, x) => n + x.weight, 0);
+  const rest = leaves.reduce((n, x) => (x.taken ? n : n + x.weight), 0);
   // What rounding leaves over is no part of the change.
   return { before, now, change, list, rest: Math.abs(rest) < larger * 1e-9 ? 0 : sig(rest) };
 }
