@@ -12,6 +12,7 @@ import type {
   ViewId,
 } from "./constants.ts";
 import type { HubData } from "./hub.ts";
+import type { NoTextReason } from "./session.ts";
 import type { AiModelFacts, AiQuickPrompt, AiThreadSummary, AiThreadView, Stat, TimeWindow } from "./types.ts";
 
 /* ------------------------------ Series and pivots ------------------------------ */
@@ -459,27 +460,51 @@ export interface AnalysisData {
 
 /* ------------------------------ Requests ------------------------------ */
 
+/** A place in a session's conversation where the words searched were said, keys masked. */
+export interface SessionPassage {
+  before: string;
+  /** The words found; "" when masking changed them, the passage then all in `before`. */
+  match: string;
+  after: string;
+}
+
+/**
+ * A session of the list. The figures are the ledger's: of its requests in the range, or of all it had when it has none
+ * there or in a search. One that never went through the gateway has the tokens and cost of its transcript
+ * (`estimated`), and null for what only the ledger knows.
+ */
 export interface SessionRow {
   id: string;
+  /** "" when magpie gives none or conversation content is off. */
+  title: string;
+  /** "" for an estimated one. */
   keyId: string;
   keyName: string;
   agent: string;
   topModel: string;
   modelsCount: number;
-  calls: number;
+  calls: number | null;
   cost: number;
-  avgCost: number;
+  avgCost: number | null;
   tokens: number;
-  maxContext: number;
+  maxContext: number | null;
   hitRate: number | null;
-  errors: number;
+  errors: number | null;
   overheadShare: number | null;
   first: string;
+  /** Its last activity, through the gateway or not, and magpie's date of it. */
   last: string;
   lastMs: number;
+  day: string;
   durationMs: number;
-  /** Project folder as magpie's trace named it, kept once seen; "" when unknown. */
+  /** Project folder as magpie's trace names it, the last two names of its path; "" when unknown. */
   folder: string;
+  /** Tokens and cost are magpie's estimate from the transcript, at list prices. */
+  estimated?: true;
+  /** Its last activity was before the picked range, which only the list by recent activity goes past. */
+  earlier?: true;
+  /** For a search whose words were said in it. */
+  passage?: SessionPassage;
 }
 
 export interface RecordRow {
@@ -508,6 +533,8 @@ export interface RecordRow {
   ttft: number;
   stop: string;
   session: string;
+  /** Its session's title, as SessionRow has it. */
+  title: string;
   /** Tries made at the request when more than one; 0 otherwise. */
   tries: number;
   /** Share of the upstream body taken by system prompt and tools, 0..1. */
@@ -582,7 +609,10 @@ interface RequestsBase {
   search: string;
   kpi: Stat;
   totalRecords: number;
+  /** Sessions with requests in the range. */
   sessionCount: number;
+  /** Every session that passes the filters, whatever the range and the search. */
+  sessionTotal: number;
   page: number;
   pages: number;
   shownTotal: number;
@@ -596,6 +626,13 @@ export interface SessionsData extends RequestsBase {
   noSessionCalls: number;
   noSessionCost: number;
   sessions: SessionRow[];
+  /** Why the sessions have no titles, and those without requests in the ledger are missing unless it is "off". */
+  why?: NoTextReason;
+  /**
+   * For a search: whether what was said was searched too, and whether more sessions have the words than magpie gives
+   * at once.
+   */
+  said?: { searched: boolean; more: boolean };
 }
 
 export interface RecordsData extends RequestsBase {

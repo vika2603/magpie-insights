@@ -21,7 +21,7 @@ If the plugin is off, turn it on in magpie's Plugins page.
 - **Overview**: what needs you now, followed by today's usage, accounts, failures and sessions on one page.
 - **Usage**: requests, tokens, cost and failures for any range up to 366 days, compared with the previous period, and this month's spend projected to its end.
 - **Analysis**: a pivot table of any two dimensions, such as gateway key, model, provider, account, agent, project folder, day or hour. A line above it says what made the figure rise or fall against the previous period, such as one model in one project folder; click that slice to look into it the same way.
-- **Requests & sessions**: the costliest sessions and their conversations, single requests, and live traffic with each routing decision.
+- **Requests & sessions**: every session with its conversation, those that never went through the gateway included, single requests, and live traffic with each routing decision.
 - **Accounts & limits**: every account's quota windows, resets and cooldowns, with a forecast of when it runs out.
 - **Failures & retries**: failures grouped by cause, each one saying whether you need to act.
 - **AI assistant**: ask in plain words. It reads usage, logs, sessions and configuration, and, once you allow it in Settings (`webTools`), searches the web. A change to magpie's configuration shows up as a card and runs only after you confirm it. On any data view, Cmd+K (Ctrl+K) opens it in a floating window that sees what the view shows.

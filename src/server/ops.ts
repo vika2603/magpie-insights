@@ -52,6 +52,7 @@ import { currentNames } from "./lookup.ts";
 import type { MagpieSource } from "./magpie.ts";
 import { ApiError, Magpie, TextError } from "./magpie.ts";
 import { uiBuild } from "./page.ts";
+import { createMagpieSessions } from "./sessions/magpie.ts";
 import { createSessionReader, defaultSessionSources, type SessionSources } from "./sessions.ts";
 import { MAX_PANELS, panelFigures, parsePageQuery, showDashboard } from "./tools/index.ts";
 import { debugFallback, errorCode, localDate, safeErrorMessage } from "./util.ts";
@@ -104,6 +105,7 @@ export type OpName =
   | "packet"
   | "export"
   | "session"
+  | "questions"
   | "dashboard"
   | "settings"
   | "test-settings"
@@ -325,12 +327,10 @@ export function createOps(options: OpsOptions): Ops {
   const changedVersion = (paths: readonly MagpieSource[], refresh = false): number =>
     typeof magpie.changedVersion === "function" ? magpie.changedVersion(paths, refresh) : 0;
 
-  const readSession = createSessionReader({
-    magpie,
-    ledger: () => ledger,
-    showText: () => configStore?.effective().conversation !== "off",
-    sources: { ...defaultSessionSources(magpieBin), ...options.sessions },
-  });
+  const showText = (): boolean => configStore?.effective().conversation !== "off";
+  const sources = { ...defaultSessionSources(magpieBin), ...options.sessions };
+  const sessions = createMagpieSessions({ bin: sources.bin, magpie });
+  const readSession = createSessionReader({ magpie, ledger: () => ledger, showText, sessions, sources });
 
   const viewCache = new Map<string, CachedView>();
   // A view built with other account names may order its rows by them (an analysis sorted by name).
@@ -371,7 +371,13 @@ export function createOps(options: OpsOptions): Ops {
     const version = read.version;
     const mv = magpieVersion();
     const sources = MAGPIE_SOURCES[view];
-    const built = await build(magpie, read, view, q, aiStore, { omitLists, canWrite: canWrite(), aiModel, names });
+    const built = await build(magpie, read, view, q, aiStore, {
+      omitLists,
+      canWrite: canWrite(),
+      aiModel,
+      names,
+      sessions: { sessions, showText },
+    });
     // An answer built before magpie answered is asked for again shortly, and has to be built again then.
     if (cacheable && read.ready && !built.partial) {
       const { filter, window: win } = built;
@@ -469,7 +475,7 @@ export function createOps(options: OpsOptions): Ops {
       return { status: 400, body: { error: t("This view has no table to copy.") } };
     if (!ledger.ready) return { status: 503, body: { error: t("Local copy of request records is not ready yet") } };
     try {
-      return { status: 200, body: await exportTable(magpie, ledger, view, q) };
+      return { status: 200, body: await exportTable(magpie, ledger, view, q, { sessions, showText }) };
     } catch (e) {
       return { status: 500, body: { error: safeErrorMessage(e) } };
     }
@@ -500,6 +506,7 @@ export function createOps(options: OpsOptions): Ops {
 
   const sync = async (): Promise<void> => {
     magpie.clear();
+    sessions.refresh();
     viewCache.clear();
     await Promise.race([ledger.poll(), new Promise((r) => setTimeout(r, 5000))]);
   };
@@ -713,6 +720,9 @@ export function createOps(options: OpsOptions): Ops {
     // One session's conversation, or its requests where no source has the text (sessions.ts).
     session: async ({ q }) => readSession(q),
 
+    // A session's questions, each with what the requests made for it cost.
+    questions: async ({ q }) => readSession.questions(q),
+
     // The figures of a dashboard's query-bound panels, read again with the range and filters the reader set: `panels`
     // is a JSON list of each panel's kind and query. A query that cannot be read answers its own error.
     dashboard: async (input) => {
@@ -810,6 +820,7 @@ export function createOps(options: OpsOptions): Ops {
         });
         if (typeof magpie.configure === "function") magpie.configure({ url: eff.url, key: eff.key });
         else magpie.clear?.();
+        sessions.refresh();
         viewCache.clear();
         magpie.warm?.();
         aiModel = eff.aiModel;
@@ -874,8 +885,12 @@ export function createOps(options: OpsOptions): Ops {
     table,
     store: () => aiStore,
     pageState: async (q, token) => {
-      const { body, status } = await state(q, NOTHING_HELD);
-      const page = { ...body, token };
+      const sid = resolveView(q) === "requests" ? q.get("sid") : null;
+      const [{ body, status }, session] = await Promise.all([
+        state(q, NOTHING_HELD),
+        sid && ledger.ready ? readSession(new URLSearchParams({ id: sid })) : null,
+      ]);
+      const page = { ...body, token, ...(session && "id" in session.body ? { session: session.body } : {}) };
       if (q.get("export") !== "csv") return { body: page, status };
       return { body: { ...page, exported: (await exportOf(q)).body }, status };
     },

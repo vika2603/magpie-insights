@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { withLang } from "../src/server/lang.ts";
+import { createMagpieSessions } from "../src/server/sessions/magpie.ts";
 import { MASK_MARGIN, PART_CHARS } from "../src/server/sessions/parts.ts";
 import { createSessionReader } from "../src/server/sessions.ts";
 import { describeToolCall, executeReadTool, summarizeToolResult, TOOL_LABELS } from "../src/server/tools/index.ts";
@@ -65,7 +66,8 @@ function caller(ledger, { recordings, settingsFile, showText = () => true, remot
         magpie: { remote },
         ledger: () => ledger,
         showText,
-        sources: { bin: "", recordings, settingsFile },
+        sessions: createMagpieSessions({ bin: "", magpie: { remote } }),
+        sources: { recordings, settingsFile },
       })
     : undefined;
   const ctx = { magpie: stubMagpie(), ledger, bin: "", ...(sessions ? { sessions } : {}) };
@@ -82,7 +84,11 @@ test("inspect_agent_sessions shows a conversation only while the setting is on, 
     const ledger = ledgerOf([]);
     let show = true;
     const options = { magpie: { remote: false }, ledger: () => ledger, showText: () => show };
-    const sessions = createSessionReader({ ...options, sources: { bin: cli.bin, recordings, settingsFile } });
+    const sessions = createSessionReader({
+      ...options,
+      sessions: createMagpieSessions({ bin: cli.bin, magpie: options.magpie }),
+      sources: { recordings, settingsFile },
+    });
     const call = (args, more = { sessions }) =>
       executeReadTool("inspect_agent_sessions", args, { magpie: stubMagpie(), ledger, bin: cli.bin, ...more });
     const one = { mode: "show", sessionRef: "claude:abc" };

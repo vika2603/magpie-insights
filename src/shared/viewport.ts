@@ -807,7 +807,7 @@ function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapsh
       modeLabel = t("Request log");
       break;
     default:
-      modeLabel = t("High-cost session ranking");
+      modeLabel = t("Sessions list");
   }
   lines.push(t("Current subview: {mode}", { mode: modeLabel }));
   if (d.search) lines.push(t("Search: {text}", { text: d.search }));
@@ -886,7 +886,7 @@ function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapsh
     ];
   } else if (d.mode === "sessions") {
     lines.push(
-      `\n${t("[High-cost sessions on this page (page {page}/{pages}, {total} total)]", {
+      `\n${t("[Sessions on this page (page {page}/{pages}, {total} total)]", {
         page: d.page || 1,
         pages: d.pages || 1,
         total: d.shownTotal ?? d.sessions.length,
@@ -894,17 +894,25 @@ function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapsh
       pageRowsLine(d, d.sessions.length, Math.min(18, d.sessions.length)),
     );
     for (const s of d.sessions.slice(0, 18)) {
+      // Cut to the length of a name: what is longer the web tools' guard takes for conversation (web/privacy.ts).
+      const title = s.title ? ` | ${s.title.slice(0, 39)}` : "";
       const folder = s.folder ? t(" | folder={folder}", { folder: s.folder }) : "";
-      const stats = t("{cost} · turns {turns} · peak context {context} · tokens {tokens} · hit {hitRate}", {
-        cost: fmtMoney(s.cost),
-        turns: fmtCount(s.calls),
-        context: fmtCompact(s.maxContext),
-        tokens: fmtCompact(s.tokens),
-        hitRate: fmtPct(s.hitRate),
-      });
+      const stats = s.estimated
+        ? t("not through the gateway · estimated from the transcript: {cost} · tokens {tokens}", {
+            cost: fmtMoney(s.cost),
+            tokens: fmtCompact(s.tokens),
+          })
+        : t("{cost} · turns {turns} · peak context {context} · tokens {tokens} · hit {hitRate}", {
+            cost: fmtMoney(s.cost),
+            turns: fmtCount(s.calls),
+            context: fmtCompact(s.maxContext),
+            tokens: fmtCompact(s.tokens),
+            hitRate: fmtPct(s.hitRate),
+          });
+      const earlier = s.earlier ? t(" · before this range, last active {time}", { time: fmtClock(s.last) }) : "";
       const errors = s.errors ? t(" · failed {n}", { n: s.errors }) : "";
       lines.push(
-        `- ${String(s.id).slice(0, 12)} | Key=${s.keyName} | ${s.topModel}${s.agent ? `/${s.agent}` : ""}${folder} | ${stats}${errors}`,
+        `- ${String(s.id).slice(0, 12)}${title} | Key=${s.keyName || "-"} | ${s.topModel}${s.agent ? `/${s.agent}` : ""}${folder} | ${stats}${errors}${earlier}`,
       );
     }
     suggestions = [

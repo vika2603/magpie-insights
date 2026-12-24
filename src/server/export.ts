@@ -8,15 +8,17 @@ import { build } from "./build.ts";
 import type { Ledger } from "./ledger.ts";
 import { currentNames } from "./lookup.ts";
 import type { Magpie } from "./magpie.ts";
+import type { SessionsSource } from "./views/index.ts";
 
 export async function exportTable(
   magpie: Magpie,
   ledger: Ledger,
   view: Exclude<ViewId, "ai">,
   q: URLSearchParams,
+  sessions: SessionsSource | null = null,
 ): Promise<TableExport> {
   const names = await currentNames(magpie);
-  const built = await build(magpie, ledger, view, q, null, { omitLists: true, whole: true, names });
+  const built = await build(magpie, ledger, view, q, null, { omitLists: true, whole: true, names, sessions });
   // build() gives the data of the view it was asked for.
   return tableCsv({ view, data: built.data } as TableView, q.get("share"), names);
 }

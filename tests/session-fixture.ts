@@ -1,6 +1,7 @@
-// A stand-in for magpie's CLI as `magpie sessions show <agent:id> [--find w] [--from N] [--max-chars N] [--full] --json`
-// answers it, over made-up transcripts, and magpie's recordings of the gateway's conversations as files. Shared by
-// the session unit tests and the browser suite; no real transcript is used.
+// A stand-in for magpie's CLI as `magpie sessions --json`, `magpie sessions search … -- <words>` and `magpie sessions show
+// <agent:id> [--find w] [--from N] [--max-chars N] [--full] --json` answer, over made-up transcripts, and magpie's
+// recordings of the gateway's conversations as files. Shared by the session unit tests and the browser suite; no real
+// transcript is used.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -17,6 +18,15 @@ export interface FixtureSession {
   title?: string;
   cwd?: string;
   parts: FixturePart[];
+  /** When it began and ended, ms. */
+  start?: number;
+  last?: number;
+  /** Models with their cost, tokens of each kind, and the agent's file. */
+  models?: { model: string; cost: number }[];
+  input?: number;
+  output?: number;
+  app?: string;
+  path?: string;
 }
 
 /** The CLI script: it pages, cuts and finds as magpie does, and notes each call in calls.log beside it. */
@@ -30,8 +40,28 @@ const fail = (m) => {
   process.stderr.write("magpie: " + m + "\\n");
   process.exit(1);
 };
-if (args[0] !== "sessions" || args[1] !== "show") fail("unknown command");
-const ref = args[2];
+if (args[0] !== "sessions") fail("unknown command");
+const readable = Object.entries(data.sessions).filter(([ref]) => !data.denied.includes(ref.split(":")[0]));
+const answer = (v) => {
+  process.stdout.write(JSON.stringify(v));
+  process.exit(0);
+};
+if (args[1] === "search") {
+  // Every word, in any case, anywhere in the conversation; the passage is around the first word.
+  const words = args.slice(args.indexOf("--") + 1).join(" ").toLowerCase().split(/\\s+/);
+  const hits = readable.flatMap(([, s]) => {
+    const p = s.parts.find((x) => words.every((w) => x.text.toLowerCase().includes(w)));
+    if (!p) return [];
+    const at = p.text.toLowerCase().indexOf(words[0]);
+    const end = at + words[0].length;
+    const before = (at > 36 ? "…" : "") + p.text.slice(Math.max(0, at - 36), at);
+    const hit = { role: p.role, kind: p.kind, before, match: p.text.slice(at, end), after: p.text.slice(end, end + 120) };
+    return [{ session: s.session, hit }];
+  });
+  answer({ hits, indexed: readable.length, total: readable.length });
+}
+if (args[1] !== "show") answer(readable.map(([, s]) => s.session).sort((a, b) => (a.last < b.last ? 1 : -1)));
+const ref = Object.keys(data.sessions).find((x) => x.endsWith(":" + args[2])) || args[2];
 const opt = (name) => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;
@@ -90,8 +120,28 @@ export function writeFakeMagpie(
   const data: { denied: string[]; sessions: Record<string, unknown> } = { denied, sessions: {} };
   for (const [ref, s] of Object.entries(sessions)) {
     const [agent, id] = ref.split(":");
+    const time = (ms = Date.now() - 3_600_000) => new Date(ms).toISOString();
+    const models = (s.models || []).map((m) => ({ ...m, input: 0, output: 0, priced: true }));
     data.sessions[ref] = {
-      session: { agent, id, cwd: s.cwd || "", title: s.title || "", subagents: [], transcript: true },
+      session: {
+        agent,
+        id,
+        cwd: s.cwd || "",
+        title: s.title || "",
+        start: time(s.start ?? s.last),
+        last: time(s.last),
+        models,
+        input: s.input || 0,
+        output: s.output || 0,
+        cache_read: 0,
+        cache_write: 0,
+        cost: models.reduce((n, m) => n + m.cost, 0),
+        unpriced: 0,
+        resume: `${agent} --resume ${id}`,
+        path: s.path || "",
+        transcript: true,
+        ...(s.app ? { app: s.app } : {}),
+      },
       parts: s.parts,
     };
   }

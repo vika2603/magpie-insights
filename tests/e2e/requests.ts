@@ -356,7 +356,7 @@ export function registerRequestsTests(): void {
     await shownView("requests");
     if (!(await evalIn<boolean>(`Boolean(${row})`)))
       await evalIn(
-        `[...document.querySelectorAll(".req-bar .segs button")].find((b) => b.textContent.startsWith("High-cost sessions")).click()`,
+        `[...document.querySelectorAll(".req-bar .segs button")].find((b) => b.textContent.startsWith("Sessions")).click()`,
       );
     await waitFor(() => evalIn<boolean>(`Boolean(${row})`));
     assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".sp"))`), false);
@@ -428,7 +428,10 @@ export function registerRequestsTests(): void {
     })()`);
     assert.equal(got.scope, "Whole session");
     assert.match(got.facts, /Whole session \$[\d,.]+ · [^·]+ · [\d,]+ requests?$/);
-    assert.equal(got.note, "In this range, by session; click a row to read its conversation");
+    assert.equal(
+      got.note,
+      "Figures are of this range, for sessions before it of all their requests; click a row to read its conversation",
+    );
     assert.deepEqual(pageErrors, []);
   });
 

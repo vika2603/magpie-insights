@@ -704,7 +704,7 @@ export function registerUsageTests(): void {
       assert.deepEqual(await evalIn(acts), ["Break down with AI"], "an open session");
       await evalIn(`document.querySelector(".view-stage tr.sub").scrollIntoView({ block: "center" })`);
       await shot("phone-acts-sessions-390-light-en");
-      const session = await evalIn<string>(`document.querySelector(".view-stage tr.req-row .sess-id").title`);
+      const session = await evalIn<string>(`document.querySelector(".view-stage tr.req-row").dataset.sessRow`);
       await evalIn(`document.querySelector(".view-stage tr.sub .phone-acts button").click()`);
       await waitFor(
         () =>

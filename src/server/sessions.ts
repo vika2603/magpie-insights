@@ -1,6 +1,7 @@
-// One session's conversation for the requests view's session panel (format=session). It is read from the first
-// source that has it:
-// 1. magpie's CLI (`magpie sessions show`), over the transcript the agent keeps on this machine, when magpie is local;
+// One session's conversation for the requests view (format=session), whether the ledger has requests of it or only
+// magpie lists it, and its questions with what each cost (format=session-questions). The conversation is read from the
+// first source that has it:
+// 1. magpie (sessions/magpie.ts), over the transcript the agent keeps on this machine, when magpie is local;
 // 2. magpie's recordings of the gateway's conversations (setting `gatewayConversations`), which it writes beside its
 //    settings, so they are readable only when magpie runs where this service does;
 // 3. the ledger's requests of the session, as a timeline without text.
@@ -14,22 +15,21 @@ import type {
   SessionPage,
   SessionPart,
   SessionPartPage,
+  SessionQuestions,
   SessionSource,
 } from "../shared/session.ts";
 import type { Ledger } from "./ledger.ts";
 import type { RawPart, RawRecord, ReadOptions } from "./recorded.ts";
 import { RecordingIndex, recordingOn } from "./recordings.ts";
-import { cliBefore, cliPart, cliRef, cliShow } from "./sessions/magpie.ts";
-import {
-  bytesOf,
-  capPage,
-  cutPart,
-  FULL_CHARS,
-  fitParts,
-  MAX_ANSWER_BYTES,
-  PAGE_CHARS,
-  str,
-} from "./sessions/parts.ts";
+import { type Asked, createAskedReader } from "./sessions/asked.ts";
+import type {
+  Answer as MagpieAnswer,
+  MagpieSession,
+  MagpieSessions,
+  ReadWhat,
+  SessionText,
+} from "./sessions/magpie.ts";
+import { bytesOf, capPage, cutPart, FULL_CHARS, fitParts, MAX_ANSWER_BYTES, str } from "./sessions/parts.ts";
 import {
   type JoinCache,
   joinedLines,
@@ -40,15 +40,26 @@ import {
   recordedPart,
   recordParts,
 } from "./sessions/recording.ts";
-import { headOf, type LedgerTurn, mostOf, sent, sessionTurns } from "./sessions/turns.ts";
+import {
+  headOf,
+  type LedgerHead,
+  type LedgerTurn,
+  listedHead,
+  mostOf,
+  questionsOf,
+  sent,
+  sessionTurns,
+} from "./sessions/turns.ts";
 import { safeErrorMessage } from "./util.ts";
+import { agentNames } from "./views/common.ts";
+import { folderName } from "./views/sessions.ts";
 
 /** Requests of the timeline on one page. */
 const TIMELINE_PAGE = 100;
 
 /** Where the sources are. */
 export interface SessionSources {
-  /** magpie's CLI; "" when there is none. */
+  /** magpie's executable, which sessions/magpie.ts asks; "" when there is none. */
   bin: string;
   /** magpie's recordings of the gateway's conversations: `<UTC day>/<folder>/turns.jsonl`. */
   recordings: string;
@@ -66,10 +77,13 @@ export interface SessionReaderOptions {
   ledger: () => Ledger;
   /** The plugin setting "Show conversation content", which the page and the AI's tools follow. */
   showText: () => boolean;
-  sources: SessionSources;
+  /** What magpie knows of the sessions on this machine. */
+  sessions: MagpieSessions;
+  sources: Pick<SessionSources, "recordings" | "settingsFile">;
 }
 
-type Answer = { status: number; body: SessionPage | SessionPartPage | { error: string; code?: string } };
+type Failure = { status: number; body: { error: string; code?: string } };
+type Answer = { status: number; body: SessionPage | SessionPartPage } | Failure;
 
 /** Why the AI's tool cannot read a session's recordings. */
 export type RecordedWhy = "not_ready" | "off" | "remote" | "not_recording" | "no_session" | "none" | "unread";
@@ -94,7 +108,7 @@ export interface RecordedRequest {
  * cut them as the page does. Each part's ref is `<request>.<part>`, its request counted among all of them.
  */
 export interface RecordedSession {
-  head: SessionHead;
+  head: LedgerHead;
   requests: RecordedRequest[];
   /** Request `k` as read, its texts not masked; null when it cannot be read. */
   read(k: number, o?: Partial<ReadOptions>): Promise<RawRecord | null>;
@@ -121,9 +135,11 @@ export type SessionReader = ((q: URLSearchParams) => Promise<Answer>) & {
   showsText(): boolean;
   /** The session's recordings, or why they cannot be read. Never rejects. */
   recorded(id: string): Promise<RecordedSession | { why: RecordedWhy; error?: string }>;
+  /** The questions of session `id` with what each cost (format=session-questions). */
+  questions(q: URLSearchParams): Promise<{ status: number; body: SessionQuestions } | Failure>;
 };
 
-const badRequest = (error: string, code = "bad_request"): Answer => ({ status: 400, body: { error, code } });
+const badRequest = (error: string, code = "bad_request"): Failure => ({ status: 400, body: { error, code } });
 
 const CONTROL = /\p{Cc}/u;
 
@@ -135,14 +151,27 @@ function position(q: URLSearchParams, name: string): number | null {
   return Number.isSafeInteger(n) ? n : -1;
 }
 
+/** The session's id in the query, "" when it is not one. */
+function idOf(q: URLSearchParams): string {
+  const id = (q.get("id") || "").trim();
+  return id.length > 200 || CONTROL.test(id) ? "" : id;
+}
+
+/** Parts read before a question's place, which magpie's count may put it at, and characters of it compared. */
+const ASKED_BACK = 4;
+const ASKED_ALIKE = 60;
+const plain = (s: string): string => s.replace(/\s+/g, " ").trim().slice(0, ASKED_ALIKE);
+
 /**
  * Reads one session's conversation (format=session): `id`, and `src`, `agent` (a subagent's id, whose recorded
- * requests are read alone), `from`, `before`, `find` or `part`. Its `recorded` opens a session's recordings for the
- * AI's tool, sharing the index and the joins.
+ * requests are read alone), `from`, `before`, `find` or `part`, or, to start at a question, its place `question` or
+ * the `time` of a request made for it. Its `recorded` opens a session's recordings for the AI's tool, sharing the
+ * index and the joins.
  */
 export function createSessionReader(o: SessionReaderOptions): SessionReader {
   const index = new RecordingIndex(o.sources.recordings);
   const joins: JoinCache = new Map();
+  const readAsked = createAskedReader();
 
   const openRecorded = async (id: string): Promise<RecordedSession | { why: RecordedWhy; error?: string }> => {
     const ledger = o.ledger();
@@ -178,14 +207,70 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     }
   };
 
+  /** The questions of session `id` from the file magpie names for it; none for a session it does not list. */
+  const askedIn = async (id: string): Promise<Asked[]> => {
+    const listed = await o.sessions.list();
+    const s = listed.ok ? listed.value.find((x) => x.id === id) : undefined;
+    return s ? readAsked(s.agent, s.file) : [];
+  };
+
+  /**
+   * The page of the conversation that starts a little before question `k`, and the part the question is. Its place is
+   * counted in the agent's file, which may put it some parts from where magpie does: of the messages with its words
+   * around there the nearest is taken, so that one asked twice opens where it was asked.
+   */
+  const readQuestion = async (
+    id: string,
+    agent: string,
+    k: number,
+  ): Promise<{ text: SessionText; hit: number } | null> => {
+    const q = (await askedIn(id))[k];
+    if (!q) return null;
+    const words = plain(q.text);
+    const nearest = (v: SessionText): number | undefined =>
+      v.parts
+        .filter((p) => p.role === "user" && p.kind === "text" && plain(p.text).startsWith(words))
+        .sort((a, b) => Math.abs(a.at - q.at) - Math.abs(b.at - q.at))[0]?.at;
+    const start = Math.max(0, q.at - ASKED_BACK);
+    const ahead = await o.sessions.read(id, agent, { from: start });
+    const after = ahead.ok ? nearest(ahead.value) : undefined;
+    if (ahead.ok && after !== undefined && after <= q.at + ASKED_BACK) return { text: ahead.value, hit: after };
+    const behind = start > 0 ? await o.sessions.read(id, agent, { before: start }) : null;
+    const before = behind?.ok ? nearest(behind.value) : undefined;
+    if (before !== undefined && (after === undefined || q.at - before < after - q.at)) {
+      const page = await o.sessions.read(id, agent, { from: Math.max(0, before - ASKED_BACK) });
+      if (page.ok) return { text: page.value, hit: before };
+    }
+    if (ahead.ok && after !== undefined) return { text: ahead.value, hit: after };
+    const found = await o.sessions.read(id, agent, { find: words });
+    const hit = found.ok ? nearest(found.value) : undefined;
+    return found.ok && hit !== undefined ? { text: found.value, hit } : null;
+  };
+
+  /** The page that starts at the question the query names, by its place or by the time of a request made for it. */
+  const placeAsked = async (
+    q: URLSearchParams,
+    question: number | null,
+    id: string,
+    agent: string,
+  ): Promise<{ text: SessionText; hit: number } | null> => {
+    if (question !== null) return readQuestion(id, agent, question);
+    // The page has a request's time in whole seconds.
+    const time = Date.parse(q.get("time") || "") + 999;
+    if (!Number.isFinite(time)) return null;
+    const k = (await askedIn(id)).findLastIndex((x) => x.time <= time);
+    return k < 0 ? null : readQuestion(id, agent, k);
+  };
+
   const read = async (q: URLSearchParams): Promise<Answer> => {
-    const id = (q.get("id") || "").trim();
-    if (!id || id.length > 200 || CONTROL.test(id)) return badRequest(t("Missing or invalid session ID"));
+    const id = idOf(q);
+    if (!id) return badRequest(t("Missing or invalid session ID"));
     const ledger = o.ledger();
     if (!ledger.ready) return { status: 503, body: { error: t("Local copy of request records is not ready yet") } };
     const from = position(q, "from");
     const before = position(q, "before");
-    if (from === -1 || before === -1) return badRequest(t("Invalid page position"));
+    const question = position(q, "question");
+    if (from === -1 || before === -1 || question === -1) return badRequest(t("Invalid page position"));
     const find = (q.get("find") || "").trim();
     if (find.length > 200 || find.startsWith("-") || CONTROL.test(find))
       return badRequest(t("Search words must not start with - or exceed 200 characters"));
@@ -193,30 +278,33 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     const agent = (q.get("agent") || "").trim();
     if (agent.length > 200 || CONTROL.test(agent)) return badRequest(t("Missing or invalid session ID"));
     const turns = sessionTurns(ledger, id);
-    if (!turns.length)
-      return {
-        status: 404,
-        body: { error: t("This session is not in the local copy of request records."), code: "no_session" },
-      };
-    const head = headOf(turns, ledger.folders.get(id) || "");
-    const local = !o.magpie.remote;
-    const ref = cliRef(mostOf(turns.map((x) => x.agent)), id);
-    const { bin, recordings, settingsFile } = o.sources;
-    const base = (source: SessionSource) => ({
+    const agentId = mostOf(turns.map((x) => x.agent));
+    /** The session's head, with what magpie lists of it when that is known. */
+    const headWith = (listed?: MagpieSession): SessionHead => {
+      if (!turns.length && listed) return listedHead(listed, agentNames(ledger)(listed.agent), ledger.clock);
+      const folder = ledger.folders.get(id) || (listed ? folderName(listed.cwd) : "");
+      const head = headOf(turns, folder);
+      return listed ? { ...head, title: listed.title, cwd: listed.cwd, resume: listed.resume } : head;
+    };
+    const base = (source: SessionSource, listed?: MagpieSession) => ({
       id,
       source,
-      head,
+      head: headWith(listed),
       canFind: source === "cli",
       ...(agent ? { agent } : {}),
     });
+    const unknown: Answer = {
+      status: 404,
+      body: { error: t("Neither magpie nor the local copy of request records has this session."), code: "no_session" },
+    };
 
     const partRef = q.get("part");
     if (partRef !== null) {
       if (!o.showText()) return badRequest(t("Conversation content is turned off in the plugin settings."), "off");
       try {
         let parts: SessionPart[] | null = null;
-        if (want === "cli" && local && bin && ref && !agent) parts = await cliPart(bin, ref, partRef);
-        else if (want === "recording" && local && recordings)
+        if (want === "cli" && !agent) parts = await wholePart(o.sessions, id, agentId, partRef);
+        else if (want === "recording" && !o.magpie.remote && o.sources.recordings)
           parts = await recordedPart(index, joins, turns, id, agent, partRef);
         if (!parts) return { status: 404, body: { error: t("This part could not be read again."), code: "no_part" } };
         if (partRef.endsWith("-")) parts = fitParts(parts, MAX_ANSWER_BYTES - bytesOf({ parts: [] }));
@@ -235,12 +323,13 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       }
     }
 
-    const timeline = (why?: NoTextReason): Answer => {
+    const timeline = (why?: NoTextReason, listed?: MagpieSession): Answer => {
       const total = turns.length;
+      if (!total && !listed) return unknown;
       const end = before !== null ? Math.min(before, total) : Math.min(total, (from ?? 0) + TIMELINE_PAGE);
       const start = before !== null ? Math.max(0, end - TIMELINE_PAGE) : Math.min(from ?? 0, total);
       const page: SessionPage = {
-        ...base("timeline"),
+        ...base("timeline", listed),
         ...(why ? { why } : {}),
         parts: [],
         turns: turns.slice(start, end).map(sent),
@@ -251,55 +340,48 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       return { status: 200, body: capPage(page, before === null) };
     };
 
-    if (!o.showText()) return timeline("off");
+    if (!o.showText()) {
+      // What the ledger has says enough of its own sessions; of any other only magpie's list tells anything.
+      const listed = turns.length ? null : await o.sessions.list();
+      const s = listed?.ok ? listed.value.find((x) => x.id === id) : undefined;
+      return timeline("off", s && { ...s, title: "" });
+    }
     if (want === "timeline") return timeline();
-    if (!local) return timeline("remote");
-    const subagent = turns.every((x) => x.subagent);
-    let why: NoTextReason = bin && ref ? "none" : "unread";
+    if (o.magpie.remote) return timeline("remote");
+    const subagent = turns.length > 0 && turns.every((x) => x.subagent);
+    let why: NoTextReason = "none";
 
-    // The recordings are read while the CLI runs, and used only when the CLI has no transcript: magpie on a
-    // server keeps none of its users' transcripts, and the CLI takes a moment to say so. A subagent's own requests
-    // are read only from the recordings.
+    // The recordings are read while magpie is asked, and used only when it has no transcript: magpie on a server keeps
+    // none of its users' transcripts, and takes a moment to say so. A subagent's own requests are read only from the
+    // recordings.
     const recorded =
-      want === "" || want === "recording"
-        ? readRecorded(index, joins, settingsFile, id, turns, agent, from ?? 0, before)
+      turns.length && (want === "" || want === "recording")
+        ? readRecorded(index, joins, o.sources.settingsFile, id, turns, agent, from ?? 0, before)
         : Promise.resolve(null);
-    if ((want === "" || want === "cli") && bin && ref && !agent) {
-      const r =
-        before !== null
-          ? await cliBefore(bin, ref, before)
-          : await cliShow(bin, ref, { from: from ?? 0, find, maxChars: PAGE_CHARS });
+    if ((want === "" || want === "cli") && !agent) {
+      const asked = await placeAsked(q, question, id, agentId);
+      let what: ReadWhat = { from: from ?? 0 };
+      if (before !== null) what = { before };
+      else if (find && from === null) what = { find };
+      const r: MagpieAnswer<SessionText> = asked
+        ? { ok: true, value: asked.text }
+        : await o.sessions.read(id, agentId, what);
       if (r.ok) {
         const v = r.value;
-        // magpie's CLI finds the words as one phrase, in any case, in the user's and the model's messages only (not
-        // in thinking, tool calls or their results). It starts a found page a few parts before a place they are, not
-        // always the first, and answers words it does not find with the first page; only a found page starts after
-        // the first part.
-        const words = find.toLowerCase();
-        let hit = find ? v.parts.find((p) => p.kind === "text" && p.text.toLowerCase().includes(words))?.at : undefined;
-        const found = find ? hit !== undefined || v.from > 0 : undefined;
-        // Found where no part shows the words: past where a message is cut, or where masking changed them. The first
-        // message cut short is marked, else the page's first part.
-        let hitCut = false;
-        if (found && hit === undefined) {
-          const cut = v.parts.find((p) => p.kind === "text" && p.cut);
-          hit = (cut ?? v.parts[0])?.at;
-          hitCut = cut !== undefined;
-        }
         const page: SessionPage = {
-          ...base("cli"),
-          head: { ...head, title: v.title, folder: head.folder || v.cwd },
+          ...base("cli", v.session),
           parts: v.parts,
           turns: [],
           start: v.parts.length ? v.parts[0].at : v.from,
           next: v.next,
-          ...(found !== undefined ? { found } : {}),
-          ...(hit !== undefined ? { hit } : {}),
-          ...(hitCut ? { hitCut } : {}),
+          ...(asked ? { hit: asked.hit } : {}),
+          ...("find" in what && !asked ? foundIn(v, what.find) : {}),
         };
         return { status: 200, body: capPage(page, before === null) };
       }
-      if (want === "cli") return { status: 502, body: { error: r.error || t("Failed to read the session") } };
+      // A session only magpie knows has no requests to show in place of its text.
+      if (want === "cli" || (!turns.length && r.why !== "none"))
+        return { status: 502, body: { error: r.error || t("Failed to read the session") } };
       why = r.why;
     }
 
@@ -317,5 +399,50 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     return timeline(why);
   };
 
-  return Object.assign(read, { recorded: openRecorded, showsText: o.showText });
+  const questions: SessionReader["questions"] = async (q) => {
+    const id = idOf(q);
+    if (!id) return badRequest(t("Missing or invalid session ID"));
+    const ledger = o.ledger();
+    if (!ledger.ready) return { status: 503, body: { error: t("Local copy of request records is not ready yet") } };
+    const asked = o.showText() ? await askedIn(id) : [];
+    return {
+      status: 200,
+      body: { id, ...questionsOf(asked.length ? sessionTurns(ledger, id) : [], asked, ledger.clock) },
+    };
+  };
+
+  return Object.assign(read, { recorded: openRecorded, showsText: o.showText, questions });
+}
+
+/**
+ * Where the words of a find are on its page. magpie finds them as one phrase, in any case, in the user's and the
+ * model's messages only (not in thinking, tool calls or their results). It starts a found page a few parts before a
+ * place they are, not always the first, and answers words it does not find with the first page; only a found page
+ * starts after the first part.
+ */
+function foundIn(v: SessionText, find: string): Pick<SessionPage, "found" | "hit" | "hitCut"> {
+  const words = find.toLowerCase();
+  const hit = v.parts.find((p) => p.kind === "text" && p.text.toLowerCase().includes(words))?.at;
+  if (hit !== undefined) return { found: true, hit };
+  if (v.from <= 0) return { found: false };
+  // Found where no part shows the words: past where a message is cut, or where masking changed them. The first message
+  // cut short is marked, else the page's first part.
+  const cut = v.parts.find((p) => p.kind === "text" && p.cut);
+  const at = (cut ?? v.parts[0])?.at;
+  return { found: true, ...(at !== undefined ? { hit: at } : {}), ...(cut ? { hitCut: true } : {}) };
+}
+
+/** Part `partRef` of the transcript whole; null when there is none. */
+async function wholePart(
+  sessions: MagpieSessions,
+  id: string,
+  agent: string,
+  partRef: string,
+): Promise<SessionPart[] | null> {
+  if (!/^\d{1,15}$/.test(partRef)) return null;
+  const at = Number(partRef);
+  const r = await sessions.read(id, agent, { part: at });
+  if (!r.ok) throw new Error(r.error || t("Failed to read the session"));
+  const p = r.value.parts.find((x) => x.at === at);
+  return p ? [{ ...p, ...(p.cut ? { ref: partRef } : {}) }] : null;
 }

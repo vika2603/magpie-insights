@@ -597,7 +597,7 @@ async function hostPing(t, l) {
   await new Promise((r) => probe.listen(0, "127.0.0.1", r));
   const { port } = probe.address();
   await new Promise((r) => probe.close(r));
-  const srv = createServer({ magpie: stubMagpie(), ledger: l, port, source: "test" });
+  const srv = createServer({ magpie: stubMagpie(), ledger: l, port, source: "test", magpieBin: "" });
   await new Promise((r) => srv.listen(port, "127.0.0.1", r));
   t.after(() => new Promise((r) => srv.close(r)));
   return () =>

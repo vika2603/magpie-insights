@@ -67,7 +67,7 @@ async function listen(opts) {
   await new Promise((r) => probe.listen(0, "127.0.0.1", r));
   const { port } = probe.address();
   await new Promise((r) => probe.close(r));
-  const srv = createServer({ port, source: "test", ledger: readyLedger([row()]), ...opts });
+  const srv = createServer({ port, source: "test", magpieBin: "", ledger: readyLedger([row()]), ...opts });
   await new Promise((r) => srv.listen(port, "127.0.0.1", r));
   /** `onData(body, finish)` sees the body so far; `finish()` drops the connection and resolves with it. */
   const request = (method, p, { headers = {}, body = null, onData = null } = {}) =>

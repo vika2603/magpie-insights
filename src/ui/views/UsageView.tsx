@@ -972,7 +972,9 @@ function KeyBreakdownPanel({
         <button
           type="button"
           className="text"
-          onClick={() => onGo({ view: "requests", callerKey: filterValueOf(b.id), open: null, mode: "sessions" })}
+          onClick={() =>
+            onGo({ view: "requests", callerKey: filterValueOf(b.id), open: null, mode: "sessions", sort: "cost" })
+          }
         >
           {t("View session details")}
         </button>
@@ -1122,7 +1124,11 @@ function KeyDetailSection({
               <b>{t("Accounts used")}</b>
               <CardNote text={t("Share reflects this key's cost on an account out of that account's total cost")} />
               <span className="grow" />
-              <button type="button" className="text" onClick={() => onGo({ view: "requests", mode: "sessions" })}>
+              <button
+                type="button"
+                className="text"
+                onClick={() => onGo({ view: "requests", mode: "sessions", sort: "cost" })}
+              >
                 {t("View sessions")}
                 <ArrowIcon dir="right" />
               </button>

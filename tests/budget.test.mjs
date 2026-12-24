@@ -288,6 +288,8 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
     env: {
       ...process.env,
       MAGPIE_ADDR: magpie.addr,
+      // Not the magpie installed here, whose sessions are its user's own.
+      MAGPIE_EXE: "/usr/bin/false",
       MAGPIE_INSIGHTS_PORT: String(await freePort()),
       MAGPIE_INSIGHTS_CACHE: tmp,
       MAGPIE_INSIGHTS_CONFIG: path.join(tmp, "config.json"),

@@ -18,7 +18,7 @@ async function listen(t, opts) {
   await new Promise((r) => probe.listen(0, "127.0.0.1", r));
   const { port } = probe.address();
   await new Promise((r) => probe.close(r));
-  const srv = createServer({ port, source: "test", apiToken: TOKEN, ...opts });
+  const srv = createServer({ port, source: "test", magpieBin: "", apiToken: TOKEN, ...opts });
   await new Promise((r) => srv.listen(port, "127.0.0.1", r));
   t.after(() => new Promise((r) => srv.close(r)));
   return (p, headers = {}) =>

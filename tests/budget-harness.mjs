@@ -153,7 +153,7 @@ const OTHER_FILE_BYTES = 2 * MB;
  * read's time and answer size, the median of the others, and what was recorded.
  */
 async function readSession() {
-  const id = (await get("view=requests&period=all&mode=sessions")).body.data.sessions[0].id;
+  const id = (await get("view=requests&period=all&mode=sessions&sort=cost")).body.data.sessions[0].id;
   const turns = [];
   for (let from = 0; from !== null; ) {
     const { body } = await getSession(`id=${encodeURIComponent(id)}&src=timeline&from=${from}`);

@@ -12,6 +12,7 @@ import { ConfigStore } from "../src/server/config.ts";
 import { createOps } from "../src/server/ops.ts";
 import { RecordingIndex } from "../src/server/recordings.ts";
 import { createServer } from "../src/server/server.ts";
+import { createMagpieSessions } from "../src/server/sessions/magpie.ts";
 import { capPage, FULL_CHARS, MAX_ANSWER_BYTES, PART_CHARS } from "../src/server/sessions/parts.ts";
 import { createSessionReader } from "../src/server/sessions.ts";
 import { HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
@@ -34,11 +35,13 @@ function sessionRows(session, n, o = {}) {
 }
 
 function reader({ ledger, bin = "", recordings = "", settingsFile = "", remote = false, showText = () => true }) {
+  const magpie = { remote };
   const read = createSessionReader({
-    magpie: { remote },
+    magpie,
     ledger: () => ledger,
     showText,
-    sources: { bin, recordings, settingsFile },
+    sessions: createMagpieSessions({ bin, magpie }),
+    sources: { recordings, settingsFile },
   });
   return async (query) => {
     const r = await read(new URLSearchParams(query));
@@ -72,7 +75,7 @@ test("sessions: the CLI's transcript is read page by page, forward, backward and
   assert.ok(first.next < parts.length, "a page holds part of the conversation");
   assert.deepEqual(first.head.models, ["m1"]);
   assert.equal(first.head.calls, 5);
-  assert.equal(first.head.folder, "/work/app");
+  assert.deepEqual([first.head.folder, first.head.cwd], ["work/app", "/work/app"]);
   assert.equal(first.head.title, "Fix sk-***");
   assert.deepEqual(calls()[0].slice(0, 6), ["sessions", "show", "claude:s1", "--json", "--max-chars", "50000"]);
 

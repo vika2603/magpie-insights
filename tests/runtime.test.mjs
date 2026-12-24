@@ -184,6 +184,8 @@ test("the built service runs under magpie's Bun: ping, a JSON view and a streame
     env: {
       ...process.env,
       MAGPIE_ADDR: magpie.addr,
+      // Not the magpie installed here, whose sessions are its user's own.
+      MAGPIE_EXE: "/usr/bin/false",
       MAGPIE_INSIGHTS_PORT: String(port),
       MAGPIE_INSIGHTS_CACHE: tmp,
       MAGPIE_INSIGHTS_CONFIG: path.join(tmp, "config.json"),

@@ -30,6 +30,8 @@ export interface RequestsViewProps {
 
 const LIVE_POLL_MS = 5000;
 
+const contextOf = (tokens: number | null): string => (tokens === null ? "—" : fmtCompact(tokens));
+
 export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: RequestsViewProps) {
   const d = state.data;
   usePoll(d.mode === "live", LIVE_POLL_MS, onRefresh);
@@ -51,7 +53,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
     <div className="req-bar">
       <SegGroup
         items={[
-          ["sessions", t("High-cost sessions: {n}", { n: fmtCount(d.sessionCount) })],
+          ["sessions", t("Sessions: {n}", { n: fmtCount(d.sessionTotal) })],
           ["records", t("Requests: {n}", { n: fmtCount(d.totalRecords) })],
           ["live", liveLabel],
         ]}
@@ -73,7 +75,9 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
         <input
           type="search"
           id="req-search"
-          placeholder={t("Model, session, folder or key")}
+          placeholder={
+            d.mode === "sessions" ? t("Search titles and conversations") : t("Model, session, folder or key")
+          }
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
           onKeyDown={(e) => {
@@ -342,8 +346,16 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
           className={d.page > 1 ? "is-focus" : ""}
           head={
             <>
-              <b>{t("High-cost session ranking")}</b>
-              <CardNote text={t("In this range, by session; click a row to read its conversation")} />
+              <b>{t("Sessions list")}</b>
+              <CardNote
+                text={
+                  d.search
+                    ? t("Click a row to read its conversation")
+                    : t(
+                        "Figures are of this range, for sessions before it of all their requests; click a row to read its conversation",
+                      )
+                }
+              />
             </>
           }
         >
@@ -371,18 +383,18 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                       "Help me break down high-cost session {id} (Key={key}, primary model={model}{folder}, total cost={cost}, turns={calls}, peak context={context}), explain why it used so much, and check whether cache hit rate and context can be optimized.",
                       {
                         id: s.id,
-                        key: s.keyName,
+                        key: s.keyName || "—",
                         model: s.topModel,
                         folder: s.folder ? t(", folder={folder}", { folder: s.folder }) : "",
                         cost: fmtMoney(s.cost),
-                        calls: s.calls,
-                        context: fmtCompact(s.maxContext),
+                        calls: fmtCount(s.calls),
+                        context: contextOf(s.maxContext),
                       },
                     );
                     const costRatio = Math.min(100, Math.max(2, ((s.cost || 0) / maxSessCost) * 100));
                     const open = sess.open === s.id;
                     const figs: [string, string, React.ReactNode, boolean?][] = [
-                      ["key", t("Key & agent"), s.agent ? `${s.keyName} · ${s.agent}` : s.keyName, true],
+                      ["key", t("Key & agent"), [s.keyName, s.agent].filter(Boolean).join(" · "), true],
                       [
                         "model",
                         t("Model"),
@@ -391,8 +403,8 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                       ],
                       ["calls", t("Turns"), fmtCount(s.calls)],
                       ["cost", t("Cost"), fmtMoney(s.cost)],
-                      ["avgCost", t("Cost/turn"), fmtMoney(s.avgCost)],
-                      ["maxContext", t("Context"), fmtCompact(s.maxContext)],
+                      ["avgCost", t("Cost/turn"), s.avgCost === null ? "—" : fmtMoney(s.avgCost)],
+                      ["maxContext", t("Context"), contextOf(s.maxContext)],
                       ["hitRate", t("Cache hit"), <HitRate key="hit" value={s.hitRate} />],
                       ["errors", t("Failed"), <ErrCount key="err" n={s.errors} />],
                     ];
@@ -402,8 +414,8 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                           <td className="sess-cell">
                             <ExpandCaret open={open} />
                             <span className="cut">
-                              <span className="sess-id" title={s.id}>
-                                {s.id}
+                              <span className="sess-id" title={s.title ? `${s.title}\n${s.id}` : s.id}>
+                                {s.title || s.id}
                               </span>
                               {s.folder && (
                                 <>
@@ -416,6 +428,13 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                             </span>
                             <div className="faint">
                               {fmtDuration(s.durationMs)} · {fmtClock(s.last)}
+                              {s.passage && (
+                                <div className="clip">
+                                  {s.passage.before}
+                                  <mark>{s.passage.match}</mark>
+                                  {s.passage.after}
+                                </div>
+                              )}
                             </div>
                           </td>
                           <td className="cell-name">
@@ -440,7 +459,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                           </td>
                           <td className={`n${keep("calls")}`}>
                             {fmtCount(s.calls)}
-                            {s.errors > 0 && (
+                            {(s.errors ?? 0) > 0 && (
                               <div className="tok-sub narrow-only bad">
                                 {t("{n} failed", { n: fmtCount(s.errors) })}
                               </div>
@@ -448,16 +467,19 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                           </td>
                           <td className={`n cost-strong${keep("cost")}`}>
                             <div className="cost-bar-wrap">
-                              <span>{fmtMoney(s.cost)}</span>
+                              <span title={s.estimated && t("Cost estimated from the transcript")}>
+                                {s.estimated && "≈ "}
+                                {fmtMoney(s.cost)}
+                              </span>
                               <div className="cost-mini-bar">
                                 <i style={{ width: `${costRatio.toFixed(1)}%` }} />
                               </div>
                             </div>
                           </td>
-                          <td className="n">{fmtMoney(s.avgCost)}</td>
+                          <td className="n">{s.avgCost === null ? "—" : fmtMoney(s.avgCost)}</td>
                           <td className={`n${keep("maxContext")}`}>
-                            {fmtCompact(s.maxContext)}
-                            {s.maxContext >= 500000 && (
+                            {contextOf(s.maxContext)}
+                            {(s.maxContext ?? 0) >= 500000 && (
                               <>
                                 {" "}
                                 <Badge kind="warn">{t("Extra long")}</Badge>
@@ -466,7 +488,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                           </td>
                           <td className="n opt-col">
                             <HitRate value={s.hitRate} />
-                            {s.calls >= 10 && s.hitRate !== null && s.hitRate < 0.75 && (
+                            {(s.calls ?? 0) >= 10 && s.hitRate !== null && s.hitRate < 0.75 && (
                               <>
                                 {" "}
                                 <Badge kind="warn">{t("Low cache hit")}</Badge>
@@ -519,8 +541,8 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                     );
                   })
                 ) : (
-                  <EmptyRow cols={10} hint={t("Pick a longer range or clear the filters.")}>
-                    {t("No requests with a session ID in this time range")}
+                  <EmptyRow cols={10} hint={t("Clear the search or the filters.")}>
+                    {t("No sessions match")}
                   </EmptyRow>
                 )}
               </tbody>

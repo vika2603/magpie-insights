@@ -12,7 +12,7 @@ import type { DayClock } from "./util.ts";
 import { attentionSpan } from "./views/attention.ts";
 import { baselineOf, baselineWindow, previousWindow } from "./views/baseline.ts";
 import { hub, hubSpans } from "./views/hub.ts";
-import type { DayOption, FilterOptions, ViewContext, ViewData } from "./views/index.ts";
+import type { DayOption, FilterOptions, SessionsSource, ViewContext, ViewData } from "./views/index.ts";
 import {
   accounts,
   analysis,
@@ -48,13 +48,16 @@ export interface BuildOptions {
   whole?: boolean;
   /** Names of magpie's accounts, which an analysis sorted by name orders account rows by and a search matches. */
   names?: AccountNames | null;
+  /** Where the requests view's sessions come from besides the ledger. */
+  sessions?: SessionsSource | null;
 }
 
 /**
  * Time spans of the ledger a view's data come from, end exclusive; the filter option lists are not
  * included. Usage and the hub read the spans usageSpans() and hubSpans() name, and accounts every row;
- * analysis compares with the baseline its query `q` asks for, by `clock`; failures with the previous period and
- * the days its needs-you items are worked out from.
+ * the sessions list goes past the range into the days before it, and its search past its end too; analysis
+ * compares with the baseline its query `q` asks for, by `clock`; failures with the previous period and the
+ * days its needs-you items are worked out from.
  */
 export function ledgerSpans(
   view: string,
@@ -67,6 +70,8 @@ export function ledgerSpans(
   if (view === "accounts") return [{ start: -Infinity, end: Infinity }];
   if (view === "usage") return usageSpans(ui, win, clock, now);
   if (view === "overview") return hubSpans(ui, win, clock, now);
+  if (view === "requests" && !["records", "live"].includes(q.get("mode") || ""))
+    return [{ start: -Infinity, end: q.get("q") ? Infinity : win.end }];
   const spans: TimeWindow[] = [{ start: win.start, end: win.end }];
   if (view === "analysis") {
     const prev = baselineWindow(baselineOf(q, clock, now), ui, win, clock, now);
@@ -86,7 +91,14 @@ export async function build(
   view: ViewId,
   q: URLSearchParams,
   aiStore: AiStore | null = null,
-  { omitLists = false, canWrite = false, aiModel = "", whole = false, names = null }: BuildOptions = {},
+  {
+    omitLists = false,
+    canWrite = false,
+    aiModel = "",
+    whole = false,
+    names = null,
+    sessions = null,
+  }: BuildOptions = {},
 ): Promise<ViewState> {
   const ctx: ViewContext = viewContext(magpie, ledger, q);
   const { ui, win } = ctx;
@@ -128,6 +140,7 @@ export async function build(
         page,
         whole,
         names,
+        sessions,
       });
       break;
     case "accounts":

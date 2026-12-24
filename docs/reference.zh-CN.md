@@ -55,7 +55,7 @@ magpie plugin add ./magpie-insights
 | `key`              | 空      | 具有管理权限的 magpie 网关 Key（管理 key）。读取网关 Key 限额和账号组（管理接口）时需要；未配置时，AI 助手改用本地 magpie CLI 修改配置。 |
 | `url`              | 空      | 另一台电脑上 magpie 的地址。留空表示本机 magpie。请求记录和 AI 对话按地址分开保存；更换地址会停止还在进行的回复。                        |
 | `aiModel`          | 空      | AI 助手的默认模型。留空时，洞察从内置优先列表中选择第一个可用模型，否则选择 magpie 提供的第一个模型。                                    |
-| `showConversation` | `true`  | 在明细与会话中打开会话时是否显示其对话，以及 AI 助手能否读取；为 `false` 时只能看到会话的请求。                                          |
+| `showConversation` | `true`  | 明细与会话是否显示并搜索会话的标题和对话，以及 AI 助手能否读取；为 `false` 时只能看到会话的请求。                                        |
 | `autoCompact`      | `true`  | AI 对话的历史接近模型窗口留给它的空间时，是否由模型把较早的轮次总结成摘要；为 `false` 时直接截掉它们。                                   |
 | `webTools`         | `false` | 是否允许 AI 助手搜索网页（通过 magpie 自带的搜索工具）和读取公开网页。                                                                   |
 | `port`             | `4311`  | 插件本地服务的端口（只能在插件选项中设置）。若 `4311` 被占用请修改此项。                                                                 |
@@ -84,7 +84,7 @@ magpie 在无法访问网络的沙箱 iframe 中运行插件页面。洞察把�
 
 洞察从 magpie 网关 API 读取 `/v1/magpie/usage/requests`、`/v1/magpie/quotas`、`/v1/magpie/quotas/history`、`/v1/magpie/accounts`、`/v1/magpie/trace` 和 `/v1/models`；AI 助手还会读取 `/v1/magpie/concurrency`、`/v1/magpie/route` 和 `/v1/magpie/route-events/snapshot`；配置了管理 key 时，还会读取 `/v1/magpie/admin/gateway-keys`、`/v1/magpie/admin/account-groups`、`/v1/magpie/admin/routing-groups` 和 `/v1/magpie/admin/providers`。
 
-为显示会话的对话（选项 `showConversation`，默认开启），洞察用本地 CLI 的 `magpie sessions show` 读取，它读取 magpie 获准读取的 Agent 的会话记录（`magpie sessions read`）。读不到且 magpie 与插件运行在同一台电脑、并开启了网关对话录制（`~/.config/magpie/settings.json` 中的 `gatewayConversations`）时，读取 `~/.config/magpie/gateway-conversations/` 下的录制。magpie 在远程时不读取这两个来源。关闭该选项后，页面和 AI 助手都读不到会话的对话。每次返回最多约 200 KB 的一页，每段先截断到 8,000 个字符，按需再加载其余部分（最多 60,000 个字符），形似 key 的片段会被遮盖。
+明细与会话列出用量记录中的会话和本地 CLI 的 `magpie sessions` 列出的会话，标题和目录也来自该命令。只有显示该页面、打开会话或搜索（`magpie sessions search`）时才运行该命令。为显示会话的对话（选项 `showConversation`，默认开启），洞察用 `magpie sessions show` 读取。这三条命令都只涉及 magpie 获准读取的 Agent 的会话记录（`magpie sessions read`）。为计算会话中每个提问的费用，洞察从 `magpie sessions` 给出的会话文件中读取提问时间，支持 Claude Code 和 Codex 的文件。magpie 没有某个会话的记录，且 magpie 与插件运行在同一台电脑、并开启了网关对话录制（`~/.config/magpie/settings.json` 中的 `gatewayConversations`）时，读取 `~/.config/magpie/gateway-conversations/` 下的录制。magpie 在远程时不读取这两个来源。关闭该选项后，页面和 AI 助手都读不到会话的标题和对话。每次返回最多约 200 KB 的一页，每段先截断到 8,000 个字符，按需再加载其余部分（最多 60,000 个字符），形似 key 的片段会被遮盖。
 
 洞察只通过 magpie 管理 API 中白名单内的调用修改 magpie 配置，未配置管理 key 或管理 API 没有对应接口时才调用本地 `magpie` CLI 白名单内的子命令；除自身的设置文件 `~/.config/magpie/magpie-insights/config.json` 外，插件不会编辑 `~/.config/magpie` 下的文件。管理 API 返回的供应商信息包含其 key，提供给助手的只有供应商的 ID、名称、状态、路由方式、Fallback 和模型 ID。
 

@@ -110,6 +110,7 @@ export const ZH: Record<string, string> = {
   "(no session)": "（无会话）",
   "(no folder)": "（无项目目录）",
   "Project folder": "项目目录",
+  Title: "标题",
   "(no account)": "（无账号）",
   "(none)": "（无）",
   "(no gateway key)": "（未使用网关 Key）",
@@ -928,7 +929,6 @@ export const ZH: Record<string, string> = {
   "No accounts currently cooling down": "当前无冷却中账号",
   "No live routing samples match the current filters": "当前条件下没有实时路由样本",
   "Total {time}": "总 {time}",
-  "In this range, by session; click a row to read its conversation": "本时段内按会话聚合，点一行阅读该会话的对话",
   "Sort by": "排序方式",
   "Reasoning tokens": "推理 Token",
   "Model, session, folder or key": "搜索模型 / 会话 / 目录 / Key",
@@ -964,7 +964,8 @@ export const ZH: Record<string, string> = {
   "Skipped candidate accounts ({n})": "跳过的候选账号（{n}）",
   Running: "运行中",
   "Recent routing samples": "近期路由样本",
-  "No requests with a session ID in this time range": "这段时间没有携带会话 ID 的请求",
+  "Clear the search or the filters.": "可清除搜索词或筛选条件。",
+  "No sessions match": "没有符合条件的会话",
   "In-progress requests": "进行中请求",
   "Selected account": "选中账号",
   "Requests: {n}": "逐条请求 {n}",
@@ -975,8 +976,13 @@ export const ZH: Record<string, string> = {
   "Est. {n}": "预估 {n}",
   "{n} tok": "{n} tok",
   "TTFT / duration": "首字 / 耗时",
-  "High-cost sessions: {n}": "高耗会话 {n}",
-  "High-cost session ranking": "高耗会话排行",
+  "Sessions: {n}": "会话 {n}",
+  "Sessions list": "会话列表",
+  "Figures are of this range, for sessions before it of all their requests; click a row to read its conversation":
+    "数据为本时段内的请求，更早的会话为其全部请求；点一行阅读该会话的对话",
+  "Click a row to read its conversation": "点一行阅读该会话的对话",
+  "Search titles and conversations": "搜索标题和对话内容",
+  "Cost estimated from the transcript": "费用按对话记录估算",
   " ({tokens} total / {window} window · turns: {turns})": "（共 {tokens} / 窗口 {window} · {turns} 轮）",
   " ({tokens} total · turns: {turns})": "（共 {tokens} · {turns} 轮）",
   ": {items}": "：{items}",
@@ -1097,10 +1103,13 @@ export const ZH: Record<string, string> = {
   "{account} (until {time} · {until})": "{account}（至 {time} · {until}）",
   "Accounts cooling down: {items}": "冷却账号：{items}",
   "Recent routing samples (first 10):": "近期路由样本（前 10 条）：",
-  "[High-cost sessions on this page (page {page}/{pages}, {total} total)]":
-    "【当前页高耗会话（第 {page}/{pages} 页，共 {total} 个）】",
+  "[Sessions on this page (page {page}/{pages}, {total} total)]":
+    "【当前页会话（第 {page}/{pages} 页，共 {total} 个）】",
   " | folder={folder}": " | 目录={folder}",
   " · failed {n}": " · 失败 {n}",
+  " · before this range, last active {time}": " · 早于本时段，最近活跃 {time}",
+  "not through the gateway · estimated from the transcript: {cost} · tokens {tokens}":
+    "未经网关 · 按对话记录估算：{cost} · Token {tokens}",
   "[Request records on this page (page {page}/{pages}, {total} total)]":
     "【当前页逐条请求明细（第 {page}/{pages} 页，共 {total} 条）】",
   "in {input}/out {output}/read {cacheRead}/write {cacheWrite} · TTFT {ttft}/total {ms} · status {status}":
@@ -1563,6 +1572,8 @@ export const ZH: Record<string, string> = {
   "Invalid page position": "分页位置无效",
   "Search words must not start with - or exceed 200 characters": "查找词不能以 - 开头，也不能超过 200 个字符",
   "This session is not in the local copy of request records.": "本地请求记录副本中没有这个会话。",
+  "Neither magpie nor the local copy of request records has this session.":
+    "magpie 和本地请求记录副本中都没有这个会话。",
   "Conversation content is turned off in the plugin settings.": "插件设置中已关闭对话内容。",
   "This part could not be read again.": "无法再次读取这一段。",
   "magpie's recording of this session is gone.": "magpie 对这个会话的记录已不存在。",

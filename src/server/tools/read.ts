@@ -496,7 +496,8 @@ const inspectSessions = defineReadTool({
       };
     }
     const s = await requestsView(ctx, { mode: "sessions", sort: String(args.sort || "cost") });
-    const sessions = s.mode === "sessions" ? s.sessions : [];
+    // By recent activity the list goes on into the sessions before the period.
+    const sessions = s.mode === "sessions" ? s.sessions.filter((x) => !x.earlier) : [];
     return {
       totalSessions: s.sessionCount,
       noSessionCalls: s.mode === "sessions" ? s.noSessionCalls : 0,

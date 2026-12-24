@@ -63,16 +63,19 @@ export interface TraceNames {
   agent(r: TraceRoute): string;
 }
 
-/**
- * Names as records give them. magpie's trace has an agent's id only, so its name is the one the
- * ledger's records carry; without a ledger, the id.
- */
-export function traceNames(ledger: LedgerReader | null): TraceNames {
+/** An agent's name by its id, as the ledger's records carry it; the id itself without one. */
+export function agentNames(ledger: LedgerReader | null): (id: string) => string {
   const agents = new Map(ledger ? filterOptions(ledger).agent.map((o) => [o.id, o.name]) : []);
+  return (id) => agents.get(id) || id;
+}
+
+/** Names as records give them; magpie's trace has an agent's id only. */
+export function traceNames(ledger: LedgerReader | null): TraceNames {
+  const agent = agentNames(ledger);
   return {
     keyId: (r) => r.callerKey || NONE_KEY,
     keyName: (r) => gatewayKeyName(r.callerKey || "", r.callerKeyName || ""),
-    agent: (r) => (r.agent ? agents.get(r.agent) || r.agent : ""),
+    agent: (r) => agent(r.agent || ""),
   };
 }
 

@@ -364,7 +364,11 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
                     .map((x) => `${x} · `)
                     .join("")}
                   <span className="sp-scope">{t("Whole session")}</span>{" "}
-                  {[fmtMoney(head.cost), fmtDuration(head.durationMs), requestsText(head.calls)].join(" · ")}
+                  {[
+                    fmtMoney(head.cost),
+                    fmtDuration(head.durationMs),
+                    ...(head.calls === null ? [] : [requestsText(head.calls)]),
+                  ].join(" · ")}
                 </span>
               )}
               {head?.folder && (

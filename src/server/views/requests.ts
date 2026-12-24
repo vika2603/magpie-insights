@@ -1,8 +1,8 @@
-// Records and sessions: sessions ranked by cost (to find expensive long conversations), single
-// records sorted by cost, time, cache writes or recency, and live routing from magpie's trace.
+// The requests view: the sessions list (sessions.ts), single records sorted by cost, time, cache writes or recency, and
+// live routing from magpie's trace.
 import type { AccountNames } from "../../shared/accountNames.ts";
 import type { RecordKind, RecordSort } from "../../shared/constants.ts";
-import { DAY, RECORD_MESSAGE_CHARS, RECORD_SORTS, SESSION_SORTS } from "../../shared/constants.ts";
+import { DAY, RECORD_MESSAGE_CHARS, RECORD_SORTS } from "../../shared/constants.ts";
 import { filterMatcher, onlyFilterValue } from "../../shared/filters.ts";
 import type { FilterState, Stat, TimeWindow } from "../../shared/types.ts";
 import { CostSum, costInto } from "../cost.ts";
@@ -13,7 +13,7 @@ import { type LedgerReader, type RowTable, UNPRICED } from "../ledger.ts";
 import type { AccountLookup } from "../lookup.ts";
 import { buildAccountLookup, traceAccount } from "../lookup.ts";
 import type { TraceResponse, TraceRoute } from "../magpie.ts";
-import type { Acc, Filters, Rows } from "../stats.ts";
+import type { Filters, Rows } from "../stats.ts";
 import {
   add,
   addLatency,
@@ -27,22 +27,21 @@ import {
   select,
   upKeyLabel,
 } from "../stats.ts";
-import { activeCooldowns, localStamp, maskKeys } from "../util.ts";
+import { activeCooldowns, maskKeys } from "../util.ts";
 import type { TraceNames } from "./common.ts";
 import { cleanMessage, fetchAccounts, fetchTrace, oneOf, PAGE_SIZE, rowBase, traceNames } from "./common.ts";
 import { filtersOf } from "./filter.ts";
-import type {
-  LiveRoute,
-  LiveTrace,
-  RecordRow,
-  RecordsData,
-  RequestsData,
-  SessionRow,
-  SessionsData,
-  ViewContext,
-} from "./types.ts";
+import {
+  countSessions,
+  type Listed,
+  listedOf,
+  listSessions,
+  NOT_LISTED,
+  type SessionsSource,
+  sessionsList,
+} from "./sessions.ts";
+import type { LiveRoute, LiveTrace, RecordRow, RecordsData, RequestsData, SessionsData, ViewContext } from "./types.ts";
 
-const SESSION_PAGE_SIZE = 30;
 const LIVE_ROUTES = 60;
 
 export interface RequestsOptions {
@@ -51,12 +50,17 @@ export interface RequestsOptions {
   mode?: string;
   sort?: string;
   page?: number;
-  /** Free-text search over model, key, account, provider, agent, session, stop reason and error. */
+  /**
+   * Free-text search: of records over model, key, account, provider, agent, session, stop reason and error; of sessions
+   * over title, folder, id, model, agent and key, and over what was said in them.
+   */
   q?: string;
   /** Every session or record on one page, for a copy of the whole list. */
   whole?: boolean;
   /** Names of magpie's accounts: the search finds an account by its alias too. */
   names?: AccountNames | null;
+  /** Without it, only the ledger's sessions are given and magpie is not asked for any. */
+  sessions?: SessionsSource | null;
 }
 
 const lower = (s: string): string => s.toLowerCase();
@@ -96,7 +100,7 @@ export function recordKind(tb: RowTable, i: number): RecordRow["kind"] {
   return "ok";
 }
 
-function recordRow(tb: RowTable, i: number): RecordRow {
+function recordRow(tb: RowTable, i: number): Omit<RecordRow, "title"> {
   const upBytes = tb.upBytes[i];
   const upSys = tb.upSys[i];
   const upTools = tb.upTools[i];
@@ -242,19 +246,6 @@ export function buildLiveTrace(
     totalRoutes: allRoutes.length,
   };
 }
-
-interface SessionAcc {
-  id: string;
-  acc: Acc;
-  maxContext: number;
-  /** Model → cost within the session. */
-  models: Map<string, CostSum>;
-  keyId: string;
-  keyName: string;
-  agent: string;
-}
-
-type LedgerPage = Omit<SessionsData, "liveCount"> | Omit<RecordsData, "liveCount">;
 
 /** A search of digits alone may match a record by its route id, which rollup entries do not keep. */
 const byRouteId = (q: string): boolean => /^\d+$/.test(q);
@@ -405,136 +396,56 @@ function liveFigures(
   return { kpi: finish(kpiAcc), totalRecords, sessionCount: sessions.size };
 }
 
-/** Sessions or records from the ledger alone. */
-function fromLedger(
+/** Single records, a page of them, and the figures of all that match. */
+function recordsList(
   ctx: ViewContext,
-  mode: string,
-  sort: string,
-  search: string,
-  page: number,
-  whole = false,
-  names: AccountNames | null = null,
-): LedgerPage {
-  const q = search.trim().toLowerCase();
-  const listing = mode === "records";
+  {
+    sort,
+    q: search,
+    page,
+    whole,
+    names,
+  }: { sort: string; q: string; page: number; whole: boolean; names: AccountNames | null },
+  listed: Listed,
+): Omit<RecordsData, "liveCount"> {
   const rSort = oneOf(RECORD_SORTS, sort) ? sort : "recent";
-  const valueKey = listing && rSort !== "recent" ? (rSort as RecordValue) : null;
-  const matched = matchedBlocks(ctx, q, valueKey, names);
-  const { tb } = matched;
-
-  // One pass takes each row into the key figures and its session's totals, which feed both the
-  // counts at the top and the session ranking.
+  const valueKey = rSort !== "recent" ? (rSort as RecordValue) : null;
+  const matched = matchedBlocks(ctx, search.trim().toLowerCase(), valueKey, names);
   const kpiAcc = emptyAcc(true);
   const latency = kpiAcc.latency as Latency;
   const toKpi = [kpiAcc];
-  const sessMap = new Map<string, SessionAcc>();
+  const sessions = new Set<string>();
   let noSessionCalls = 0;
   const noSessionCost = new CostSum();
-  const to: Acc[] = [kpiAcc];
-  const take = (t: RowTable, i: number): void => {
+  const n = takeMatched(ctx, matched, valueKey, (t, i) => {
     addLatency(latency, t, i);
-    if (!isUsage(t, i)) {
-      add(toKpi, t, i);
-      return;
-    }
+    add(toKpi, t, i);
+    if (!isUsage(t, i)) return;
     const session = t.session.at(i);
-    if (!session) {
-      add(toKpi, t, i);
+    if (session) sessions.add(session);
+    else {
       if (!t.handedOn[i]) noSessionCalls += t.weight(i);
       costInto(noSessionCost, t, i);
-      return;
     }
-    let s = sessMap.get(session);
-    if (!s) {
-      s = {
-        id: session,
-        acc: emptyAcc(),
-        maxContext: 0,
-        models: new Map(),
-        keyId: DIMENSIONS.callerKey.id(t, i),
-        keyName: DIMENSIONS.callerKey.name(t, i),
-        agent: t.agentName.at(i) || t.agent.at(i),
-      };
-      sessMap.set(session, s);
-    }
-    to[1] = s.acc;
-    add(to, t, i);
-    const ctxSize = maxOf(t, i, "in");
-    if (ctxSize > s.maxContext) s.maxContext = ctxSize;
-    const model = t.model.at(i);
-    if (model) {
-      let m = s.models.get(model);
-      if (!m) s.models.set(model, (m = new CostSum()));
-      costInto(m, t, i);
-    }
-  };
-  const n = takeMatched(ctx, matched, valueKey, take);
-  const kpi = finish(kpiAcc);
-  const sessionCount = sessMap.size;
-  const common = {
-    search,
-    kpi,
-    totalRecords: n,
-    sessionCount,
-    noSessionCalls,
-    noSessionCost: noSessionCost.value(),
-  };
-
-  // A filter on one session shows its records directly.
-  if (!listing) {
-    const sSort = oneOf(SESSION_SORTS, sort) ? sort : "cost";
-    const list: SessionRow[] = [...sessMap.values()].map((s) => {
-      const st = finish(s.acc);
-      const top = [...s.models.entries()].map(([m, c]) => [m, c.value()] as const).sort((a, b) => b[1] - a[1])[0];
-      return {
-        id: s.id,
-        keyId: s.keyId,
-        keyName: s.keyName,
-        agent: s.agent,
-        topModel: top ? top[0] : "",
-        modelsCount: s.models.size,
-        calls: st.calls,
-        cost: st.cost,
-        avgCost: st.avgCost,
-        tokens: st.tokens,
-        maxContext: s.maxContext,
-        hitRate: st.hitRate,
-        errors: st.errors,
-        overheadShare: st.overheadShare,
-        first: st.first ? localStamp(st.first, tb.clock) : "",
-        last: st.last ? localStamp(st.last, tb.clock) : "",
-        lastMs: st.last || 0,
-        durationMs: st.first && st.last ? st.last - st.first : 0,
-        folder: "",
-      };
-    });
-    if (sSort === "calls") list.sort((a, b) => b.calls - a.calls || b.cost - a.cost);
-    else if (sSort === "recent") list.sort((a, b) => b.lastMs - a.lastMs);
-    else if (sSort === "maxContext") list.sort((a, b) => b.maxContext - a.maxContext || b.cost - a.cost);
-    else list.sort((a, b) => b.cost - a.cost || b.calls - a.calls);
-    const size = whole ? Math.max(1, list.length) : SESSION_PAGE_SIZE;
-    const pages = Math.max(1, Math.ceil(list.length / size));
-    const p = Math.min(Math.max(1, page), pages);
-    return {
-      mode: "sessions",
-      sort: sSort,
-      ...common,
-      sessions: list.slice((p - 1) * size, p * size),
-      page: p,
-      pages,
-      shownTotal: list.length,
-    };
-  }
-
+  });
   const size = whole ? Math.max(1, n) : PAGE_SIZE;
   const pages = Math.max(1, Math.ceil(n / size));
   const p = Math.min(Math.max(1, page), pages);
-  const shown = pickRows(ctx, matched, valueKey, (p - 1) * size, p * size).map((x) => recordRow(x.tb, x.i));
+  const records = pickRows(ctx, matched, valueKey, (p - 1) * size, p * size).map((x) => {
+    const row = recordRow(x.tb, x.i);
+    return { ...row, title: listed.byId.get(row.session)?.title || "" };
+  });
   return {
     mode: "records",
     sort: rSort,
-    ...common,
-    records: shown,
+    search,
+    kpi: finish(kpiAcc),
+    totalRecords: n,
+    sessionCount: sessions.size,
+    sessionTotal: countSessions(ctx, listed),
+    noSessionCalls,
+    noSessionCost: noSessionCost.value(),
+    records,
     page: p,
     pages,
     shownTotal: n,
@@ -659,27 +570,46 @@ function diskRows(
   return match ? filterRows(rows, match) : rows;
 }
 
-/** Sessions, records or live routing; sessions get the project folder magpie's trace named for them. */
+/** Characters of a search magpie is asked to look for in what was said. */
+const SAID_WORDS_CHARS = 200;
+
+/** Sessions, records or live routing. */
 export async function requestsView(
   ctx: ViewContext,
-  { mode: asked = "", sort = "", page = 1, q = "", whole = false, names = null }: RequestsOptions = {},
+  {
+    mode: asked = "",
+    sort = "",
+    page = 1,
+    q = "",
+    whole = false,
+    names = null,
+    sessions: source = null,
+  }: RequestsOptions = {},
 ): Promise<RequestsData> {
   const search = q || "";
   // A mode the reader picked is kept whatever the filters; live traffic applies them to the trace too.
   const mode = asked || (onlyFilterValue(ctx.ui.session) ? "records" : "sessions");
   const live = mode === "live";
-  const [tr, accList] = await Promise.all([
+  const records = mode === "records";
+  const words = search.trim();
+  const searched = !live && !records && words !== "" && words.length <= SAID_WORDS_CHARS && Boolean(source?.showText());
+  const [tr, accList, listed, said] = await Promise.all([
     fetchTrace(ctx.magpie, ctx.ledger),
     live ? fetchAccounts(ctx.magpie) : null,
+    source && !live ? listSessions(ctx.ledger, source) : NOT_LISTED,
+    source && searched ? source.sessions.search(words) : null,
   ]);
   const routes = tr?.routes || [];
   const liveCount = routes.filter((r) => r.done === false).length;
   if (live) {
+    // Live traffic is read every few seconds, and only counts the sessions, so it does with those last listed.
+    const kept = source ? listedOf(source.sessions.kept(), false) : NOT_LISTED;
     return {
       mode: "live",
       sort: "",
       search,
       ...liveFigures(ctx, search, names),
+      sessionTotal: countSessions(ctx, kept),
       liveCount,
       live: buildLiveTrace(tr, ctx.ui, search, buildAccountLookup(accList || []), traceNames(ctx.ledger)),
       page: 1,
@@ -687,7 +617,11 @@ export async function requestsView(
       shownTotal: 0,
     };
   }
-  const res = fromLedger(ctx, mode, sort, search, page, whole, names);
-  if (res.mode === "sessions") for (const s of res.sessions) s.folder = ctx.ledger.folders.get(s.id) || "";
-  return { ...res, liveCount };
+  if (records) return { ...recordsList(ctx, { sort, q: search, page, whole, names }, listed), liveCount };
+  const found = said?.ok ? said.value : null;
+  return {
+    ...sessionsList(ctx, { sort, q: words, page, whole, listed, said: found?.hits ?? new Map() }),
+    ...(words ? { said: { searched: found !== null, more: found?.more ?? false } } : {}),
+    liveCount,
+  };
 }

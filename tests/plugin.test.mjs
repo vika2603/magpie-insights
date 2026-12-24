@@ -850,7 +850,7 @@ test("records and sessions: ranks session aggregates and supports sorting by cos
     req(t + 2000, { session: "sess-bbb-222", model: "m1", cost: 1 }),
     req(t + 3000, { session: "", model: "m3", cost: 9, cache_write: 2000 }),
   ]);
-  const s = (await build(stubMagpie(), l, "requests", new URLSearchParams("period=7d&mode=sessions"))).data;
+  const s = (await build(stubMagpie(), l, "requests", new URLSearchParams("period=7d&mode=sessions&sort=cost"))).data;
   assert.equal(s.mode, "sessions");
   assert.equal(s.sessionCount, 2);
   assert.equal(s.noSessionCalls, 1);

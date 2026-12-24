@@ -195,7 +195,7 @@ test("rollup: rowsFor puts back as rows a rolled-up day a window starts within a
   }
 });
 
-test("rollup: live traffic counts the requests, sessions and key figures the sessions view counts", async () => {
+test("rollup: live traffic counts the requests, sessions and key figures the other lists count", async () => {
   const l = await restored();
   const tb = l.rows;
   // The synthetic rows run to the end of NOW's UTC day; the model is one of the last 7 days.
@@ -209,9 +209,11 @@ test("rollup: live traffic counts the requests, sessions and key figures the ses
       ).data;
       return { kpi, totalRecords, sessionCount };
     };
-    const sessions = await figures("sessions");
-    assert.ok(sessions.totalRecords > 0 && sessions.sessionCount > 0, q);
-    assert.deepEqual(await figures("live"), sessions, q);
+    const records = await figures("records");
+    assert.ok(records.totalRecords > 0 && records.sessionCount > 0, q);
+    assert.deepEqual(await figures("live"), records, q);
+    // A search looks for sessions there, and for records here.
+    if (!q.includes("q=")) assert.deepEqual(await figures("sessions"), records, q);
   }
 });
 

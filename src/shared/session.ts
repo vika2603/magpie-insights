@@ -88,16 +88,25 @@ export interface SessionTurn {
   uncertain?: boolean;
 }
 
-/** The session as a whole, for the panel's header. */
+/**
+ * The session as a whole, for the panel's header. One the ledger has no request of has the cost of its transcript
+ * (`estimated`), and null for what only the ledger knows.
+ */
 export interface SessionHead {
   agent: string;
+  /** The last two names of the folder's path, and the whole path when magpie lists the session. */
   folder: string;
+  cwd: string;
   title: string;
   /** Models that served it, the costliest first. */
   models: string[];
   cost: number;
-  calls: number;
-  errors: number;
+  calls: number | null;
+  errors: number | null;
+  hitRate: number | null;
+  /** The command that resumes it; "" when magpie does not list it. */
+  resume: string;
+  estimated?: true;
   first: string;
   last: string;
   durationMs: number;
@@ -130,6 +139,30 @@ export interface SessionPage {
   hitCut?: boolean;
   /** The subagent whose requests the page holds; absent for the main agent's. */
   agent?: string;
+}
+
+/** A question of the session, a message of the user's, and what the requests made for it came to. */
+export interface SessionQuestion {
+  /** Its place among the session's questions, which opens the conversation at it (`question` of the request). */
+  at: number;
+  t: string;
+  /** Its first words. */
+  text: string;
+  cost: number;
+  requests: number;
+  /** From the question to the end of the last request made for it; 0 without one. */
+  durationMs: number;
+}
+
+/**
+ * The questions of a session, oldest first (format=session-questions). A request belongs to the last question asked
+ * before it, subagents' requests included, and one before the first to `before`, so that together they come to the
+ * session's cost. None when the times are not known: another agent's file, a moved one, or content turned off.
+ */
+export interface SessionQuestions {
+  id: string;
+  questions: SessionQuestion[];
+  before: { cost: number; requests: number };
 }
 
 /** A part loaded whole, up to a limit, or the parts a part of kind "more" stood for. */

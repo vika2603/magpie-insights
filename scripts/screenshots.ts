@@ -943,7 +943,7 @@ const SHOTS: Shot[] = [
   { name: "accounts", query: "accounts&period=7d", height: 710 },
   {
     name: "requests",
-    query: "requests&period=today&mode=sessions",
+    query: "requests&period=today&mode=sessions&sort=cost",
     height: 1100,
     ready: `Boolean(${SESSION_ROW})`,
     prepare: `(async () => {

@@ -107,6 +107,8 @@ function tableData(
       return {
         head: [
           t("Session"),
+          t("Title"),
+          t("Project folder"),
           t("Gateway key"),
           t("Agent"),
           t("Primary model"),
@@ -117,9 +119,12 @@ function tableData(
           t("Cache hit"),
           t("Failed"),
           t("Last active"),
+          t("Note"),
         ],
         rows: (d.sessions || []).map((s) => [
           s.id,
+          s.title,
+          s.folder,
           s.keyName,
           s.agent,
           s.topModel,
@@ -130,6 +135,7 @@ function tableData(
           num(s.hitRate),
           num(s.errors),
           when(s.last),
+          s.estimated ? t("Cost estimated from the transcript") : "",
         ]),
       };
     }

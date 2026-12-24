@@ -12,6 +12,7 @@ import type {
   VisualTone,
 } from "./constants.ts";
 import type { PageClock } from "./days.ts";
+import type { SessionPage } from "./session.ts";
 import type { DayOption, FilterOptions, ViewDataMap } from "./views.ts";
 
 /* ------------------------------ Settings ------------------------------ */
@@ -709,6 +710,11 @@ interface PageBase {
   coAiThread?: AiThreadView;
   /** The view's full table a page document was asked for with `export=csv` (navigation transport). */
   exported?: TableExport;
+  /**
+   * The first page of the session a page document was asked to open (`sid`), so that a page that reaches the service
+   * only by loading again can show it.
+   */
+  session?: SessionPage;
   filter?: FilterState;
   ledger?: LedgerStatus;
   ledgerVersion?: number;

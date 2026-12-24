@@ -312,7 +312,7 @@ export const EFFICIENCY: readonly [keyof Stat, string][] = [
 export const RECORD_SORTS = ["recent", "cost", "ms", "ttft", "cw", "in"] as const;
 export type RecordSort = (typeof RECORD_SORTS)[number];
 
-export const SESSION_SORTS = ["cost", "calls", "maxContext", "recent"] as const;
+export const SESSION_SORTS = ["recent", "cost", "calls", "maxContext"] as const;
 export type SessionSort = (typeof SESSION_SORTS)[number];
 
 export const VISUAL_KINDS = ["kpis", "bar", "donut", "trend", "progress"] as const;

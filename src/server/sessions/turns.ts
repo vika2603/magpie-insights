@@ -2,13 +2,16 @@
 import type { CauseId } from "../../shared/causes.ts";
 import { DAY } from "../../shared/constants.ts";
 import { filterValueOf } from "../../shared/filters.ts";
-import type { SessionHead, SessionTurn } from "../../shared/session.ts";
+import type { SessionHead, SessionQuestions, SessionTurn } from "../../shared/session.ts";
 import type { Ledger, RowTable } from "../ledger.ts";
 import { UNPRICED } from "../ledger.ts";
 import { DIMENSIONS, isProbe, select, upKeyLabel } from "../stats.ts";
-import { localStamp, maskKeys } from "../util.ts";
+import { type DayClock, localStamp, maskKeys } from "../util.ts";
 import { classify } from "../views/attention.ts";
 import { recordKind } from "../views/requests.ts";
+import { folderName } from "../views/sessions.ts";
+import type { Asked } from "./asked.ts";
+import type { MagpieSession } from "./magpie.ts";
 
 /** A request of the session with what joining, the header and the AI's tool need besides what the page gets. */
 export interface LedgerTurn extends SessionTurn {
@@ -102,21 +105,77 @@ export function modelsByCost(turns: LedgerTurn[]): string[] {
   return [...costs].sort((a, b) => b[1] - a[1]).map(([m]) => m);
 }
 
-export function headOf(turns: LedgerTurn[], folder: string): SessionHead {
+const isCall = (x: LedgerTurn): boolean => !x.handedOn && x.kind !== "rejected";
+
+/** The head of a session the ledger has requests of. */
+export type LedgerHead = SessionHead & { calls: number; errors: number };
+
+export function headOf(turns: LedgerTurn[], folder: string): LedgerHead {
+  const sum = (of: (x: LedgerTurn) => number): number => turns.reduce((s, x) => s + of(x), 0);
+  const input = sum((x) => x.in + x.cr + x.cw);
   const first = turns[0].time;
   const last = turns[turns.length - 1].time;
   return {
     agent: mostOf(turns.map((x) => x.agentName || x.agent)),
     folder,
+    cwd: "",
     title: "",
     models: modelsByCost(turns),
-    cost: turns.reduce((s, x) => s + x.cost, 0),
-    calls: turns.filter((x) => !x.handedOn && x.kind !== "rejected").length,
+    cost: sum((x) => x.cost),
+    calls: turns.filter(isCall).length,
     errors: turns.filter((x) => x.kind === "error").length,
+    hitRate: input > 0 ? sum((x) => x.cr) / input : null,
+    resume: "",
     first: turns[0].t,
     last: turns[turns.length - 1].t,
     durationMs: last - first,
   };
+}
+
+/** The head of a session the ledger has no request of, from what magpie lists of it. */
+export function listedHead(s: MagpieSession, agent: string, clock: DayClock): SessionHead {
+  return {
+    agent,
+    folder: folderName(s.cwd),
+    cwd: s.cwd,
+    title: s.title,
+    models: s.models,
+    cost: s.cost,
+    calls: null,
+    errors: null,
+    hitRate: null,
+    resume: s.resume,
+    estimated: true,
+    first: localStamp(s.first, clock),
+    last: localStamp(s.last, clock),
+    durationMs: Math.max(0, s.last - s.first),
+  };
+}
+
+/** Puts each request under the last question asked before it. */
+export function questionsOf(
+  turns: readonly LedgerTurn[],
+  asked: readonly Asked[],
+  clock: DayClock,
+): Pick<SessionQuestions, "questions" | "before"> {
+  const questions = asked.map((q, at) => ({
+    at,
+    t: localStamp(q.time, clock),
+    text: q.text,
+    cost: 0,
+    requests: 0,
+    durationMs: 0,
+  }));
+  const before = { cost: 0, requests: 0 };
+  let k = -1;
+  for (const x of turns) {
+    while (k + 1 < asked.length && asked[k + 1].time <= x.time) k++;
+    const q = k < 0 ? before : questions[k];
+    q.cost += x.cost;
+    if (isCall(x)) q.requests++;
+    if (k >= 0) questions[k].durationMs = Math.max(questions[k].durationMs, x.time + x.ms - asked[k].time);
+  }
+  return { questions, before };
 }
 
 /** The turn as the page gets it. */
