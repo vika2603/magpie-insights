@@ -4,7 +4,7 @@ import type { AiModelFacts } from "../../shared/types.ts";
 import type { Magpie, ModelEntry, ToolDefinition } from "../magpie.ts";
 import { getToolSchemas } from "../tools/index.ts";
 import { debugFallback } from "../util.ts";
-import { HISTORY_CAP, HISTORY_TOKENS, roughTokens } from "./store.ts";
+import { HISTORY_CAP, HISTORY_TOKENS, roughTokens } from "./history.ts";
 
 /**
  * The share of a window a request fills at most. Counts are rough (roughTokens), and run below a tokenizer's on JSON

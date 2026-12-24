@@ -2,8 +2,8 @@
 // without tools, saying it was cut off; and how a thread's history is kept within the model's window.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { HISTORY_TOKENS, historyTokens } from "../src/server/ai/history.ts";
 import { AiStore, startAgentTurn, trimMessages } from "../src/server/ai/index.ts";
-import { HISTORY_TOKENS, historyTokens } from "../src/server/ai/store.ts";
 import { MAX_STEPS, readsAsProgressNote } from "../src/server/ai/turn.ts";
 import { ledgerOf, stubMagpie } from "./fixtures.mjs";
 

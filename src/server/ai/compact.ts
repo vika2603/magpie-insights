@@ -6,8 +6,8 @@ import { t } from "../../shared/i18n.ts";
 import type { AiNoticeItem } from "../../shared/types.ts";
 import type { ChatMessage, Magpie } from "../magpie.ts";
 import { safeErrorMessage } from "../util.ts";
+import { historyTokens, isUserMessage, roughTokens, SNAPSHOT_MARK, SYSTEM_NOTICE } from "./history.ts";
 import type { AiThread } from "./store.ts";
-import { historyTokens, roughTokens } from "./store.ts";
 
 /** The share of its budget a history reaches before it is compacted on its own. */
 export const COMPACT_AT = AI_COMPACT_AT;
@@ -21,9 +21,7 @@ const SNAPSHOT_CHARS = 1_200;
 const MESSAGE_CHARS = 12_000;
 
 /** Starts the message that holds a summary in a thread's history. */
-export const SUMMARY_MARK = "[System notice] The conversation before this point was compacted";
-const SNAPSHOT_MARK = "[User's current screen snapshot]";
-const NOTICE_MARK = "[System notice]";
+export const SUMMARY_MARK = `${SYSTEM_NOTICE} The conversation before this point was compacted`;
 
 const SUMMARY_SYSTEM =
   "You summarise a conversation between a user and Insights' AI assistant, which reads a magpie gateway's usage, quotas, accounts, routing and configuration, and proposes changes that run only once the user confirms them. Your summary replaces the conversation in the assistant's history, so it must let the assistant go on as if it had read all of it. Do not call tools.";
@@ -39,8 +37,6 @@ type Message = ChatMessage;
 
 const isSnapshot = (m: Message | undefined): boolean =>
   m?.role === "system" && typeof m.content === "string" && m.content.startsWith(SNAPSHOT_MARK);
-const isUserTurn = (m: Message): boolean =>
-  m.role === "user" && !(typeof m.content === "string" && m.content.startsWith(NOTICE_MARK));
 
 /** The part of a history a compaction summarises: messages `start` up to `end`, which starts the kept turns. */
 export interface CompactionPlan {
@@ -70,7 +66,7 @@ export function compactionPlan(
   // Each turn starts at a message the user wrote, or at the screen snapshot sent with it.
   const turns: number[] = [];
   for (let i = start; i < messages.length; i++)
-    if (isUserTurn(messages[i])) turns.push(i > start && isSnapshot(messages[i - 1]) ? i - 1 : i);
+    if (isUserMessage(messages[i])) turns.push(i > start && isSnapshot(messages[i - 1]) ? i - 1 : i);
   if (turns.length < 2) return null;
   let kept = Math.max(1, Math.min(keep, turns.length - 1));
   while (kept > 1 && historyTokens(messages.slice(turns[turns.length - kept])) > budget / 2) kept--;
@@ -125,7 +121,8 @@ export function transcriptOf(messages: readonly Message[], tokens: number): stri
       const text = textOf(m.content);
       // An earlier summary goes in whole: it already stands for the turns before it, within SUMMARY_TOKENS.
       if (text.startsWith(SUMMARY_MARK)) lines.push(text);
-      else lines.push(text.startsWith(NOTICE_MARK) ? clip(text, MESSAGE_CHARS) : `[User] ${clip(text, MESSAGE_CHARS)}`);
+      else
+        lines.push(text.startsWith(SYSTEM_NOTICE) ? clip(text, MESSAGE_CHARS) : `[User] ${clip(text, MESSAGE_CHARS)}`);
     }
   }
   const text = lines.join("\n\n");

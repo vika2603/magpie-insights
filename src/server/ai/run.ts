@@ -8,9 +8,9 @@ import { getToolSchemas } from "../tools/index.ts";
 import { debugFallback } from "../util.ts";
 import { COMPACT_AT, COMPACT_WORTH, compactionPlan, compactMessages, openCalls } from "./compact.ts";
 import { type ModelRoom, sizing, tokenRatio, toolTokens } from "./context.ts";
-import { hasImages, userContent } from "./images.ts";
-import type { AiThread, HeldMessage } from "./store.ts";
-import { historyTokens, MAX_MESSAGES, trimMessages } from "./store.ts";
+import { historyTokens, MAX_MESSAGES, SYSTEM_NOTICE, trimMessages } from "./history.ts";
+import { hasImages } from "./images.ts";
+import type { AiThread } from "./store.ts";
 import type { TurnContext } from "./turn.ts";
 
 export const clock = (): string => new Date().toLocaleTimeString(localeTag(), { hour12: false });
@@ -19,8 +19,7 @@ export const clock = (): string => new Date().toLocaleTimeString(localeTag(), { 
 export const cutAtLength = (res: Pick<ChatResult, "finishReason">): boolean =>
   res.finishReason === "length" || res.finishReason === "max_tokens";
 
-const GO_ON =
-  "[System notice] Your reply stopped at the length limit of one reply. Continue it from exactly where it stopped: do not repeat what you wrote or say that you are continuing.";
+const GO_ON = `${SYSTEM_NOTICE} Your reply stopped at the length limit of one reply. Continue it from exactly where it stopped: do not repeat what you wrote or say that you are continuing.`;
 
 /** What a model step gives the loop: the reply as the page shows it, and its tool calls. */
 export type StepReply = Pick<ChatResult, "text" | "toolCalls">;
@@ -100,12 +99,6 @@ export function newRun(th: AiThread, ctx: TurnContext, ac: AbortController): Tur
 export const isCurrent = (run: TurnRun): boolean => run.th.ac === run.ac;
 /** Whether the turn was stopped, or a newer one owns its thread. */
 export const stopped = (run: TurnRun): boolean => !isCurrent(run) || run.ac.signal.aborted;
-
-/** Adds a user message and its images to the model's history, after the snapshot of the screen it was sent from. */
-export function pushUserMessage(th: AiThread, { text, images, viewport }: HeldMessage): void {
-  if (viewport) th.messages.push({ role: "system", content: `[User's current screen snapshot]\n${viewport}` });
-  th.messages.push({ role: "user", content: userContent(text, images) });
-}
 
 /** A user item of the thread, with its images when it has any. */
 export const userItem = (text: string, images: AiImageRef[]): AiUserItem => ({

@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { historyBudget, offeredToolTokens, replyTokens, toolTokens } from "../src/server/ai/context.ts";
+import { HISTORY_CAP, HISTORY_TOKENS, historyTokens } from "../src/server/ai/history.ts";
 import { AiStore, startAgentTurn, stopTurn } from "../src/server/ai/index.ts";
-import { HISTORY_CAP, HISTORY_TOKENS, historyTokens } from "../src/server/ai/store.ts";
 import { Magpie } from "../src/server/magpie.ts";
 import { createOps } from "../src/server/ops.ts";
 import { getToolSchemas } from "../src/server/tools/index.ts";

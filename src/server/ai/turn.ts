@@ -6,7 +6,7 @@
 import { t } from "../../shared/i18n.ts";
 import type { AiImageRef, FilterState } from "../../shared/types.ts";
 import type { Ledger } from "../ledger.ts";
-import type { ChatMessage, Magpie } from "../magpie.ts";
+import type { Magpie } from "../magpie.ts";
 import type { SessionReader } from "../sessions.ts";
 import { UI_TOOLS } from "../tools/index.ts";
 import { debugFallback, maskKeys, safeErrorMessage } from "../util.ts";
@@ -14,6 +14,14 @@ import { declineOpenCards } from "./actions.ts";
 import { compactionPlan, openCalls } from "./compact.ts";
 import { modelEntry } from "./context.ts";
 import { dispatchTools, settleCards } from "./dispatch.ts";
+import {
+  ensurePairedMessages,
+  HISTORY_CAP,
+  historyTokens,
+  MAX_MESSAGES,
+  pushUserMessage,
+  trimMessages,
+} from "./history.ts";
 import { buildSystemPrompt, pickDefaultModel } from "./prompt.ts";
 import {
   compactHistory,
@@ -21,7 +29,6 @@ import {
   modelStep,
   nearFull,
   newRun,
-  pushUserMessage,
   sizeRequests,
   stopped,
   type TurnRun,
@@ -29,7 +36,7 @@ import {
   userItem,
 } from "./run.ts";
 import type { AiStore, AiThread, HeldMessage } from "./store.ts";
-import { HISTORY_CAP, historyTokens, IMAGE_TITLE, MAX_MESSAGES, trimMessages, waitsForUser } from "./store.ts";
+import { IMAGE_TITLE, waitsForUser } from "./store.ts";
 
 /**
  * Model calls with tools per turn: a guard against a model that keeps calling tools without end, high enough for a
@@ -65,34 +72,6 @@ export function readsAsProgressNote(text: string): boolean {
       .filter(Boolean)
       .at(-1) || reply;
   return STILL_TO_COME.some((re) => re.test(last));
-}
-
-/**
- * Answers the trailing assistant message's unanswered tool_calls in place. Upstream APIs reject a
- * history with unanswered tool calls with 400, which would break every follow-up question.
- */
-export function ensurePairedMessages(messages: ChatMessage[]): void {
-  if (!Array.isArray(messages) || !messages.length) return;
-  const answered = new Set(messages.flatMap((m) => (m.role === "tool" && m.tool_call_id ? [m.tool_call_id] : [])));
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (m.role !== "assistant" || !Array.isArray(m.tool_calls) || !m.tool_calls.length) continue;
-    const missing = m.tool_calls.filter((tc) => tc?.id && !answered.has(tc.id));
-    if (missing.length) {
-      messages.splice(
-        i + 1,
-        0,
-        ...missing.map(
-          (tc): ChatMessage => ({
-            role: "tool",
-            tool_call_id: tc.id,
-            content: JSON.stringify({ error: "This turn was aborted" }),
-          }),
-        ),
-      );
-    }
-    return;
-  }
 }
 
 export interface AgentTurnOptions {

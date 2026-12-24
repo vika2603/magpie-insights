@@ -16,8 +16,8 @@ import {
   tokenRatio,
   toolTokens,
 } from "../src/server/ai/context.ts";
+import { HISTORY_CAP, HISTORY_TOKENS, historyTokens } from "../src/server/ai/history.ts";
 import { AiStore, startAgentTurn } from "../src/server/ai/index.ts";
-import { HISTORY_CAP, HISTORY_TOKENS, historyTokens } from "../src/server/ai/store.ts";
 import { getToolSchemas } from "../src/server/tools/index.ts";
 import { AI_COMPACT_AT } from "../src/shared/constants.ts";
 import { ledgerOf, stubMagpie } from "./fixtures.mjs";

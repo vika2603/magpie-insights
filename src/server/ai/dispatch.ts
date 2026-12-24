@@ -18,8 +18,9 @@ import {
 } from "../tools/index.ts";
 import { safeErrorMessage } from "../util.ts";
 import { cancelWaitingCards } from "./actions.ts";
+import { pushUserMessage } from "./history.ts";
 import { userContent } from "./images.ts";
-import { isCurrent, pushUserMessage, stopped, type TurnRun } from "./run.ts";
+import { isCurrent, stopped, type TurnRun } from "./run.ts";
 import type { ActionOutcome, AiAction, AiThread, CardWait, HeldMessage } from "./store.ts";
 
 /**
