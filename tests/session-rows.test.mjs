@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { termsOf } from "../src/shared/session.ts";
-import { buildRows, foldSteps, showsPart, toolSummary, toolsOf } from "../src/ui/components/sessionRows.ts";
+import { buildRows, foldSteps, showsPlace, toolSummary, toolsOf } from "../src/ui/components/sessionRows.ts";
 
 const part = (at, role, kind, more = {}) => ({ at, role, kind, text: `${kind} ${at}`, ...more });
 const call = (at, name) => part(at, "assistant", "tool_use", { name });
@@ -22,7 +22,7 @@ test("session rows: a call carries its result, in the order the calls were made,
     ],
   );
   assert.deepEqual(
-    [3, 4, 5, 6].map((at) => rows.findIndex((r) => showsPart(r, at))),
+    [3, 4, 5, 6].map((at) => rows.findIndex((r) => showsPlace(r, { at }))),
     [1, 2, 3, -1],
   );
 });
@@ -33,6 +33,27 @@ test("session rows: a row whose parts did not change is the same object as befor
   const rows = buildRows({ parts: [user(0), answer(1), ...later] }, was);
   assert.equal(rows[2], was.get(rows[2].key));
   assert.equal(rows[3], was.get(rows[3].key));
+});
+
+test("session rows: a message sent during the reply parts the steps, and leaves the calls their results and every row its key", () => {
+  const steps = [user(0), call(1, "Bash"), call(2, "Read"), result(3), result(4), call(5, "Edit"), result(6)];
+  const sent = { at: 4, role: "user", kind: "text", text: "Mind the wind", question: 1, midTurn: true };
+  const rows = buildRows({ parts: [...steps.slice(0, 4), sent, ...steps.slice(4)] });
+  const without = buildRows({ parts: steps });
+  assert.deepEqual(
+    rows.filter((r) => r.part !== sent).map((r) => [r.key, r.result?.at]),
+    without.map((r) => [r.key, r.result?.at]),
+  );
+  assert.deepEqual(
+    foldSteps(rows).map((x) => ("steps" in x ? x.steps.map((r) => r.part.at) : x.row.part.text)),
+    ["text 0", [1, 2], "Mind the wind", "tool_use 5"],
+  );
+  assert.equal(
+    rows.find((r) => showsPlace(r, { at: 4 })).part.at,
+    2,
+    "the part at its place, not the message before it",
+  );
+  assert.equal(rows.find((r) => showsPlace(r, { at: 4, question: 1 })).part, sent);
 });
 
 test("session rows: answers name their model at the first and where it changes, in a session of several only", () => {

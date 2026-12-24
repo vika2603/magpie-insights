@@ -175,6 +175,74 @@ test("session questions: one that starts with a mark of the agent's is shown in 
   assert.deepEqual(await Promise.all([0, 1, 2].map(async (k) => (await read(`id=s1&question=${k}`)).hit)), [0, 1, 3]);
 });
 
+test("session questions: a message sent during a reply is put where it came, has its share of the cost, and is opened and found", async (t) => {
+  const start = Date.now() - 2 * HOUR;
+  const said = (type, content, minute) =>
+    line({ type, message: { role: type, content }, timestamp: iso(start + minute * MIN), isSidechain: false });
+  const queued = (prompt, minute, more = {}) =>
+    line({
+      attachment: { type: "queued_command", prompt, commandMode: "prompt", origin: { kind: "human" }, ...more },
+      type: "attachment",
+      isSidechain: false,
+      timestamp: iso(start + minute * MIN),
+    });
+  const step = (minute) => [
+    said("assistant", [{ type: "tool_use", name: "Bash", input: {} }], minute),
+    said("user", [{ type: "tool_result", content: "ok" }], minute),
+  ];
+  const file = [
+    said("user", "Mend the nets", 0),
+    ...step(1),
+    queued(`Mind the wind, with ${KEY}`, 2),
+    queued([{ type: "text", text: "And the tide" }, { type: "image" }], 2),
+    queued("<task-notification>done</task-notification>", 2, { commandMode: "task-notification" }),
+    queued("Go on by yourself", 2, { origin: { kind: "schedule" } }),
+    ...step(3),
+    said("assistant", [{ type: "text", text: "Mended" }], 4),
+    queued("Too late", 5),
+  ];
+  const call = { role: "assistant", kind: "tool_use", name: "Bash", text: "{}" };
+  const result = { role: "tool", kind: "tool_result", text: "ok" };
+  const parts = [text("user", "Mend the nets"), call, result, call, result, text("assistant", "Mended")];
+  const at = (minute, cost) => req(start + minute * MIN, { agent: "claude", session: "s1", cost });
+  const { questions, read, dir } = setup(t, {
+    rows: [at(1, 1), at(3, 2), at(4, 4)],
+    sessions: (d) => ({ "claude:s1": { path: path.join(d, "s1.jsonl"), parts } }),
+  });
+  fs.writeFileSync(path.join(dir, "s1.jsonl"), file.join(""));
+
+  assert.deepEqual(
+    (await questions("id=s1")).questions.map((q) => [q.text, q.cost, q.requests]),
+    [
+      ["Mend the nets", 1, 1],
+      ["Mind the wind, with sk-***", 0, 0],
+      ["And the tide", 6, 2],
+    ],
+  );
+  const page = await read("id=s1");
+  assert.deepEqual(
+    page.parts.map((p) => [p.at, p.kind, p.question, p.midTurn]),
+    [
+      [0, "text", 0, undefined],
+      [1, "tool_use", undefined, undefined],
+      [2, "tool_result", undefined, undefined],
+      [3, "text", 1, true],
+      [3, "text", 2, true],
+      [3, "tool_use", undefined, undefined],
+      [4, "tool_result", undefined, undefined],
+      [5, "text", undefined, undefined],
+    ],
+  );
+  assert.ok(!JSON.stringify(page).includes(KEY));
+  const place = ({ found, hit, question }) => [found, hit, question];
+  assert.deepEqual(place(await read("id=s1&question=2")), [undefined, 3, 2]);
+  assert.deepEqual(place(await read("id=s1&find=wind%20MIND")), [true, 3, 1], "words no part of magpie's has");
+  assert.deepEqual(place(await read("id=s1&find=mended")), [true, 5, undefined]);
+  assert.deepEqual(place(await read("id=s1&find=late")), [false, undefined, undefined], "until a part follows it");
+  fs.appendFileSync(path.join(dir, "s1.jsonl"), said("assistant", [{ type: "text", text: "Yes?" }], 6));
+  assert.equal((await questions("id=s1")).questions.at(-1).text, "Too late");
+});
+
 test("session questions: Codex's files are read too, packed or not, and again only when they change", async (t) => {
   const start = Date.now() - 2 * HOUR;
   const item = (payload, at) => line({ timestamp: iso(at), ordinal: 1, type: "response_item", payload });

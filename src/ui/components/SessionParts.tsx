@@ -12,7 +12,7 @@ import { ExpandCaret } from "./Icons";
 import { MarkdownView } from "./MarkdownView";
 import { kindLabel } from "./Primitives";
 import { SessionPanel } from "./SessionPanel";
-import { LONG_CHARS, type Row, showsPart, toolSummary, toolsOf } from "./sessionRows";
+import { LONG_CHARS, type Row, showsPlace, toolSummary, toolsOf } from "./sessionRows";
 import type { Found } from "./useSession";
 
 /** A tool's input laid out as JSON where it is JSON. */
@@ -207,7 +207,11 @@ function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void 
   return (
     <div className="sp-user">
       <div className="sp-who">
-        <span>{[nested ? t("Prompt") : t("You"), q && askedAt(q, dated)].filter(Boolean).join(" · ")}</span>
+        <span>
+          {[nested ? t("Prompt") : t("You"), q && askedAt(q, dated), part.midTurn && t("sent during the reply")]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
         {q && q.requests > 0 && <span className="sp-spent">{spentOn(q)}</span>}
       </div>
       <LongText className="sp-plain" text={part.text} keyOf={row.key} />
@@ -266,7 +270,7 @@ function SubagentRow({ row }: { row: Row }) {
 
 export const PartRow = memo(function PartRow({ row, onLoad }: { row: Row; onLoad: (ref: string) => void }) {
   const { found } = useContext(PanelCtx);
-  const hit = found !== null && showsPart(row, found.at);
+  const hit = found !== null && showsPlace(row, found);
   const itemRef = useRef<HTMLLIElement | null>(null);
   useFoundWords(itemRef, hit ? found.terms : undefined);
   const p = row.part;
@@ -352,7 +356,12 @@ export const PartRow = memo(function PartRow({ row, onLoad }: { row: Row; onLoad
     );
   }
   return (
-    <li ref={itemRef} className={`sp-item${hit ? " hit" : ""}`} data-at={p.at} data-question={p.question}>
+    <li
+      ref={itemRef}
+      className={`sp-item${hit ? " hit" : ""}`}
+      data-at={p.midTurn ? undefined : p.at}
+      data-question={p.question}
+    >
       {row.label && <div className="sp-model">{row.label}</div>}
       {body}
       {row.meta && (

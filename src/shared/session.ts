@@ -39,6 +39,8 @@ export interface SessionPart {
   turn?: number;
   /** For a message that is one of the session's questions: its place among them (SessionQuestion.at). */
   question?: number;
+  /** For a question sent while the model worked: it stands before the part at `at`, which has that place. */
+  midTurn?: true;
   /** For kind "more": how many parts it stands for. */
   hidden?: number;
   /** For kind "subagent": the subagent whose requests are read on their own (`agent` of the request). */
@@ -135,6 +137,8 @@ export interface SessionPage {
   found?: boolean;
   /** `at` of the part a find found, or that is the question asked for. */
   hit?: number;
+  /** The place of the question the page was asked for, or whose words a find found. */
+  question?: number;
   /** The subagent whose requests the page holds; absent for the main agent's. */
   agent?: string;
 }

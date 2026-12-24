@@ -1645,6 +1645,7 @@ export const ZH: Record<string, string> = {
   "the command": "命令",
   "the folder": "目录路径",
   You: "你",
+  "sent during the reply": "回复途中发送",
   "{n} steps": "{n} 个步骤",
   "Find words in the conversation": "在对话中查找",
   "Not found": "没有找到",

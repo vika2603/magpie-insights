@@ -20,6 +20,11 @@ export interface Asked {
    * or joins a branch to the session it left, so its words are looked for around it (sessions.ts).
    */
   at: number;
+  /**
+   * The whole of a message sent while the model worked, which magpie gives no part of the conversation: it came before
+   * the part at `at`.
+   */
+  midTurn?: string;
 }
 
 /** Characters of a question kept. */
@@ -54,33 +59,50 @@ export function ownWords(said: string): string {
 
 /** Takes a file's lines in order, counting the conversation's parts and noting the questions among them. */
 class Outline {
-  readonly asked: Asked[] = [];
+  private readonly noted: Asked[] = [];
   private parts = 0;
 
   /** Counts the part that says `said`, when it says anything; a question when `mine`, the user's words in it, are any. */
   part(said: string, mine = "", time: unknown = ""): void {
-    if (!/\S/.test(said)) return;
-    const at = this.parts++;
+    if (/\S/.test(said)) this.note(mine, time, this.parts++);
+  }
+
+  /** Notes a message sent while the model worked. */
+  midTurn(said: string, time: unknown): void {
+    this.note(said, time, this.parts, { midTurn: ownWords(said) });
+  }
+
+  private note(mine: string, time: unknown, at: number, more: Pick<Asked, "midTurn"> = {}): void {
     const words = ownWords(mine);
     const t = Date.parse(text(time));
     if (!words || !Number.isFinite(t)) return;
-    this.asked.push({
-      time: t,
-      text: maskKeys(words.slice(0, 2 * ASKED_CHARS))
-        .trim()
-        .slice(0, ASKED_CHARS),
-      at,
-    });
+    const start = maskKeys(words.slice(0, 2 * ASKED_CHARS))
+      .trim()
+      .slice(0, ASKED_CHARS);
+    this.noted.push({ time: t, text: start, at, ...more });
+  }
+
+  /** The questions, oldest first; one sent while the model worked, once a part follows it. */
+  asked(): Asked[] {
+    // A resumed session's file may begin with lines copied from the one before it.
+    return this.noted.filter((q) => q.at < this.parts).sort((a, b) => a.time - b.time || a.at - b.at);
   }
 }
 
 /** What Claude Code writes in the user's place. */
 const CLAUDE_WROTE = /^\s*(?:<(?!command-message>)[a-z]+[-_][a-z_-]+>|\[Request interrupted)/;
 
+/** The types of the lines read, as they are written. */
+const CLAUDE_LINES = ["user", "assistant", "queued_command"].map((x) => `"type":"${x}"`);
+
 function claudeLine(line: Buffer, out: Outline): void {
-  const user = line.includes('"type":"user"');
-  if (!user && !line.includes('"type":"assistant"')) return;
+  if (!CLAUDE_LINES.some((x) => line.includes(x))) return;
   const j = parse(line);
+  if (j.type === "attachment") {
+    const said = claudeQueued(j);
+    if (said) out.midTurn(said, j.timestamp);
+    return;
+  }
   if (j.type !== "assistant" && (j.type !== "user" || j.isMeta)) return;
   const { content } = record(j.message);
   const mine = j.type === "user" && !j.isCompactSummary && !j.isSidechain;
@@ -88,6 +110,15 @@ function claudeLine(line: Buffer, out: Outline): void {
     const said = claudeSaid(b);
     out.part(said, mine && b.type === "text" && !CLAUDE_WROTE.test(said) ? said : "", j.timestamp);
   }
+}
+
+/** What the user sent while the model worked, which it was given between two steps; "" for what the agent sent itself. */
+function claudeQueued({ attachment, isSidechain }: Json): string {
+  const a = record(attachment);
+  if (a.type !== "queued_command" || a.commandMode !== "prompt" || a.isMeta || isSidechain) return "";
+  const said = typeof a.prompt === "string" ? a.prompt : texts(a.prompt);
+  const { kind = "human" } = record(a.origin);
+  return kind === "human" && !CLAUDE_WROTE.test(said) ? said : "";
 }
 
 /** What a block says; one of a kind magpie does not show says nothing. */
@@ -190,8 +221,7 @@ async function readAsked(file: string, take: (line: Buffer, out: Outline) => voi
   } finally {
     raw.destroy();
   }
-  // A resumed session's file may begin with lines copied from the one before it.
-  return out.asked.sort((a, b) => a.time - b.time || a.at - b.at);
+  return out.asked();
 }
 
 /** Reads the questions of an agent's file; none where the agent's files are not known or the file cannot be read. */

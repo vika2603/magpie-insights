@@ -42,6 +42,11 @@ export function buildRows(
       out.push({ key: `sub:${p.sub.id}`, part: p });
       continue;
     }
+    if (p.midTurn) {
+      // It takes no part's place, and a call before it may have its result after it.
+      out.push({ key: `mid:${p.question}`, part: p });
+      continue;
+    }
     k = p.at === lastAt ? k + 1 : 0;
     lastAt = p.at;
     if (p.kind === "tool_result" && pending.length) {
@@ -78,8 +83,17 @@ export function buildRows(
   });
 }
 
-/** Whether the row shows the part at `at`, as its own or as its call's result. */
-export const showsPart = (row: Row, at: number): boolean => row.part.at === at || row.result?.at === at;
+/** A place in the conversation: the part at `at`, or the question where one is named. */
+export interface Place {
+  at: number;
+  question?: number;
+}
+
+/** Whether the row shows what is at the place, as its own part or as its call's result. */
+export function showsPlace({ part, result }: Row, { at, question }: Place): boolean {
+  if (question !== undefined) return part.question === question;
+  return !part.midTurn && (part.at === at || result?.at === at);
+}
 
 /** A row on its own, or the steps from one message to the next: tool calls and thinking. */
 export type Item = { key: string; row: Row } | { key: string; steps: Row[] };

@@ -16,7 +16,7 @@ import { termsOf } from "../../shared/session";
 import { patternOf, placesIn } from "../foundWords";
 import { keepFor, restoredFor } from "../stepMemory";
 import { call, failureMessage, mode } from "../transport";
-import { buildRows, LONG_CHARS, showsPart } from "./sessionRows";
+import { buildRows, LONG_CHARS, type Place, showsPlace } from "./sessionRows";
 
 /** The pane a session's conversation scrolls in. */
 export const SESSION_SCROLL = "sess-scroll";
@@ -68,9 +68,8 @@ function readOnFrom(v: Loaded): number | null {
   return last ? last.at + 1 : null;
 }
 
-/** The part a find ended at, and what was looked for in it. */
-export interface Found {
-  at: number;
+/** Where a find ended, and what was looked for. */
+export interface Found extends Place {
   words: string;
   terms: string[];
 }
@@ -126,21 +125,22 @@ export function useSession({ id, agent, place, given }: SessionToRead) {
   const acRef = useRef<AbortController | null>(null);
   // The first item shown before earlier pages are put above it, and where it was on screen.
   const keepRef = useRef<{ el: Element; top: number } | null>(null);
-  /** The part to bring to the pane's top once it is drawn, and the words in it. */
-  const bringRef = useRef<{ at: number; terms: string[] } | null>(null);
+  /** The place to bring to the pane's top once it is drawn, and the words looked for there. */
+  const bringRef = useRef<{ place: Place; terms: string[] } | null>(null);
   const topRef = useRef(was?.top ?? 0);
 
   const paneOf = () => listRef.current?.closest<HTMLElement>(`.${SESSION_SCROLL}`) ?? null;
 
-  const bring = useCallback((at: number, terms: readonly string[] = []) => {
+  const bring = useCallback(({ at, question }: Place, terms: readonly string[] = []) => {
     const box = paneOf();
     const list = listRef.current;
     if (!box || !list) return;
     // Its row, or that of the call it is the result of; a subagent's conversation inside has places of its own.
+    const rows = [...list.querySelectorAll<HTMLElement>(".sp-item")].filter((x) => x.closest(".sp-convo") === list);
     const el =
-      [...list.querySelectorAll<HTMLElement>("[data-at]")]
-        .filter((x) => x.closest(".sp-convo") === list && Number(x.dataset.at) <= at)
-        .at(-1) ?? list;
+      rows.find((x) => question !== undefined && Number(x.dataset.question) === question) ??
+      rows.filter((x) => Number(x.dataset.at) <= at).at(-1) ??
+      list;
     const texts = placesIn(el, terms);
     for (const { text, places } of texts)
       text.scrollTop +=
@@ -175,16 +175,16 @@ export function useSession({ id, agent, place, given }: SessionToRead) {
     (page: SessionPage, words = "") => {
       const next = loadedOf(page);
       const terms = termsOf(words);
-      const at = page.hit;
-      const row = terms.length && at !== undefined && buildRows({ parts: page.parts }).find((r) => showsPart(r, at));
+      const place = page.hit === undefined ? null : { at: page.hit, question: page.question };
+      const row = place && terms.length > 0 && buildRows({ parts: page.parts }).find((r) => showsPlace(r, place));
       if (row) {
         open.add(`steps:${row.key}`).add(row.key);
         // A long text shows whole where the words lie past its start, or in its rest, not loaded yet.
         const m = patternOf(terms).exec(row.part.text);
         if (!m || m.index + m[0].length > LONG_CHARS) open.add(`${row.key}:all`);
       }
-      bringRef.current = at === undefined ? null : { at, terms };
-      setFound(row && at !== undefined ? { at, words, terms } : null);
+      bringRef.current = place && { place, terms };
+      setFound(place && row ? { ...place, words, terms } : null);
       setSeq((n) => n + 1);
       setView((v) => ({ ...next, head: v?.head ?? next.head }));
     },
@@ -330,7 +330,7 @@ export function useSession({ id, agent, place, given }: SessionToRead) {
   const goTo = async (k: number) => {
     const part = view?.parts.find((p) => p.question === k);
     if (part) {
-      bring(part.at);
+      bring(part);
       return;
     }
     setBusy("place");
@@ -371,7 +371,7 @@ export function useSession({ id, agent, place, given }: SessionToRead) {
     const to = bringRef.current;
     if (!to || !listRef.current) return;
     bringRef.current = null;
-    bring(to.at, to.terms);
+    bring(to.place, to.terms);
   });
 
   return {

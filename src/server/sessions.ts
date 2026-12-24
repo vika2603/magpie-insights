@@ -30,7 +30,7 @@ import type {
   ReadWhat,
   SessionText,
 } from "./sessions/magpie.ts";
-import { bytesOf, capPage, fitParts, MAX_ANSWER_BYTES, str } from "./sessions/parts.ts";
+import { bytesOf, capPage, fitParts, MAX_ANSWER_BYTES, partOf, str } from "./sessions/parts.ts";
 import {
   type JoinCache,
   joinedLines,
@@ -166,6 +166,7 @@ const plain = (s: string): string => s.replace(/\s+/g, " ").trim().slice(0, ASKE
 /** Whether the part is the question. One that starts with a mark of the agent's magpie takes for context. */
 const isAsked = (p: SessionPart, q: Asked): boolean =>
   p.role === "user" &&
+  q.midTurn === undefined &&
   (p.kind === "text" || (p.kind === "context" && p.at === q.at)) &&
   plain(ownWords(p.text)).startsWith(plain(q.text));
 
@@ -186,6 +187,16 @@ function markQuestions(parts: SessionPart[], asked: readonly Asked[]): SessionPa
     return { ...p, kind: "text", text: ownWords(p.text), question: found };
   });
 }
+
+/** `parts` with the messages sent while the model worked, which magpie leaves out, each before the part it came before. */
+const withMidTurn = (parts: SessionPart[], asked: readonly Asked[]): SessionPart[] =>
+  parts.flatMap((p) => {
+    const sentThen = asked.flatMap((q, question): SessionPart[] => {
+      const part = q.at === p.at && partOf({ role: "user", kind: "text", text: q.midTurn }, q.at);
+      return part ? [{ ...part, question, midTurn: true }] : [];
+    });
+    return [...sentThen, p];
+  });
 
 /**
  * Reads one session's conversation (format=session): `id`, and `src`, `agent` (a subagent's id, whose recorded
@@ -243,49 +254,53 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     return s ? readAsked(s.agent, s.file) : [];
   };
 
+  /** A page of magpie's that has question `question`, and the part it is, or stands before. */
+  type QuestionPage = { text: SessionText; hit: number; question: number };
+
   /**
-   * The page of the conversation that starts a little before question `k`, and the part the question is. Its place is
-   * counted in the agent's file, which may put it some parts from where magpie does: of the messages with its words
-   * around there the nearest is taken, so that one asked twice opens where it was asked.
+   * The page of the conversation that starts a little before a question. Its place is counted in the agent's file,
+   * which may put it some parts from where magpie does: of the messages with its words around there the nearest is
+   * taken, so that one asked twice opens where it was asked.
    */
   const readQuestion = async (
     id: string,
     agent: string,
-    k: number,
-  ): Promise<{ text: SessionText; hit: number } | null> => {
-    const q = (await askedIn(id))[k];
+    asked: readonly Asked[],
+    question: number,
+  ): Promise<QuestionPage | null> => {
+    const q = asked[question];
     if (!q) return null;
     const nearest = (v: SessionText): number | undefined =>
       v.parts.filter((p) => isAsked(p, q)).sort((a, b) => Math.abs(a.at - q.at) - Math.abs(b.at - q.at))[0]?.at;
     const start = Math.max(0, q.at - ASKED_BACK);
     const ahead = await o.sessions.read(id, agent, { from: start });
-    const after = ahead.ok ? nearest(ahead.value) : undefined;
-    if (ahead.ok && after !== undefined && after <= q.at + ASKED_BACK) return { text: ahead.value, hit: after };
+    const after = ahead.ok && q.midTurn === undefined ? nearest(ahead.value) : q.at;
+    if (ahead.ok && after !== undefined && after <= q.at + ASKED_BACK)
+      return { text: ahead.value, hit: after, question };
     const behind = start > 0 ? await o.sessions.read(id, agent, { before: start }) : null;
     const before = behind?.ok ? nearest(behind.value) : undefined;
     if (before !== undefined && (after === undefined || q.at - before < after - q.at)) {
       const page = await o.sessions.read(id, agent, { from: Math.max(0, before - ASKED_BACK) });
-      if (page.ok) return { text: page.value, hit: before };
+      if (page.ok) return { text: page.value, hit: before, question };
     }
-    if (ahead.ok && after !== undefined) return { text: ahead.value, hit: after };
+    if (ahead.ok && after !== undefined) return { text: ahead.value, hit: after, question };
     const found = await o.sessions.read(id, agent, { find: plain(q.text) });
     const hit = found.ok ? nearest(found.value) : undefined;
-    return found.ok && hit !== undefined ? { text: found.value, hit } : null;
+    return found.ok && hit !== undefined ? { text: found.value, hit, question } : null;
   };
 
-  /** The page that starts at the question the query names, by its place or by the time of a request made for it. */
+  /** The page at the question the query names, by its place or by the time of a request made for it. */
   const placeAsked = async (
     q: URLSearchParams,
     question: number | null,
     id: string,
     agent: string,
-  ): Promise<{ text: SessionText; hit: number } | null> => {
-    if (question !== null) return readQuestion(id, agent, question);
+  ): Promise<QuestionPage | null> => {
     // The page has a request's time in whole seconds.
     const time = Date.parse(q.get("time") || "") + 999;
-    if (!Number.isFinite(time)) return null;
-    const k = (await askedIn(id)).findLastIndex((x) => x.time <= time);
-    return k < 0 ? null : readQuestion(id, agent, k);
+    if (question === null && !Number.isFinite(time)) return null;
+    const asked = await askedIn(id);
+    return readQuestion(id, agent, asked, question ?? asked.findLastIndex((x) => x.time <= time));
   };
 
   const read = async (q: URLSearchParams): Promise<Answer> => {
@@ -376,23 +391,35 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
         ? readRecorded(index, joins, o.sources.settingsFile, id, turns, agent, from ?? 0, before)
         : Promise.resolve(null);
     if ((want === "" || want === "cli") && !agent) {
-      const asked = await placeAsked(q, question, id, agentId);
+      let there = await placeAsked(q, question, id, agentId);
       let what: ReadWhat = { from: from ?? 0 };
       if (before !== null) what = { before };
       else if (find && from === null) what = { find };
-      const r: MagpieAnswer<SessionText> = asked
-        ? { ok: true, value: asked.text }
+      const r: MagpieAnswer<SessionText> = there
+        ? { ok: true, value: there.text }
         : await o.sessions.read(id, agentId, what);
       if (r.ok) {
-        const v = r.value;
+        const asked = await readAsked(r.value.session.agent, r.value.session.file);
+        let place: Pick<SessionPage, "found" | "hit" | "question"> = {};
+        if (!there && "find" in what) {
+          place = foundIn(r.value, what.find);
+          // What magpie has no part of may have the words.
+          const terms = termsOf(what.find);
+          if (!place.found) {
+            const k = asked.findIndex((x) => x.midTurn !== undefined && says(x.midTurn, terms));
+            there = await readQuestion(id, agentId, asked, k);
+            if (there) place = { found: true };
+          }
+        }
+        const v = there?.text ?? r.value;
         const page: SessionPage = {
           ...base("cli", v.session),
-          parts: markQuestions(v.parts, await readAsked(v.session.agent, v.session.file)),
+          parts: withMidTurn(markQuestions(v.parts, asked), asked),
           turns: [],
           start: v.parts.length ? v.parts[0].at : v.from,
           next: v.next,
-          ...(asked ? { hit: asked.hit } : {}),
-          ...("find" in what && !asked ? foundIn(v, what.find) : {}),
+          ...place,
+          ...(there ? { hit: there.hit, question: there.question } : {}),
         };
         return { status: 200, body: capPage(page, before === null) };
       }
@@ -434,6 +461,12 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
   return Object.assign(read, { recorded: openRecorded, showsText: o.showText, questions });
 }
 
+/** Whether a text has every one of `terms`, as magpie finds words: in any case, over the ends of lines. */
+function says(said: string, terms: readonly string[]): boolean {
+  const text = said.replace(/\s+/g, " ").toLowerCase();
+  return terms.every((x) => text.includes(x));
+}
+
 /**
  * Where the words of a find are on its page. magpie finds the first message of the user's or the model's that has every
  * word, else the first part of another kind that does, and starts the page a few parts before it. An older one (0.1.5550)
@@ -442,10 +475,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
 function foundIn(v: SessionText, find: string): Pick<SessionPage, "found" | "hit"> {
   if (v.missed) return { found: false };
   const terms = termsOf(find);
-  const has = (p: SessionPart): boolean => {
-    const text = p.text.replace(/\s+/g, " ").toLowerCase();
-    return p.kind !== "context" && terms.every((x) => text.includes(x));
-  };
+  const has = (p: SessionPart): boolean => p.kind !== "context" && says(p.text, terms);
   const hit = (v.parts.find((p) => p.kind === "text" && has(p)) ?? v.parts.find(has))?.at;
   if (hit !== undefined) return { found: true, hit };
   if (v.from <= 0) return { found: false };
