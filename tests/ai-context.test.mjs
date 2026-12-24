@@ -1,7 +1,6 @@
 // What the assistant knows of the model it runs on, from magpie's /v1/models: its window, reply limit and reasoning
 // efforts, as the AI's model picker shows them; and the history a request carries, sized to that window.
 import assert from "node:assert/strict";
-import http from "node:http";
 import { test } from "node:test";
 import { historyBudget, offeredToolTokens, replyTokens, toolTokens } from "../src/server/ai/context.ts";
 import { AiStore, startAgentTurn, stopTurn } from "../src/server/ai/index.ts";
@@ -10,7 +9,7 @@ import { Magpie } from "../src/server/magpie.ts";
 import { createOps } from "../src/server/ops.ts";
 import { getToolSchemas } from "../src/server/tools/index.ts";
 import { fmtTokens } from "../src/shared/format.ts";
-import { ledgerOf, stubMagpie } from "./fixtures.mjs";
+import { chatGateway, ledgerOf, stubMagpie } from "./fixtures.mjs";
 
 async function until(ok, what) {
   for (const end = Date.now() + 5000; !ok(); await new Promise((r) => setImmediate(r))) {
@@ -237,44 +236,6 @@ test("a thread is saved and loaded within the largest budget, not cut to 90K for
   assert.equal(again.get(th.id).messages.length, th.messages.length, "every turn is kept");
 });
 
-/**
- * A magpie gateway on a local port: /v1/models lists `models`, and each chat completion streams the next of `replies`
- * (the last again once they run out), each a text and a finish reason. `chats` holds the requests' bodies.
- */
-async function gateway(t, models, replies) {
-  const chats = [];
-  const srv = http.createServer((req, res) => {
-    const url = new URL(req.url, "http://gateway");
-    if (url.pathname === "/v1/models") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ object: "list", data: models }));
-      return;
-    }
-    if (url.pathname !== "/v1/chat/completions") {
-      res.writeHead(404, { "Content-Type": "application/json" });
-      res.end('{"error":{"message":"not found"}}');
-      return;
-    }
-    let raw = "";
-    req.on("data", (c) => {
-      raw += c;
-    });
-    req.on("end", () => {
-      const body = JSON.parse(raw);
-      chats.push(body);
-      const reply = replies[chats.length - 1] ?? replies.at(-1);
-      res.writeHead(200, { "Content-Type": "text/event-stream" });
-      const send = (choice) => res.write(`data: ${JSON.stringify({ model: body.model, choices: [choice] })}\n\n`);
-      send({ delta: { content: reply.text } });
-      send({ delta: {}, finish_reason: reply.finish });
-      res.end("data: [DONE]\n\n");
-    });
-  });
-  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
-  t.after(() => new Promise((r) => srv.close(r)));
-  return { magpie: new Magpie({ localAddr: `127.0.0.1:${srv.address().port}` }), chats };
-}
-
 const LISTED = [
   { id: "big", context_window: 1_000_000, max_output_tokens: 128_000 },
   { id: "small", context_length: 128_000, max_output_tokens: 16_000 },
@@ -290,7 +251,7 @@ async function turnOn(magpie, model, userText = "hello") {
 }
 
 test("a request asks for the model's own reply limit up to 32K, and 8K for a model whose limit is not listed, not 4096", async (t) => {
-  const { magpie, chats } = await gateway(t, LISTED, [{ text: "Fine.", finish: "stop" }]);
+  const { magpie, chats } = await chatGateway(t, LISTED, [{ text: "Fine.", finish: "stop" }]);
   for (const model of ["big", "small", "bare"]) await turnOn(magpie, model);
   assert.deepEqual(
     chats.map((c) => [c.model, c.max_tokens]),
@@ -303,7 +264,7 @@ test("a request asks for the model's own reply limit up to 32K, and 8K for a mod
 });
 
 test("a reply that stops at its length limit is asked once to go on, and the page shows the two parts as one reply", async (t) => {
-  const { magpie, chats } = await gateway(t, LISTED, [
+  const { magpie, chats } = await chatGateway(t, LISTED, [
     { text: "The first half, ", finish: "length" },
     { text: "and the rest.", finish: "stop" },
   ]);
@@ -322,7 +283,7 @@ test("a reply that stops at its length limit is asked once to go on, and the pag
 });
 
 test("a reply still cut after it went on once says plainly that it was cut", async (t) => {
-  const { magpie, chats } = await gateway(t, LISTED, [{ text: "More and more ", finish: "length" }]);
+  const { magpie, chats } = await chatGateway(t, LISTED, [{ text: "More and more ", finish: "length" }]);
   const th = await turnOn(magpie, "big");
   assert.equal(chats.length, 2, "asked to go on once only");
   assert.deepEqual(
@@ -374,7 +335,7 @@ test("a message asks for the reasoning effort picked, as magpie takes it on a ch
     },
     { id: "plain", context_window: 200_000 },
   ];
-  const { magpie, chats } = await gateway(t, models, [{ text: "Fine.", finish: "stop" }]);
+  const { magpie, chats } = await chatGateway(t, models, [{ text: "Fine.", finish: "stop" }]);
   const store = new AiStore();
   const ops = createOps({
     magpie,

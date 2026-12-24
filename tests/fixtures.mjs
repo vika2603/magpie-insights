@@ -1,6 +1,8 @@
-// Ledger rows, a loaded ledger and a stub magpie shared by the view tests.
+// Ledger rows, a loaded ledger, a stub magpie and a gateway that serves a model, shared by the tests.
 import fs from "node:fs";
+import http from "node:http";
 import { Ledger } from "../src/server/ledger.ts";
+import { Magpie } from "../src/server/magpie.ts";
 import { localDate as dateBy, LOCAL_CLOCK } from "../src/server/util.ts";
 
 /** magpie's date `offset` days after `now` by this process's clock, which a ledger keeps until it reads magpie's. */
@@ -64,6 +66,55 @@ export const stubMagpie = (more = {}) => ({
   clear() {},
   ...more,
 });
+
+/** One event of a chat completion stream. */
+export const sse = (event) => `data: ${JSON.stringify(event)}\n\n`;
+
+/**
+ * A magpie gateway on a local port: /v1/models lists `models`, and each chat completion gets the next of `replies` (the
+ * last again once they run out), a text and a finish reason, or a function that writes the answer itself. `chats` holds
+ * the requests' bodies.
+ */
+export async function chatGateway(t, models, replies) {
+  const chats = [];
+  const srv = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://gateway");
+    if (url.pathname === "/v1/models") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ object: "list", data: models }));
+      return;
+    }
+    if (url.pathname !== "/v1/chat/completions") {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end('{"error":{"message":"not found"}}');
+      return;
+    }
+    let raw = "";
+    req.on("data", (c) => {
+      raw += c;
+    });
+    req.on("end", () => {
+      const body = JSON.parse(raw);
+      chats.push(body);
+      const reply = replies[chats.length - 1] ?? replies.at(-1);
+      if (typeof reply === "function") {
+        reply(res, body);
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      const send = (choice) => res.write(sse({ model: body.model, choices: [choice] }));
+      send({ delta: { content: reply.text } });
+      send({ delta: {}, finish_reason: reply.finish });
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  t.after(() => {
+    srv.closeAllConnections();
+    return new Promise((r) => srv.close(r));
+  });
+  return { magpie: new Magpie({ localAddr: `127.0.0.1:${srv.address().port}` }), chats };
+}
 
 const pad = (n) => String(n).padStart(2, "0");
 

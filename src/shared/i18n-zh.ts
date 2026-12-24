@@ -54,6 +54,7 @@ export const ZH: Record<string, string> = {
   "Invalid remote URL format. Enter a full http:// or https:// URL.":
     "远程地址格式无效，请输入完整的 http:// 或 https:// 地址",
   "AI response timed out": "AI 响应超时",
+  "The connection to magpie broke off in the middle of the reply": "回复中途与 magpie 的连接断开了",
   "{path} did not return JSON": "{path} 返回的不是 JSON",
   "{url} timed out": "{url} 超时",
   Stopped: "已停止",

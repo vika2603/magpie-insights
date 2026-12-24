@@ -486,6 +486,8 @@ export interface ChatResult {
 
 /** One server-sent event payload of a streamed chat completion. */
 interface ChatChunk {
+  /** Why the reply failed after it had begun. */
+  error?: unknown;
   model?: string;
   usage?: AiUsage;
   choices?: {
@@ -940,7 +942,9 @@ export class Magpie {
 
   /**
    * Streams a completion through magpie's /v1/chat/completions (never with the restricted local
-   * admin key), with OpenAI tools / tool_calls. Calls `onDelta` for each text fragment.
+   * admin key), with OpenAI tools / tool_calls. Calls `onDelta` for each text fragment. magpie says that a reply
+   * broke off in an error event of the 200 stream, which fails the call; a stream that ends without one is whole,
+   * though it may name no finish reason, as some vendors send none.
    */
   chatStream({
     model,
@@ -953,7 +957,8 @@ export class Magpie {
   }: ChatStreamOptions): Promise<ChatResult> {
     // Socket and abort callbacks may run in another request's language context.
     const timedOut = new Error(t("AI response timed out"));
-    const stoppedText = t("Stopped");
+    const stopped = new Error(t("Stopped"));
+    const brokeOff = new Error(t("The connection to magpie broke off in the middle of the reply"));
     return new Promise((resolve, reject) => {
       const reqBody: Record<string, unknown> = {
         model,
@@ -981,7 +986,15 @@ export class Magpie {
         if (err) reject(err);
         else resolve(val as ChatResult);
       };
+      /** Fails the call with `err`, whatever the socket reports as the request closes. */
+      const fail = (err: Error) => {
+        finish(err);
+        req.destroy();
+      };
+      let answered = false;
       const req = mod.request(target, { method: "POST", headers, timeout: 180000 }, (res) => {
+        answered = true;
+        res.on("error", () => finish(brokeOff));
         const code = res.statusCode ?? 0;
         if (code < 200 || code >= 300) {
           const chunks: Buffer[] = [];
@@ -997,11 +1010,13 @@ export class Magpie {
         const tcMap = new Map<number, ToolCall>();
         const processLine = (rawLine: string) => {
           const line = rawLine.trim();
-          if (!line.startsWith("data:")) return;
+          if (done || !line.startsWith("data:")) return;
           const data = line.slice(5).trim();
           if (!data || data === "[DONE]") return;
           try {
-            applyChunk(JSON.parse(data));
+            const ev = JSON.parse(data) as ChatChunk;
+            if (ev.error) fail(new ApiError(502, errorMessageOf(ev) || data.slice(0, 200)));
+            else applyChunk(ev);
           } catch {
             /* heartbeat or other non-JSON line */
           }
@@ -1056,16 +1071,15 @@ export class Magpie {
             .filter((v) => v.function.name);
           finish(null, { text, toolCalls, finishReason, model: usedModel, usage });
         });
-        res.on("error", (e) => finish(e));
       });
-      req.on("timeout", () => req.destroy(timedOut));
-      req.on("error", (e) => finish(e));
+      req.on("timeout", () => fail(timedOut));
+      req.on("error", (e) => finish(answered ? brokeOff : e));
       if (signal) {
         if (signal.aborted) {
-          req.destroy(new Error(stoppedText));
+          fail(stopped);
           return;
         }
-        signal.addEventListener("abort", () => req.destroy(new Error(stoppedText)), { once: true });
+        signal.addEventListener("abort", () => fail(stopped), { once: true });
       }
       req.end(payload);
     });

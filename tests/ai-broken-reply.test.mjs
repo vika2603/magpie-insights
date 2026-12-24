@@ -1,0 +1,76 @@
+// A reply that fails or breaks off on its way: magpie's error events in a 200 stream, connections that end early and
+// tool calls whose arguments arrive incomplete.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setLangSource } from "../src/shared/i18n.ts";
+import { chatGateway, sse } from "./fixtures.mjs";
+
+test.before(() => setLangSource(() => "en"));
+test.after(() => setLangSource(() => "zh"));
+
+const text = (content) => sse({ model: "m", choices: [{ delta: { content } }] });
+const BROKE_OFF = { message: "The connection to magpie broke off in the middle of the reply" };
+
+/** Asks the gateway for one reply, noting the text as it arrives. */
+function ask(magpie, seen = []) {
+  return magpie.chatStream({
+    model: "m",
+    messages: [{ role: "user", content: "hi" }],
+    onDelta: (delta) => seen.push(delta),
+  });
+}
+
+test("an error event in a 200 stream fails the reply with its message, and the request ends there", async (t) => {
+  let closed;
+  const left = new Promise((r) => {
+    closed = r;
+  });
+  const { magpie } = await chatGateway(
+    t,
+    [],
+    [
+      (res) => {
+        res.on("close", closed);
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        const failed = sse({
+          error: { message: "relay-1: the reply ended before it was complete", type: "api_error" },
+        });
+        // The stream stays open: the call must not wait for its end.
+        res.write(text("Today you spent $12") + failed + text(" and more"));
+      },
+      (res) => res.writeHead(200).end(`${sse({ error: { type: "api_error" } })}data: [DONE]\n\n`),
+      (res) => res.writeHead(200).end(`${sse({ error: null, choices: [{ delta: { content: "Fine." } }] })}`),
+    ],
+  );
+  const seen = [];
+  await assert.rejects(ask(magpie, seen), { message: "relay-1: the reply ended before it was complete" });
+  assert.deepEqual(seen, ["Today you spent $12"], "nothing after the error counts");
+  await left;
+  await assert.rejects(ask(magpie), /api_error/, "an error without a message is shown as it came");
+  assert.equal((await ask(magpie)).text, "Fine.", "a null error is none");
+});
+
+test("a connection that breaks off fails the reply in plain words, in an answer and in a refusal", async (t) => {
+  const { magpie } = await chatGateway(
+    t,
+    [],
+    [
+      (res) => {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(text("Today you spent $12"), () => res.destroy());
+      },
+      (res) => {
+        res.writeHead(503, { "Content-Type": "application/json", "Content-Length": 500 });
+        res.write('{"error":{"mess', () => res.destroy());
+      },
+    ],
+  );
+  await assert.rejects(ask(magpie), BROKE_OFF);
+  await assert.rejects(ask(magpie), BROKE_OFF);
+});
+
+test("a stream that ends without a finish reason or [DONE] is a whole reply, as some vendors send none", async (t) => {
+  const { magpie } = await chatGateway(t, [], [(res) => res.writeHead(200).end(text("Today you spent $12."))]);
+  const reply = await ask(magpie);
+  assert.deepEqual([reply.text, reply.finishReason], ["Today you spent $12.", ""]);
+});
