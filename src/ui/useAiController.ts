@@ -18,7 +18,7 @@ import type {
 } from "../shared/types";
 import { createDraft } from "./aiDraft";
 import { type PendingImage, seedImage } from "./aiImages";
-import { createLiveStream } from "./aiLive";
+import { createLiveStream, liveOf } from "./aiLive";
 import { afterEvent, withCards, withSending } from "./aiThreadState";
 import type { ToastAction } from "./components/Primitives";
 import { call, failureMessage, knownMode, type Mode, mode, pageToken } from "./transport";
@@ -181,10 +181,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
   const [threads, setThreads] = useState<AiThreadSummary[]>(() => aiFromPage(initial, initialQuery).threads || []);
   /** The version of the AI meta the threads were last taken from; an answer leaves the meta out while it is current. */
   const metaVersionRef = useRef(initial.aiMeta?.version);
-  const [live] = useState(() => {
-    const shown = initialThreadOf(initial);
-    return createLiveStream({ text: shown?.streamingText || "", status: shown?.statusText || "" });
-  });
+  const [live] = useState(() => createLiveStream(liveOf(initialThreadOf(initial))));
   const [draft] = useState(createDraft);
   const [busyActionId, setBusyActionId] = useState("");
   const [scrollForceSeq, setScrollForceSeq] = useState(0);
@@ -247,7 +244,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         setChat(chatOf(next?.id));
       }
       setThread(next);
-      live.set({ text: next?.streamingText || "", status: next?.statusText || "" });
+      live.set(liveOf(next));
     },
     [chatRef, follower, live, setChat, setThread],
   );
@@ -263,6 +260,9 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         case "delta":
           live.append(ev.data.text);
           return;
+        case "thinking":
+          live.think(ev.data.text);
+          return;
         case "assistant_done":
           // The finished message takes the live text's place in one paint.
           live.set({ text: "" });
@@ -270,7 +270,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
           return;
         case "done": {
           const { thread: ended, threads: list, storage: fault } = ev.data;
-          live.set({ text: "", status: "" });
+          live.set(liveOf(null));
           flushSync(() => {
             if (ended) setThread(ended);
             setThreads(list);

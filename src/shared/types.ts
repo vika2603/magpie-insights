@@ -586,6 +586,8 @@ export interface AiThreadView {
   /** The running turn waits for the user to confirm or cancel an action card. */
   waiting: boolean;
   statusText: string;
+  /** What the model has thought in the step under way, the end of it when it is long. It is shown and then forgotten. */
+  thinkingText: string;
   streamingText: string;
   error: string;
   items: AiItem[];
@@ -652,6 +654,8 @@ export interface AiEvents {
   held: { messages: AiUserItem[] };
   user: AiUserItem;
   status: { text: string; model?: string; waiting?: boolean };
+  /** The next part of what the model thinks before it answers or calls a tool. */
+  thinking: { text: string };
   /** The next part of the running reply. */
   delta: { text: string };
   /** A reply as it was finished or cut off, in the place of its parts. */

@@ -416,6 +416,7 @@ function settleTurn(run: TurnRun, how: TurnEnd): void {
   th.wait = null;
   th.running = false;
   th.statusText = "";
+  th.thinkingText = "";
   th.streamingText = "";
   th.ac = null;
   if (sent.length) {

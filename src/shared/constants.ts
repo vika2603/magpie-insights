@@ -347,3 +347,6 @@ export const NONE_KEY = "none";
 
 /** Id of the merged "other" row or column in pivots; the NUL prefix cannot collide with real ids. */
 export const OTHER = "\u0000other";
+
+/** Characters of a step's thinking kept to be shown: its latest. */
+export const THINKING_CHARS = 12_000;

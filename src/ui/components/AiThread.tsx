@@ -1,7 +1,7 @@
 // The assistant's thread as the AI page and the dock show it: the finished messages, the reply under way and what the
 // turn does, the messages it has not read yet, how the last turn ended, and the bar that confirms or cancels every
 // pending action at once.
-import React, { memo, useRef } from "react";
+import React, { memo, useRef, useState } from "react";
 import { fmtTokens } from "../../shared/format";
 import { t } from "../../shared/i18n";
 import type { AiActionStatus, AiAssistantItem, AiItem, AiNoticeItem, AiToolItem, AiUserItem } from "../../shared/types";
@@ -376,18 +376,34 @@ export function turnState({ thread, running }: AiBridgeSnapshot) {
 /** Seconds a step takes before its time shows. */
 const SLOW_STEP = 3;
 
-/** What the running turn does now, and for how long once that takes a while. */
-function StatusRow({ text, awaitingUser }: { text: string; awaitingUser: boolean }) {
+/**
+ * What the running turn does now, and for how long once that takes a while; what the model thinks meanwhile unfolds
+ * under it, and stays unfolded for the turn's later steps.
+ */
+function StatusRow({ text, thinking, awaitingUser }: { text: string; thinking: string; awaitingUser: boolean }) {
+  const [open, setOpen] = useState(false);
   const step = useRef({ text, at: Date.now() });
   if (step.current.text !== text) step.current = { text, at: Date.now() };
   const { at } = step.current;
   const seconds = useTicking((now) => Math.floor((now - at) / 1000));
   return (
-    <div className="ai-status-bar">
-      {!awaitingUser && <i className="ai-spinner" />}
-      <span id="ai-live-status">{text}</span>
-      {!awaitingUser && seconds >= SLOW_STEP && <span className="ai-status-time">{t("{n}s", { n: seconds })}</span>}
-    </div>
+    <>
+      <div className="ai-status-bar">
+        {!awaitingUser && <i className="ai-spinner" />}
+        <span id="ai-live-status">{text}</span>
+        {!awaitingUser && seconds >= SLOW_STEP && <span className="ai-status-time">{t("{n}s", { n: seconds })}</span>}
+        {thinking && (
+          <button type="button" className="text" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? t("Hide its thoughts") : t("Show its thoughts")}
+          </button>
+        )}
+      </div>
+      {thinking && open && (
+        <div className="ai-thinking">
+          <div>{thinking}</div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -403,7 +419,7 @@ export function AiStream({
   fullMeta?: boolean;
   focusCard?: string;
 }) {
-  const { text, status } = useLiveText(snapshot.live);
+  const { text, status, thinking } = useLiveText(snapshot.live);
   const { thread, running, busyActionId } = snapshot;
   const { items, waiting, awaitingUser } = turnState(snapshot);
   const { count, high } = pendingCards(items);
@@ -431,7 +447,7 @@ export function AiStream({
           </div>
         </div>
       )}
-      {running && <StatusRow text={doing} awaitingUser={awaitingUser} />}
+      {running && <StatusRow text={doing} thinking={thinking} awaitingUser={awaitingUser} />}
       <HeldMessages threadId={threadId} items={thread?.held || []} />
       <Failure error={thread?.error || ""} items={items} running={running} actions={actions} />
     </div>

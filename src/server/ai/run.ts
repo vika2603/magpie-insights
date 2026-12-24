@@ -1,6 +1,7 @@
 // A running turn's state, which each part of its loop (turn.ts) reads and changes, and the parts that call the model:
 // one request with its usage counted, a step whose reply stopped at its length limit going on once, and the history's
 // compaction into the model's summary as it nears its budget.
+import { THINKING_CHARS } from "../../shared/constants.ts";
 import { msg, t } from "../../shared/i18n.ts";
 import type { AiAssistantItem, AiNoticeItem, AiUsage } from "../../shared/types.ts";
 import type { ChatMessage, ChatResult, ToolDefinition } from "../magpie.ts";
@@ -122,6 +123,7 @@ export const stopped = (run: TurnRun): boolean => !isCurrent(run) || run.ac.sign
 /** Says on the page what the turn is doing. */
 function showStatus(run: TurnRun, text: string): void {
   run.th.statusText = text;
+  run.th.thinkingText = "";
   run.ctx.store.emit(run.th, "status", { text, model: run.model });
 }
 
@@ -172,6 +174,8 @@ export async function askModel(
   const messages = await withImages(run, [...th.messages, ...more]);
   if (stopped(run)) return null;
   const rough = historyTokens(messages) + toolTokens(stepTools);
+  // The answer's parts may arrive in another request's language context.
+  const thinking = t("Thinking…");
   const ask = (): Promise<ChatResult> => {
     run.requests++;
     return ctx.magpie.chatStream({
@@ -184,8 +188,15 @@ export async function askModel(
       onDelta: (delta) => {
         if (!isCurrent(run)) return;
         th.statusText = "";
+        th.thinkingText = "";
         th.streamingText += delta;
         ctx.store.emit(th, "delta", { text: delta });
+      },
+      onThinking: (part) => {
+        if (!isCurrent(run)) return;
+        if (!th.thinkingText) showStatus(run, thinking);
+        th.thinkingText = (th.thinkingText + part).slice(-THINKING_CHARS);
+        ctx.store.emit(th, "thinking", { text: part });
       },
     });
   };
@@ -201,6 +212,7 @@ export async function askModel(
     res = await ask();
   }
   if (stopped(run)) return null;
+  th.thinkingText = "";
   if (res.model) run.answered = res.model;
   if (res.usage) {
     run.usage.prompt_tokens += res.usage.prompt_tokens || 0;

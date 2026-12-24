@@ -662,10 +662,12 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     async chatStream({
       messages,
       onDelta,
+      onThinking,
       effort = "",
     }: {
       messages?: { role?: string; content?: unknown; tool_call_id?: string }[];
       onDelta?: (chunk: string) => void;
+      onThinking?: (chunk: string) => void;
       effort?: string;
     }) {
       stub.chatCalls++;
@@ -781,6 +783,13 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
       if (String(messages?.at(-1)?.content || "").includes("answer when let go")) {
         await stub.chatHold;
         const text = "Let go.";
+        onDelta?.(text);
+        return { text, toolCalls: [], usage: { prompt_tokens: 20, completion_tokens: 3 } };
+      }
+      if (String(messages?.at(-1)?.content || "").includes("think it over")) {
+        for (let k = 1; k <= 40; k++) onThinking?.(`Thought ${k}: which key spent the most?\n`);
+        await stub.chatHold;
+        const text = "Thought over.";
         onDelta?.(text);
         return { text, toolCalls: [], usage: { prompt_tokens: 20, completion_tokens: 3 } };
       }

@@ -124,6 +124,7 @@ export function threadOf(saved: SavedThread, id: string): AiThread {
     updatedAt: Number(saved.updatedAt) || Date.now(),
     running: false,
     statusText: "",
+    thinkingText: "",
     streamingText: "",
     // A thread saved while running was cut off by a restart.
     error: saved.running ? saved.error || (open ? INTERRUPTED_WAIT : INTERRUPTED) : saved.error || "",

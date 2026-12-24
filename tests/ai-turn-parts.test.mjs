@@ -8,6 +8,7 @@ import { AiStore } from "../src/server/ai/index.ts";
 import { steered } from "../src/server/ai/notices.ts";
 import { modelStep, newRun } from "../src/server/ai/run.ts";
 import { closingSummary } from "../src/server/ai/turn.ts";
+import { t as tr } from "../src/shared/i18n.ts";
 import { ledgerOf, stubMagpie } from "./fixtures.mjs";
 
 /** A running turn on a new thread whose history holds one question, and the requests its model was sent. */
@@ -245,4 +246,34 @@ test("a turn that ends before the model was done answers once more without tools
   assert.match((await asked("steps", { text: "Summary." }))[0].messages.at(-1).content, /used its 50 steps/);
   assert.match((await asked("repeat", { text: "Summary." }))[0].messages.at(-1).content, /the same calls 5 steps/);
   await assert.rejects(asked("steps", { text: " " }), { text: "The model returned an empty reply" });
+});
+
+test("what the model thinks shows while it thinks, and is neither said nor kept in the history", async () => {
+  const { run, th } = running();
+  const seen = [];
+  th.listeners.add((event, data) => seen.push([event, data.text]));
+  const during = [];
+  run.ctx.magpie.chatStream = async ({ onThinking, onDelta }) => {
+    onThinking("Which key? ");
+    onThinking("team-alpha.");
+    during.push([th.statusText, run.ctx.store.serialize(th).thinkingText]);
+    onDelta("It is ");
+    during.push([th.statusText, th.thinkingText, th.streamingText]);
+    onThinking("Say it plainly.");
+    during.push([th.statusText, th.thinkingText, th.streamingText]);
+    onDelta("team-alpha.");
+    return { text: "It is team-alpha.", toolCalls: [], finishReason: "stop" };
+  };
+  await modelStep(run, run.tools, "Analyzing");
+  assert.deepEqual(during, [
+    [tr("Thinking…"), "Which key? team-alpha."],
+    ["", "", "It is "],
+    [tr("Thinking…"), "Say it plainly.", "It is "],
+  ]);
+  assert.deepEqual(
+    seen.filter(([event]) => event === "thinking").map(([, text]) => text),
+    ["Which key? ", "team-alpha.", "Say it plainly."],
+  );
+  assert.equal(th.thinkingText, "");
+  assert.doesNotMatch(JSON.stringify([th.items, th.messages]), /Which key|plainly/);
 });

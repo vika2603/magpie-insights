@@ -126,6 +126,8 @@ export interface AiThread {
   updatedAt: number;
   running: boolean;
   statusText: string;
+  /** What the model has thought in the step under way (AiThreadView); neither saved nor part of the history. */
+  thinkingText: string;
   streamingText: string;
   error: string;
   /** History sent to the model. */
@@ -467,6 +469,7 @@ export class AiStore {
       updatedAt: Date.now(),
       running: false,
       statusText: "",
+      thinkingText: "",
       streamingText: "",
       error: "",
       messages: [],
@@ -529,6 +532,7 @@ export class AiStore {
       running: t.running,
       waiting: waitsForUser(t),
       statusText: t.statusText,
+      thinkingText: t.thinkingText,
       streamingText: t.streamingText,
       error: shown(t.error),
       items: this.showDashboard ? t.items.map((x) => this.shown(x)) : t.items,

@@ -707,4 +707,53 @@ export function registerAiDockTests(): void {
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
   });
+
+  test("while the model thinks the page and the dock say so and for how long, and its thoughts unfold under that, their latest in view, until the reply comes", async () => {
+    assert.ok(magpieStub);
+    const stub = magpieStub;
+    clearErrors();
+    await setViewport(1280, 800, false);
+    for (const [name, query, input, box] of [
+      ["page", "view=ai", "ai-input", "#ai-scroll"],
+      ["dock", "view=usage&period=7d&coai=1", "coai-input", ".coai-body"],
+    ]) {
+      let letGo = () => {};
+      stub.chatHold = new Promise<void>((r) => {
+        letGo = r;
+      });
+      try {
+        await goto(`http://127.0.0.1:${pluginPort}/?${query}&thread=&lang=en&theme=light`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("${input}"))`));
+        await evalIn(`(() => {
+          const el = document.getElementById("${input}");
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, "think it over");
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        })()`);
+        const status = () => evalIn<string>(`document.querySelector("${box} .ai-status-bar")?.textContent ?? ""`);
+        await waitFor(async () => /^Thinking…\ds?Show its thoughts$/.test(await status()), 9000);
+        assert.equal(await evalIn(`document.querySelector(".ai-thinking")`), null, name);
+        await evalIn(`document.querySelector("${box} .ai-status-bar button").click()`);
+        const thoughts = await evalIn<{ last: boolean; height: number; scrolls: boolean }>(`(() => {
+          const b = document.querySelector("${box} .ai-thinking");
+          const end = document.createRange();
+          end.selectNodeContents(b.firstElementChild);
+          const last = [...end.getClientRects()].at(-1);
+          const r = b.getBoundingClientRect();
+          return { last: last.bottom <= r.bottom + 1 && b.textContent.includes("Thought 40"), height: r.height, scrolls: b.scrollHeight > b.clientHeight };
+        })()`);
+        assert.deepEqual([thoughts.last, thoughts.scrolls, thoughts.height <= 180], [true, true, true], name);
+        await shot(`thinking-${name}-1280-light-en`);
+        letGo();
+        await waitFor(() => evalIn<boolean>(`document.querySelector("${box}").textContent.includes("Thought over.")`));
+        await waitFor(() => evalIn<boolean>(`!document.querySelector("${box} .ai-status-bar")`));
+        assert.doesNotMatch(await evalIn<string>(`document.querySelector("${box}").textContent`), /which key spent/);
+      } finally {
+        letGo();
+        stub.chatHold = null;
+      }
+    }
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
 }

@@ -348,6 +348,20 @@ body.is-ai header.bar .page-head {
   color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
+/* The thinking keeps to its last lines as it grows: the first child of a reversed column lies at its end. */
+.ai-thinking {
+  display: flex;
+  flex-direction: column-reverse;
+  max-height: 180px;
+  overflow-y: auto;
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .ai-err-row {
   display: flex;
   align-items: center;

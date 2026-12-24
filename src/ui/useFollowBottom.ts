@@ -16,7 +16,7 @@ const leftUnder = (box: HTMLElement): number => box.scrollHeight - box.scrollTop
 
 export function useFollowBottom(snapshot: AiBridgeSnapshot, shown = true) {
   const { thread, running, scrollForceSeq: seq } = snapshot;
-  const { text, status } = useLiveText(snapshot.live);
+  const { text, status, thinking } = useLiveText(snapshot.live);
   const chat = thread?.id || "";
   const boxRef = useRef<HTMLDivElement | null>(null);
   const following = useRef(true);
@@ -42,7 +42,7 @@ export function useFollowBottom(snapshot: AiBridgeSnapshot, shown = true) {
     last.current = { ...was, height: box.scrollHeight, seq, chat };
     if (following.current) toEnd();
     else if (grew && leftUnder(box) > AWAY) setBelow("new");
-  }, [thread?.items.length, thread?.held?.length, text, status, running, seq, chat, shown]);
+  }, [thread?.items.length, thread?.held?.length, text, status, thinking, running, seq, chat, shown]);
 
   // The box gets its height after the page is first drawn, and another as the window or a phone's keyboard changes it.
   useEffect(() => {

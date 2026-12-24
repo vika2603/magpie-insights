@@ -478,6 +478,8 @@ export interface ChatStreamOptions {
   effort?: string;
   signal?: AbortSignal | null;
   onDelta?: (text: string) => void;
+  /** Hears what the model thinks, where its provider shows that; the reply's text does not hold it. */
+  onThinking?: (text: string) => void;
 }
 
 export interface ChatResult {
@@ -498,6 +500,8 @@ interface ChatChunk {
     finish_reason?: string | null;
     delta?: {
       content?: string | null;
+      /** magpie's name for a model's thinking, whatever its provider calls it. */
+      reasoning_content?: string | null;
       tool_calls?: { index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }[];
     };
   }[];
@@ -981,6 +985,7 @@ export class Magpie {
     effort = "",
     signal = null,
     onDelta = () => {},
+    onThinking = () => {},
   }: ChatStreamOptions): Promise<ChatResult> {
     // Socket and abort callbacks may run in another request's language context.
     const timedOut = new TextError(msg("AI response timed out"));
@@ -1059,6 +1064,7 @@ export class Magpie {
           const ch = ev.choices?.[0];
           if (ch?.finish_reason) finishReason = ch.finish_reason;
           const delta = ch?.delta;
+          if (delta?.reasoning_content) onThinking(delta.reasoning_content);
           if (delta?.content) {
             text += delta.content;
             onDelta(delta.content);

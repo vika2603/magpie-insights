@@ -99,3 +99,20 @@ test("a stream that ends without a finish reason or [DONE] is a whole reply, as 
   const reply = await ask(magpie);
   assert.deepEqual([reply.text, reply.finishReason], ["Today you spent $12.", ""]);
 });
+
+test("a model's thinking arrives apart from its reply", async (t) => {
+  const thought = (reasoning_content) =>
+    sse({ model: "m", choices: [{ delta: { reasoning_content, content: null } }] });
+  const { magpie } = await chatGateway(
+    t,
+    [],
+    [(res) => res.writeHead(200).end(thought("Which key? ") + thought("team-alpha.") + text("team-alpha spent most."))],
+  );
+  const thoughts = [];
+  const reply = await magpie.chatStream({
+    model: "m",
+    messages: [{ role: "user", content: "hi" }],
+    onThinking: (part) => thoughts.push(part),
+  });
+  assert.deepEqual([reply.text, thoughts], ["team-alpha spent most.", ["Which key? ", "team-alpha."]]);
+});

@@ -51,6 +51,8 @@ export const ZH: Record<string, string> = {
   "Executing: {title}…": "正在执行：{title}…",
   "Waiting for your confirmation…": "等待你确认…",
   "Replying…": "正在回复…",
+  "Show its thoughts": "查看思考内容",
+  "Hide its thoughts": "收起思考内容",
   "The reply has ended": "回复已结束",
   "The reply failed": "回复失败",
   "Your message": "你的消息",
