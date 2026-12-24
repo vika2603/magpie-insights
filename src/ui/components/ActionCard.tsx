@@ -148,6 +148,30 @@ function ChangeRows({ rows }: { rows: ActionChange["rows"] }) {
   );
 }
 
+/** A change only magpie can explain: the command itself, what magpie printed before it, and magpie's help on it. */
+function RawChange({ raw }: { raw: NonNullable<ActionChange["raw"]> }) {
+  return (
+    <>
+      <code className="ac-code">{raw.command}</code>
+      {raw.now && (
+        <>
+          <p className="ac-says">{t("Before, {command} says:", { command: raw.now.command })}</p>
+          <code className="ac-code">{raw.now.output || t("(empty)")}</code>
+        </>
+      )}
+      {raw.help && (
+        <details className="ac-cmd">
+          <summary>
+            <ExpandCaret />
+            {t("magpie's help on this command")}
+          </summary>
+          <code className="ac-code">{raw.help}</code>
+        </details>
+      )}
+    </>
+  );
+}
+
 function Stale({ item }: { item: AiActionItem }) {
   if (!item.stale || item.status !== "pending") return null;
   return (
@@ -310,7 +334,12 @@ function Body(props: ActionCardProps) {
     change.effect,
     ...change.rows.flatMap((r) => [r.label, r.before || "", r.after]),
   ].join(" ");
-  const reason = reasonAddsTo(item.reason, shown) ? item.reason : "";
+  const reason = reasonAddsTo(item.reason, shown) && (
+    <p className="ac-reason">
+      <span className="ac-label">{t("AI's reason")}</span> {item.reason}
+    </p>
+  );
+  const { raw } = change;
   return (
     <>
       <Stale item={item} />
@@ -319,29 +348,30 @@ function Body(props: ActionCardProps) {
           <p>{change.blocked}</p>
         </div>
       )}
+      {/* Before a command, the only plain words on what it changes. */}
+      {raw && reason}
       <ChangeRows rows={change.rows} />
+      {raw && <RawChange raw={raw} />}
       {change.effect && <p className="ac-effect">{change.effect}</p>}
       <Notes lines={change.notes} />
       <Impact lines={change.impact} />
       <UndoLine item={item} change={change} />
-      {reason && (
-        <p className="ac-reason">
-          <span className="ac-label">{t("AI's reason")}</span> {reason}
-        </p>
-      )}
+      {!raw && reason}
       {/* A blocked card runs nothing, so it has no route or command. */}
       {!change.blocked && (
         <div className="ac-foot">
           <span className="ac-route" title={t("How the change reaches magpie")}>
             {change.route === "api" ? t("Management API") : t("Local magpie CLI")}
           </span>
-          <details className="ac-cmd">
-            <summary>
-              <ExpandCaret />
-              {t("Show the exact command")}
-            </summary>
-            <code className="ac-code">{item.commandPreview}</code>
-          </details>
+          {!raw && (
+            <details className="ac-cmd">
+              <summary>
+                <ExpandCaret />
+                {t("Show the exact command")}
+              </summary>
+              <code className="ac-code">{item.commandPreview}</code>
+            </details>
+          )}
         </div>
       )}
       <Buttons {...props} />

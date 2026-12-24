@@ -5,8 +5,8 @@
 //   and a missing output fails the build. The Chinese dictionary stays out of ui.js: the
 //   service inlines it into Chinese pages only (src/server/page.ts).
 // - Service and plugin entry: bundles src/server/main.ts and src/plugin/index.ts as Node ESM
-//   dist/server.mjs and dist/index.mjs. server.mjs reads the page outputs from its own
-//   directory, so both must be in dist/.
+//   dist/server.mjs and dist/index.mjs. server.mjs reads the page outputs and the assistant's
+//   guides (dist/guides) from its own directory, so all of them must be in dist/.
 // - The page's build id, a hash of its bundle, is written into the bundle in place of a placeholder
 //   (src/ui/uiBuild.ts); the service reads it back to name the bundle's file and to tell the page
 //   which build it serves (src/server/page.ts).
@@ -38,6 +38,7 @@ function writeOutputs(result) {
   fs.mkdirSync(DIST_DIR, { recursive: true });
   fs.copyFileSync(path.join(SRC_UI, "index.html"), path.join(DIST_DIR, "index.html"));
   fs.copyFileSync(path.join(SRC_UI, "styles", "magpie.css"), path.join(DIST_DIR, "magpie.css"));
+  fs.cpSync(path.join(ROOT, "src", "server", "tools", "guides"), path.join(DIST_DIR, "guides"), { recursive: true });
 
   const css = cssFile ? cssFile.text : "";
   fs.writeFileSync(path.join(DIST_DIR, "ui.css"), css);

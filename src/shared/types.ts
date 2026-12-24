@@ -461,6 +461,11 @@ export interface ActionChange {
   noUndo?: string;
   /** What the change does beyond its rows that the user may not expect, such as a limit's usage counted again. */
   notes?: ActionNote[];
+  /**
+   * The command or call itself, for a change only magpie can explain: the card shows it unfolded, with what magpie
+   * printed about it when the card was planned and magpie's help on it.
+   */
+  raw?: { command: string; now?: { command: string; output: string }; help?: string };
   /** Why the change cannot run as planned: the card offers no Confirm, only Cancel. */
   blocked?: string;
   /** Through magpie's management API, or the local magpie CLI. */

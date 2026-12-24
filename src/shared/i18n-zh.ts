@@ -2392,4 +2392,19 @@ export const ZH: Record<string, string> = {
     "按网关对上一次请求的计数，这个对话每次请求约带上 {tokens} Token，模型窗口扣除工具和回复后留给它 {budget}。接近 {at} 时，较早的对话会被压缩成摘要。",
   "About {tokens} tokens of this chat go with each request, as the gateway counted its last one, of the {budget} the model's window leaves for it after the tools and the reply. Automatic compaction is off: near the end, the earliest results and turns are cut.":
     "按网关对上一次请求的计数，这个对话每次请求约带上 {tokens} Token，模型窗口扣除工具和回复后留给它 {budget}。自动压缩已关闭：接近上限时，最早的结果和轮次会被截掉。",
+
+  // Commands of magpie's the assistant runs or plans as they are
+  "Run a magpie command that only reads": "运行只读的 magpie 命令",
+  "Read a guide to magpie": "查阅 magpie 使用指南",
+  "Guide {name}": "指南 {name}",
+  "Run {command}": "运行 {command}",
+  "{n} {n:line|lines}": "{n} 行",
+  "Change magpie with a command of its own": "用 magpie 自己的命令修改",
+  "Call {call} on {name}": "对 {name} 调用 {call}",
+  "Insights runs this as it is and can't say what it does to your traffic. Read it before you confirm.":
+    "洞察会原样执行，无法说明它对流量的影响，确认前请先看清内容。",
+  "Insights doesn't know the way back. Ask the assistant to set the earlier value again.":
+    "洞察不知道如何恢复原值，需要时可让助手改回。",
+  "Before, {command} says:": "修改前，{command} 的输出：",
+  "magpie's help on this command": "magpie 对这条命令的说明",
 };

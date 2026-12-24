@@ -136,7 +136,7 @@ function fieldOf(e: unknown, key: "stdout" | "stderr" | "message"): unknown {
 const cleanOutput = (v: unknown): string => maskKeys(v).trim();
 
 /**
- * Runs one magpie command through execFile (no shell) with the executable the service was given; its
+ * Runs one magpie command through execFile (no shell, nothing on stdin) with the executable the service was given; its
  * output is trimmed and masked. With `json`, output that is JSON comes as `data`, parsed and then masked string by
  * string, and `stdout` is empty; without `mask` it comes as magpie gave it, for a caller that masks what it takes.
  * Never throws.
@@ -154,11 +154,10 @@ export async function runMagpieCli(
   if (!bin)
     return { ok: false, stdout: "", stderr: t("Local magpie executable not found ({path})", { path: APP_BIN }) };
   try {
-    const { stdout, stderr } = await execFileAsync(bin, args, {
-      timeout: timeoutMs,
-      env: cleanEnv(),
-      maxBuffer,
-    });
+    const run = execFileAsync(bin, args, { timeout: timeoutMs, env: cleanEnv(), maxBuffer });
+    // A command that asks something gets no answer here, rather than waiting for one until the time limit.
+    run.child.stdin?.end();
+    const { stdout, stderr } = await run;
     if (json) {
       try {
         const data: unknown = JSON.parse(stdout);

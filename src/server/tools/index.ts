@@ -1,6 +1,6 @@
 // The AI assistant's tool registry. Schemas, labels, tool sets and dispatch are all derived from the specs in
-// read.ts, readExplain.ts, readRequests.ts, readLive.ts, sessionContent.ts, readSystem.ts, readCatalog.ts, readSql.ts, readWeb.ts,
-// chart.ts and write/, so a tool is defined in exactly one place.
+// read.ts, readExplain.ts, readRequests.ts, readLive.ts, sessionContent.ts, readSystem.ts, readCatalog.ts, readSql.ts,
+// readCli.ts, guides.ts, readWeb.ts, chart.ts and write/, so a tool is defined in exactly one place.
 import type { AccountNames } from "../../shared/accountNames.ts";
 import { msg, t } from "../../shared/i18n.ts";
 import type { AiDashboardItem, VisualPayload } from "../../shared/types.ts";
@@ -11,9 +11,11 @@ import { modelStamp } from "../util.ts";
 import { noteSessionText } from "../web/privacy.ts";
 import { CHART_TOOL, DASHBOARD_TOOL } from "./chart.ts";
 import { fitResult } from "./fit.ts";
+import { READ_GUIDE_TOOL } from "./guides.ts";
 import { bindQueries, showDashboard } from "./panels.ts";
 import { READ_TOOL_SPECS } from "./read.ts";
 import { CATALOG_READ_TOOL_SPECS } from "./readCatalog.ts";
+import { RUN_MAGPIE_TOOL } from "./readCli.ts";
 import { EXPLAIN_TOOL } from "./readExplain.ts";
 import { LIVE_TOOL_SPECS } from "./readLive.ts";
 import { REQUEST_TOOL_SPECS } from "./readRequests.ts";
@@ -42,6 +44,8 @@ export const TOOL_REGISTRY: readonly ToolSpec[] = [
   ...SYSTEM_TOOL_SPECS,
   ...CATALOG_READ_TOOL_SPECS,
   SQL_TOOL,
+  RUN_MAGPIE_TOOL,
+  READ_GUIDE_TOOL,
   ...WEB_TOOL_SPECS,
   CHART_TOOL,
   DASHBOARD_TOOL,

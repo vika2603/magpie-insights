@@ -16,6 +16,8 @@ import {
   pluginPort,
   routeIn,
   setViewport,
+  startPlugin,
+  tmpDir,
   waitFor,
 } from "./harness.ts";
 
@@ -294,6 +296,18 @@ export const withAdmin = (
     delete stub.adminRead;
     delete stub.admin;
   };
+};
+
+/** Puts chats in the service's file, in place of those with the same ids, and starts the service again to read them. */
+export const saveThreads = async (threads: readonly { id: string }[], token = "a".repeat(32)): Promise<void> => {
+  // Past the debounce of a save the service may still have pending
+  await new Promise((r) => setTimeout(r, 400));
+  const file = path.join(tmpDir, "ai-threads.json");
+  const saved = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { version: 1, threads: [] };
+  const ids = new Set(threads.map((x) => x.id));
+  saved.threads = [...saved.threads.filter((x: { id?: string }) => !ids.has(x.id || "")), ...threads];
+  fs.writeFileSync(file, JSON.stringify(saved));
+  await startPlugin(token);
 };
 
 /** Saves what the page shows as `name`.png in the folder E2E_SHOTS names, when it names one, to look over by eye. */

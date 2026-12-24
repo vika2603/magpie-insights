@@ -10,6 +10,7 @@ import {
 } from "../../shared/constants.ts";
 import { msg, t } from "../../shared/i18n.ts";
 import { inSentence } from "./change.ts";
+import { fmtCmd } from "./cli.ts";
 import { describeSessionContent } from "./sessionContent.ts";
 import type { ToolArgs } from "./types.ts";
 
@@ -117,6 +118,10 @@ export function describeToolCall(name: string, args: ToolArgs, label: string): s
       return describeSessionContent(args);
     case "query_sql":
       return args.describe === true ? t("Read the ledger's SQL tables") : t("Query the ledger with SQL");
+    case "run_magpie": {
+      const words = Array.isArray(args.command) ? args.command.map(str) : [];
+      return words.length ? t("Run {command}", { command: fmtCmd(words).slice(0, 120) }) : label;
+    }
     case "web_search":
       return str(args.query) ? t("Search the web for {query}", { query: str(args.query) }) : label;
     case "fetch_url": {

@@ -24,7 +24,7 @@ If the plugin is off, turn it on in magpie's Plugins page.
 - **Requests & sessions**: every session with its conversation and what each question cost, those that never went through the gateway included, single requests, and live traffic with each routing decision.
 - **Accounts & limits**: every account's quota windows, resets and cooldowns, with a forecast of when it runs out.
 - **Failures & retries**: failures grouped by cause, each one saying whether you need to act.
-- **AI assistant**: ask in plain words. It reads usage, logs, sessions and configuration, and, once you allow it in Settings (`webTools`), searches the web. A change to magpie's configuration shows up as a card and runs only after you confirm it. On any data view, Cmd+K (Ctrl+K) opens it in a floating window that sees what the view shows.
+- **AI assistant**: ask in plain words. It reads usage, logs, sessions and configuration, runs any `magpie` command that only reads, and, once you allow it in Settings (`webTools`), searches the web. A change to magpie's configuration shows up as a card and runs only after you confirm it. On any data view, Cmd+K (Ctrl+K) opens it in a floating window that sees what the view shows.
 
 Right-clicking a provider or an agent in magpie opens Insights filtered to it. The interface follows magpie's language, English or Simplified Chinese.
 

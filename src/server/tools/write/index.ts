@@ -16,6 +16,7 @@ import type {
   WriteRoute,
   WriteToolSpec,
 } from "../types.ts";
+import { changeMagpie } from "./changeMagpie.ts";
 import { manageAccount } from "./manageAccount.ts";
 import { manageAccountGroup } from "./manageAccountGroup.ts";
 import { manageGatewayKey } from "./manageGatewayKey.ts";
@@ -50,6 +51,7 @@ export const WRITE_TOOL_SPECS: readonly WriteToolSpec[] = [
   setMagpieSetting,
   manageMagpie,
   manageQuota,
+  changeMagpie,
 ];
 
 const WRITE_BY_NAME = new Map(WRITE_TOOL_SPECS.map((s) => [s.name, s]));

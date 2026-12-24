@@ -8,7 +8,7 @@ import type { Magpie } from "../../src/server/magpie.ts";
 import { planWriteAction } from "../../src/server/tools/index.ts";
 import { fmtClock } from "../../src/shared/format.ts";
 import { ZH } from "../../src/shared/i18n-zh.ts";
-import { DARK_TK } from "./fixtures.ts";
+import { DARK_TK, LOW_CONTRAST_TEXT } from "./fixtures.ts";
 import {
   cdp,
   clearErrors,
@@ -25,7 +25,7 @@ import {
   tmpDir,
   waitFor,
 } from "./harness.ts";
-import { adminKeys, planChange, shot, withAdmin } from "./helpers.ts";
+import { adminKeys, planChange, saveThreads, shot, withAdmin } from "./helpers.ts";
 
 export function registerAiActionsTests(): void {
   test("the AI page and the dock show an executed action and the pending actions' bar in the same words", async () => {
@@ -244,14 +244,7 @@ export function registerAiActionsTests(): void {
     const adminCalls: unknown[] = [];
     const restore = withAdmin(adminCalls, 1500);
     try {
-      // Past the debounce of a save the service may still have pending
-      await new Promise((r) => setTimeout(r, 400));
-      const file = path.join(tmpDir, "ai-threads.json");
-      const saved = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { version: 1, threads: [] };
-      const ids = new Set(threads.map((x) => x.id));
-      saved.threads = [...saved.threads.filter((x: { id?: string }) => !ids.has(x.id || "")), ...threads];
-      fs.writeFileSync(file, JSON.stringify(saved));
-      await startPlugin(token);
+      await saveThreads(threads, token);
       await setViewport(1280, 800, false);
 
       const plain = await open("c0ffee03", ".ai-err-row");
@@ -518,18 +511,7 @@ export function registerAiActionsTests(): void {
         };
       });
     const threads = { en: "acacac01", zh: "acacac02" } as const;
-    // Past the debounce of a save the service may still have pending
-    await new Promise((r) => setTimeout(r, 400));
-    const file = path.join(tmpDir, "ai-threads.json");
-    const saved = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { version: 1, threads: [] };
-    const ids = new Set<string>(Object.values(threads));
-    saved.threads = [
-      ...saved.threads.filter((x: { id?: string }) => !ids.has(x.id || "")),
-      await threadIn(threads.en, "en"),
-      await threadIn(threads.zh, "zh"),
-    ];
-    fs.writeFileSync(file, JSON.stringify(saved));
-    await startPlugin("a".repeat(32));
+    await saveThreads([await threadIn(threads.en, "en"), await threadIn(threads.zh, "zh")]);
 
     for (const lang of ["en", "zh"] as const) {
       const tr = (s: string) => (lang === "zh" ? ZH[s] : s);
@@ -702,6 +684,113 @@ export function registerAiActionsTests(): void {
       })()`);
       assert.ok(scroll.chat > 0, `the long conversation scrolls at ${width}px`);
       assert.equal(scroll.page, 0, `the AI page fits the viewport at ${width}px`);
+    }
+  });
+
+  test("a card of a change only magpie can explain says why first, then shows the command with what magpie says before it, or the call with what it sets, and magpie's help folded", async () => {
+    const bin = path.join(tmpDir, "magpie-queue");
+    const help = "usage:\n  magpie provider queue <id> [<n> | off]  how many requests wait when every account is busy";
+    fs.writeFileSync(
+      bin,
+      `#!/bin/sh\ncase "$*" in\n  "provider queue codex") echo "ChatGPT · at most 10 requests wait" ;;\n  "provider queue --help") printf '%s\\n' '${help}' ;;\n  *) exit 1 ;;\nesac\n`,
+      { mode: 0o755 },
+    );
+    const magpie = {
+      hasAdmin: true,
+      remote: false,
+      adminRead: async () => ({ keys: [{ id: "k1", name: "team-alpha", mcp: ["files"] }] }),
+    } as unknown as Magpie;
+    const threadIn = (id: string, lang: "en" | "zh") =>
+      withLang(lang, async () => {
+        const plan = (args: Record<string, unknown>) =>
+          planWriteAction("change_magpie", args, { magpie, cli: true, bin, ledger: ledger as Ledger });
+        const plans = [
+          await plan({
+            command: ["provider", "queue", "codex", "20"],
+            check: ["provider", "queue", "codex"],
+            reason: "Lets 20 requests wait for ChatGPT instead of 10, so that fewer are refused.",
+          }),
+          await plan({
+            call: "gateway-keys/mcp-key",
+            body: { key: "k1", mcp: ["files", "web/search"] },
+            reason: "Lets the key use the web server's search too.",
+          }),
+        ];
+        const items = plans.map(({ steps: _steps, args: _args, basis: _basis, ...item }) => ({
+          ...item,
+          role: "action",
+        }));
+        const now = Date.now();
+        return {
+          id,
+          title: "Queue and servers",
+          model: "claude-sonnet-5-5",
+          createdAt: now,
+          updatedAt: now,
+          running: false,
+          error: "",
+          messages: [{ role: "system", content: "sys" }],
+          items: [{ role: "user", text: "let more wait", at: "" }, ...items],
+          actions: plans,
+        };
+      });
+    const threads = { en: "acacac03", zh: "acacac04" } as const;
+    await saveThreads([await threadIn(threads.en, "en"), await threadIn(threads.zh, "zh")]);
+
+    for (const [lang, theme] of [
+      ["en", "dark"],
+      ["zh", "light"],
+    ] as const) {
+      const tr = (s: string) => (lang === "zh" ? ZH[s] : s);
+      for (const place of CARD_PLACES) {
+        const at = `${place.name} ${theme} ${lang}`;
+        const scope = place.dock ? ".coai-body" : ".ai-stream";
+        clearErrors();
+        await setViewport(place.width, place.height, place.mobile);
+        await goto(cardsAt(threads[lang], place, lang, theme));
+        await waitFor(() =>
+          evalIn<boolean>(`document.querySelectorAll(${JSON.stringify(`${scope} .ac`)}).length === 2`),
+        );
+        assert.deepEqual(
+          (await cardsShown(scope)).map((c) => [c.risk, c.buttons, c.undo, c.fits]),
+          Array(2).fill(["high", [tr("Confirm"), tr("Cancel")], "ac-undo no", true]),
+          at,
+        );
+        // What each card says, in its order; the help is there, folded.
+        const said = await evalIn<
+          string[][]
+        >(`[...document.querySelectorAll(${JSON.stringify(`${scope} .ac`)})].map((c) =>
+          [...c.querySelectorAll(".ac-reason, .ac-row, .ac-code, .ac-says, .ac-cmd > summary, .ac-effect")]
+            .filter((x) => !x.closest("details:not([open]) > :not(summary)"))
+            .map((x) => x.className + ": " + x.textContent.trim()))`);
+        const effect = `ac-effect: ${tr("Insights runs this as it is and can't say what it does to your traffic. Read it before you confirm.")}`;
+        const why = tr("AI's reason");
+        assert.deepEqual(
+          said,
+          [
+            [
+              `ac-reason: ${why} Lets 20 requests wait for ChatGPT instead of 10, so that fewer are refused.`,
+              "ac-code: magpie provider queue codex 20",
+              `ac-says: ${tr("Before, {command} says:").replace("{command}", "magpie provider queue codex")}`,
+              "ac-code: ChatGPT · at most 10 requests wait",
+              `: ${tr("magpie's help on this command")}`,
+              effect,
+            ],
+            [
+              `ac-reason: ${why} Lets the key use the web server's search too.`,
+              `ac-row: mcp${tr("Before:")} files→${tr("After:")} files${lang === "zh" ? "、" : ", "}web/search`,
+              'ac-code: admin gateway-keys/mcp-key {"key":"k1","mcp":["files","web/search"]}',
+              effect,
+            ],
+          ],
+          at,
+        );
+        // The arrow between two values is a mark, not text.
+        const low = (await evalIn<string[]>(LOW_CONTRAST_TEXT)).filter((x) => !x.startsWith("ac-arrow"));
+        assert.deepEqual(low, [], at);
+        await shot(`cards-raw-${place.name}-${theme}-${lang}`);
+        assert.deepEqual([...pageErrors, ...consoleErrors], [], at);
+      }
     }
   });
 
