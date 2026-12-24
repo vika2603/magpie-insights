@@ -253,14 +253,15 @@ test("the gateway's model list gives each model's window, output, levels and pri
     some.models.map((m) => m.id),
     ["group/opus", "relay-1/claude/claude-opus-5-5"],
   );
-  assert.deepEqual(resolveModel("claude-opus-5-5", ["relay-1/claude/claude-opus-5-5", "group/opus"]), [
-    "relay-1/claude/claude-opus-5-5",
-  ]);
+  const ids = ["relay-1/claude/claude-opus-5-5", "relay-1/codex/gpt-6-sol", "group/opus"];
+  const named = (ref) => resolveModel(ref, ids, ["relay-1", "codex"]);
   // A bare id names the models whose id ends in it, else those with it in their id.
-  assert.deepEqual(resolveModel("opus", ["relay-1/claude/claude-opus-5-5", "group/opus"]), ["group/opus"]);
-  assert.deepEqual(resolveModel("opus-5", ["relay-1/claude/claude-opus-5-5", "group/opus"]), [
-    "relay-1/claude/claude-opus-5-5",
-  ]);
+  assert.deepEqual(named("claude-opus-5-5"), ["relay-1/claude/claude-opus-5-5"]);
+  assert.deepEqual(named("opus"), ["group/opus"]);
+  assert.deepEqual(named("opus-5"), ["relay-1/claude/claude-opus-5-5"]);
+  // codex is a provider of its own, whose model the gateway's list does not have; claude is none here.
+  assert.deepEqual(named("codex/gpt-6-sol"), ["codex/gpt-6-sol"]);
+  assert.deepEqual(named("claude/claude-opus-5-5"), ["relay-1/claude/claude-opus-5-5"]);
 });
 
 const AGENT_MODELS = [

@@ -535,11 +535,11 @@ async function readCatalog(magpie: Magpie): Promise<CatalogModel[]> {
 }
 
 /**
- * The catalog ids `ref` names: itself, each id that ends in "/<ref>", else each id with `ref` in it; a ref with a
- * provider that the catalog lacks is kept as given, as magpie's commands take it.
+ * The catalog ids `ref` names: itself, each id that ends in "/<ref>", else each id with `ref` in it. One that starts
+ * with one of `providers` is that provider's model, listed or not, never another's whose id ends the same.
  */
-export function resolveModel(ref: string, ids: readonly string[]): string[] {
-  if (ids.includes(ref)) return [ref];
+export function resolveModel(ref: string, ids: readonly string[], providers: readonly string[]): string[] {
+  if (ids.includes(ref) || providers.includes(ref.slice(0, ref.indexOf("/")))) return [ref];
   const hits = ids.filter((id) => id.endsWith(`/${ref}`));
   if (hits.length) return hits;
   if (ref.includes("/")) return [ref];
@@ -583,6 +583,9 @@ interface ModelsResult {
   leftOut?: string[];
   error?: string;
 }
+
+/** Models whose settings one call reads. */
+const MODELS_READ = 3;
 
 const WHATS = ["catalog", "visibility", "settings", "prices", "disabled"] as const;
 
@@ -696,7 +699,11 @@ async function inspectModels(args: Record<string, unknown>, ctx: ToolContext): P
     const visLine = "lines" in vis ? vis.lines.filter((l) => l.trim().split(/\s+/)[0] === agent) : [];
     if (visLine.length) res.why.push(...visLine.map((l) => l.trim()));
     if (ref) {
-      const targets = resolveModel(ref, [...new Set([...ids, ...shown])]);
+      const targets = resolveModel(
+        ref,
+        [...new Set([...ids, ...shown])],
+        providers.map((p) => p.id),
+      );
       const disabledList = "lines" in disabled ? parseDisabled(disabled.lines.join("\n")) : [];
       res.model = {
         asked: ref,
@@ -723,18 +730,22 @@ async function inspectModels(args: Record<string, unknown>, ctx: ToolContext): P
     return res;
   }
   // settings and prices
+  const known = ref.includes("/") && !ids.includes(ref) ? (await readProviders(ctx)).providers.map((p) => p.id) : [];
+  const named = ref ? resolveModel(ref, ids, known) : [];
+  if (named.length > MODELS_READ)
+    res.notes.push(
+      `"${ref}" names ${named.length} models; only the first ${MODELS_READ} are read: ${named.slice(0, 12).join(", ")}${named.length > 12 ? ", …" : ""}. Give one in full for another.`,
+    );
   if (!cli) {
     if (what === "prices" && catalog) {
-      res.models = ref
-        ? catalog.filter((m) => resolveModel(ref, ids).includes(m.id))
-        : catalog.filter((m) => m.price).slice(0, 40);
+      res.models = ref ? catalog.filter((m) => named.includes(m.id)) : catalog.filter((m) => m.price).slice(0, 40);
       res.priceUnit = "USD per 1M tokens: [input, output, cache read, cache write]";
       res.notes.push(PRICE_NOTE, `Prices you set are listed with the local magpie CLI. ${needsCli}`);
       return res;
     }
     return { error: needsCli };
   }
-  const targets = ref ? resolveModel(ref, ids).slice(0, 3) : [];
+  const targets = named.slice(0, MODELS_READ);
   if (ref && !targets.length)
     res.notes.push(
       `No model in the gateway's list has "${ref}" in its id; give it as provider/model to read its settings.`,
