@@ -128,6 +128,7 @@ Commands (Node.js 26 or later, pnpm):
 - `pnpm run build`: builds `dist/` with esbuild.
 - `pnpm run check`: runs Biome (lint and format), the TypeScript typecheck, the build, and the unit tests. Two of them run the built service under Bun: `$BUN`, else the Bun magpie downloaded, else `bun` on `PATH`; without one they are skipped. One of the two, `tests/budget.test.mjs`, loads 1.1 million synthetic records over 365 days and checks the load time, each view's build time and size, the size of the filter option lists, the resident memory at ready and at its peak, and the JS heap against the budgets at the top of the file.
 - `pnpm run test:e2e`: runs the end-to-end suite in a local headless Chrome (set `CHROME_PATH` if Chrome is not in a standard location).
+- `pnpm run eval <model>`: asks a model of the local gateway about twenty questions, three times each, through the assistant's own prompt, tools and loop, and prints how often each answer was right beside the model's previous result. The magpie the questions are about is made up and no action card is confirmed, but the model requests are real and billed. Run it before and after changing the prompt or a tool's description; question ids after the model, separated by commas, ask only those.
 
 magpie loads `dist/index.mjs`, which starts `dist/server.mjs`; run `pnpm run build` after changing `src/`. When you add a plugin folder by path, magpie restarts its plugin host whenever files in that folder change.
 

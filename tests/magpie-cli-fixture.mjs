@@ -11,9 +11,10 @@ export const RAW_KEY = "sk-live-0123456789abcdefghijKLMN";
 
 /**
  * A magpie CLI that answers `answers[args joined by spaces]`: a string is printed on stdout, `{ err }` on stderr with
- * exit status 1. `calls()` lists the commands run, in order.
+ * exit status 1. `calls()` lists the commands run, in order. With `helpFrom`, an installed magpie, it answers --help as
+ * that one does.
  */
-export function fakeMagpieCli(t, answers) {
+export function fakeMagpieCli(t, answers, helpFrom = "") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "insights-catalog-cli-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const log = path.join(dir, "calls.log");
@@ -32,6 +33,7 @@ export function fakeMagpieCli(t, answers) {
       `printf '%s\\n' "$*" >> "${log}"`,
       'case "$*" in',
       ...cases,
+      ...(helpFrom ? [`  *--help) exec "${helpFrom}" "$@" ;;`] : []),
       '  *) echo "magpie: no fixture for: $*" >&2; exit 1 ;;',
       "esac",
       "",
