@@ -22,6 +22,9 @@ const RAN_OUT = `${SYSTEM_NOTICE} This turn has `;
 export const ranOut = (why: "steps" | "room", steps: number): string =>
   `${RAN_OUT}${why === "steps" ? `used its ${steps} steps` : "filled the room the model's window leaves for tool results"}: no tool can be called now. Answer from the results above, say plainly what is still unchecked, and say the user can ask you to continue.`;
 
+/** Before the first message of a turn that the thread's rules or tools changed for. */
+export const CHANGED = `${SYSTEM_NOTICE} Your instructions and the tools you are offered have changed since your last reply. Go by them as they are now, not by what was said above about what you can or cannot do.`;
+
 /* What has the model go on. */
 
 /** A reply stopped at its length limit. */

@@ -20,6 +20,7 @@ import { dispatchTools, settleCards } from "./dispatch.ts";
 import {
   ensurePairedMessages,
   HISTORY_CAP,
+  hasPrompt,
   historyTokens,
   MAX_MESSAGES,
   pushSteeredMessage,
@@ -29,6 +30,7 @@ import { addMessages, clock, holdMessage, takeHeld } from "./messages.ts";
 import {
   ANSWER_NOW,
   BROKE_OFF,
+  CHANGED,
   GO_ON_PAST_NOTE,
   goOnNotice,
   ranOut,
@@ -135,7 +137,7 @@ export function startAgentTurn({
   viewport = "",
   ...ctx
 }: AgentTurnOptions): AiThread {
-  const { store, canWrite = false, webTools = false } = ctx;
+  const { store } = ctx;
   const text = String(userText || "")
     .trim()
     .slice(0, 12000);
@@ -156,10 +158,9 @@ export function startAgentTurn({
   takePick(th, { model, effort });
   if (th.items.length === 0) th.title = text ? text.slice(0, 24) + (text.length > 24 ? "…" : "") : IMAGE_TITLE;
   leaveError(th);
-  if (th.messages.length === 0)
-    th.messages.push({ role: "system", content: buildSystemPrompt(canWrite, th.scopeLabel, webTools) });
   ensurePairedMessages(th.messages);
   declineOpenCards(store, th);
+  renewRules(th, ctx);
   addMessages(store, th, [message]);
   runTurn(th, ctx);
   return th;
@@ -192,6 +193,7 @@ export function continueAfterActions({ threadId, ...ctx }: ContinueOptions): AiT
   }
   if (hasOpenCard(th)) return null;
   ensurePairedMessages(th.messages);
+  renewPrompt(th, ctx);
   runTurn(th, ctx);
   return th;
 }
@@ -216,6 +218,7 @@ export function resumeTurn({ threadId, model, effort, ...ctx }: ContinueOptions 
   if (!last || last.role === "assistant")
     return { error: t("There is nothing to continue: the last reply is complete.") };
   const goOn = goOnNotice(th.messages);
+  renewRules(th, ctx);
   if (goOn) th.messages.push({ role: "user", content: goOn });
   takePick(th, { model, effort });
   // Under a reply that was cut off, the line says why it reads on in another one.
@@ -440,6 +443,23 @@ function reportFailure(run: TurnRun, e: unknown): void {
   console.error(
     `[magpie-insights] AI turn failed: chat ${th.id}, model ${run.model || "none"}, request ${run.requests}, after ${secs} s: ${maskKeys(why).slice(0, LOG_ERROR_CHARS)}`,
   );
+}
+
+/**
+ * Heads the thread's history with the system prompt as it reads now, and says whether it had another: the tools, the
+ * settings and the page's language it speaks of may have changed since the last turn. While none has it is the same
+ * text, so a provider's prompt cache holds from turn to turn.
+ */
+function renewPrompt(th: AiThread, { canWrite = false, webTools = false }: TurnContext): boolean {
+  const content = buildSystemPrompt(canWrite, th.scopeLabel, webTools);
+  const old = hasPrompt(th.messages) ? th.messages.shift() : undefined;
+  th.messages.unshift({ role: "system", content });
+  return old !== undefined && old.content !== content;
+}
+
+/** Renews the prompt and, where it changed, tells the model, which else keeps to what it said it can or cannot do. */
+function renewRules(th: AiThread, ctx: TurnContext): void {
+  if (renewPrompt(th, ctx)) th.messages.push({ role: "user", content: CHANGED });
 }
 
 /**

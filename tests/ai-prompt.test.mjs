@@ -1,11 +1,14 @@
-// The system prompt names only tools the model is offered, whichever branches have merged, and states the rules the
-// assistant got wrong in real threads.
+// The system prompt names only tools the model is offered, states the rules the assistant got wrong in real threads, and
+// is renewed as a thread goes on.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { diagnosisRules } from "../src/server/ai/diagnosis.ts";
+import { AiStore, startAgentTurn } from "../src/server/ai/index.ts";
+import { CHANGED } from "../src/server/ai/notices.ts";
 import { buildSystemPrompt, pickDefaultModel } from "../src/server/ai/prompt.ts";
 import { withLang } from "../src/server/lang.ts";
 import { getToolSchemas } from "../src/server/tools/index.ts";
+import { ledgerOf, stubMagpie } from "./fixtures.mjs";
 
 const prompt = (canWrite, webTools = false) => withLang("en", () => buildSystemPrompt(canWrite, "", webTools));
 
@@ -68,6 +71,57 @@ test("the diagnosis order offers a card where the connection can write, and give
   assert.match(write, /A card that says this reply may stop: .* that card last; .* the turn ends/);
   assert.match(readOnly, /give the magpie provider test command/);
   assert.doesNotMatch(readOnly, /manage_|this reply may stop/);
+});
+
+/** A thread whose turns run one after another, each with the options given, and the messages of every request. */
+function conversation() {
+  const requests = [];
+  const magpie = stubMagpie({
+    models: async () => ["m"],
+    chatStream: async ({ messages }) => {
+      requests.push(structuredClone(messages));
+      // Every turn takes two steps.
+      return messages.at(-1).role === "tool"
+        ? { text: "Done.", toolCalls: [] }
+        : { text: "", toolCalls: [{ id: `c${requests.length}`, function: { name: "query_usage", arguments: "{}" } }] };
+    },
+  });
+  const store = new AiStore();
+  const th = store.create({ model: "m", scopeLabel: "Last 7 days" });
+  const ask = async (userText, options) => {
+    startAgentTurn({
+      magpie,
+      ledger: ledgerOf([]),
+      store,
+      bin: "",
+      threadId: th.id,
+      userText,
+      viewport: "a page",
+      ...options,
+    });
+    for (const end = Date.now() + 5000; th.running; await new Promise((r) => setImmediate(r)))
+      assert.ok(Date.now() < end, "the turn ends");
+  };
+  return { requests, ask };
+}
+
+test("a thread that goes on runs with the prompt of what it may do now", async () => {
+  const { requests, ask } = conversation();
+  await ask("set a limit", { canWrite: false });
+  assert.match(requests.at(-1)[0].content, /You are in read-only mode/);
+  await ask("and now?", { canWrite: true, webTools: true });
+  const sent = requests.at(-1);
+  assert.equal(sent[0].content, buildSystemPrompt(true, "Last 7 days", true));
+  assert.equal(sent.filter((m) => /You are the operations/.test(m.content)).length, 1);
+  const at = sent.findIndex((m) => m.content === CHANGED);
+  assert.deepEqual([sent[at - 1].content, sent[at + 2].content], ["Done.", "and now?"], "told before the new question");
+});
+
+test("while what a thread may do stays the same, each request starts with all of the one before it", async () => {
+  const { requests, ask } = conversation();
+  for (const question of ["first", "second", "third"]) await ask(question, { canWrite: true });
+  assert.equal(requests.length, 6);
+  for (const [i, sent] of requests.slice(1).entries()) assert.deepEqual(sent.slice(0, requests[i].length), requests[i]);
 });
 
 test("a list given as null with a note is unknown, not empty", async () => {

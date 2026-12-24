@@ -40,6 +40,7 @@ function scripted(script) {
   const issued = [];
   let held = null;
   const magpie = stubMagpie({
+    hasAdmin: true,
     models: async () => ["m"],
     issueKey: async (body) => {
       issuing.push(body.name);

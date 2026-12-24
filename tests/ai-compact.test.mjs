@@ -137,7 +137,7 @@ test("a turn that starts near the budget compacts the earlier turns into one sum
 
   const answer = requests.find((r) => !r.summarising);
   const sent = answer.messages;
-  assert.equal(sent[0].content, "You are the assistant.", "the system prompt stays first");
+  assert.equal(sent[0].role, "system", "the system prompt stays first");
   assert.match(sent[1].content, /^\[System notice\] The conversation before this point was compacted/);
   assert.ok(sent[1].content.endsWith(SUMMARY));
   assert.deepEqual(
