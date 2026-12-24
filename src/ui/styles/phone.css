@@ -29,6 +29,13 @@
     margin-left: -4px;
     margin-right: -4px;
   }
+  /* So can a header of a word or two in Chinese, down to one character where a column has two orders. */
+  .tbl:not(.aa-table) .th-sort {
+    padding-left: 7px;
+    padding-right: 7px;
+    margin-left: -7px;
+    margin-right: -7px;
+  }
 }
 
 @media (max-width: 720px) {

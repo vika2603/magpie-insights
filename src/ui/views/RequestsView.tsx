@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { accountForAi } from "../../shared/accountNames";
-import { MESSAGE_CHARS } from "../../shared/constants";
+import { MESSAGE_CHARS, type RecordColumn } from "../../shared/constants";
 import { filterValueName, optionsOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { LoadedPage } from "../../shared/types";
@@ -10,7 +10,7 @@ import { AccountName } from "../components/AccountName";
 import { SegGroup } from "../components/Controls";
 import { CopyIcon, ExpandCaret, SearchIcon, SparkleIcon } from "../components/Icons";
 import { Badge, Card, CardNote, HitRate, imeKey, pressable } from "../components/Primitives";
-import { EmptyRow, Pager, PhoneFigs, TableScroll, Th } from "../components/Table";
+import { EmptyRow, Pager, PhoneFigs, SortTh, sortedBy, TableScroll, Th } from "../components/Table";
 import { RECORD_SORT_ITEMS, SESSION_SORT_ITEMS } from "../constants";
 import { fmtClock, fmtCompact, fmtCount, fmtMoney, fmtMs, fmtPct, fmtUntil } from "../format";
 import { usePoll } from "../poll";
@@ -33,6 +33,9 @@ export interface RequestsViewProps {
 }
 
 const LIVE_POLL_MS = 5000;
+
+/** What the log sorts by as a request's input. */
+const INPUT_NAME = () => t("Input, with what was read from and written to the cache");
 
 export function RequestsView({
   state,
@@ -71,11 +74,12 @@ export function RequestsView({
         onSelect={(id) => onGo({ mode: id, sort: null, page: null, sid: null, st: null })}
       />
       {d.mode !== "live" && (
+        // Narrow tables leave out columns, and with them their headers, which sort a wide one.
         <SegGroup
-          className="sortby"
+          className="sortby narrow-sort"
           label={t("Sort by")}
           items={sortList.map(([id, name]): [string, string] => [id, t(name)])}
-          current={d.sort}
+          current={d.desc ? d.sort : ""}
           onSelect={(id) => onGo({ sort: id, page: null })}
         />
       )}
@@ -380,8 +384,9 @@ export function RequestsView({
   if (d.sort === "ms") rank = [t("Duration"), (r) => fmtMs(r.ms)];
   else if (d.sort === "ttft") rank = [t("TTFT"), (r) => fmtMs(r.ttft)];
   else if (d.sort === "cw") rank = [t("write"), (r) => fmtCompact(r.cw), t("Cache write")];
-  else if (d.sort === "in") rank = [t("Input"), (r) => fmtCompact(r.in)];
-  const ranked = d.sort === "recent" || d.sort === "cost" ? "cost" : "";
+  else if (d.sort === "in") rank = [t("Input"), (r) => fmtCompact(r.in + r.cr + r.cw), INPUT_NAME()];
+  const ranked = rank[2] || ["ms", "ttft"].includes(d.sort) ? "" : "cost";
+  const sorted = (by: RecordColumn) => sortedBy(d, by, onGo);
 
   return (
     <>
@@ -402,14 +407,31 @@ export function RequestsView({
           <table>
             <thead>
               <tr>
-                <th className="n time-col">{t("Time")}</th>
-                <th className="n phone-keep">{t("Status")}</th>
-                <th className="phone-keep">{t("Gateway key")}</th>
-                <th>{t("Model & error")}</th>
-                <Th className="opt-col" label={t("Provider")} full={t("Provider & account")} />
-                <Th className="n" label={t("Tokens")} full={t("Token details")} />
-                <th className="n">{t("Cost")}</th>
-                <th className="n opt-col">{t("TTFT / duration")}</th>
+                <SortTh className="n time-col" label={t("Time")} {...sorted("recent")} />
+                <SortTh className="n phone-keep" label={t("Status")} {...sorted("status")} />
+                <SortTh className="phone-keep" label={t("Gateway key")} {...sorted("key")} />
+                <SortTh label={t("Model & error")} {...sorted("model")} />
+                <SortTh
+                  className="opt-col"
+                  label={t("Provider")}
+                  full={t("Provider & account")}
+                  {...sorted("provider")}
+                />
+                <SortTh
+                  className="n"
+                  parts={[
+                    { label: t("Input"), full: INPUT_NAME(), ...sorted("in") },
+                    { label: t("write"), full: t("Cache write"), ...sorted("cw") },
+                  ]}
+                />
+                <SortTh className="n" label={t("Cost")} {...sorted("cost")} />
+                <SortTh
+                  className="n opt-col"
+                  parts={[
+                    { label: t("TTFT"), ...sorted("ttft") },
+                    { label: t("Duration"), ...sorted("ms") },
+                  ]}
+                />
                 <th>{t("Ended / session")}</th>
                 <Th className="n phone-keep phone-rank" label={rank[0]} full={rank[2]} />
               </tr>

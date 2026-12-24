@@ -311,9 +311,15 @@ export const EFFICIENCY: readonly [keyof Stat, string][] = [
 
 export const RECORD_SORTS = ["recent", "cost", "ms", "ttft", "cw", "in"] as const;
 export type RecordSort = (typeof RECORD_SORTS)[number];
+/** What a header of the request log sorts by (sorting.ts). */
+export const RECORD_COLUMNS = [...RECORD_SORTS, "status", "key", "model", "provider"] as const;
+export type RecordColumn = (typeof RECORD_COLUMNS)[number];
 
 export const SESSION_SORTS = ["recent", "cost", "calls", "maxContext"] as const;
 export type SessionSort = (typeof SESSION_SORTS)[number];
+/** What a header of the sessions list sorts by (sorting.ts). */
+export const SESSION_COLUMNS = [...SESSION_SORTS, "hitRate", "errors", "title", "agent", "folder", "model"] as const;
+export type SessionColumn = (typeof SESSION_COLUMNS)[number];
 
 export const VISUAL_KINDS = ["kpis", "bar", "donut", "trend", "progress"] as const;
 export type VisualKind = (typeof VISUAL_KINDS)[number];

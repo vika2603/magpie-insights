@@ -178,6 +178,7 @@ export function AnalysisView({
         label={label}
         active={on}
         desc={sortDesc}
+        up={!first}
         className={className}
         full={full}
         title={title}

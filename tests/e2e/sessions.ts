@@ -142,6 +142,63 @@ export function registerSessionsTests(): void {
     assert.deepEqual(consoleErrors, []);
   });
 
+  test("the headers of the sessions and of the request log sort them both ways and back, by mouse and by keys, and a narrow list keeps the column it is sorted by", async () => {
+    clearErrors();
+    await setViewport(1316, 900, false);
+    await goto(listUrl());
+    await waitFor(() => evalIn<boolean>(`Boolean(${rowOf("sess-alpha-01")})`));
+    const button = (label: string) =>
+      `[...document.querySelectorAll(".tbl > .scroll thead .th-sort")].find((b) => b.textContent === ${JSON.stringify(label)})`;
+    const sorted = () =>
+      evalIn<string[]>(`(() => {
+        const th = document.querySelector(".tbl > .scroll thead th[aria-sort]");
+        return [new URL(location.href).searchParams.get("sort") ?? "", th.textContent, th.getAttribute("aria-sort")];
+      })()`);
+    const click = async (label: string, want: string[]) => {
+      await evalIn(`${button(label)}.click()`);
+      await waitFor(async () => String(await sorted()) === String(want));
+    };
+    assert.deepEqual(await sorted(), ["", "Last active", "descending"]);
+    assert.equal(await evalIn<string>(`getComputedStyle(document.querySelector(".narrow-sort")).display`), "none");
+    await click("Cost", ["cost", "Cost", "descending"]);
+    const costs = () =>
+      evalIn<number[]>(
+        `[...document.querySelectorAll(".sess-table > .scroll tbody .cost-bar-wrap > span")].map((x) => Number(x.textContent.replace(/[^0-9.]/g, "")))`,
+      );
+    const down = await costs();
+    assert.ok(down.length > 2);
+    assert.deepEqual(
+      down,
+      [...down].sort((a, b) => b - a),
+    );
+    await click("Cost", ["cost:asc", "Cost", "ascending"]);
+    const up = await costs();
+    assert.deepEqual(
+      up,
+      [...up].sort((a, b) => a - b),
+    );
+    await click("Cost", ["", "Last active", "descending"]);
+
+    await evalIn(`${button("Failed")}.focus()`);
+    await press("Enter");
+    await waitFor(async () => (await sorted())[0] === "errors");
+    await setViewport(560, 900, false);
+    await waitFor(() =>
+      evalIn<boolean>(
+        `String([...document.querySelector(".sess-table > .scroll thead tr").cells].filter((c) => c.offsetWidth).map((c) => c.textContent)) === "Session,Failed"`,
+      ),
+    );
+
+    await setViewport(1316, 900, false);
+    await goto(listUrl().replace("mode=sessions", "mode=records"));
+    await waitFor(() => evalIn<boolean>(`Boolean(${button("Duration")})`));
+    await click("Duration", ["ms", "TTFT / Duration", "descending"]);
+    await click("TTFT", ["ttft", "TTFT / Duration", "descending"]);
+    await click("Model & error", ["model", "Model & error", "ascending"]);
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
   test("a wide list has columns for the agent and the folder and shares its room among them all, a narrower one says both under the title", async () => {
     clearErrors();
     const look = () =>

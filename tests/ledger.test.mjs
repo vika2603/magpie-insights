@@ -1598,10 +1598,19 @@ test("records pages match a full sort for every order, ties and equal times incl
     cw: (r) => r.cw,
     in: (r) => r.in + r.cr + r.cw,
   };
+  // Smallest first, a request without a time taken has none to rank by and comes last.
+  const up = (k, key) => (r) => (key(r) || !["ms", "ttft"].includes(k) ? key(r) : Number.POSITIVE_INFINITY);
+  const names = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
   const full = {
     recent: [...rows].reverse(),
+    "recent:asc": rows,
+    model: [...rows].sort((a, b) => names.compare(a.model, b.model) || b.t - a.t),
+    "model:desc": [...rows].sort((a, b) => names.compare(b.model, a.model) || b.t - a.t),
     ...Object.fromEntries(
-      Object.entries(keys).map(([k, key]) => [k, [...rows].sort((a, b) => key(b) - key(a) || b.t - a.t)]),
+      Object.entries(keys).flatMap(([k, key]) => [
+        [k, [...rows].sort((a, b) => key(b) - key(a) || b.t - a.t)],
+        [`${k}:asc`, [...rows].sort((a, b) => up(k, key)(a) - up(k, key)(b) || b.t - a.t)],
+      ]),
     ),
   };
   for (const [sort, list] of Object.entries(full)) {

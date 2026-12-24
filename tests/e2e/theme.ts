@@ -614,7 +614,7 @@ export function registerThemeTests(): void {
       await evalIn<string[]>(
         `[...document.querySelectorAll(".req-bar [role=group]")].map((g) => g.className + ":" + (g.getAttribute("aria-label") || ""))`,
       ),
-      ["segs:", "segs sortby:Sort by"],
+      ["segs:", "segs sortby narrow-sort:Sort by"],
     );
     await evalIn(`document.querySelector('.view-bar [data-filter="model"]').click()`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".filter-pop"))`));

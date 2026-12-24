@@ -79,7 +79,22 @@ tbody tr[tabindex]:hover td {
   text-transform: inherit;
   color: inherit;
   text-align: inherit;
+  position: relative;
   cursor: pointer;
+}
+/* Which way a click on the header under the pointer sorts, in the gap beside its text, so that nothing moves */
+.sort-hint {
+  position: absolute;
+  inset: 0 auto 0 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+.n > .th-sort > .sort-hint {
+  inset: 0 100% 0 auto;
+  margin-right: 3px;
+}
+.th-sort:is(:hover, :focus-visible) > .sort-hint {
+  opacity: 0.6;
 }
 /* ArrowIcon after a link's or a sort header's text */
 .arrow-icon {
@@ -91,7 +106,7 @@ tbody tr[tabindex]:hover td {
   margin-left: 0;
 }
 .th-sort:hover,
-th[aria-sort] .th-sort {
+.th-sort.on {
   color: var(--fg);
 }
 /* A link-like action inside running text */
@@ -447,8 +462,15 @@ span.cell-name {
 .phone-figs,
 .phone-acts,
 .phone-rank,
-.segs.phone-sort {
+.segs.phone-sort,
+.segs.narrow-sort {
   display: none;
+}
+/* the width of the page at which a table starts to leave out columns (.opt-col) */
+@media (max-width: 1059.98px) {
+  .segs.narrow-sort {
+    display: inline-flex;
+  }
 }
 @media (max-width: 599.98px) {
   :is(

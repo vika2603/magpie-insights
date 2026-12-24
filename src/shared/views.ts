@@ -6,9 +6,9 @@ import type {
   DimensionId,
   FilterKey,
   Metric,
+  RecordColumn,
   RecordKind,
-  RecordSort,
-  SessionSort,
+  SessionColumn,
   ViewId,
 } from "./constants.ts";
 import type { HubData } from "./hub.ts";
@@ -622,7 +622,8 @@ interface RequestsBase {
 
 export interface SessionsData extends RequestsBase {
   mode: "sessions";
-  sort: SessionSort;
+  sort: SessionColumn;
+  desc: boolean;
   noSessionCalls: number;
   noSessionCost: number;
   sessions: SessionRow[];
@@ -637,7 +638,8 @@ export interface SessionsData extends RequestsBase {
 
 export interface RecordsData extends RequestsBase {
   mode: "records";
-  sort: RecordSort;
+  sort: RecordColumn;
+  desc: boolean;
   noSessionCalls: number;
   noSessionCost: number;
   records: RecordRow[];

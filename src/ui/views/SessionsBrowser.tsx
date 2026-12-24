@@ -3,7 +3,7 @@
 // (session-list.css). Up and Down go from session to session, and Esc closes the one open (useShortcuts.ts).
 import type React from "react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef } from "react";
-import { NONE_KEY } from "../../shared/constants";
+import { NONE_KEY, type SessionColumn } from "../../shared/constants";
 import { filterValueOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import { type NoTextReason, type SessionHead, type SessionPage, termsOf } from "../../shared/session";
@@ -13,7 +13,7 @@ import { ArrowLeftIcon } from "../components/Icons";
 import { BrandDot, Card, CardNote, ErrCount, HitRate, pressable } from "../components/Primitives";
 import { folderName, type SessionNamed, sessionName } from "../components/SessionHead";
 import { SessionPanel } from "../components/SessionPanel";
-import { EmptyRow, Pager, TableScroll, Th } from "../components/Table";
+import { EmptyRow, Pager, SortTh, sortedBy, TableScroll } from "../components/Table";
 import type { SessionPlace } from "../components/useSession";
 import { firstDay, fmtAgo, fmtClock, fmtCompact, fmtCount, fmtDayName, fmtMoney, lastDay, magpieDate } from "../format";
 import { patternOf } from "../foundWords";
@@ -263,9 +263,11 @@ export function SessionsBrowser({
 }: SessionsBrowserProps) {
   const { listRef, paneRef, open } = useOpenSession(sid, onGo);
   const rows = d.sessions;
-  const ranked = d.sort === "calls" || d.sort === "maxContext" ? d.sort : "cost";
-  const keep = (col: string) => (col === ranked ? " ranked" : "");
+  // The figure a narrow list keeps: that of the column it is sorted by, else the cost.
+  const ranked = (["calls", "maxContext", "hitRate", "errors"] as const).find((c) => c === d.sort) ?? "cost";
+  const figure = (col: string, leaves = "") => `n ${col === ranked ? "ranked" : leaves}`.trimEnd();
   const byDay = d.sort === "recent";
+  const goesOn = byDay && d.desc;
   const most = Math.max(0.01, ...rows.map((s) => s.cost));
   const picked = rows.find((s) => s.id === sid);
   const named: SessionNamed = picked ?? { id: sid, title: "", agent: "", folder: "" };
@@ -293,7 +295,7 @@ export function SessionsBrowser({
   // A list with other sessions, not the same one read again, starts at its top.
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
-  }, [d.page, d.sort, d.search]);
+  }, [d.page, d.sort, d.desc, d.search]);
 
   const notes = [
     d.why && whyText(d.why),
@@ -304,6 +306,7 @@ export function SessionsBrowser({
     d.said?.more && t("magpie gives the {n} newest passages of a search; add a word to reach older ones.", { n: 100 }),
   ].filter((x): x is string => Boolean(x));
 
+  const sorted = (by: SessionColumn) => sortedBy(d, by, onGo);
   const close = () => onGo({ sid: null, st: null });
   const onRecords = (head: SessionHead) =>
     onGo({
@@ -371,7 +374,7 @@ export function SessionsBrowser({
             <b>{t("Sessions list")}</b>
             <CardNote
               text={
-                byDay
+                goesOn
                   ? t("Figures are of this range, and for sessions before it of all their requests")
                   : t("Sessions of this range, with their figures in it")
               }
@@ -395,16 +398,21 @@ export function SessionsBrowser({
           <table>
             <thead>
               <tr>
-                <th>{t("Session")}</th>
-                <th className="agent-col">{t("Agent")}</th>
-                <th className="folder-col">{t("Folder")}</th>
-                <Th className="mid-col" label={t("Model")} full={t("Primary model")} />
-                <th className={`n${keep("calls")}`}>{t("Requests")}</th>
-                <th className={`n${keep("cost")}`}>{t("Cost")}</th>
-                <Th className={`n mid-col${keep("maxContext")}`} label={t("Context")} full={t("Peak context")} />
-                <th className="n opt-col">{t("Cache hit")}</th>
-                <th className="n opt-col">{t("Failed")}</th>
-                <th className="n">{t("Last active")}</th>
+                <SortTh label={t("Session")} {...sorted("title")} />
+                <SortTh className="agent-col" label={t("Agent")} {...sorted("agent")} />
+                <SortTh className="folder-col" label={t("Folder")} {...sorted("folder")} />
+                <SortTh className="mid-col" label={t("Model")} full={t("Primary model")} {...sorted("model")} />
+                <SortTh className={figure("calls")} label={t("Requests")} {...sorted("calls")} />
+                <SortTh className={figure("cost")} label={t("Cost")} {...sorted("cost")} />
+                <SortTh
+                  className={figure("maxContext", "mid-col")}
+                  label={t("Context")}
+                  full={t("Peak context")}
+                  {...sorted("maxContext")}
+                />
+                <SortTh className={figure("hitRate", "opt-col")} label={t("Cache hit")} {...sorted("hitRate")} />
+                <SortTh className={figure("errors", "opt-col")} label={t("Failed")} {...sorted("errors")} />
+                <SortTh className="n" label={t("Last active")} {...sorted("recent")} />
               </tr>
             </thead>
             <tbody>
@@ -445,17 +453,17 @@ export function SessionsBrowser({
                           {s.modelsCount > 1 && <span className="faint">+{s.modelsCount - 1}</span>}
                         </span>
                       </td>
-                      <td className={`n${keep("calls")}`}>{s.calls === null ? "—" : fmtCount(s.calls)}</td>
-                      <td className={`n cost-strong${keep("cost")}`}>
+                      <td className={figure("calls")}>{s.calls === null ? "—" : fmtCount(s.calls)}</td>
+                      <td className={`cost-strong ${figure("cost")}`}>
                         <CostCell s={s} most={most} />
                       </td>
-                      <td className={`n mid-col${keep("maxContext")}`}>
+                      <td className={figure("maxContext", "mid-col")}>
                         {s.maxContext === null ? "—" : fmtCompact(s.maxContext)}
                       </td>
-                      <td className="n opt-col">
+                      <td className={figure("hitRate", "opt-col")}>
                         <HitRate value={s.hitRate} />
                       </td>
-                      <td className="n opt-col">
+                      <td className={figure("errors", "opt-col")}>
                         <ErrCount n={s.errors} />
                       </td>
                       <td className="n faint">

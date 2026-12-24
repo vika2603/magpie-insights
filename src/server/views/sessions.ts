@@ -2,10 +2,11 @@
 // Figures are the ledger's; titles, folders and the sessions that never went through the gateway are magpie's
 // (sessions/magpie.ts). By recent activity it goes on past the picked range into the sessions before it, and a search
 // looks at every session whatever the range; any other order ranks the range's sessions.
-import { SESSION_SORTS, type SessionSort } from "../../shared/constants.ts";
+import { SESSION_COLUMNS, type SessionColumn } from "../../shared/constants.ts";
 import { clockDate } from "../../shared/days.ts";
 import { filterMatcher } from "../../shared/filters.ts";
 import type { NoTextReason } from "../../shared/session.ts";
+import { type Sorting, sortingOf } from "../../shared/sorting.ts";
 import type { FilterState, TimeWindow } from "../../shared/types.ts";
 import type { SessionPassage, SessionRow, SessionsData } from "../../shared/views.ts";
 import { CostSum, costInto } from "../cost.ts";
@@ -17,7 +18,7 @@ import type { Acc, Filters } from "../stats.ts";
 import { add, addLatency, DIMENSIONS, emptyAcc, finish, isUsage, select } from "../stats.ts";
 import { localStamp } from "../util.ts";
 import { lastBy } from "./accountState.ts";
-import { agentNames, oneOf } from "./common.ts";
+import { agentNames, nameOrder } from "./common.ts";
 import { filtersOf } from "./filter.ts";
 import type { ViewContext } from "./types.ts";
 
@@ -154,15 +155,33 @@ const hasWords = (facts: Facts, words: readonly string[]): boolean => {
   return words.every((w) => text.includes(w));
 };
 
-/** Sorts numbers downwards, unknown ones last. */
-const down = (a: number | null, b: number | null): number => (b ?? -1) - (a ?? -1);
-
-const ORDERS: Record<SessionSort, (a: SessionRow, b: SessionRow) => number> = {
-  recent: (a, b) => b.lastMs - a.lastMs,
-  cost: (a, b) => b.cost - a.cost || down(a.calls, b.calls),
-  calls: (a, b) => down(a.calls, b.calls) || b.cost - a.cost,
-  maxContext: (a, b) => down(a.maxContext, b.maxContext) || b.cost - a.cost,
+/** What a session has in each column, as the list shows it; null or "" where it shows nothing. */
+const COLUMN_VALUES: Record<SessionColumn, (s: SessionRow) => string | number | null> = {
+  recent: (s) => s.lastMs || null,
+  cost: (s) => s.cost,
+  calls: (s) => s.calls,
+  maxContext: (s) => s.maxContext,
+  hitRate: (s) => s.hitRate,
+  errors: (s) => s.errors,
+  title: (s) => s.title,
+  agent: (s) => s.agent,
+  folder: (s) => s.folder.split("/").pop() ?? "",
+  model: (s) => s.topModel,
 };
+
+/** The order by a column: those with nothing in it last, whichever way, and equal ones by cost, then the latest. */
+function orderBy({ sort, desc }: Sorting<SessionColumn>): (a: SessionRow, b: SessionRow) => number {
+  const value = COLUMN_VALUES[sort];
+  const names = nameOrder();
+  return (a, b) => {
+    const x = value(a);
+    const y = value(b);
+    const none = Number(x === null || x === "") - Number(y === null || y === "");
+    if (none) return none;
+    const up = typeof x === "string" ? names(x, String(y)) : Number(x) - Number(y);
+    return (desc ? -up : up) || b.cost - a.cost || b.lastMs - a.lastMs;
+  };
+}
 
 export interface SessionsOptions {
   sort: string;
@@ -181,7 +200,9 @@ export function sessionsList(
 ): Omit<SessionsData, "liveCount" | "said"> {
   const { ledger, ui, win, clock } = ctx;
   const filters = filtersOf(ui);
-  const sort: SessionSort = oneOf(SESSION_SORTS, asked) ? asked : "recent";
+  const sorting = sortingOf(asked, SESSION_COLUMNS);
+  // The latest first go on into the sessions before the range; any other order is of the range's.
+  const latest = sorting.sort === "recent" && sorting.desc;
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const nameOf = agentNames(ledger);
 
@@ -261,14 +282,14 @@ export function sessionsList(
   } else {
     const inRange = sessionTotals(ledger, win, filters);
     rows = [...inRange.values()].map(ledgerRow);
-    if (sort === "recent") {
+    if (latest) {
       const before = sessionTotals(ledger, { start: EVERY.start, end: win.start }, filters);
       for (const s of before.values()) if (!inRange.has(s.id)) rows.push(ledgerRow(s));
     }
     for (const s of onlyListed(ctx, listed))
-      if (s.last < win.end && (sort === "recent" || s.last >= win.start)) rows.push(listedRow(s));
+      if (s.last < win.end && (latest || s.last >= win.start)) rows.push(listedRow(s));
   }
-  rows.sort(ORDERS[sort]);
+  rows.sort(orderBy(sorting));
 
   const size = whole ? Math.max(1, rows.length) : SESSION_PAGE_SIZE;
   const pages = Math.max(1, Math.ceil(rows.length / size));
@@ -276,10 +297,10 @@ export function sessionsList(
   const found = words.length ? new Set(rows.map((r) => r.id)) : null;
   return {
     mode: "sessions",
-    sort,
+    ...sorting,
     search: q,
     ...rangeFigures(ctx, filters, found),
-    sessionTotal: !found && sort === "recent" ? rows.length : countSessions(ctx, listed),
+    sessionTotal: !found && latest ? rows.length : countSessions(ctx, listed),
     sessions: rows.slice((p - 1) * size, p * size),
     page: p,
     pages,

@@ -78,6 +78,11 @@ function variants(l) {
       ["requests", `${p}&mode=records&sort=cost`],
       ["requests", `${p}&mode=records&sort=ms&page=3`],
       ["requests", `${p}&mode=records&sort=in&model=${encodeURIComponent(model)}`],
+      ["requests", `${p}&mode=records&sort=recent:asc&page=4`],
+      ["requests", `${p}&mode=records&sort=ttft:asc`],
+      ["requests", `${p}&mode=records&sort=status&page=2`],
+      ["requests", `${p}&mode=records&sort=model&page=5`],
+      ["requests", `${p}&mode=records&sort=key:desc&q=17`],
       ["requests", `${p}&mode=records&q=17`],
       ["requests", `${p}&mode=sessions&q=17`],
     );

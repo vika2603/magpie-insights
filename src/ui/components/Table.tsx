@@ -4,6 +4,7 @@ import type React from "react";
 import {
   Children,
   createContext,
+  Fragment,
   isValidElement,
   useContext,
   useLayoutEffect,
@@ -13,6 +14,8 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { t } from "../../shared/i18n";
+import { isNameColumn, nextSort, type Sorting } from "../../shared/sorting";
+import type { UrlChanges } from "../urlState";
 import { ArrowIcon, ArrowLeftIcon, ArrowRightIcon } from "./Icons";
 
 /** True inside the copy of a header row that TableScroll keeps in view: its controls stay out of the Tab order. */
@@ -27,39 +30,75 @@ export function Th({ label, full, className }: { label: string; full?: string; c
   );
 }
 
-/**
- * A sortable column header: a real button inside the th, with aria-sort on the column sorted by. With `full`, the
- * label is a short name and `full` the tooltip and the button's accessible name.
- */
-export function SortTh({
-  label,
-  active,
-  desc,
-  onSort,
-  className,
-  title,
-  full,
-}: {
+/** One order a header offers: its name, whether the rows are in it now and which way, and how they get into it. */
+export interface SortPart {
   label: React.ReactNode;
   active: boolean;
   desc: boolean;
   onSort: () => void;
-  className?: string;
-  title?: string;
+  /** Its first way is upwards, as that of names. */
+  up?: boolean;
+  /** For a short label: the tooltip and the button's accessible name. */
   full?: string;
-}) {
+}
+
+/**
+ * A sortable column header: a real button inside the th for each order it offers (`parts`, for a column of two
+ * figures), with aria-sort on the column sorted by. Under the pointer, a faint arrow tells which way a click sorts.
+ */
+export function SortTh({
+  parts,
+  className,
+  title,
+  ...only
+}: { className?: string; title?: string } & (
+  | ({ parts?: undefined } & SortPart)
+  | ({ parts: readonly SortPart[] } & { [K in keyof SortPart]?: undefined })
+)) {
   const copy = useContext(HeadCopy);
+  const orders = parts ?? [only as SortPart];
+  const now = orders.find((x) => x.active);
   let sort: "ascending" | "descending" | undefined;
-  if (active) sort = desc ? "descending" : "ascending";
+  if (now) sort = now.desc ? "descending" : "ascending";
   return (
-    <th className={className} aria-sort={sort} title={title ?? full}>
-      <button type="button" className="th-sort" aria-label={full} tabIndex={copy ? -1 : undefined} onClick={onSort}>
-        {label}
-        {active && <ArrowIcon dir={desc ? "down" : "up"} />}
-      </button>
+    <th className={className} aria-sort={sort} title={title ?? (parts ? undefined : only.full)}>
+      {orders.map(({ label, active, desc, onSort, up, full }, i) => (
+        <Fragment key={i}>
+          {i > 0 && " / "}
+          <button
+            type="button"
+            className={`th-sort${active ? " on" : ""}`}
+            aria-label={full}
+            title={parts && full}
+            tabIndex={copy ? -1 : undefined}
+            onClick={onSort}
+          >
+            {label}
+            {active ? (
+              <ArrowIcon dir={desc ? "down" : "up"} />
+            ) : (
+              <span className="sort-hint">
+                <ArrowIcon dir={up ? "up" : "down"} />
+              </span>
+            )}
+          </button>
+        </Fragment>
+      ))}
     </th>
   );
 }
+
+/** What a header needs to sort by column `by` a list whose order the address holds (sorting.ts). */
+export const sortedBy = (
+  now: Sorting,
+  by: string,
+  onGo: (changes: UrlChanges) => void,
+): Pick<SortPart, "active" | "desc" | "up" | "onSort"> => ({
+  active: now.sort === by,
+  desc: now.desc,
+  up: isNameColumn(by),
+  onSort: () => onGo({ sort: nextSort(now, by), page: null }),
+});
 
 /**
  * How the header row's copy is laid out: the table's width and its shown header cells' widths, as drawn; and, for the

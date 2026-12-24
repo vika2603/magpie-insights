@@ -1,9 +1,10 @@
 // The requests view: the sessions list (sessions.ts), single records sorted by cost, time, cache writes or recency, and
 // live routing from magpie's trace.
 import type { AccountNames } from "../../shared/accountNames.ts";
-import type { RecordKind, RecordSort } from "../../shared/constants.ts";
-import { DAY, RECORD_MESSAGE_CHARS, RECORD_SORTS } from "../../shared/constants.ts";
+import type { RecordColumn, RecordKind, RecordSort } from "../../shared/constants.ts";
+import { DAY, RECORD_COLUMNS, RECORD_MESSAGE_CHARS, RECORD_SORTS } from "../../shared/constants.ts";
 import { filterMatcher, onlyFilterValue } from "../../shared/filters.ts";
+import { type Sorting, sortingOf } from "../../shared/sorting.ts";
 import type { FilterState, Stat, TimeWindow } from "../../shared/types.ts";
 import { CostSum, costInto } from "../cost.ts";
 import type { Latency } from "../latency.ts";
@@ -29,7 +30,7 @@ import {
 } from "../stats.ts";
 import { activeCooldowns, maskKeys } from "../util.ts";
 import type { TraceNames } from "./common.ts";
-import { cleanMessage, fetchAccounts, fetchTrace, oneOf, PAGE_SIZE, rowBase, traceNames } from "./common.ts";
+import { cleanMessage, fetchAccounts, fetchTrace, nameOrder, oneOf, PAGE_SIZE, rowBase, traceNames } from "./common.ts";
 import { filtersOf } from "./filter.ts";
 import {
   countSessions,
@@ -273,6 +274,19 @@ interface Pick {
   k: number;
 }
 
+/** What records are listed by besides time: those with the largest `key` first, then the newest. */
+interface RecordOrder {
+  key: (tb: RowTable, i: number) => number;
+  /** The value `key` is, whose largest rows of a day the rollups keep; none where every row has to be looked at. */
+  value: RecordValue | null;
+}
+
+const NAME_COLUMNS: Partial<Record<RecordColumn, (tb: RowTable, i: number) => string>> = {
+  key: DIMENSIONS.callerKey.name,
+  model: (tb, i) => tb.model.at(i),
+  provider: (tb, i) => tb.providerName.at(i) || tb.provider.at(i),
+};
+
 /** Order of a value sort: higher first, then newer, then earlier in its table. */
 const byValue = (a: Pick, b: Pick): number => b.k - a.k || b.tb.t[b.i] - a.tb.t[a.i] || a.i - b.i;
 
@@ -408,8 +422,8 @@ function recordsList(
   }: { sort: string; q: string; page: number; whole: boolean; names: AccountNames | null },
   listed: Listed,
 ): Omit<RecordsData, "liveCount"> {
-  const rSort = oneOf(RECORD_SORTS, sort) ? sort : "recent";
-  const valueKey = rSort !== "recent" ? (rSort as RecordValue) : null;
+  const sorting = sortingOf(sort, RECORD_COLUMNS);
+  const valueKey = keptValue(sorting);
   const matched = matchedBlocks(ctx, search.trim().toLowerCase(), valueKey, names);
   const kpiAcc = emptyAcc(true);
   const latency = kpiAcc.latency as Latency;
@@ -431,13 +445,13 @@ function recordsList(
   const size = whole ? Math.max(1, n) : PAGE_SIZE;
   const pages = Math.max(1, Math.ceil(n / size));
   const p = Math.min(Math.max(1, page), pages);
-  const records = pickRows(ctx, matched, valueKey, (p - 1) * size, p * size).map((x) => {
+  const records = pickRows(ctx, matched, orderOf(ctx, matched, sorting), (p - 1) * size, p * size).map((x) => {
     const row = recordRow(x.tb, x.i);
     return { ...row, title: listed.byId.get(row.session)?.title || "" };
   });
   return {
     mode: "records",
-    sort: rSort,
+    ...sorting,
     search,
     kpi: finish(kpiAcc),
     totalRecords: n,
@@ -452,40 +466,91 @@ function recordsList(
   };
 }
 
-/** The matched rows from the `skip`-th to before the `end`-th, newest first or by the record sort `valueKey`. */
+/** The value whose largest rows `sorting` lists first, when it is one the rollups keep them by. */
+const keptValue = ({ sort, desc }: Sorting<RecordColumn>): RecordValue | null =>
+  desc && sort !== "recent" && oneOf(RECORD_SORTS, sort) ? sort : null;
+
+/** Whether a record shows nothing where column `sort` has its figure. */
+function blank(tb: RowTable, i: number, sort: RecordColumn): boolean {
+  if (sort === "cost") return (tb.flags[i] & UNPRICED) !== 0;
+  if (sort === "ms") return tb.ms[i] === 0;
+  if (sort === "ttft") return tb.ttft[i] === 0;
+  return sort === "status" && tb.status[i] === 0;
+}
+
+/** How the matched rows are listed by `sorting`, those with nothing in its column last; by time, newest or oldest. */
+function orderOf(
+  ctx: ViewContext,
+  matched: Matched,
+  sorting: Sorting<RecordColumn>,
+): RecordOrder | "newest" | "oldest" {
+  const { sort, desc } = sorting;
+  if (sort === "recent") return desc ? "newest" : "oldest";
+  const value = keptValue(sorting);
+  if (value) return { key: RECORD_VALUES[value], value };
+  const sign = desc ? 1 : -1;
+  const signed = (figure: number) => (Number.isNaN(figure) ? Number.NEGATIVE_INFINITY : sign * figure);
+  const nameAt = NAME_COLUMNS[sort];
+  if (nameAt) {
+    const names = new Set<string>();
+    for (const b of matched.blocks) {
+      // An entry of a rolled-up day has the names of the rows it stands for.
+      const rows = b.scan ? dayRowsOf(ctx, matched, b) : { tb: matched.tb, idx: b.items };
+      for (let k = 0; rows && k < rows.idx.length; k++) names.add(nameAt(rows.tb, rows.idx[k]));
+    }
+    const rank = new Map([...names].sort(nameOrder()).map((n, k) => [n, n ? k : Number.NaN]));
+    return { key: (tb, i) => signed(rank.get(nameAt(tb, i)) ?? Number.NaN), value: null };
+  }
+  const figure = oneOf(RECORD_SORTS, sort) ? RECORD_VALUES[sort] : (tb: RowTable, i: number) => tb.status[i];
+  return { key: (tb, i) => signed(blank(tb, i, sort) ? Number.NaN : figure(tb, i)), value: null };
+}
+
+/** A day's matched rows, those of a rolled-up day read from its segment. */
+function dayRowsOf({ ledger, win }: ViewContext, { tb, filters, match }: Matched, b: DayBlock): Rows | null {
+  return b.disk ? diskRows(ledger, b.d, win, filters, match) : { tb, idx: b.items };
+}
+
+/** The matched rows from the `skip`-th to before the `end`-th in `order`. */
 function pickRows(
   ctx: ViewContext,
-  { tb, blocks, filters, match, narrowed }: Matched,
-  valueKey: RecordValue | null,
+  matched: Matched,
+  order: RecordOrder | "newest" | "oldest",
   skip: number,
   end: number,
 ): { tb: RowTable; i: number }[] {
-  const { ledger, win } = ctx;
-  const rowsOf = (b: DayBlock): Rows | null =>
-    b.disk ? diskRows(ledger, b.d, win, filters, match) : { tb, idx: b.items };
-  const shown: { tb: RowTable; i: number }[] = [];
-  if (!valueKey) {
-    // Newest first: the page's rows are counted back from the last block.
+  const { tb, blocks, filters, narrowed } = matched;
+  const { win } = ctx;
+  if (order === "newest" || order === "oldest") {
+    // The page's rows are counted from the end of time they start at.
+    const shown: { tb: RowTable; i: number }[] = [];
     let seen = 0;
-    for (let k = blocks.length - 1; k >= 0 && seen < end; k--) {
-      const b = blocks[k];
+    for (const b of order === "newest" ? blocks.toReversed() : blocks) {
+      if (seen >= end) break;
       if (seen + b.count <= skip) {
         seen += b.count;
         continue;
       }
-      const rows = rowsOf(b);
+      const rows = dayRowsOf(ctx, matched, b);
+      const n = rows?.idx.length ?? 0;
       const from = seen;
-      for (let j = (rows?.idx.length ?? 0) - 1; rows && j >= 0 && seen < end; j--, seen++)
-        if (seen >= skip) shown.push({ tb: rows.tb, i: rows.idx[j] });
+      for (let j = 0; rows && j < n && seen < end; j++, seen++)
+        if (seen >= skip) shown.push({ tb: rows.tb, i: rows.idx[order === "newest" ? n - 1 - j : j] });
       seen = Math.max(seen, Math.min(end, from + b.count));
     }
     return shown;
   }
-  const key = RECORD_VALUES[valueKey];
+  const { key, value } = order;
   const k = end;
-  // A rolled-up day wholly within the window keeps its first KEEP_TOP rows by every sort as rows.
+  const picks = (rows: Rows): Pick[] =>
+    topBy(rows.tb, rows.idx, key, k).map((i) => ({ tb: rows.tb, i, k: key(rows.tb, i) }));
+  // A rolled-up day wholly within the window keeps its first KEEP_TOP rows by every value sort as rows.
   const kept = (b: DayBlock): boolean =>
-    !narrowed && !Object.keys(filters).length && k <= KEEP_TOP && b.d * DAY >= win.start && (b.d + 1) * DAY <= win.end;
+    value !== null &&
+    !narrowed &&
+    !Object.keys(filters).length &&
+    k <= KEEP_TOP &&
+    b.d * DAY >= win.start &&
+    (b.d + 1) * DAY <= win.end;
   const pool: number[] = [];
   const days: DayBlock[] = [];
   for (const b of blocks) {
@@ -493,17 +558,21 @@ function pickRows(
       for (const i of b.items) if (tb.entry[i] === 0) pool.push(i);
     } else days.push(b);
   }
-  let top: Pick[] = topBy(tb, pool, key, k).map((i) => ({ tb, i, k: key(tb, i) }));
+  let top = picks({ tb, idx: pool });
+  if (!value) {
+    const each = days.flatMap((b) => {
+      const rows = dayRowsOf(ctx, matched, b);
+      return rows ? picks(rows) : [];
+    });
+    return [...top, ...each].sort(byValue).slice(skip, k);
+  }
   days.sort((a, b) => b.bound - a.bound);
   for (const b of days) {
     if (top.length === k && b.bound < top[k - 1].k) break;
-    const rows = rowsOf(b);
-    if (!rows) continue;
-    const more = topBy(rows.tb, rows.idx, key, k).map((i) => ({ tb: rows.tb, i, k: key(rows.tb, i) }));
-    top = [...top, ...more].sort(byValue).slice(0, k);
+    const rows = dayRowsOf(ctx, matched, b);
+    if (rows) top = [...top, ...picks(rows)].sort(byValue).slice(0, k);
   }
-  for (const x of top.slice(skip)) shown.push({ tb: x.tb, i: x.i });
-  return shown;
+  return top.slice(skip);
 }
 
 export interface FoundRecords {
@@ -552,7 +621,10 @@ export function findRecords(
     kinds[recordKind(t, i)] += t.weight(i);
   });
   const skip = Math.max(0, Math.floor(offset));
-  const rows = skip < total && limit > 0 ? pickRows(ctx, matched, valueKey, skip, skip + limit) : [];
+  const rows =
+    skip < total && limit > 0
+      ? pickRows(ctx, matched, orderOf(ctx, matched, { sort: rSort, desc: true }), skip, skip + limit)
+      : [];
   return { sort: rSort, total, kinds, kpi: finish(kpiAcc), rows };
 }
 

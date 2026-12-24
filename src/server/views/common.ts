@@ -4,7 +4,7 @@
 
 import type { RecordKind } from "../../shared/constants.ts";
 import { HOUR, MESSAGE_CHARS, NONE_KEY } from "../../shared/constants.ts";
-import { t } from "../../shared/i18n.ts";
+import { localeTag, t } from "../../shared/i18n.ts";
 import type { LedgerReader, RowTable } from "../ledger.ts";
 import { buildAccountLookup } from "../lookup.ts";
 import type {
@@ -35,6 +35,11 @@ export function sig(v: number | null): number | null {
 /** Narrows `v` to one of the literals in `list`. */
 export function oneOf<T extends string>(list: readonly T[], v: string): v is T {
   return (list as readonly string[]).includes(v);
+}
+
+/** Compares names as the page's language orders them, with the numbers in them by value. */
+export function nameOrder(): (a: string, b: string) => number {
+  return new Intl.Collator(localeTag(), { numeric: true, sensitivity: "base" }).compare;
 }
 
 /* ------------------------------ magpie calls ------------------------------ */

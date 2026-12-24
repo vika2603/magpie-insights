@@ -10,6 +10,8 @@ import { ConfigStore } from "../src/server/config.ts";
 import { withLang } from "../src/server/lang.ts";
 import { createOps } from "../src/server/ops.ts";
 import { passageOf } from "../src/server/sessions/magpie.ts";
+import { SESSION_COLUMNS } from "../src/shared/constants.ts";
+import { nextSort, sortingOf } from "../src/shared/sorting.ts";
 import { atNoon, DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 import { writeFakeMagpie } from "./session-fixture.ts";
 
@@ -119,6 +121,43 @@ test("sessions list: magpie's sessions and the ledger's are one list by recent a
       ["old", 9],
       ["older", 0],
     ],
+  );
+});
+
+test("sessions list: each column sorts both ways, with the sessions that have nothing in it last", async (t) => {
+  const { view } = three(t);
+  const ids = async (sort) => (await view(`period=30d&sort=${sort}`)).sessions.map((s) => s.id);
+  assert.deepEqual(await ids("cost"), ["old", "both", "gone", "never", "older"]);
+  assert.deepEqual(await ids("cost:asc"), ["older", "never", "gone", "both", "old"]);
+  // Those that never went through the gateway have no requests to count.
+  assert.deepEqual(await ids("calls"), ["both", "old", "gone", "never", "older"]);
+  assert.deepEqual(await ids("calls:asc"), ["old", "gone", "both", "never", "older"]);
+  // "Count gulls", "Paint the harbour", "Sort the shells"; the ledger's own have no title.
+  assert.deepEqual(await ids("title"), ["older", "both", "never", "old", "gone"]);
+  assert.deepEqual(await ids("title:desc"), ["never", "both", "older", "old", "gone"]);
+  // The latest first go on into those before the range; the oldest first start with the range.
+  const oldest = await view("period=today&sort=recent:asc");
+  assert.deepEqual(
+    [oldest.sessions.map((s) => s.id), oldest.desc, oldest.sessionTotal],
+    [["gone", "both", "never"], false, 5],
+  );
+  const unknown = await view("period=today&sort=nothing:asc");
+  assert.deepEqual([unknown.sort, unknown.desc], ["recent", true]);
+});
+
+test("a header asks for its column's first way, then the other, then the list's own order", () => {
+  const click = (sort, by) => nextSort(sortingOf(sort, SESSION_COLUMNS), by);
+  assert.deepEqual(
+    ["", "cost", "cost:asc"].map((sort) => click(sort, "cost")),
+    ["cost", "cost:asc", null],
+  );
+  assert.deepEqual(
+    ["cost", "title", "title:desc"].map((sort) => click(sort, "title")),
+    ["title", "title:desc", null],
+  );
+  assert.deepEqual(
+    ["", "recent:asc"].map((sort) => click(sort, "recent")),
+    ["recent:asc", null],
   );
 });
 
