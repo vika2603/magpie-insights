@@ -90,7 +90,7 @@ export function CauseLine({ d, causes, open, phone, onOpen, onGo }: CauseLinePro
       otherSize: signed(named.elsewhere),
     });
   } else if (!roundsToNothing(m, causes, causes.change)) {
-    where = t(", spread out with no cause that stands out");
+    where = t(", with no slice that stands out");
   }
 
   const scale = Math.max(Math.abs(causes.change), Math.abs(rest), ...list.map((x) => Math.abs(x.change)));

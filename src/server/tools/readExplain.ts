@@ -101,7 +101,11 @@ export const EXPLAIN_TOOL = defineReadTool({
         ...(x.overlaps ? { note: "Leaves out the requests it shares with the other causes" } : {}),
       })),
       rest: metricOut(metric, found.rest),
-      ...(found.list.length ? {} : { note: "No slice stands out: the change is spread over the requests alike" }),
+      ...(found.list.length
+        ? {}
+        : {
+            note: "No slice stands out: the requests are alike in every dimension searched, or the change is spread over many slices",
+          }),
     };
   },
   summarize: (res) => t("{n} {n:cause|causes} found", { n: res.causes.length }),

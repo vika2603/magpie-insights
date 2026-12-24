@@ -220,7 +220,7 @@ export const ZH: Record<string, string> = {
   ": {size} of it in {slice}": "，其中 {size} 来自{slice}",
   ": {size} in {slice}, {otherSize} in {otherSlice}": "：{slice} {size}，{otherSlice} {otherSize}",
   ": {size} in {slice}, {otherSize} elsewhere": "：{slice} {size}，其余 {otherSize}",
-  ", spread out with no cause that stands out": "，变化比较分散，没有特别突出的来源",
+  ", with no slice that stands out": "，没有特别突出的来源",
   " (apart from the other causes)": "（不含已计入其他来源的请求）",
   " (none before, now {now})": "（之前无数据，现在 {now}）",
   " ({before} before, none now)": "（之前 {before}，现在无数据）",

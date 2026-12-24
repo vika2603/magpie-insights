@@ -96,14 +96,18 @@ const lineOf = (lang, metric, before, now, causes) => {
   return lineHtml({ ...d, dims: { model: "Model" } }, { ...found, list }).replace(/<[^>]*>/g, "");
 };
 
-test("a change that rounds to nothing is no change: neither spread out nor in a cause that rounds to nothing", () => {
+test("a change that rounds to nothing is no change: and one without causes says that no slice stands out", () => {
   const same = "Cache hit rate did not change vs Previous 7d";
   assert.equal(lineOf("en", "hitRate", 0.8, 0.80001, []).trim(), same);
   assert.equal(
     lineOf("en", "failureRate", 0.0003, 0.0004, [{ change: 0.0001, before: 0, now: 0.001 }]).trim(),
     "Failure rate did not change vs Previous 7d",
   );
-  assert.match(lineOf("en", "hitRate", 0.8, 0.9, []), /spread out/);
+  // As within a slice whose requests are all alike.
+  assert.equal(
+    lineOf("en", "cost", 10, 20, []).trim(),
+    "Estimated cost rose $10.00 (+100%) vs Previous 7d, with no slice that stands out",
+  );
 });
 
 test("a cause of an average says what its own figure did where that is not what its part of the change says", () => {
