@@ -41,11 +41,14 @@ export interface TurnRun {
   t0: number;
   /** The tool schemas a step offers. */
   tools: ToolDefinition[];
-  /** The model as its listing names it, which the turn asked for. */
-  asked: string;
-  /** The model requests go to: the one asked for, then as the latest answer named it, which may be a dated id. */
+  /** The model every request of the turn asks for, as its listing names it. */
   model: string;
-  /** The window and reply limit of the model asked for, as its listing names them; undefined when it is not listed. */
+  /**
+   * The model the latest answer named, which the page shows under the reply. It is never asked for: a routing group
+   * answers with the name of the member that served it, which the gateway may not offer.
+   */
+  answered: string;
+  /** The window and reply limit of the model, as its listing names them; undefined when it is not listed. */
   room: ModelRoom | undefined;
   /** Rough tokens of the tool schemas a step offers. */
   schemas: number;
@@ -79,8 +82,8 @@ export function newRun(th: AiThread, ctx: TurnContext, ac: AbortController): Tur
     ac,
     t0: Date.now(),
     tools,
-    asked: th.model,
     model: th.model,
+    answered: "",
     room: undefined,
     schemas: toolTokens(tools),
     budget,
@@ -117,12 +120,12 @@ export const userItem = (text: string, images: AiImageRef[]): AiUserItem => ({
  * until the gateway counted a request; `measured` is the ratio of a request just counted, which the thread keeps.
  */
 export function sizeRequests(run: TurnRun, measured?: number): void {
-  const { th, asked } = run;
-  const ratio = measured ?? th.fit[asked]?.ratio;
+  const { th, model } = run;
+  const ratio = measured ?? th.fit[model]?.ratio;
   const sized = sizing(run.room, run.schemas, ratio ?? 1);
   run.budget = sized.budget;
   run.maxTokens = sized.maxTokens;
-  if (ratio !== undefined) th.fit[asked] = { ratio, budget: sized.counted };
+  if (ratio !== undefined) th.fit[model] = { ratio, budget: sized.counted };
 }
 
 /** The history cut to the turn's budget. */
@@ -133,7 +136,7 @@ async function requestMessages(run: TurnRun): Promise<ChatMessage[]> {
   const { th, ctx } = run;
   if (!hasImages(th.messages)) return th.messages;
   run.readable ??= (typeof ctx.magpie.imageModels === "function" ? ctx.magpie.imageModels() : Promise.resolve([]))
-    .then((list) => list.includes(run.asked))
+    .then((list) => list.includes(run.model))
     .catch(debugFallback("read magpie's image models", false));
   return ctx.store.images.inline(th.id, th.messages, await run.readable, run.imageUrls);
 }
@@ -159,7 +162,7 @@ export async function askModel(run: TurnRun, stepTools: ToolDefinition[] | null)
     },
   });
   if (stopped(run)) return null;
-  if (res.model) run.model = res.model;
+  if (res.model) run.answered = res.model;
   if (res.usage) {
     run.usage.prompt_tokens += res.usage.prompt_tokens || 0;
     run.usage.completion_tokens += res.usage.completion_tokens || 0;
@@ -174,7 +177,8 @@ function showReply(run: TurnRun, text: string): void {
   const { th, ctx } = run;
   if (!text || !isCurrent(run)) return;
   const usage: AiUsage | null = run.usage.prompt_tokens ? { ...run.usage } : null;
-  th.items.push({ role: "assistant", text, model: run.model, ms: Date.now() - run.t0, usage, at: clock() });
+  const model = run.answered || run.model;
+  th.items.push({ role: "assistant", text, model, ms: Date.now() - run.t0, usage, at: clock() });
   th.streamingText = "";
   ctx.store.emit(th, "assistant_done", { text });
 }

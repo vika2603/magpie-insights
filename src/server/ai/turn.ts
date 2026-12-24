@@ -280,9 +280,7 @@ async function sizeTurn(run: TurnRun): Promise<void> {
   }
   if (!run.model)
     throw new Error(t("No models are available in magpie. Enable at least one provider or model in magpie first."));
-  // An answer may name the model otherwise, as a dated id; the listing names the one asked for.
-  run.asked = run.model;
-  const listed = await modelEntry(magpie, run.asked);
+  const listed = await modelEntry(magpie, run.model);
   run.room = listed;
   sizeRequests(run);
   // An effort the model does not list, as after a switch of model, leaves it at its default.

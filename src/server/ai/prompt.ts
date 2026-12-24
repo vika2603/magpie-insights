@@ -169,10 +169,19 @@ export function buildSystemPrompt(canWrite: boolean, scopeText = "", webTools = 
     .join("\n");
 }
 
-/** The configured model when the gateway offers it, else the first preferred one, else the first offered. */
+/** A model id without its routing group or provider, which magpie puts before the name: relay-1/claude/<name>. */
+const bareName = (id: string): string => id.slice(id.lastIndexOf("/") + 1);
+
+/**
+ * The configured model when the gateway offers it, else the first preferred one by its bare name, a routing group's
+ * before a single provider's, else the first offered.
+ */
 export function pickDefaultModel(models: readonly string[] | null | undefined, configured = ""): string {
   if (!models?.length) return configured || "";
   if (configured && models.includes(configured)) return configured;
-  for (const m of PREFERRED_MODELS) if (models.includes(m)) return m;
+  for (const name of PREFERRED_MODELS) {
+    const ids = models.filter((id) => bareName(id) === name);
+    if (ids.length) return ids.find((id) => id.startsWith("group/")) ?? ids[0];
+  }
   return models[0];
 }

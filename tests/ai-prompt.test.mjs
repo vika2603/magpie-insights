@@ -2,7 +2,7 @@
 // assistant got wrong in real threads.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildSystemPrompt, diagnosisRules } from "../src/server/ai/prompt.ts";
+import { buildSystemPrompt, diagnosisRules, pickDefaultModel } from "../src/server/ai/prompt.ts";
 import { withLang } from "../src/server/lang.ts";
 import { getToolSchemas } from "../src/server/tools/index.ts";
 
@@ -95,4 +95,12 @@ test("the diagnosis order uses group A's tools only while they are registered", 
 
 test("a list given as null with a note is unknown, not empty", async () => {
   assert.match(await prompt(false), /gives a list as null with a note, say it is unknown/);
+});
+
+test("the default model is a preferred one by its name without a provider, a routing group's before one provider's", () => {
+  const listed = ["group/claude-haiku-5-5", "relay-1/claude/claude-sonnet-5-5", "group/claude-sonnet-5-5"];
+  assert.equal(pickDefaultModel(listed), "group/claude-sonnet-5-5");
+  assert.equal(pickDefaultModel(listed.slice(0, 2)), "relay-1/claude/claude-sonnet-5-5");
+  assert.equal(pickDefaultModel(listed, "group/claude-haiku-5-5"), "group/claude-haiku-5-5", "the settings' own");
+  assert.equal(pickDefaultModel(["relay-1/foo", "group/bar"]), "relay-1/foo", "none preferred: the first offered");
 });

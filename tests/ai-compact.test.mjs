@@ -50,9 +50,9 @@ function modelOf({ fail = false, steps = [] } = {}) {
   const magpie = stubMagpie({
     models: async () => ["m"],
     modelEntries: async () => [MODEL],
-    chatStream: async ({ messages, tools }) => {
+    chatStream: async ({ model, messages, tools }) => {
       const summarising = String(messages[0]?.content).startsWith("You summarise");
-      requests.push({ messages: structuredClone(messages), tools: Boolean(tools?.length), summarising });
+      requests.push({ model, messages: structuredClone(messages), tools: Boolean(tools?.length), summarising });
       if (summarising) {
         if (fail) throw new Error("upstream said no");
         return { text: SUMMARY, toolCalls: [], finishReason: "stop" };
@@ -163,8 +163,8 @@ test("a turn whose steps fill its history compacts the earlier turns on its way,
   // Each step's reply is long: after the first, the history passes 80% of its budget.
   const long = "x".repeat(Math.ceil(BUDGET * 0.36 * 3.5));
   const steps = [
-    { text: long, toolCalls: [call("s1")], finishReason: "tool_calls" },
-    { text: long, toolCalls: [call("s2")], finishReason: "tool_calls" },
+    { text: long, toolCalls: [call("s1")], finishReason: "tool_calls", model: "member-1" },
+    { text: long, toolCalls: [call("s2")], finishReason: "tool_calls", model: "member-1" },
   ];
   const { magpie, requests } = modelOf({ steps });
   const store = new AiStore();
@@ -175,6 +175,7 @@ test("a turn whose steps fill its history compacts the earlier turns on its way,
   const at = requests.findIndex((r) => r.summarising);
   assert.equal(at, 1, "compacted after the turn's first step, before its second");
   assert.equal(requests.filter((r) => r.summarising).length, 1, "once on its way");
+  assert.equal(requests[at].model, "m", "asked of the model picked, not of the one the first step's answer named");
   assert.match(requests[at].messages[1].content, /question 1[\s\S]*question 2/, "both earlier turns summarised");
   assert.doesNotMatch(requests[at].messages[1].content, /\[User\] dig/, "the running turn is not");
   const next = requests[at + 1].messages;

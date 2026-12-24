@@ -52,6 +52,25 @@ test("a turn that still calls tools at its last step answers once more without t
   assert.equal(th.items.at(-1).text, "Here is what the results show.");
 });
 
+test("every request of a turn asks for the model picked, though the answers name the group's member that served them", async () => {
+  const asked = [];
+  const magpie = stubMagpie({
+    models: async () => ["group/m"],
+    chatStream: async ({ model, tools }) => {
+      asked.push(model);
+      return tools?.length
+        ? { text: "", toolCalls: [usageCall(`c${asked.length}`)], model: "member-1" }
+        : { text: "Here is what the results show.", toolCalls: [], model: "member-2" };
+    },
+  });
+  const store = new AiStore();
+  const th = startAgentTurn({ magpie, ledger: ledgerOf([]), store, userText: "dig in", model: "group/m", bin: "" });
+  await until(() => !th.running, "the turn ends");
+  assert.equal(asked.length, MAX_STEPS + 1, "every step, then the answer without tools");
+  assert.deepEqual([...new Set(asked)], ["group/m"]);
+  assert.equal(th.items.at(-1).model, "member-2", "the page names the model that answered");
+});
+
 test("a turn whose history fills stops calling tools at once and says so", async () => {
   const requests = [];
   // The first step's words alone take more than the history's room.
