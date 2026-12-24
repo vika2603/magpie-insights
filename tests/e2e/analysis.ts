@@ -1264,6 +1264,8 @@ export function registerAnalysisTests(): void {
   test("a line over the analysis names what made up the change; a click on a slice filters to it and explains it again, and Back goes one step up, by fetch and by page loads", async () => {
     await withWhyRows(async () => {
       await setViewport(...WIDE);
+      // Once a tab holds 50 history entries, the most Chrome keeps, a frame's second step back in a row goes nowhere.
+      await cdp?.send("Page.resetNavigationHistory", {}, pageSession);
       for (const navigation of [false, true]) {
         const how = navigation ? "page loads" : "fetch";
         harness.blockCrossOriginFetch = navigation;
