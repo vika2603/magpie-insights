@@ -16,6 +16,7 @@ import type { MagpieSession, MagpieSessions } from "../sessions/magpie.ts";
 import type { Acc, Filters } from "../stats.ts";
 import { add, addLatency, DIMENSIONS, emptyAcc, finish, isUsage, select } from "../stats.ts";
 import { localStamp } from "../util.ts";
+import { lastBy } from "./accountState.ts";
 import { agentNames, oneOf } from "./common.ts";
 import { filtersOf } from "./filter.ts";
 import type { ViewContext } from "./types.ts";
@@ -130,10 +131,11 @@ function listedFilter(ui: FilterState): (s: MagpieSession) => boolean {
 }
 
 /** The listed sessions the ledger has no request of that pass the filters. */
-function onlyListed(ctx: ViewContext, listed: Listed): MagpieSession[] {
-  const { session } = ctx.ledger.rowsFor([]);
-  const pass = listedFilter(ctx.ui);
-  return [...listed.byId.values()].filter((s) => !session.has(s.id) && pass(s));
+function onlyListed({ ledger, ui }: ViewContext, listed: Listed): MagpieSession[] {
+  const { session } = ledger.rowsFor([]);
+  const own = lastBy(ledger, "sessions", (i) => session.at(i), isUsage);
+  const pass = listedFilter(ui);
+  return [...listed.byId.values()].filter((s) => !own.has(s.id) && pass(s));
 }
 
 /** How many sessions pass the filters, whatever the range: those the list by recent activity goes through. */

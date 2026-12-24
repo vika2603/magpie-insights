@@ -122,6 +122,35 @@ test("sessions list: magpie's sessions and the ledger's are one list by recent a
   );
 });
 
+test("sessions list: one whose calls were all refused, or whose requests left the ledger, is listed as magpie has it", async (t) => {
+  const now = Date.now();
+  const at = now - 30 * 60000;
+  const { view, ledger } = setup(
+    t,
+    [
+      req(at, { agent: "claude", session: "refused", rejected: true, status: 401, cost: 0 }),
+      req(at, { agent: "claude", session: "left", route_id: 77 }),
+    ],
+    {
+      "claude:refused": { title: "Moor the boat", last: at, parts: said("moor") },
+      "claude:left": { title: "Weigh the anchor", last: at, parts: said("weigh") },
+    },
+  );
+  const list = async () =>
+    (await view("period=24h")).sessions
+      .map((s) => [s.title, Boolean(s.estimated)])
+      .sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  assert.deepEqual(await list(), [
+    ["Moor the boat", true],
+    ["Weigh the anchor", false],
+  ]);
+  ledger.drop(at - 1, at + 1);
+  assert.deepEqual(await list(), [
+    ["Moor the boat", true],
+    ["Weigh the anchor", true],
+  ]);
+});
+
 test("sessions list: filters on agent, model and folder take in every session, any other only the ledger's", async (t) => {
   const { view, ledger } = three(t);
   const ids = async (q) => (await view(`period=today&${q}`)).sessions.map((s) => s.id);
