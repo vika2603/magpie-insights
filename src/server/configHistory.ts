@@ -6,7 +6,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { maskDeep } from "./util.ts";
+import { isRecord, maskDeep } from "./util.ts";
 
 export type ConfigSection = "keys" | "accountGroups" | "routingGroups" | "providers" | "settings";
 
@@ -67,7 +67,6 @@ const MAX_READINGS = 30;
 const MAX_DECISIONS = 200;
 const MAX_AGE_MS = 60 * 24 * 3600_000;
 
-const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 

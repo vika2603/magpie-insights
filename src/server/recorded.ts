@@ -4,6 +4,7 @@
 // each text and `keepBytes` of texts in all, so that no line, however long, decides the service's memory; the parts
 // past those are counted and left for later reads. magpie writes a request's input before its output.
 import type fsp from "node:fs/promises";
+import { isRecord } from "./util.ts";
 
 /** A longer line is read a chunk at a time. */
 export const PARSE_BYTES = 4 << 20;
@@ -67,13 +68,12 @@ export interface ReadOptions {
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
-const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 
 /** A request parsed whole: all its parts with their texts whole. */
 export function recordOf(v: unknown): RawRecord | null {
-  if (!isObject(v)) return null;
-  const input = Array.isArray(v.input) ? v.input.filter(isObject) : [];
-  const output = Array.isArray(v.output) ? v.output.filter(isObject) : [];
+  if (!isRecord(v)) return null;
+  const input = Array.isArray(v.input) ? v.input.filter(isRecord) : [];
+  const output = Array.isArray(v.output) ? v.output.filter(isRecord) : [];
   const parts = [...input, ...output].map(
     (p, index): RawPart => ({
       index,

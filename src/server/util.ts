@@ -376,6 +376,10 @@ export function maskDeep<T>(v: T, depth = 0): T {
   return out as T;
 }
 
+/** Whether a value read from outside is an object with fields, not a list or null. */
+export const isRecord = (v: unknown): v is Record<string, unknown> =>
+  Boolean(v) && typeof v === "object" && !Array.isArray(v);
+
 /** Rounds to `digits` decimals; null for null, undefined and non-finite input. */
 export function round(v: unknown, digits = 2): number | null {
   if (v === null || v === undefined || !Number.isFinite(Number(v))) return null;

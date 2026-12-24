@@ -2,6 +2,8 @@
 // cut at a fixed length leaves broken JSON the model cannot read; so an answer is shrunk part by part, and it says what
 // it left out, which the model can ask for with a narrower call.
 
+import { isRecord } from "../util.ts";
+
 /** The most characters of JSON a read tool's answer takes (about 3K tokens), its note on what was left out included. */
 export const RESULT_CHARS = 12_000;
 
@@ -48,8 +50,6 @@ interface Shrunk {
 }
 
 const json = (v: unknown): string => JSON.stringify(v) ?? "null";
-
-const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 
 /** Every list and every text longer than `minText` in `root`, with its place and its size in JSON. */
 function partsOf(root: Container, tail: readonly string[], minText: number): Part[] {
