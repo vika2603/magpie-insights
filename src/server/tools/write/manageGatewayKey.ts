@@ -23,7 +23,7 @@ export const manageGatewayKey: WriteToolSpec = {
   label: msg("Manage gateway key permissions / temporary keys"),
   schema: toolSchema(
     "manage_gateway_key",
-    "Change an existing gateway key's read-only permission (access), quota visibility (quotas) or memory permission (memory), or issue a short-lived temporary key with an expiry time (issue). After submission, it waits for the user to confirm before running.",
+    "Change an existing gateway key's read-only permission (access), quota visibility (quotas) or memory permission (memory), or issue a short-lived temporary key with an expiry time (issue), which the user copies from the card and you never see. After submission, it waits for the user to confirm before running.",
     {
       type: "object",
       properties: {
@@ -69,10 +69,10 @@ export const manageGatewayKey: WriteToolSpec = {
           effect: t("magpie makes a new key that stops working by itself after {ttl}.", { ttl }),
           // A key that can call models can spend money until it expires.
           risk: issue.readOnly ? "low" : "medium",
-          noUndo: t(
-            "The key's secret is shown once, and the card can't take the key back; it stops working by itself after {ttl}.",
-            { ttl },
-          ),
+          noUndo: t("The card can't take the key back; it stops working by itself after {ttl}.", { ttl }),
+          notes: [
+            { text: t("Once it is issued, copy the key from this card within 10 minutes. The AI never sees it.") },
+          ],
         },
       );
     }

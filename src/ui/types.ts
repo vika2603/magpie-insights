@@ -56,6 +56,8 @@ export interface AiBridgeActions {
   batchAction: (approve: boolean) => void;
   /** Plans the inverse of a done action as a new card to confirm. */
   undoAction: (actionId: string) => void;
+  /** Copies the key a card issued, while the service holds it. */
+  copyKey: (actionId: string, btn: HTMLElement) => void;
   verifyAction: (title: string) => void;
   /** Asks the AI whether an action a restart interrupted took effect. */
   checkAction: (title: string) => void;

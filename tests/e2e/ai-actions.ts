@@ -1034,4 +1034,38 @@ export function registerAiActionsTests(): void {
       restore();
     }
   });
+
+  test("the key a card issues is copied from its line, whole, while the chat and the page show it masked", async () => {
+    const KEY = `sk-magpie-${"e2e0".repeat(6)}`;
+    const restore = withAdmin([]);
+    const stub = magpieStub as unknown as Record<string, unknown>;
+    stub.issueKey = async () => ({ name: "ci", key: KEY, expires: "2026-12-24T12:00:00Z" });
+    try {
+      clearErrors();
+      await planChange("issue a key for ci");
+      const card = () => evalIn<string>(`document.querySelector(".ai-stream .ac").textContent`);
+      assert.match(await card(), /copy the key from this card within 10 minutes/);
+      await evalIn(`document.querySelector(".ai-action.pending .ai-action-btns .btn-primary").click()`);
+      const button = `document.querySelector(".ai-stream .ac.done .ac-line-undo")`;
+      await waitFor(() => evalIn<boolean>(`${button}?.textContent === "Copy the key"`));
+      await waitFor(() =>
+        evalIn<boolean>(`document.querySelector(".ai-stream").textContent.includes("The key for ci is issued.")`),
+      );
+      await shot("issued-key-1280-dark-en");
+      await evalIn(
+        `(window.__copied = [], document.execCommand = () => window.__copied.push(document.activeElement.value) > 0)`,
+      );
+      await evalIn(`${button}.click()`);
+      await waitFor(() => evalIn<boolean>(`window.__copied.length === 1`));
+      assert.deepEqual(await evalIn(`window.__copied`), [KEY]);
+      assert.ok(!(await evalIn<string>(`document.documentElement.outerHTML`)).includes(KEY));
+      await evalIn(`document.querySelector(".ai-stream .ac.done .ac-toggle").click()`);
+      assert.match(await card(), /ci · sk-\*\*\*/);
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      delete stub.issueKey;
+      restore();
+    }
+  });
 }

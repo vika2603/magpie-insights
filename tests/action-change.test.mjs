@@ -294,8 +294,8 @@ test("a key's access, quota visibility and memory switch, and a short-lived key"
     impact: [],
     // a key that can call models can spend until it expires
     risk: "medium",
-    noUndo:
-      "The key's secret is shown once, and the card can't take the key back; it stops working by itself after 2h.",
+    noUndo: "The card can't take the key back; it stops working by itself after 2h.",
+    notes: [{ text: "Once it is issued, copy the key from this card within 10 minutes. The AI never sees it." }],
     route: "api",
   });
 });

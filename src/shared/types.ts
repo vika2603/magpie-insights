@@ -497,6 +497,8 @@ export interface AiActionItem {
   status: AiActionStatus;
   output?: string;
   error?: string;
+  /** For a card that issued a key: until when the service holds it for the user to copy, ms. */
+  keyUntil?: number;
   /** Absent on actions planned before cards described their change. */
   change?: ActionChange;
   /**

@@ -570,6 +570,26 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     [applyResult, chatRef, navOp],
   );
 
+  const copyKey = useCallback(
+    async (actionId: string, btn: HTMLElement) => {
+      const { id } = chatRef.current;
+      if ((await mode()) === "navigate") {
+        hostRef.current.toast(
+          t("The key can't be copied here: this page reaches the Insights service by page loads only"),
+        );
+        return;
+      }
+      try {
+        const { key } = await call<{ key: string }>("ai-key", {}, { body: { thread: id, actionId } });
+        hostRef.current.copyText(key, btn, t("The key"));
+      } catch (e) {
+        const message = failureMessage(e);
+        if (message) hostRef.current.toast(message);
+      }
+    },
+    [chatRef],
+  );
+
   /** Starts a turn of the shown thread that no message asks for; the page follows it as it follows a reply. */
   const startTurn = useCallback(
     async (op: "compact" | "continue", params: Record<string, string> = {}) => {
@@ -764,6 +784,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       approveAction: (id, approve) => void resolveAction(id, approve),
       batchAction: (approve) => void resolveBatch(approve),
       undoAction: (id) => void undo(id),
+      copyKey: (id, btn) => void copyKey(id, btn),
       verifyAction: (title) =>
         void send(t('Please verify whether "{title}", which was just executed, took effect as expected.', { title })),
       checkAction: (title) =>
@@ -778,7 +799,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       openContextMenu: (btn) => hostRef.current.openContextMenu(btn),
       compact: () => void compact(),
     }),
-    [send, pickModel, stop, resume, resolveAction, resolveBatch, undo, compact],
+    [send, pickModel, stop, resume, resolveAction, resolveBatch, undo, copyKey, compact],
   );
 
   return {

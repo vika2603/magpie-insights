@@ -709,6 +709,16 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
           ],
         };
       }
+      if (last?.role === "tool" && last.tool_call_id === "tc-issue") {
+        const text = "The key for ci is issued.";
+        onDelta?.(text);
+        return { text, toolCalls: [], usage: { prompt_tokens: 30, completion_tokens: 7 } };
+      }
+      if (String(last?.content || "").includes("issue a key for ci")) {
+        const args = { action: "issue", name: "ci", ttl: "1h", cost: 5, reason: "e2e" };
+        const call = { name: "manage_gateway_key", arguments: JSON.stringify(args) };
+        return { text: "", toolCalls: [{ id: "tc-issue", type: "function", function: call }] };
+      }
       if (String(last?.content || "").includes("cap team-alpha")) {
         const args = { keyId: "team-alpha", concurrency: "2", reason: "e2e" };
         const call = { name: "set_key_concurrency", arguments: JSON.stringify(args) };

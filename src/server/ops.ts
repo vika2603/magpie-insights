@@ -31,6 +31,7 @@ import {
   type AiStore,
   compactNow,
   continueAfterActions,
+  issuedKey,
   parseImages,
   pickDefaultModel,
   resolveAction,
@@ -102,6 +103,7 @@ export type OpName =
   | "action"
   | "batch"
   | "undo"
+  | "key"
   | "packet"
   | "export"
   | "session"
@@ -703,6 +705,12 @@ export function createOps(options: OpsOptions): Ops {
       } catch (e) {
         return ok({ error: safeErrorMessage(e) }, 400);
       }
+    },
+
+    // The key a card issued, for the user to copy while the service holds it.
+    key: async (input) => {
+      const key = issuedKey(aiStore, arg(input, "thread"), arg(input, "actionId"));
+      return key ? ok({ key }) : ok({ error: t("The key is no longer held here. Issue another one.") }, 410);
     },
 
     // Diagnostic packet for the copy button; calls no model.

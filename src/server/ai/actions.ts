@@ -58,6 +58,22 @@ function settle(thread: AiThread, actionId: string, outcome: ActionOutcome): boo
   return true;
 }
 
+/** How long the user can copy a key that a card issued. */
+const KEY_HELD_MS = 10 * 60_000;
+/** The keys cards issued lately, whole. They are kept here alone: never in the chat or its file, nor for the model. */
+const issuedKeys = new WeakMap<AiAction, string>();
+
+function holdKey(action: AiAction, key: string): void {
+  issuedKeys.set(action, key);
+  setTimeout(() => issuedKeys.delete(action), KEY_HELD_MS).unref();
+}
+
+/** The key a card issued, for the user to copy; null once it is no longer held. */
+export function issuedKey(store: AiStore, threadId: string, actionId: string): string | null {
+  const action = store.get(threadId)?.actions.get(actionId);
+  return (action && issuedKeys.get(action)) ?? null;
+}
+
 /** Puts a card in a state, and shows it so with what else the page is to say of it. */
 function show(
   store: AiStore,
@@ -245,7 +261,7 @@ async function execute(
   const res =
     check.kind === "gone"
       ? { ok: false, output: "", error: t("Not run: {error}", { error: check.error }) }
-      : await executePendingAction(action, { magpie, bin });
+      : await executePendingAction(action, { magpie, bin, onKey: (key) => holdKey(action, key) });
   const status = res.ok ? "done" : "failed";
   action.decidedAt = Date.now();
   configHistory().noteDecision({
@@ -257,7 +273,10 @@ async function execute(
     ...(action.undoOf ? { undo: true } : {}),
   });
   const output = res.ok ? res.output : res.error;
-  show(store, thread, action, status, { output });
+  show(store, thread, action, status, {
+    output,
+    ...(issuedKeys.has(action) ? { keyUntil: Date.now() + KEY_HELD_MS } : {}),
+  });
   const noted = !settle(thread, actionId, { status, output });
   if (noted)
     recordNote(

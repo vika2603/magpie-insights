@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { CONFIRM_WAIT_MS } from "../src/server/ai/dispatch.ts";
-import { AiStore, resolveAction, startAgentTurn } from "../src/server/ai/index.ts";
+import { AiStore, issuedKey, resolveAction, startAgentTurn } from "../src/server/ai/index.ts";
 import { steered } from "../src/server/ai/notices.ts";
 import { savedThreadOf } from "../src/server/ai/threadsFile.ts";
 import { MAX_STEPS } from "../src/server/ai/turn.ts";
@@ -132,6 +132,12 @@ test("a confirmed card runs, and the model gets its outcome as the write call's 
   assert.equal(result.status, "succeeded");
   assert.match(result.output, /ci · sk-\*\*\*/);
   assert.ok(!JSON.stringify(requests[1]).includes(RAW_KEY), "the issued key reaches the model masked");
+  // The user copies it from the card; the chat, which is saved and sent to the page, never holds it.
+  const [card] = cards(th);
+  assert.ok(card.keyUntil > Date.now());
+  assert.equal(issuedKey(store, th.id, card.actionId), RAW_KEY);
+  assert.equal(issuedKey(store, th.id, "other"), null);
+  assert.ok(!JSON.stringify([store.serialize(th), th.messages, [...th.actions.values()]]).includes(RAW_KEY));
   assert.deepEqual(
     th.items.map((x) => x.role),
     ["user", "action", "assistant"],

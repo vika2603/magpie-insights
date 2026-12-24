@@ -339,7 +339,7 @@ test("a change that cannot be undone says why on its card before it is confirmed
     keys: [{ id: "k1", name: "team-a", limit: { period: "day", cost: 5 }, moreLimits: [{ period: "week", cost: 9 }] }],
   };
   const cases = [
-    [magpie, "manage_gateway_key", { action: "issue", ttl: "1h" }, /secret is shown once/],
+    [magpie, "manage_gateway_key", { action: "issue", ttl: "1h" }, /can't take the key back/],
     [magpie, "manage_account_group", { action: "remove", name: "core" }, /deleted group can't be restored/],
     [magpie, "manage_routing_group", { action: "rm", idOrName: "fast" }, /its rules and other settings/],
     [magpie, "manage_routing_group", { action: "add", idOrName: "fast", models: "claude-opus-5-5" }, /replaces/],

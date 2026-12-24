@@ -207,6 +207,7 @@ export const AiMessages = memo(function AiMessages({
           onConfirm={() => actions.approveAction(id, true)}
           onCancel={() => actions.approveAction(id, false)}
           onUndo={() => actions.undoAction(id)}
+          onCopyKey={(btn) => actions.copyKey(id, btn)}
           onReview={() => actions.verifyAction(item.title)}
           onCheck={() => actions.checkAction(item.title)}
           focus={Boolean(id) && id === focusCard}

@@ -1431,8 +1431,15 @@ export const ZH: Record<string, string> = {
   "Cap key {name}'s {what} at {n}": "将 Key「{name}」的{what}上限设为 {n}",
   "Issue key {name}, which stops working after {ttl}": "签发短期 Key「{name}」，{ttl} 后自动失效",
   "Issue a short-lived key that stops working after {ttl}": "签发一个 {ttl} 后自动失效的短期 Key",
-  "The key's secret is shown once, and the card can't take the key back; it stops working by itself after {ttl}.":
-    "Key 的密钥只显示一次，卡片也无法收回该 Key；它会在 {ttl} 后自动失效。",
+  "The card can't take the key back; it stops working by itself after {ttl}.":
+    "卡片无法收回该 Key；它会在 {ttl} 后自动失效。",
+  "Once it is issued, copy the key from this card within 10 minutes. The AI never sees it.":
+    "签发后请在 10 分钟内从本卡片复制密钥，AI 看不到它。",
+  "Copy the key": "复制密钥",
+  "The key": "密钥",
+  "The key is no longer held here. Issue another one.": "这里已不再保留该密钥，请重新签发。",
+  "The key can't be copied here: this page reaches the Insights service by page loads only":
+    "这里无法复制密钥：本页面只能通过页面跳转访问洞察服务",
   "Make key {name} read-only": "将 Key「{name}」改为只读",
   "Give key {name} full access": "恢复 Key「{name}」的完整权限",
   "Tell key {name} the quotas of what it may use": "告知 Key「{name}」其可用部分的额度",

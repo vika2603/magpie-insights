@@ -14,6 +14,7 @@ import type {
   AiActionStatus,
 } from "../../shared/types";
 import { fmtClock } from "../format";
+import { useTicking } from "../ticker";
 import { reasonAddsTo } from "./actionReason";
 import { CheckIcon, ExpandCaret } from "./Icons";
 
@@ -30,6 +31,7 @@ export interface ActionCardProps {
   onConfirm: () => void;
   onCancel: () => void;
   onUndo: () => void;
+  onCopyKey: (btn: HTMLElement) => void;
   /** Asks the AI to check a done change. */
   onReview: () => void;
   /** Asks the AI whether a change a restart interrupted took effect. */
@@ -293,6 +295,18 @@ function Buttons(props: ActionCardProps) {
   );
 }
 
+/** Copies the key the card issued, while the service holds it; on the card's one line, folded or not. */
+function CopyKey({ item, onCopyKey }: Pick<ActionCardProps, "item" | "onCopyKey">) {
+  const { keyUntil = 0 } = item;
+  const held = useTicking((now) => now < keyUntil);
+  if (!held) return null;
+  return (
+    <button type="button" className="text action ac-line-undo" onClick={(e) => onCopyKey(e.currentTarget)}>
+      {t("Copy the key")}
+    </button>
+  );
+}
+
 /** What became of the card that undoes this one. */
 function UndoneNote({ status }: { status: AiActionStatus | undefined }) {
   if (!status || status === "canceled") return null;
@@ -420,6 +434,7 @@ export function ActionCard(props: ActionCardProps) {
             <span className={`badge ${status.badge}`}>{t(status.label)}</span>
             <span className="ac-line-title">{item.title}</span>
           </button>
+          <CopyKey item={item} onCopyKey={props.onCopyKey} />
           {undo && !open && (
             <button
               type="button"

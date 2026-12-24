@@ -111,6 +111,7 @@ const FETCH_OPS: Record<string, OpName> = {
   "ai-action": "action",
   "ai-batch-action": "batch",
   "ai-undo": "undo",
+  "ai-key": "key",
   "ai-packet": "packet",
   "export-table": "export",
   session: "session",

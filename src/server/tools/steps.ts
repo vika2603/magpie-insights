@@ -41,6 +41,8 @@ export type ActionStep =
 export interface StepContext {
   magpie: Pick<Magpie, "admin" | "adminRead" | "issueKey" | "clear"> & Partial<Pick<Magpie, "unrest">>;
   bin: string;
+  /** Takes the key a step issued, whole: the output of the steps is shown and told to the model with keys masked. */
+  onKey?: (key: string) => void;
 }
 
 const json = (v: unknown): string => JSON.stringify(v);
@@ -136,7 +138,7 @@ async function runStep(s: ActionStep, ctx: StepContext): Promise<string> {
   }
   if ("issue" in s) {
     const out = await ctx.magpie.issueKey(s.issue);
-    // executePendingAction masks the issued key, so the card shows it only masked
+    if (typeof out.key === "string") ctx.onKey?.(out.key);
     return [out.name, out.key, out.expires ? t("expires {time}", { time: String(out.expires) }) : ""]
       .filter(Boolean)
       .join(" · ");
