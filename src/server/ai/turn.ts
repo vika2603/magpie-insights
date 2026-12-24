@@ -12,7 +12,8 @@ import { TextError } from "../magpie.ts";
 import type { SessionReader } from "../sessions.ts";
 import { noteSessionHistory, UI_TOOLS } from "../tools/index.ts";
 import { debugFallback, maskKeys, safeErrorMessage } from "../util.ts";
-import { declineOpenCards } from "./actions.ts";
+import { cancelWaitingCards, declineOpenCards } from "./actions.ts";
+import { executing } from "./cards.ts";
 import { compactionPlan, openCalls } from "./compact.ts";
 import { modelEntry } from "./context.ts";
 import { dispatchTools, settleCards } from "./dispatch.ts";
@@ -49,8 +50,8 @@ import {
   type TurnRun,
   trimmed,
 } from "./run.ts";
-import type { AiStore, AiThread, HeldMessage } from "./store.ts";
-import { shown } from "./store.ts";
+import type { AiStore, AiThread, HeldMessage, ModelPick } from "./store.ts";
+import { shown, takePick } from "./store.ts";
 import { IMAGE_TITLE } from "./threadsFile.ts";
 
 /**
@@ -89,7 +90,7 @@ export function readsAsProgressNote(text: string): boolean {
   return STILL_TO_COME.some((re) => re.test(last));
 }
 
-export interface AgentTurnOptions {
+export interface AgentTurnOptions extends ModelPick {
   magpie: Magpie;
   ledger: Ledger;
   store: AiStore;
@@ -97,9 +98,6 @@ export interface AgentTurnOptions {
   userText: unknown;
   /** Images the message carries, already kept for the thread (AiStore.putImages). */
   images?: AiImageRef[];
-  model?: string;
-  /** The reasoning effort picked on the page, kept by the thread; empty for the model's default, absent to keep. */
-  effort?: string;
   scope?: FilterState | null;
   scopeLabel?: string;
   canWrite?: boolean;
@@ -123,7 +121,8 @@ export type TurnContext = Pick<
 /**
  * Sends a message to a thread and returns the thread at once: it starts a turn in the background, or, while one runs,
  * goes to that turn, which takes it in before its next request (runSteps). A turn that waits for the user's decisions
- * on its cards declines those still undecided with it.
+ * on its cards declines those still undecided with it. The turn that runs keeps its model; the one the message starts
+ * asks for the model picked with it.
  */
 export function startAgentTurn({
   threadId = "",
@@ -147,14 +146,14 @@ export function startAgentTurn({
     text,
     at: clock(),
     viewport: viewport ? maskKeys(String(viewport)).trim().slice(0, 8000) : "",
+    pick: { model, effort },
     ...(images.length ? { images } : {}),
   };
   if (th.running) {
     holdMessage(store, th, message);
     return th;
   }
-  if (model) th.model = model;
-  if (effort !== undefined) th.effort = effort;
+  takePick(th, { model, effort });
   if (th.items.length === 0) th.title = text ? text.slice(0, 24) + (text.length > 24 ? "…" : "") : IMAGE_TITLE;
   leaveError(th);
   if (th.messages.length === 0)
@@ -206,12 +205,7 @@ const expiredThread = (): string => t("This conversation has expired. Please sta
  * Goes on where a stop or a failure ended the last turn, as the page's Continue and Retry ask, with the model and
  * effort picked meanwhile: on the history as it is, so nothing is asked twice and no result is read again.
  */
-export function resumeTurn({
-  threadId,
-  model = "",
-  effort,
-  ...ctx
-}: ContinueOptions & { model?: string; effort?: string }): Started {
+export function resumeTurn({ threadId, model, effort, ...ctx }: ContinueOptions & ModelPick): Started {
   const th = ctx.store.get(threadId);
   if (!th) return { error: expiredThread() };
   // Another page asked first.
@@ -223,8 +217,7 @@ export function resumeTurn({
     return { error: t("There is nothing to continue: the last reply is complete.") };
   const goOn = goOnNotice(th.messages);
   if (goOn) th.messages.push({ role: "user", content: goOn });
-  if (model) th.model = model;
-  if (effort !== undefined) th.effort = effort;
+  takePick(th, { model, effort });
   // Under a reply that was cut off, the line says why it reads on in another one.
   if (th.items.at(-1)?.role === "assistant") leaveError(th);
   runTurn(th, ctx);
@@ -309,17 +302,16 @@ async function runSteps(run: TurnRun): Promise<StepsEnd> {
   let compacted = false;
   for (let step = 0; ; step++) {
     if (step === MAX_STEPS) return "steps";
-    if (step > 0) {
-      if (!compacted && nearFull(run)) {
-        compacted = true;
-        await compactHistory(run, 2);
-        if (stopped(run)) return "done";
-      }
-      if (historyTokens(trimmed(run)) > run.budget) return "room";
-      const sent = takeHeld(store, th);
-      addMessages(store, th, sent, pushSteeredMessage);
-      if (sent.length) left = { text: "", unread: true };
+    if (step > 0 && !compacted && nearFull(run)) {
+      compacted = true;
+      await compactHistory(run, 2);
     }
+    // Messages sent after a stop are the next turn's.
+    if (stopped(run)) return "done";
+    if (step > 0 && historyTokens(trimmed(run)) > run.budget) return "room";
+    const sent = takeHeld(store, th);
+    addMessages(store, th, sent, pushSteeredMessage);
+    if (sent.length) left = { text: "", unread: true };
     const res = await modelStep(
       run,
       run.tools,
@@ -337,14 +329,14 @@ async function runSteps(run: TurnRun): Promise<StepsEnd> {
       th.messages.push({ role: "user", content: nudge });
       continue;
     }
-    const cards = await dispatchTools(run, res.toolCalls, res.cut);
-    if (!isCurrent(run)) return "done";
-    const settled = th.wait ? await settleCards(run, th.wait, cards) : undefined;
-    if (settled === null || settled?.expired) return "done";
-    if (settled?.restarted) return "restarted";
+    await dispatchTools(run, res.toolCalls, res.cut);
+    if (stopped(run)) return "done";
+    const cards = th.wait && (await settleCards(run, th.wait));
+    if (cards === "restarted") return cards;
+    if (cards && cards !== "decided") return "done";
     left = {
       text: res.text,
-      unread: Boolean(settled) || res.toolCalls.some((tc) => !UI_TOOLS.has(tc.function.name)),
+      unread: Boolean(cards) || res.toolCalls.some((tc) => !UI_TOOLS.has(tc.function.name)),
     };
   }
 }
@@ -387,7 +379,7 @@ function settleTurn(run: TurnRun, how: TurnEnd): void {
   const { th, ctx } = run;
   const { store } = ctx;
   if (!isCurrent(run)) return;
-  const { compacting } = th;
+  const { compacting, wait } = th;
   const held = takeHeld(store, th);
   const dropped = held.filter((m) => m.dropped);
   const sent = held.filter((m) => !m.dropped);
@@ -401,16 +393,36 @@ function settleTurn(run: TurnRun, how: TurnEnd): void {
   th.streamingText = "";
   th.ac = null;
   if (sent.length) {
-    declineOpenCards(store, th);
+    // The cards of a wait that ran out showed after these messages, which decline none of them.
+    if (!wait) declineOpenCards(store, th);
     addMessages(store, th, sent);
+    for (const { pick } of sent) if (pick) takePick(th, pick);
     if (how === "done" || how === "stopped") {
       runTurn(th, ctx);
       return;
     }
   }
-  if (compacting?.owed && continueAfterActions({ ...ctx, threadId: th.id })) return;
+  if (compacting?.owed && how !== "stopped" && continueAfterActions({ ...ctx, threadId: th.id })) return;
   store.touch(th, true);
   store.emit(th, "done", { thread: store.serialize(th), threads: store.list(), storage: store.fault() });
+}
+
+/**
+ * Ends a turn the user stopped, whatever it waits for: its cards still undecided are canceled, and only one that
+ * executes, which nothing cuts off, ends first.
+ */
+function endStopped(run: TurnRun): void {
+  const { th, ctx } = run;
+  if (!isCurrent(run)) return;
+  const { wait } = th;
+  if (wait) {
+    cancelWaitingCards(ctx.store, th, wait, { status: "stopped" });
+    if (executing(wait)) {
+      wait.wake = () => endStopped(run);
+      return;
+    }
+  }
+  settleTurn(run, "stopped");
 }
 
 /** Characters of an error the log keeps: a provider's message can be a whole page. */
@@ -448,10 +460,7 @@ function runTurn(th: AiThread, ctx: TurnContext, compactOnly = false): void {
   th.ac = ac;
   const run = newRun(th, ctx, ac);
   ctx.store.touch(th);
-  // A stop ends the turn at once, whatever it waits for; only cards are settled first (settleCards), as one may run.
-  ac.signal.addEventListener("abort", () => {
-    if (!th.wait) settleTurn(run, "stopped");
-  });
+  ac.signal.addEventListener("abort", () => endStopped(run));
 
   void (async () => {
     let how: TurnEnd = "done";
@@ -470,6 +479,7 @@ function runTurn(th: AiThread, ctx: TurnContext, compactOnly = false): void {
         how = "failed";
       }
     }
-    settleTurn(run, ac.signal.aborted ? "stopped" : how);
+    if (ac.signal.aborted) endStopped(run);
+    else settleTurn(run, how);
   })();
 }

@@ -74,6 +74,13 @@ export type ActionOutcome =
   | { status: "declined"; message?: string }
   | { status: "stopped" };
 
+/** What the page has picked for a thread's next requests; one left out keeps the thread's. */
+export interface ModelPick {
+  model?: string;
+  /** The reasoning effort; empty for the model's default. */
+  effort?: string;
+}
+
 /** A message the user sent, with its images and the screen snapshot sent along with it. */
 export interface HeldMessage {
   text: string;
@@ -81,16 +88,26 @@ export interface HeldMessage {
   /** When it was sent, as the page shows it. */
   at: string;
   viewport: string;
+  /** What the page had picked, for the turn it starts. */
+  pick?: ModelPick;
   /** A stop came before the turn took it in: the history keeps it, unanswered. */
   dropped?: boolean;
 }
 
+/** A card a turn waits for. */
+export interface WaitingCard {
+  action: AiAction;
+  /** Its write call's result in the model's history, which says what became of the card (cards.ts). */
+  reply: ChatMessage;
+  outcome?: ActionOutcome;
+}
+
 /** A running turn's wait for the user's decisions on the cards of one model reply; kept in memory only. */
 export interface CardWait {
-  /** The cards' action ids. */
-  ids: string[];
-  /** Outcomes of the cards decided so far. */
-  outcomes: Map<string, ActionOutcome>;
+  /** By action id. */
+  cards: Map<string, WaitingCard>;
+  /** How many messages were held before the first card showed: only one sent after it declines the cards. */
+  before: number;
   /** Has the turn look at the wait again. */
   wake: () => void;
 }
@@ -152,6 +169,12 @@ export function safeThreadId(v: unknown): string {
  */
 export function waitsForUser(thread: AiThread): boolean {
   return thread.running && thread.wait !== null;
+}
+
+/** Has the thread's next requests ask for what the page picked. */
+export function takePick(thread: AiThread, { model, effort }: ModelPick): void {
+  if (model) thread.model = model;
+  if (effort !== undefined) thread.effort = effort;
 }
 
 /** Whether a confirmed card of the thread runs or waits its turn under "Confirm all". */
@@ -376,10 +399,13 @@ export class AiStore {
     return this.threads.get(safeThreadId(id)) || null;
   }
 
-  /** Stops every running turn and resolves true once none runs; false while a card executes, which no stop cuts off. */
+  /**
+   * Stops every running turn and resolves true once none runs; false while a card executes, which no stop cuts off. A
+   * deleted thread's card executes on as well.
+   */
   async stopTurns(): Promise<boolean> {
     for (;;) {
-      const threads = [...this.threads.values()];
+      const threads = [...this.threads.values(), ...[...this.deleted.values()].map((d) => d.thread)];
       if (threads.some(runsCard)) return false;
       const running = threads.filter((t) => t.running);
       if (!running.length) return true;

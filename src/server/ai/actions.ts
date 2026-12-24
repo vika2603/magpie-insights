@@ -13,6 +13,7 @@ import type { LedgerReader } from "../ledger.ts";
 import type { Magpie } from "../magpie.ts";
 import { executePendingAction, type PendingActionPlan, planWriteAction } from "../tools/index.ts";
 import { safeErrorMessage } from "../util.ts";
+import { decide } from "./cards.ts";
 import type { ActionOutcome, AiAction, AiStore, AiThread, CardWait } from "./store.ts";
 
 export interface ResolveActionOptions {
@@ -45,26 +46,37 @@ const itemOf = (thread: AiThread, actionId: string): AiActionItem | undefined =>
 
 /** The running turn's wait that holds the card, if any. */
 const waitOf = (thread: AiThread, actionId: string): CardWait | null =>
-  thread.running && thread.wait?.ids.includes(actionId) ? thread.wait : null;
+  thread.running && thread.wait?.cards.has(actionId) ? thread.wait : null;
 
 /** Hands the outcome to the turn waiting for the card; false when none does. */
 function settle(thread: AiThread, actionId: string, outcome: ActionOutcome): boolean {
   const wait = waitOf(thread, actionId);
-  if (!wait) return false;
-  wait.outcomes.set(actionId, outcome);
+  const card = wait?.cards.get(actionId);
+  if (!wait || !card) return false;
+  decide(card, outcome);
   wait.wake();
   return true;
 }
 
-function markCanceled(store: AiStore, thread: AiThread, action: AiAction): void {
-  action.status = "canceled";
-  action.decidedAt = Date.now();
+/** Puts a card in a state, and shows it so with what else the page is to say of it. */
+function show(
+  store: AiStore,
+  thread: AiThread,
+  action: AiAction,
+  status: AiAction["status"],
+  more: Partial<AiActionItem> = {},
+): void {
+  action.status = status;
   const item = itemOf(thread, action.actionId);
   if (!item) return;
-  item.status = "canceled";
-  item.output = t("Cancelled");
-  delete item.stale;
+  if (status === "done" || status === "failed" || status === "canceled") delete item.stale;
+  Object.assign(item, { status, ...more });
   store.emit(thread, "action", item);
+}
+
+function markCanceled(store: AiStore, thread: AiThread, action: AiAction): void {
+  action.decidedAt = Date.now();
+  show(store, thread, action, "canceled", { output: t("Cancelled") });
 }
 
 /**
@@ -123,11 +135,11 @@ async function recheck(
  * not started; a message leaves them, as the user approved them.
  */
 export function cancelWaitingCards(store: AiStore, thread: AiThread, wait: CardWait, outcome: ActionOutcome): void {
-  for (const id of wait.ids) {
-    const action = thread.actions.get(id);
-    if (action?.status !== "pending" && !(action?.status === "queued" && outcome.status === "stopped")) continue;
+  for (const card of wait.cards.values()) {
+    const { action } = card;
+    if (action.status !== "pending" && !(action.status === "queued" && outcome.status === "stopped")) continue;
     markCanceled(store, thread, action);
-    wait.outcomes.set(id, outcome);
+    decide(card, outcome);
   }
   store.touch(thread, true);
 }
@@ -191,21 +203,16 @@ function recordNote(thread: AiThread, note: string): void {
  * was noted for the model to answer, which an undo card's outcome is not (see ResolveActionResult). Its status is set
  * to `running` before the first await, so a concurrent confirmation (a double click, a second tab, Confirm all beside
  * a single one) sees it is no longer pending; while magpie's values are read again it is saved as pending, as nothing
- * has run. When they differ from those the card showed, nothing runs: the card is pending again with the values read
- * now, and `stale` on its item.
+ * has run, and a stop of the turn waiting for it still cancels it. When they differ from those the card showed, nothing
+ * runs: the card is pending again with the values read now, and `stale` on its item.
  */
 async function execute(
   { magpie, ledger, store, bin }: Pick<ResolveActionOptions, "magpie" | "ledger" | "store" | "bin">,
   thread: AiThread,
   action: AiAction,
 ): Promise<boolean> {
-  const actionId = action.actionId;
-  const item = itemOf(thread, actionId);
-  action.status = "running";
-  if (item) {
-    item.status = "running";
-    store.emit(thread, "action", item);
-  }
+  const { actionId } = action;
+  show(store, thread, action, "running");
   action.rechecking = true;
   let check: Awaited<ReturnType<typeof recheck>>;
   try {
@@ -213,20 +220,17 @@ async function execute(
   } finally {
     delete action.rechecking;
   }
+  if (thread.ac?.signal.aborted && waitOf(thread, actionId)) {
+    markCanceled(store, thread, action);
+    settle(thread, actionId, { status: "stopped" });
+    store.touch(thread, true);
+    return false;
+  }
   if (check.kind === "stale") {
-    const fields = action.change ? staleFields(action.change, check.plan.change as ActionChange) : [];
+    const stale = action.change ? staleFields(action.change, check.plan.change as ActionChange) : [];
     replace(action, check.plan);
-    action.status = "pending";
-    if (item) {
-      Object.assign(item, {
-        status: "pending",
-        title: action.title,
-        commandPreview: action.commandPreview,
-        change: action.change,
-        stale: fields,
-      });
-      store.emit(thread, "action", item);
-    }
+    const { title, commandPreview, change } = action;
+    show(store, thread, action, "pending", { title, commandPreview, change, stale });
     // The turn waiting for the card shows that it waits for the user again.
     waitOf(thread, actionId)?.wake();
     store.touch(thread, true);
@@ -243,7 +247,6 @@ async function execute(
       ? { ok: false, output: "", error: t("Not run: {error}", { error: check.error }) }
       : await executePendingAction(action, { magpie, bin });
   const status = res.ok ? "done" : "failed";
-  action.status = status;
   action.decidedAt = Date.now();
   configHistory().noteDecision({
     at: action.decidedAt,
@@ -253,18 +256,13 @@ async function execute(
     subject: action.change?.subject.name ?? "",
     ...(action.undoOf ? { undo: true } : {}),
   });
-  const outText = res.ok ? res.output : res.error;
-  if (item) {
-    item.status = status;
-    item.output = outText;
-    delete item.stale;
-    store.emit(thread, "action", item);
-  }
-  const noted = !settle(thread, actionId, { status, output: outText });
+  const output = res.ok ? res.output : res.error;
+  show(store, thread, action, status, { output });
+  const noted = !settle(thread, actionId, { status, output });
   if (noted)
     recordNote(
       thread,
-      `[System notice] The user confirmed and executed "${action.title}" (${action.commandPreview}), result: ${res.ok ? "succeeded" : "failed"} — ${outText}`,
+      `[System notice] The user confirmed and executed "${action.title}" (${action.commandPreview}), result: ${res.ok ? "succeeded" : "failed"} — ${output}`,
     );
   store.touch(thread, true);
   return noted && !action.undoOf;
@@ -306,18 +304,14 @@ export async function resolveBatchActions({
   const pending = approve ? open.filter((a) => a.change?.risk !== "high" && !a.change?.blocked) : open;
   let noted = false;
   if (approve) {
-    for (const a of pending) {
-      a.status = "queued";
-      const item = itemOf(thread, a.actionId);
-      if (!item) continue;
-      item.status = "queued";
-      store.emit(thread, "action", item);
-    }
+    for (const a of pending) show(store, thread, a, "queued");
     store.save(true);
     for (const a of pending) {
-      // A stop of the turn waiting for them cancels the cards that have not started; a deleted thread runs no more.
-      if (a.status !== "queued" || store.get(threadId) !== thread) continue;
-      noted = (await execute({ magpie, ledger, store, bin }, thread, a)) || noted;
+      // A stop of the turn waiting for them cancels the cards that have not started.
+      if (a.status !== "queued") continue;
+      // A deleted thread runs no more of them; restored, it has them open again.
+      if (store.get(threadId) !== thread) show(store, thread, a, "pending");
+      else noted = (await execute({ magpie, ledger, store, bin }, thread, a)) || noted;
     }
   } else {
     for (const a of pending)

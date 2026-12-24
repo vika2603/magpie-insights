@@ -7,6 +7,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { CONFIRM_WAIT_MS } from "../src/server/ai/dispatch.ts";
 import { AiStore, resolveAction, startAgentTurn } from "../src/server/ai/index.ts";
+import { steered } from "../src/server/ai/notices.ts";
+import { savedThreadOf } from "../src/server/ai/threadsFile.ts";
 import { withLang } from "../src/server/lang.ts";
 import { createOps } from "../src/server/ops.ts";
 import { ledgerOf, stubMagpie } from "./fixtures.mjs";
@@ -28,16 +30,19 @@ const noChart = (id) => ({ id, type: "function", function: { name: "render_chart
 
 /**
  * A model that answers its n-th request with `script[n]`, or a plain text once the script runs out, keeping a copy of
- * each request's messages; and a magpie that issues keys, noting their names, and refuses a key named "refused".
- * `holdIssues()` keeps the issues that start from then on running until the function it returns is called.
+ * each request's messages; and a magpie that issues keys, noting a name in `issuing` as it starts and in `issued` once
+ * it is done, and refuses a key named "refused". `holdIssues()` keeps the issues that start from then on running
+ * until the function it returns is called.
  */
 function scripted(script) {
   const requests = [];
+  const issuing = [];
   const issued = [];
   let held = null;
   const magpie = stubMagpie({
     models: async () => ["m"],
     issueKey: async (body) => {
+      issuing.push(body.name);
       await held;
       if (body.name === "refused") throw new Error("magpie refused the key");
       issued.push(body.name);
@@ -56,7 +61,7 @@ function scripted(script) {
     });
     return () => release();
   };
-  return { magpie, requests, issued, holdIssues };
+  return { magpie, requests, issuing, issued, holdIssues };
 }
 
 const ask = (store, magpie, userText, threadId = "") =>
@@ -226,7 +231,7 @@ test("a message sent while a turn waits declines its card with that message, whi
   const [result] = toolResults(requests[1]);
   assert.equal(result.status, "declined");
   assert.equal(result.userMessage, "No, do not issue keys");
-  assert.deepEqual(userTexts(requests[1]), ["issue a key for ci", "No, do not issue keys"]);
+  assert.deepEqual(userTexts(requests[1]), ["issue a key for ci", steered("No, do not issue keys")]);
   assert.equal(requests[1].at(-1).role, "user", "the message follows the call's result");
   assert.deepEqual(
     th.items.map((x) => (x.role === "user" ? x.text : x.role)),
@@ -258,12 +263,12 @@ test("on a turn's last model step, a write call still waits, and the model is as
   const answered = await run(async ({ magpie, store, th }) => ask(store, magpie, "Stop, use the existing key", th.id));
   assert.deepEqual(answered.issued, []);
   assert.equal(toolResults(answered.last).at(-1).status, "declined");
-  assert.deepEqual(answered.last.at(-1), { role: "user", content: "Stop, use the existing key" });
+  assert.deepEqual(answered.last.at(-1), { role: "user", content: steered("Stop, use the existing key") });
 });
 
 test("a message sent while a confirmed card executes, by any route, waits for its outcome and goes to the same turn", async () => {
   const store = new AiStore();
-  const { magpie, requests, issued, holdIssues } = scripted([
+  const { magpie, requests, issuing, issued, holdIssues } = scripted([
     { toolCalls: [issueCall("w1", "ci")] },
     { text: "Issued ci; not issuing more." },
   ]);
@@ -272,7 +277,7 @@ test("a message sent while a confirmed card executes, by any route, waits for it
   await until(() => cards(th).length === 1, "the card is shown");
   const release = holdIssues();
   const confirming = decide(magpie, store, th, cards(th)[0], true);
-  await until(() => th.actions.get(cards(th)[0].actionId).status === "running", "the card executes");
+  await until(() => issuing.length, "the card executes");
   assert.equal(store.serialize(th).waiting, true, "a message still goes to the waiting turn");
 
   // The operation the fetch and navigation transports, another tab and any other client of the API run.
@@ -291,7 +296,7 @@ test("a message sent while a confirmed card executes, by any route, waits for it
   assert.equal(requests.length, 2);
   const [result] = toolResults(requests[1]);
   assert.equal(result.status, "succeeded", "the real outcome is kept");
-  assert.equal(requests[1].at(-1).content, "No more keys");
+  assert.equal(requests[1].at(-1).content, steered("No more keys"));
   assert.deepEqual(
     th.items.map((x) => (x.role === "user" ? x.text : x.role)),
     ["issue a key for ci", "action", "No more keys", "assistant"],
@@ -304,7 +309,7 @@ test("a message sent while a confirmed card executes, by any route, waits for it
   await until(() => cards(other.th).length === 1, "the card is shown");
   const releaseSecond = second.holdIssues();
   const running = decide(second.magpie, store, other.th, cards(other.th)[0], true);
-  await until(() => cards(other.th)[0].status === "running", "the card executes");
+  await until(() => second.issuing.length, "the card executes");
   other.th.ac.abort();
   await settle();
   assert.equal(other.th.running, true, "the turn waits for the outcome");
@@ -478,7 +483,7 @@ test("a turn left without a decision for CONFIRM_WAIT_MS ends with its card open
 
 test("a message sent after Stop while a confirmed card executes is a new request, answered once the stopped turn settles", async () => {
   const store = new AiStore();
-  const { magpie, requests, issued, holdIssues } = scripted([
+  const { magpie, requests, issuing, issued, holdIssues } = scripted([
     { toolCalls: [issueCall("w1", "ci")] },
     { text: "You spent $3 today." },
   ]);
@@ -487,7 +492,7 @@ test("a message sent after Stop while a confirmed card executes is a new request
   await until(() => cards(th).length === 1, "the card is shown");
   const release = holdIssues();
   const confirming = decide(magpie, store, th, cards(th)[0], true);
-  await until(() => th.actions.get(cards(th)[0].actionId).status === "running", "the card executes");
+  await until(() => issuing.length, "the card executes");
   await ops.table.stop({ q: new URLSearchParams(), body: { thread: th.id } });
   await ops.table.ask({ q: new URLSearchParams(), body: { thread: th.id, ask: "what is my spend today?" } });
   await settle();
@@ -509,9 +514,88 @@ test("a message sent after Stop while a confirmed card executes is a new request
   assert.equal(th.running, false);
 });
 
+test("a stop before a confirmed card has started cancels it; one that executes ends the turn with its outcome, though a later call still runs", async () => {
+  const quotasCall = { id: "r1", type: "function", function: { name: "inspect_quotas", arguments: "{}" } };
+  const reply = { toolCalls: [issueCall("w1", "ci"), quotasCall] };
+  const store = new AiStore();
+  const waiting = async () => {
+    const magpie = scripted([reply]);
+    magpie.magpie.quotas = () => new Promise(() => {});
+    const { th, events } = start(store, magpie.magpie, "issue a key for ci");
+    await until(() => th.wait, "the card is shown, and the call after it runs");
+    return { ...magpie, th, events, card: cards(th)[0] };
+  };
+
+  const early = await waiting();
+  const confirming = decide(early.magpie, store, early.th, early.card, true);
+  assert.equal(early.card.status, "running", "magpie's values are read again first");
+  early.th.ac.abort();
+  assert.equal((await confirming).item.status, "canceled");
+  assert.deepEqual(early.issuing, []);
+  assert.equal(early.th.running, false);
+  assert.equal(toolResults(early.th.messages)[0].status, "canceled");
+
+  const late = await waiting();
+  const release = late.holdIssues();
+  const executing = decide(late.magpie, store, late.th, late.card, true);
+  await until(() => late.issuing.length, "the card executes");
+  late.th.ac.abort();
+  assert.equal(late.th.running, true);
+  release();
+  await executing;
+  assert.equal(late.th.running, false);
+  assert.equal(toolResults(late.th.messages)[0].status, "succeeded");
+  assert.deepEqual(late.issued, ["ci"]);
+  assert.equal(late.events.filter((name) => name === "done").length, 1);
+});
+
+test("a decided card's outcome is in the history at once, so a service that stops while the step's next call runs keeps it", async () => {
+  const quotasCall = { id: "r1", type: "function", function: { name: "inspect_quotas", arguments: "{}" } };
+  const store = new AiStore();
+  const { magpie, issued } = scripted([{ toolCalls: [issueCall("w1", "ci"), quotasCall] }]);
+  magpie.quotas = () => new Promise(() => {});
+  const { th } = start(store, magpie, "issue a key for ci");
+  await until(() => th.wait, "the card is shown");
+  await decide(magpie, store, th, cards(th)[0], true);
+  assert.deepEqual(issued, ["ci"]);
+  const [saved] = toolResults(savedThreadOf(th).messages);
+  assert.equal(saved.status, "succeeded");
+  th.ac.abort();
+});
+
+test("a chat deleted while Confirm all runs its cards runs no more of them, and has them open again once restored", async () => {
+  const store = new AiStore();
+  const { magpie, issuing, issued, holdIssues } = scripted([
+    { toolCalls: [issueCall("w1", "a"), issueCall("w2", "b")] },
+  ]);
+  const { th } = start(store, magpie, "issue keys a and b");
+  await until(() => cards(th).length === 2, "both cards are shown");
+  // As once the turn's wait ran out: no turn waits for the cards.
+  const open = [...th.actions.values()].map((a) => ({ ...a }));
+  th.ac.abort();
+  for (const [i, a] of open.entries()) {
+    th.actions.set(a.actionId, a);
+    cards(th)[i].status = "pending";
+  }
+
+  const release = holdIssues();
+  const batch = confirmAllOp(opsOf(magpie, store), th);
+  await until(() => issuing.length, "the first card executes");
+  store.remove(th.id);
+  release();
+  await batch;
+  assert.ok(store.restore(th.id));
+  assert.deepEqual(issued, ["a"]);
+  assert.deepEqual(
+    cards(th).map((x) => x.status),
+    ["done", "pending"],
+  );
+  assert.equal(open[1].status, "pending");
+});
+
 test("Confirm all approves every card at the click, so a message sent while the first runs declines none of them", async () => {
   const store = new AiStore();
-  const { magpie, requests, issued, holdIssues } = scripted([
+  const { magpie, requests, issuing, issued, holdIssues } = scripted([
     { toolCalls: [issueCall("w1", "a"), issueCall("w2", "b")] },
     { text: "Issued a and b." },
   ]);
@@ -520,7 +604,7 @@ test("Confirm all approves every card at the click, so a message sent while the 
   await until(() => cards(th).length === 2, "both cards are shown");
   const release = holdIssues();
   const batch = confirmAllOp(ops, th);
-  await until(() => cards(th)[0].status === "running", "the first card executes");
+  await until(() => issuing.length, "the first card executes");
   assert.equal(cards(th)[1].status, "queued", "the second card is approved and waits its turn");
   ask(store, magpie, "and tell me today's spend", th.id);
   await settle();
@@ -538,7 +622,7 @@ test("Confirm all approves every card at the click, so a message sent while the 
     toolResults(requests[1]).map((r) => r.status),
     ["succeeded", "succeeded"],
   );
-  assert.equal(requests[1].at(-1).content, "and tell me today's spend");
+  assert.equal(requests[1].at(-1).content, steered("and tell me today's spend"));
 });
 
 test("Confirm all reports the cards that failed, and those a stop canceled before they ran", async () => {
@@ -555,7 +639,7 @@ test("Confirm all reports the cards that failed, and those a stop canceled befor
   await until(() => cards(two.th).length === 2, "both cards are shown");
   const release = stopping.holdIssues();
   const batch = confirmAllOp(opsOf(stopping.magpie, store), two.th);
-  await until(() => cards(two.th)[0].status === "running", "the first card executes");
+  await until(() => stopping.issuing.length, "the first card executes");
   two.th.ac.abort();
   release();
   const stopped = (await batch).body;
@@ -573,14 +657,14 @@ test("each write call's result follows its card as decided, and a restart leaves
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, "threads.json");
   const store = new AiStore(20, file);
-  const { magpie, holdIssues } = scripted([{ toolCalls: [issueCall("w1", "a"), issueCall("w2", "b")] }]);
+  const { magpie, issuing, holdIssues } = scripted([{ toolCalls: [issueCall("w1", "a"), issueCall("w2", "b")] }]);
   const { th, events } = start(store, magpie, "issue keys a and b");
   await until(() => cards(th).length === 2, "both cards are shown");
   const [a, b] = cards(th);
   await decide(magpie, store, th, a, true);
   const release = holdIssues();
   const running = decide(magpie, store, th, b, true);
-  await until(() => th.actions.get(b.actionId).status === "running", "the second card executes");
+  await until(() => issuing.includes("b"), "the second card executes");
   await store.flush();
   const saved = fs.readFileSync(file, "utf8");
   release();
@@ -620,7 +704,7 @@ async function executing(script) {
   await until(() => cards(th).length === 1, "the card is shown");
   const release = scriptedMagpie.holdIssues();
   const confirming = decide(scriptedMagpie.magpie, store, th, cards(th)[0], true);
-  await until(() => th.actions.get(cards(th)[0].actionId).status === "running", "the card executes");
+  await until(() => scriptedMagpie.issuing.length, "the card executes");
   const q = new URLSearchParams();
   return {
     ...scriptedMagpie,

@@ -9,10 +9,10 @@ import { getToolSchemas } from "../tools/index.ts";
 import { debugFallback } from "../util.ts";
 import { COMPACT_AT, COMPACT_WORTH, compactionPlan, compactMessages, openCalls } from "./compact.ts";
 import { type ModelRoom, sizing, tokenRatio, toolTokens } from "./context.ts";
-import { historyTokens, MAX_MESSAGES, trimMessages } from "./history.ts";
+import { historyTokens, keptCall, MAX_MESSAGES, trimMessages } from "./history.ts";
 import { hasImages } from "./images.ts";
 import { clock } from "./messages.ts";
-import { GO_ON_LENGTH } from "./notices.ts";
+import { ANSWER_WITHIN, GO_ON_LENGTH } from "./notices.ts";
 import type { AiThread } from "./store.ts";
 import type { TurnContext } from "./turn.ts";
 
@@ -29,6 +29,7 @@ const KEEP_AFTER_OVERFLOW = 0.6;
 export interface StepReply {
   /** The reply as the page shows it. */
   text: string;
+  /** As the model wrote them; the history has those whose arguments do not parse without any (keptCall). */
   toolCalls: ChatResult["toolCalls"];
   /** It stopped at its length limit, so its last tool call may lack arguments. */
   cut: boolean;
@@ -246,7 +247,8 @@ export function showReply(run: TurnRun, text: string): void {
 /**
  * One model step on the history cut to the budget: its reply added to the history and shown, but for an empty one, which
  * some providers refuse in a history. A reply that stopped at its length limit is asked once a turn to go on where it
- * stopped, and the two parts are one reply. Throws when the provider's content filter ended the reply.
+ * stopped, and the two parts are one reply; one whose reasoning took all of that length is asked for again. Throws when
+ * the provider's content filter ended the reply.
  */
 export async function modelStep(
   run: TurnRun,
@@ -263,10 +265,12 @@ export async function modelStep(
   let text = res.text || "";
   if (cutAtLength(res) && !res.toolCalls?.length && !run.continued) {
     run.continued = true;
-    const goOn: ChatMessage[] = [
-      { role: "assistant", content: text },
-      { role: "user", content: GO_ON_LENGTH },
-    ];
+    const goOn: ChatMessage[] = text.trim()
+      ? [
+          { role: "assistant", content: text },
+          { role: "user", content: GO_ON_LENGTH },
+        ]
+      : [{ role: "user", content: ANSWER_WITHIN }];
     // One that fails leaves the reply at what the page has shown of it.
     const more = await askModel(run, stepTools, goOn).catch(() => null);
     if (stopped(run)) return IDLE;
@@ -279,7 +283,11 @@ export async function modelStep(
   const reply: StepReply = { text, toolCalls, cut: cutAtLength(res) };
   th.streamingText = "";
   if (!text.trim() && !toolCalls.length) return reply;
-  th.messages.push({ role: "assistant", content: text, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) });
+  th.messages.push({
+    role: "assistant",
+    content: text,
+    ...(toolCalls.length ? { tool_calls: toolCalls.map(keptCall) } : {}),
+  });
   if (text.trim()) showReply(run, text);
   if (reply.cut && !toolCalls.length) showNotice(run, { kind: "cut" });
   return reply;

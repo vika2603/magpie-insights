@@ -2,8 +2,10 @@
 // the user's decisions on its cards, and the answer once more without tools when its steps or room run out.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { decide, waitForCard } from "../src/server/ai/cards.ts";
 import { dispatchTools, settleCards } from "../src/server/ai/dispatch.ts";
 import { AiStore } from "../src/server/ai/index.ts";
+import { steered } from "../src/server/ai/notices.ts";
 import { modelStep, newRun } from "../src/server/ai/run.ts";
 import { closingSummary } from "../src/server/ai/turn.ts";
 import { ledgerOf, stubMagpie } from "./fixtures.mjs";
@@ -66,8 +68,7 @@ test("a step's tool calls each get a result in order: a read tool's with its ite
     call("c2", "no_such_tool"),
     call("c3", "manage_gateway_key", { action: "issue", ttl: "1h", name: "x", reason: "test" }),
   ];
-  const cards = await dispatchTools(run, calls);
-  assert.equal(cards.size, 0);
+  await dispatchTools(run, calls);
   assert.equal(th.wait, null, "no card waits");
   const results = th.messages.filter((m) => m.role === "tool");
   assert.deepEqual(
@@ -83,54 +84,62 @@ test("a step's tool calls each get a result in order: a read tool's with its ite
   );
 });
 
-test("a call whose arguments are cut off or no JSON object runs nothing and is asked for again, and the history keeps arguments that parse", async () => {
-  const { run, th } = running([], { canWrite: true });
-  const broken = (id, name, args) => ({ id, type: "function", function: { name, arguments: args } });
+const raw = (id, name, args) => ({ id, type: "function", function: { name, arguments: args } });
+
+test("a call whose arguments are cut off or no JSON object runs nothing and is asked for again, and the history never holds arguments that do not parse", async () => {
   const calls = [
-    broken("c1", "query_usage", '{"period":"yesterday","key":"te'),
-    broken("c2", "render_chart", '{"kind":"kpis",}'),
-    broken("c3", "manage_gateway_key", '{"action":"issue","ttl":"1h"'),
-    broken("c4", "query_usage", '["7d"]'),
+    raw("c1", "query_usage", '{"period":"yesterday","key":"te'),
+    raw("c2", "render_chart", '{"kind":"kpis",}'),
+    raw("c3", "manage_gateway_key", '{"action":"issue","ttl":"1h"'),
+    raw("c4", "query_usage", '["7d"]'),
+    raw("c5", "query_usage", '{"period":"today"}'),
   ];
-  th.messages.push({ role: "assistant", content: "", tool_calls: calls });
-  const cards = await dispatchTools(run, calls);
-  assert.deepEqual([cards.size, th.items.length, th.wait], [0, 0, null], "no tool ran, and no card or chart is shown");
+  const { run, th } = running([{ toolCalls: calls }], { canWrite: true });
+  const { toolCalls } = await modelStep(run, run.tools, "status");
+  assert.deepEqual(
+    th.messages.at(-1).tool_calls.map((tc) => tc.function.arguments),
+    ["{}", "{}", "{}", "{}", '{"period":"today"}'],
+    "before any of them is answered, as a stop may leave them so",
+  );
+  await dispatchTools(run, toolCalls);
+  assert.deepEqual(
+    th.items.map((x) => [x.name, x.args]),
+    [["query_usage", { period: "today" }]],
+    "only the whole one ran, and no card or chart is shown",
+  );
+  assert.equal(th.wait, null);
   const results = th.messages.filter((m) => m.role === "tool");
   assert.deepEqual(
     results.map((m) => m.tool_call_id),
-    ["c1", "c2", "c3", "c4"],
+    ["c1", "c2", "c3", "c4", "c5"],
   );
-  for (const m of results) assert.match(JSON.parse(m.content).error, /not a complete JSON object, so nothing ran/);
-  assert.deepEqual(
-    th.messages.find((m) => m.tool_calls).tool_calls.map((tc) => tc.function.arguments),
-    ["{}", "{}", "{}", "{}"],
-  );
+  for (const m of results.slice(0, 4))
+    assert.match(JSON.parse(m.content).error, /not a complete JSON object, so nothing ran/);
+});
 
-  await dispatchTools(run, [broken("c5", "query_usage", ""), broken("c6", "query_usage", "null")]);
+test("no arguments at all are none, not broken ones", async () => {
+  const { run, th } = running();
+  await dispatchTools(run, [raw("c5", "query_usage", ""), raw("c6", "query_usage", "null")]);
   assert.deepEqual(
     th.items.map((x) => [x.name, x.args]),
     [
       ["query_usage", {}],
       ["query_usage", {}],
     ],
-    "no arguments at all are none, not broken ones",
   );
 });
 
 test("a reply cut at its length limit runs its calls but the last, which may lack arguments no check can miss", async () => {
   const { run, th } = running();
-  const cutShort = { id: "c2", type: "function", function: { name: "query_usage", arguments: "" } };
-  await dispatchTools(run, [call("c1", "query_usage", { period: "today" }), cutShort], true);
+  await dispatchTools(run, [call("c1", "query_usage", { period: "today" }), raw("c2", "query_usage", "")], true);
   assert.deepEqual(
     th.items.map((x) => [x.name, x.args]),
     [["query_usage", { period: "today" }]],
   );
   assert.match(JSON.parse(th.messages.at(-1).content).error, /length limit inside this call, so it did not run/);
 
-  const broken = { id: "c3", type: "function", function: { name: "query_usage", arguments: '{"period":"7' } };
-  await dispatchTools(run, [broken], true);
+  await dispatchTools(run, [raw("c3", "query_usage", '{"period":"7')], true);
   assert.match(JSON.parse(th.messages.at(-1).content).error, /length limit inside this call/);
-  assert.equal(broken.function.arguments, "{}");
 });
 
 test("a stopped turn answers its step's tool calls with an error, so they stay paired, and runs none", async () => {
@@ -163,58 +172,64 @@ function openCard(th, id) {
   th.actions.set(id, action);
   const reply = { role: "tool", tool_call_id: action.toolCallId, content: '{"status":"awaiting_confirmation"}' };
   th.messages.push(reply);
-  th.wait ??= { ids: [], outcomes: new Map(), wake: () => {} };
-  th.wait.ids.push(id);
-  return [id, { action, reply }];
+  waitForCard(th, action, reply);
+  return { action, status: () => JSON.parse(reply.content).status };
 }
 
-test("the wait for a step's cards rewrites each result as its card is decided, and ends once all are", async () => {
+test("a step's wait goes on until each of its cards is decided, a message declining those still open", async () => {
   const { run, th } = running();
-  const cards = new Map([openCard(th, "a"), openCard(th, "b")]);
-  const wait = th.wait;
+  const [a, b] = [openCard(th, "a"), openCard(th, "b")];
+  const { wait } = th;
   const events = [];
   th.listeners.add((event, data) => events.push({ event, ...data }));
-  const settled = settleCards(run, wait, cards);
+  const settled = settleCards(run, wait);
   await new Promise((r) => setImmediate(r));
   assert.ok(
     events.some((e) => e.event === "status" && e.waiting),
     "the page is told the turn waits",
   );
 
-  th.actions.get("a").status = "done";
-  wait.outcomes.set("a", { status: "done", output: "ok" });
+  a.action.status = "done";
+  decide(wait.cards.get("a"), { status: "done", output: "ok" });
+  assert.deepEqual([a.status(), b.status()], ["succeeded", "awaiting_confirmation"]);
   wait.wake();
   await new Promise((r) => setImmediate(r));
-  assert.equal(JSON.parse(cards.get("a").reply.content).status, "succeeded");
-  assert.equal(JSON.parse(cards.get("b").reply.content).status, "awaiting_confirmation", "b is still open");
+  assert.equal(th.wait, wait, "b is still open");
 
   th.held.push({ text: "Not this one.", at: "", viewport: "" });
   wait.wake();
-  assert.deepEqual(await settled, { expired: false, restarted: false });
-  assert.deepEqual(JSON.parse(cards.get("b").reply.content).userMessage, "Not this one.");
-  assert.equal(th.actions.get("b").status, "canceled");
+  assert.equal(await settled, "decided");
+  assert.deepEqual([b.action.status, b.status()], ["canceled", "declined"]);
   assert.equal(th.wait, null);
-  assert.equal(th.messages.at(-1).content, "Not this one.", "the message sent meanwhile follows the results");
+  assert.equal(th.messages.at(-1).content, steered("Not this one."), "the message sent meanwhile follows the results");
 });
 
-test("a stop during the wait cancels the cards still open and leaves the messages sent after it to the next turn", async () => {
+test("a stopped turn takes in no message sent after the stop: the next turn does", async () => {
   const { run, th, ac } = running();
-  const cards = new Map([openCard(th, "a"), openCard(th, "b")]);
-  const wait = th.wait;
-  const settled = settleCards(run, wait, cards);
+  openCard(th, "a");
+  const settled = settleCards(run, th.wait);
   th.held.push({ text: "after the stop", at: "", viewport: "" });
-  th.actions.get("a").status = "running";
   ac.abort();
-  wait.outcomes.set("a", { status: "done", output: "ok" });
-  wait.wake();
-  assert.equal(await settled, null);
+  assert.equal(await settled, "stopped");
   assert.deepEqual(
     th.held.map((m) => m.text),
     ["after the stop"],
   );
-  assert.equal(JSON.parse(cards.get("a").reply.content).status, "succeeded", "the card that ran keeps its outcome");
-  assert.equal(JSON.parse(cards.get("b").reply.content).status, "canceled");
-  assert.ok(!th.messages.some((m) => m.content === "after the stop"), "the next turn adds it");
+});
+
+test("a reply that reaches its length limit before any text is asked for again, without an empty reply in the history", async () => {
+  const { run, th, requests } = running([
+    { text: "", finishReason: "length" },
+    { text: "You spent $3.", finishReason: "stop" },
+  ]);
+  const reply = await modelStep(run, run.tools, "status");
+  assert.equal(reply.text, "You spent $3.");
+  assert.deepEqual(
+    requests[1].messages.slice(1).map((m) => m.role),
+    ["user", "user"],
+  );
+  assert.match(requests[1].messages.at(-1).content, /length limit of one reply before it said anything/);
+  assert.deepEqual(th.messages.at(-1), { role: "assistant", content: "You spent $3." });
 });
 
 test("a turn whose steps or room ran out answers once more without tools, told which it was; an empty answer is an error", async () => {

@@ -26,6 +26,8 @@ export const ranOut = (why: "steps" | "room", steps: number): string =>
 
 /** A reply stopped at its length limit. */
 export const GO_ON_LENGTH = `${SYSTEM_NOTICE} Your reply stopped at the length limit of one reply. Continue it from exactly where it stopped: do not repeat what you wrote or say that you are continuing.`;
+/** A reply reached that limit before it said anything, as when its reasoning took all of it. */
+export const ANSWER_WITHIN = `${SYSTEM_NOTICE} Your last reply reached the length limit of one reply before it said anything. Think less this time, and answer or call a tool.`;
 /** A reply after tools announced what comes next instead of doing it. */
 export const GO_ON_PAST_NOTE = `${SYSTEM_NOTICE} Your reply ended the turn but says what you are about to do. Do it now: call the tools you need, or give the whole answer.`;
 /** A reply after tools was empty. */

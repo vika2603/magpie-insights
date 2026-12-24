@@ -7,7 +7,7 @@ import { msg } from "../../shared/i18n.ts";
 import type { AiItem, AiModelFit, FilterState } from "../../shared/types.ts";
 import type { ChatMessage } from "../magpie.ts";
 import type { ActionStep } from "../tools/steps.ts";
-import { errorCode } from "../util.ts";
+import { errorCode, isRecord } from "../util.ts";
 import { HISTORY_CAP, MAX_MESSAGES, pushUserMessage, trimMessages } from "./history.ts";
 import { clock, userItem } from "./messages.ts";
 import { BROKE_OFF } from "./notices.ts";
@@ -80,7 +80,9 @@ function settleCutOff(actions: Map<string, AiAction>, items: AiItem[], messages:
     action.status = action.status === "running" ? "interrupted" : "pending";
     for (const x of items) if (x.role === "action" && x.actionId === action.actionId) x.status = action.status;
     if (action.status === "pending") continue;
-    const result = messages.find((m) => m.role === "tool" && m.tool_call_id && m.tool_call_id === action.toolCallId);
+    const result = messages.findLast(
+      (m) => m.role === "tool" && m.tool_call_id && m.tool_call_id === action.toolCallId,
+    );
     // An update restarts magpie, and Insights with it, so the restart is likely its own doing; a cut-off restarts nothing.
     const restarts = Boolean(action.change?.endsTurn && !action.change.endsTurn.cutOff);
     if (result) {
@@ -138,8 +140,9 @@ export function threadOf(saved: SavedThread, id: string): AiThread {
 }
 
 /**
- * What a running turn has shown or been sent and its thread's items and history do not hold yet: the reply as far as it
- * came, and the messages the turn has not taken in. A service that stops now leaves them to the next one.
+ * What a running turn has shown or been told and its thread's items and history do not hold yet: the reply as far as it
+ * came, the outcomes of cards it does not wait for, and the messages it has not taken in. A service that stops now
+ * leaves them to the next one.
  */
 function unsettled(t: AiThread): { items: AiItem[]; messages: ChatMessage[] } {
   const items: AiItem[] = [];
@@ -148,6 +151,7 @@ function unsettled(t: AiThread): { items: AiItem[]; messages: ChatMessage[] } {
     items.push({ role: "assistant", text: t.streamingText, model: t.model, at: clock() });
     messages.push({ role: "assistant", content: t.streamingText }, { role: "user", content: BROKE_OFF });
   }
+  for (const note of t.pendingSystemNotes) messages.push({ role: "user", content: note });
   for (const m of t.held) {
     items.push(userItem(m));
     pushUserMessage({ messages }, m);
@@ -190,11 +194,15 @@ export function savedThreadOf(t: AiThread): SavedThread {
 /** How long a file set aside is kept: it holds conversations the user may since have deleted from the list. */
 const SET_ASIDE_KEEP_MS = 30 * 24 * 3600_000;
 
-/** The threads in the file's text; null when it does not parse. */
+const isListOfRecords = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.every(isRecord));
+
+/** The threads in the file's text; null when it does not parse, or holds something else in their place. */
 function threadsIn(text: string): SavedThread[] | null {
   try {
-    const raw = JSON.parse(text) as { threads?: unknown } | null;
-    return Array.isArray(raw?.threads) ? raw.threads : [];
+    const { threads = [] } = JSON.parse(text) as { threads?: Record<string, unknown>[] };
+    const whole =
+      isListOfRecords(threads) && threads.every((s) => [s.items, s.messages, s.actions].every(isListOfRecords));
+    return whole ? threads : null;
   } catch {
     return null;
   }

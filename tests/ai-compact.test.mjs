@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { compactionPlan, transcriptOf } from "../src/server/ai/compact.ts";
 import { historyBudget, toolTokens } from "../src/server/ai/context.ts";
 import { ensurePairedMessages, historyTokens, roughTokens } from "../src/server/ai/history.ts";
-import { AiStore, startAgentTurn } from "../src/server/ai/index.ts";
+import { AiStore, startAgentTurn, stopTurn } from "../src/server/ai/index.ts";
 import { compactNow } from "../src/server/ai/turn.ts";
 import { ConfigStore } from "../src/server/config.ts";
 import { createOps } from "../src/server/ops.ts";
@@ -332,7 +332,11 @@ test("the setting turns automatic compaction off, saved with the settings or as 
   assert.equal(requests.filter((r) => r.summarising).length, 1, "on again, it does");
 });
 
-test("a card decided while Compact now runs is answered once the compaction ends, as it is without one", async () => {
+/**
+ * A chat whose last turn left a card open that no turn waits for, being compacted on request: its card is canceled
+ * while the summary is asked for, which `release` lets come in.
+ */
+async function decidedWhileCompacting() {
   let release;
   const held = new Promise((r) => {
     release = r;
@@ -362,7 +366,6 @@ test("a card decided while Compact now runs is answered once the compaction ends
     configStore: null,
     onUrlChanged: null,
   });
-  // The last turn's card outlived its wait: no turn waits for it.
   const card = { call: call("w3", "set_key_concurrency"), result: '{"status":"awaiting_confirmation"}' };
   const th = threadOf(store, [turn(1, 500), turn(2, 500), turn(3, 500, [card])]);
   th.actions.set("a3", { actionId: "a3", toolCallId: "w3", status: "pending", title: "Cap team-alpha", steps: [] });
@@ -376,6 +379,11 @@ test("a card decided while Compact now runs is answered once the compaction ends
   });
   assert.equal(decided.status, 200);
   assert.equal(th.running, true, "the compaction still runs");
+  return { th, requests, release };
+}
+
+test("a card decided while Compact now runs is answered once the compaction ends, as it is without one", async () => {
+  const { th, requests, release } = await decidedWhileCompacting();
   release();
   await until(() => requests.length === 2 && !th.running, "the outcome is answered");
   const asked = requests[1].messages;
@@ -383,6 +391,15 @@ test("a card decided while Compact now runs is answered once the compaction ends
   assert.match(asked.at(-1).content, /^\[System notice\] The user canceled the action: Cap team-alpha/);
   assert.match(asked[1].content, /^\[System notice\] The conversation before this point was compacted/);
   assert.equal(th.items.at(-1).text, "Understood: the cap stays as it was.");
+});
+
+test("Compact now stopped after a card was decided asks the model nothing more, and the history keeps the outcome", async () => {
+  const { th, requests } = await decidedWhileCompacting();
+  stopTurn(th);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(th.running, false);
+  assert.equal(requests.length, 1);
+  assert.match(th.messages.at(-1).content, /The user canceled the action: Cap team-alpha/);
 });
 
 test("a transcript over its tokens keeps its newest part within them, counted as Chinese counts, a token a character", () => {

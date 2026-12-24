@@ -18,9 +18,11 @@ import {
 } from "../tools/index.ts";
 import { safeErrorMessage } from "../util.ts";
 import { cancelWaitingCards } from "./actions.ts";
+import { executing, openResult, restartedBy, waitForCard } from "./cards.ts";
+import { callArgs, pushSteeredMessage } from "./history.ts";
 import { addMessages, takeHeld } from "./messages.ts";
 import { isCurrent, stopped, type TurnRun } from "./run.ts";
-import type { ActionOutcome, AiAction, AiThread, CardWait } from "./store.ts";
+import type { AiAction, AiThread, CardWait } from "./store.ts";
 
 /**
  * How long a turn waits without a decision on its cards before it ends, so a thread nobody answers does not stay
@@ -38,16 +40,6 @@ function formatToolDetail(res: unknown): string {
   }
 }
 
-/** A call's arguments, none when it was sent none; null when they are not a JSON object, as when a reply was cut off. */
-function parseArgs(raw: string | undefined): ToolArgs | null {
-  try {
-    const v: unknown = JSON.parse(raw?.trim() || "{}") ?? {};
-    return typeof v === "object" && !Array.isArray(v) ? (v as ToolArgs) : null;
-  } catch {
-    return null;
-  }
-}
-
 const BROKEN_ARGS =
   "The arguments of this call are not a complete JSON object, so nothing ran. Call the tool again with all of its arguments.";
 const CUT_CALL =
@@ -58,79 +50,6 @@ function answer(th: AiThread, tc: ToolCall, result: unknown): ChatMessage {
   const reply: ChatMessage = { role: "tool", tool_call_id: tc.id, content: JSON.stringify(result) };
   th.messages.push(reply);
   return reply;
-}
-
-/** A write tool's result while its card waits for the user; kept when the turn ends before the user decides. */
-function openResult(action: AiAction): Record<string, unknown> {
-  return {
-    status: "awaiting_confirmation",
-    title: action.title,
-    command: action.commandPreview,
-    note: "The action card is still open: the user has neither confirmed nor canceled it, and nothing has changed. The card shows the user the values before and after, the effect, the risk and whether it can be undone; do not repeat them. Do not create it again; you will be told the outcome if the user decides later.",
-  };
-}
-
-/**
- * Whether a card that ran restarted magpie or Insights, or cut off this assistant's own model, which end the turn
- * (ActionChange.endsTurn), by what its command printed: an update that found nothing newer restarted nothing.
- */
-export function restartedBy(action: Pick<AiAction, "change">, outcome: ActionOutcome | undefined): boolean {
-  const ends = action.change?.endsTurn;
-  if (!ends || outcome?.status !== "done") return false;
-  const matches = (pattern: string | undefined): boolean =>
-    Boolean(pattern) && new RegExp(pattern as string, "i").test(outcome.output);
-  return (!ends.when || matches(ends.when)) && !matches(ends.unless);
-}
-
-/** What a write tool's result tells the model about a card that ran. */
-function decidedNote(action: AiAction, outcome: ActionOutcome): string {
-  if (!restartedBy(action, outcome))
-    return "The user confirmed this action and it ran. Verify the change where that is cheap, then go on with the rest of the task.";
-  if (action.change?.endsTurn?.cutOff)
-    return "The user confirmed this action and it ran; it stopped what served the model this assistant's requests go through, so this turn ended without another answer. When the user writes again, check the change with the read tools before saying what changed.";
-  return "The user confirmed this action and it ran; magpie or Insights restarts with it, so this turn ended without another answer. When the user writes again, check magpie's state (get_magpie_status) before saying what changed.";
-}
-
-/** A write tool's result once the user decided on its card. */
-function decidedResult(action: AiAction, outcome: ActionOutcome): Record<string, unknown> {
-  switch (outcome.status) {
-    case "done":
-      return {
-        status: "succeeded",
-        command: action.commandPreview,
-        output: outcome.output,
-        note: decidedNote(action, outcome),
-      };
-    case "failed":
-      return {
-        status: "failed",
-        command: action.commandPreview,
-        output: outcome.output,
-        note: "The user confirmed this action, but it failed. Tell the user what went wrong.",
-      };
-    case "declined":
-      return outcome.message === undefined
-        ? {
-            status: "declined",
-            note: "The user declined this action; nothing was changed. Do not propose the same change again unless the user asks for it.",
-          }
-        : {
-            status: "declined",
-            userMessage: outcome.message,
-            note: "The user declined this action by sending a message instead, userMessage, which follows; nothing was changed. Answer that message, and do not propose the same change again unless the user asks for it.",
-          };
-    case "stopped":
-      return {
-        status: "canceled",
-        note: "The user stopped the turn before deciding on this action; nothing was changed.",
-      };
-  }
-}
-
-/** A card a step's write call planned, with that call's result in the history, which each decision rewrites. */
-export interface PlannedCard {
-  action: AiAction;
-  reply: ChatMessage;
 }
 
 /** One call of a step, its arguments parsed and its label for the page. */
@@ -198,7 +117,7 @@ async function uiTool(run: TurnRun, { tc, name, args }: Call): Promise<boolean> 
  * Plans a write call's action and shows its card, whose result says it is open until the user decides; the card joins
  * the thread's wait. False once a newer turn owns the thread.
  */
-async function writeTool(run: TurnRun, { tc, name, args }: Call, cards: Map<string, PlannedCard>): Promise<boolean> {
+async function writeTool(run: TurnRun, { tc, name, args }: Call): Promise<boolean> {
   const { th, ctx } = run;
   const { magpie, ledger, bin, store } = ctx;
   try {
@@ -226,9 +145,7 @@ async function writeTool(run: TurnRun, { tc, name, args }: Call, cards: Map<stri
     };
     th.items.push(cardItem);
     store.emit(th, "action", cardItem);
-    cards.set(action.actionId, { action, reply: answer(th, tc, openResult(action)) });
-    th.wait ??= { ids: [], outcomes: new Map(), wake: () => {} };
-    th.wait.ids.push(action.actionId);
+    waitForCard(th, action, answer(th, tc, openResult(action)));
   } catch (e) {
     if (!isCurrent(run)) return false;
     answer(th, tc, { error: safeErrorMessage(e) });
@@ -238,28 +155,22 @@ async function writeTool(run: TurnRun, { tc, name, args }: Call, cards: Map<stri
 
 /**
  * Answers a step's tool calls in order, each result added to the history so it stays paired whenever it is saved: a
- * write call's says its card is open until the user decides. With `cut`, the reply stopped at its length limit: its
- * last call may lack arguments that no check can miss, so it does not run. Ends early once the turn no longer owns the
- * thread, and a stop that waits for a card answers the calls left with an error. Gives the cards planned.
+ * write call's says its card is open until the user decides (cards.ts), and the thread then waits for it. With `cut`,
+ * the reply stopped at its length limit: its last call may lack arguments that no check can miss, so it does not run.
+ * Ends early once the turn no longer owns the thread, and a stop that waits for a card answers the calls left with an
+ * error.
  */
-export async function dispatchTools(
-  run: TurnRun,
-  calls: readonly ToolCall[],
-  cut = false,
-): Promise<Map<string, PlannedCard>> {
+export async function dispatchTools(run: TurnRun, calls: readonly ToolCall[], cut = false): Promise<void> {
   const { th } = run;
-  const cards = new Map<string, PlannedCard>();
   for (const [i, tc] of calls.entries()) {
-    if (!isCurrent(run)) break;
+    if (!isCurrent(run)) return;
     if (run.ac.signal.aborted) {
       // Still answered so the assistant message's tool_calls stay paired.
       answer(th, tc, { error: "The user stopped this turn before this call ran." });
       continue;
     }
     const name = tc.function.name;
-    const args = parseArgs(tc.function.arguments);
-    // An upstream may refuse a history that holds arguments it cannot parse.
-    if (!args) tc.function.arguments = "{}";
+    const args = callArgs(tc);
     const cutHere = cut && i === calls.length - 1;
     if (!args || cutHere) {
       answer(th, tc, { error: cutHere ? CUT_CALL : BROKEN_ARGS });
@@ -269,96 +180,81 @@ export async function dispatchTools(
     let current = true;
     if (READ_TOOLS.has(name)) current = await readTool(run, call);
     else if (UI_TOOLS.has(name)) current = await uiTool(run, call);
-    else if (WRITE_TOOLS.has(name)) current = await writeTool(run, call, cards);
+    else if (WRITE_TOOLS.has(name)) current = await writeTool(run, call);
     else answer(th, tc, { error: `Unknown tool: ${name}` });
-    if (!current) break;
+    if (!current) return;
     // Saved step by step: a service that is killed loses the call that runs, not the whole investigation.
     run.ctx.store.touch(th);
   }
-  return cards;
 }
 
 /**
- * Waits until the user has decided every card of `wait`, calling `answer` as decisions come in. A stop cancels the
- * cards still undecided at once; a message does so once no card executes or waits its turn under "Confirm all". True
- * when CONFIRM_WAIT_MS passed without a decision and no card executes, which leaves the undecided cards open.
+ * Waits until the user has decided every card of `wait`, or stopped the turn. A message sent since the first card showed
+ * declines those still undecided, once no card executes or waits its turn under "Confirm all". True when
+ * CONFIRM_WAIT_MS passed without a decision and no card executes, which leaves the undecided cards open.
  */
-export async function awaitDecisions(run: TurnRun, wait: CardWait, answer: () => void): Promise<boolean> {
+async function awaitDecisions(run: TurnRun, wait: CardWait): Promise<boolean> {
   const { th, ac } = run;
   const { store } = run.ctx;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
-  let decided = -1;
-  const onAbort = (): void => wait.wake();
+  let open = 0;
+  let look = (): void => {};
+  const onAbort = (): void => look();
   ac.signal.addEventListener("abort", onAbort);
   try {
-    for (;;) {
-      const executing = wait.ids.some((id) => {
-        const status = th.actions.get(id)?.status;
-        return status === "running" || status === "queued";
-      });
-      if (stopped(run)) cancelWaitingCards(store, th, wait, { status: "stopped" });
-      else if (!executing && th.held.length) {
-        const message = th.held.map((m) => m.text || "(images only)").join("\n\n");
+    while (!stopped(run)) {
+      const busy = executing(wait);
+      const since = th.held.slice(wait.before);
+      if (!busy && since.length) {
+        const message = since.map((m) => m.text || "(images only)").join("\n\n");
         cancelWaitingCards(store, th, wait, { status: "declined", message });
       }
-      answer();
-      if (wait.ids.every((id) => wait.outcomes.has(id))) return false;
-      if (wait.outcomes.size !== decided) {
-        decided = wait.outcomes.size;
-        store.save();
+      const left = [...wait.cards.values()].filter((card) => !card.outcome).length;
+      if (!left) return false;
+      if (left !== open) {
+        open = left;
         timedOut = false;
         clearTimeout(timer);
         timer = setTimeout(() => {
           timedOut = true;
-          wait.wake();
+          look();
         }, CONFIRM_WAIT_MS);
         timer.unref?.();
       }
-      if (timedOut && !executing) return true;
-      if (!executing && !stopped(run)) {
+      if (timedOut && !busy) return true;
+      if (!busy) {
         th.statusText = t("Waiting for your confirmation…");
         store.emit(th, "status", { text: th.statusText, waiting: true });
       }
       await new Promise<void>((resolve) => {
+        look = resolve;
         wait.wake = resolve;
       });
     }
+    return false;
   } finally {
     clearTimeout(timer);
     ac.signal.removeEventListener("abort", onAbort);
   }
 }
 
-/** How a step's wait for the user's decisions ended, the messages sent meanwhile then in the history. */
-export interface CardsSettled {
-  /** CONFIRM_WAIT_MS passed without a decision; the undecided cards stay open. */
-  expired: boolean;
-  /** A confirmed card restarted magpie, which serves this turn's own requests: no model step follows it. */
-  restarted: boolean;
-}
-
 /**
- * Waits for the user's decisions on the cards of `wait`, rewriting each card's result in the history as it comes. Null
- * once the user stopped the turn.
+ * How a step's wait for the user's decisions ended: all are in, and so are the messages sent meanwhile; the user stopped
+ * the turn; CONFIRM_WAIT_MS passed, and the undecided cards stay open; or a confirmed card restarted magpie, which
+ * serves the turn's own requests, so no model step follows it.
  */
-export async function settleCards(
-  run: TurnRun,
-  wait: CardWait,
-  cards: ReadonlyMap<string, PlannedCard>,
-): Promise<CardsSettled | null> {
+export type CardsEnd = "decided" | "stopped" | "expired" | "restarted";
+
+/** Waits for the user's decisions on the cards of `wait`. Only a wait whose cards are all decided is over. */
+export async function settleCards(run: TurnRun, wait: CardWait): Promise<CardsEnd> {
   const { th } = run;
   const { store } = run.ctx;
-  const expired = await awaitDecisions(run, wait, () => {
-    for (const [id, { action, reply }] of cards) {
-      const outcome = wait.outcomes.get(id);
-      if (outcome) reply.content = JSON.stringify(decidedResult(action, outcome));
-    }
-  });
+  const expired = await awaitDecisions(run, wait);
+  if (stopped(run)) return "stopped";
+  if (expired) return "expired";
   th.wait = null;
-  store.save();
-  if (stopped(run)) return null;
-  addMessages(store, th, takeHeld(store, th));
-  const restarted = [...cards.values()].some(({ action }) => restartedBy(action, wait.outcomes.get(action.actionId)));
-  return { expired, restarted };
+  if ([...wait.cards.values()].some(({ action, outcome }) => restartedBy(action, outcome))) return "restarted";
+  addMessages(store, th, takeHeld(store, th), pushSteeredMessage);
+  return "decided";
 }

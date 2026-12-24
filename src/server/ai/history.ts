@@ -1,7 +1,7 @@
 // A thread's history as the model is sent it: how many tokens it takes, what is cut or dropped to keep it within a
-// budget, who wrote which of its user messages, and that every tool call in it has a result.
+// budget, who wrote which of its user messages, and that every tool call in it parses and has a result.
 import { AI_HISTORY_TOKENS } from "../../shared/constants.ts";
-import type { ChatMessage } from "../magpie.ts";
+import type { ChatMessage, ToolCall } from "../magpie.ts";
 import { userContent } from "./images.ts";
 import { SYSTEM_NOTICE, steered } from "./notices.ts";
 import type { AiThread, HeldMessage } from "./store.ts";
@@ -125,32 +125,46 @@ export function trimMessages<T extends { role: string }>(
   return [...head, ...body.slice(from)];
 }
 
+/** A call's arguments, none when it was sent none; null when they are not a JSON object, as when a reply was cut off. */
+export function callArgs(tc: ToolCall): Record<string, unknown> | null {
+  try {
+    const v: unknown = JSON.parse(tc.function.arguments?.trim() || "{}") ?? {};
+    return typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A call as the history keeps it: an upstream may refuse a history that holds arguments it cannot parse. */
+export function keptCall(tc: ToolCall): ToolCall {
+  const args = callArgs(tc);
+  return args && Object.keys(args).length ? tc : { ...tc, function: { ...tc.function, arguments: "{}" } };
+}
+
 /**
- * Answers the trailing assistant message's unanswered tool_calls in place. Upstream APIs reject a
- * history with unanswered tool calls with 400, which would break every follow-up question.
+ * Answers the last tool_calls message's unanswered calls in place. Upstream APIs reject a history with unanswered tool
+ * calls with 400, which would break every follow-up question.
  */
 export function ensurePairedMessages(messages: ChatMessage[]): void {
-  if (!Array.isArray(messages) || !messages.length) return;
-  const answered = new Set(messages.flatMap((m) => (m.role === "tool" && m.tool_call_id ? [m.tool_call_id] : [])));
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (m.role !== "assistant" || !Array.isArray(m.tool_calls) || !m.tool_calls.length) continue;
-    const missing = m.tool_calls.filter((tc) => tc?.id && !answered.has(tc.id));
-    if (missing.length) {
-      messages.splice(
-        i + 1,
-        0,
-        ...missing.map(
-          (tc): ChatMessage => ({
-            role: "tool",
-            tool_call_id: tc.id,
-            content: JSON.stringify({ error: "The turn ended before this call finished, so it has no result." }),
-          }),
-        ),
-      );
-    }
-    return;
-  }
+  const at = messages.findLastIndex((m) => m.role === "assistant" && m.tool_calls?.length);
+  const asked = messages[at];
+  if (asked?.role !== "assistant") return;
+  // Only the results right after it are its own: some providers number the calls of every reply from the same id.
+  let end = at + 1;
+  const answered = new Set<string>();
+  for (let m = messages[end]; m?.role === "tool"; m = messages[++end]) answered.add(m.tool_call_id);
+  const missing = asked.tool_calls?.filter((tc) => tc?.id && !answered.has(tc.id)) ?? [];
+  messages.splice(
+    end,
+    0,
+    ...missing.map(
+      (tc): ChatMessage => ({
+        role: "tool",
+        tool_call_id: tc.id,
+        content: JSON.stringify({ error: "The turn ended before this call finished, so it has no result." }),
+      }),
+    ),
+  );
 }
 
 /** Adds a user message and its images to the model's history, after the snapshot of the screen it was sent from. */

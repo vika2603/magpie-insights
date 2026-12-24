@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { restartedBy } from "../src/server/ai/dispatch.ts";
+import { restartedBy } from "../src/server/ai/cards.ts";
 import { AiStore, resolveAction, startAgentTurn } from "../src/server/ai/index.ts";
 import { planWriteAction } from "../src/server/tools/index.ts";
 import { parsePool } from "../src/server/tools/write/manageProvider.ts";

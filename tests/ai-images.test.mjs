@@ -11,6 +11,7 @@ import { test } from "node:test";
 import zlib from "node:zlib";
 import { AiImages, IMAGE_BUDGET_BYTES, IMAGE_GRACE_MS, parseImages, userContent } from "../src/server/ai/images.ts";
 import { AiStore, startAgentTurn, stopTurn } from "../src/server/ai/index.ts";
+import { steered } from "../src/server/ai/notices.ts";
 import { imagesDirOf } from "../src/server/ai/store.ts";
 import { withLang } from "../src/server/lang.ts";
 import { Magpie, readsImages } from "../src/server/magpie.ts";
@@ -310,7 +311,7 @@ test("a message with images sent while the turn waits for a card declines the ca
   assert.equal(result.status, "declined");
   assert.equal(result.userMessage, "not this, look at this instead");
   const [text, image] = lastUser(requests[1]).content;
-  assert.deepEqual(text, { type: "text", text: "not this, look at this instead" });
+  assert.deepEqual(text, { type: "text", text: steered("not this, look at this instead") });
   assert.match(image.image_url.url, /^data:image\/png;base64,/);
 });
 

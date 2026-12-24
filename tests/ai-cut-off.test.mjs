@@ -134,6 +134,47 @@ test("a stop while a tool runs ends the turn at once, answers the call, and the 
   assert.equal(c.events.filter((x) => x === "done").length, 1);
 });
 
+test("a stop while a call after a shown card runs ends the turn at once, cancels the card, and leaves a history any upstream takes", async () => {
+  const broken = { ...usageCall("c2"), function: { name: "query_usage", arguments: '{"period":"yester' } };
+  const issue = call("w1", "manage_gateway_key", { action: "issue", ttl: "1h", name: "ci", reason: "asked for" });
+  const { magpie } = scripted([{ toolCalls: [issue, call("c1", "inspect_quotas"), broken] }], {
+    hasAdmin: true,
+    quotas: () => new Promise(() => {}),
+  });
+  const c = chat(magpie, { canWrite: true });
+  c.ask("Issue a key for ci");
+  await until(() => c.th.wait && c.th.statusText.startsWith("Running"), "the call after the card runs");
+  stopTurn(c.th);
+  assert.equal(c.th.running, false);
+  assert.equal(c.th.items.find((x) => x.role === "action").status, "canceled");
+  const [asked, ...results] = c.th.messages.slice(2, -1);
+  assert.deepEqual(
+    results.map((m) => [m.tool_call_id, JSON.parse(m.content).status ?? "error"]),
+    [
+      ["w1", "canceled"],
+      ["c1", "error"],
+      ["c2", "error"],
+    ],
+  );
+  for (const tc of asked.tool_calls) assert.doesNotThrow(() => JSON.parse(tc.function.arguments));
+});
+
+test("a stop answers the call it cut off though an earlier one had the same id, as some providers number them", async () => {
+  let asked = 0;
+  const { magpie } = scripted(
+    [{ toolCalls: [call("call_0", "inspect_quotas")] }, { toolCalls: [call("call_0", "inspect_quotas")] }],
+    { quotas: () => (asked++ ? new Promise(() => {}) : Promise.resolve({ data: [] })) },
+  );
+  const c = chat(magpie);
+  c.ask("Which quota runs out first?");
+  await until(() => asked === 2, "the second call runs");
+  stopTurn(c.th);
+  assert.deepEqual(
+    c.th.messages.slice(2).map((m) => m.role),
+    ["assistant", "tool", "assistant", "tool", "user"],
+  );
+});
+
 test("a reply that breaks off stays, and Continue goes on from it without asking again", async (t) => {
   const { magpie, chats } = await chatGateway(
     t,
@@ -375,5 +416,12 @@ test("a service that stops in the middle of a reply leaves the text to the next 
   ]);
   assert.match(next.error, /service restarted/);
   assert.equal(c.th.items.length, 1, "the running thread is as it was");
+
+  c.th.pendingSystemNotes.push("[System notice] The user canceled the action: Cap team-alpha");
+  assert.equal(
+    savedThreadOf(c.th).messages.at(-2).content,
+    c.th.pendingSystemNotes[0],
+    "and so does the outcome of a card the turn does not wait for",
+  );
   stopTurn(c.th);
 });

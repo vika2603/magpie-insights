@@ -72,6 +72,17 @@ test("a file that does not parse is set aside whole, with its chats' images, for
   assert.ok(!fs.existsSync(images), "and its images with it");
 });
 
+test("a file that parses but holds no chats where they belong is set aside too, and the service starts", async (t) => {
+  for (const threads of [{ a: 1 }, [null], [{ id: "aaaaaaaa", messages: [null] }], [{ id: "aaaaaaaa", actions: {} }]]) {
+    const { file, setAside } = setup(t);
+    fs.writeFileSync(file, JSON.stringify({ version: 1, threads }));
+    const store = new AiStore(20, file);
+    await store.swept;
+    assert.equal(store.list().length, 0);
+    assert.equal(setAside().length, 1, JSON.stringify(threads));
+  }
+});
+
 test("a file damaged while the service runs is set aside before the chats are written again", async (t) => {
   const { file, setAside, textsIn } = setup(t);
   const store = new AiStore(20, file);

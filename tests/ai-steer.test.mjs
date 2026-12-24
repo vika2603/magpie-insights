@@ -1,8 +1,10 @@
 // Messages the user sends while a turn runs: held where the page shows them, taken in before the turn's next request in
-// words that keep its task going, or answered by the next turn when no request follows.
+// words that keep its task going, or answered by the next turn when no request follows. One sent before a card showed
+// declines nothing.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AiStore, compactNow, resumeTurn, startAgentTurn, stopTurn } from "../src/server/ai/index.ts";
+import { CONFIRM_WAIT_MS } from "../src/server/ai/dispatch.ts";
+import { AiStore, compactNow, resolveAction, resumeTurn, startAgentTurn, stopTurn } from "../src/server/ai/index.ts";
 import { ApiError } from "../src/server/magpie.ts";
 import { setLangSource } from "../src/shared/i18n.ts";
 import { ledgerOf, stubMagpie } from "./fixtures.mjs";
@@ -206,4 +208,96 @@ test("a message sent while the conversation is compacted on request is answered 
     "Third",
     "Third answer.",
   ]);
+});
+
+const issueCall = (id, name) => ({
+  id,
+  type: "function",
+  function: {
+    name: "manage_gateway_key",
+    arguments: JSON.stringify({ action: "issue", ttl: "1h", name, reason: "asked for" }),
+  },
+});
+const issuesKeys = { hasAdmin: true, issueKey: async ({ name }) => ({ name, key: "sk-issued0123456789" }) };
+const card = (th) => th.items.find((x) => x.role === "action");
+const cardResult = (messages) => JSON.parse(messages.find((m) => m.role === "tool").content);
+
+test("a message sent before the model planned its card declines nothing: the card waits, and the model gets both", async () => {
+  const plan = gate();
+  const c = chat(
+    [() => plan.opened.then(() => ({ toolCalls: [issueCall("w1", "ci")] })), { text: "Issued." }],
+    issuesKeys,
+  );
+  c.ask("Issue a key for ci", { canWrite: true });
+  await until(() => c.requests.length === 1, "the reply is asked for");
+  c.ask("It is for the nightly build");
+  plan.open();
+  await until(() => c.th.wait, "the card is shown");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(card(c.th).status, "pending");
+  assert.deepEqual(c.held.at(-1), ["It is for the nightly build"], "the page shows it as not read yet");
+
+  await resolveAction({ ...c.ctx, threadId: c.th.id, actionId: card(c.th).actionId, approve: true });
+  await c.ended();
+  assert.equal(card(c.th).status, "done");
+  assert.equal(cardResult(c.requests[1]).status, "succeeded");
+  assert.deepEqual(c.requests[1].at(-1), user(steered("It is for the nightly build")));
+  assert.equal(c.shown().at(-1), "Issued.");
+});
+
+test("a card nobody decides on stays open while the message sent before it is answered by a turn of its own", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const plan = gate();
+  const c = chat(
+    [() => plan.opened.then(() => ({ toolCalls: [issueCall("w1", "ci")] })), { text: "Noted." }],
+    issuesKeys,
+  );
+  c.ask("Issue a key for ci", { canWrite: true });
+  await until(() => c.requests.length === 1, "the reply is asked for");
+  c.ask("It is for the nightly build");
+  plan.open();
+  await until(() => c.ctx.store.serialize(c.th).waiting, "the turn waits");
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(CONFIRM_WAIT_MS);
+  await until(() => c.requests.length === 2, "the message is answered");
+  await c.ended();
+  assert.equal(card(c.th).status, "pending");
+  assert.equal(cardResult(c.requests[1]).status, "awaiting_confirmation");
+  assert.deepEqual(c.requests[1].at(-1), user("It is for the nightly build"));
+});
+
+test("a message sent while the turn reads its model's window joins the first request, and never one of a turn stopped before", async () => {
+  const windows = [gate(), gate()];
+  let asked = 0;
+  const c = chat([{ text: "Both: $5." }], { modelEntries: () => windows[asked++].opened.then(() => []) });
+  c.ask("What did I spend today?");
+  await until(() => asked === 1, "the first turn asks for the window");
+  stopTurn(c.th);
+  c.ask("And yesterday?");
+  await until(() => asked === 2, "the second turn asks for it");
+  c.ask("In dollars");
+  windows[0].open();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(c.held.at(-1), ["In dollars"], "the stopped turn leaves it");
+  windows[1].open();
+  await c.ended();
+  assert.equal(c.requests.length, 1);
+  assert.deepEqual(c.requests[0].slice(-2), [user("And yesterday?"), user(steered("In dollars"))]);
+});
+
+test("the turn a message starts once the running one is over asks for the model picked with it", async () => {
+  const reply = gate();
+  const models = [];
+  const c = chat([
+    (o) => reply.opened.then(() => models.push(o.model) && { text: "You spent $3." }),
+    (o) => models.push(o.model) && { text: "Yesterday $2." },
+  ]);
+  c.ask("What did I spend today?");
+  await until(() => c.requests.length === 1, "the reply is asked for");
+  c.ask("And yesterday?", { model: "other", effort: "high" });
+  reply.open();
+  await until(() => c.requests.length === 2, "the next turn starts");
+  await c.ended();
+  assert.deepEqual(models, ["m", "other"]);
+  assert.deepEqual([c.th.model, c.th.effort], ["other", "high"]);
 });

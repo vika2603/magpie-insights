@@ -97,14 +97,20 @@ test("a turn that runs a tool, or waits for a card, is stopped before the client
   assert.equal(await s.chats(), 2);
 });
 
+/** A magpie whose issue of a key ends once `ran` is called, which it sets as the issue starts. */
+function heldIssue() {
+  const issue = { ran: null };
+  const issueKey = ({ name }) =>
+    new Promise((r) => {
+      issue.ran = () => r({ name, key: "sk-issued0123456789" });
+    });
+  return { issue, magpie: { hasAdmin: true, issueKey } };
+}
+
 test("while a confirmed card executes, another address is refused and nothing changes; the same address is saved", async (t) => {
-  let ran = () => {};
+  const { issue, magpie } = heldIssue();
   const s = service(t, {
-    hasAdmin: true,
-    adminPost: () =>
-      new Promise((r) => {
-        ran = () => r({ body: {} });
-      }),
+    ...magpie,
     chatStream: async ({ messages }) =>
       messages.at(-1).role === "tool"
         ? { text: "Done.", toolCalls: [] }
@@ -117,7 +123,7 @@ test("while a confirmed card executes, another address is refused and nothing ch
     q: new URLSearchParams(),
     body: { thread: th.id, actionId: card.actionId, approve: "1" },
   });
-  await until(() => card.status === "running", "the card executes");
+  await until(() => issue.ran, "the card executes");
 
   const refused = await s.save(NEXT);
   assert.deepEqual(refused, {
@@ -133,8 +139,29 @@ test("while a confirmed card executes, another address is refused and nothing ch
       ["configure", ""],
     ],
   );
-  ran();
+  issue.ran();
   await confirmed;
   await until(() => !th.running, "the turn ends");
+  assert.equal((await s.save(NEXT)).body.config.url, NEXT);
+});
+
+test("a card that still executes after its chat was deleted keeps the address as well", async (t) => {
+  const { issue, magpie } = heldIssue();
+  const s = service(t, {
+    ...magpie,
+    chatStream: async () => ({
+      text: "",
+      toolCalls: [call("manage_gateway_key", { action: "issue", ttl: "1h", name: "ci" })],
+    }),
+  });
+  const th = await s.ask("issue a key");
+  await until(() => th.wait, "the turn waits for its card");
+  const body = { thread: th.id, actionId: [...th.actions.keys()][0], approve: "1" };
+  const confirmed = s.ops.table.action({ q: new URLSearchParams(), body });
+  await until(() => issue.ran, "the card executes");
+  await s.ops.table.delete({ q: new URLSearchParams(), body: { thread: th.id } });
+  assert.equal((await s.save(NEXT)).status, 400);
+  issue.ran();
+  await confirmed;
   assert.equal((await s.save(NEXT)).body.config.url, NEXT);
 });
