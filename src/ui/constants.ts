@@ -115,7 +115,7 @@ const RECORD_SORT_NAMES: Record<RecordSort, string> = {
 
 const SESSION_SORT_NAMES: Record<SessionSort, string> = {
   cost: msg("By cost"),
-  calls: msg("By turns"),
+  calls: msg("By requests"),
   maxContext: msg("By peak context"),
   recent: msg("By recent activity"),
 };

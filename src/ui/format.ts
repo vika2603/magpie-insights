@@ -8,6 +8,7 @@ import {
   fmtClock,
   fmtCompact,
   fmtCount,
+  fmtDayName,
   fmtMetric,
   fmtMoney,
   fmtMs,
@@ -19,7 +20,19 @@ import { t } from "../shared/i18n";
 import type { FilterState, LoadedPage, Stat } from "../shared/types";
 import type { UrlChanges } from "./urlState";
 
-export { fmtChange, fmtClock, fmtCompact, fmtCount, fmtMetric, fmtMoney, fmtMs, fmtPct, fmtRangeName, fmtUntil };
+export {
+  fmtChange,
+  fmtClock,
+  fmtCompact,
+  fmtCount,
+  fmtDayName,
+  fmtMetric,
+  fmtMoney,
+  fmtMs,
+  fmtPct,
+  fmtRangeName,
+  fmtUntil,
+};
 
 export const VIS_COLORS = [
   "var(--s1)",

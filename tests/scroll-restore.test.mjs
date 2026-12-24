@@ -13,7 +13,7 @@ const out = await esbuild.build({
   write: false,
   logLevel: "silent",
 });
-const { restoreScroll, holdRestore } = await import(
+const { restoreScroll } = await import(
   `data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`
 );
 
@@ -69,25 +69,9 @@ test("a restore keeps at it while the page grows to its full height, though the 
   assert.equal(page.y, 1462);
 });
 
-test("while a view holds it a restore keeps the position as its content arrives above, and ends once released", () => {
-  const page = fakePage(3000);
-  const release = holdRestore();
-  restoreScroll(900);
-  for (let i = 0; i < 100; i++) page.frame(i % 10 === 0 ? 40 : 0);
-  assert.equal(page.y, 900);
-  assert.equal(page.running(), true);
-  release();
-  release();
-  page.frame();
-  page.frame();
-  assert.equal(page.running(), false);
-  assert.equal(page.y, 900);
-});
-
 test("the reader's own scroll, key or press ends a restore, which then leaves the page where the reader put it", () => {
   for (const input of ["wheel", "touchstart", "keydown", "pointerdown"]) {
     const page = fakePage(1000);
-    const release = holdRestore();
     restoreScroll(900);
     page.frame();
     page.listeners.get(input)();
@@ -95,7 +79,6 @@ test("the reader's own scroll, key or press ends a restore, which then leaves th
     page.frame(40);
     assert.equal(page.running(), false, input);
     assert.equal(page.y, 160, input);
-    release();
   }
 });
 
@@ -126,17 +109,6 @@ test("a page too short for the place, keeping its height, is left at its end wit
   page.frame();
   page.frame();
   assert.equal(page.y, 50);
-});
-
-test("while a view holds it, a restore keeps a page too short for the place at its end until it is released", () => {
-  const page = fakePage(1330);
-  const release = holdRestore();
-  restoreScroll(3000);
-  for (let i = 0; i < 60; i++) page.frame();
-  assert.equal(page.running(), true);
-  release();
-  for (let i = 0; i < 30; i++) page.frame();
-  assert.equal(page.running(), false);
 });
 
 test("a restore whose page keeps changing without reaching the place gives up after a few seconds", () => {

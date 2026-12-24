@@ -46,6 +46,10 @@ export interface LocalUi {
   showOff: boolean;
   /** The AI page's conversation list is folded away. */
   sideFolded: boolean;
+  /** The session open in the requests view, by its id, or "". */
+  session: string;
+  /** The time of the request that session is opened at, or "" for its start. */
+  sessionAt: string;
 }
 
 export const DEFAULT_LOCAL_UI: LocalUi = {
@@ -64,6 +68,8 @@ export const DEFAULT_LOCAL_UI: LocalUi = {
   keyTab: "limited",
   showOff: false,
   sideFolded: false,
+  session: "",
+  sessionAt: "",
 };
 
 /** Each control's URL parameter and how its value is written there. */
@@ -83,6 +89,8 @@ const LOCAL_UI_PARAMS: { [K in keyof LocalUi]: [name: string, text: (value: Loca
   keyTab: ["ktab", (v) => v],
   showOff: ["off", (v) => (v ? "1" : "")],
   sideFolded: ["sb", (v) => (v ? "0" : "")],
+  session: ["sid", (v) => v],
+  sessionAt: ["st", (v) => v],
 };
 
 const localUiText = <K extends keyof LocalUi>(key: K, value: LocalUi[K]): string => LOCAL_UI_PARAMS[key][1](value);
@@ -115,6 +123,8 @@ export function readLocalUi(q: URLSearchParams): LocalUi {
     keyTab: oneOf(KEY_TABS, ktab) ? ktab : d.keyTab,
     showOff: get("showOff") === "1",
     sideFolded: get("sideFolded") === "0",
+    session: get("session"),
+    sessionAt: get("sessionAt"),
   };
 }
 
@@ -170,7 +180,9 @@ export function nextHref(current: URLSearchParams, ctx: HrefContext, changes: Ur
     const q = new URLSearchParams(current);
     set(q, changes);
     keepDock(q, ctx.view);
-    if (!("page" in changes)) q.delete("page");
+    // Other data starts at its list's first page; a change of the page's own controls leaves the list where it is.
+    const other = Object.keys(changes).some((k) => !(UI_PARAMS as readonly string[]).includes(k));
+    if (other && !("page" in changes)) q.delete("page");
     return `?${q}`;
   }
   const { tab, ...rest } = changes;

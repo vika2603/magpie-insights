@@ -1,0 +1,464 @@
+// The sessions list and, beside it, the conversation of the session open (`sid` in the address). From 1000px of width
+// the list narrows to a column and each side scrolls by itself; narrower, the conversation takes the page
+// (session-list.css). Up and Down go from session to session, and Esc closes the one open (useShortcuts.ts).
+import type React from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { NONE_KEY } from "../../shared/constants";
+import { filterValueOf } from "../../shared/filters";
+import { t } from "../../shared/i18n";
+import type { NoTextReason, SessionHead, SessionPage } from "../../shared/session";
+import type { FilterState } from "../../shared/types";
+import type { SessionPassage, SessionRow, SessionsData } from "../../shared/views";
+import { ArrowLeftIcon } from "../components/Icons";
+import { BrandDot, Card, CardNote, ErrCount, HitRate, pressable } from "../components/Primitives";
+import { SESSION_SCROLL, SessionPanel, type SessionPlace } from "../components/SessionPanel";
+import { EmptyRow, Pager, TableScroll, Th } from "../components/Table";
+import { firstDay, fmtAgo, fmtClock, fmtCompact, fmtCount, fmtDayName, fmtMoney, lastDay, magpieDate } from "../format";
+import { stopRestore } from "../scrollRestore";
+import { useTicking } from "../ticker";
+import type { UrlChanges } from "../urlState";
+import "../styles/session-list.css";
+
+/** A session is marked active for this long after its last activity. */
+const ACTIVE_MS = 2 * 60_000;
+const HOUR_MS = 3600_000;
+const COLS = 8;
+/** Characters after a passage's words that tell its place from others with the same words. */
+const PLACE_CHARS = 40;
+
+export interface SessionsBrowserProps {
+  data: SessionsData;
+  filter: FilterState | undefined;
+  /** The key figures over the list. */
+  stats: React.ReactNode;
+  /** The session open, or "", and the time of the request it is opened at. */
+  sid: string;
+  at: string;
+  /** The first page of the session the document was opened with. */
+  given?: SessionPage;
+  onGo: (changes: UrlChanges, opts?: { replace?: boolean }) => void;
+  onAskAi: (prompt: string) => void;
+}
+
+const folderName = (folder: string): string => folder.split("/").pop() || "";
+
+/** The day over a part of the list. */
+function dayText(day: string): string {
+  if (day === magpieDate()) return t("Today");
+  if (day === magpieDate(Date.now() - 24 * HOUR_MS)) return t("Yesterday");
+  return day ? fmtDayName(day) : t("Time unknown");
+}
+
+/** When a session was last active: how long ago within the hour, else the time, with its date unless `day` is above it. */
+function LastActive({ s, dated }: { s: SessionRow; dated: boolean }) {
+  const text = useTicking((now) => {
+    if (!s.lastMs) return "—";
+    if (now - s.lastMs < HOUR_MS) return fmtAgo(s.last);
+    return dated ? fmtClock(s.last) : fmtClock(s.last).slice(6);
+  });
+  return <span title={fmtClock(s.last)}>{text}</span>;
+}
+
+function ActiveDot({ at }: { at: number }) {
+  const active = useTicking((now) => now - at < ACTIVE_MS);
+  return active ? <i className="live-pulse" role="img" aria-label={t("Active now")} title={t("Active now")} /> : null;
+}
+
+/** What the session is called: its title, or without one its agent, folder and the start of its id. */
+function SessionName({ s }: { s: SessionRow }) {
+  const bare = [s.agent, folderName(s.folder), s.id.slice(0, 8)].filter(Boolean).join(" · ");
+  return (
+    <div className="sess-title">
+      <ActiveDot at={s.lastMs} />
+      <span className={s.title ? undefined : "bare"} title={[s.title || bare, s.id].join("\n")}>
+        {s.title || bare}
+      </span>
+    </div>
+  );
+}
+
+/** The line under a session's name; `wide` parts leave a narrow list, where the `narrow` one stands for a column. */
+function SessionFacts({ s, dated }: { s: SessionRow; dated: boolean }) {
+  const key = s.keyId && s.keyId !== NONE_KEY ? s.keyName : "";
+  return (
+    <div className="sess-facts" title={[s.agent, s.folder, key].filter(Boolean).join(" · ")}>
+      {s.title && s.agent && <span>{s.agent}</span>}
+      {s.title && s.folder && <span className="wide">{folderName(s.folder)}</span>}
+      {key && <span className="wide">{key}</span>}
+      <span className="narrow">
+        <LastActive s={s} dated={dated} />
+      </span>
+    </div>
+  );
+}
+
+/** Where in the conversation the words searched were said, each of them marked. */
+function Passage({ said, search }: { said: SessionPassage; search: string }) {
+  const text = `${said.before}${said.match}${said.after}`;
+  const words = search
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return (
+    <div className="sess-passage" title={text}>
+      {text.split(new RegExp(`(${words.join("|")})`, "i")).map((x, i) => (i % 2 ? <mark key={i}>{x}</mark> : x))}
+    </div>
+  );
+}
+
+function CostCell({ s, most }: { s: SessionRow; most: number }) {
+  return (
+    <div className="cost-bar-wrap">
+      <span
+        title={
+          s.estimated
+            ? t("magpie's estimate from the transcript, at list prices; this session did not go through the gateway")
+            : undefined
+        }
+      >
+        {s.estimated && "≈ "}
+        {fmtMoney(s.cost)}
+      </span>
+      <div className="cost-mini-bar">
+        <i style={{ width: `${Math.min(100, Math.max(2, (s.cost / most) * 100)).toFixed(1)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+/** Why the sessions have no titles, or those without requests are missing. */
+function whyText(why: NoTextReason): string {
+  if (why === "off")
+    return t('Titles and conversations are hidden: "Show conversation content" is off in the plugin settings.');
+  if (why === "remote")
+    return t(
+      "This magpie runs on another machine, where Insights cannot read its sessions: only those with requests are listed, without titles.",
+    );
+  return t("magpie's own list of sessions could not be read: only those with requests are listed, without titles.");
+}
+
+/** Where a session found by its words opens: at the passage shown, by more of its text than the words when it can be. */
+function placeOf(s: SessionRow | undefined, search: string, at: string): SessionPlace | undefined {
+  if (at) return { time: at };
+  if (!s?.passage) return undefined;
+  const { match, after } = s.passage;
+  const phrases = match ? [`${match}${after.replace(/…$/, "").slice(0, PLACE_CHARS)}`, match] : [search];
+  return { find: [...new Set(phrases.map((x) => x.replace(/^-+/, "").trim()))].filter(Boolean) };
+}
+
+const WHOLE_LOG: UrlChanges = { period: "all", day: null, from: null, to: null, fromAt: null, toAt: null, hours: null };
+
+/** Whether range `f` surely holds all of a session's requests, by magpie's days. */
+function holds(f: FilterState | undefined, head: SessionHead): boolean {
+  if (!f || f.range === "all") return true;
+  const [from, to] = [head.first, head.last].map((x) => magpieDate(Date.parse(x)));
+  // A range that starts or ends within a day may cut that day's requests.
+  const cutStart = ["24h", "hours", "tonight"].includes(f.range || "") || f.fromAt;
+  return (cutStart ? from > firstDay(f) : from >= firstDay(f)) && (f.toAt ? to < lastDay(f) : to <= lastDay(f));
+}
+
+const rowOf = (id: string) => document.querySelector<HTMLElement>(`[data-sess-row="${CSS.escape(id)}"]`);
+const headerBottom = (): number => document.querySelector("header.bar")?.getBoundingClientRect().bottom || 0;
+
+/**
+ * Opens a session, and keeps the reader's place as the list narrows and widens: the row picked stays where it is on
+ * screen as far as the list can scroll, and the list comes back as it was left, at the session last open.
+ */
+function useOpenSession(sid: string, onGo: SessionsBrowserProps["onGo"]) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const paneRef = useRef<HTMLDivElement | null>(null);
+  const shownRef = useRef("");
+  // The window's scroll position before the first session opened, and where the row picked was on screen.
+  const leftRef = useRef<{ y: number; rowTop: number } | null>(null);
+
+  const open = useCallback(
+    (id: string) => {
+      if (id === sid) {
+        paneRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      if (!sid) leftRef.current = { y: window.scrollY, rowTop: rowOf(id)?.getBoundingClientRect().top ?? 0 };
+      // Back closes the pane, whichever sessions were read in it.
+      onGo({ sid: id, st: null }, { replace: Boolean(sid) });
+    },
+    [sid, onGo],
+  );
+
+  useLayoutEffect(() => {
+    const was = shownRef.current;
+    shownRef.current = sid;
+    const row = rowOf(sid || was);
+    const left = leftRef.current;
+    if (!sid) {
+      leftRef.current = null;
+      if (!was) return;
+      // Before the next frame is drawn, and after the page's own restore, which it takes over.
+      const frame = requestAnimationFrame(() => {
+        stopRestore();
+        window.scrollTo(0, left?.y ?? 0);
+        const r = row?.getBoundingClientRect();
+        if (r && (r.top < headerBottom() + r.height || r.bottom > window.innerHeight))
+          row?.scrollIntoView({ block: "center" });
+        row?.focus({ preventScroll: true });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+    const list = listRef.current;
+    if (!list?.getClientRects().length) {
+      if (was !== sid && left) paneRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (!row) return;
+    if (!was && left) list.scrollTop += row.getBoundingClientRect().top - left.rowTop;
+    row.scrollIntoView({ block: was || left ? "nearest" : "center" });
+    const active = document.activeElement;
+    if (left && (active === document.body || list.contains(active))) row.focus({ preventScroll: true });
+  }, [sid]);
+
+  return { listRef, paneRef, open };
+}
+
+export function SessionsBrowser({ data: d, filter, stats, sid, at, given, onGo, onAskAi }: SessionsBrowserProps) {
+  const { listRef, paneRef, open } = useOpenSession(sid, onGo);
+  const rows = d.sessions;
+  const ranked = d.sort === "calls" || d.sort === "maxContext" ? d.sort : "cost";
+  const keep = (col: string) => (col === ranked ? " ranked" : "");
+  const byDay = d.sort === "recent";
+  const most = Math.max(0.01, ...rows.map((s) => s.cost));
+  const listed = rows.some((s) => s.id === sid);
+
+  useEffect(() => {
+    if (!sid) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const step = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[e.key];
+      if (!step || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      const target = e.target as Element;
+      const inside = listRef.current?.contains(target) || paneRef.current?.parentElement?.contains(target);
+      if ((target !== document.body && !inside) || target.closest("input, textarea, select")) return;
+      // In the conversation the arrows scroll it.
+      if (e.key.startsWith("Arrow") && paneRef.current?.contains(target)) return;
+      e.preventDefault();
+      const here = rows.findIndex((s) => s.id === sid);
+      const next = rows[here < 0 && step < 0 ? -1 : here + step];
+      if (next) open(next.id);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [sid, rows, open, listRef, paneRef]);
+
+  // A list with other sessions, not the same one read again, starts at its top.
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [d.page, d.sort, d.search]);
+
+  const notes = [
+    d.why && whyText(d.why),
+    d.said &&
+      !d.said.searched &&
+      !d.why &&
+      t("What was said could not be searched; these have the words in their title or facts."),
+    d.said?.more && t("magpie gives the {n} newest passages of a search; add a word to reach older ones.", { n: 100 }),
+  ].filter((x): x is string => Boolean(x));
+
+  const close = () => onGo({ sid: null, st: null });
+  const onRecords = (head: SessionHead) =>
+    onGo({
+      ...(holds(filter, head) ? {} : WHOLE_LOG),
+      session: filterValueOf(sid),
+      mode: "records",
+      sort: "recent",
+      q: null,
+      page: null,
+      sid: null,
+      st: null,
+    });
+
+  const headings = (s: SessionRow, prev: SessionRow | undefined) => {
+    if (!byDay) return null;
+    const crossed = s.earlier && !prev?.earlier;
+    return (
+      <>
+        {crossed && (
+          <tr className="sess-earlier">
+            <th colSpan={COLS} scope="colgroup">
+              <span>{t("Earlier than this range")}</span>
+            </th>
+          </tr>
+        )}
+        {(crossed || s.day !== prev?.day) && (
+          <tr className="sess-day">
+            <th colSpan={COLS} scope="colgroup">
+              {dayText(s.day)}
+            </th>
+          </tr>
+        )}
+      </>
+    );
+  };
+
+  const empty = d.search ? (
+    <EmptyRow cols={COLS} hint={t("Every word has to be in the session. Try fewer words, or clear the filters.")}>
+      {t("No session has these words")}
+    </EmptyRow>
+  ) : (
+    <EmptyRow cols={COLS} hint={t("Choose a longer range or clear the filters.")}>
+      {t("No sessions match")}
+    </EmptyRow>
+  );
+
+  return (
+    <Card
+      className={`sess-browser${sid ? " reading" : ""}${d.page > 1 && !sid ? " is-focus" : ""}`}
+      head={
+        !sid &&
+        (d.search ? (
+          <>
+            <b>{t('Sessions with "{words}"', { words: d.search })}</b>
+            {d.shownTotal > 0 && (
+              <CardNote
+                text={t("{n} found, whatever the range; figures are of all their requests", {
+                  n: fmtCount(d.shownTotal),
+                })}
+              />
+            )}
+          </>
+        ) : (
+          <>
+            <b>{t("Sessions list")}</b>
+            <CardNote
+              text={
+                byDay
+                  ? t("Figures are of this range, and for sessions before it of all their requests")
+                  : t("Sessions of this range, with their figures in it")
+              }
+            />
+          </>
+        ))
+      }
+    >
+      <div className="sess-list" ref={listRef}>
+        {!sid && (
+          <>
+            {!d.search && stats}
+            {notes.map((text) => (
+              <p key={text} className="sess-note">
+                {text}
+              </p>
+            ))}
+          </>
+        )}
+        <TableScroll className="sess-table" names={false}>
+          <table>
+            <thead>
+              <tr>
+                <th>{t("Session")}</th>
+                <Th className="opt" label={t("Model")} full={t("Primary model")} />
+                <th className={`n${keep("calls")}`}>{t("Requests")}</th>
+                <th className={`n${keep("cost")}`}>{t("Cost")}</th>
+                <Th className={`n opt${keep("maxContext")}`} label={t("Context")} full={t("Peak context")} />
+                <th className="n opt-col">{t("Cache hit")}</th>
+                <th className="n opt-col">{t("Failed")}</th>
+                <th className="n">{t("Last active")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((s, i) => {
+                const on = s.id === sid;
+                return (
+                  <Fragment key={s.id}>
+                    {headings(s, rows[i - 1])}
+                    <tr
+                      className={`req-row${on ? " picked" : ""}`}
+                      data-sess-row={s.id}
+                      data-focus-key={`session:${s.id}`}
+                      aria-current={on || undefined}
+                      {...pressable(() => open(s.id))}
+                      // Beside a conversation the list is one stop of the Tab order; the arrows go through it.
+                      tabIndex={listed && !on ? -1 : 0}
+                    >
+                      <td className="sess-cell">
+                        <SessionName s={s} />
+                        <SessionFacts s={s} dated={!byDay} />
+                        {s.passage && <Passage said={s.passage} search={d.search} />}
+                      </td>
+                      <td className="opt">
+                        <span
+                          className="brand-inline"
+                          title={s.modelsCount > 1 ? `${s.topModel} +${s.modelsCount - 1}` : s.topModel}
+                        >
+                          {s.topModel && <BrandDot name={s.topModel} />}
+                          <span className="mono">{s.topModel || "—"}</span>
+                          {s.modelsCount > 1 && <span className="faint">+{s.modelsCount - 1}</span>}
+                        </span>
+                      </td>
+                      <td className={`n${keep("calls")}`}>{s.calls === null ? "—" : fmtCount(s.calls)}</td>
+                      <td className={`n cost-strong${keep("cost")}`}>
+                        <CostCell s={s} most={most} />
+                      </td>
+                      <td className={`n opt${keep("maxContext")}`}>
+                        {s.maxContext === null ? "—" : fmtCompact(s.maxContext)}
+                      </td>
+                      <td className="n opt-col">
+                        <HitRate value={s.hitRate} />
+                      </td>
+                      <td className="n opt-col">
+                        <ErrCount n={s.errors} />
+                      </td>
+                      <td className="n faint">
+                        <LastActive s={s} dated={!byDay} />
+                      </td>
+                    </tr>
+                  </Fragment>
+                );
+              })}
+              {!rows.length && empty}
+            </tbody>
+          </table>
+        </TableScroll>
+        {!sid && !d.search && d.noSessionCalls > 0 && (
+          <p className="sess-note">
+            {t('Additional requests without a session ID: {n} ({cost}). View under "Requests".', {
+              n: fmtCount(d.noSessionCalls),
+              cost: fmtMoney(d.noSessionCost),
+            })}
+          </p>
+        )}
+        {d.pages > 1 && (
+          <Pager
+            page={d.page}
+            pages={d.pages}
+            label={t("Page {page} / {pages} ({total} total)", {
+              page: d.page,
+              pages: d.pages,
+              total: fmtCount(d.shownTotal),
+            })}
+            onPage={(page) => onGo({ page })}
+          />
+        )}
+      </div>
+      {sid && (
+        <div className="sess-read">
+          <button type="button" className="text sess-back" onClick={close}>
+            <ArrowLeftIcon />
+            {t("All sessions")}
+          </button>
+          <div className={SESSION_SCROLL} ref={paneRef} tabIndex={-1}>
+            <SessionPanel
+              key={sid}
+              id={sid}
+              place={placeOf(
+                rows.find((s) => s.id === sid),
+                d.search,
+                at,
+              )}
+              given={given?.id === sid ? given : undefined}
+              onClose={close}
+              onRecords={onRecords}
+              onAskAi={onAskAi}
+            />
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}

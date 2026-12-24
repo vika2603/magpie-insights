@@ -198,7 +198,11 @@ export function usePageNav(hooks: PageNavHooks) {
   const loadedAtRef = useRef(Date.now());
   const inflightRef = useRef<AbortController | null>(null);
   const cacheRef = useRef(new ViewCache());
-  useEffect(() => cacheRef.current.put(viewKey(window.location.search), stateRef.current), []);
+  // Without the session the document opened with, which the page reads afresh each time it opens it again.
+  useEffect(() => {
+    const { session: _, ...view } = stateRef.current;
+    cacheRef.current.put(viewKey(window.location.search), view);
+  }, []);
   const prefetchTimerRef = useRef<number | null>(null);
   const busyTimerRef = useRef<number | null>(null);
 

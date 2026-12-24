@@ -572,7 +572,7 @@ export const ZH: Record<string, string> = {
   "By peak context": "按峰值上下文",
   "By recent activity": "按最近活跃",
   "By cost": "按费用",
-  "By turns": "按轮次",
+  "By requests": "按请求数",
   Slowest: "最慢",
   Newest: "最新",
   "Highest cost": "最贵",
@@ -613,7 +613,6 @@ export const ZH: Record<string, string> = {
   Alias: "别名",
   "Account (raw name)": "账号（原名）",
   "Avg cost per turn": "单轮均价",
-  "Cost/turn": "单轮均价",
   Context: "上下文",
   Share: "占比",
   Enabled: "启用",
@@ -767,6 +766,7 @@ export const ZH: Record<string, string> = {
   Models: "模型",
   "{used}% · {elapsed}% elapsed": "{used}% · 时间过去 {elapsed}%",
   Close: "关闭",
+  "Close (Esc)": "关闭（Esc）",
   "Clear scope": "取消范围限定",
   "Pending actions: {n}": "当前有 {n} 项待确认操作",
   "{input}→{output} tok": "{input}→{output} tok",
@@ -905,8 +905,6 @@ export const ZH: Record<string, string> = {
   ", folder={folder}": "、目录={folder}",
   "Interrupted {status}": "中断 {status}",
   "Session ID": "会话 ID",
-  "Session & folder": "会话与目录",
-  "Low cache hit": "低命中",
   "Provider & account": "供应商与账号",
   "in {input} · out {output}": "入 {input} · 出 {output}",
   "Cooling-down accounts": "冷却中账号",
@@ -952,10 +950,9 @@ export const ZH: Record<string, string> = {
   "Ended / session": "结束 / 会话",
   Ended: "结束",
   "No detailed prompt breakdown captured for this request": "该请求未采集 Prompt 逐项拆解",
-  "Help me break down high-cost session {id} (Key={key}, primary model={model}{folder}, total cost={cost}, turns={calls}, peak context={context}), explain why it used so much, and check whether cache hit rate and context can be optimized.":
-    "请拆解高耗会话 {id}（Key={key}、主力模型={model}{folder}、累计 {cost}、{calls} 轮、峰值上下文 {context}），分析为什么消耗这么多、缓存命中与上下文有没有优化空间。",
+  "Help me break down session {id} (agent={agent}, models={models}{folder}, total cost={cost}, requests={calls}): explain what its cost went to, and check whether its cache hit rate and context can be improved.":
+    "请拆解会话 {id}（Agent={agent}、模型={models}{folder}、累计 {cost}、{calls} 次请求）：说明费用花在了哪里，并检查缓存命中率和上下文有没有优化空间。",
   "read {read} · write {write}": "读 {read} · 写 {write}",
-  "Extra long": "超长",
   "Route number": "路由号",
   "Routing decision": "路由选号",
   Routing: "路由",
@@ -964,7 +961,6 @@ export const ZH: Record<string, string> = {
   "Skipped candidate accounts ({n})": "跳过的候选账号（{n}）",
   Running: "运行中",
   "Recent routing samples": "近期路由样本",
-  "Clear the search or the filters.": "可清除搜索词或筛选条件。",
   "No sessions match": "没有符合条件的会话",
   "In-progress requests": "进行中请求",
   "Selected account": "选中账号",
@@ -978,9 +974,33 @@ export const ZH: Record<string, string> = {
   "TTFT / duration": "首字 / 耗时",
   "Sessions: {n}": "会话 {n}",
   "Sessions list": "会话列表",
-  "Figures are of this range, for sessions before it of all their requests; click a row to read its conversation":
-    "数据为本时段内的请求，更早的会话为其全部请求；点一行阅读该会话的对话",
-  "Click a row to read its conversation": "点一行阅读该会话的对话",
+  "Figures are of this range, and for sessions before it of all their requests":
+    "数据为本时段内的请求，更早的会话为其全部请求",
+  "Sessions of this range, with their figures in it": "本时段内的会话，数据为时段内的请求",
+  'Sessions with "{words}"': "包含“{words}”的会话",
+  "{n} found, whatever the range; figures are of all their requests": "共 {n} 个，不限时段；数据为各会话的全部请求",
+  "No session has these words": "没有会话包含这些词",
+  "Every word has to be in the session. Try fewer words, or clear the filters.":
+    "会话需要包含每一个词。可减少搜索词，或清除筛选条件。",
+  "Choose a longer range or clear the filters.": "可选择更长的时段，或清除筛选条件。",
+  "Searching titles and conversations…": "正在搜索标题和对话内容…",
+  "What was said could not be searched; these have the words in their title or facts.":
+    "对话内容暂时无法搜索，以下会话的标题、目录、模型等信息包含这些词。",
+  "magpie gives the {n} newest passages of a search; add a word to reach older ones.":
+    "magpie 每次搜索只给出最新的 {n} 处内容，增加搜索词可找到更早的。",
+  "Earlier than this range": "早于本时段",
+  "Time unknown": "时间未知",
+  "Active now": "正在活跃",
+  "All sessions": "全部会话",
+  "magpie's estimate from the transcript, at list prices; this session did not go through the gateway":
+    "magpie 按对话记录和标价估算的费用，这个会话没有经过网关",
+  'Titles and conversations are hidden: "Show conversation content" is off in the plugin settings.':
+    "标题和对话内容已隐藏：插件设置中的“显示对话内容”已关闭。",
+  "This magpie runs on another machine, where Insights cannot read its sessions: only those with requests are listed, without titles.":
+    "这个 magpie 运行在另一台机器上，洞察无法读取它的会话，因此只列出有请求记录的会话，且没有标题。",
+  "magpie's own list of sessions could not be read: only those with requests are listed, without titles.":
+    "无法读取 magpie 的会话列表，因此只列出有请求记录的会话，且没有标题。",
+  "Open in the conversation": "在对话中打开",
   "Search titles and conversations": "搜索标题和对话内容",
   "Cost estimated from the transcript": "费用按对话记录估算",
   " ({tokens} total / {window} window · turns: {turns})": "（共 {tokens} / 窗口 {window} · {turns} 轮）",
@@ -1621,8 +1641,8 @@ export const ZH: Record<string, string> = {
   "Recorded requests {from}–{to} of {n}": "第 {from}–{to} 条录制的请求，共 {n} 条",
   "Conversation of session {id}": "会话 {id} 的对话",
   "Whole session": "整个会话",
-  "Here the page reaches Insights only by loading again, so it cannot read conversations; open Insights in magpie's desktop window to read them.":
-    "此处页面只能通过重新加载访问洞察，无法读取对话；请在 magpie 桌面窗口中打开洞察阅读。",
+  "Here the page reaches Insights only by loading again, so it reads no further than the start of a conversation; open Insights in magpie's desktop window to read the rest.":
+    "此处页面只能通过重新加载访问洞察，因此只能显示对话的开头；请在 magpie 桌面窗口中打开洞察阅读其余部分。",
   "Find a phrase in the messages": "在消息中查找短语",
   "Finding…": "查找中…",
   Find: "查找",

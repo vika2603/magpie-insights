@@ -31,12 +31,6 @@ export function keepFor(key: string, value: unknown): void {
   }
 }
 
-/** Drops what the step on screen kept under each key that starts with `prefix`. */
-export function forgetFor(prefix: string): void {
-  const start = keyOf(shown.id, prefix);
-  for (const k of [...kept.keys()]) if (k.startsWith(start)) kept.delete(k);
-}
-
 /** Drops what every step kept. */
 export function forgetSteps(): void {
   kept.clear();

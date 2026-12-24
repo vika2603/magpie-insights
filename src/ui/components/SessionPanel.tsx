@@ -1,8 +1,7 @@
-// A session's conversation, in a panel under its row of the sessions list: what was asked, what the agent answered
-// and which tools it ran, read page by page (format=session, src/server/sessions.ts). One row is open at a time; the
-// row clicked keeps its place on screen, and Esc or Collapse closes the panel and gives the row the focus. Each
-// subagent of a recorded session opens its own conversation in a fold where it began. Back or Forward to a step shows
-// the panel open there as it was left (stepMemory.ts); any other visit reads it afresh.
+// A session's conversation, in the pane beside the sessions list (views/SessionsBrowser.tsx): what was asked, what the
+// agent answered and which tools it ran, read page by page (format=session, src/server/sessions.ts). Each subagent of a
+// recorded session opens its own conversation in a fold where it began. Back or Forward to a step shows the panel open
+// there as it was left (stepMemory.ts); any other visit reads it afresh.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { requestsText } from "../../shared/causes";
 import { t } from "../../shared/i18n";
@@ -15,13 +14,10 @@ import type {
   SessionTurn,
 } from "../../shared/session";
 import { fmtCount, fmtDuration, fmtMoney } from "../format";
-import { useRestoreHold } from "../scrollRestore";
 import { keepFor, restoredFor } from "../stepMemory";
 import { call, failureMessage, mode } from "../transport";
-import { SearchIcon } from "./Icons";
-import { imeKey } from "./Primitives";
-import { buildRows, CutHitNote, FOOT_COLLAPSE, LONG_CHARS, PanelCtx, PartRow, type Row, TurnRow } from "./SessionParts";
-import { headerBottom, type Kept, panelKey, sessionPanelId } from "./useSessionRows";
+import { SearchIcon, SparkleIcon } from "./Icons";
+import { buildRows, CutHitNote, LONG_CHARS, PanelCtx, PartRow, type Row, TurnRow } from "./SessionParts";
 import "../styles/session.css";
 
 /* ------------------------------ Panel ------------------------------ */
@@ -49,7 +45,15 @@ function whyText(why: NoTextReason): string {
   }
 }
 
-export interface Loaded {
+/** The pane a session's conversation scrolls in. */
+export const SESSION_SCROLL = "sess-scroll";
+
+/** Room left over a message brought into view, in pixels. */
+const HIT_GAP = 12;
+/** How long a session stays open before it is read, so that those passed over with the arrow keys are not. */
+const PASSED_MS = 100;
+
+interface Loaded {
   source: SessionPage["source"];
   why?: NoTextReason;
   head: SessionHead;
@@ -84,19 +88,56 @@ function readOnFrom(v: Loaded): number | null {
   return last ? last.at + 1 : null;
 }
 
+/** What a panel shows, kept for Back and Forward to return to (stepMemory.ts). */
+interface Kept {
+  view: Loaded;
+  find: string;
+  hit?: number;
+  hitCut?: boolean;
+  /** Keys of the folds and long texts open. */
+  open: Set<string>;
+  /** How far its pane is scrolled. */
+  top: number;
+}
+
+/** Where a conversation opens, when not at its start. */
+export interface SessionPlace {
+  /** At words said in it: phrases tried in turn until one is found. */
+  find?: string[];
+  /** At the question a request made at this time belongs to. */
+  time?: string;
+}
+
 export interface SessionPanelProps {
   id: string;
   /** A subagent of the session: the panel then shows its recorded requests alone, in its parent's panel. */
   agent?: string;
-  rowKey?: string;
-  onClose?: (key: string) => void;
+  place?: SessionPlace;
+  /** The session's first page, when the page came with it. */
+  given?: SessionPage;
+  onClose?: () => void;
   /** Shows the session's requests in the request log. */
-  onRecords?: () => void;
+  onRecords?: (head: SessionHead) => void;
+  onAskAi?: (prompt: string) => void;
 }
 
-export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }: SessionPanelProps) {
+/** What the AI is asked about the session. */
+const askText = (id: string, head: SessionHead): string =>
+  t(
+    "Help me break down session {id} (agent={agent}, models={models}{folder}, total cost={cost}, requests={calls}): explain what its cost went to, and check whether its cache hit rate and context can be improved.",
+    {
+      id,
+      agent: head.agent || "—",
+      models: head.models.join(", ") || "—",
+      folder: head.folder ? t(", folder={folder}", { folder: head.folder }) : "",
+      cost: fmtMoney(head.cost),
+      calls: fmtCount(head.calls),
+    },
+  );
+
+export function SessionPanel({ id, agent = "", place, given, onClose, onRecords, onAskAi }: SessionPanelProps) {
   const nested = agent !== "";
-  const keyOfPanel = panelKey(id, agent);
+  const keyOfPanel = `session-panel\n${id}\n${agent}`;
   const [was] = useState(() => restoredFor<Kept>(keyOfPanel));
   const [view, setView] = useState<Loaded | null>(was?.view ?? null);
   const [error, setError] = useState("");
@@ -105,9 +146,6 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
     if (!was) return "first";
     return readOnFrom(was.view) === null ? "" : "more";
   });
-  // A restore of the page's scroll position waits while the panel reads. A panel given back draws its kept pages in
-  // its first draw and is busy from then until it has read on past them.
-  useRestoreHold(busy !== "");
   const [find, setFind] = useState(was?.find ?? "");
   const [hit, setHit] = useState(was?.hit);
   const [hitCut, setHitCut] = useState(was?.hitCut ?? false);
@@ -122,6 +160,7 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
   // The first item shown before earlier pages are put above it, and where it was on screen.
   const keepRef = useRef<{ el: Element; top: number } | null>(null);
   const toTopRef = useRef(false);
+  const topRef = useRef(was?.top ?? 0);
   const sourceRef = useRef<SessionPage["source"]>("timeline");
   sourceRef.current = view?.source ?? "timeline";
 
@@ -144,18 +183,54 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
     [id, agent],
   );
 
+  /** Shows a page that starts near the message asked for, `hit`, which holds `words` when they were searched. */
+  const showAt = useCallback(
+    (page: SessionPage, words = "") => {
+      const next = loadedOf(page);
+      // The message found shows whole where the words lie past its start or past where it is cut.
+      const found = words
+        ? buildRows(next.parts, next.turns, new Map()).find((r) => r.part.at === page.hit)
+        : undefined;
+      const at = found ? found.part.text.toLowerCase().indexOf(words.toLowerCase()) : -1;
+      if (found && (page.hitCut || at + words.length > LONG_CHARS)) ctx.open.add(`${found.key}:all`);
+      toTopRef.current = page.hit !== undefined;
+      setHit(page.hit);
+      setHitCut(Boolean(page.hitCut));
+      setListSeq((n) => n + 1);
+      setView((v) => ({ ...next, head: v?.head ?? next.head }));
+    },
+    [ctx],
+  );
+
+  // Where the panel opened first; it stays there whatever its row says later.
+  const [openAt] = useState({ place, given });
+
   const first = useCallback(async () => {
     setBusy("first");
     setError("");
-    if ((await mode()) === "navigate") {
-      setNav(true);
-      setBusy("");
-      return;
+    const navigates = (await mode()) === "navigate";
+    setNav(navigates);
+    const phrases = openAt.place?.find ?? [];
+    if (openAt.given && (navigates || !phrases.length)) showAt(openAt.given);
+    else if (!navigates && phrases.length) {
+      let words = "";
+      let page: SessionPage | null = null;
+      for (words of phrases) {
+        page = await ask({ find: words });
+        if (page?.found !== false) break;
+      }
+      if (page) {
+        setFind(words);
+        setMiss(page.found === false);
+        showAt(page, words);
+      }
+    } else if (!navigates) {
+      const time = openAt.place?.time;
+      const page = await ask({ ...(agent ? { src: "recording" } : {}), ...(time ? { time } : {}) });
+      if (page) showAt(page);
     }
-    const page = await ask(agent ? { src: "recording" } : {});
-    if (page) setView(loadedOf(page));
     setBusy("");
-  }, [ask, agent]);
+  }, [ask, agent, openAt, showAt]);
 
   /** The page after those loaded, from position `from`, put after them. */
   const loadAfter = useCallback(
@@ -187,14 +262,35 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
   // A panel given back by Back or Forward reads on from where it ended, so that a session still going is current.
   useEffect(() => {
     const from = was ? readOnFrom(was.view) : null;
-    if (!was) void first();
+    let timer = 0;
+    if (!was) timer = window.setTimeout(() => void first(), agent || openAt.given ? 0 : PASSED_MS);
     else if (from !== null) void loadAfter(was.view.source, from);
-    return () => acRef.current?.abort();
-  }, [first, loadAfter, was]);
+    return () => {
+      window.clearTimeout(timer);
+      acRef.current?.abort();
+    };
+  }, [first, loadAfter, was, agent, openAt]);
 
+  const keptRef = useRef<Kept | null>(null);
   useEffect(() => {
-    if (view) keepFor(keyOfPanel, { view, find, hit, hitCut, open: ctx.open });
+    if (!view) return;
+    keptRef.current = { view, find, hit, hitCut, open: ctx.open, top: topRef.current };
+    keepFor(keyOfPanel, keptRef.current);
   }, [keyOfPanel, view, find, hit, hitCut, ctx]);
+
+  const scroller = () => rootRef.current?.closest<HTMLElement>(`.${SESSION_SCROLL}`);
+  // The pane opens where the panel was left, and remembers how far it is scrolled.
+  useLayoutEffect(() => {
+    const box = scroller();
+    if (nested || !box) return;
+    box.scrollTop = topRef.current;
+    const keep = () => {
+      topRef.current = box.scrollTop;
+      if (keptRef.current) keptRef.current.top = box.scrollTop;
+    };
+    box.addEventListener("scroll", keep, { passive: true });
+    return () => box.removeEventListener("scroll", keep);
+  }, [nested]);
 
   const more = () => {
     if (view && view.next !== null) void loadAfter(view.source, view.next);
@@ -236,18 +332,7 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
     setMiss(false);
     const page = await ask({ src: view.source, find: words });
     if (page?.found === false) setMiss(true);
-    else if (page) {
-      const next = { ...loadedOf(page), head: view.head };
-      // The message found shows whole where the words lie past its start or past where it is cut.
-      const found = buildRows(next.parts, next.turns, new Map()).find((r) => r.part.at === page.hit);
-      const at = found ? found.part.text.toLowerCase().indexOf(words.toLowerCase()) : -1;
-      if (found && (page.hitCut || at + words.length > LONG_CHARS)) ctx.open.add(`${found.key}:all`);
-      toTopRef.current = true;
-      setHit(page.hit);
-      setHitCut(Boolean(page.hitCut));
-      setListSeq((n) => n + 1);
-      setView(next);
-    }
+    else if (page) showAt(page, words);
     setBusy("");
   };
 
@@ -282,19 +367,19 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
     [id, agent],
   );
 
-  // Pages put above keep what was on screen where it was; a found place is brought under the page's header.
+  // Pages put above keep what was on screen where it was; a message asked for is brought to the pane's top.
   useLayoutEffect(() => {
+    const box = scroller();
     const keep = keepRef.current;
     keepRef.current = null;
     if (keep?.el.isConnected) {
       const moved = keep.el.getBoundingClientRect().top - keep.top;
-      if (Math.abs(moved) > 0.5) window.scrollBy(0, moved);
+      if (box && Math.abs(moved) > 0.5) box.scrollTop += moved;
     }
     if (toTopRef.current) {
       toTopRef.current = false;
       const el = listRef.current?.querySelector(".sp-item.hit") ?? listRef.current;
-      const top = el?.getBoundingClientRect().top;
-      if (top !== undefined) window.scrollBy(0, top - headerBottom() - 12);
+      if (box && el) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - HIT_GAP;
     }
   });
 
@@ -318,18 +403,12 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
       range = t("Requests {from}–{to} of {n}", { ...span, n: fmtCount(view.total ?? 0) });
     else range = t("Recorded requests {from}–{to} of {n}", { ...span, n: fmtCount(view.total ?? 0) });
   }
-  const collapse = onClose && (
-    <button type="button" className="text" onClick={() => onClose(rowKey)}>
-      {t("Collapse")}
-    </button>
-  );
 
   return (
     <PanelCtx.Provider value={ctx}>
       <div
         ref={rootRef}
         className={`sp${nested ? " nested" : ""}`}
-        id={nested ? undefined : sessionPanelId(rowKey)}
         role="region"
         aria-label={
           nested
@@ -338,12 +417,6 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
         }
         aria-busy={busy !== ""}
         tabIndex={-1}
-        onKeyDown={(e) => {
-          if (!onClose || e.key !== "Escape" || imeKey(e.nativeEvent)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          onClose(rowKey);
-        }}
       >
         {!nested && (
           <div className="sp-head">
@@ -378,26 +451,40 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
               )}
             </div>
             <div className="sp-actions">
-              {onRecords && (
-                <button type="button" className="text" onClick={onRecords}>
+              {head && head.calls !== null && onRecords && (
+                <button type="button" className="text" onClick={() => onRecords(head)}>
                   {t("View all requests in this session")}
                 </button>
               )}
-              {collapse}
+              {head && onAskAi && (
+                <button
+                  type="button"
+                  className="text icon-btn"
+                  title={t("Break down with AI")}
+                  aria-label={t("Break down with AI")}
+                  onClick={() => onAskAi(askText(id, head))}
+                >
+                  <SparkleIcon />
+                </button>
+              )}
+              {onClose && (
+                <button
+                  type="button"
+                  className="text icon-btn sp-close"
+                  title={t("Close (Esc)")}
+                  aria-label={t("Close")}
+                  onClick={onClose}
+                >
+                  ×
+                </button>
+              )}
             </div>
           </div>
         )}
 
-        {nav && (
-          <p className="sp-note">
-            {t(
-              "Here the page reaches Insights only by loading again, so it cannot read conversations; open Insights in magpie's desktop window to read them.",
-            )}
-          </p>
-        )}
         {view?.why && <p className="sp-note">{whyText(view.why)}</p>}
 
-        {view?.canFind && !nested && (
+        {view?.canFind && !nested && !nav && (
           <form
             className="sp-find"
             onSubmit={(e) => {
@@ -430,7 +517,7 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
           </form>
         )}
 
-        {view && view.start > 0 && (
+        {view && view.start > 0 && !nav && (
           <button type="button" className="text sp-page" disabled={busy !== ""} onClick={() => void earlier()}>
             {busy === "earlier" ? t("Loading…") : t("Load earlier")}
           </button>
@@ -470,16 +557,22 @@ export function SessionPanel({ id, agent = "", rowKey = "", onClose, onRecords }
           </p>
         )}
 
+        {nav && view?.next !== null && (
+          <p className="sp-note">
+            {t(
+              "Here the page reaches Insights only by loading again, so it reads no further than the start of a conversation; open Insights in magpie's desktop window to read the rest.",
+            )}
+          </p>
+        )}
+
         {view && (
           <div className="sp-foot">
-            {view.next !== null && (
+            {view.next !== null && !nav && (
               <button type="button" className="text action sp-page" disabled={busy !== ""} onClick={more}>
                 {busy === "more" ? t("Loading…") : t("Load more")}
               </button>
             )}
             {range && <span className="sp-range">{range}</span>}
-            <span className="grow" />
-            {shown.length > FOOT_COLLAPSE && collapse}
           </div>
         )}
       </div>

@@ -1,0 +1,230 @@
+/* The sessions list and the conversation beside it (views/SessionsBrowser.tsx). */
+
+/* The title takes the room the figures leave and is cut there, whatever its length. */
+.sess-table tr > :first-child {
+  width: 100%;
+}
+.sess-table td.sess-cell {
+  max-width: 0;
+  min-width: 160px;
+}
+.sess-title,
+.sess-facts {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sess-title {
+  font-size: 12.5px;
+  font-weight: calc(550 + var(--ui-shift, 0));
+  color: var(--fg);
+}
+.sess-title .bare {
+  font-weight: 400;
+  color: var(--fg-2);
+}
+.sess-title > .live-pulse {
+  animation: none;
+}
+.sess-facts {
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.sess-facts > span + span::before {
+  content: " · ";
+}
+.sess-facts > .narrow {
+  display: none;
+}
+.sess-passage {
+  display: -webkit-box;
+  margin-top: 3px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--fg-2);
+}
+.sess-passage mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--fg);
+}
+
+.sess-table tbody > .sess-day:first-child > th {
+  padding-top: 8px;
+}
+/* A day's heading, and the line after the range's last session */
+.subscription-card .sess-table .sess-day > th {
+  padding: 14px 0 5px;
+  font-size: 11.5px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--fg-2);
+}
+.subscription-card .sess-table .sess-earlier > th {
+  padding: 18px var(--row-pad, 0px) 0 0;
+  border-bottom: 0;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+}
+.sess-earlier span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sess-earlier span::before,
+.sess-earlier span::after {
+  content: "";
+  flex: 1;
+  border-top: 1px dashed var(--line);
+}
+
+.sess-note {
+  margin: 8px 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* Columns leave as the list gets narrower: .opt-col below 980px (tables.css), then the model and the context, then, on
+   a phone and beside a conversation, all but the title and the figure the sessions rank by. */
+@container (max-width: 760px) {
+  .sess-table .opt:not(.ranked) {
+    display: none;
+  }
+}
+@container (max-width: 560px) {
+  :is(.sess-table > .scroll, .sess-table > .tbl-head > .tbl-head-view) > table > * > tr > :not(:first-child, .ranked) {
+    display: none;
+  }
+  :is(.sess-table > .scroll, .sess-table > .tbl-head > .tbl-head-view) > table > * > tr > .ranked {
+    padding-right: var(--row-pad, 0px);
+  }
+  .sess-facts > .wide {
+    display: none;
+  }
+  .sess-facts > .narrow {
+    display: inline;
+  }
+  .sess-facts > .wide:first-child ~ .narrow::before {
+    content: none;
+  }
+}
+
+.sess-back {
+  display: none;
+}
+
+/* ---- A session open: the page as tall as the window, the list and the conversation each scrolling by itself ---- */
+html:has(.sess-browser.reading),
+body:has(.sess-browser.reading) {
+  height: 100%;
+}
+body:has(.sess-browser.reading) {
+  padding-bottom: 12px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+body:has(.sess-browser.reading) #app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+body:has(.sess-browser.reading) :is(header.bar, .view-bar, .req-bar, .notice) {
+  flex: none;
+}
+body:has(.sess-browser.reading) .foot {
+  display: none;
+}
+.view-stage:has(> .sess-browser.reading) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* the margins around the bar, which no longer collapse here, come to what they were, so that nothing over the list moves */
+.view-stage:has(> .sess-browser.reading) > .req-bar {
+  margin-block: 2px 0;
+}
+.sess-browser.reading {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 0;
+  overflow: hidden;
+}
+.reading > .sess-list {
+  /* the list's header row sticks to its own top, not under the page's header */
+  --bar-h: 0px;
+  /* the rows' shades reach the column's edges, and their text keeps off them */
+  --row-pad: 12px;
+  flex: none;
+  width: 320px;
+  padding: 0 0 10px;
+  box-sizing: border-box;
+  border-right: 1px solid var(--line-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.reading .req-row.picked:hover td {
+  background: var(--sel);
+}
+/* a row brought into view stays clear of the header row and the list's end */
+.reading .req-row {
+  scroll-margin: 36px 0 12px;
+}
+.reading > .sess-list :is(.sess-note, .pager) {
+  margin-inline: 12px;
+}
+.reading .sess-table > div > table > * > tr > :first-child,
+.reading .sess-table > .tbl-head table > thead > tr > :first-child {
+  padding-left: var(--row-pad);
+}
+.reading > .sess-list .pager {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.sess-read {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sess-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px max(12px, min(var(--coai-room, 0px) - 12px, 40vh));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+
+@media (max-width: 999.98px) {
+  body:has(.sess-browser.reading) :is(.view-bar, .req-bar, .notice),
+  .reading > .sess-list {
+    display: none;
+  }
+  .sess-browser.reading {
+    margin-top: 10px;
+  }
+  .sess-back {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 4px;
+    min-height: 32px;
+    margin: 4px 6px 0;
+  }
+  .reading .sp-close {
+    display: none;
+  }
+}

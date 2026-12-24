@@ -193,11 +193,21 @@ export function ViewStage({
 
   if (isLoaded(state, "requests")) {
     const live = state.data.mode === "live";
+    const asked = busy && state.data.mode === "sessions" ? new URLSearchParams(loading?.search) : null;
     return (
       <div {...stageProps()} key="requests">
         {viewBar("requests", live)}
         {!live && dataNotices}
-        <RequestsPane state={state} onGo={onGo} onAskAi={onAskAi} onCopy={copyText} onRefresh={refreshShown} />
+        <RequestsPane
+          state={state}
+          sid={localUi.session}
+          sessionAt={localUi.sessionAt}
+          searching={(asked?.get("mode") !== "records" && asked?.get("q")) || ""}
+          onGo={onGo}
+          onAskAi={onAskAi}
+          onCopy={copyText}
+          onRefresh={refreshShown}
+        />
       </div>
     );
   }

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { accountForAi } from "../../shared/accountNames";
 import { MESSAGE_CHARS } from "../../shared/constants";
-import { filterValueName, filterValueOf, optionsOf } from "../../shared/filters";
+import { filterValueName, optionsOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { LoadedPage } from "../../shared/types";
 import type { LiveRoute } from "../../shared/views";
@@ -9,19 +9,23 @@ import { accountLabel, accountTip, pageNames } from "../accountNames";
 import { AccountName } from "../components/AccountName";
 import { SegGroup } from "../components/Controls";
 import { CopyIcon, ExpandCaret, SearchIcon, SparkleIcon } from "../components/Icons";
-import { Badge, BrandDot, Card, CardNote, ErrCount, HitRate, imeKey, pressable } from "../components/Primitives";
-import { SessionPanel } from "../components/SessionPanel";
+import { Badge, Card, CardNote, HitRate, imeKey, pressable } from "../components/Primitives";
 import { EmptyRow, Pager, PhoneFigs, TableScroll, Th } from "../components/Table";
-import { useSessionRows } from "../components/useSessionRows";
 import { RECORD_SORT_ITEMS, SESSION_SORT_ITEMS } from "../constants";
-import { fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtMs, fmtPct, fmtUntil } from "../format";
+import { fmtClock, fmtCompact, fmtCount, fmtMoney, fmtMs, fmtPct, fmtUntil } from "../format";
 import { usePoll } from "../poll";
 import type { UrlChanges } from "../urlState";
 import { dotClass, LiveMsCell, LiveRouteDetail, LiveTokCell } from "./LiveRoutes";
+import { SessionsBrowser } from "./SessionsBrowser";
 
 export interface RequestsViewProps {
   state: LoadedPage<"requests">;
-  onGo: (changes: UrlChanges) => void;
+  /** The session open beside the sessions list, or "", and the time of the request it is opened at. */
+  sid: string;
+  sessionAt: string;
+  /** The words a search of the sessions under way looks for, or "". */
+  searching: string;
+  onGo: (changes: UrlChanges, opts?: { replace?: boolean }) => void;
   onAskAi: (prompt: string) => void;
   onCopy: (text: string, btn: HTMLElement | null, what: string) => void;
   /** Fetches the view again in place, as live traffic does while it is shown. */
@@ -30,16 +34,22 @@ export interface RequestsViewProps {
 
 const LIVE_POLL_MS = 5000;
 
-const contextOf = (tokens: number | null): string => (tokens === null ? "—" : fmtCompact(tokens));
-
-export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: RequestsViewProps) {
+export function RequestsView({
+  state,
+  sid,
+  sessionAt,
+  searching,
+  onGo,
+  onAskAi,
+  onCopy,
+  onRefresh,
+}: RequestsViewProps) {
   const d = state.data;
   usePoll(d.mode === "live", LIVE_POLL_MS, onRefresh);
   const k = d.kpi;
   const [searchInput, setSearchInput] = useState(d.search);
   const [openReqKey, setOpenReqKey] = useState("");
   const [openLiveId, setOpenLiveId] = useState("");
-  const sess = useSessionRows();
 
   useEffect(() => {
     setSearchInput(d.search);
@@ -58,7 +68,7 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
           ["live", liveLabel],
         ]}
         current={d.mode}
-        onSelect={(id) => onGo({ mode: id, sort: null, page: null })}
+        onSelect={(id) => onGo({ mode: id, sort: null, page: null, sid: null, st: null })}
       />
       {d.mode !== "live" && (
         <SegGroup
@@ -88,10 +98,17 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
           }}
         />
       </label>
-      {d.search && (
-        <button type="button" className="text" onClick={() => onGo({ q: null, page: null })}>
-          {t("Clear search")}
-        </button>
+      {searching ? (
+        <span className="req-searching" role="status">
+          <i className="ai-spinner" aria-hidden="true" />
+          {t("Searching titles and conversations…")}
+        </span>
+      ) : (
+        d.search && (
+          <button type="button" className="text" onClick={() => onGo({ q: null, page: null })}>
+            {t("Clear search")}
+          </button>
+        )
       )}
     </div>
   );
@@ -333,236 +350,26 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
     </div>
   );
 
-  if (d.mode === "sessions") {
-    const maxSessCost = Math.max(0.01, ...d.sessions.map((x) => x.cost || 0));
-    // The column a phone shows beside each session (.phone-list): the one the sessions rank by, else, ranked by recent
-    // activity, whose time is under the session's id, the cost.
-    const ranked = d.sort === "calls" || d.sort === "maxContext" ? d.sort : "cost";
-    const keep = (col: string) => (col === ranked ? " phone-keep" : "");
+  if (d.mode === "sessions")
     return (
       <>
         {bar}
-        <Card
-          className={d.page > 1 ? "is-focus" : ""}
-          head={
-            <>
-              <b>{t("Sessions list")}</b>
-              <CardNote
-                text={
-                  d.search
-                    ? t("Click a row to read its conversation")
-                    : t(
-                        "Figures are of this range, for sessions before it of all their requests; click a row to read its conversation",
-                      )
-                }
-              />
-            </>
-          }
-        >
-          {stats}
-          <TableScroll className="phone-list">
-            <table>
-              <thead>
-                <tr>
-                  <th>{t("Session & folder")}</th>
-                  <th>{t("Key & agent")}</th>
-                  <Th label={t("Model")} full={t("Primary model")} />
-                  <th className={`n${keep("calls")}`}>{t("Turns")}</th>
-                  <Th className={`n${keep("cost")}`} label={t("Cost")} full={t("Total cost")} />
-                  <Th className="n" label={t("Cost/turn")} full={t("Avg cost per turn")} />
-                  <Th className={`n${keep("maxContext")}`} label={t("Context")} full={t("Peak context")} />
-                  <th className="n opt-col">{t("Cache hit")}</th>
-                  <th className="n opt-col">{t("Failed")}</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {d.sessions.length ? (
-                  d.sessions.map((s) => {
-                    const ask = t(
-                      "Help me break down high-cost session {id} (Key={key}, primary model={model}{folder}, total cost={cost}, turns={calls}, peak context={context}), explain why it used so much, and check whether cache hit rate and context can be optimized.",
-                      {
-                        id: s.id,
-                        key: s.keyName || "—",
-                        model: s.topModel,
-                        folder: s.folder ? t(", folder={folder}", { folder: s.folder }) : "",
-                        cost: fmtMoney(s.cost),
-                        calls: fmtCount(s.calls),
-                        context: contextOf(s.maxContext),
-                      },
-                    );
-                    const costRatio = Math.min(100, Math.max(2, ((s.cost || 0) / maxSessCost) * 100));
-                    const open = sess.open === s.id;
-                    const figs: [string, string, React.ReactNode, boolean?][] = [
-                      ["key", t("Key & agent"), [s.keyName, s.agent].filter(Boolean).join(" · "), true],
-                      [
-                        "model",
-                        t("Model"),
-                        s.modelsCount > 1 ? `${s.topModel} +${s.modelsCount - 1}` : s.topModel,
-                        true,
-                      ],
-                      ["calls", t("Turns"), fmtCount(s.calls)],
-                      ["cost", t("Cost"), fmtMoney(s.cost)],
-                      ["avgCost", t("Cost/turn"), s.avgCost === null ? "—" : fmtMoney(s.avgCost)],
-                      ["maxContext", t("Context"), contextOf(s.maxContext)],
-                      ["hitRate", t("Cache hit"), <HitRate key="hit" value={s.hitRate} />],
-                      ["errors", t("Failed"), <ErrCount key="err" n={s.errors} />],
-                    ];
-                    return (
-                      <React.Fragment key={s.id}>
-                        <tr className={`req-row${open ? " picked" : ""}`} {...sess.rowProps(s.id)}>
-                          <td className="sess-cell">
-                            <ExpandCaret open={open} />
-                            <span className="cut">
-                              <span className="sess-id" title={s.title ? `${s.title}\n${s.id}` : s.id}>
-                                {s.title || s.id}
-                              </span>
-                              {s.folder && (
-                                <>
-                                  {" "}
-                                  <span className="folder-tag" title={s.folder}>
-                                    {s.folder}
-                                  </span>
-                                </>
-                              )}
-                            </span>
-                            <div className="faint">
-                              {fmtDuration(s.durationMs)} · {fmtClock(s.last)}
-                              {s.passage && (
-                                <div className="clip">
-                                  {s.passage.before}
-                                  <mark>{s.passage.match}</mark>
-                                  {s.passage.after}
-                                </div>
-                              )}
-                            </div>
-                          </td>
-                          <td className="cell-name">
-                            <span className="cut">
-                              <span className="clip" title={s.keyName}>
-                                {s.keyName}
-                              </span>
-                            </span>
-                            {s.agent && <div className="faint">{s.agent}</div>}
-                          </td>
-                          <td>
-                            <span className="cut">
-                              <span
-                                className="brand-inline"
-                                title={s.modelsCount > 1 ? `${s.topModel} +${s.modelsCount - 1}` : s.topModel}
-                              >
-                                <BrandDot name={s.topModel} />
-                                <span className="mono">{s.topModel}</span>
-                                {s.modelsCount > 1 && <span className="faint">+{s.modelsCount - 1}</span>}
-                              </span>
-                            </span>
-                          </td>
-                          <td className={`n${keep("calls")}`}>
-                            {fmtCount(s.calls)}
-                            {(s.errors ?? 0) > 0 && (
-                              <div className="tok-sub narrow-only bad">
-                                {t("{n} failed", { n: fmtCount(s.errors) })}
-                              </div>
-                            )}
-                          </td>
-                          <td className={`n cost-strong${keep("cost")}`}>
-                            <div className="cost-bar-wrap">
-                              <span title={s.estimated && t("Cost estimated from the transcript")}>
-                                {s.estimated && "≈ "}
-                                {fmtMoney(s.cost)}
-                              </span>
-                              <div className="cost-mini-bar">
-                                <i style={{ width: `${costRatio.toFixed(1)}%` }} />
-                              </div>
-                            </div>
-                          </td>
-                          <td className="n">{s.avgCost === null ? "—" : fmtMoney(s.avgCost)}</td>
-                          <td className={`n${keep("maxContext")}`}>
-                            {contextOf(s.maxContext)}
-                            {(s.maxContext ?? 0) >= 500000 && (
-                              <>
-                                {" "}
-                                <Badge kind="warn">{t("Extra long")}</Badge>
-                              </>
-                            )}
-                          </td>
-                          <td className="n opt-col">
-                            <HitRate value={s.hitRate} />
-                            {(s.calls ?? 0) >= 10 && s.hitRate !== null && s.hitRate < 0.75 && (
-                              <>
-                                {" "}
-                                <Badge kind="warn">{t("Low cache hit")}</Badge>
-                              </>
-                            )}
-                          </td>
-                          <td className="n opt-col">
-                            <ErrCount n={s.errors} />
-                          </td>
-                          <td className="n">
-                            <button
-                              type="button"
-                              className="text icon-btn"
-                              title={t("Break down with AI")}
-                              aria-label={t("Break down with AI")}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onAskAi(ask);
-                              }}
-                            >
-                              <SparkleIcon />
-                            </button>
-                          </td>
-                        </tr>
-                        {open && (
-                          <tr className="sub">
-                            <td colSpan={10}>
-                              <PhoneFigs
-                                items={figs
-                                  .filter(([col]) => col !== ranked)
-                                  .map(([, name, value, wide]) => [name, value, wide])}
-                              >
-                                <button type="button" className="text action" onClick={() => onAskAi(ask)}>
-                                  <SparkleIcon />
-                                  {t("Break down with AI")}
-                                </button>
-                              </PhoneFigs>
-                              <SessionPanel
-                                id={s.id}
-                                rowKey={s.id}
-                                onClose={sess.close}
-                                onRecords={() =>
-                                  onGo({ session: filterValueOf(s.id), mode: "records", sort: "recent", page: null })
-                                }
-                              />
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
-                    );
-                  })
-                ) : (
-                  <EmptyRow cols={10} hint={t("Clear the search or the filters.")}>
-                    {t("No sessions match")}
-                  </EmptyRow>
-                )}
-              </tbody>
-            </table>
-          </TableScroll>
-          {d.noSessionCalls > 0 && (
-            <div className="quota-reset">
-              <span>
-                {t('Additional requests without a session ID: {n} ({cost}). View under "Requests".', {
-                  n: fmtCount(d.noSessionCalls),
-                  cost: fmtMoney(d.noSessionCost),
-                })}
-              </span>
-            </div>
-          )}
-          {pager}
-        </Card>
+        <SessionsBrowser
+          data={d}
+          filter={state.filter}
+          stats={stats}
+          sid={sid}
+          at={sessionAt}
+          given={state.session}
+          onGo={onGo}
+          onAskAi={onAskAi}
+        />
       </>
     );
-  }
+
+  /** The session of a request, open at the question the request belongs to, beside every session there is. */
+  const openAt = (session: string, time: string) =>
+    onGo({ mode: "sessions", sid: session, st: time, session: null, q: null, sort: null, page: null });
 
   const dotOf = (kind: string) => <i className={dotClass(kind)} />;
   // A phone shows each request's time, status and key, and in a column of its own (.phone-rank) the one figure the log
@@ -708,14 +515,14 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                               <span className="cut">
                                 <button
                                   type="button"
-                                  className="sess-id inline-link"
-                                  title={r.session}
+                                  className={r.title ? "sess-name inline-link" : "sess-id inline-link"}
+                                  title={r.title ? `${r.title}\n${r.session}` : r.session}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     onGo({ session: r.session, mode: "records", page: null });
                                   }}
                                 >
-                                  {r.session}
+                                  {r.title || r.session}
                                 </button>
                               </span>
                             </div>
@@ -806,7 +613,8 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                                 )}
                                 {r.session && (
                                   <span>
-                                    <b>{t("Session")}</b> <code className="mono">{r.session}</code>{" "}
+                                    <b>{t("Session")}</b> {r.title && <>{r.title} </>}
+                                    <code className="mono">{r.session}</code>{" "}
                                     <button
                                       type="button"
                                       className="text icon-btn"
@@ -817,6 +625,11 @@ export function RequestsView({ state, onGo, onAskAi, onCopy, onRefresh }: Reques
                                       <CopyIcon />
                                     </button>
                                   </span>
+                                )}
+                                {r.session && (
+                                  <button type="button" className="text action" onClick={() => openAt(r.session, r.t)}>
+                                    {t("Open in the conversation")}
+                                  </button>
                                 )}
                                 <span className="grow" />
                                 <button

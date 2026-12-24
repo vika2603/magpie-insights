@@ -1,14 +1,5 @@
-/* A session's conversation in its row's details (SessionPanel): flat on the details' shade, one column of text as
-   wide as reads well, tool calls and thinking as one-line rows that open in place. */
-/* A session row's caret takes its room from the folder, so that from 1000px the table still fits its card */
-td.sess-cell .folder-tag {
-  max-width: min(164px, calc(14cqw - 16px));
-}
-/* The caret, 16px with its margin, comes before the session's names on their line, so the names give way within
-   the rest of the cell */
-td.sess-cell .cut {
-  max-width: calc(100% - 16px);
-}
+/* A session's conversation (SessionPanel): one column of text as wide as reads well, tool calls and thinking as
+   one-line rows that open in place. */
 .sp {
   display: flex;
   flex-direction: column;
@@ -19,9 +10,6 @@ td.sess-cell .cut {
 }
 .sp:focus {
   outline: none;
-}
-.sp .grow {
-  flex: 1;
 }
 .sp-head {
   display: flex;
@@ -46,6 +34,10 @@ td.sess-cell .cut {
   flex: none;
   gap: 4px;
   margin-left: auto;
+}
+.sp-close {
+  font-size: 17px;
+  line-height: 1;
 }
 .sp-src {
   color: var(--fg-2);

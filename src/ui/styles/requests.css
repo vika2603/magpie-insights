@@ -109,6 +109,31 @@
 .muted-dot {
   background: var(--faint);
 }
+.req-searching {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+/* The words of a search stay readable while the list it will replace is dimmed (loading.css) */
+.view-stage.loading:has(.req-searching) {
+  opacity: 1;
+}
+.view-stage.loading:has(.req-searching) > .sess-browser {
+  opacity: 0.55;
+}
+/* a session's title in the request log, cut as its id is without one */
+.sess-name {
+  display: inline-block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  text-align: left;
+  color: var(--accent-ink);
+}
 /* a long session id ends in an ellipsis, so a cut one never reads as whole; its title holds it whole */
 .sess-id {
   display: inline-block;

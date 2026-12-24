@@ -33,7 +33,7 @@ export const APPEARANCE_PARAMS = ["theme", "tk", "bc", "lang", "ext", "_o"] as c
  * has (trend metric and split, analysis cells as values or shares, its unfolded causes, key sort, account state, the
  * failures view's open cause, resolved items and the item a link points at, the hub's unfolded needs-you strip, the
  * accounts view's open row, sort, key tab and disabled accounts, the AI page's folded conversation list, and the session
- * open in the requests view, which is read by itself).
+ * open in the requests view, which is read by itself, with the time of the request it is opened at).
  */
 export const UI_PARAMS = [
   "m",
@@ -56,6 +56,7 @@ export const UI_PARAMS = [
   "off",
   "sb",
   "sid",
+  "st",
 ] as const;
 
 /**

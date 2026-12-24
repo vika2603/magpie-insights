@@ -169,9 +169,6 @@ export function CutHitNote({ part, onLoad }: { part: SessionPart; onLoad: (ref: 
   );
 }
 
-/** Items shown past which the panel's foot has its own Collapse, far from the one in its head. */
-export const FOOT_COLLAPSE = 8;
-
 /** Text past this length shows its start until opened. */
 export const LONG_CHARS = 1500;
 

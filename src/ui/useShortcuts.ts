@@ -73,6 +73,10 @@ export function useShortcuts(targets: ShortcutTargets): void {
           return;
         }
         const Q = k.query();
+        if (Q.get("sid")) {
+          void k.go({ sid: null, st: null });
+          return;
+        }
         if (Q.get("open")) {
           void k.go({ open: null });
           return;

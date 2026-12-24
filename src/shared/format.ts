@@ -124,7 +124,8 @@ function fmtMonthDay(date: string): string {
   return new Date(`${date}T00:00:00`).toLocaleDateString(localeTag(), { month: "short", day: "numeric" });
 }
 
-function fmtDayName(date: string): string {
+/** A calendar date (YYYY-MM-DD) with its weekday, without the year. */
+export function fmtDayName(date: string): string {
   const day = new Date(`${date}T00:00:00`);
   if (currentLang() === "en") {
     return day.toLocaleDateString(localeTag(), { weekday: "short", month: "short", day: "numeric" });
