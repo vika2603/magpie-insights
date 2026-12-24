@@ -79,6 +79,7 @@ export async function planWriteAction(
     change: finishChange(change, steps, ctx, route),
     args: { ...args },
     basis: JSON.stringify(change.basis ?? null),
+    ...(change.query ? { query: change.query } : {}),
   };
 }
 

@@ -457,6 +457,12 @@ export const ZH: Record<string, string> = {
   "Sharing screen": "正在共视",
   "Analyzing: {status} · Click to view": "正在分析：{status} · 点击查看",
   Confirm: "确认执行",
+  "was {value}": "之前 {value}",
+  Blocked: "被拦下",
+  "Traffic in the {span} since the change, and as it was in the same hours {n} {n:day|days} earlier":
+    "改动后 {span}的流量，对比 {n} 天前的同一时段",
+  "{n} {n:day|days}": "{n} 天",
+  "Traffic in the {span} since the change": "改动后 {span}的流量",
   "Ask AI to review results": "让 AI 复查结果",
   "Ask a question or request a config change…": "输入问题或配置调整指令…",
   "Select model": "选择模型",

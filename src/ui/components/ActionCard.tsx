@@ -2,7 +2,9 @@
 // traffic says about it, how risky it is and whether it can be undone, so the user can tell what will run from the card
 // alone; the exact command stays folded. Once decided, a card collapses to one line that opens on click. A card
 // planned before actions described their change shows its title, reason and command as cards did then.
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { DAY } from "../../shared/constants";
+import { fmtCount, fmtMoney } from "../../shared/format";
 import { msg, t } from "../../shared/i18n";
 import type {
   ActionChange,
@@ -12,8 +14,10 @@ import type {
   ActionTone,
   AiActionItem,
   AiActionStatus,
+  ChangeTraffic,
+  TrafficFigures,
 } from "../../shared/types";
-import { fmtClock } from "../format";
+import { fmtClock, fmtDuration } from "../format";
 import { useTicking } from "../ticker";
 import { reasonAddsTo } from "./actionReason";
 import { CheckIcon, ExpandCaret } from "./Icons";
@@ -32,6 +36,8 @@ export interface ActionCardProps {
   onCancel: () => void;
   onUndo: () => void;
   onCopyKey: (btn: HTMLElement) => void;
+  /** Reads what the traffic of a done change came to since; null where there is nothing to compare. */
+  loadTraffic: (actionId: string) => Promise<ChangeTraffic | null>;
   /** Asks the AI to check a done change. */
   onReview: () => void;
   /** Asks the AI whether a change a restart interrupted took effect. */
@@ -251,6 +257,54 @@ function UndoLine({ item, change }: { item: AiActionItem; change: ActionChange }
   );
 }
 
+const FIGURES: readonly { label: string; of: (f: TrafficFigures) => string }[] = [
+  { label: msg("Requests"), of: (f) => fmtCount(f.requests) },
+  { label: msg("Failed"), of: (f) => fmtCount(f.failed) },
+  { label: msg("Blocked"), of: (f) => fmtCount(f.blocked) },
+  { label: msg("Cost"), of: (f) => fmtMoney(f.cost) },
+];
+
+/** What the traffic of a done change came to since it ran, each figure beside that of the same hours before. */
+function Since({ item, loadTraffic }: Pick<ActionCardProps, "item" | "loadTraffic">) {
+  const [traffic, setTraffic] = useState<ChangeTraffic | null>(null);
+  useEffect(() => {
+    let left = false;
+    void loadTraffic(item.actionId).then((x) => {
+      if (!left) setTraffic(x);
+    });
+    return () => {
+      left = true;
+    };
+  }, [item.actionId, item.undoneBy, loadTraffic]);
+  if (!traffic) return null;
+  const { after, before, spanMs, daysEarlier: n } = traffic;
+  const days = Math.round(spanMs / DAY);
+  const span = days >= 2 ? t("{n} {n:day|days}", { n: days }) : fmtDuration(spanMs);
+  return (
+    <div className="ac-since">
+      <dl>
+        {FIGURES.map(({ label, of }) => (
+          <div key={label}>
+            <dt>{t(label)}</dt>
+            <dd>
+              {of(after)}
+              {before && <span>{t("was {value}", { value: of(before) })}</span>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <p>
+        {before
+          ? t("Traffic in the {span} since the change, and as it was in the same hours {n} {n:day|days} earlier", {
+              span,
+              n,
+            })
+          : t("Traffic in the {span} since the change", { span })}
+      </p>
+    </div>
+  );
+}
+
 function Buttons(props: ActionCardProps) {
   const { item, running, busy, disabled, undoStatus } = props;
   if (item.status === "pending") {
@@ -457,6 +511,7 @@ export function ActionCard(props: ActionCardProps) {
                 </span>
               </div>
             )}
+            {item.status === "done" && <Since item={item} loadTraffic={props.loadTraffic} />}
             <Body {...props} />
           </div>
         )}

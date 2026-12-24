@@ -13,6 +13,7 @@ import type {
   AiThreadSummary,
   AiThreadView,
   AiUserItem,
+  ChangeTraffic,
   PageOf,
   PageState,
 } from "../shared/types";
@@ -592,6 +593,15 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
     [chatRef],
   );
 
+  const actionTraffic = useCallback(
+    async (actionId: string): Promise<ChangeTraffic | null> => {
+      if ((await mode()) === "navigate") return null;
+      const asked = { thread: chatRef.current.id, actionId };
+      return (await call<{ traffic: ChangeTraffic | null }>("ai-outcome", asked).catch(() => null))?.traffic ?? null;
+    },
+    [chatRef],
+  );
+
   /** Starts a turn of the shown thread that no message asks for; the page follows it as it follows a reply. */
   const startTurn = useCallback(
     async (op: "compact" | "continue", params: Record<string, string> = {}) => {
@@ -788,6 +798,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       approveAction: (id, approve) => void resolveAction(id, approve),
       batchAction: (approve) => void resolveBatch(approve),
       undoAction: (id) => void undo(id),
+      actionTraffic,
       copyKey: (id, btn) => void copyKey(id, btn),
       verifyAction: (title) =>
         void send(t('Please verify whether "{title}", which was just executed, took effect as expected.', { title })),
@@ -803,7 +814,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       openContextMenu: (btn) => hostRef.current.openContextMenu(btn),
       compact: () => void compact(),
     }),
-    [send, pickModel, stop, resume, resolveAction, resolveBatch, undo, copyKey, compact],
+    [send, pickModel, stop, resume, resolveAction, resolveBatch, undo, copyKey, actionTraffic, compact],
   );
 
   return {

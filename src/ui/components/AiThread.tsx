@@ -288,6 +288,7 @@ const Messages = memo(function Messages({
           onCancel={() => actions.approveAction(id, false)}
           onUndo={() => actions.undoAction(id)}
           onCopyKey={(btn) => actions.copyKey(id, btn)}
+          loadTraffic={actions.actionTraffic}
           onReview={() => actions.verifyAction(item.title)}
           onCheck={() => actions.checkAction(item.title)}
           focus={Boolean(id) && id === focusCard}

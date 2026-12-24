@@ -8,11 +8,19 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { currentLang, msg, t } from "../../shared/i18n.ts";
-import { CONFIG_SECTIONS, type ConfigItem, type ConfigSection, configHistory } from "../configHistory.ts";
+import type { TrafficFigures } from "../../shared/types.ts";
+import {
+  type CardDecision,
+  CONFIG_SECTIONS,
+  type ConfigItem,
+  type ConfigSection,
+  configHistory,
+} from "../configHistory.ts";
 import { loadLookup } from "../lookup.ts";
 import type { QuotaEntry, QuotaHistoryEntry, QuotasHistoryResponse, QuotasResponse, QuotaWindow } from "../magpie.ts";
 import { debugFallback, maskDeep, round, safeErrorMessage } from "../util.ts";
 import { assertPositional, readableSetting, runMagpieCli } from "./cli.ts";
+import { trafficSince } from "./outcome.ts";
 import type { CliResult, ReadToolSpec, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
 
@@ -784,6 +792,9 @@ const inspectQuotas = defineReadTool({
       : t("{n} {n:account|accounts}", { n: res.accounts.length }),
 });
 
+/** Confirmed cards, the latest first, whose traffic is compared. */
+const WITH_TRAFFIC = 12;
+
 /** The management API's reads the configuration history keeps, by their path under admin/. */
 const ADMIN_SOURCES = ["gateway-keys", "account-groups", "routing-groups", "providers"];
 
@@ -801,7 +812,7 @@ const configChanges = defineReadTool({
   label: msg("Read recent configuration changes"),
   schema: toolSchema(
     "config_changes",
-    "What changed in magpie's configuration recently: gateway keys, account groups, routing groups, providers and the readable settings, field by field, newest first, beside the action cards the user confirmed in that time. magpie keeps no history, so Insights compares its own readings: a change is seen between two readings. Everything is read again first, so a change made just now shows.",
+    "What changed in magpie's configuration recently: gateway keys, account groups, routing groups, providers and the readable settings, field by field, newest first, beside the action cards the user confirmed in that time, the latest of them with what the traffic they are about came to since (requests, failures, requests magpie blocked, cost) and over the same hours before. Use it too when the user asks whether a change worked or what it did. magpie keeps no history, so Insights compares its own readings: a change is seen between two readings. Everything is read again first, so a change made just now shows.",
     {
       type: "object",
       properties: {
@@ -810,7 +821,7 @@ const configChanges = defineReadTool({
       },
     },
   ),
-  async execute(args, { magpie, bin }): Promise<ChangesResult> {
+  async execute(args, { magpie, bin, ledger }): Promise<ChangesResult> {
     const days = Math.min(60, Math.max(1, Math.round(Number(args.days) || 7)));
     const section = CONFIG_SECTIONS.find((x) => x === args.section);
     const history = configHistory();
@@ -849,6 +860,22 @@ const configChanges = defineReadTool({
     else unread.push(`settings: ${NOT_LOCAL}`);
     await Promise.all(reads);
     const from = Date.now() - days * 86_400_000;
+    const decided = history.decisions(from);
+    /** What the traffic a card changed came to, until the card that undid it. */
+    const trafficOf = (d: CardDecision) => {
+      if (!d.query || d.status !== "done" || !ledger.ready) return {};
+      const undone = decided.find((x) => x.undo && x.at > d.at && x.tool === d.tool && x.subject === d.subject);
+      const { spanMs, after, before, daysEarlier } = trafficSince(d.query, ledger, d.at, undone?.at ?? Date.now());
+      const shown = (f: TrafficFigures | null) => f && { ...f, cost: round(f.cost, 2) };
+      return {
+        traffic: {
+          hoursSince: round(spanMs / 3_600_000, 1),
+          since: shown(after),
+          sameHoursBefore: shown(before),
+          daysEarlier,
+        },
+      };
+    };
     const changes = history
       .changes(from, Date.now(), section)
       .reverse()
@@ -868,17 +895,15 @@ const configChanges = defineReadTool({
       days,
       ...(unread.length ? { unread } : {}),
       changes,
-      cardsConfirmed: history
-        .decisions(from)
-        .reverse()
-        .map((d) => ({
-          at: iso(d.at),
-          title: d.title,
-          status: d.status,
-          subject: d.subject,
-          tool: d.tool,
-          ...(d.undo ? { undoneFromCard: true } : {}),
-        })),
+      cardsConfirmed: decided.toReversed().map((d, k) => ({
+        at: iso(d.at),
+        title: d.title,
+        status: d.status,
+        subject: d.subject,
+        tool: d.tool,
+        ...(d.undo ? { undoneFromCard: true } : {}),
+        ...(k < WITH_TRAFFIC ? trafficOf(d) : {}),
+      })),
       coverage,
       note: "magpie keeps no history: a change happened after `since` and by `seenAt`. Insights reads keys and account groups whenever its pages show them, and the other sections when the assistant reads them; nothing before a section's firstReading is known. A change beside a confirmed card was likely made by it; others were made in the magpie app, the CLI or another client.",
     };

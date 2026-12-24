@@ -486,6 +486,25 @@ export interface ActionNote {
   time?: string;
 }
 
+/** What a part of the traffic came to over some time. */
+export interface TrafficFigures {
+  requests: number;
+  failed: number;
+  /** Refused by magpie itself, as over a limit; not among the requests. */
+  blocked: number;
+  cost: number;
+}
+
+/** Answer of the `ai-outcome` operation: the traffic a change is about, since it ran and before. */
+export interface ChangeTraffic {
+  /** How long it has run, or did until it was undone, at most 7 days. */
+  spanMs: number;
+  after: TrafficFigures;
+  /** Over as long a time `daysEarlier` days earlier; null where the records do not go back that far. */
+  before: TrafficFigures | null;
+  daysEarlier: number;
+}
+
 export interface AiActionItem {
   role: "action";
   actionId: string;

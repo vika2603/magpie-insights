@@ -7,11 +7,11 @@
 // showed, it does not run, and waits to be confirmed with the values read now. A done card that can be undone plans
 // the inverse change as a new card, which goes through the same confirmation.
 import { msg, t } from "../../shared/i18n.ts";
-import type { ActionChange, ActionStaleField, AiActionItem, AiThreadView } from "../../shared/types.ts";
+import type { ActionChange, ActionStaleField, AiActionItem, AiThreadView, ChangeTraffic } from "../../shared/types.ts";
 import { configHistory } from "../configHistory.ts";
 import type { LedgerReader } from "../ledger.ts";
 import type { Magpie } from "../magpie.ts";
-import { executePendingAction, type PendingActionPlan, planWriteAction } from "../tools/index.ts";
+import { executePendingAction, type PendingActionPlan, planWriteAction, trafficSince } from "../tools/index.ts";
 import { safeErrorMessage } from "../util.ts";
 import { decide } from "./cards.ts";
 import type { ActionOutcome, AiAction, AiStore, AiThread, CardWait } from "./store.ts";
@@ -74,6 +74,20 @@ export function issuedKey(store: AiStore, threadId: string, actionId: string): s
   return (action && issuedKeys.get(action)) ?? null;
 }
 
+/** What the traffic a done card's change is about came to since; null for a card that tells no traffic to compare. */
+export function changeTraffic(
+  store: AiStore,
+  ledger: Pick<LedgerReader, "rowsFor" | "oldest">,
+  threadId: string,
+  actionId: string,
+): ChangeTraffic | null {
+  const actions = store.get(threadId)?.actions ?? new Map<string, AiAction>();
+  const action = actions.get(actionId);
+  if (action?.status !== "done" || !action.decidedAt || !action.query) return null;
+  const undo = [...actions.values()].find((x) => x.undoOf === actionId && x.status === "done");
+  return trafficSince(action.query, ledger, action.decidedAt, undo?.decidedAt ?? Date.now());
+}
+
 /** Puts a card in a state, and shows it so with what else the page is to say of it. */
 function show(
   store: AiStore,
@@ -118,6 +132,7 @@ function replace(action: AiAction, plan: PendingActionPlan): void {
   action.commandPreview = plan.commandPreview;
   action.change = plan.change;
   action.basis = plan.basis;
+  action.query = plan.query;
 }
 
 /**
@@ -271,6 +286,7 @@ async function execute(
     status,
     subject: action.change?.subject.name ?? "",
     ...(action.undoOf ? { undo: true } : {}),
+    ...(action.query ? { query: action.query } : {}),
   });
   const output = res.ok ? res.output : res.error;
   show(store, thread, action, status, {

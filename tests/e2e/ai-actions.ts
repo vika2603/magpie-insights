@@ -1068,4 +1068,96 @@ export function registerAiActionsTests(): void {
       restore();
     }
   });
+
+  test("a done card, opened later, shows its traffic since the change beside the same hours before, on a wide page and a phone, also with large figures", async () => {
+    clearErrors();
+    const at = Date.now() - 6 * 3_600_000;
+    const title = "Limit key team-alpha to $20 a day";
+    const change = {
+      subject: { kind: "key", name: "team-alpha" },
+      rows: [{ label: "Limit", before: "No limit", after: "$20 a day" }],
+      effect: "magpie refuses the key's requests over the limit until the next day.",
+      impact: [],
+      risk: "medium",
+      noUndo: "An older card.",
+      route: "cli",
+    };
+    const action = { actionId: "act-since", tool: "set_key_limit", title, commandPreview: "limit k1", status: "done" };
+    const talk = {
+      id: "10a6ca20",
+      title: "Limit team-alpha",
+      model: "claude-sonnet-5-5",
+      items: [
+        { role: "user", text: "Limit team-alpha." },
+        { role: "action", ...action, change },
+      ],
+      actions: [
+        {
+          ...action,
+          reason: "",
+          steps: [{ cli: ["x"] }],
+          output: "",
+          change,
+          decidedAt: at,
+          query: { kind: "key", key: "k1" },
+        },
+      ],
+      messages: [{ role: "user", content: "Limit team-alpha." }],
+      createdAt: at,
+      updatedAt: at,
+      running: false,
+      error: "",
+    };
+    await saveThreads([talk]);
+    const figures = () =>
+      evalIn<string[]>(`[...document.querySelectorAll(".ac-since dl > div")].map((x) => x.textContent)`);
+    const wide = () =>
+      evalIn<number>(
+        `document.getElementById("ai-scroll").scrollWidth - document.getElementById("ai-scroll").clientWidth`,
+      );
+    const openCard = async (width: number, lang: string, before = "") => {
+      await setViewport(width, 844, width < 500);
+      await goto(`http://127.0.0.1:${pluginPort}/?view=ai&thread=10a6ca20&lang=${lang}&theme=light`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-action.done .ac-toggle"))`));
+      if (before) await evalIn(before);
+      await evalIn(`document.querySelector(".ai-action.done .ac-toggle").click()`);
+      await waitFor(async () => (await figures()).length === 4);
+    };
+    await openCard(1280, "en");
+    // The records begin today, so there is nothing before to compare with.
+    const [requests, failed, blocked, cost] = await figures();
+    assert.match(requests, /^Requests\d+$/);
+    assert.match(failed, /^Failed\d+$/);
+    assert.match(blocked, /^Blocked\d+$/);
+    assert.match(cost, /^Cost\$[\d.]+$/);
+    assert.equal(
+      await evalIn(`document.querySelector(".ac-since p").textContent`),
+      "Traffic in the 6.0h since the change",
+    );
+    await shot("card-since-1280-light-en");
+
+    const traffic = {
+      spanMs: 7 * 86_400_000,
+      daysEarlier: 7,
+      after: { requests: 1204567, failed: 40321, blocked: 12044, cost: 12345.67 },
+      before: { requests: 2204567, failed: 321, blocked: 0, cost: 23456.78 },
+    };
+    await openCard(
+      390,
+      "zh",
+      `(() => {
+        const ask = window.fetch.bind(window);
+        window.fetch = (url, init) =>
+          new URL(url, location.href).searchParams.get("format") === "ai-outcome"
+            ? Promise.resolve(new Response(${JSON.stringify(JSON.stringify({ traffic }))}, { headers: { "Content-Type": "application/json" } }))
+            : ask(url, init);
+      })()`,
+    );
+    assert.match((await figures())[0], /1,204,567.*2,204,567$/);
+    assert.match(await evalIn<string>(`document.querySelector(".ac-since p").textContent`), /\u540e 7 \u5929\u7684/);
+    assert.equal(await wide(), 0);
+    await shot("card-since-390-light-zh");
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
 }

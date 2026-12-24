@@ -31,6 +31,7 @@ import { factsOf, modelEntries } from "./ai/context.ts";
 import type { AiThread, IncomingImage } from "./ai/index.ts";
 import {
   type AiStore,
+  changeTraffic,
   compactNow,
   continueAfterActions,
   issuedKey,
@@ -108,6 +109,7 @@ export type OpName =
   | "undo"
   | "key"
   | "spend"
+  | "outcome"
   | "packet"
   | "export"
   | "session"
@@ -724,6 +726,12 @@ export function createOps(options: OpsOptions): Ops {
       const { calls, cost } = turns.length ? headOf(turns, "") : { calls: 0, cost: 0 };
       return ok({ calls, cost } satisfies AiChatSpend);
     },
+
+    // What the traffic a confirmed card changed came to since, beside before.
+    outcome: async (input) =>
+      ok({
+        traffic: ledger.ready ? changeTraffic(aiStore, ledger, arg(input, "thread"), arg(input, "actionId")) : null,
+      }),
 
     // Diagnostic packet for the copy button; calls no model.
     packet: async ({ q }) => {

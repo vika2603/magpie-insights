@@ -167,6 +167,8 @@ export interface PendingActionPlan {
   args?: ToolArgs;
   /** JSON of the change's basis (ChangeDraft.basis). */
   basis?: string;
+  /** The traffic the change is about (ChangeDraft.query), to compare what it came to before and after. */
+  query?: ImpactQuery;
 }
 
 /** Result of one magpie CLI run; output is trimmed and its keys are masked. */

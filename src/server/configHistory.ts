@@ -6,6 +6,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { ImpactQuery } from "./tools/impact.ts";
 import { isRecord, maskDeep } from "./util.ts";
 
 export type ConfigSection = "keys" | "accountGroups" | "routingGroups" | "providers" | "settings";
@@ -54,6 +55,8 @@ export interface CardDecision {
   subject: string;
   /** Planned from a card's Undo, by the user rather than the assistant. */
   undo?: boolean;
+  /** The traffic it is about, to compare what that came to before and after. */
+  query?: ImpactQuery;
 }
 
 interface SavedHistory {

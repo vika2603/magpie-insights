@@ -29,6 +29,7 @@ import { WRITE_TOOL_SPECS } from "./write/index.ts";
 
 export { buildChartView, buildDashboardView, MAX_PANELS } from "./chart.ts";
 export { findMagpieBin } from "./cli.ts";
+export { trafficSince } from "./outcome.ts";
 export type { PanelSource } from "./panels.ts";
 export { panelFigures, parsePageQuery, showDashboard } from "./panels.ts";
 export { describeToolCall } from "./plain.ts";

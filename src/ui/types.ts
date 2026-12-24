@@ -1,4 +1,4 @@
-import type { AiQuickPrompt, AiStorageFault, AiThreadView } from "../shared/types";
+import type { AiQuickPrompt, AiStorageFault, AiThreadView, ChangeTraffic } from "../shared/types";
 import type { DraftStore } from "./aiDraft";
 import type { PendingImage } from "./aiImages";
 import type { LiveStream } from "./aiLive";
@@ -61,6 +61,8 @@ export interface AiBridgeActions {
   undoAction: (actionId: string) => void;
   /** Copies the key a card issued, while the service holds it. */
   copyKey: (actionId: string, btn: HTMLElement) => void;
+  /** What the traffic a done card changed came to since; null where there is nothing to compare. */
+  actionTraffic: (actionId: string) => Promise<ChangeTraffic | null>;
   verifyAction: (title: string) => void;
   /** Asks the AI whether an action a restart interrupted took effect. */
   checkAction: (title: string) => void;
