@@ -32,6 +32,7 @@ test("a read tool call is described by what it read, in the page's names for met
     ["read_magpie_log", { filter: "429" }, "Read magpie's log lines that mention 429"],
     ["read_magpie_log", {}, "Read the latest lines of magpie's log"],
     ["inspect_agent_sessions", { mode: "list" }, "List the agents' recent sessions"],
+    ["inspect_agent_sessions", { mode: "questions" }, "List what was asked in the agents' sessions, by cost"],
     ["some_new_tool", {}, "Some new tool"],
   ];
   assert.deepEqual(

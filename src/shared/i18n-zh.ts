@@ -1458,6 +1458,7 @@ export const ZH: Record<string, string> = {
   "Read magpie's log lines that mention {text}": "读取 magpie 日志中含「{text}」的行",
   "Read the latest lines of magpie's log": "读取 magpie 日志的最新内容",
   "Read agent session {id}": "查看 Agent 会话 {id}",
+  "List what was asked in the agents' sessions, by cost": "按费用列出 Agent 会话里的提问",
   "List the agents' recent sessions": "列出各 Agent 最近的会话",
   "Search the agents' sessions for {text}": "在各 Agent 的会话中搜索 {text}",
   "Add up the agents' sessions by folder and model": "按目录和模型汇总各 Agent 的会话",

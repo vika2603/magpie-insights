@@ -1,8 +1,9 @@
 // inspect_agent_sessions: the agents' sessions on this machine, whether they went through the gateway or not, as the
-// page's list has them: listed, found by what was said in them, read, or added up by day, model and folder.
+// page's list has them: listed, found by what was said in them, read, or added up by day, model and folder; and what
+// was asked in them, by what each question cost.
 import { msg, t } from "../../shared/i18n.ts";
 import type { NoTextReason, SessionPart } from "../../shared/session.ts";
-import type { SessionRow } from "../../shared/views.ts";
+import type { QuestionRow, SessionRow } from "../../shared/views.ts";
 import type { SessionReader } from "../sessions.ts";
 import { round } from "../util.ts";
 import { requestsView, viewContext } from "../views/index.ts";
@@ -32,7 +33,14 @@ interface Conversation {
   next: number | null;
   notes?: string[];
 }
-type Result = SessionList | Conversation | { days: string; totals: unknown };
+interface QuestionList {
+  total: number;
+  costUsd: number | null;
+  otherCostUsd: number | null;
+  questions: Record<string, unknown>[];
+  notes?: string[];
+}
+type Result = SessionList | QuestionList | Conversation | { days: string; totals: unknown };
 
 const NO_TITLES: Partial<Record<NoTextReason, string>> = {
   off: 'Titles are left out: "Show conversation content" is off in the plugin settings.',
@@ -53,6 +61,75 @@ const entry = (s: SessionRow) => ({
   ...(s.passage ? { said: `${s.passage.before}${s.passage.match}${s.passage.after}` } : {}),
 });
 
+const has = (value: string, part: unknown): boolean =>
+  value.toLowerCase().includes(
+    String(part ?? "")
+      .trim()
+      .toLowerCase(),
+  );
+
+const limitOf = (args: ToolArgs): number => Math.min(LIST_MAX, Math.max(1, Math.round(Number(args.limit) || 20)));
+
+const viewOf = (ctx: ToolContext, days: string) =>
+  viewContext(ctx.magpie, ctx.ledger, new URLSearchParams({ period: /^\d/.test(days) ? `${days}d` : days }));
+
+const question = (q: QuestionRow) => ({
+  session: q.session,
+  title: q.title || undefined,
+  asked: q.t,
+  ...(q.earlier ? { askedBeforeTheseDays: true } : {}),
+  question: q.text,
+  agent: q.agent || undefined,
+  folder: q.folder || undefined,
+  model: q.topModel || undefined,
+  costUsd: round(q.cost, 2),
+  requests: q.calls,
+  peakContextTokens: q.maxContext,
+  cacheHitRate: round(q.hitRate, 3),
+  minutes: round(q.ms / 60_000, 1),
+});
+
+async function listQuestions(
+  args: ToolArgs,
+  ctx: ToolContext,
+  reader: SessionReader,
+): Promise<QuestionList | ToolError> {
+  if (!reader.showsText()) return { error: t("Conversation content is turned off in the plugin settings.") };
+  const days = String(args.days || "today").trim();
+  if (!DAYS.test(days)) return { error: t("Invalid days parameter: {days}", { days }) };
+  const d = await requestsView(viewOf(ctx, days), {
+    mode: "questions",
+    sort: args.sort === "recent" ? "recent" : "cost",
+    q: String(args.find ?? "").trim(),
+    whole: true,
+    sessions: {
+      sessions: reader.local,
+      showText: reader.showsText,
+      chatTitle: reader.chatTitle,
+      asked: reader.asked,
+    },
+  });
+  if (d.mode !== "questions" || d.why) return { error: t("Failed to read the session list") };
+  const rows = d.questions.filter((q) => has(q.folder, args.folder) && has(q.topModel, args.model));
+  const limit = limitOf(args);
+  const notes = [
+    "Each question has the requests made after it up to the next one, and those of the subagents started for it. Its text is its first 200 characters; mode=show with find reads on from it.",
+  ];
+  if (rows.length > limit)
+    notes.push(`${rows.length - limit} more match; raise limit (at most ${LIST_MAX}) or narrow it.`);
+  if (!rows.length) notes.push("Only the questions of Claude Code's and Codex's sessions on this computer are known.");
+  return {
+    total: rows.length,
+    costUsd: round(
+      rows.reduce((sum, q) => sum + q.cost, 0),
+      2,
+    ),
+    otherCostUsd: round(d.otherCost, 2),
+    questions: rows.slice(0, limit).map(question),
+    notes,
+  };
+}
+
 async function listSessions(args: ToolArgs, ctx: ToolContext, reader: SessionReader): Promise<SessionList | ToolError> {
   const search = args.mode === "search";
   const words = search ? String(args.find ?? "").trim() : "";
@@ -61,8 +138,7 @@ async function listSessions(args: ToolArgs, ctx: ToolContext, reader: SessionRea
   const days = String(args.days || (search ? "all" : "today")).trim();
   if (!DAYS.test(days)) return { error: t("Invalid days parameter: {days}", { days }) };
   const { local } = reader;
-  const query = new URLSearchParams({ period: /^\d/.test(days) ? `${days}d` : days });
-  const view = viewContext(ctx.magpie, ctx.ledger, query);
+  const view = viewOf(ctx, days);
   const d = await requestsView(view, {
     mode: "sessions",
     sort: args.sort === "cost" ? "cost" : "recent",
@@ -75,16 +151,10 @@ async function listSessions(args: ToolArgs, ctx: ToolContext, reader: SessionRea
     },
   });
   if (d.mode !== "sessions") return { error: t("Failed to read the session list") };
-  const has = (value: string, part: unknown) =>
-    value.toLowerCase().includes(
-      String(part ?? "")
-        .trim()
-        .toLowerCase(),
-    );
   const rows = d.sessions.filter(
     (s) => s.lastMs >= view.win.start && has(s.folder, args.folder) && has(s.topModel, args.model),
   );
-  const limit = Math.min(LIST_MAX, Math.max(1, Math.round(Number(args.limit) || 20)));
+  const limit = limitOf(args);
   const notes: string[] = [];
   if (d.why) notes.push(NO_TITLES[d.why] ?? "");
   if (rows.length > limit)
@@ -154,24 +224,33 @@ export const inspectAgentSessions: ReadToolSpec<Result> = {
   label: msg("Check local agent sessions and their contents"),
   schema: toolSchema(
     "inspect_agent_sessions",
-    "The sessions of the agents on this computer, those that never went through the gateway included. mode=list: the sessions by recent activity or cost, with title, folder, agent, model, cost and requests. mode=search: the sessions with words in their conversation, title or folder, with the passage where they were said; the first search on a computer may take a minute, while magpie indexes them. mode=show: one session's conversation, a page at a time. mode=totals: tokens and cost added up by day, model and project folder, from the transcripts. Conversations are searched and read only while the plugin setting \"Show conversation content\" is on. inspect_sessions ranks the gateway's sessions by figures, and read_session_content reads what the gateway recorded.",
+    "The sessions of the agents on this computer, those that never went through the gateway included. mode=list: the sessions by recent activity or cost, with title, folder, agent, model, cost and requests. mode=search: the sessions with words in their conversation, title or folder, with the passage where they were said; the first search on a computer may take a minute, while magpie indexes them. mode=questions: what the user asked in Claude Code's and Codex's sessions, the costliest first, with the cost, requests, peak context, cache hit rate and duration of the work done for each question; the one to use for which prompts, questions or tasks cost most. mode=show: one session's conversation, a page at a time. mode=totals: tokens and cost added up by day, model and project folder, from the transcripts. Conversations are searched and read only while the plugin setting \"Show conversation content\" is on. inspect_sessions ranks the gateway's sessions by figures, and read_session_content reads what the gateway recorded.",
     {
       type: "object",
       properties: {
-        mode: { type: "string", enum: ["list", "search", "show", "totals"], description: "What to read, see above" },
+        mode: {
+          type: "string",
+          enum: ["list", "search", "questions", "show", "totals"],
+          description: "What to read, see above",
+        },
         find: {
           type: "string",
           description:
-            "For mode=search, words a session must all have, those in quotes side by side; for mode=show, start at the message that has them",
+            "For mode=search, words a session must all have, those in quotes side by side; for mode=questions, words of the question or its session's title; for mode=show, start at the message that has them",
         },
         days: {
           type: "string",
-          description: "today, a number of days, or all: sessions active in them (default today; for mode=search, all)",
+          description:
+            "today, a number of days, or all: sessions active in them, for mode=questions the requests made in them (default today; for mode=search, all)",
         },
         folder: { type: "string", description: "Only sessions whose project folder's name contains this" },
         model: { type: "string", description: "Only sessions whose costliest model's name contains this" },
-        sort: { type: "string", enum: ["recent", "cost"], description: "Order for mode=list (default recent)" },
-        limit: { type: "integer", description: `Sessions listed (default 20, at most ${LIST_MAX})` },
+        sort: {
+          type: "string",
+          enum: ["recent", "cost"],
+          description: "Order for mode=list (default recent) and mode=questions (default cost)",
+        },
+        limit: { type: "integer", description: `Sessions or questions listed (default 20, at most ${LIST_MAX})` },
         sessionRef: { type: "string", description: "For mode=show: the session's id as listed, or <agent>:<id>" },
         from: { type: "integer", description: "For mode=show: the part to start at (next of the page before)" },
       },
@@ -192,10 +271,12 @@ export const inspectAgentSessions: ReadToolSpec<Result> = {
       return { days, totals: r.data ?? r.stdout.slice(0, 12000) };
     }
     if (!reader) return { error: t("Conversation content is turned off in the plugin settings.") };
-    return args.mode === "show" ? showSession(args, reader) : listSessions(args, ctx, reader);
+    if (args.mode === "show") return showSession(args, reader);
+    return args.mode === "questions" ? listQuestions(args, ctx, reader) : listSessions(args, ctx, reader);
   },
   summarize: (res) => {
     if ("parts" in res) return t("Session {id}", { id: res.title || res.session });
+    if ("questions" in res) return t("{n} {n:question|questions}", { n: res.total });
     if ("totals" in res) return t("Folder sessions ({days})", { days: res.days });
     return t("{n} {n:session|sessions}", { n: res.total });
   },

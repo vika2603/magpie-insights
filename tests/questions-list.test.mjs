@@ -1,5 +1,5 @@
 // The questions list of the requests view: what was asked in any session, read from the agents' own files, by what the
-// requests made for it in the range came to; and what the assistant sees of it.
+// requests made for it in the range came to; and the same as the assistant's tool and its snapshot of the page have it.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,6 +9,9 @@ import { AiStore } from "../src/server/ai/index.ts";
 import { ConfigStore } from "../src/server/config.ts";
 import { withLang } from "../src/server/lang.ts";
 import { createOps } from "../src/server/ops.ts";
+import { createMagpieSessions } from "../src/server/sessions/magpie.ts";
+import { createSessionReader } from "../src/server/sessions.ts";
+import { executeReadTool } from "../src/server/tools/index.ts";
 import { buildViewportContext } from "../src/shared/viewport.ts";
 import { atNoon, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 import { writeFakeMagpie } from "./session-fixture.ts";
@@ -85,7 +88,17 @@ function setup(t, { remote = false } = {}) {
   });
   const page = async (q) =>
     (await ops.table.view({ q: new URLSearchParams(`view=requests&mode=questions&lang=en&${q}`) })).body;
-  return { now, page, configStore, view: async (q) => (await page(q)).data };
+  const tool = (args) => {
+    const sessions = createSessionReader({
+      magpie,
+      ledger: () => ledger,
+      showText: () => true,
+      sessions: createMagpieSessions({ bin, magpie }),
+      sources,
+    });
+    return withLang("en", () => executeReadTool("inspect_agent_sessions", args, { magpie, ledger, bin, sessions }));
+  };
+  return { now, page, tool, configStore, view: async (q) => (await page(q)).data };
 }
 
 const texts = (d) => d.questions.map((q) => q.text);
@@ -178,4 +191,19 @@ test("questions list: the assistant sees the questions on the page", async (t) =
   assert.match(summary, /\| Mend the net \| session=boats Harbour picture \| m2\/Claude Code .*\$28\.00 · 3 requests/);
   assert.match(summary, /\| Paint the harbour in blue \|/);
   assert.equal(suggestions.length, 2);
+});
+
+test("inspect_agent_sessions lists the questions by cost, and those with words", async (t) => {
+  atNoon(t);
+  const { tool } = setup(t);
+  const r = await tool({ mode: "questions", limit: 1 });
+  assert.deepEqual([r.total, r.costUsd, r.otherCostUsd], [4, 33.5, 96.25]);
+  assert.partialDeepStrictEqual(r.questions, [
+    { session: "boats", title: "Harbour picture", question: "Mend the net", costUsd: 28, requests: 3, minutes: 65.5 },
+  ]);
+  assert.match(r.notes.join(" "), /3 more match/);
+  assert.deepEqual(
+    (await tool({ mode: "questions", days: "7", find: "shells" })).questions.map((q) => q.question),
+    ["Sort the shells"],
+  );
 });

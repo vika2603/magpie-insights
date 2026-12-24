@@ -114,6 +114,7 @@ export function describeToolCall(name: string, args: ToolArgs, label: string): s
       if (str(args.mode) === "show") return t("Read agent session {id}", { id: str(args.sessionRef) });
       if (str(args.mode) === "search") return t("Search the agents' sessions for {text}", { text: str(args.find) });
       if (str(args.mode) === "totals") return t("Add up the agents' sessions by folder and model");
+      if (str(args.mode) === "questions") return t("List what was asked in the agents' sessions, by cost");
       return t("List the agents' recent sessions");
     case "read_session_content":
       return describeSessionContent(args);
