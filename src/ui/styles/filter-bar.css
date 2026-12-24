@@ -45,6 +45,12 @@
   margin-left: auto;
   font-size: 12px;
 }
+/* With its name before it the range has no room for the calendar's word in a narrow bar, as on a phone */
+@media (max-width: 900px) {
+  .range-last .range-opt:not(.on) > span {
+    display: none;
+  }
+}
 .usage-head .sep {
   width: 1px;
   height: 16px;
