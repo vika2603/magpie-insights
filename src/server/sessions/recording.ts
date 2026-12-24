@@ -1,0 +1,367 @@
+// A session's conversation read from magpie's recordings of the gateway's conversations: its recorded requests, each
+// joined to its ledger row (join.ts), paged and with its subagents marked where they began.
+import fsp from "node:fs/promises";
+import type { SessionPart, SessionSubagent, SessionTurn } from "../../shared/session.ts";
+import { joinRecords, type RecordFeatures } from "../join.ts";
+import { type PartShape, type RawPart, type RawRecord, type ReadOptions, readRecord, readStop } from "../recorded.ts";
+import { type LineRef, type RecordingIndex, recordingOn } from "../recordings.ts";
+import { safeErrorMessage } from "../util.ts";
+import { FULL_CHARS, MASK_MARGIN, PAGE_CHARS, PART_CHARS, partOf, str } from "./parts.ts";
+import { type LedgerTurn, modelsByCost, sent } from "./turns.ts";
+
+/** Characters a recorded context counts for in a page's budget. */
+const CONTEXT_CHARS = 500;
+/** Recorded requests read for one page at most, however short. */
+const RECORDS_PAGE = 60;
+/** Bytes of texts read from one recorded request for a page, past which its parts are left for a later read. */
+const KEEP_BYTES = 2 * 200_000;
+
+/** Reads recorded requests, keeping each file open while a page is read. */
+export class LineReader {
+  /** Each file opened once, however many reads ask for it at the same time. */
+  private open = new Map<string, Promise<fsp.FileHandle>>();
+
+  private handle(file: string): Promise<fsp.FileHandle> {
+    let opening = this.open.get(file);
+    if (!opening) {
+      opening = fsp.open(file, "r");
+      this.open.set(file, opening);
+    }
+    return opening;
+  }
+
+  /** The stop reason the request of `ref` notes; "" when it notes none or cannot be read. */
+  async stop(ref: LineRef): Promise<string> {
+    try {
+      return await readStop(await this.handle(ref.file), ref.start, ref.end);
+    } catch {
+      return "";
+    }
+  }
+
+  /** The request of `ref`; one on a line longer than PARSE_BYTES gives the parts `o` asks for, as many as fit. */
+  async record(ref: LineRef, o: Partial<ReadOptions> = {}): Promise<RawRecord | null> {
+    try {
+      const fh = await this.handle(ref.file);
+      return await readRecord(fh, ref.start, ref.end, {
+        keepChars: PART_CHARS + MASK_MARGIN,
+        keepBytes: KEEP_BYTES,
+        ...o,
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  async close(): Promise<void> {
+    await Promise.allSettled([...this.open.values()].map(async (opening) => (await opening).close()));
+    this.open.clear();
+  }
+}
+
+/**
+ * The parts of recorded request `r` from its part `from` up to `to`, each with the ref that loads it whole and the
+ * request's model on the output's parts; `skip` leaves a part out. Parts that a long line left unread follow as one
+ * part of kind "more", whose ref reads them.
+ */
+export function recordParts(
+  rec: RawRecord | null,
+  r: number,
+  turn: LedgerTurn | null,
+  o: { from?: number; to?: number; limit?: number; skip?: (raw: RawPart) => boolean } = {},
+): SessionPart[] {
+  if (!rec) return [];
+  const from = o.from ?? 0;
+  const to = o.to ?? Number.POSITIVE_INFINITY;
+  const model = str(rec.model, 120);
+  const out: SessionPart[] = [];
+  for (const raw of rec.parts) {
+    if (raw.index < from || raw.index >= to || !raw.ok || o.skip?.(raw)) continue;
+    const p = partOf(raw, r, o.limit);
+    if (!p) continue;
+    p.ref = `${r}.${raw.index}`;
+    if (raw.gone > 0) p.gone = raw.gone;
+    // Parts of the output are the model's.
+    if (raw.output && !p.model && model) p.model = model;
+    if (turn) p.turn = turn.at;
+    out.push(p);
+  }
+  const unread = rec.unread;
+  if (unread && o.to === undefined && unread.index >= from)
+    out.push({
+      at: r,
+      role: str(unread.role, 40) || "assistant",
+      kind: "more",
+      text: "",
+      hidden: unread.count,
+      ref: `${r}.${unread.index}-`,
+      ...(turn ? { turn: turn.at } : {}),
+    });
+  return out;
+}
+
+/** A 32-bit FNV-1a hash of a text, for telling texts apart without keeping them. */
+function hashOf(text: string): string {
+  let h = 2166136261;
+  for (let k = 0; k < text.length; k++) h = Math.imul(h ^ text.charCodeAt(k), 16777619) >>> 0;
+  return h.toString(36);
+}
+
+/** What a recorded request tells the join: its status, its output's length and what tells its context apart. */
+function featuresOf(rec: RawRecord | null): RecordFeatures | null {
+  if (!rec) return null;
+  const outChars = rec.shape.reduce((n, p) => n + (p.output ? p.chars : 0), 0);
+  const contexts = rec.streamed
+    ? rec.shape.filter((p) => p.kind === "context").map((p) => p.sig || "")
+    : rec.parts.filter((p) => p.kind === "context").map((p) => `${p.name}:${p.text.length}:${hashOf(p.text)}`);
+  return { status: rec.status, outChars, context: contexts.join("|"), cut: rec.cut };
+}
+
+/** Where a subagent began among the main agent's recorded requests: after request `after`, or before the first (-1). */
+interface SubagentMark {
+  after: number;
+  part: SessionPart;
+}
+
+/** The recorded requests of one agent of the session, each with its ledger row, and for the main agent its subagents. */
+interface AgentLines {
+  lines: LineRef[];
+  joins: (LedgerTurn | null)[];
+  /** Whether the row of each is uncertain (join.ts). */
+  doubts: boolean[];
+  marks: SubagentMark[];
+}
+
+function subagentOf(id: string, turns: LedgerTurn[]): SessionSubagent {
+  return {
+    id: str(id),
+    requests: turns.length,
+    cost: turns.reduce((s, x) => s + x.cost, 0),
+    models: modelsByCost(turns),
+    first: turns[0].t,
+    last: turns[turns.length - 1].t,
+  };
+}
+
+/** Each session's recorded requests and the place of each one's ledger row, for the sessions read last. */
+export type JoinCache = Map<string, { key: string; all: LineRef[]; joined: (number | null)[]; uncertain: Set<number> }>;
+const JOIN_CACHE_SESSIONS = 16;
+
+/** The session's recorded requests and the ledger row of each, joined again only when either changed. */
+export async function joinedLines(
+  index: RecordingIndex,
+  id: string,
+  turns: LedgerTurn[],
+  cache: JoinCache,
+): Promise<{ all: LineRef[]; joined: (LedgerTurn | null)[]; uncertain: Set<number> }> {
+  const all = await index.linesOf(
+    id,
+    turns.map((x) => x.time),
+  );
+  const last = all[all.length - 1];
+  const key = [all.length, last?.file, last?.end, turns.length, turns[turns.length - 1]?.time].join("\n");
+  let known = cache.get(id);
+  if (known?.key !== key) {
+    const reader = new LineReader();
+    try {
+      const { rows, uncertain } = await joinRecords(all, turns, async (k) =>
+        featuresOf(await reader.record(all[k], { keepBytes: 0 })),
+      );
+      known = { key, all, joined: rows.map((x) => x?.at ?? null), uncertain };
+    } finally {
+      await reader.close();
+    }
+  }
+  cache.delete(id);
+  cache.set(id, known);
+  for (const old of cache.keys()) {
+    if (cache.size <= JOIN_CACHE_SESSIONS) break;
+    cache.delete(old);
+  }
+  // The rows as the ledger has them now, at the places joined.
+  return { all, joined: known.joined.map((at) => (at === null ? null : turns[at])), uncertain: known.uncertain };
+}
+
+/**
+ * The session's recorded requests of `agent`: a subagent's id, or "" for the main agent. A recording does not tell
+ * which agent sent a request, so the ledger row joined to it tells (its `subagent`); a request without a row is taken
+ * for the main agent's.
+ */
+async function agentLines(
+  index: RecordingIndex,
+  id: string,
+  turns: LedgerTurn[],
+  agent: string,
+  cache: JoinCache,
+): Promise<AgentLines> {
+  const { all, joined, uncertain } = await joinedLines(index, id, turns, cache);
+  const lines: LineRef[] = [];
+  const joins: (LedgerTurn | null)[] = [];
+  const doubts: boolean[] = [];
+  const subs = new Map<string, { time: number; turns: LedgerTurn[] }>();
+  all.forEach((x, k) => {
+    const turn = joined[k];
+    const sub = turn?.subagent || "";
+    if (sub === agent) {
+      lines.push(x);
+      joins.push(turn);
+      doubts.push(uncertain.has(k));
+    } else if (!agent && turn) {
+      let g = subs.get(sub);
+      if (!g) subs.set(sub, (g = { time: x.time, turns: [] }));
+      g.turns.push(turn);
+    }
+  });
+  const marks: SubagentMark[] = [];
+  for (const [sub, g] of subs) {
+    // The last of the main agent's requests recorded before the subagent's first.
+    let lo = 0;
+    let hi = lines.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (lines[mid].time <= g.time) lo = mid + 1;
+      else hi = mid;
+    }
+    const after = lo - 1;
+    marks.push({
+      after,
+      part: { at: Math.max(after, 0), role: "assistant", kind: "subagent", text: "", sub: subagentOf(sub, g.turns) },
+    });
+  }
+  marks.sort((a, b) => a.after - b.after);
+  return { lines, joins, doubts, marks };
+}
+
+export interface RecordedPage {
+  parts: SessionPart[];
+  turns: SessionTurn[];
+  start: number;
+  next: number | null;
+  total: number;
+}
+
+/**
+ * Recorded requests from position `from` on, or those before `before`, as many as PAGE_CHARS holds, with the marks of
+ * the subagents that began among them. A context part the same as the one of its name before it is left out: the
+ * agent sends its system prompt with every request.
+ */
+export async function recordedPage(
+  { lines, joins, doubts, marks }: AgentLines,
+  { from, before }: { from: number; before: number | null },
+): Promise<RecordedPage> {
+  const reader = new LineReader();
+  try {
+    const total = lines.length;
+    const records = new Map<number, RawRecord | null>();
+    let start: number;
+    let end: number;
+    // A context is mostly the one before it again, which the page leaves out, so it counts for little here; the
+    // answer's size is kept by capPage.
+    const charsOf = (rec: RawRecord | null) =>
+      (rec?.shape || []).reduce(
+        (s: number, p: PartShape) => s + Math.min(p.kind === "context" ? CONTEXT_CHARS : PART_CHARS, p.chars),
+        0,
+      );
+    if (before !== null) {
+      end = Math.min(Math.max(0, before), total);
+      start = end;
+      let chars = 0;
+      while (start > 0 && end - start < RECORDS_PAGE && (start === end || chars < PAGE_CHARS)) {
+        const rec = await reader.record(lines[start - 1]);
+        records.set(start - 1, rec);
+        chars += charsOf(rec);
+        start--;
+      }
+    } else {
+      start = Math.min(Math.max(0, from), total);
+      end = start;
+      let chars = 0;
+      while (end < total && end - start < RECORDS_PAGE && (end === start || chars < PAGE_CHARS)) {
+        const rec = await reader.record(lines[end]);
+        records.set(end, rec);
+        chars += charsOf(rec);
+        end++;
+      }
+    }
+    // A context read whole is compared by its text; one a long line left cut, by its length and its text's start.
+    const contextOf = (p: RawPart) => (p.left ? `${p.text.length + p.left}:${hashOf(p.text)}` : p.text);
+    const lastContext = new Map<string, string>();
+    if (start > 0) {
+      for (const p of (await reader.record(lines[start - 1]))?.parts || [])
+        if (p.kind === "context" && p.ok) lastContext.set(p.name, contextOf(p));
+    }
+    const seenBefore = (raw: RawPart): boolean => {
+      if (raw.kind !== "context") return false;
+      const text = contextOf(raw);
+      if (lastContext.get(raw.name) === text) return true;
+      lastContext.set(raw.name, text);
+      return false;
+    };
+    const marksAfter = (r: number) => marks.filter((m) => m.after === r).map((m) => m.part);
+    const parts: SessionPart[] = start === 0 ? marksAfter(-1) : [];
+    const joined: SessionTurn[] = [];
+    for (let r = start; r < end; r++) {
+      const turn = joins[r] ?? null;
+      if (turn) joined.push(doubts[r] ? { ...sent(turn), uncertain: true } : sent(turn));
+      parts.push(...recordParts(records.get(r) ?? null, r, turn, { skip: seenBefore }), ...marksAfter(r));
+    }
+    return { parts, turns: joined, start, next: end < total ? end : null, total };
+  } finally {
+    await reader.close();
+  }
+}
+
+/**
+ * A page of the recordings of the session's agent `agent` ("" for the main one); null when magpie does not record
+ * or recorded none of it. Never rejects.
+ */
+export async function readRecorded(
+  index: RecordingIndex,
+  cache: JoinCache,
+  settingsFile: string,
+  id: string,
+  turns: LedgerTurn[],
+  agent: string,
+  from: number,
+  before: number | null,
+): Promise<RecordedPage | { error: string } | null> {
+  try {
+    if (!(await recordingOn(settingsFile))) return null;
+    const lines = await agentLines(index, id, turns, agent, cache);
+    return lines.lines.length || lines.marks.length ? await recordedPage(lines, { from, before }) : null;
+  } catch (e) {
+    return { error: safeErrorMessage(e) };
+  }
+}
+
+/**
+ * Part `<request>.<part>` of the agent's recorded requests, cut at FULL_CHARS, or with `<request>.<part>-` the parts
+ * of the request from that one on.
+ */
+export async function recordedPart(
+  index: RecordingIndex,
+  cache: JoinCache,
+  turns: LedgerTurn[],
+  id: string,
+  agent: string,
+  partRef: string,
+): Promise<SessionPart[] | null> {
+  const m = /^(\d{1,15})\.(\d{1,15})(-?)$/.exec(partRef);
+  if (!m) return null;
+  const [r, k] = [Number(m[1]), Number(m[2])];
+  const { lines, joins } = await agentLines(index, id, turns, agent, cache);
+  if (r >= lines.length) return null;
+  const reader = new LineReader();
+  try {
+    const parts = m[3]
+      ? recordParts(await reader.record(lines[r], { from: k }), r, joins[r], { from: k })
+      : recordParts(await reader.record(lines[r], { only: k, keepChars: FULL_CHARS + MASK_MARGIN }), r, joins[r], {
+          from: k,
+          to: k + 1,
+          limit: FULL_CHARS,
+        });
+    return parts.length ? parts : null;
+  } finally {
+    await reader.close();
+  }
+}

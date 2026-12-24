@@ -7,7 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { withLang } from "../src/server/lang.ts";
-import { createSessionReader, MASK_MARGIN, PART_CHARS } from "../src/server/sessions.ts";
+import { MASK_MARGIN, PART_CHARS } from "../src/server/sessions/parts.ts";
+import { createSessionReader } from "../src/server/sessions.ts";
 import { describeToolCall, executeReadTool, summarizeToolResult, TOOL_LABELS } from "../src/server/tools/index.ts";
 import {
   ANSWER_BYTES,
@@ -535,7 +536,7 @@ test("read_session_content: find on a line too long to read whole searches each 
 /**
  * One request on a line too long to parse whole (recorded.ts PARSE_BYTES): a question, `n` tool results of `chars`
  * characters each, and the newest question at its end, where agents put it. Its tool results hold more text than the
- * session panel's read of such a line keeps (sessions.ts KEEP_BYTES), so its last parts are left for a later read.
+ * session panel's read of such a line keeps (sessions/recording.ts KEEP_BYTES), so its last parts are left for a later read.
  */
 function longLine(t, name, n, chars) {
   const { recordings, settingsFile } = setup(t, name);

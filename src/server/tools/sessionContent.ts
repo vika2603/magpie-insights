@@ -12,14 +12,9 @@ import type { SessionPart } from "../../shared/session.ts";
 import type { Ledger, RowTable } from "../ledger.ts";
 import { currentNames } from "../lookup.ts";
 import type { RawPart, RawRecord } from "../recorded.ts";
-import {
-  type LedgerTurn,
-  MASK_MARGIN,
-  PART_CHARS,
-  type RecordedSession,
-  type RecordedWhy,
-  sessionTurns,
-} from "../sessions.ts";
+import { MASK_MARGIN, PART_CHARS } from "../sessions/parts.ts";
+import { type LedgerTurn, sessionTurns } from "../sessions/turns.ts";
+import type { RecordedSession, RecordedWhy } from "../sessions.ts";
 import { DIMENSIONS, isFailed, isProbe, isRejected, isRequest, select } from "../stats.ts";
 import { type DayClock, localStamp, safeErrorMessage } from "../util.ts";
 import { classify } from "../views/attention.ts";
