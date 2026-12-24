@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before } from "node:test";
 import { ConfigStore } from "../../src/server/config.ts";
+import { LastSeen } from "../../src/server/lastSeen.ts";
 import { Ledger } from "../../src/server/ledger.ts";
 import type { AccountRecord } from "../../src/server/magpie.ts";
 import { createServer } from "../../src/server/server.ts";
@@ -552,6 +553,7 @@ const setUp = async (): Promise<void> => {
       aiModel: "claude-sonnet-5-5",
       configStore,
       aiFile: path.join(tmpDir, "ai-threads.json"),
+      lastSeen: new LastSeen(path.join(tmpDir, "last-seen.json")),
       apiToken,
       // magpie's recordings, turned on by a test that writes the settings file.
       sessions: {

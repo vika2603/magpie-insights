@@ -7,6 +7,7 @@ import { MAGPIE_LOCAL_ADDR, SERVICE_PORT } from "../shared/constants.ts";
 import { AiStore, MAX_THREADS } from "./ai/index.ts";
 import { ConfigStore } from "./config.ts";
 import { ConfigHistory, configHistory, setConfigHistory } from "./configHistory.ts";
+import { LastSeen } from "./lastSeen.ts";
 import { Ledger } from "./ledger.ts";
 import { Magpie } from "./magpie.ts";
 import { createServer } from "./server.ts";
@@ -90,6 +91,7 @@ function main(): void {
     aiModel: eff.aiModel,
     aiStore,
     configStore,
+    lastSeen: new LastSeen(path.join(cacheDir(), "last-seen.json")),
     // Kept across restarts; replaced at start once 7 days old or readable by other users (token.ts).
     apiToken: loadToken(path.join(cacheDir(), "token")),
     // Ledger and AI threads belong to one magpie address; switching addresses starts fresh ones.

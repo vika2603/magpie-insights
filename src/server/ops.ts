@@ -51,6 +51,7 @@ import { build, ledgerSpans } from "./build.ts";
 import type { ConfigStore } from "./config.ts";
 import { normalizeUrl } from "./config.ts";
 import { exportTable } from "./export.ts";
+import type { LastSeen } from "./lastSeen.ts";
 import type { Ledger } from "./ledger.ts";
 import { currentNames } from "./lookup.ts";
 import type { MagpieSource } from "./magpie.ts";
@@ -83,6 +84,8 @@ export interface OpsOptions {
   onUrlChanged: ((eff: ConfigValues) => UrlChangeResult | undefined) | null;
   /** Where sessions' conversations are read from, when not magpie's own places. */
   sessions?: Partial<SessionSources>;
+  /** When the page was last open; without it, Overview says nothing of what happened since. */
+  lastSeen?: LastSeen;
 }
 
 /** Query parameters plus, for POST, the JSON body; a body field wins over the parameter of the same name. */
@@ -293,7 +296,7 @@ export interface Ops {
 }
 
 export function createOps(options: OpsOptions): Ops {
-  const { magpie, magpieBin, configStore, onUrlChanged } = options;
+  const { magpie, magpieBin, configStore, onUrlChanged, lastSeen } = options;
   let ledger = options.ledger;
   let aiStore = options.aiStore;
   // Threads are sent with their dashboards' query-bound panels read from the current ledger.
@@ -386,6 +389,7 @@ export function createOps(options: OpsOptions): Ops {
       aiModel,
       names,
       sessions: { sessions, showText, chatTitle },
+      seenBefore: lastSeen?.before(),
     });
     // An answer built before magpie answered is asked for again shortly, and has to be built again then.
     if (cacheable && read.ready && !built.partial) {
@@ -928,7 +932,10 @@ export function createOps(options: OpsOptions): Ops {
       else if (q.get("coai") === "1") shown = st.coAiThread;
       return shown?.running ? aiStore.get(shown.id) : null;
     },
-    active: () => ledger.sync.active(),
+    active: () => {
+      ledger.sync.active();
+      lastSeen?.note();
+    },
     health: () => (ledger.sync.stuck() ? { ok: false, error: "the ledger's sync has stopped moving" } : { ok: true }),
   };
 }

@@ -2388,6 +2388,11 @@ export const ZH: Record<string, string> = {
   Sessions: "会话",
   "Costliest: {name} · {cost} · {n} {n:request|requests}": "最贵：{name} · {cost} · {n} 个请求",
   "Recent events": "最近发生",
+  "Since you last looked, {time}: {figures}": "上次打开（{time}）以来：{figures}",
+  "Ask what happened": "问问发生了什么",
+  "What happened in magpie since {time}? Say first what needs me now; then what differs from the time before in requests, cost and failures, and why; and what changed in the configuration.":
+    "从 {time} 到现在，magpie 里发生了什么？先说现在需要我处理的；再说请求、费用和失败与之前同样长的时间相比有什么不同、原因是什么；最后说配置有哪些改动。",
+  "{n} {n:event|events}": "{n} 个事件",
   "Nothing happened in the last 7 days": "近 7 天没有事件",
   "Earlier ›": "查看更早的 ›",
   "Read magpie's release notes": "读取 magpie 的更新说明",

@@ -1,10 +1,14 @@
 // The hub (Overview): what needs the reader, right now, the range's figures as the other views count them, recent
 // events, and its panels while magpie is slow, unreadable or without an admin key. The hub is the view `overview`.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { AiStore } from "../src/server/ai/index.ts";
 import { build } from "../src/server/build.ts";
 import { withLang } from "../src/server/lang.ts";
+import { LastSeen } from "../src/server/lastSeen.ts";
 import { createOps, MAGPIE_SOURCES } from "../src/server/ops.ts";
 import { executeReadTool } from "../src/server/tools/index.ts";
 import { viewContext } from "../src/server/views/filter.ts";
@@ -866,4 +870,53 @@ test("query_usage counts the requests that failed in the last hour under its fil
   assert.equal((await usage({ period: "today" })).failedRequestsLastHour, 4);
   assert.equal((await usage({ period: "yesterday" })).failedRequestsLastHour, 4);
   assert.equal((await usage({ period: "today", model: "m9" })).failedRequestsLastHour, 0);
+});
+
+/* ------------------------------ Since the page was last open ------------------------------ */
+
+test("the page's last look is remembered across a restart, and said for an hour after two hours or more without one", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "insights-seen-"));
+  try {
+    const file = path.join(dir, "sub", "last-seen.json");
+    const t0 = Date.parse("2026-12-03T08:00:00Z");
+    const first = new LastSeen(file);
+    first.note(t0);
+    assert.equal(first.before(t0), 0, "never open before");
+    first.note(t0 + HOUR);
+    assert.equal(first.before(t0 + HOUR), 0, "an hour is no absence");
+
+    const later = new LastSeen(file);
+    const back = t0 + 9 * HOUR;
+    later.note(back);
+    later.note(back + 10 * MIN);
+    assert.equal(later.before(back + 10 * MIN), t0 + HOUR);
+    assert.equal(later.before(back + 61 * MIN), 0);
+
+    fs.writeFileSync(file, "{");
+    assert.equal(new LastSeen(file).before(back), 0, "a broken file starts over");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the hub sums up what happened since the page was last open, with the range that shows it; nothing when nothing did", async (t) => {
+  atNoon(t);
+  const now = Date.now();
+  const seen = now - 5 * HOUR - 30 * 1000;
+  const ledger = ledgerOf([
+    req(seen - 1000, { cost: 9 }),
+    req(seen + HOUR, { cost: 2 }),
+    req(seen + 2 * HOUR, { cost: 0, status: 500, err: "boom" }),
+    req(seen + 3 * HOUR, { cost: 0, status: 429, rejected: true, err: "key limit reached" }),
+  ]);
+  const awayOf = async (from) =>
+    (await build(stubMagpie(), ledger, "overview", new URLSearchParams("period=today"), null, { seenBefore: from }))
+      .data.away;
+  const away = await awayOf(seen);
+  assert.deepEqual([away.requests, away.failed, away.blocked, away.cost], [2, 1, 1, 2]);
+  assert.equal(Date.parse(away.since), Math.floor(seen / 1000) * 1000);
+  const { win } = viewContext(stubMagpie(), ledger, new URLSearchParams(away.range));
+  assert.deepEqual([win.start, win.end], [Math.floor(seen / MIN) * MIN, now], "to the minute, until now");
+  assert.equal(await awayOf(0), undefined);
+  assert.equal(await awayOf(now - MIN), undefined, "nothing happened");
 });

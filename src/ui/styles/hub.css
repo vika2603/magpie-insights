@@ -225,6 +225,22 @@
   min-width: 0;
 }
 
+/* What happened since the page was last open, a line under what runs now */
+.hub-away {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+}
+.hub-away .hub-now {
+  align-self: center;
+}
+.hub-away .hub-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 /* ---- The grid: the panels on a grid of two beside the events, which take the third column ---- */
 .hub-grid {
   display: grid;

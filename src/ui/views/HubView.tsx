@@ -4,11 +4,11 @@
 // items and events and says where each leads. The panels are the AI dashboard's: Card on a grid of spans (rowSpans)
 // with ChartBody for the figures, the trend and the bars.
 import type React from "react";
-import { type CSSProperties, useSyncExternalStore } from "react";
+import { type CSSProperties, useState, useSyncExternalStore } from "react";
 import { CAUSES, countsText } from "../../shared/causes";
 import { FILTERS } from "../../shared/constants";
 import { filterValueOf } from "../../shared/filters";
-import type { HubData, HubEvent, HubHealth, HubNow, NeedItem, PanelBar, PanelLoad } from "../../shared/hub";
+import type { HubAway, HubData, HubEvent, HubHealth, HubNow, NeedItem, PanelBar, PanelLoad } from "../../shared/hub";
 import { CHECKUP_PROMPT, eventLink, eventText, type HubLink, hubWho, needLink, needText } from "../../shared/hubText";
 import { t } from "../../shared/i18n";
 import { needsDanger, threadNeeds } from "../../shared/needs";
@@ -17,7 +17,7 @@ import { accountLabel, accountTip, pageNames } from "../accountNames";
 import { ChartBody, useChartHover } from "../components/ChartView";
 import { TabIcon } from "../components/Controls";
 import { rowSpans } from "../components/DashboardView";
-import { AlertIcon, CheckIcon, ClockIcon, SparkleIcon } from "../components/Icons";
+import { AlertIcon, CheckIcon, ClockIcon, CloseIcon, SparkleIcon } from "../components/Icons";
 import { Card } from "../components/Primitives";
 import {
   fmtAgo,
@@ -186,6 +186,7 @@ export function HubView({
         onFillAi={onFillAi}
       />
       <NowLine now={d.now} onGo={onGo} />
+      {d.away && <AwayLine away={d.away} onGo={onGo} onFillAi={onFillAi} />}
       <div className="hub-grid">
         <div className="hub-main">
           {panels.map((p, i) => (
@@ -363,6 +364,70 @@ function NowLine({ now: n, onGo }: { now: HubNow; onGo: (changes: UrlChanges) =>
         ›
       </span>
     </button>
+  );
+}
+
+/** The `since` of the line the reader closed, kept while the page is. */
+let closedAway = "";
+
+/** What happened since the page was last open: its figures open Usage over that time, and the AI can be asked for more. */
+function AwayLine({
+  away: a,
+  onGo,
+  onFillAi,
+}: {
+  away: HubAway;
+  onGo: (changes: UrlChanges) => void;
+  onFillAi: (prompt: string) => void;
+}) {
+  const [closed, setClosed] = useState(closedAway);
+  if (closed === a.since) return null;
+  const time = stampOf(a.since);
+  const parts = [
+    t("{n} {n:request|requests}", { n: fmtCount(a.requests) }),
+    fmtMoney(a.cost),
+    a.failed ? t("{n} failed", { n: fmtCount(a.failed) }) : "",
+    a.blocked ? t("{n} blocked", { n: fmtCount(a.blocked) }) : "",
+    a.events ? t("{n} {n:event|events}", { n: fmtCount(a.events) }) : "",
+  ].filter(Boolean);
+  return (
+    <div className="hub-away">
+      <button type="button" className="hub-now" onClick={() => onGo({ ...TODAY, ...a.range, view: "usage" })}>
+        <span className="hub-now-text">
+          {t("Since you last looked, {time}: {figures}", { time, figures: parts.join(" · ") })}
+        </span>
+        <span className="hub-go" aria-hidden="true">
+          ›
+        </span>
+      </button>
+      <button
+        type="button"
+        className="text hub-link"
+        onClick={() =>
+          onFillAi(
+            t(
+              "What happened in magpie since {time}? Say first what needs me now; then what differs from the time before in requests, cost and failures, and why; and what changed in the configuration.",
+              { time },
+            ),
+          )
+        }
+      >
+        <SparkleIcon size={12} />
+        {t("Ask what happened")}
+      </button>
+      <button
+        type="button"
+        className="text icon-btn"
+        aria-label={t("Close")}
+        title={t("Close")}
+        onClick={() => {
+          closedAway = a.since;
+          setClosed(a.since);
+        }}
+      >
+        <CloseIcon />
+      </button>
+    </div>
   );
 }
 

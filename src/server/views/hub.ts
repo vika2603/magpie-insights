@@ -20,6 +20,7 @@ import { CAUSES, type CauseId } from "../../shared/causes.ts";
 import { DAY, HOUR } from "../../shared/constants.ts";
 import type {
   HubAccounts,
+  HubAway,
   HubData,
   HubEvent,
   HubFailures,
@@ -72,6 +73,7 @@ import { cyclePoints, fetchTrace, gatewayKeys, sig } from "./common.ts";
 import { filtersOf } from "./filter.ts";
 import type { GatewayKeysResult, NowData, ViewContext } from "./types.ts";
 import { monthProjection } from "./usage.ts";
+import { rangeFrom } from "./viewLink.ts";
 
 /** How long the hub waits for each of magpie's reads, ms. */
 export const MAGPIE_WAIT = 300;
@@ -182,17 +184,20 @@ export interface HubOptions {
   decisions?: (since: number) => AiDecision[];
   /** How long magpie's reads are waited for, ms. */
   wait?: number;
+  /** When the page was last open, a while ago (lastSeen.ts); 0 when it was not away. */
+  seenBefore?: number;
 }
 
 export async function hub(
   ctx: ViewContext,
-  { stuck = false, decisions, wait = MAGPIE_WAIT }: HubOptions = {},
+  { stuck = false, decisions, wait = MAGPIE_WAIT, seenBefore = 0 }: HubOptions = {},
 ): Promise<HubData> {
   const { ledger, ui, win, clock } = ctx;
   const reads = await readMagpie(ctx, wait);
   // Rows are read after the awaits: a merge meanwhile may move them.
   const now = Date.now();
   const own = hubSpans(ui, win, clock, now);
+  if (seenBefore) own.push({ start: seenBefore, end: now + 1 });
   const accList = answerOf(reads.accList, null);
   const trace = answerOf(reads.trace, null);
   const statesIn =
@@ -219,15 +224,18 @@ export async function hub(
   const keysLoad: PanelLoad = reads.keys ? loadOf(reads.keys, gk.error) : "noAdmin";
   const quotaError = reads.quotas.state === "failed" ? reads.quotas.error : "";
 
+  const happened = events(ledger, tb, needsNow, statesIn, keyList, decisions, now);
+  const away = seenBefore ? awaySince(seenBefore, tb, happened, now) : null;
   const data: HubData = {
     health: health(ledger, quotaError, stuck, now),
     needs: all.slice(0, MAX_NEEDS),
     needsLoad: worst(accountsLoad, keysLoad === "noAdmin" ? "ok" : keysLoad),
     now: rightNow(tb, trace, traceLoad, now),
+    ...(away ? { away } : {}),
     ...rangePass(ctx, tb, now),
     accounts: accountsPanel(statesIn, all, accountsLoad, quotaError, now),
     keys: keysPanel(keyList, keysLoad, gk.error, now),
-    events: events(ledger, tb, needsNow, statesIn, keyList, decisions, now),
+    events: happened.slice(0, MAX_EVENTS),
   };
   return data;
 }
@@ -250,6 +258,22 @@ function health(ledger: LedgerReader, readError: string, stuck: boolean, now: nu
     magpie: { ok: !error, error, since: syncedAt > 0 ? localStamp(syncedAt, ledger.clock) : null },
     syncedAt,
     behindMin: behind ? Math.max(1, Math.floor((now - syncedAt) / 60000)) : null,
+  };
+}
+
+/** What happened from `since`, when the page was last open, to now; null when nothing did. */
+function awaySince(since: number, tb: RowTable, happened: readonly HubEvent[], now: number): HubAway | null {
+  const st = total(select(tb, { start: since, end: now + 1 }));
+  const n = happened.filter((e) => Date.parse(e.at) >= since).length;
+  if (!st.calls && !st.rejected && !n) return null;
+  return {
+    since: localStamp(since, tb.clock),
+    requests: st.calls,
+    failed: st.errors,
+    blocked: st.rejected,
+    cost: st.cost,
+    events: n,
+    range: rangeFrom(since, localDate(0, now, tb.clock), tb.clock),
   };
 }
 
@@ -510,8 +534,7 @@ const budgetText = (err: string): boolean => /budget/i.test(err);
 type Timed = HubEvent & { ms: number };
 
 /**
- * The events of the last 7 days, newest first, at most MAX_EVENTS: those of the last 48 hours come first by their
- * time, and older ones fill the list when fewer happened. Each kind comes from data the plugin already has.
+ * The events of the last 7 days, newest first; the page lists the first MAX_EVENTS. Each kind comes from data the plugin already has.
  */
 function events(
   ledger: LedgerReader,
@@ -641,10 +664,7 @@ function events(
     });
   }
 
-  return out
-    .sort((a, b) => b.ms - a.ms)
-    .slice(0, MAX_EVENTS)
-    .map(({ ms: _, ...e }) => e);
+  return out.sort((a, b) => b.ms - a.ms).map(({ ms: _, ...e }) => e);
 }
 
 /* ------------------------------ For the AI ------------------------------ */

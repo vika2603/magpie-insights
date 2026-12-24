@@ -22,6 +22,7 @@ import { AiStore, MAX_THREADS } from "./ai/index.ts";
 import type { ConfigStore } from "./config.ts";
 import { followTurn, scriptWriter, sseWriter } from "./follow.ts";
 import { requestLang, withLang } from "./lang.ts";
+import type { LastSeen } from "./lastSeen.ts";
 import type { Ledger } from "./ledger.ts";
 import type { Magpie } from "./magpie.ts";
 import type { OpName, Ops, UrlChangeResult } from "./ops.ts";
@@ -250,6 +251,7 @@ export interface ServerOptions {
   apiToken?: string;
   /** Where sessions' conversations are read from, when not magpie's own places. */
   sessions?: Partial<SessionSources>;
+  lastSeen?: LastSeen;
 }
 
 export function createServer({
@@ -265,6 +267,7 @@ export function createServer({
   onUrlChanged = null,
   apiToken = crypto.randomBytes(16).toString("hex"),
   sessions,
+  lastSeen,
 }: ServerOptions): http.Server {
   const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
   // The page runs in magpie's sandboxed frame (origin "null") or on this service's own address.
@@ -286,6 +289,7 @@ export function createServer({
     configStore,
     onUrlChanged,
     sessions,
+    lastSeen,
   });
 
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {

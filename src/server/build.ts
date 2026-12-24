@@ -50,6 +50,8 @@ export interface BuildOptions {
   names?: AccountNames | null;
   /** Where the requests view's sessions come from besides the ledger. */
   sessions?: SessionsSource | null;
+  /** When the page was last open, a while ago; 0 when it was not away. */
+  seenBefore?: number;
 }
 
 /**
@@ -98,6 +100,7 @@ export async function build(
     whole = false,
     names = null,
     sessions = null,
+    seenBefore = 0,
   }: BuildOptions = {},
 ): Promise<ViewState> {
   const ctx: ViewContext = viewContext(magpie, ledger, q);
@@ -110,6 +113,7 @@ export async function build(
       const d = await hub(ctx, {
         stuck: ledger.sync.stuck(),
         decisions: aiStore ? (since) => aiStore.decisions(since) : undefined,
+        seenBefore,
       });
       partial = hubLoading(d);
       data = d;

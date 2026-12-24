@@ -246,6 +246,20 @@ export interface HubKeys {
   bars: PanelBar[];
 }
 
+/** What happened since the page was last open, a while ago. */
+export interface HubAway {
+  /** When it was last open. */
+  since: string;
+  requests: number;
+  failed: number;
+  blocked: number;
+  cost: number;
+  /** Recent events in that time, those not listed too. */
+  events: number;
+  /** Address parameters of the range since then. */
+  range: Record<string, string>;
+}
+
 export interface HubData {
   health: HubHealth;
   /**
@@ -256,6 +270,8 @@ export interface HubData {
   /** Whether the accounts' and keys' items are in; the Failures items always are. */
   needsLoad: PanelLoad;
   now: HubNow;
+  /** Only for an hour after the page is opened again, and when something happened meanwhile. */
+  away?: HubAway;
   usage: HubUsage;
   accounts: HubAccounts;
   failures: HubFailures;

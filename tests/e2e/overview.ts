@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import type { AccountRecord } from "../../src/server/magpie.ts";
 import { FILTERS } from "../../src/shared/constants.ts";
 import { filterValueOf } from "../../src/shared/filters.ts";
 import type { HubEvent, NeedItem } from "../../src/shared/hub.ts";
 import { eventLink, needLink } from "../../src/shared/hubText.ts";
+import { ZH } from "../../src/shared/i18n-zh.ts";
 import { threadNeeds } from "../../src/shared/needs.ts";
 import type { AiThreadSummary } from "../../src/shared/types.ts";
 import type { AccountsFixture } from "./accounts-fixture.ts";
@@ -20,6 +23,8 @@ import {
   pageErrors,
   pluginPort,
   setViewport,
+  startPlugin,
+  tmpDir,
   waitFor,
 } from "./harness.ts";
 import {
@@ -424,5 +429,58 @@ export function registerOverviewTests(): void {
     });
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
+  });
+
+  test("Overview, opened again after a night, says in a line what happened since; it opens Usage over that time, fills in a question for the AI and closes; on a wide page and a phone", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    const seen = now - 9 * 3_600_000;
+    const line = `document.querySelector(".hub-away")?.innerText.replace(/\\s+/g, " ").trim() ?? ""`;
+    try {
+      ledger.merge(failureRows(now));
+      for (const [width, height, lang] of [
+        [1316, 900, "en"],
+        [390, 844, "zh"],
+      ] as const) {
+        fs.writeFileSync(path.join(tmpDir, "last-seen.json"), JSON.stringify({ at: seen }));
+        await startPlugin("a".repeat(32));
+        await setViewport(width, height, width < 500);
+        await goto(hubUrl(`view=overview&lang=${lang}&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`));
+        const said = await waitFor(() => evalIn<string>(line));
+        if (lang === "en")
+          assert.match(
+            said,
+            /^Since you last looked, .*: \d+ requests · \$[\d.]+ · \d+ failed.* · \d+ events? › Ask what happened$/,
+          );
+        else assert.ok(said.endsWith(`› ${ZH["Ask what happened"]}`), said);
+        assert.equal(await evalIn<boolean>(`document.documentElement.scrollWidth <= innerWidth`), true);
+        await shot(`hub-away-${width}-${lang}`);
+        await evalIn(`document.querySelector(".hub-away .hub-link").click()`);
+        const asked = await waitFor(() =>
+          evalIn<string>(
+            `document.querySelector(".coai-body, .coai-panel, body")?.querySelector(".coai textarea, textarea")?.value || ""`,
+          ),
+        );
+        if (lang === "en") assert.match(asked, /^What happened in magpie since /);
+      }
+      await setViewport(1316, 900, false);
+      await goto(hubUrl(`view=overview&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`));
+      await waitFor(() => evalIn<string>(line));
+      await evalIn(`document.querySelector(".hub-away .hub-now").click()`);
+      await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("view") === "usage"`));
+      const { period, fromAt } = await evalIn<Record<string, string>>(
+        `Object.fromEntries(new URLSearchParams(location.search))`,
+      );
+      assert.deepEqual([period, fromAt], ["custom", new Date(seen).toTimeString().slice(0, 5)]);
+      await evalIn(`document.querySelector('button[aria-label="Back"]').click()`);
+      await waitFor(() => evalIn<string>(line));
+      await evalIn(`document.querySelector(".hub-away .icon-btn").click()`);
+      await waitFor(async () => !(await evalIn<string>(line)));
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      dropFailures(now);
+    }
   });
 }
