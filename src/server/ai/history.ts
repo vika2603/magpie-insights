@@ -67,6 +67,22 @@ export function isUserMessage(m: HistoryMessage): boolean {
   return !(typeof text === "string" && text.startsWith(SYSTEM_NOTICE));
 }
 
+/** Whether a message holds what the user had on screen. */
+export const isSnapshot = (m: HistoryMessage | undefined): boolean =>
+  m?.role === "system" && typeof m.content === "string" && m.content.startsWith(SNAPSHOT_MARK);
+
+/** Whether a history starts with its system prompt, as a thread's does from its first turn on. */
+export const hasPrompt = (messages: readonly HistoryMessage[]): boolean =>
+  messages[0]?.role === "system" && !isSnapshot(messages[0]);
+
+/** Where the turns of a history start, from message `from` on: at one the user wrote, or at the screen sent with it. */
+export function turnStarts(messages: readonly HistoryMessage[], from = 0): number[] {
+  const starts: number[] = [];
+  for (let i = from; i < messages.length; i++)
+    if (isUserMessage(messages[i])) starts.push(i > from && isSnapshot(messages[i - 1]) ? i - 1 : i);
+  return starts;
+}
+
 /**
  * Trims history to `max` messages and about `budget` tokens, keeping the leading system message and starting at a
  * user message so an assistant tool_calls message is never separated from its tool results. Over the budget, tool
@@ -79,9 +95,8 @@ export function trimMessages<T extends { role: string }>(
   budget = HISTORY_TOKENS,
 ): T[] {
   if (!Array.isArray(messages)) return [];
-  const hasSys = messages[0]?.role === "system";
-  const head = hasSys ? [messages[0]] : [];
-  let body = hasSys ? messages.slice(1) : messages;
+  const head = messages.slice(0, hasPrompt(messages) ? 1 : 0);
+  let body = messages.slice(head.length);
   const keep = Math.max(1, max - head.length);
   const overCount = body.length > keep;
   if (overCount) {
@@ -97,8 +112,8 @@ export function trimMessages<T extends { role: string }>(
   let total = historyTokens(all) + historyTokens(body as HistoryMessage[]);
   if (total <= budget) return overCount ? [...head, ...body] : messages;
 
-  let lastTurn = body.length - 1;
-  while (lastTurn > 0 && !isUserMessage(body[lastTurn] as HistoryMessage)) lastTurn--;
+  const starts = turnStarts(body);
+  const lastTurn = starts.at(-1) ?? 0;
   // The newest step's results are kept whole: the model is still to read them.
   let newest = body.length - 1;
   while (newest > lastTurn && !(body[newest] as HistoryMessage).tool_calls) newest--;
@@ -116,10 +131,9 @@ export function trimMessages<T extends { role: string }>(
     body[i] = cut as unknown as T;
   }
   let from = 0;
-  while (total > budget && from < lastTurn) {
-    let next = from + 1;
-    while (next < lastTurn && !isUserMessage(body[next] as HistoryMessage)) next++;
-    for (let i = from; i < next; i++) total -= messageTokens(body[i] as HistoryMessage);
+  for (const next of starts) {
+    if (total <= budget) break;
+    total -= historyTokens(body.slice(from, next) as HistoryMessage[]);
     from = next;
   }
   return [...head, ...body.slice(from)];

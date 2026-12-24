@@ -6,7 +6,7 @@ import { t } from "../../shared/i18n.ts";
 import type { AiNoticeItem } from "../../shared/types.ts";
 import type { ChatMessage, Magpie } from "../magpie.ts";
 import { safeErrorMessage } from "../util.ts";
-import { historyTokens, isUserMessage, roughTokens, SNAPSHOT_MARK } from "./history.ts";
+import { hasPrompt, historyTokens, isSnapshot, roughTokens, SNAPSHOT_MARK, turnStarts } from "./history.ts";
 import { SYSTEM_NOTICE } from "./notices.ts";
 import type { AiThread } from "./store.ts";
 
@@ -36,9 +36,6 @@ Leave out greetings and anything the conversation does not say.`;
 
 type Message = ChatMessage;
 
-const isSnapshot = (m: Message | undefined): boolean =>
-  m?.role === "system" && typeof m.content === "string" && m.content.startsWith(SNAPSHOT_MARK);
-
 /** The part of a history a compaction summarises: messages `start` up to `end`, which starts the kept turns. */
 export interface CompactionPlan {
   start: number;
@@ -63,11 +60,8 @@ export function compactionPlan(
   budget: number,
   { keep = 2, open = new Set(), least = 0 }: PlanOptions = {},
 ): CompactionPlan | null {
-  const start = messages[0]?.role === "system" && !isSnapshot(messages[0]) ? 1 : 0;
-  // Each turn starts at a message the user wrote, or at the screen snapshot sent with it.
-  const turns: number[] = [];
-  for (let i = start; i < messages.length; i++)
-    if (isUserMessage(messages[i])) turns.push(i > start && isSnapshot(messages[i - 1]) ? i - 1 : i);
+  const start = hasPrompt(messages) ? 1 : 0;
+  const turns = turnStarts(messages, start);
   if (turns.length < 2) return null;
   let kept = Math.max(1, Math.min(keep, turns.length - 1));
   while (kept > 1 && historyTokens(messages.slice(turns[turns.length - kept])) > budget / 2) kept--;

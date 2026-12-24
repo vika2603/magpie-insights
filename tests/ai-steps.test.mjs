@@ -2,7 +2,7 @@
 // without tools, saying it was cut off; and how a thread's history is kept within the model's window.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { HISTORY_TOKENS, historyTokens } from "../src/server/ai/history.ts";
+import { HISTORY_TOKENS, historyTokens, SNAPSHOT_MARK } from "../src/server/ai/history.ts";
 import { AiStore, startAgentTurn, trimMessages } from "../src/server/ai/index.ts";
 import { MAX_STEPS, readsAsProgressNote } from "../src/server/ai/turn.ts";
 import { ledgerOf, stubMagpie } from "./fixtures.mjs";
@@ -134,6 +134,16 @@ test("a history over its budget cuts the tool results of earlier turns first, th
     { role: "assistant", content: "x" },
   ];
   assert.equal(trimMessages(notice, 400, 9_000)[0].content, "question 1", "a system notice starts no turn");
+});
+
+test("the screen a question was asked from stays with it when the turns before it are dropped", () => {
+  const asked = (n) => [
+    { role: "system", content: `${SNAPSHOT_MARK}\nscreen ${n}` },
+    { role: "user", content: `what is this? ${n}` },
+  ];
+  const long = { role: "assistant", content: "w".repeat(35_000) };
+  const history = [{ role: "system", content: "sys" }, ...asked(1), long, ...asked(2)];
+  assert.deepEqual(trimMessages(history, 400, 2_000), [history[0], ...asked(2)]);
 });
 
 test("a long turn over the budget cuts its earlier steps' results, never its newest step's, and drops nothing", () => {
