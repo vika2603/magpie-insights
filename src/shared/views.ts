@@ -398,6 +398,38 @@ export interface AnalysisTrend {
   rows: Record<string, (number | null)[]>;
 }
 
+/**
+ * A slice of the records that makes up part of the metric's change against the baseline (views/explain.ts). A record
+ * counts in one cause only.
+ */
+export interface AnalysisCause {
+  /** What the slice's records share, one to three values of different dimensions; none is empty, so each can be filtered by. */
+  parts: { dim: FilterKey; id: string; name: string; extra: string }[];
+  /** The slice's own metric in the baseline and now; null for a ratio without data. */
+  before: number | null;
+  now: number | null;
+  /**
+   * What the slice adds to the change of the whole; its sign is the other one where it moved against it. For a metric
+   * that adds up it is `now` less `before`; for a ratio it also counts how the slice's share of the records changed.
+   */
+  change: number;
+  callsBefore: number;
+  callsNow: number;
+  /** Set where the slice also holds records of another cause, which its figures leave out: a filter on it shows more. */
+  overlaps?: true;
+}
+
+/** Why the metric changed against the baseline. */
+export interface AnalysisCauses {
+  /** The metric's totals in the baseline and now, and their difference, which the causes and `rest` add up to. */
+  before: number;
+  now: number;
+  change: number;
+  /** At most five, the largest part first; empty when no slice stands out. */
+  list: AnalysisCause[];
+  rest: number;
+}
+
 export interface AnalysisData {
   rows: AnalysisRow[];
   columns: PivotHeader[];
@@ -418,6 +450,8 @@ export interface AnalysisData {
   dims: Record<DimensionId, string>;
   /** Null when the range has no previous period ("all"). */
   compare: AnalysisCompare | null;
+  /** Absent without a baseline, for a percentile, a ratio without data in one of the periods, or every row asked for. */
+  causes?: AnalysisCauses;
   /** Absent with a time axis, every row asked for, or where it would take the data past its size limit. */
   trend?: AnalysisTrend;
   cell?: AnalysisCell;

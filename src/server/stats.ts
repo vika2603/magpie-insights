@@ -820,7 +820,7 @@ export function series({ tb, idx }: Rows, win: TimeWindow, splits: readonly Dime
 }
 
 /** Adds accumulator b into a. */
-function mergeAcc(a: Acc, b: Acc): void {
+export function mergeAcc(a: Acc, b: Acc): void {
   // Both carried first, so the middle and low sums cannot round when added.
   carryCost(a);
   carryCost(b);

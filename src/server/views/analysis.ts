@@ -31,6 +31,7 @@ import { addDays, dayStart, hourKey, hourStart, localDate, wallTime } from "../u
 import type { BaselineWindow } from "./baseline.ts";
 import { baselineWindow } from "./baseline.ts";
 import { oneOf, sig } from "./common.ts";
+import { explain } from "./explain.ts";
 import { filtersOf } from "./filter.ts";
 import type { AnalysisCompare, AnalysisData, AnalysisTrend, CellPart, PivotCell, ViewContext } from "./types.ts";
 
@@ -98,6 +99,8 @@ export interface AnalysisOptions {
   tableSorts?: boolean;
   /** Names of magpie's accounts: a sort by name orders account rows as the page names them. */
   names?: AccountNames | null;
+  /** Gives the causes of the metric's change against the baseline (explain.ts), unless every row is asked for. */
+  causes?: boolean;
   /** Gives each row its trend (trendOf) where neither axis is of time, unless every row is asked for. */
   trend?: boolean;
 }
@@ -433,6 +436,7 @@ export function analysis(
     baseline,
     tableSorts = false,
     names = null,
+    causes = false,
     trend = false,
   }: AnalysisOptions = {},
 ): AnalysisData {
@@ -533,6 +537,10 @@ export function analysis(
     // Measured only when the rough size with the trend's passes the cap, as the rows are above.
     const size = JSON.stringify(data.trend).length;
     if (roughBytes(p) + size > MAX_BYTES && JSON.stringify(data).length > MAX_BYTES) delete data.trend;
+  }
+  if (causes && prevRows && !all && !whole) {
+    const found = explain(rows, prevRows, m, filters);
+    if (found) data.causes = found;
   }
   const picked = parseCellParam(cell);
   if (!picked) return data;
