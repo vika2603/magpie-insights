@@ -20,7 +20,7 @@ import { safeErrorMessage } from "../util.ts";
 import { cancelWaitingCards } from "./actions.ts";
 import { userContent } from "./images.ts";
 import { isCurrent, pushUserMessage, stopped, type TurnRun } from "./run.ts";
-import type { ActionOutcome, AiAction, CardWait, HeldMessage } from "./store.ts";
+import type { ActionOutcome, AiAction, AiThread, CardWait, HeldMessage } from "./store.ts";
 
 /**
  * How long a turn waits without a decision on its cards before it ends, so a thread nobody answers does not stay
@@ -38,13 +38,24 @@ function formatToolDetail(res: unknown): string {
   }
 }
 
-function parseArgs(raw: string | undefined): ToolArgs {
+/** A call's arguments, none when it was sent none; null when they are not a JSON object, as when a reply was cut off. */
+function parseArgs(raw: string | undefined): ToolArgs | null {
   try {
-    const v: unknown = JSON.parse(raw || "{}");
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as ToolArgs) : {};
+    const v: unknown = JSON.parse(raw?.trim() || "{}") ?? {};
+    return typeof v === "object" && !Array.isArray(v) ? (v as ToolArgs) : null;
   } catch {
-    return {};
+    return null;
   }
+}
+
+const BROKEN_ARGS =
+  "The arguments of this call are not a complete JSON object, so nothing ran. Call the tool again with all of its arguments.";
+
+/** Adds a call's result to the model's history. */
+function answer(th: AiThread, tc: ToolCall, result: unknown): ChatMessage {
+  const reply: ChatMessage = { role: "tool", tool_call_id: tc.id, content: JSON.stringify(result) };
+  th.messages.push(reply);
+  return reply;
 }
 
 /** A write tool's result while its card waits for the user; kept when the turn ends before the user decides. */
@@ -176,7 +187,7 @@ async function uiTool(run: TurnRun, { tc, name, args }: Call): Promise<boolean> 
   } catch (e) {
     toolResp = { error: safeErrorMessage(e) };
   }
-  th.messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify(toolResp) });
+  answer(th, tc, toolResp);
   return true;
 }
 
@@ -212,13 +223,11 @@ async function writeTool(run: TurnRun, { tc, name, args }: Call, cards: Map<stri
     };
     th.items.push(cardItem);
     store.emit(th, "action", cardItem);
-    const reply: ChatMessage = { role: "tool", tool_call_id: tc.id, content: JSON.stringify(openResult(action)) };
-    th.messages.push(reply);
-    cards.set(action.actionId, { action, reply });
+    cards.set(action.actionId, { action, reply: answer(th, tc, openResult(action)) });
     th.wait ??= { ids: [], outcomes: new Map(), messages: [], dropped: [], wake: () => {} };
     th.wait.ids.push(action.actionId);
   } catch (e) {
-    th.messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify({ error: safeErrorMessage(e) }) });
+    answer(th, tc, { error: safeErrorMessage(e) });
   }
   return true;
 }
@@ -235,30 +244,23 @@ export async function dispatchTools(run: TurnRun, calls: readonly ToolCall[]): P
     if (!isCurrent(run)) break;
     if (run.ac.signal.aborted) {
       // Still answered so the assistant message's tool_calls stay paired.
-      th.messages.push({
-        role: "tool",
-        tool_call_id: tc.id,
-        content: JSON.stringify({ error: "The user aborted this turn" }),
-      });
+      answer(th, tc, { error: "The user aborted this turn" });
       continue;
     }
     const name = tc.function.name;
-    const call: Call = {
-      tc,
-      name,
-      args: parseArgs(tc.function.arguments),
-      label: TOOL_LABELS[name] ? t(TOOL_LABELS[name]) : name,
-    };
+    const args = parseArgs(tc.function.arguments);
+    if (!args) {
+      // An upstream may refuse a history that holds arguments it cannot parse.
+      tc.function.arguments = "{}";
+      answer(th, tc, { error: BROKEN_ARGS });
+      continue;
+    }
+    const call: Call = { tc, name, args, label: TOOL_LABELS[name] ? t(TOOL_LABELS[name]) : name };
     let current = true;
     if (READ_TOOLS.has(name)) current = await readTool(run, call);
     else if (UI_TOOLS.has(name)) current = await uiTool(run, call);
     else if (WRITE_TOOLS.has(name)) current = await writeTool(run, call, cards);
-    else
-      th.messages.push({
-        role: "tool",
-        tool_call_id: tc.id,
-        content: JSON.stringify({ error: `Unknown tool: ${name}` }),
-      });
+    else answer(th, tc, { error: `Unknown tool: ${name}` });
     if (!current) break;
   }
   return cards;

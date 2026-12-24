@@ -90,6 +90,40 @@ test("a step's tool calls each get a result in order: a read tool's with its ite
   );
 });
 
+test("a call whose arguments are cut off or no JSON object runs nothing and is asked for again, and the history keeps arguments that parse", async () => {
+  const { run, th } = running([], { canWrite: true });
+  const broken = (id, name, args) => ({ id, type: "function", function: { name, arguments: args } });
+  const calls = [
+    broken("c1", "query_usage", '{"period":"yesterday","key":"te'),
+    broken("c2", "render_chart", '{"kind":"kpis",}'),
+    broken("c3", "manage_gateway_key", '{"action":"issue","ttl":"1h"'),
+    broken("c4", "query_usage", '["7d"]'),
+  ];
+  th.messages.push({ role: "assistant", content: "", tool_calls: calls });
+  const cards = await dispatchTools(run, calls);
+  assert.deepEqual([cards.size, th.items.length, th.wait], [0, 0, null], "no tool ran, and no card or chart is shown");
+  const results = th.messages.filter((m) => m.role === "tool");
+  assert.deepEqual(
+    results.map((m) => m.tool_call_id),
+    ["c1", "c2", "c3", "c4"],
+  );
+  for (const m of results) assert.match(JSON.parse(m.content).error, /not a complete JSON object, so nothing ran/);
+  assert.deepEqual(
+    th.messages.find((m) => m.tool_calls).tool_calls.map((tc) => tc.function.arguments),
+    ["{}", "{}", "{}", "{}"],
+  );
+
+  await dispatchTools(run, [broken("c5", "query_usage", ""), broken("c6", "query_usage", "null")]);
+  assert.deepEqual(
+    th.items.map((x) => [x.name, x.args]),
+    [
+      ["query_usage", {}],
+      ["query_usage", {}],
+    ],
+    "no arguments at all are none, not broken ones",
+  );
+});
+
 test("a stopped turn answers its step's tool calls with an error, so they stay paired, and runs none", async () => {
   const { run, th, ac } = running();
   ac.abort();
