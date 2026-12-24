@@ -46,7 +46,7 @@ Use the Settings button at the top right of the page, or the plugin's options in
 | `key`              | empty   | A magpie admin gateway key. It is needed for gateway-key limits and account groups.                  |
 | `url`              | empty   | The address of a magpie on another computer. Empty means the local magpie.                           |
 | `aiModel`          | empty   | The AI assistant's default model. Empty means Insights picks one.                                    |
-| `showConversation` | `true`  | Whether a session shows its conversation; `false` shows only its requests.                           |
+| `showConversation` | `true`  | Whether you and the assistant can read a session's conversation; `false` leaves only its requests.   |
 | `autoCompact`      | `true`  | Whether a long AI chat is summarised as it nears the model's window; `false` drops its oldest turns. |
 | `webTools`         | `false` | Whether the AI assistant may search the web and read web pages.                                      |
 | `port`             | `4311`  | The port of the plugin's local service (plugin options only).                                        |
@@ -64,8 +64,9 @@ Without an admin key, the assistant makes its changes through the local `magpie`
 ## Privacy
 
 - Insights keeps a copy of magpie's request records, up to 366 days, on this computer: in `~/Library/Caches/magpie-insights/` on macOS and `~/.cache/magpie-insights/` elsewhere.
-- It reads a session's conversation only when you or the assistant open that session, and never from a magpie on another computer.
-- The AI assistant runs only when you send it a message. It sends the conversation, a text snapshot of the view it was opened on and the data its tools read to the model you choose, through magpie's gateway. For magpie's release notes and commits it reads `usemagpie.ai` and `api.github.com`.
+- It reads a session's conversation only when you or the assistant open that session, and never from a magpie on another computer. With `showConversation` off, it reads none.
+- The AI assistant runs only when you send it a message, decide on one of its cards, continue a reply or compact a chat. It sends the conversation, a text snapshot of the view it was opened on and the data its tools read to the model you choose, through magpie's gateway. For magpie's release notes and commits it reads `usemagpie.ai` and `api.github.com`.
+- Each magpie address (`url`) has its own records and AI chats. A reply still running when you change the address is stopped, so no chat goes on through another magpie.
 - Web search and reading web pages are off until you turn them on in Settings (`webTools`). When on, the search words and addresses the assistant writes leave this computer. A guard refuses ones that hold a key, an account's email or a long passage copied from a session, but it does not stop other data, such as folder, key or account names, figures, or session text that is short or reworded.
 - Nothing in magpie changes until you confirm a change, which then goes through magpie's own API or `magpie` command. Insights writes no magpie file itself; its own settings are in `~/.config/magpie/magpie-insights/config.json`.
 

@@ -46,7 +46,7 @@ magpie plugin add magpie-insights
 | `key`              | 空      | 具有管理权限的 magpie 网关 Key（管理 key），读取网关 Key 限额和账号组时需要。 |
 | `url`              | 空      | 另一台电脑上 magpie 的地址。留空表示本机 magpie。                             |
 | `aiModel`          | 空      | AI 助手的默认模型。留空时由洞察选择。                                         |
-| `showConversation` | `true`  | 会话是否显示其对话；为 `false` 时只显示其请求。                               |
+| `showConversation` | `true`  | 你和助手能否读取会话的对话；为 `false` 时只能看到会话的请求。                 |
 | `autoCompact`      | `true`  | AI 对话接近模型窗口上限时是否压缩为摘要；为 `false` 时丢弃最早的轮次。        |
 | `webTools`         | `false` | 是否允许 AI 助手搜索网页和读取网页。                                          |
 | `port`             | `4311`  | 插件本地服务的端口（只能在插件选项中设置）。                                  |
@@ -64,8 +64,9 @@ magpie gateway-key models <id> none
 ## 隐私
 
 - 洞察在本机保存 magpie 请求记录的副本，最多 366 天：macOS 上位于 `~/Library/Caches/magpie-insights/`，其他系统位于 `~/.cache/magpie-insights/`。
-- 只有你或助手打开某个会话时，洞察才读取该会话的对话；从不读取另一台电脑上 magpie 的对话。
-- AI 助手只在你发送消息后运行。它把对话、打开它时所在视图的文字快照以及工具读到的数据，经 magpie 网关发给你选择的模型。查看 magpie 的版本说明和提交记录时，它会访问 `usemagpie.ai` 和 `api.github.com`。
+- 只有你或助手打开某个会话时，洞察才读取该会话的对话；从不读取另一台电脑上 magpie 的对话。关闭 `showConversation` 后，任何会话的对话都不再读取。
+- AI 助手只在你发送消息、处理它的操作卡片、让回复继续或压缩对话时运行。它把对话、打开它时所在视图的文字快照以及工具读到的数据，经 magpie 网关发给你选择的模型。查看 magpie 的版本说明和提交记录时，它会访问 `usemagpie.ai` 和 `api.github.com`。
+- 每个 magpie 地址（`url`）有各自的请求记录和 AI 对话。更换地址时，还在进行的回复会停止，对话不会经由另一个 magpie 继续。
 - 搜索网页和读取网页默认关闭，需在设置中开启（`webTools`）。开启后，助手写出的搜索词和网址会离开本机。有一道检查会拒绝含有 key、账号邮箱或从会话中复制的长段文字的请求，但拦不住其他数据，例如目录、key 或账号的名称、数字，以及较短或改写过的会话内容。
 - 你确认之前，magpie 不会有任何修改；确认后的修改通过 magpie 自己的 API 或 `magpie` 命令执行。洞察不直接写入 magpie 的文件，自身设置保存在 `~/.config/magpie/magpie-insights/config.json`。
 
