@@ -179,8 +179,8 @@ interface SliceLimits {
 /**
  * The slice that explains most of what no cause holds yet, null when none reaches the limits. It scores its part of the
  * change, less what moved the other way within it, and nothing where it holds every record of both periods: that says
- * no more than the change itself. A slice within another can score no more than the larger of the rises and the falls there, so
- * most combinations are never read.
+ * no more than the change itself. A slice within another can score no more than the larger of the rises and the falls
+ * there, so most combinations are never read.
  */
 function bestSlice(
   leaves: readonly Leaf[],
