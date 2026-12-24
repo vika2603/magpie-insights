@@ -1,20 +1,8 @@
-// The Analysis card's head, a sentence of pickers, and its menus and icons.
-import type React from "react";
-import { useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
+// The Analysis card's head: a sentence of pickers, and the button of its menu.
 import { t } from "../../shared/i18n";
 import type { AnalysisData } from "../../shared/views";
 import { around } from "../analysisCells";
 import { ChevronIcon, MoreIcon } from "../components/Icons";
-import { keepTabInside, popStyle } from "../components/Popovers";
-
-export function CloseIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-      <path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
-}
 
 export function InfoIcon() {
   return (
@@ -25,81 +13,6 @@ export function InfoIcon() {
       </g>
       <circle cx="8" cy="5" r="0.9" fill="currentColor" />
     </svg>
-  );
-}
-
-/**
- * A popover menu at `anchor`, drawn over the page so no table box clips it. A press outside, Escape or a resize
- * closes it; Escape goes no further, so it does not also close the details under it.
- */
-export function MenuPop({
-  anchor,
-  label,
-  width = 280,
-  onClose,
-  children,
-}: {
-  anchor: HTMLElement;
-  label: string;
-  width?: number;
-  onClose: () => void;
-  children: React.ReactNode;
-}) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  useEffect(() => {
-    const close = (refocus: boolean) => {
-      closeRef.current();
-      if (refocus) anchor.focus({ preventScroll: true });
-    };
-    const down = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) close(false);
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopImmediatePropagation();
-      close(true);
-    };
-    const resize = () => close(false);
-    document.addEventListener("mousedown", down);
-    document.addEventListener("keydown", key, true);
-    window.addEventListener("resize", resize);
-    ref.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
-    return () => {
-      document.removeEventListener("mousedown", down);
-      document.removeEventListener("keydown", key, true);
-      window.removeEventListener("resize", resize);
-    };
-  }, [anchor]);
-  return createPortal(
-    <div
-      ref={ref}
-      className="pop aa-menu"
-      role="menu"
-      aria-label={label}
-      style={popStyle(anchor.getBoundingClientRect(), width)}
-      onKeyDown={(e) => keepTabInside(e.currentTarget, e)}
-    >
-      <div className="aa-menu-body">{children}</div>
-    </div>,
-    document.body,
-  );
-}
-
-export function MenuItem({
-  onClick,
-  title,
-  children,
-}: {
-  onClick: () => void;
-  title?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <button type="button" role="menuitem" className="aa-menu-item" title={title} onClick={onClick}>
-      {children}
-    </button>
   );
 }
 

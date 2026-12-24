@@ -53,11 +53,11 @@ export function registerAnalysisTests(): void {
     await goto(`http://127.0.0.1:${pluginPort}/?view=analysis&period=7d&lang=en&theme=light&rows=folder&cols=none`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .aa-table tbody tr"))`));
     await evalIn(`document.querySelector("[data-menu=card]").click()`);
-    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-menu"))`));
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".menu-pop"))`));
     assert.ok(
-      (
-        await evalIn<string[]>(`[...document.querySelectorAll(".aa-menu .aa-menu-note")].map((n) => n.textContent)`)
-      ).some((n) => /^[\d.]+% of the cost has no known project folder: /.test(n)),
+      (await evalIn<string[]>(`[...document.querySelectorAll(".menu-pop .menu-note")].map((n) => n.textContent)`)).some(
+        (n) => /^[\d.]+% of the cost has no known project folder: /.test(n),
+      ),
     );
     assert.deepEqual(pageErrors, []);
   });
@@ -997,9 +997,9 @@ export function registerAnalysisTests(): void {
       );
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody tr"))`));
       await evalIn(`document.querySelector("[data-menu=card]").click()`);
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-menu"))`));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".menu-pop"))`));
       return evalIn<string>(
-        `[...document.querySelectorAll(".aa-menu .aa-menu-note")].map((n) => n.textContent).find((n) => /merged into Other/.test(n)) || ""`,
+        `[...document.querySelectorAll(".menu-pop .menu-note")].map((n) => n.textContent).find((n) => /merged into Other/.test(n)) || ""`,
       );
     };
     try {

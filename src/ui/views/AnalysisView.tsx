@@ -24,12 +24,13 @@ import type { AnalysisRow, PivotHeader } from "../../shared/views";
 import { dimName, dimTip } from "../accountNames";
 import { cardNotes, cellKey, heatSteps, LOW_IS_NOTABLE, num, readingNotes, SEP, shortName } from "../analysisCells";
 import { ExpandCaret } from "../components/Icons";
+import { MenuItem, MenuPop } from "../components/Menu";
 import { Card, type HideTipFn, pressable, type ShowTipFn } from "../components/Primitives";
 import { EmptyRow, SortTh, TableScroll } from "../components/Table";
 import { MONO_DIMS, PRESETS } from "../constants";
 import { fmtCount, fmtMetric, fmtPct, fmtShort, warns } from "../format";
 import type { LocalUi, UrlChanges } from "../urlState";
-import { AnalysisSentence, InfoIcon, MenuItem, MenuPop } from "./AnalysisMenus";
+import { AnalysisSentence, InfoIcon } from "./AnalysisMenus";
 import { CauseLine } from "./CauseLine";
 import { CellDetail } from "./CellDetail";
 import { CellTip } from "./CellTip";
@@ -593,7 +594,7 @@ export function AnalysisView({
             </MenuItem>
           )}
           {notes.map((n) => (
-            <p key={n} className="aa-menu-note">
+            <p key={n} className="menu-note">
               {n}
             </p>
           ))}
@@ -602,7 +603,7 @@ export function AnalysisView({
       {menu?.name === "info" && (
         <MenuPop anchor={menu.anchor} label={t("How to read this table")} width={320} onClose={() => setMenu(null)}>
           {infoLines.map((n) => (
-            <p key={n} className="aa-menu-note">
+            <p key={n} className="menu-note">
               {n}
             </p>
           ))}

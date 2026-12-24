@@ -279,3 +279,46 @@ td.sess-cell .folder-tag {
 .legend.inline {
   margin-top: 0;
 }
+
+/* ---- A small menu at its button (components/Menu.tsx) ---- */
+.menu-pop {
+  max-height: 360px;
+}
+.menu-body {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  overflow-y: auto;
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--fg);
+  cursor: pointer;
+}
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--pop-hover);
+}
+.menu-note {
+  margin: 6px 9px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--fg-2);
+}
+.menu-item + .menu-note {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-2);
+}
+@media (max-width: 720px) {
+  .menu-item {
+    height: 36px;
+  }
+}

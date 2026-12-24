@@ -1,0 +1,80 @@
+// A small menu at the button that opens it.
+import type React from "react";
+import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
+import { keepTabInside, popStyle } from "./Popovers";
+
+/**
+ * A popover menu at `anchor`, drawn over the page so no table box clips it. A press outside, Escape or a resize
+ * closes it; Escape goes no further, so it does not also close the details under it.
+ */
+export function MenuPop({
+  anchor,
+  label,
+  width = 280,
+  onClose,
+  children,
+}: {
+  anchor: HTMLElement;
+  label: string;
+  width?: number;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const close = (refocus: boolean) => {
+      closeRef.current();
+      if (refocus) anchor.focus({ preventScroll: true });
+    };
+    const down = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) close(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopImmediatePropagation();
+      close(true);
+    };
+    const resize = () => close(false);
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key, true);
+    window.addEventListener("resize", resize);
+    ref.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    return () => {
+      document.removeEventListener("mousedown", down);
+      document.removeEventListener("keydown", key, true);
+      window.removeEventListener("resize", resize);
+    };
+  }, [anchor]);
+  return createPortal(
+    <div
+      ref={ref}
+      className="pop menu-pop"
+      role="menu"
+      aria-label={label}
+      style={popStyle(anchor.getBoundingClientRect(), width)}
+      onKeyDown={(e) => keepTabInside(e.currentTarget, e)}
+    >
+      <div className="menu-body">{children}</div>
+    </div>,
+    document.body,
+  );
+}
+
+export function MenuItem({
+  onClick,
+  title,
+  children,
+}: {
+  onClick: () => void;
+  title?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <button type="button" role="menuitem" className="menu-item" title={title} onClick={onClick}>
+      {children}
+    </button>
+  );
+}

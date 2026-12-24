@@ -7,12 +7,12 @@ import type { AnalysisCell, AnalysisData } from "../../shared/views";
 import { dimName, dimTip } from "../accountNames";
 import { shortName } from "../analysisCells";
 import { type BarStackBucket, BarStackChart } from "../components/Charts";
-import { ArrowIcon, ChevronIcon, ExpandCaret, MoreIcon } from "../components/Icons";
+import { ArrowIcon, ChevronIcon, CloseIcon, ExpandCaret, MoreIcon } from "../components/Icons";
+import { MenuItem, MenuPop } from "../components/Menu";
 import type { HideTipFn, ShowTipFn } from "../components/Primitives";
 import { MONO_DIMS } from "../constants";
 import { filterOf, fmtCount, fmtMetric, fmtMoney, fmtMs, fmtShort, warns } from "../format";
 import type { UrlChanges } from "../urlState";
-import { CloseIcon, MenuItem, MenuPop } from "./AnalysisMenus";
 
 /** The series a cell's trend draws for each metric; a ratio or a part of the tokens draws cost or tokens. */
 const CHART_METRIC: Partial<Record<Metric, string>> = {
