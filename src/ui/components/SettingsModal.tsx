@@ -610,7 +610,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
           </div>
           <p className="cfg-help">
             {t(
-              "A session opened in Requests & sessions shows what was asked and answered, as magpie on this machine keeps it. When off, it shows only the session's requests.",
+              "A session opened in Requests & sessions shows what was asked and answered, as magpie on this machine keeps it, and the AI assistant can read it to answer you. When off, the page shows only the session's requests, and the assistant reads no conversation either.",
             )}
           </p>
         </div>

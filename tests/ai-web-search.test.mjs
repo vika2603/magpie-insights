@@ -231,7 +231,7 @@ test("a query or address that holds an account's email, a key or a session's tex
   const shown = await executeReadTool(
     "inspect_agent_sessions",
     { mode: "show", sessionRef: "claude:abc" },
-    ctxOf(magpie, sessions.bin),
+    { ...ctxOf(magpie, sessions.bin), sessions: { showsText: () => true } },
   );
   assert.ok(!shown.error, shown.error);
   const copied = await search("refactor the billing reconciliation job for Northwind so it retries");

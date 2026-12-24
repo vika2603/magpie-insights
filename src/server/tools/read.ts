@@ -937,7 +937,7 @@ const inspectAgentSessions = defineReadTool({
   label: msg("Check local agent session folders and contents"),
   schema: toolSchema(
     "inspect_agent_sessions",
-    "Use the local `magpie sessions` to list local agent sessions with their spend by project folder, or show the conversation digest of one session (agent:id) to find out why it consumed many tokens.",
+    'Use the local `magpie sessions` to list local agent sessions with their spend by project folder, or show the conversation digest of one session (agent:id) to find out why it consumed many tokens. A conversation is read only while the plugin setting "Show conversation content" is on.',
     {
       type: "object",
       properties: {
@@ -958,10 +958,11 @@ const inspectAgentSessions = defineReadTool({
       required: ["mode"],
     },
   ),
-  async execute(args, { magpie, bin }): Promise<AgentSessionsResult | ToolError> {
+  async execute(args, { magpie, bin, sessions }): Promise<AgentSessionsResult | ToolError> {
     if (magpie.remote || !bin) return { error: t("Reading local agent sessions is only supported for a local magpie") };
     const mode = args.mode || "list";
     if (mode === "show") {
+      if (!sessions?.showsText()) return { error: t("Conversation content is turned off in the plugin settings.") };
       const ref = String(args.sessionRef || "").trim();
       if (!ref || !/^[a-z0-9_-]+:[A-Za-z0-9_.:-]+$/.test(ref))
         return { error: t("sessionRef must be in the format <agent>:<id>") };

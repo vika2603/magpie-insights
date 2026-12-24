@@ -30,7 +30,7 @@ export interface ToolContext {
   ledger: Ledger;
   /** magpie CLI executable; empty when magpie is not installed on this machine. */
   bin: string;
-  /** The session panel's reader, whose recordings read_session_content reads; absent, no recording is read. */
+  /** The session panel's reader, whose recordings and setting the session tools use; absent, no conversation is read. */
   sessions?: SessionReader;
   /** How fetch_url reaches the web; tests resolve names and allow addresses with it. */
   web?: FetchOptions;

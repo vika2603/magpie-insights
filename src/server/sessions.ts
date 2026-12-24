@@ -725,7 +725,7 @@ async function readRecorded(
 export interface SessionReaderOptions {
   magpie: { remote: boolean };
   ledger: () => Ledger;
-  /** The plugin setting "Show conversation content". */
+  /** The plugin setting "Show conversation content", which the page and the AI's tools follow. */
   showText: () => boolean;
   sources: SessionSources;
 }
@@ -778,6 +778,8 @@ export interface RecordedSession {
 
 /** Reads a session's conversation for the page (format=session), and its recordings for the AI's tool. */
 export type SessionReader = ((q: URLSearchParams) => Promise<Answer>) & {
+  /** Whether conversations may be read at all (SessionReaderOptions.showText); every tool that reads one asks it. */
+  showsText(): boolean;
   /** The session's recordings, or why they cannot be read. Never rejects. */
   recorded(id: string): Promise<RecordedSession | { why: RecordedWhy; error?: string }>;
 };
@@ -976,7 +978,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     return timeline(why);
   };
 
-  return Object.assign(read, { recorded: openRecorded });
+  return Object.assign(read, { recorded: openRecorded, showsText: o.showText });
 }
 
 async function cliPart(bin: string, ref: string, partRef: string): Promise<SessionPart[] | null> {

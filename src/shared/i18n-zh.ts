@@ -1583,8 +1583,8 @@ export const ZH: Record<string, string> = {
   "Try again": "重试",
   "Load more": "加载更多",
   "Show conversation content": "显示对话内容",
-  "A session opened in Requests & sessions shows what was asked and answered, as magpie on this machine keeps it. When off, it shows only the session's requests.":
-    "在明细与会话中展开会话时，显示本机 magpie 保存的提问与回答；关闭后只显示该会话的请求。",
+  "A session opened in Requests & sessions shows what was asked and answered, as magpie on this machine keeps it, and the AI assistant can read it to answer you. When off, the page shows only the session's requests, and the assistant reads no conversation either.":
+    "在明细与会话中展开会话时，显示本机 magpie 保存的提问与回答，AI 助手回答你时也可以读取。关闭后页面只显示该会话的请求，助手也不读取任何对话。",
   // Failures & retries
   "Account suspended": "账号被封或暂停",
   "The provider suspended this account; every request sent to it is refused.":
