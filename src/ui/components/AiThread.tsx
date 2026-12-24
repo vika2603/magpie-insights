@@ -7,7 +7,7 @@ import { t } from "../../shared/i18n";
 import type { AiActionStatus, AiAssistantItem, AiItem, AiNoticeItem, AiToolItem, AiUserItem } from "../../shared/types";
 import { useLiveText } from "../aiLive";
 import { type StepItem, turnParts } from "../aiTurns";
-import { fmtCompact, fmtMs } from "../format";
+import { fmtCompact, fmtMs, fmtPct } from "../format";
 import { useTicking } from "../ticker";
 import type { AiBridgeActions, AiBridgeSnapshot } from "../types";
 import type { Below } from "../useFollowBottom";
@@ -192,6 +192,13 @@ function ReplyMeta({
     const input = fmtCompact(item.usage.prompt_tokens);
     const output = fmtCompact(item.usage.completion_tokens);
     metaParts.push(fullMeta ? t("{input}→{output} tok", { input, output }) : `${input}→${output}`);
+    const { prompt_tokens: read = 0, cached_tokens: cached = 0 } = item.usage;
+    if (fullMeta && read && cached)
+      metaParts.push(
+        <span key="c" title={t("Of the tokens read, those the provider had in its prompt cache, which cost less")}>
+          {t("{pct} cached", { pct: fmtPct(cached / read, 0) })}
+        </span>,
+      );
   }
   if (fullMeta && item.at) metaParts.push(item.at);
   return (

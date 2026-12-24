@@ -556,7 +556,8 @@ export interface ActionStaleField {
 export interface AiUsage {
   prompt_tokens?: number;
   completion_tokens?: number;
-  total_tokens?: number;
+  /** Those of `prompt_tokens` the provider read from its prompt cache. */
+  cached_tokens?: number;
 }
 
 export interface AiAssistantItem {

@@ -71,7 +71,7 @@ export interface TurnRun {
   /** The reasoning effort a request asks for; empty for the model's default. */
   effort: string;
   /** The usage of the turn's requests so far, summed. */
-  usage: { prompt_tokens: number; completion_tokens: number };
+  usage: { prompt_tokens: number; completion_tokens: number; cached_tokens: number };
   /** Requests sent to the model so far. */
   requests: number;
   /** Whether a reply of this turn that stopped at its length limit was already asked to go on. */
@@ -106,7 +106,7 @@ export function newRun(th: AiThread, ctx: TurnContext, ac: AbortController): Tur
     cap: 0,
     maxTokens,
     effort: "",
-    usage: { prompt_tokens: 0, completion_tokens: 0 },
+    usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
     requests: 0,
     continued: false,
     resent: false,
@@ -222,6 +222,7 @@ export async function askModel(
   if (res.usage) {
     run.usage.prompt_tokens += res.usage.prompt_tokens || 0;
     run.usage.completion_tokens += res.usage.completion_tokens || 0;
+    run.usage.cached_tokens += res.usage.prompt_tokens_details?.cached_tokens || 0;
     const ratio = tokenRatio(res.usage.prompt_tokens, rough);
     if (ratio !== null) sizeRequests(run, ratio);
   }

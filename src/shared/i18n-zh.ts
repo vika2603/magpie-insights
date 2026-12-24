@@ -798,6 +798,9 @@ export const ZH: Record<string, string> = {
   "Clear scope": "取消范围限定",
   "Pending actions: {n}": "当前有 {n} 项待确认操作",
   "{input}→{output} tok": "{input}→{output} tok",
+  "{pct} cached": "缓存命中 {pct}",
+  "Of the tokens read, those the provider had in its prompt cache, which cost less":
+    "读取的 token 里，供应商已存在提示缓存中的部分，价格更低",
   "Quick diagnostics": "快捷诊断",
   "Running ({model})…": "正在运行（{model}）…",
   "Ask about your data, or request magpie config changes": "问数据，或直接吩咐调整 magpie 配置",

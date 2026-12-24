@@ -212,6 +212,27 @@ test("a history over its budget is cut down to a lower mark, so the next steps l
   assert.equal(kept.length, turns.length, "within the budget once results are cut, every turn stays");
 });
 
+test("a reply counts the tokens its requests read from the provider's prompt cache", async () => {
+  let n = 0;
+  const magpie = stubMagpie({
+    models: async () => ["m"],
+    chatStream: async () => {
+      n++;
+      return n === 1
+        ? { text: "", toolCalls: [usageCall("c1")], usage: { prompt_tokens: 100, completion_tokens: 5 } }
+        : {
+            text: "Nothing was used today.",
+            toolCalls: [],
+            usage: { prompt_tokens: 300, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 90 } },
+          };
+    },
+  });
+  const store = new AiStore();
+  const th = startAgentTurn({ magpie, ledger: ledgerOf([]), store, userText: "today?", model: "m", bin: "" });
+  await until(() => !th.running, "the turn ends");
+  assert.deepEqual(th.items.at(-1).usage, { prompt_tokens: 400, completion_tokens: 12, cached_tokens: 90 });
+});
+
 test("a turn that closes on what it is about to do is asked once to go on, and a short answer is not", async () => {
   const notes = [
     "体检的读数已经查完，总览看板也画出来了，现在在整理逐项检查结果和按优先级排序的问题清单。",

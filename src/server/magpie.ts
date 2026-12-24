@@ -5,7 +5,6 @@ import http from "node:http";
 import https from "node:https";
 import { MAGPIE_LOCAL_ADDR } from "../shared/constants.ts";
 import { msg, t } from "../shared/i18n.ts";
-import type { AiUsage } from "../shared/types.ts";
 import { debugFallback } from "./util.ts";
 
 /* ------------------------------ Response shapes ------------------------------ */
@@ -492,15 +491,22 @@ export interface ChatResult {
   toolCalls: ToolCall[];
   finishReason: string;
   model: string;
-  usage: AiUsage | null;
+  usage: ChatUsage | null;
 }
 
 /** One server-sent event payload of a streamed chat completion. */
+/** Tokens of a request, in OpenAI's names whatever its provider calls them. */
+interface ChatUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number } | null;
+}
+
 interface ChatChunk {
   /** Why the reply failed after it had begun. */
   error?: unknown;
   model?: string;
-  usage?: AiUsage;
+  usage?: ChatUsage;
   choices?: {
     finish_reason?: string | null;
     delta?: {
@@ -1047,7 +1053,7 @@ export class Magpie {
         let buf = "";
         let text = "";
         let usedModel = model;
-        let usage: AiUsage | null = null;
+        let usage: ChatUsage | null = null;
         let finishReason = "";
         const tcMap = new Map<number, ToolCall>();
         const processLine = (rawLine: string) => {
