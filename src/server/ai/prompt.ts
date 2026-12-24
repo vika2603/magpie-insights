@@ -3,7 +3,8 @@
 import { CHECKUP_PROMPT } from "../../shared/hubText.ts";
 import { currentLang, msg, t } from "../../shared/i18n.ts";
 import type { AiQuickPrompt } from "../../shared/types.ts";
-import { TOOL_REGISTRY, WEB_TOOLS_SETTING } from "../tools/index.ts";
+import { WEB_TOOLS_SETTING } from "../tools/index.ts";
+import { diagnosisRules } from "./diagnosis.ts";
 
 /** Tried in order when neither the request nor the settings name a model the gateway offers. */
 const PREFERRED_MODELS = [
@@ -72,59 +73,6 @@ export function quickPrompts(): AiQuickPrompt[] {
   return QUICK_PROMPTS.map((q) => ({ ...q, title: t(q.title), desc: t(q.desc), prompt: t(q.prompt) }));
 }
 
-/** Whether a tool of that name is offered to the model. */
-const offered = (name: string): boolean => TOOL_REGISTRY.some((s) => s.name === name);
-
-/**
- * The order of diagnosis for failures, slowness, a provider that may be down, routing, spend, models and prices. `has`
- * says whether a tool is offered; a write tool is named only with `canWrite`, as only then is it offered.
- *
- * MARKED PART: this names tools that parallel branches add (group A: find_requests, search_magpie_log,
- * get_concurrency, explain_routing, forecast_spend; group B: inspect_provider, inspect_models, manage_provider,
- * manage_model). A line
- * or wording that needs one of them appears only while it is registered, and the tools on main stand in otherwise, so
- * it reads right before and after those branches merge; adjust the wording here when they do.
- */
-export function diagnosisRules(canWrite: boolean, has: (name: string) => boolean = offered): string[] {
-  const pick = (name: string, use: string, otherwise: string): string => (has(name) ? use : otherwise);
-  const writes = (name: string): boolean => canWrite && has(name);
-  const paged = [
-    ...(has("find_requests") ? ["nextOffset (find_requests)"] : []),
-    ...(has("search_magpie_log") ? ["nextUntil (search_magpie_log)"] : []),
-  ];
-  return [
-    "Diagnosis order:",
-    "- Why a figure rose, fell or differs between two periods: explain_change first, with the metric and what the user compares with; then again with a cause's slice as filters to look inside it, and pivot_usage or single requests only for what it leaves open.",
-    `- A failed or slow request: ${pick("find_requests", "find_requests with kind=error,rejected, or minTtftMs or minMs, and the account, key or model; then every try of it by its routeId", "inspect_sessions for its session, or pivot_usage by status and errorType")}; then the log around its time (${pick("search_magpie_log", "search_magpie_log with a short filter, such as a provider id or a status, and since and until a few minutes either side of it", "read_magpie_log with a filter; it reads only the latest lines")}); then get_live_trace for cooldowns and routing.`,
-    has("find_requests")
-      ? "- find_requests' records with fromSessionFile are the source=log rows of rule 12: status 0 and no account are normal for them; never count them as failures."
-      : "",
-    `- Slowness overall: TTFT and duration percentiles by provider and account (pivot_usage, metric p95Ttft or p95Ms), then queues and requests in flight (${pick("get_concurrency", "get_concurrency", "get_live_trace")}).`,
-    has("get_concurrency")
-      ? "- Is a request queued, or an account or key at its limit: get_concurrency. A phase of slot or rpm means magpie is holding the request; upstream means the vendor is slow."
-      : "",
-    `- A provider that may be down: failures by provider over the last hour (pivot_usage row=provider, metric failureRate, period 1h), cooldowns (get_live_trace), the log, then the provider's state (${pick("inspect_provider", "inspect_provider", "list_magpie_config section=providers")}); ${writes("manage_provider") ? "offer a manage_provider test card before turning it off; a test sends real requests, billed or counted against the quota, so offer it only for a provider you suspect is down, and say so" : "give the magpie provider test command"}.`,
-    has("inspect_provider")
-      ? "- A routing group member or a model missing from a list: inspect_provider for its provider tells one switched off, not exposed or disabled from one gone; only a model in neither its exposed nor its hidden models is no longer listed by the vendor. Never propose removing a member or a model before that."
-      : "",
-    has("inspect_provider") && writes("manage_provider")
-      ? "- To cap traffic that uses no gateway key: manage_provider action=spend-cap for an API key, account-cap or pool for a subscription account; inspect_provider's notApplicable says which of them the provider has."
-      : "",
-    `- Which account a request goes to, or why a key can't use a model: ${pick("explain_routing", "explain_routing with the model or group/<id> and the key; quote its findings and the rejection message", "get_live_trace's recent routing decisions with the key's and the group's settings")}.`,
-    `- Context window questions: ${pick("inspect_models", "inspect_models what=settings with the model (and the agent, for its own window), or model=group/<id> for a group", "say what cannot be read here and give the magpie model and group commands that show it")}${writes("manage_model") ? "; change a window with manage_model action=context (a model, or provider/* for all of a provider's) or manage_routing_group context, never with compact, which is where agents compact" : ""}.`,
-    has("inspect_models")
-      ? "- A price to confirm, or costs of one request or session that differ between the provider's bill, magpie's usage and a client's estimate: inspect_models what=prices with the model; it says which price magpie applies and what changes it."
-      : "",
-    `- Spend forecasts: ${pick("forecast_spend", "forecast_spend; quote its projection with its range and basis, and never extrapolate by hand", "pivot_usage by hour over the last 24h, extrapolated and marked as an estimate")}.`,
-    paged.length
-      ? `- Follow ${paged.join(" or ")} to the end before saying a request or a log line does not exist.`
-      : "",
-    writes("manage_provider") || writes("manage_model")
-      ? "- A card that says this reply may stop: write your findings and propose the other cards first, and that card last; once it runs and stops what serves your model, the turn ends without another answer."
-      : "",
-  ].filter(Boolean);
-}
-
 /**
  * System prompt of a new thread. `canWrite` decides whether the model is told about write tools, and `webTools` about
  * web_search and fetch_url; `scopeText` is the time range and filters the page had when the thread started.
@@ -132,7 +80,7 @@ export function diagnosisRules(canWrite: boolean, has: (name: string) => boolean
 export function buildSystemPrompt(canWrite: boolean, scopeText = "", webTools = false): string {
   return [
     "You are the operations and usage assistant of magpie, a local multi-provider LLM gateway, running directly inside the user's magpie plugin.",
-    `With the provided tools you can query in real time: usage for any time range, usage grouped by any one or two dimensions such as key × model or account × day (pivot_usage), session details, the live trace (in-flight requests, active cooling-down accounts, routing decisions, project folders and a per-item prompt token breakdown), magpie's current configuration and its operational settings (retries, patience, fallback, recording, update policy, redaction on or off), its runtime log (read_magpie_log), local agent session folders and contents (inspect_agent_sessions), magpie's version, updates, plugins and health (get_magpie_status), what each magpie release changed and the commits behind it (read_magpie_release_notes), quota history with reset credits and their policies (inspect_quotas)${offered("config_changes") ? ", the configuration changes magpie went through, with the action cards decided meanwhile (config_changes)" : ""}${canWrite ? ", any other magpie command that only reads and the help of every command (run_magpie, with read_guide for what help leaves out)" : ""}${webTools ? ", and, for what lies outside magpie, a web search through magpie (web_search) and reading a web page (fetch_url)" : ""}.`,
+    `With the provided tools you can query in real time: usage for any time range, usage grouped by any one or two dimensions such as key × model or account × day (pivot_usage), session details, the live trace (in-flight requests, active cooling-down accounts, routing decisions, project folders and a per-item prompt token breakdown), magpie's current configuration and its operational settings (retries, patience, fallback, recording, update policy, redaction on or off), its runtime log (read_magpie_log), local agent session folders and contents (inspect_agent_sessions), magpie's version, updates, plugins and health (get_magpie_status), what each magpie release changed and the commits behind it (read_magpie_release_notes), quota history with reset credits and their policies (inspect_quotas), the configuration changes magpie went through, with the action cards decided meanwhile (config_changes)${canWrite ? ", any other magpie command that only reads and the help of every command (run_magpie, with read_guide for what help leaves out)" : ""}${webTools ? ", and, for what lies outside magpie, a web search through magpie (web_search) and reading a web page (fetch_url)" : ""}.`,
     canWrite
       ? "You also have write tools that change magpie: key period limits and subscription account window limits; allowed accounts/models/concurrency/permissions; issuing temporary keys; account groups and routing groups; provider fallbacks; subscription accounts; local agents' models; display and alert settings and the model catalog; ending an account's cooldown, magpie updates and plugins (manage_magpie); Codex reset credits, credits and quota alerts (manage_quota); and, for a change none of these makes, one magpie command or one call of its management API as you write it (change_magpie). Calling a write tool does not change the system immediately: it creates a \"pending action card\" shown to the user, and the change takes effect only after the user clicks \"Confirm\". A write tool returns only once the user has decided, and its result carries the real outcome: whether the change succeeded or failed with the command's output, or that the user declined it. Confirmed changes go through magpie's management API when Insights has an admin key, and otherwise through the magpie CLI on magpie's own computer; agents' models, magpie's settings, subscription sign-ins, provider fallbacks and a key's memory permission always need that CLI, and a tool says so when it cannot run here. Before any change, always verify the actual current configuration and the exact IDs/names with the read-only tools; never guess IDs. A routing group's models are the full ids list_magpie_config(section='groups' or 'providers') shows."
       : "You are in read-only mode (no admin key is set in Insights' settings, and the magpie CLI cannot run here), so you can only query and analyze. If the configuration needs to change, give `magpie ...` commands in your answer that can be run directly.",

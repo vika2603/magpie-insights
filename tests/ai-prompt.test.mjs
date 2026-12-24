@@ -2,7 +2,8 @@
 // assistant got wrong in real threads.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildSystemPrompt, diagnosisRules, pickDefaultModel } from "../src/server/ai/prompt.ts";
+import { diagnosisRules } from "../src/server/ai/diagnosis.ts";
+import { buildSystemPrompt, pickDefaultModel } from "../src/server/ai/prompt.ts";
 import { withLang } from "../src/server/lang.ts";
 import { getToolSchemas } from "../src/server/tools/index.ts";
 
@@ -61,36 +62,12 @@ test("the prompt sends details of magpie's changes to the commits, and treats we
   assert.ok(text.indexOf("18. ") < text.indexOf("19. ") && text.indexOf("19. ") < text.indexOf("Diagnosis order:"));
 });
 
-const GROUP_A = ["find_requests", "search_magpie_log", "get_concurrency", "explain_routing", "forecast_spend"];
-
-test("the diagnosis order uses group A's tools only while they are registered", () => {
-  const without = diagnosisRules(true, () => false).join("\n");
-  for (const name of GROUP_A) assert.doesNotMatch(without, new RegExp(name), `${name} is not named before it merges`);
-  assert.doesNotMatch(without, /fromSessionFile|nextOffset|nextUntil|phase of slot/);
-  assert.match(without, /read_magpie_log with a filter; it reads only the latest lines/);
-
-  const withA = diagnosisRules(true, (n) => GROUP_A.includes(n)).join("\n");
-  assert.match(
-    withA,
-    /find_requests with kind=error,rejected, or minTtftMs or minMs, .*every try of it by its routeId/,
-  );
-  assert.match(withA, /search_magpie_log with a short filter, .* since and until a few minutes either side of it/);
-  assert.match(withA, /fromSessionFile .* never count them as failures/);
-  assert.match(
-    withA,
-    /get_concurrency\. A phase of slot or rpm means magpie is holding the request; upstream means the vendor is slow/,
-  );
-  assert.match(
-    withA,
-    /explain_routing with the model or group\/<id> and the key; quote its findings and the rejection message/,
-  );
-  assert.match(withA, /forecast_spend; quote its projection with its range and basis, and never extrapolate by hand/);
-  assert.match(withA, /Follow nextOffset \(find_requests\) or nextUntil \(search_magpie_log\) to the end/);
-  assert.doesNotMatch(withA, /read_magpie_log|extrapolated and marked as an estimate/);
-
-  const logOnly = diagnosisRules(false, (n) => n === "search_magpie_log").join("\n");
-  assert.match(logOnly, /Follow nextUntil \(search_magpie_log\) to the end/);
-  assert.doesNotMatch(logOnly, /nextOffset/);
+test("the diagnosis order offers a card where the connection can write, and gives the command where it can't", () => {
+  const [write, readOnly] = [true, false].map((canWrite) => diagnosisRules(canWrite).join("\n"));
+  assert.match(write, /offer a manage_provider test card .* real requests, billed or counted against the quota/);
+  assert.match(write, /A card that says this reply may stop: .* that card last; .* the turn ends/);
+  assert.match(readOnly, /give the magpie provider test command/);
+  assert.doesNotMatch(readOnly, /manage_|this reply may stop/);
 });
 
 test("a list given as null with a note is unknown, not empty", async () => {
