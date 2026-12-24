@@ -187,7 +187,20 @@ const QUOTAS = {
       kind: "subscription",
       plan: "pro",
       readAt: "2026-12-05T03:00:00Z",
-      windows: [{ name: "7 days", used: 27.000000001, resetsAt: "2026-12-10T08:00:00Z", holdsWhy: "none" }],
+      windows: [
+        {
+          name: "7 days",
+          used: 27.000000001,
+          resetsAt: "2026-12-10T08:00:00Z",
+          holds: { tokens: 1200000, cost: 48.126, priced: true, used: 25, since: "2026-12-03T08:00:00Z" },
+        },
+        { name: "5 hours", used: 2, holdsWhy: "low" },
+        {
+          name: "Spark",
+          used: 1,
+          holds: { tokens: 9000, priced: false, used: 60, prevAt: "2026-12-04T07:00:00Z" },
+        },
+      ],
       resets: {
         count: 2,
         until: "2026-12-13T00:00:00Z",
@@ -247,7 +260,15 @@ test("inspect_quotas: one account's windows, reset credits, latest history and p
   assert.equal(res.accounts.length, 1);
   const [a] = res.accounts;
   assert.equal(a.windows[0].usedPct, 27);
-  assert.equal(a.windows[0].held, undefined, "a window magpie holds for no reason says nothing of it");
+  assert.deepEqual(
+    a.windows.map((w) => w.wholeWindow ?? w.wholeWindowUnknown),
+    [
+      { tokens: 1200000, apiCostUsd: 48.13, fromUsedPct: 25 },
+      "less than 5% of the window is used",
+      { tokens: 9000, fromUsedPct: 60, of: "the window before this one, last reckoned 2026-12-04T07:00:00Z" },
+    ],
+  );
+  assert.ok(!("held" in a.windows[1]), "an unused window doesn't read as an account on hold");
   assert.equal(a.resetCredits.count, 2);
   assert.equal(a.resetCredits.expires.length, 2);
   assert.equal(a.history[0].readings, 80);

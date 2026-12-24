@@ -131,8 +131,12 @@ export interface QuotaWindow {
   /** When the soonest credits batch expires apart from the reset, and how much of it, in `unit`. */
   runsOutAt?: string;
   runsOut?: number;
-  /** magpie's reckoning of the whole window; `since` is the window start. */
-  holds?: { since?: string } | null;
+  /**
+   * magpie's reckoning of the whole window, from what it routed over the share used: tokens of input and output, and
+   * their cost at API prices. `since` is the window's start; with `prevAt` the figures are the window's before this one.
+   */
+  holds?: { since?: string; prevAt?: string; tokens?: number; cost?: number; priced?: boolean; used?: number } | null;
+  /** Why there is no such reckoning, as one of magpie's codes. */
   holdsWhy?: string;
 }
 

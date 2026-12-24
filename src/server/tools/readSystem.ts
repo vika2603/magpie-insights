@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { currentLang, msg, t } from "../../shared/i18n.ts";
 import { CONFIG_SECTIONS, type ConfigItem, type ConfigSection, configHistory } from "../configHistory.ts";
 import { loadLookup } from "../lookup.ts";
-import type { QuotaEntry, QuotaHistoryEntry, QuotasHistoryResponse, QuotasResponse } from "../magpie.ts";
+import type { QuotaEntry, QuotaHistoryEntry, QuotasHistoryResponse, QuotasResponse, QuotaWindow } from "../magpie.ts";
 import { debugFallback, maskDeep, round, safeErrorMessage } from "../util.ts";
 import { assertPositional, readableSetting, runMagpieCli } from "./cli.ts";
 import type { CliResult, ReadToolSpec, ToolError } from "./types.ts";
@@ -580,6 +580,34 @@ export function matches(e: { provider?: string; user?: string; alias?: string; n
     .some((x) => x.toLowerCase() === w || `${p}/${x.toLowerCase()}` === w);
 }
 
+/** Why magpie doesn't reckon a window's whole, by its codes (QuotaWindow.holdsWhy). */
+const WHOLE_UNKNOWN: Record<string, string> = {
+  low: "less than 5% of the window is used",
+  clock: "the vendor gives no reset time",
+  span: "the vendor doesn't say how long the window is",
+  log: "the window began before magpie's records do",
+  none: "magpie routed nothing through the account in it",
+  credits: "some of its calls may have been paid from credits",
+  balance: "its calls may have been paid from the account's balance",
+};
+
+const WHOLE_NOTE =
+  "wholeWindow is magpie's estimate of what 100% of the window holds: the tokens (input and output, cache left out) and their cost at API prices that magpie routed through it, over the share used. Use of the account outside magpie makes the estimate too low, and the cost is no bill. wholeWindowUnknown says why there is no estimate; it says nothing of whether the account works.";
+
+function wholeWindow(w: QuotaWindow): Record<string, unknown> {
+  const { holds, holdsWhy } = w;
+  if (holds?.tokens === undefined)
+    return holdsWhy ? { wholeWindowUnknown: WHOLE_UNKNOWN[holdsWhy] ?? `magpie says "${holdsWhy}"` } : {};
+  return {
+    wholeWindow: {
+      tokens: holds.tokens,
+      ...(holds.priced && holds.cost ? { apiCostUsd: round(holds.cost, 2) } : {}),
+      fromUsedPct: round(holds.used ?? 0, 1),
+      ...(holds.prevAt ? { of: `the window before this one, last reckoned ${holds.prevAt}` } : {}),
+    },
+  };
+}
+
 /** The latest HISTORY_POINTS readings of a line as [time, percent left], and how many readings it has. */
 function historyLine(line: NonNullable<QuotaHistoryEntry["lines"]>[number]) {
   const points = line.points || [];
@@ -613,7 +641,7 @@ const inspectQuotas = defineReadTool({
   label: msg("Read quota history and reset policies"),
   schema: toolSchema(
     "inspect_quotas",
-    "Read the subscriptions' and plans' quota windows as magpie last read them, each window's readings over time (percent left, kept 45 days), the Codex rate-limit reset credits each account holds and when they expire, and the policies for using them: auto-reset, credits, and usage and balance alerts. Readings are magpie's latest, about a minute old; refresh reads one card from the vendor again.",
+    "Read the subscriptions' and plans' quota windows as magpie last read them, what each whole window holds in tokens and at API prices by magpie's estimate, each window's readings over time (percent left, kept 45 days), the Codex rate-limit reset credits each account holds and when they expire, and the policies for using them: auto-reset, credits, and usage and balance alerts. Readings are magpie's latest, about a minute old; refresh reads one card from the vendor again.",
     {
       type: "object",
       properties: {
@@ -717,7 +745,7 @@ const inspectQuotas = defineReadTool({
           ...(w.aside ? { aside: true } : {}),
           ...(w.amount !== undefined ? { amount: w.amount, limit: w.limit, unit: w.unit } : {}),
           ...(w.runsOutAt ? { creditsExpire: { at: w.runsOutAt, amount: w.runsOut } } : {}),
-          ...(w.holdsWhy && w.holdsWhy !== "none" ? { held: w.holdsWhy } : {}),
+          ...wholeWindow(w),
         })),
         ...(e.resets?.count
           ? {
@@ -746,6 +774,7 @@ const inspectQuotas = defineReadTool({
       historyDays: args.history === false ? 0 : days,
       accounts,
       ...(account && !accounts.length ? { note: `No quota entry matches ${account}` } : {}),
+      ...(accounts.length ? { wholeWindowNote: WHOLE_NOTE } : {}),
       policies,
     };
   },
