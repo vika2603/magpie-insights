@@ -58,6 +58,9 @@ const said = (th, from) =>
     .map((x) => x.text ?? JSON.stringify(x))
     .join("\n");
 
+/** All of an eval's requests are one session in the usage of the magpie that serves its model. */
+const SESSION = `insights-eval-${Date.now().toString(36)}`;
+
 const errorOf = (result) => (/^\{"error":/.test(result ?? "") ? JSON.parse(result).error : "");
 
 /** Asks one question and judges what came of it. */
@@ -66,7 +69,7 @@ async function ask(question) {
   const magpie = {
     ...world.magpie,
     chatStream: async (request) => {
-      const reply = await world.magpie.chatStream(request);
+      const reply = await world.magpie.chatStream({ ...request, session: SESSION });
       used.steps++;
       used.prompt += reply.usage?.prompt_tokens ?? 0;
       used.cached += reply.usage?.prompt_tokens_details?.cached_tokens ?? 0;
