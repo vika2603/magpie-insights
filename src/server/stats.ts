@@ -9,7 +9,7 @@
 // nor a failed request. The row that ends the request carries the number of tries.
 
 import type { DimensionId } from "../shared/constants.ts";
-import { DIM_NAMES, HOUR, OTHER, SERVED_SAME, SERVED_UNKNOWN } from "../shared/constants.ts";
+import { DAY, DIM_NAMES, HOUR, OTHER, SERVED_SAME, SERVED_UNKNOWN } from "../shared/constants.ts";
 import { filterMatcher, servedName } from "../shared/filters.ts";
 import { localeTag, msg, t } from "../shared/i18n.ts";
 import type { FilterState, Stat, TimeWindow } from "../shared/types.ts";
@@ -18,7 +18,7 @@ import type { CostParts } from "./cost.ts";
 import { addParts, carryCost, costInto, costOf, partHi, partLo, partMid, splitCost } from "./cost.ts";
 import { Latency, NO_VALUE } from "./latency.ts";
 import { entryLatency } from "./ledger/rollup.ts";
-import type { RowTable } from "./ledger.ts";
+import type { LedgerReader, RowTable } from "./ledger.ts";
 import { CANCELED, FAILED, HANDED_ON, PROBE, REJECTED, UNPRICED } from "./ledger.ts";
 import type { DayClock } from "./util.ts";
 import {
@@ -327,6 +327,38 @@ export function select(tb: RowTable, { start, end }: TimeWindow, filters: Filter
     idx[n++] = i;
   }
   return { tb, idx: idx.subarray(0, n) };
+}
+
+/** All of the ledger. */
+export const EVERY: TimeWindow = { start: Number.NEGATIVE_INFINITY, end: Number.POSITIVE_INFINITY };
+
+/**
+ * Passes each row of the window that passes the filters to `take`, oldest first. A rolled-up day holds entries instead
+ * of its rows, so its rows are read from its saved segment.
+ */
+export function eachRow(
+  ledger: LedgerReader,
+  win: TimeWindow,
+  filters: Filters,
+  take: (tb: RowTable, i: number) => void,
+): void {
+  // An entry stands where its first row was, which may be before the window its other rows are in.
+  const days = { start: Math.floor(win.start / DAY) * DAY, end: Math.ceil(win.end / DAY) * DAY };
+  // Without windows the table is left as it is, and nothing here moves its rows.
+  const { tb, idx } = select(ledger.rowsFor([]), days, filters);
+  let read = Number.NaN;
+  for (let k = 0; k < idx.length; k++) {
+    const i = idx[k];
+    const d = Math.floor(tb.t[i] / DAY);
+    if (!ledger.frozen.has(d)) {
+      if (tb.t[i] >= win.start && tb.t[i] < win.end) take(tb, i);
+    } else if (d !== read) {
+      read = d;
+      const day = ledger.dayRows(d);
+      const rows = day && select(day, win, filters);
+      for (let n = 0; rows && n < rows.idx.length; n++) take(rows.tb, rows.idx[n]);
+    }
+  }
 }
 
 /** Running totals; `finish` turns them into a Stat. Costs are summed exactly (cost.ts). */

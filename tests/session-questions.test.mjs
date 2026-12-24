@@ -87,6 +87,8 @@ test("session questions: each has its first words, time and duration, and the co
     at(1, 1),
     at(5, 2, { subagent: "agent-a" }),
     at(10, 4),
+    // The subagent goes on after the next question was asked.
+    at(12, 32, { subagent: "agent-a" }),
     at(31, 8, { rejected: true }),
     at(300, 16),
   ];
@@ -101,7 +103,7 @@ test("session questions: each has its first words, time and duration, and the co
   assert.deepEqual(
     q.questions.map((x) => [x.at, x.text, x.cost, x.requests, x.durationMs]),
     [
-      [0, "Mend the net with sk-***", 3, 2, 5.5 * MIN],
+      [0, "Mend the net with sk-***", 35, 3, 12.5 * MIN],
       [1, "Go on", 4, 1, 0.5 * MIN],
       [2, "Paint the boat", 8, 0, 1.5 * MIN],
       [3, "Go on", 16, 1, 260.5 * MIN],

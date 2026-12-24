@@ -1,16 +1,15 @@
 // A session's requests as the ledger has them, and what they say of the session as a whole.
 import type { CauseId } from "../../shared/causes.ts";
-import { DAY } from "../../shared/constants.ts";
 import { filterValueOf } from "../../shared/filters.ts";
 import type { SessionHead, SessionQuestions, SessionTurn } from "../../shared/session.ts";
 import type { Ledger, RowTable } from "../ledger.ts";
 import { UNPRICED } from "../ledger.ts";
-import { answeredByOther, DIMENSIONS, isProbe, select, upKeyLabel } from "../stats.ts";
+import { answeredByOther, DIMENSIONS, EVERY, eachRow, isProbe, upKeyLabel } from "../stats.ts";
 import { type DayClock, localStamp, maskKeys } from "../util.ts";
 import { classify } from "../views/attention.ts";
 import { recordKind } from "../views/requests.ts";
 import { folderName } from "../views/sessions.ts";
-import type { Asked } from "./asked.ts";
+import { type Asked, questionFinder } from "./asked.ts";
 import type { MagpieSession } from "./magpie.ts";
 
 /** A request of the session with what joining, the header and the AI's tool need besides what the page gets. */
@@ -61,29 +60,12 @@ function turnOf(tb: RowTable, i: number): LedgerTurn {
   };
 }
 
-/**
- * Every request of session `id` the ledger keeps, oldest first. A rolled-up day holds entries instead of its rows,
- * so its rows are read from its saved segment.
- */
+/** Every request of session `id` the ledger keeps, oldest first. */
 export function sessionTurns(ledger: Ledger, id: string): LedgerTurn[] {
-  const filters = { session: filterValueOf(id) };
   const out: LedgerTurn[] = [];
-  const disk = new Set<number>();
-  // Without windows the table is left as it is, and is read before anything else may move its rows.
-  const tb = ledger.rowsFor([]);
-  const { idx } = select(tb, { start: Number.NEGATIVE_INFINITY, end: Number.POSITIVE_INFINITY }, filters);
-  for (let k = 0; k < idx.length; k++) {
-    const i = idx[k];
-    const d = Math.floor(tb.t[i] / DAY);
-    if (ledger.frozen.has(d)) disk.add(d);
-    else if (!isProbe(tb, i)) out.push(turnOf(tb, i));
-  }
-  for (const d of disk) {
-    const day = ledger.dayRows(d);
-    if (!day) continue;
-    const rows = select(day, { start: d * DAY, end: (d + 1) * DAY }, filters);
-    for (let k = 0; k < rows.idx.length; k++) if (!isProbe(day, rows.idx[k])) out.push(turnOf(day, rows.idx[k]));
-  }
+  eachRow(ledger, EVERY, { session: filterValueOf(id) }, (tb, i) => {
+    if (!isProbe(tb, i)) out.push(turnOf(tb, i));
+  });
   out.sort((a, b) => a.time - b.time);
   out.forEach((x, k) => {
     x.at = k;
@@ -154,7 +136,7 @@ export function listedHead(s: MagpieSession, agent: string, clock: DayClock): Se
   };
 }
 
-/** Puts each request under the last question asked before it. */
+/** Puts each request under the question it was made for. */
 export function questionsOf(
   turns: readonly LedgerTurn[],
   asked: readonly Asked[],
@@ -169,9 +151,9 @@ export function questionsOf(
     durationMs: 0,
   }));
   const before = { cost: 0, requests: 0 };
-  let k = -1;
+  const find = questionFinder(asked);
   for (const x of turns) {
-    while (k + 1 < asked.length && asked[k + 1].time <= x.time) k++;
+    const k = find(x.time, x.subagent);
     const q = k < 0 ? before : questions[k];
     q.cost += x.cost;
     if (isCall(x)) q.requests++;

@@ -167,8 +167,9 @@ export interface SessionQuestion {
 
 /**
  * The questions of a session, oldest first (format=session-questions). A request belongs to the last question asked
- * before it, subagents' requests included, and one before the first to `before`, so that together they come to the
- * session's cost. None when the times are not known: another agent's file, a moved one, or content turned off.
+ * before it, a subagent's to the one the subagent was started for, and one before the first to `before`, so that
+ * together they come to the session's cost. None when the times are not known: another agent's file, a moved one, or
+ * content turned off.
  */
 export interface SessionQuestions {
   id: string;

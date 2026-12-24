@@ -26,6 +26,20 @@ export interface Asked {
    */
   midTurn?: string;
 }
+/**
+ * Tells which question each request of a session was made for, given oldest first: the last one asked before it, and for
+ * a subagent's, which may run on while the user asks something else, the one its first request was made for. -1 for one
+ * before the first question.
+ */
+export function questionFinder(asked: readonly Asked[]): (time: number, subagent: string) => number {
+  const started = new Map<string, number>();
+  return (time, subagent) => {
+    const known = subagent ? started.get(subagent) : undefined;
+    const at = known ?? asked.findLastIndex((q) => q.time <= time);
+    if (subagent) started.set(subagent, at);
+    return at;
+  };
+}
 
 /** Characters of a question kept. */
 export const ASKED_CHARS = 200;
