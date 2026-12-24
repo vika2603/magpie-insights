@@ -86,7 +86,7 @@ export function registerFiltersTests(): void {
     assert.ok(since >= 2, `first stored day ${oldest}`);
     const longer = since + 47;
     await goto(pageUrl(`period=hours&hours=${since - 1}`));
-    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".req-bar"))`));
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-tabs"))`));
     assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".view-stage .notice"))`), false);
 
     let fail = false;
@@ -219,6 +219,44 @@ export function registerFiltersTests(): void {
     assert.deepEqual([await tab(true), await tab(true)], ["Search Model", "Apply"]);
     assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".filter-pop"))`), true);
     await evalIn(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("what a view shows is picked over its range and filters, and the search ends their row; Live traffic and a search of the sessions, which no range narrows, leave the range out", async () => {
+    clearErrors();
+    const look = () =>
+      evalIn<{ tabs: string; order: boolean; search: boolean; range: boolean }>(`(() => {
+        const box = (x) => document.querySelector(x)?.getBoundingClientRect();
+        const [tabs, bar, card] = [box(".view-tabs"), box(".view-bar"), box(".view-stage .subscription-card")];
+        return {
+          tabs: document.querySelector(".view-tabs [aria-pressed=true]")?.textContent.replace(/[\\s:\\d,].*/, "") ?? "",
+          order: tabs.bottom <= bar.top && bar.bottom <= card.top,
+          search: Boolean(document.querySelector(".view-bar #req-search")),
+          range: Boolean(document.querySelector(".view-bar .range-opt")),
+        };
+      })()`);
+    for (const [width, height, phone] of [
+      [1316, 900, false],
+      [390, 844, true],
+    ] as const) {
+      await setViewport(width, height, phone);
+      for (const [query, tabs, search, range] of [
+        ["view=requests&period=7d", "Sessions", true, true],
+        ["view=requests&period=7d&mode=records", "Requests", true, true],
+        ["view=requests&period=7d&mode=live", "Live", true, false],
+        ["view=requests&period=7d&q=alpha", "Sessions", true, false],
+        ["view=analysis&period=7d", "Key", false, true],
+      ] as const) {
+        await goto(`http://127.0.0.1:${pluginPort}/?${query}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
+        await waitFor(() =>
+          evalIn<boolean>(
+            `Boolean(document.querySelector(".view-tabs [aria-pressed=true]")) && !document.querySelector("[aria-busy=true]")`,
+          ),
+        );
+        assert.deepEqual(await look(), { tabs, order: true, search, range }, `${width} ${query}`);
+      }
+    }
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
   });

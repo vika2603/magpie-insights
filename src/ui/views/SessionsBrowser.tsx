@@ -32,6 +32,8 @@ export interface SessionsBrowserProps {
   filter: FilterState | undefined;
   /** The key figures over the list. */
   stats: React.ReactNode;
+  /** What sorts the list where it is narrow. */
+  sorting: React.ReactNode;
   /** The session open, or "", and the time of the request it is opened at. */
   sid: string;
   at: string;
@@ -263,6 +265,7 @@ export function SessionsBrowser({
   data: d,
   filter,
   stats,
+  sorting,
   sid,
   at,
   given,
@@ -396,7 +399,10 @@ export function SessionsBrowser({
       <div className="sess-list" ref={listRef}>
         {!sid && (
           <>
-            {!d.search && stats}
+            <div className="list-top">
+              {!d.search && stats}
+              {sorting}
+            </div>
             {notes.map((text) => (
               <p key={text} className="sess-note">
                 {text}

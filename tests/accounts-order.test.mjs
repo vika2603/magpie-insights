@@ -200,9 +200,9 @@ test("accounts: a 7-day forecast stands only while the 5-hour window shows use; 
   const out = runOutWindow(busy, now);
   assert.deepEqual([out?.name, out?.etaBasis], ["7 days", 3]);
   assert.ok(Math.abs((Date.parse(out.etaAt) - now) / HOUR - 76 / 1.33) < 0.1, out.etaAt);
-  // About 57 hours ahead: its row keeps the forecast and its red dot, but it needs the reader only within 24 hours.
+  // About 57 hours ahead: its row warns of it, but it needs the reader only within 24 hours.
   assert.equal(needsAttention(busy, now), false);
-  assert.equal(riskOf(busy, now), "danger");
+  assert.equal(riskOf(busy, now), "warn");
 });
 
 test("accounts: an observed account forecasts its week while its 5-hour window rises, and is not urgent once both stopped", async (t) => {
@@ -509,7 +509,7 @@ test("accounts: the open row, sort, key tab and disabled fold round-trip through
   assert.deepEqual(readLocalUi(new URLSearchParams("row=x&asort=cost&ktab=all&off=yes")), DEFAULT_LOCAL_UI);
 });
 
-test("accounts: a run-out needs the reader within 24 hours; one further ahead keeps its forecast and red dot only", async () => {
+test("accounts: a run-out needs the reader within 24 hours; one further ahead only warns", async () => {
   const { needsAttention, riskOf, runOutAt, nearBudget, RUN_OUT_SOON } = await pageModule();
   assert.equal(RUN_OUT_SOON, 24 * HOUR);
   const runningOut = (hours) =>
@@ -518,14 +518,14 @@ test("accounts: a run-out needs the reader within 24 hours; one further ahead ke
         win("7 days", 40, { resetsAt: iso(NOW + 3 * DAY), etaAt: iso(NOW + hours * HOUR), etaUntil: iso(NOW + DAY) }),
       ],
     });
-  for (const [hours, urgent] of [
-    [23, true],
-    [25, false],
+  for (const [hours, urgent, dot] of [
+    [23, true, "danger"],
+    [25, false, "warn"],
   ]) {
     const a = runningOut(hours);
     assert.deepEqual(
       [hours, runOutAt(a, NOW), needsAttention(a, NOW), riskOf(a, NOW)],
-      [hours, NOW + hours * HOUR, urgent, "danger"],
+      [hours, NOW + hours * HOUR, urgent, dot],
     );
   }
   // A gateway key's limit is near by the same rule, or at 80% used whenever it runs out.

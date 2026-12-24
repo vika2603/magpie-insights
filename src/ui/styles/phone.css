@@ -96,6 +96,9 @@
   }
 
   /* Filter toolbar: segmented controls scroll horizontally on their own, filter pills wrap compactly */
+  .view-tabs {
+    margin-top: 8px;
+  }
   .view-bar {
     margin: 8px 0 6px;
     padding-bottom: 8px;

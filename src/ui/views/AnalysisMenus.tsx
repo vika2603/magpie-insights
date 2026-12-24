@@ -1,8 +1,11 @@
-// The Analysis card's head: a sentence of pickers, and the button of its menu.
+// Analysis' presets, over its filters, and its card's head: a sentence of pickers, and the button of its menu.
 import { t } from "../../shared/i18n";
 import type { AnalysisData } from "../../shared/views";
 import { around } from "../analysisCells";
+import { SegGroup } from "../components/Controls";
 import { ChevronIcon, MoreIcon } from "../components/Icons";
+import { PRESETS } from "../constants";
+import type { UrlChanges } from "../urlState";
 
 export function InfoIcon() {
   return (
@@ -13,6 +16,22 @@ export function InfoIcon() {
       </g>
       <circle cx="8" cy="5" r="0.9" fill="currentColor" />
     </svg>
+  );
+}
+
+export function AnalysisPresets({ data: d, onGo }: { data: AnalysisData; onGo: (changes: UrlChanges) => void }) {
+  const shown = PRESETS.find((p) => p.rows === d.rowDim && p.cols === d.colDim && p.metric === d.metric);
+  return (
+    <SegGroup
+      className="view-tabs aa-presets"
+      label={t("Presets")}
+      items={PRESETS.map((p) => [p.name, t(p.name)] as const)}
+      current={shown?.name ?? ""}
+      onSelect={(name) => {
+        const p = PRESETS.find((x) => x.name === name);
+        if (p) onGo({ rows: p.rows, cols: p.cols, metric: p.metric, sort: null, cell: null, parts: null });
+      }}
+    />
   );
 }
 

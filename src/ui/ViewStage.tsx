@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from "react";
+import { memo, type ReactNode, useMemo } from "react";
 import type { Share } from "../shared/analysisTable";
 import { t } from "../shared/i18n";
 import type { AiThreadSummary, PageState } from "../shared/types";
@@ -6,14 +6,16 @@ import { tabIdOf } from "./components/Controls";
 import { DataNotices, VIEW_PANEL_ID } from "./components/PageChrome";
 import { Card } from "./components/Primitives";
 import { ViewBar } from "./components/ViewBar";
-import { ViewSkeleton } from "./components/ViewSkeleton";
+import { TabsSkeleton, ViewSkeleton } from "./components/ViewSkeleton";
 import { hideTip, showTip } from "./tooltip";
 import type { KeySort, LocalUi, TrendMetric, UrlChanges } from "./urlState";
 import { isLoaded, type usePageNav } from "./usePageNav";
 import { AccountsView } from "./views/AccountsView";
+import { AnalysisPresets } from "./views/AnalysisMenus";
 import { AnalysisView } from "./views/AnalysisView";
 import { AnomaliesView } from "./views/AnomaliesView";
 import { HubView } from "./views/HubView";
+import { RequestsSearch, RequestsTabs } from "./views/RequestsBar";
 import { RequestsView } from "./views/RequestsView";
 import { UsageView } from "./views/UsageView";
 
@@ -26,6 +28,8 @@ const UsagePane = memo(UsageView);
 const HubPane = memo(HubView);
 
 const ViewBarPane = memo(ViewBar);
+const RequestsTabsPane = memo(RequestsTabs);
+const AnalysisPresetsPane = memo(AnalysisPresets);
 
 type Nav = ReturnType<typeof usePageNav>;
 
@@ -97,13 +101,25 @@ export function ViewStage({
 
   const dataNotices = <DataNotices ledger={state.ledger} filter={shownFilter} />;
 
-  const viewBar = (view: string, hideRange = false) => (
+  const busy = Boolean(loading?.shown);
+  const requests = isLoaded(state, "requests") ? state.data : null;
+  // What is being looked for while the sessions are searched.
+  const asked = busy && requests?.mode === "sessions" ? new URLSearchParams(loading?.search) : null;
+  const searching = (asked?.get("mode") !== "records" && asked?.get("q")) || "";
+  const search = useMemo(
+    () => requests && <RequestsSearch data={requests} searching={searching} onGo={onGo} />,
+    [requests, searching, onGo],
+  );
+
+  const viewBar = (view: string, hideRange = false, end?: ReactNode) => (
     <ViewBarPane
       view={view}
       state={state}
       filter={shownFilter}
       hasPrevRange={hasPrevRange}
       hideRange={hideRange}
+      rangeLast={view === "accounts"}
+      end={end}
       openPicker={openPicker}
       onGo={onGo}
       onOpenPicker={openPickerAt}
@@ -111,7 +127,6 @@ export function ViewStage({
     />
   );
 
-  const busy = Boolean(loading?.shown);
   const panelProps = (view: string) => ({
     role: "tabpanel",
     id: VIEW_PANEL_ID,
@@ -136,6 +151,7 @@ export function ViewStage({
         style={loading.height ? { minHeight: loading.height } : undefined}
         key={`loading-${next}`}
       >
+        <TabsSkeleton view={next} />
         {next !== "ai" && <div inert>{viewBar(next)}</div>}
         <ViewSkeleton view={next} />
       </div>
@@ -173,6 +189,7 @@ export function ViewStage({
   if (isLoaded(state, "analysis")) {
     return (
       <div {...stageProps()} key="analysis">
+        <AnalysisPresetsPane data={state.data} onGo={onGo} />
         {viewBar("analysis")}
         {dataNotices}
         <AnalysisPane
@@ -193,16 +210,17 @@ export function ViewStage({
 
   if (isLoaded(state, "requests")) {
     const live = state.data.mode === "live";
-    const asked = busy && state.data.mode === "sessions" ? new URLSearchParams(loading?.search) : null;
+    // A search of the sessions goes through all of them, whatever the range.
+    const anyTime = live || (state.data.mode === "sessions" && Boolean(state.data.search));
     return (
       <div {...stageProps()} key="requests">
-        {viewBar("requests", live)}
+        <RequestsTabsPane data={state.data} onGo={onGo} />
+        {viewBar("requests", anyTime, search)}
         {!live && dataNotices}
         <RequestsPane
           state={state}
           sid={localUi.session}
           sessionAt={localUi.sessionAt}
-          searching={(asked?.get("mode") !== "records" && asked?.get("q")) || ""}
           onGo={onGo}
           onAskAi={onAskAi}
           onCopy={copyText}

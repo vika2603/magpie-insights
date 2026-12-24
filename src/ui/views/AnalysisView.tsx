@@ -27,7 +27,7 @@ import { ExpandCaret } from "../components/Icons";
 import { MenuItem, MenuPop } from "../components/Menu";
 import { Card, type HideTipFn, pressable, type ShowTipFn } from "../components/Primitives";
 import { EmptyRow, SortTh, TableScroll } from "../components/Table";
-import { MONO_DIMS, PRESETS } from "../constants";
+import { MONO_DIMS } from "../constants";
 import { fmtCount, fmtMetric, fmtPct, fmtShort, warns } from "../format";
 import type { LocalUi, UrlChanges } from "../urlState";
 import { AnalysisSentence, InfoIcon } from "./AnalysisMenus";
@@ -472,24 +472,8 @@ export function AnalysisView({
     </tr>
   );
 
-  const preset = PRESETS.find((p) => p.rows === d.rowDim && p.cols === d.colDim && p.metric === m);
-
   return (
     <>
-      <div className="aa-presets" role="group" aria-label={t("Presets")}>
-        {PRESETS.map((p) => (
-          <button
-            key={p.name}
-            type="button"
-            className={`aa-preset${p === preset ? " on" : ""}`}
-            aria-pressed={p === preset}
-            onClick={() => onGo({ rows: p.rows, cols: p.cols, metric: p.metric, sort: null, cell: null, parts: null })}
-          >
-            {t(p.name)}
-          </button>
-        ))}
-      </div>
-
       <Card
         className="aa-card"
         head={

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { FILTERS, PERIODS } from "../../shared/constants";
 import { filterText, filterValueName, parseFilterValue } from "../../shared/filters";
 import { t } from "../../shared/i18n";
@@ -15,7 +16,9 @@ export function ViewBar({
   filter,
   hasPrevRange,
   hideRange = false,
+  rangeLast = false,
   openPicker = "",
+  end,
   onGo,
   onOpenPicker,
   onRangeBack,
@@ -26,8 +29,12 @@ export function ViewBar({
   filter: FilterState | undefined;
   hasPrevRange: boolean;
   hideRange?: boolean;
+  /** Puts the range after the filters, named for the figures it sets, in a view that shows how things are now. */
+  rangeLast?: boolean;
   /** The name of the picker open over the page, for its button's aria-expanded. */
   openPicker?: string;
+  /** What the bar ends with. */
+  end?: ReactNode;
   onGo: (changes: UrlChanges) => void;
   onOpenPicker: (name: string, btn: HTMLElement) => void;
   onRangeBack: () => void;
@@ -46,52 +53,58 @@ export function ViewBar({
   const custom = f?.range === "custom" || f?.range === "hours";
   const customName = custom ? fmtRangeName(f) : t("Custom");
 
+  const range = (
+    <>
+      <SegGroup
+        items={PERIODS.map(([id, label]): [string, string, undefined, string?] => [
+          id,
+          t(label),
+          undefined,
+          id === "tonight" ? tonightStart() : undefined,
+        ])}
+        current={custom ? "" : f?.range || "today"}
+        onSelect={(id) =>
+          onGo({
+            period: id,
+            day: null,
+            from: null,
+            to: null,
+            fromAt: null,
+            toAt: null,
+            hours: null,
+            group: null,
+            page: null,
+          })
+        }
+      >
+        <button
+          type="button"
+          className={`opt range-opt${custom ? " on" : ""}`}
+          aria-pressed={custom}
+          aria-haspopup="dialog"
+          aria-expanded={openPicker === "calendar"}
+          aria-label={customName}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => onOpenPicker("calendar", e.currentTarget)}
+        >
+          <CalendarIcon />
+          <span>{customName}</span>
+        </button>
+      </SegGroup>
+      {hasPrevRange && (
+        <button type="button" className="filter-btn is-action" onClick={onRangeBack}>
+          <ArrowIcon dir="left" />
+          {t("Back to previous range")}
+        </button>
+      )}
+    </>
+  );
+
   return (
     <div className="usage-head view-bar">
-      {!hideRange && (
+      {!hideRange && !rangeLast && (
         <>
-          <SegGroup
-            items={PERIODS.map(([id, label]): [string, string, undefined, string?] => [
-              id,
-              t(label),
-              undefined,
-              id === "tonight" ? tonightStart() : undefined,
-            ])}
-            current={custom ? "" : f?.range || "today"}
-            onSelect={(id) =>
-              onGo({
-                period: id,
-                day: null,
-                from: null,
-                to: null,
-                fromAt: null,
-                toAt: null,
-                hours: null,
-                group: null,
-                page: null,
-              })
-            }
-          >
-            <button
-              type="button"
-              className={`opt range-opt${custom ? " on" : ""}`}
-              aria-pressed={custom}
-              aria-haspopup="dialog"
-              aria-expanded={openPicker === "calendar"}
-              aria-label={customName}
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => onOpenPicker("calendar", e.currentTarget)}
-            >
-              <CalendarIcon />
-              <span>{customName}</span>
-            </button>
-          </SegGroup>
-          {hasPrevRange && (
-            <button type="button" className="filter-btn is-action" onClick={onRangeBack}>
-              <ArrowIcon dir="left" />
-              {t("Back to previous range")}
-            </button>
-          )}
+          {range}
           {(own.pick.length > 0 || own.more.length > 0) && <i className="sep" />}
         </>
       )}
@@ -176,6 +189,13 @@ export function ViewBar({
           {t("Reset")}
         </button>
       )}
+      {!hideRange && rangeLast && (
+        <div className="range-last" title={t("Rows show the state now; the range sets the In range figures")}>
+          <span className="faint">{t("Usage period")}</span>
+          {range}
+        </div>
+      )}
+      {end}
     </div>
   );
 }

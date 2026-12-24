@@ -13,6 +13,38 @@
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line-2);
 }
+/* What a view shows is picked over the range and the filters that narrow it down */
+.view-tabs {
+  display: flex;
+  width: max-content;
+  max-width: 100%;
+  min-height: 32px;
+  box-sizing: border-box;
+  margin-top: 12px;
+  overflow-x: auto;
+}
+.view-tabs::-webkit-scrollbar {
+  display: none;
+}
+.view-tabs .opt {
+  flex: none;
+  height: 28px;
+  padding: 0 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.view-stage:has(> .view-tabs) .view-bar {
+  margin-top: 8px;
+}
+.range-last {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  max-width: 100%;
+  margin-left: auto;
+  font-size: 12px;
+}
 .usage-head .sep {
   width: 1px;
   height: 16px;

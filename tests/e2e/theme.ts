@@ -609,12 +609,12 @@ export function registerThemeTests(): void {
         ),
       );
     await goto(pageUrl("view=requests&period=7d&mode=records"));
-    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".req-bar"))`));
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-tabs"))`));
     assert.deepEqual(
       await evalIn<string[]>(
-        `[...document.querySelectorAll(".req-bar [role=group]")].map((g) => g.className + ":" + (g.getAttribute("aria-label") || ""))`,
+        `[...document.querySelectorAll(".view-stage .segs")].map((g) => g.className + ":" + (g.getAttribute("aria-label") || ""))`,
       ),
-      ["segs:", "segs sortby narrow-sort:Sort by"],
+      ["segs view-tabs:", "segs:", "segs sortby narrow-sort:Sort by"],
     );
     await evalIn(`document.querySelector('.view-bar [data-filter="model"]').click()`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".filter-pop"))`));

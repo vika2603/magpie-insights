@@ -178,7 +178,7 @@ body:has(.sess-browser.reading) #app {
   display: flex;
   flex-direction: column;
 }
-body:has(.sess-browser.reading) :is(header.bar, .view-bar, .req-bar, .notice) {
+body:has(.sess-browser.reading) :is(header.bar, .view-tabs, .view-bar, .notice) {
   flex: none;
 }
 body:has(.sess-browser.reading) .foot {
@@ -191,11 +191,11 @@ body:has(.sess-browser.reading) .foot {
   flex-direction: column;
 }
 /* margins do not collapse in here: these come to what they are in the other views, so that nothing over the list moves */
-.view-stage:has(> .sess-browser.reading) > .notice {
-  margin-block: 0 8px;
+.view-stage:has(> .sess-browser.reading) > .view-bar {
+  margin-bottom: 0;
 }
-.view-stage:has(> .sess-browser.reading) > .req-bar {
-  margin-block: 2px 0;
+.view-stage:has(> .sess-browser.reading) > .notice {
+  margin-block: 8px 0;
 }
 .sess-browser.reading {
   --sess-head-h: 44px;
@@ -250,7 +250,7 @@ body:has(.sess-browser.reading) .foot {
 }
 
 @media (max-width: 999.98px) {
-  body:has(.sess-browser.reading) :is(.view-bar, .req-bar, .notice),
+  body:has(.sess-browser.reading) :is(.view-tabs, .view-bar, .notice),
   .reading > .sess-list {
     display: none;
   }

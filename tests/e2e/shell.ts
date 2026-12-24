@@ -209,7 +209,7 @@ export function registerShellTests(): void {
       assert.equal(switching.foot, footBefore, "the content below moved when the skeleton replaced the view");
       assert.equal(switching.skeleton, "accounts", "no accounts-shaped skeleton while the view loads");
       assert.equal(switching.stages, 1, "the old view stayed visible next to the skeleton");
-      assert.match(switching.bar, /7d.*Upstream account/, "the accounts filter bar is not kept while loading");
+      assert.match(switching.bar, /Upstream account.*7d/, "the accounts filter bar is not kept while loading");
       await waitFor(() =>
         evalIn<boolean>(`!document.querySelector("[aria-busy]") && !document.querySelector(".skeleton")`),
       );

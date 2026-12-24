@@ -799,7 +799,7 @@ function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapsh
   let modeLabel: string;
   switch (mode) {
     case "live":
-      modeLabel = t("Live traffic & routing inspector");
+      modeLabel = t("Live traffic");
       break;
     case "records":
       modeLabel = t("Request log");

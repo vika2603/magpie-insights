@@ -131,26 +131,18 @@ function Hub() {
 
 function Requests() {
   return (
-    <>
-      <div className="req-bar">
-        <Bar w={400} h={26} />
-        <Bar w={220} h={24} />
-        <span className="grow" />
-        <Bar w={220} h={27} />
+    <Card>
+      <Head title={170} note={260} />
+      <div className="sk-stats">
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <span key={i}>
+            <Bar w={64} h={14} />
+            <Bar w={84} h={8} />
+          </span>
+        ))}
       </div>
-      <Card>
-        <Head title={170} note={260} />
-        <div className="sk-stats">
-          {[0, 1, 2, 3, 4, 5].map((i) => (
-            <span key={i}>
-              <Bar w={64} h={14} />
-              <Bar w={84} h={8} />
-            </span>
-          ))}
-        </div>
-        <Rows n={10} cols={8} />
-      </Card>
-    </>
+      <Rows n={10} cols={8} />
+    </Card>
   );
 }
 
@@ -215,15 +207,10 @@ function Accounts() {
 
 function Analysis() {
   return (
-    <>
-      <div className="section">
-        <Bar w={520} h={26} />
-      </div>
-      <Card>
-        <Head title={180} note={280} />
-        <Rows n={9} cols={9} />
-      </Card>
-    </>
+    <Card>
+      <Head title={180} note={280} />
+      <Rows n={9} cols={9} />
+    </Card>
   );
 }
 
@@ -254,6 +241,12 @@ const SHAPES: Record<string, () => React.ReactNode> = {
   anomalies: Anomalies,
   ai: Assistant,
 };
+
+/** The tabs over the filter bar of a view that has them. */
+export function TabsSkeleton({ view }: { view: string }) {
+  if (view !== "requests" && view !== "analysis") return null;
+  return <div className="view-tabs skeleton" style={{ width: view === "requests" ? 270 : 340 }} />;
+}
 
 /** The body of a view the page has not loaded yet; the view's filter bar is drawn by the caller. */
 export function ViewSkeleton({ view }: { view: string }) {

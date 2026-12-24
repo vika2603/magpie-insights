@@ -938,7 +938,7 @@ export const ZH: Record<string, string> = {
   "Provider & account": "供应商与账号",
   "in {input} · out {output}": "入 {input} · 出 {output}",
   "Cooling-down accounts": "冷却中账号",
-  "Refresh live snapshot": "刷新实时快照",
+  "Usage period": "用量时段",
   "Matched cost": "匹配费用",
   "In use": "占用中",
   "Original requested model": "原始请求模型",
@@ -947,7 +947,6 @@ export const ZH: Record<string, string> = {
   "Failed {status}": "失败 {status}",
   "Live traffic": "实时流量",
   "Live traffic · {n} in progress": "实时流量 · {n} 进行中",
-  "Live traffic & routing inspector": "实时流量与路由透视",
   "Rewritten to {model}": "实际改写至 {model}",
   "Attempts: {n}": "尝试 {n} 次",
   "Help me analyze this live-routed request: Key={key}, model={model}, folder={folder}, session={session}, status={status}. Use get_live_trace together with the local request records to explain whether the routing decision is reasonable and whether the prompt can be compressed.":
@@ -964,8 +963,8 @@ export const ZH: Record<string, string> = {
     "无法读取 /v1/magpie/trace（确认 magpie 正在运行且为最新版本）。",
   "No routing decision recorded": "无路由选号记录",
   "No skipped accounts": "无跳过账号",
-  "From /v1/magpie/trace (zero model usage); click any row to expand routing decision and prompt breakdown":
-    "来自 /v1/magpie/trace（零模型消耗），点任意一行展开选号决策与 Prompt 拆解",
+  "Updates every 5 seconds; click a row for why its account was picked and what its prompt is made of":
+    "每 5 秒自动更新；点一行看为什么选了这个账号，以及 Prompt 由什么组成",
   "Model & error": "模型与报错",
   "Model & folder": "模型与目录",
   "Key & agent": "Key 与 Agent",

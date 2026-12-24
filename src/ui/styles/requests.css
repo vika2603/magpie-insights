@@ -62,21 +62,42 @@
   color: var(--green-ink);
 }
 /* Request details and session views */
-.req-bar {
+/* The search box gives way before the row wraps */
+.req-search {
+  display: flex;
+  flex: 1 1 130px;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.req-search > .search-box {
+  flex: 0 1 216px;
+  min-width: 0;
+}
+.req-search > .search-box input {
+  width: 100%;
+  min-width: 0;
+}
+@media (max-width: 720px) {
+  .req-search {
+    flex-basis: 100%;
+  }
+  .req-search > .search-box {
+    flex-grow: 1;
+  }
+}
+/* A list's figures, and what sorts it where it is narrow, right over it */
+.list-top {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin: 10px 0 6px;
+  justify-content: space-between;
+  gap: 0 18px;
 }
-/* The box gives way before the row wraps */
-.req-bar > .search-box {
-  flex: 1000 1 130px;
-  max-width: 216px;
-}
-.req-bar > .search-box input {
-  width: 100%;
-  min-width: 0;
+.list-top > * {
+  margin-bottom: 10px;
 }
 .tok-cell {
   font-variant-numeric: tabular-nums;

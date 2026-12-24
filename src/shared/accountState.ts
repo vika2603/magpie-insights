@@ -132,13 +132,14 @@ export function needsAttention(a: AccountFacts, now: number): boolean {
 
 export type Risk = "danger" | "warn" | "ok" | "off";
 
-/** The status dot's colour: the account's worst state. A run-out however far ahead is danger. */
+/** The status dot's colour: the account's worst state. A run-out is danger once it is near, and a warning before. */
 export function riskOf(a: AccountFacts, now: number): Risk {
   if (isInactive(a)) return "off";
   const live = liveStops(a, now);
-  if (a.attention || isFailing(a) || runOutAt(a, now) !== null || live.some((w) => w.status === "danger"))
-    return "danger";
-  if (isCooling(a, now) || live.some((w) => w.status === "warn" || w.used >= NEAR_LIMIT_PCT)) return "warn";
+  const out = runOutAt(a, now);
+  if (a.attention || isFailing(a) || runsOutSoon(out, now) || live.some((w) => w.status === "danger")) return "danger";
+  if (isCooling(a, now) || out !== null || live.some((w) => w.status === "warn" || w.used >= NEAR_LIMIT_PCT))
+    return "warn";
   return "ok";
 }
 

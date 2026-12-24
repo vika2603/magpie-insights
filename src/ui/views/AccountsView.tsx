@@ -375,7 +375,6 @@ export function AccountsView({
               </React.Fragment>
             ))
           : !urgentNow.length && <span className="faint">{t("No account needs attention")}</span>}
-        <span className="acct-scope faint">{t("Rows show the state now; the range sets the In range figures")}</span>
       </div>
       <div className="section">
         <span className="label">{t("Upstream accounts")}</span>

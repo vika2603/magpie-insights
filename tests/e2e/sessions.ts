@@ -125,7 +125,7 @@ export function registerSessionsTests(): void {
         before: at(old) > at(document.querySelector(".sess-earlier")),
         dated: /^[A-Z][a-z]{2}, [A-Z][a-z]{2} \\d+$/.test(day.textContent),
         old: ["Requests", "Cost", "Cache hit", "Failed"].map(cell),
-        tab: document.querySelector(".req-bar .segs [aria-pressed=true], .req-bar .segs [aria-selected=true]")?.textContent.startsWith("Sessions: "),
+        tab: document.querySelector(".view-tabs [aria-pressed=true]")?.textContent.startsWith("Sessions: "),
       };
     })()`);
     assert.deepEqual(got, {
@@ -233,7 +233,7 @@ export function registerSessionsTests(): void {
     const around = () =>
       evalIn<Record<string, number[]>>(`(() => {
         const at = {};
-        for (const x of [".page-head", ".view-bar", ".notice", ".req-bar", ".req-bar .search-box", ".sess-browser"]) {
+        for (const x of [".page-head", ".view-tabs", ".view-bar", ".notice", ".view-bar .search-box", ".sess-browser"]) {
           const b = document.querySelector(x)?.getBoundingClientRect();
           if (b) at[x] = [b.left, b.right, b.top];
         }

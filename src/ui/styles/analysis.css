@@ -1,43 +1,5 @@
-/* Analysis: presets, one card with a sentence of pickers, the pivot with its pinned columns and fold, and a row's
+/* Analysis: one card with a sentence of pickers, the pivot with its pinned columns and fold, and a row's
    or cell's details in a row under it. Controls are at least 32px (36px on a phone). */
-
-/* ---- Presets: magpie's segmented control, each option a 32px target ---- */
-.aa-presets {
-  display: flex;
-  width: max-content;
-  max-width: 100%;
-  box-sizing: border-box;
-  margin-top: 12px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--pill);
-  overflow-x: auto;
-}
-.aa-presets::-webkit-scrollbar {
-  display: none;
-}
-.aa-preset {
-  flex: none;
-  height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  font: inherit;
-  font-size: 12px;
-  white-space: nowrap;
-  color: var(--ctl-fg);
-  cursor: pointer;
-}
-.aa-preset:hover:not(.on) {
-  color: var(--fg);
-}
-/* the lit preset sits on magpie's thumb, which does not slide here: a preset reloads the card under it */
-.aa-preset.on {
-  color: var(--mark);
-  background: var(--mark-fill, var(--seg-thumb));
-  box-shadow: var(--seg-edge);
-}
 
 /* ---- The card's head: metric, rows, columns and baseline as one sentence ---- */
 .aa-sentence {
@@ -624,7 +586,7 @@ td.aa-cell {
 
 /* ---- Phone: 36px targets, presets scroll sideways, and the details stack ---- */
 @media (max-width: 720px) {
-  .aa-preset,
+  .aa-presets .opt,
   .aa-pick,
   .aa-icon,
   .aa-fold-btn {

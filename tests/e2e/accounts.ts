@@ -654,7 +654,7 @@ export function registerAccountsTests(): void {
     });
   });
 
-  test("accounts: a note says the rows show the state now and the range sets the In range figures, whole at 1316px and on a phone", async () => {
+  test("accounts: the range comes after the filters, named for the figures it sets, on one row at 1316px and whole on a phone", async () => {
     clearErrors();
     await withAccounts(async () => {
       for (const [width, phone] of [
@@ -665,12 +665,34 @@ export function registerAccountsTests(): void {
         for (const lang of ["en", "zh"]) {
           await goto(accountsUrl("period=7d").replace("lang=en", `lang=${lang}`));
           await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .acct-row[data-row]"))`));
-          const note = await evalIn<{ text: string; right: number } | null>(`(() => {
-            const el = document.querySelector(".acct-summary .acct-scope");
-            return el && { text: el.textContent, right: el.getBoundingClientRect().right };
+          const range = await evalIn<{
+            last: boolean;
+            name: string;
+            tip: string;
+            right: number;
+            row: boolean;
+          }>(`(() => {
+            const el = document.querySelector(".view-bar .range-last");
+            const filter = document.querySelector(".view-bar .filter-btn").getBoundingClientRect();
+            const box = el.getBoundingClientRect();
+            return {
+              last: el === el.parentElement.lastElementChild,
+              name: el.firstElementChild.textContent,
+              tip: el.title,
+              right: box.right,
+              row: Math.abs(box.top + box.height / 2 - filter.top - filter.height / 2) < 4,
+            };
           })()`);
-          assert.equal(note?.text, say(lang, "Rows show the state now; the range sets the In range figures"));
-          assert.ok(note.right <= width, `${lang} ${width}: ${note.right}`);
+          assert.deepEqual(
+            [range.last, range.name, range.tip, range.row],
+            [
+              true,
+              say(lang, "Usage period"),
+              say(lang, "Rows show the state now; the range sets the In range figures"),
+              !phone,
+            ],
+          );
+          assert.ok(range.right <= width, `${lang} ${width}: ${range.right}`);
         }
       }
       assert.deepEqual(pageErrors, []);
