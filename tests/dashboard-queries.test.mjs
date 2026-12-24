@@ -15,6 +15,27 @@ const panel = (kind, query, more = {}) => ({ kind, title: `A ${kind}`, query, ..
 const dashOf = (...panels) => buildDashboardView({ title: "Usage", panels });
 const invalid = (p, re) => assert.throws(() => dashOf(p), re);
 
+test("a trend split by a second dimension is a stack", () => {
+  const [{ kind, query }] = dashOf(panel("trend", { row: "day", col: "model" })).panels;
+  assert.deepEqual([kind, query.row, query.col], ["stack", "day", "model"]);
+});
+
+test("a query's arguments given beside it, or without one, are its own", () => {
+  const { panels } = dashOf(
+    { kind: "bar", title: "Providers", row: "provider", metric: "cost", query: { period: "7d" } },
+    { kind: "stat", title: "Figures", metrics: ["cost", "calls"], period: "30d", provider: "codex" },
+    { kind: "bar", title: "Keys", metric: "calls", query: { metric: "cost" } },
+  );
+  assert.deepEqual(
+    panels.map(({ query }) => [query.row, query.metrics, query.period, query.filters]),
+    [
+      ["provider", ["cost"], "7d", {}],
+      ["", ["cost", "calls"], "30d", { provider: "codex" }],
+      ["callerKey", ["cost"], "today", {}],
+    ],
+  );
+});
+
 test("a panel's query is pivot_usage's arguments, normalized with each kind's defaults and caps", () => {
   const d = dashOf(
     panel("bar", { row: "model", period: "7d", callerKey: "K1" }),
@@ -60,7 +81,7 @@ test("a panel's query is pivot_usage's arguments, normalized with each kind's de
     [3, 2, 4, 3, 3, 4, 1, 2],
   );
 
-  invalid(panel("kpis", {}), /panels\[0\] is invalid: A kpis panel takes no query; use stat/);
+  invalid(panel("kpis", {}), /Panel "A kpis" is invalid: A kpis panel takes no query; use stat/);
   invalid(panel("progress", {}), /A progress panel takes no query/);
   invalid(panel("note", {}, { text: "x" }), /A note panel takes no query; give its text/);
   invalid({ kind: "stack", title: "x", items: [{ label: "a", value: 1 }] }, /A stack panel draws a ledger query/);
@@ -70,6 +91,7 @@ test("a panel's query is pivot_usage's arguments, normalized with each kind's de
   invalid(panel("trend", { row: "model" }), /time axis: hour, day or week/);
   invalid(panel("stack", { col: "day" }), /names its series/);
   invalid(panel("bar", { row: "nope" }), /Unknown row dimension: nope/);
+  invalid(panel("table", { row: "model", col: "provider" }), /A table panel takes no col/);
   invalid(panel("bar", { metric: "nope" }), /Unknown metric: nope/);
   invalid(
     panel("table", { metrics: ["cost", "calls", "tokens", "input", "output", "errors", "hitRate"] }),
@@ -417,9 +439,9 @@ test("drawn in a turn, a query's gateway key named by the model is kept by id al
     [["m1", 1]],
   );
   assert.deepEqual(reply.queries, [
-    { panel: "panels[0]", kind: "bar", range: "Today", metric: "cost", top: [["m1", 1]] },
+    { panel: "By model", kind: "bar", range: "Today", metric: "cost", top: [["m1", 1]] },
     {
-      panel: "panels[1]",
+      panel: "Figures",
       kind: "stat",
       range: "Today",
       metric: ["cost", "calls"],
@@ -435,7 +457,7 @@ test("drawn in a turn, a query's gateway key named by the model is kept by id al
   const late = { ...args, panels: [{ kind: "bar", title: "x", query: { period: "2099-01-01..2099-01-02" } }] };
   await assert.rejects(
     () => withLang("en", () => drawChart("render_dashboard", late, ctx)),
-    /panels\[0\]\.query is invalid: Invalid date range/,
+    /The query of panel "x" is invalid: Invalid date range/,
   );
 });
 
@@ -520,7 +542,7 @@ test("a panel's account filter takes the account as the tools name it and keeps 
   const unknown = { title: "x", panels: [{ kind: "bar", title: "x", query: { row: "model", account: "claude/6" } }] };
   await assert.rejects(
     withLang("en", () => drawChart("render_dashboard", unknown, ctx)),
-    /panels\[0\]\.query is invalid: No account is named "claude\/6"/,
+    /The query of panel "x" is invalid: No account is named "claude\/6"/,
   );
 });
 

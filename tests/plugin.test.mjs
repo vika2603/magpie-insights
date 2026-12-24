@@ -1775,16 +1775,16 @@ test("render_dashboard checks every panel as a chart, gives each a span of 1 to 
   assert.throws(() => buildDashboardView({ title: "x" }), /Dashboard panels must not be empty/);
   assert.throws(
     () => buildDashboardView({ title: "x", panels: Array.from({ length: 17 }, () => panel("bar")) }),
-    /at most 16 panels in all, got 17/,
+    /at most 16 panels, got 17/,
   );
   assert.throws(() => buildDashboardView({ panels: [panel("bar")] }), /The dashboard has no title/);
   assert.throws(
     () => buildDashboardView({ title: "x", panels: [panel("kpis"), panel("bar"), panel("pie")] }),
-    /panels\[2\] is invalid: Unsupported panel kind: pie/,
+    /Panel "A pie panel" is invalid: Unsupported panel kind: pie/,
   );
   assert.throws(
     () => buildDashboardView({ title: "x", panels: [panel("bar", { items: [] })] }),
-    /panels\[0\] is invalid: Chart items must not be empty/,
+    /Panel "A bar panel" is invalid: Chart items must not be empty/,
   );
 
   // In a turn: an invalid panel goes back to the model, which fixes it; the dashboard drawn is pushed and saved.
@@ -1818,7 +1818,7 @@ test("render_dashboard checks every panel as a chart, gives each a span of 1 to 
         if (name === "done") resolve();
       }),
     );
-    assert.match(replies[0].error, /panels\[0\] is invalid: Unsupported panel kind: pie/);
+    assert.match(replies[0].error, /Panel "A pie panel" is invalid: Unsupported panel kind: pie/);
     assert.deepEqual([replies[1].status, replies[1].title, replies[1].panels], ["rendered", "Today's checkup", 3]);
     assert.match(replies[1].note, /The dashboard has been drawn/);
     const drawn = buildDashboardView(good);

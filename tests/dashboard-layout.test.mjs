@@ -294,70 +294,82 @@ test("render_dashboard takes widths, heights and row breaks, and the older span"
   assert.doesNotThrow(() => buildDashboardView({ title: "x", panels: Array.from({ length: 16 }, () => bar()) }));
   assert.throws(
     () => buildDashboardView({ title: "x", panels: Array.from({ length: 17 }, () => bar()) }),
-    /at most 16 panels in all, got 17/,
+    /at most 16 panels, got 17/,
   );
 });
 
-test("render_dashboard takes sections instead of panels, each with a heading, up to 16 panels in all", () => {
+test("a panel stands under the section it names, or that of the panel before it, and first of all under no heading", () => {
+  const titles = (d) => d.panels.map((p) => p.title);
   const d = buildDashboardView({
     title: "Week",
-    sections: [
-      { title: "Spend", note: "Last 7 days", panels: [bar(), bar({ w: 4, h: 2 })] },
-      { title: " Reliability ", panels: [bar({ title: "Failures" })] },
+    panels: [
+      bar({ title: "Total" }),
+      bar({ title: "By key", section: "Spend" }),
+      bar({ title: "By model" }),
+      bar({ title: "Failures", section: " Reliability " }),
+      bar({ title: "By day", section: "Spend" }),
     ],
   });
   assert.deepEqual(d.sections, [
-    { title: "Spend", note: "Last 7 days", count: 2 },
+    { title: "", note: "", count: 1 },
+    { title: "Spend", note: "", count: 3 },
     { title: "Reliability", note: "", count: 1 },
   ]);
+  assert.deepEqual(titles(d), ["Total", "By key", "By model", "By day", "Failures"]);
+  const reply = DASHBOARD_TOOL.rendered(d);
+  assert.deepEqual([reply.panels, reply.sections], [5, 3]);
+
+  // As the threads of an earlier version drew them.
+  const older = buildDashboardView({
+    title: "Week",
+    sections: [
+      { title: "Spend", note: "Last 7 days", panels: [bar(), bar({ span: 2 })] },
+      { title: "Reliability", panels: [bar({ title: "Failures" })] },
+    ],
+  });
   assert.deepEqual(
-    d.panels.map((p) => [p.title, p.w, p.h]),
+    older.sections.map((s) => [s.title, s.count]),
     [
-      ["Spend", 9, 1],
-      ["Spend", 4, 2],
-      ["Failures", 9, 1],
+      ["Spend", 2],
+      ["Reliability", 1],
     ],
   );
-  const reply = DASHBOARD_TOOL.rendered(d);
-  assert.deepEqual([reply.panels, reply.sections], [3, 2]);
+  assert.deepEqual(titles(older), ["Spend", "Spend", "Failures"]);
 
-  const sections = (n, each) =>
-    Array.from({ length: n }, (_, j) => ({ title: `S${j}`, panels: Array.from({ length: each }, () => bar()) }));
-  assert.doesNotThrow(() => buildDashboardView({ title: "x", sections: sections(4, 4) }));
-  assert.throws(() => buildDashboardView({ title: "x", sections: sections(3, 6) }), /at most 16 panels in all, got 18/);
-  assert.throws(() => buildDashboardView({ title: "x", sections: sections(7, 1) }), /at most 6 sections, got 7/);
-  assert.throws(
-    () => buildDashboardView({ title: "x", panels: [bar()], sections: sections(1, 1) }),
-    /either panels or sections, not both/,
-  );
-  assert.throws(() => buildDashboardView({ title: "x", sections: [] }), /sections must not be empty/);
-  assert.throws(
-    () => buildDashboardView({ title: "x", sections: [{ panels: [bar()] }] }),
-    /sections\[0\] has no title/,
-  );
-  assert.throws(
-    () => buildDashboardView({ title: "x", sections: [{ title: "A", panels: [] }] }),
-    /sections\[0\] has no panels/,
-  );
-  assert.throws(
-    () =>
-      buildDashboardView({
-        title: "x",
-        sections: [...sections(1, 1), { title: "B", panels: [bar(), { kind: "pie" }] }],
-      }),
-    /sections\[1\]\.panels\[1\] is invalid: Unsupported panel kind: pie/,
-  );
+  const each = (n) => Array.from({ length: n }, (_, i) => bar({ section: `S${i}` }));
+  assert.doesNotThrow(() => buildDashboardView({ title: "x", panels: [bar(), ...each(6)] }));
+  assert.throws(() => buildDashboardView({ title: "x", panels: each(7) }), /at most 6 sections, got 7/);
+});
+
+test("an invalid panel is named by its title, and an argument that nothing reads is refused with where it belongs", () => {
+  const query = { metric: "cost" };
+  for (const [args, message] of [
+    [{ panels: [bar(), { kind: "pie", title: "Share" }] }, /^Panel "Share" is invalid: Unsupported panel kind: pie$/],
+    [{ panels: [bar(), { kind: "table" }] }, /^panels\[1\] is invalid: The panel has no title$/],
+    [
+      { panels: [bar({ title: "Projected", period: "7d" })] },
+      /^Panel "Projected" is invalid: period: not an argument of a panel; it belongs in a panel's query$/,
+    ],
+    [{ panels: [bar({ colour: "red" })] }, /colour: not an argument of a panel, which takes section, kind, title/],
+    [
+      { panels: [{ kind: "bar", title: "Keys", query: { ...query, compare: "week" } }] },
+      /compare: not an argument of a query, which takes row, col, metric/,
+    ],
+    [{ panels: [bar()], period: "7d" }, /^period: not an argument of a dashboard; it belongs in a panel's query$/],
+    [{ panels: [] }, /panels must not be empty/],
+  ])
+    assert.throws(() => buildDashboardView({ title: "x", ...args }), { message });
+  assert.doesNotThrow(() => buildDashboardView({ title: "x", panels: [bar({ colour: null })] }));
 });
 
 test("the tool tells the model how to compose and fit a layout, and to redraw a dashboard to rearrange it", () => {
   const { description, parameters } = DASHBOARD_TOOL.schema.function;
   assert.match(description, /key figures first/);
   assert.match(description, /main trend wide and tall/);
-  assert.match(description, /sections/);
+  assert.match(description, /giving each panel its section/);
   assert.match(description, /rearrange, resize/);
-  assert.deepEqual(parameters.required, ["title"]);
+  assert.deepEqual(parameters.required, ["title", "panels"]);
   const props = parameters.properties.panels.items.properties;
   assert.deepEqual([props.w.type, props.h.type, props.newRow.type], ["integer", "integer", "boolean"]);
   assert.equal(props.span, undefined, "the model is offered w only");
-  assert.equal(parameters.properties.sections.items.properties.panels.items, parameters.properties.panels.items);
 });

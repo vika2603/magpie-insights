@@ -27,7 +27,6 @@ import {
   MAX_TABLE_METRICS,
   PANEL_ROWS,
   panelDigest,
-  panelPaths,
   parsePanelQuery,
 } from "./panels.ts";
 import { FILTER_PROPERTIES, PERIOD_PROPERTY, PIVOT_DIMS } from "./read.ts";
@@ -107,7 +106,7 @@ export function buildChartView(args: ToolArgs = {}): VisualPayload {
   return { role: "visual", ...chartOf(args) };
 }
 
-/** Panels of a dashboard in all, those of all its sections, and its sections. */
+/** The panels of a dashboard at most, those of all its sections, and its sections. */
 export const MAX_PANELS = 16;
 const MAX_SECTIONS = 6;
 /**
@@ -209,12 +208,43 @@ function copiedPanel(kind: PanelKind, o: ToolArgs): Omit<DashboardPanel, "span">
 function queryPanel(kind: PanelKind, o: ToolArgs): Omit<DashboardPanel, "span"> {
   const title = text(o.title, 80);
   if (!title) throw new Error("The panel has no title");
+  if (isRecord(o.query)) refuseUnknown(o.query, QUERY_ARGS, "a query");
   return { kind, title, subtitle: text(o.subtitle, 140), unit: "", items: [], query: parsePanelQuery(kind, o.query) };
 }
 
-function panelOf(o: ToolArgs): DashboardPanel {
-  const kind = String(o.kind || "").trim();
-  if (!isPanelKind(kind)) throw new Error(`Unsupported panel kind: ${kind}`);
+/** Throws when the model gave `what` arguments nothing reads: what it draws would not be what the reply says it is. */
+function refuseUnknown(given: ToolArgs, taken: readonly string[], what: string): void {
+  const unknown = Object.keys(given).filter((k) => !taken.includes(k) && given[k] !== null);
+  if (!unknown.length) return;
+  const inQuery = taken !== QUERY_ARGS && unknown.every((k) => QUERY_ARGS.includes(k));
+  throw new Error(
+    `${unknown.join(", ")}: not an argument of ${what}${inQuery ? "; it belongs in a panel's query" : `, which takes ${taken.join(", ")}`}`,
+  );
+}
+
+/**
+ * The panel with the arguments of a query that stand beside its query, or in place of one, put in it: they can mean
+ * nothing else. Not on a panel of figures the model gives itself, which no query reads.
+ */
+function withQuery(o: ToolArgs): ToolArgs {
+  const beside = Object.keys(o).filter((k) => QUERY_ARGS.includes(k));
+  if (!beside.length || (!o.query && o.items)) return o;
+  const { query, ...panel } = o;
+  const moved: ToolArgs = {};
+  for (const k of beside) {
+    moved[k] = o[k];
+    delete panel[k];
+  }
+  return { ...panel, query: { ...moved, ...(isRecord(query) ? query : {}) } };
+}
+
+function panelOf(given: ToolArgs): DashboardPanel {
+  const o = withQuery(given);
+  refuseUnknown(o, PANEL_ARGS, "a panel");
+  const asked = String(o.kind || "").trim();
+  if (!isPanelKind(asked)) throw new Error(`Unsupported panel kind: ${asked}`);
+  // A trend split by a second dimension is what a stack draws.
+  const kind = asked === "trend" && isRecord(o.query) && o.query.col ? "stack" : asked;
   const hasQuery = o.query !== undefined && o.query !== null;
   if (!hasQuery && QUERY_ONLY_KINDS.includes(kind))
     throw new Error(`A ${kind} panel draws a ledger query; give its query`);
@@ -222,56 +252,55 @@ function panelOf(o: ToolArgs): DashboardPanel {
   return { ...panel, ...layoutArgs(o, kind) };
 }
 
-/** The panels of `raw`; throws naming the first invalid one by `path`. */
-function panelsOf(raw: readonly unknown[], path: (i: number) => string): DashboardPanel[] {
-  return raw.map((p, i): DashboardPanel => {
-    try {
-      return panelOf(isRecord(p) ? p : {});
-    } catch (e) {
-      throw new Error(`${path(i)} is invalid: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  });
-}
-
-const tooMany = (n: number): Error =>
-  new Error(`A dashboard has at most ${MAX_PANELS} panels in all, got ${n}; merge or drop some`);
+const records = (v: unknown): ToolArgs[] => (Array.isArray(v) ? v : []).map((x) => (isRecord(x) ? x : {}));
 
 /**
- * Validates and normalizes a dashboard from the model, of panels or of sections of panels; throws naming the first
- * invalid panel by where the model wrote it.
+ * The panels as the model wrote them. Those under `sections`, as threads drew them before a panel named its section,
+ * get its title: a model redraws a dashboard the way its thread did.
+ */
+const panelArgs = (args: ToolArgs): ToolArgs[] => [
+  ...records(args.panels),
+  ...records(args.sections).flatMap((s) => records(s.panels).map((p) => ({ ...p, section: s.title }))),
+];
+
+/**
+ * Validates and normalizes a dashboard from the model; throws naming the first invalid panel. Panels of one section are
+ * brought together under its heading, in the order the sections first come; a panel that names none belongs to the one
+ * of the panel before it, and those before every section stand first, under no heading.
  */
 export function buildDashboardView(args: ToolArgs = {}): AiDashboardItem {
+  refuseUnknown(args, DASHBOARD_ARGS, "a dashboard");
   const title = text(args.title, 80);
   if (!title) throw new Error("The dashboard has no title");
-  const subtitle = text(args.subtitle, 140);
-  const given = (v: unknown) => v !== undefined && v !== null;
-  if (given(args.panels) && given(args.sections)) throw new Error("Give either panels or sections, not both");
-  if (!given(args.sections)) {
-    const raw: unknown[] = Array.isArray(args.panels) ? args.panels : [];
-    if (!raw.length) throw new Error("Dashboard panels must not be empty");
-    if (raw.length > MAX_PANELS) throw tooMany(raw.length);
-    return { role: "dashboard", title, subtitle, panels: panelsOf(raw, (i) => `panels[${i}]`) };
+  const raw = panelArgs(args);
+  if (!raw.length) throw new Error("Dashboard panels must not be empty");
+  if (raw.length > MAX_PANELS)
+    throw new Error(`A dashboard has at most ${MAX_PANELS} panels, got ${raw.length}; merge or drop some`);
+  const sections = new Map<string, DashboardPanel[]>();
+  let heading = "";
+  for (const [i, o] of raw.entries()) {
+    heading = text(o.section, 60) || heading;
+    const under = sections.get(heading) ?? [];
+    sections.set(heading, under);
+    try {
+      under.push(panelOf(o));
+    } catch (e) {
+      const name = text(o.title, 80);
+      throw new Error(
+        `${name ? `Panel "${name}"` : `panels[${i}]`} is invalid: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
   }
-  const rawSections: unknown[] = Array.isArray(args.sections) ? args.sections : [];
-  if (!rawSections.length) throw new Error("Dashboard sections must not be empty");
-  if (rawSections.length > MAX_SECTIONS)
-    throw new Error(`A dashboard has at most ${MAX_SECTIONS} sections, got ${rawSections.length}`);
-  const groups = rawSections.map((x, j) => {
-    const o = isRecord(x) ? x : {};
-    const name = text(o.title, 60);
-    if (!name) throw new Error(`sections[${j}] has no title`);
-    const raw: unknown[] = Array.isArray(o.panels) ? o.panels : [];
-    if (!raw.length) throw new Error(`sections[${j}] has no panels`);
-    return { title: name, note: text(o.note, 140), raw, j };
-  });
-  const total = groups.reduce((n, g) => n + g.raw.length, 0);
-  if (total > MAX_PANELS) throw tooMany(total);
+  const headings = [...sections.keys()].filter(Boolean).length;
+  if (headings > MAX_SECTIONS) throw new Error(`A dashboard has at most ${MAX_SECTIONS} sections, got ${headings}`);
   return {
     role: "dashboard",
     title,
-    subtitle,
-    panels: groups.flatMap((g) => panelsOf(g.raw, (i) => `sections[${g.j}].panels[${i}]`)),
-    sections: groups.map((g) => ({ title: g.title, note: g.note, count: g.raw.length })),
+    subtitle: text(args.subtitle, 140),
+    panels: [...sections.values()].flat(),
+    ...(headings
+      ? { sections: [...sections].map(([name, under]) => ({ title: name, note: "", count: under.length })) }
+      : {}),
   };
 }
 
@@ -400,9 +429,13 @@ const PANEL_ITEM_PROPERTIES = {
 const PANEL_SCHEMA = {
   type: "object",
   properties: {
+    section: {
+      type: "string",
+      description: `The heading the panel stands under (a few words), at most ${MAX_SECTIONS} in all; the panels of one section share a grid. Leave it out on a dashboard without sections`,
+    },
     ...CHART_PROPERTIES,
     kind: { type: "string", enum: [...PANEL_KINDS], description: "Panel kind" },
-    title: { type: "string", description: "Panel title (short and specific); a note may have none" },
+    title: { type: "string", description: "Panel title (short and specific); empty for a note without one" },
     query: QUERY_PROPERTY,
     items: {
       ...CHART_PROPERTIES.items,
@@ -426,8 +459,13 @@ const PANEL_SCHEMA = {
     },
     newRow: { type: "boolean", description: "Starts the panel on a fresh row, below every panel before it" },
   },
-  required: ["kind"],
+  required: ["kind", "title"],
 };
+
+const QUERY_ARGS = [...Object.keys(QUERY_PROPERTY.properties), "filters"];
+/** `span`, a width in quarters, is how threads gave it before `w`. */
+const PANEL_ARGS = [...Object.keys(PANEL_SCHEMA.properties), "span"];
+const DASHBOARD_ARGS = ["title", "subtitle", "panels", "sections"];
 
 export const DASHBOARD_TOOL: DashboardToolSpec = {
   name: "render_dashboard",
@@ -438,40 +476,22 @@ export const DASHBOARD_TOOL: DashboardToolSpec = {
     `Draw a dashboard embedded in the reply: several related panels laid out together on a grid. When a reply presents several related figures at once, such as a checkup overview or one key's week, compose one dashboard rather than several separate render_chart charts; for a single figure use render_chart. Give 1 to ${MAX_PANELS} panels in all, in reading order.
 Panel kinds: the chart kinds of render_chart (kpis, bar, donut, trend, progress); stack (a trend stacked by a second dimension, such as daily cost by model); heatmap (one metric over two dimensions, such as requests by weekday × hourOfDay); table (several metrics per row, such as cost, calls, hitRate and failureRate by key); stat (key figures, each with a sparkline and its change against the previous period); note (one or two sentences with a tone, for the one thing the reader must not miss).
 A panel takes its figures from a query or from items. A query (pivot_usage's arguments) is read from the ledger each time the reply is shown, so its figures are always the ledger's own, and the dashboard offers the reader a range control and chips of its filters that read the queries again. Bind every usage figure the ledger has (cost, requests, tokens, failures, cache hits, latency by key, model, provider, account, agent or time) to a query; give items with figures only for what no query reads: quotas and limits, live state, configuration, or values you worked out yourself such as projections or savings. stack and heatmap take only a query; kpis, progress and note never take one. Use one period across a dashboard's queries unless a panel compares on purpose, and leave the range out of query panels' titles and subtitles: the dashboard shows it.
-Layout: lay the dashboard out for a wide page of ${WIDE_COLUMNS} columns; the page fits it to a narrower window and to a phone itself. Each panel has a width w and a height h in row units; panels flow left to right in reading order and wrap onto the next row, a panel that leaves part of its row empty widens to fill it, and newRow starts a panel on a fresh row. Compose it as a reader scans it: the key figures first, across the top (stat for ledger figures, w 12, or two to four of w 3-6); then the main trend wide and tall (w 8, h 2) with the supporting rankings and shares beside it, stacked (w 4, h 1 each); then tables, heatmaps and the rest. For a longer dashboard, group related panels under headings with sections instead of panels (give one or the other, not both), such as Spend, Reliability and Accounts, each laid out the same way. When the user asks to rearrange, resize, move, regroup or drop panels, call render_dashboard again with the same panels and queries in the new layout rather than describing it.
+Layout: lay the dashboard out for a wide page of ${WIDE_COLUMNS} columns; the page fits it to a narrower window and to a phone itself. Each panel has a width w and a height h in row units; panels flow left to right in reading order and wrap onto the next row, a panel that leaves part of its row empty widens to fill it, and newRow starts a panel on a fresh row. Compose it as a reader scans it: the key figures first, across the top (stat for ledger figures, w 12, or two to four of w 3-6); then the main trend wide and tall (w 8, h 2) with the supporting rankings and shares beside it, stacked (w 4, h 1 each); then tables, heatmaps and the rest. For a longer dashboard, group related panels under headings by giving each panel its section, such as Spend, Reliability and Accounts, each laid out the same way. When the user asks to rearrange, resize, move, regroup or drop panels, call render_dashboard again with the same panels and queries in the new layout rather than describing it.
 If the user explicitly asks for plain text or a specific format, follow that.`,
     {
       type: "object",
       properties: {
         title: { type: "string", description: "Dashboard title (short and specific)" },
         subtitle: { type: "string", description: "Optional subtitle" },
-        panels: {
-          type: "array",
-          description: `The panels of a dashboard without sections, at most ${MAX_PANELS}`,
-          items: PANEL_SCHEMA,
-        },
-        sections: {
-          type: "array",
-          description: `Instead of panels: up to ${MAX_SECTIONS} groups of related panels, each under its heading on a grid of its own, at most ${MAX_PANELS} panels in all`,
-          items: {
-            type: "object",
-            properties: {
-              title: { type: "string", description: "Section heading (a few words)" },
-              note: { type: "string", description: "Optional short note beside the heading" },
-              panels: { type: "array", items: PANEL_SCHEMA },
-            },
-            required: ["title", "panels"],
-          },
-        },
+        panels: { type: "array", description: `The panels, at most ${MAX_PANELS}`, items: PANEL_SCHEMA },
       },
-      required: ["title"],
+      required: ["title", "panels"],
     },
   ),
   build: buildDashboardView,
   rendered: (dashboard, names) => {
-    const paths = panelPaths(dashboard);
-    const queries = dashboard.panels.flatMap((p, i) =>
-      p.query ? [{ panel: paths[i], kind: p.kind, ...panelDigest(p, names) }] : [],
+    const queries = dashboard.panels.flatMap((p) =>
+      p.query ? [{ panel: p.title, kind: p.kind, ...panelDigest(p, names) }] : [],
     );
     return {
       status: "rendered",

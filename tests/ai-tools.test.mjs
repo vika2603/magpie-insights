@@ -30,7 +30,7 @@ test("chart tools: each kind takes exactly the number of items its description s
       new RegExp(`at most ${max} items, got ${max + 1}`),
     );
     const panel = { kind, title: "x", items: items(max + 1) };
-    assert.throws(() => buildDashboardView({ title: "x", panels: [panel] }), /panels\[0\] is invalid: .*at most/);
+    assert.throws(() => buildDashboardView({ title: "x", panels: [panel] }), /Panel "x" is invalid: .*at most/);
   }
   assert.ok(Number(description.match(/\btrend (\d+)/)[1]) >= 31, "a trend has a column for each day of a month");
 });

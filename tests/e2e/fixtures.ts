@@ -335,92 +335,90 @@ const E2E_ACCOUNT_DASHBOARD = {
 const E2E_SECTIONS_DASHBOARD = {
   title: "Two weeks in sections",
   subtitle: "Last 14 days",
-  sections: [
+  panels: [
     {
-      title: "Spend",
-      note: "Daily cost and where it went",
-      panels: [
-        {
-          kind: "stat",
-          title: "Key figures",
-          w: 12,
-          items: [
-            { label: "Spend", value: 436.9, valueText: "$436.90", prev: 390, spark: [20, 24, 22, 30, 28, 35, 33] },
-            { label: "Requests", value: 12480, valueText: "12,480", prev: 11020, spark: [8, 9, 9, 10, 11, 12, 12] },
-            { label: "Failure rate", value: 2.4, valueText: "2.4%", prev: 1.8, tone: "warn" },
-          ],
-        },
-        {
-          kind: "trend",
-          title: "Daily spend",
-          unit: "usd",
-          w: 8,
-          h: 2,
-          items: Array.from({ length: 14 }, (_, i) => ({
-            label: new Date(Date.UTC(2026, 10, 21 + i)).toISOString().slice(5, 10),
-            value: 18 + ((i * 7) % 11) * 3,
-          })),
-        },
-        {
-          kind: "kpis",
-          title: "Today",
-          w: 4,
-          items: [
-            { label: "Spend", valueText: "$41.20" },
-            { label: "Requests", valueText: "1,204" },
-          ],
-        },
-        {
-          kind: "bar",
-          title: "Spend by gateway key",
-          unit: "usd",
-          w: 4,
-          items: [
-            { label: "team-alpha", value: 182.4 },
-            { label: "team-beta", value: 96.1 },
-            { label: "ci-runner", value: 61.7 },
-          ],
-        },
+      section: "Spend",
+      kind: "stat",
+      title: "Key figures",
+      w: 12,
+      items: [
+        { label: "Spend", value: 436.9, valueText: "$436.90", prev: 390, spark: [20, 24, 22, 30, 28, 35, 33] },
+        { label: "Requests", value: 12480, valueText: "12,480", prev: 11020, spark: [8, 9, 9, 10, 11, 12, 12] },
+        { label: "Failure rate", value: 2.4, valueText: "2.4%", prev: 1.8, tone: "warn" },
       ],
     },
     {
-      title: "Reliability",
-      panels: [
-        {
-          kind: "bar",
-          title: "Failures by account",
-          unit: "count",
-          w: 6,
-          items: [
-            { label: "acct-alpha@example.com", value: 31, tone: "danger" },
-            { label: "acct-beta@example.com", value: 9 },
-          ],
-        },
-        {
-          kind: "progress",
-          title: "Account quotas",
-          w: 6,
-          items: [
-            { label: "Alpha main · 5h window", pct: 84, elapsedPct: 48, tone: "danger" },
-            { label: "Beta backup · 7 days", pct: 35, elapsedPct: 70 },
-          ],
-        },
-        { kind: "note", text: "acct-alpha failed 31 requests on rate limits.", tone: "warning", w: 6, newRow: true },
+      section: "Spend",
+      kind: "trend",
+      title: "Daily spend",
+      unit: "usd",
+      w: 8,
+      h: 2,
+      items: Array.from({ length: 14 }, (_, i) => ({
+        label: new Date(Date.UTC(2026, 10, 21 + i)).toISOString().slice(5, 10),
+        value: 18 + ((i * 7) % 11) * 3,
+      })),
+    },
+    {
+      section: "Spend",
+      kind: "kpis",
+      title: "Today",
+      w: 4,
+      items: [
+        { label: "Spend", valueText: "$41.20" },
+        { label: "Requests", valueText: "1,204" },
       ],
     },
     {
-      title: "Limits",
-      panels: [
-        {
-          kind: "table",
-          title: "Daily limits",
-          w: 12,
-          columns: ["Limit", "Used", "Resets"],
-          items: [
-            { label: "team-alpha", cells: ["$50.00", "$42.10", "in 6h"], tone: "warn" },
-            { label: "team-beta", cells: ["$20.00", "$3.40", "in 6h"] },
-          ],
-        },
+      section: "Spend",
+      kind: "bar",
+      title: "Spend by gateway key",
+      unit: "usd",
+      w: 4,
+      items: [
+        { label: "team-alpha", value: 182.4 },
+        { label: "team-beta", value: 96.1 },
+        { label: "ci-runner", value: 61.7 },
+      ],
+    },
+    {
+      section: "Reliability",
+      kind: "bar",
+      title: "Failures by account",
+      unit: "count",
+      w: 6,
+      items: [
+        { label: "acct-alpha@example.com", value: 31, tone: "danger" },
+        { label: "acct-beta@example.com", value: 9 },
+      ],
+    },
+    {
+      section: "Reliability",
+      kind: "progress",
+      title: "Account quotas",
+      w: 6,
+      items: [
+        { label: "Alpha main · 5h window", pct: 84, elapsedPct: 48, tone: "danger" },
+        { label: "Beta backup · 7 days", pct: 35, elapsedPct: 70 },
+      ],
+    },
+    {
+      section: "Reliability",
+      kind: "note",
+      text: "acct-alpha failed 31 requests on rate limits.",
+      tone: "warning",
+      w: 6,
+      newRow: true,
+    },
+    {
+      section: "Limits",
+      kind: "table",
+      title: "Daily limits",
+      w: 12,
+      columns: ["Limit", "Used", "Resets"],
+      items: [
+        { label: "team-alpha", cells: ["$50.00", "$42.10", "in 6h"], tone: "warn" },
+        { label: "team-beta", cells: ["$20.00", "$3.40", "in 6h"] },
       ],
     },
   ],

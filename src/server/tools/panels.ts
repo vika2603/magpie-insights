@@ -145,6 +145,8 @@ export function parsePanelQuery(kind: PanelKind, raw: unknown): PanelQuery {
   } else if (kind === "heatmap") {
     col = dimensionOf(o.col, "hourOfDay", "column");
     if (col === row) throw new Error("A heatmap's rows and columns need different dimensions");
+  } else if (str(o.col)) {
+    throw new Error(`A ${kind} panel takes no col; a stack shows a second dimension over time, a heatmap any two`);
   }
 
   const rows = PANEL_ROWS[kind];
@@ -169,21 +171,14 @@ export function parsePanelQuery(kind: PanelKind, raw: unknown): PanelQuery {
   };
 }
 
-/** Where the model wrote each panel of a dashboard: panels[i], or sections[j].panels[i]. */
-export function panelPaths(item: AiDashboardItem): string[] {
-  if (!item.sections) return item.panels.map((_, i) => `panels[${i}]`);
-  return item.sections.flatMap((s, j) => Array.from({ length: s.count }, (_, i) => `sections[${j}].panels[${i}]`));
-}
-
 /**
  * The panels' queries with each gateway key given by name and each account by alias or reference turned into its id,
  * which the dashboard names each time it is shown (keyNamesOf, the account names), and each period checked against the
  * ledger's clock; throws naming the first panel whose query cannot be read.
  */
 export async function bindQueries(item: AiDashboardItem, src: PanelSource): Promise<AiDashboardItem> {
-  const paths = panelPaths(item);
   const panels = await Promise.all(
-    item.panels.map(async (p, i): Promise<DashboardPanel> => {
+    item.panels.map(async (p): Promise<DashboardPanel> => {
       const q = p.query;
       if (!q) return p;
       try {
@@ -191,7 +186,7 @@ export async function bindQueries(item: AiDashboardItem, src: PanelSource): Prom
         periodContext({ period: query.period }, src.magpie, src.ledger);
         return { ...p, query };
       } catch (e) {
-        throw new Error(`${paths[i]}.query is invalid: ${safeErrorMessage(e)}`);
+        throw new Error(`The query of panel "${p.title}" is invalid: ${safeErrorMessage(e)}`);
       }
     }),
   );
