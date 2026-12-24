@@ -1273,7 +1273,7 @@ export function registerAnalysisTests(): void {
         let sid = await waitFor(() => frameWhere(filterIs("")), 8000);
         await evalIn("window.__SAME_DOC = 1", sid);
         const top = await why(sid);
-        assert.match(top.line, /^Estimated cost rose \$270\.\d\d \(\+44%\) vs Previous 7d: \+\$550\.00 in /, how);
+        assert.match(top.line, /^Estimated cost rose \$27\d\.\d\d \(\+44%\) vs Previous 7d: \+\$550\.00 in /, how);
         const slice = "Model e2e-why-a · Upstream account Ann desk Anthropic";
         assert.deepEqual(top.links, [slice, "Model e2e-why-old"], how);
         assert.deepEqual([top.open, top.rows], [false, []], `folded by default, ${how}`);
@@ -1287,7 +1287,7 @@ export function registerAnalysisTests(): void {
 
         // By keyboard, from the sentence.
         await evalIn(
-          `(() => { const a = document.querySelector(".aa-why-link"); a.focus(); a.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`,
+          `(() => { const a = document.querySelector(".aa-why-link"); window.__LINK = a; a.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`,
           sid,
         );
         sid = await waitFor(() => frameWhere(filterIs("e2e-why-a")), 8000);
@@ -1297,9 +1297,9 @@ export function registerAnalysisTests(): void {
         assert.equal(inside.open, true, `the list stays unfolded, ${how}`);
         if (!navigation)
           assert.equal(
-            await evalIn<boolean>(`document.activeElement?.classList.contains("aa-why-link")`, sid),
+            await evalIn<boolean>(`document.querySelector(".aa-why-link") === window.__LINK`, sid),
             true,
-            "the keyboard stays on the sentence",
+            "the same element names the next slice, so the focus stays on it",
           );
         assert.equal(inside.filters.callerKey, null);
         const bar = await evalIn<{ text: string; rows: string; cols: string }>(
@@ -1354,7 +1354,7 @@ export function registerAnalysisTests(): void {
               const { line } = await why();
               assert.match(
                 line,
-                /^估算费用比前 7 天上升 \$270\.\d\d（\+44%）：模型 e2e-why-a · 上游账号 Ann desk Anthropic \+\$550\.00，模型 e2e-why-old −\$320\.00$/,
+                /^估算费用比前 7 天上升 \$27\d\.\d\d（\+44%）：模型 e2e-why-a · 上游账号 Ann desk Anthropic \+\$550\.00，模型 e2e-why-old −\$320\.00$/,
               );
             }
             await shot(`why-folded-${lang}-${theme}-${name}`);

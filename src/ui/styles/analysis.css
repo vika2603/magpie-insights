@@ -137,6 +137,12 @@
   text-underline-offset: 3px;
   cursor: pointer;
 }
+/* a finger's 24px, by padding that inline text lays out without */
+@media (hover: none), (pointer: coarse) {
+  .aa-why-link {
+    padding-block: 5px;
+  }
+}
 .aa-why-link:hover {
   text-decoration-color: currentColor;
 }
