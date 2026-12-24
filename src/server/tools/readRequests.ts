@@ -41,7 +41,8 @@ const MORE_FILTERS: Record<string, string> = {
   source: 'where the row came from: "" for the gateway, log for agent session files, reported, probe, mcp, search',
 };
 
-const ALL_FILTER_PROPERTIES = {
+/** Every filter of the page, for tools that take them all. */
+export const ALL_FILTER_PROPERTIES = {
   ...FILTER_PROPERTIES,
   ...Object.fromEntries(
     FILTERS.filter((k) => !(k in FILTER_PROPERTIES)).map((k) => [k, filterProp(MORE_FILTERS[k] || k)]),

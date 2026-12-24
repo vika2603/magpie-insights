@@ -81,6 +81,8 @@ export function describeToolCall(name: string, args: ToolArgs, label: string): s
             row: dim(args.row, "callerKey"),
             scope: scope(args),
           });
+    case "explain_change":
+      return t("Find why {metric} changed · {scope}", { metric: metric(args.metric), scope: scope(args) });
     case "inspect_sessions":
       return str(args.session)
         ? t("Read session {id}", { id: str(args.session).slice(0, 8) })

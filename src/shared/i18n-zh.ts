@@ -165,6 +165,7 @@ export const ZH: Record<string, string> = {
   "Check local agent session folders and contents": "查本机 Agent 会话目录与内容",
   "Query usage and failure stats": "查询用量与故障统计",
   "Pivot usage by dimensions": "按维度透视用量",
+  "Find what made a figure change": "查找数据变化的原因",
   "Inspect sessions and request records": "检查会话与请求明细",
   "Read recorded conversation content": "读取录制的对话内容",
   "Read current magpie configuration": "读取 magpie 当前配置",
@@ -210,6 +211,7 @@ export const ZH: Record<string, string> = {
   "Search baselines": "搜索对比基准",
   "Custom range…": "自定义范围…",
   "Baseline for changes: {label} (overall {metric} then: {value})": "对比基准：{label}（当时总体{metric}：{value}）",
+  "What made up the change of {change}: {items}": "变化 {change} 的主要来源：{items}",
   "{n} more {n:row is|rows are} merged into Other to keep this page small; Copy CSV has every row.":
     "另有 {n} 行并入“其他”以控制页面大小；复制 CSV 包含全部行。",
   "Here is the aggregated stats summary (JSON) from the magpie gateway. Please analyze anomalies, cost-saving opportunities, account scheduling, and failures that need attention:":
@@ -971,6 +973,14 @@ export const ZH: Record<string, string> = {
     "{cost} · {requests} 次请求 · 最终失败 {errors}",
   "{n} {n:row|rows} by {dims}": "按{dims}分组，共 {n} 行",
   "Unknown dimension: {name}": "未知维度：{name}",
+  "{n} {n:cause|causes} found": "找到 {n} 个原因",
+  "No causes can be found for {name}. Use one of: {values}": "无法查找 {name} 的变化原因，可用的指标：{values}",
+  "Unknown baseline: {value}. Use previous, week, or whole days up to today as YYYY-MM-DD..YYYY-MM-DD":
+    "未知的对比基准：{value}。可用 previous、week，或截至今天的整日范围，格式为 YYYY-MM-DD..YYYY-MM-DD",
+  "The whole history has no period before it: give a shorter period, or days to compare":
+    "全部历史之前没有可对比的时段，请缩短时间范围或指定对比日期",
+  "One of the two periods has no requests with this figure, so there is no change":
+    "两个时段中有一个没有包含该指标的请求，无法计算变化",
   "Unknown metric: {name}": "未知指标：{name}",
   "Rows and columns need different dimensions": "行和列需要使用不同维度",
   '"{name}" names {n} accounts: {accounts}. Give the reference of one of them.':
@@ -1323,6 +1333,7 @@ export const ZH: Record<string, string> = {
   "Read the usage summary · {scope}": "查询：{scope} · 用量概况",
   "Read {metric} by {row} and {col} · {scope}": "查询：{scope} · 按{row}和{col}汇总{metric}",
   "Read {metric} by {row} · {scope}": "查询：{scope} · 按{row}汇总{metric}",
+  "Find why {metric} changed · {scope}": "查询：{scope} · {metric}变化的原因",
   "Read session {id}": "查看会话 {id}",
   "Read the top sessions · {scope}": "查询：{scope} · 高耗会话",
   "Read live traffic and recent routing decisions": "查看实时流量与最近的路由决策",

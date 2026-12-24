@@ -314,7 +314,7 @@ const queryUsage = defineReadTool({
 });
 
 export const PIVOT_DIMS: readonly string[] = [...FILTERS, ...TIME_DIMS];
-const METRIC_UNITS: Partial<Record<Metric, string>> = {
+export const METRIC_UNITS: Partial<Record<Metric, string>> = {
   cost: "USD",
   avgCost: "USD per priced request",
   costPerMTok: "USD per 1M tokens",
@@ -336,7 +336,7 @@ const METRIC_UNITS: Partial<Record<Metric, string>> = {
 const METRIC_DIGITS: Partial<Record<Metric, number>> = { cost: 4, avgCost: 4, costPerMTok: 4, tps: 1, readWrite: 1 };
 
 /** A metric value for the model: rates as percentages, money to 4 decimals, the rest rounded. */
-function metricOut(m: Metric, v: unknown): number | null {
+export function metricOut(m: Metric, v: unknown): number | null {
   if (m === "hitRate" || m === "failureRate") return typeof v === "number" ? pctNum(v) : null;
   return round(v, METRIC_DIGITS[m] ?? 0);
 }

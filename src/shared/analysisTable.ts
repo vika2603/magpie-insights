@@ -5,7 +5,7 @@ import type { DimensionId, Metric } from "./constants.ts";
 import { METRIC_NAMES, OTHER, RATIO_METRICS, TIME_DIMS, tableColumns } from "./constants.ts";
 import { fmtChange, fmtCount, fmtMetric, fmtMsLike } from "./format.ts";
 import { msg, t } from "./i18n.ts";
-import type { AnalysisData, AnalysisRow, PivotHeader } from "./views.ts";
+import type { AnalysisCauses, AnalysisData, AnalysisRow, PivotHeader } from "./views.ts";
 
 /** Cells as their values, or as their share of their row's or column's total. */
 export const SHARES = ["value", "row", "col"] as const;
@@ -97,6 +97,12 @@ export function fmtChangeOf(m: Metric, ch: Change): string {
   let sign = "";
   if (/[1-9]/.test(size)) sign = ch.value >= 0 ? "+" : "−";
   return ch.unit === "pp" ? t("{delta} pp", { delta: `${sign}${size}` }) : `${sign}${size}`;
+}
+
+/** A cause's part of the metric's change, signed and in the metric's own unit. */
+export function fmtCausePart(m: Metric, { before, change }: AnalysisCauses, part: number): string {
+  if (!isAdditive(m)) return fmtChangeOf(m, { unit: isRate(m) ? "pp" : "diff", value: part, now: before + change });
+  return `${part < 0 ? "−" : "+"}${fmtMetric(m, Math.abs(part))}`;
 }
 
 /** The unit a change of `m` is counted in, as a copy names it in its header. */

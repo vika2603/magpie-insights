@@ -94,6 +94,7 @@ export function diagnosisRules(canWrite: boolean, has: (name: string) => boolean
   ];
   return [
     "Diagnosis order:",
+    "- Why a figure rose, fell or differs between two periods: explain_change first, with the metric and what the user compares with; then again with a cause's slice as filters to look inside it, and pivot_usage or single requests only for what it leaves open.",
     `- A failed or slow request: ${pick("find_requests", "find_requests with kind=error,rejected, or minTtftMs or minMs, and the account, key or model; then every try of it by its routeId", "inspect_sessions for its session, or pivot_usage by status and errorType")}; then the log around its time (${pick("search_magpie_log", "search_magpie_log with a short filter, such as a provider id or a status, and since and until a few minutes either side of it", "read_magpie_log with a filter; it reads only the latest lines")}); then get_live_trace for cooldowns and routing.`,
     has("find_requests")
       ? "- find_requests' records with fromSessionFile are the source=log rows of rule 12: status 0 and no account are normal for them; never count them as failures."

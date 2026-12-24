@@ -5,6 +5,7 @@
 import { type AccountNames, accountForAi, listedForAi } from "./accountNames.ts";
 import {
   flatColumns,
+  fmtCausePart,
   fmtChangeOf,
   listedRows,
   rowChange,
@@ -627,6 +628,19 @@ function analysisSnapshot(d: AnalysisData, { share, names }: ViewportInput): Vie
     );
     const note = unmatchedReason(d);
     if (note) lines.push(`- ${note}`);
+  }
+  if (d.causes?.list.length) {
+    const { causes } = d;
+    const items = causes.list.map((x) => {
+      const slice = x.parts.map((p) => `${dimLabel(d, p.dim)} ${named(p.dim, p)}`).join(" · ");
+      return `${slice} ${fmtCausePart(metric, causes, x.change)} (${fmtMetric(metric, x.before)} → ${fmtMetric(metric, x.now)})`;
+    });
+    lines.push(
+      `- ${t("What made up the change of {change}: {items}", {
+        change: fmtCausePart(metric, causes, causes.change),
+        items: items.join(t("; ")),
+      })}`,
+    );
   }
   const cols = d.columns;
   const rows = d.rows;

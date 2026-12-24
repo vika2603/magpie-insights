@@ -4,7 +4,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "../src/server/build.ts";
 import { withLang } from "../src/server/lang.ts";
+import { describeToolCall, executeReadTool, summarizeToolResult } from "../src/server/tools/index.ts";
 import { METRICS } from "../src/shared/constants.ts";
+import { buildViewportContext } from "../src/shared/viewport.ts";
+import { ACCOUNTS } from "./account-names-fixture.mjs";
 import { atNoon, DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 
 const analysisOf = async (ledger, query) =>
@@ -236,4 +239,66 @@ test("causes: absent without a baseline and with every row asked for", async (t)
   const l = webRose();
   assert.equal((await analysisOf(l, "period=all")).causes, undefined);
   assert.equal((await analysisOf(l, "period=today&all=1")).causes, undefined);
+});
+
+/** Requests of ann's account (alias "work") and bob's: ann's rose today, bob's a week ago. */
+function accountsRose(now = Date.now()) {
+  const of = (n, t, user) => many(n, t, { providerAccount: `${user}@mail.test`, callerKeyId: "k1" });
+  return ledgerOf([
+    ...of(10, now - 7 * DAY - HOUR, "ann"),
+    ...of(80, now - 7 * DAY - HOUR, "bob"),
+    ...of(10, now - DAY - HOUR, "ann"),
+    ...of(10, now - DAY - HOUR, "bob"),
+    ...of(100, now - HOUR, "ann"),
+    ...of(10, now - HOUR, "bob"),
+  ]);
+}
+
+test("the AI snapshot of an analysis names the causes of the change, accounts by their aliases", async (t) => {
+  atNoon(t);
+  const names = { version: "1", byId: { "claude/ann@mail.test": { name: "work", ref: "claude/c1" } } };
+  const lineOf = (query) =>
+    withLang("en", async () => {
+      const state = await build(stubMagpie(), accountsRose(), "analysis", new URLSearchParams(query));
+      const { summary } = buildViewportContext({ view: "analysis", ...state, names });
+      return summary.split("\n").find((x) => x.includes("What made up")) ?? "";
+    });
+  assert.equal(
+    await lineOf("period=today&rows=model"),
+    "- What made up the change of +$90.00: Upstream account work (claude/c1) +$90.00 ($10.00 → $100.00)",
+  );
+  assert.equal(await lineOf("period=all&rows=model"), "");
+});
+
+test("explain_change compares with the period before, a week earlier or given days, and names accounts by alias", async (t) => {
+  atNoon(t);
+  const ledger = accountsRose();
+  const ctx = { magpie: stubMagpie({ accounts: async () => ({ data: ACCOUNTS }) }), ledger, bin: "" };
+  const run = (args) => withLang("en", () => executeReadTool("explain_change", args, ctx));
+  const brief = (res) => res.causes.map((x) => [x.slice.map((p) => p.id).join(), x.change, x.shareOfChangePct]);
+
+  const today = await run({});
+  assert.deepEqual([today.metric, today.unit, today.before, today.now, today.change], ["cost", "USD", 20, 110, 90]);
+  assert.equal(today.against.label, "Same time yesterday");
+  assert.deepEqual(brief(today), [["claude/ann@mail.test", 90, 100]]);
+  assert.match(today.causes[0].slice[0].name, /^work \(/);
+  assert.equal(today.rest, 0);
+  assert.equal(await withLang("en", () => summarizeToolResult("explain_change", today)), "1 cause found");
+
+  const moved = [
+    ["claude/ann@mail.test", 90, 450],
+    ["claude/bob@mail.test", -70, -350],
+  ];
+  assert.deepEqual(brief(await run({ against: "week", metric: "calls" })), moved);
+  const day = ledger.date(-7);
+  assert.deepEqual(brief(await run({ against: `${day}..${day}`, metric: "calls" })), moved);
+  assert.deepEqual(brief(await run({ account: "work" })), [], "the account filtered by is no cause");
+
+  assert.match((await run({ period: "all" })).error, /no period before it/);
+  assert.match((await run({ metric: "p95Ttft" })).error, /No causes can be found for p95Ttft/);
+  await assert.rejects(run({ against: "last month" }), /Unknown baseline: last month/);
+  assert.equal(
+    await withLang("en", () => describeToolCall("explain_change", { metric: "hitRate", period: "7d" }, "")),
+    "Find why cache hit rate changed · Last 7 days",
+  );
 });
