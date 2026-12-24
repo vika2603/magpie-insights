@@ -22,6 +22,8 @@ import type { TurnContext } from "./turn.ts";
 const RESEND_MS = 2000;
 /** The share of a history that did not fit the model's window that is kept. */
 const KEEP_AFTER_OVERFLOW = 0.6;
+/** The share of its budget a history over it is cut to. */
+const CUT_TO = 0.6;
 
 /** What a model step gives the loop. */
 export interface StepReply {
@@ -148,8 +150,9 @@ export function sizeRequests(run: TurnRun, measured?: number): void {
   if (ratio !== undefined) th.fit[model] = { ratio, budget: sized.counted };
 }
 
-/** The history cut to the turn's budget. */
-export const trimmed = (run: TurnRun): ChatMessage[] => trimMessages(run.th.messages, MAX_MESSAGES, run.budget);
+/** The history within the turn's budget, with room for some more steps when it had to be cut. */
+export const trimmed = (run: TurnRun): ChatMessage[] =>
+  trimMessages(run.th.messages, MAX_MESSAGES, run.budget, run.budget * CUT_TO);
 
 /** The messages as the request sends them: with the images in them when the model reads them. */
 async function withImages(run: TurnRun, messages: ChatMessage[]): Promise<ChatMessage[]> {

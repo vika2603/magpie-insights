@@ -88,11 +88,15 @@ export function turnStarts(messages: readonly HistoryMessage[], from = 0): numbe
  * user message so an assistant tool_calls message is never separated from its tool results. Over the budget, tool
  * results are cut to their start, oldest first, the last turn's earlier steps included but never its newest step's,
  * so a long turn can go on; then the earliest turns are dropped. The last turn is never dropped.
+ *
+ * A history over its budget is cut to `downTo` tokens at once. Each cut changes the start of the next request, which
+ * the provider then has to read anew instead of from its prompt cache, so a turn that goes on leaves itself room.
  */
 export function trimMessages<T extends { role: string }>(
   messages: T[],
   max = MAX_MESSAGES,
   budget = HISTORY_TOKENS,
+  downTo = budget,
 ): T[] {
   if (!Array.isArray(messages)) return [];
   const head = messages.slice(0, hasPrompt(messages) ? 1 : 0);
@@ -119,7 +123,7 @@ export function trimMessages<T extends { role: string }>(
   while (newest > lastTurn && !(body[newest] as HistoryMessage).tool_calls) newest--;
   const keepFrom = Math.max(lastTurn, newest);
   body = [...body];
-  for (let i = 0; i < keepFrom && total > budget; i++) {
+  for (let i = 0; i < keepFrom && total > downTo; i++) {
     const m = body[i] as HistoryMessage;
     if (m.role !== "tool" || typeof m.content !== "string" || m.content.length <= OLD_RESULT_KEEP) continue;
     if (m.content.startsWith(CUT_MARK)) continue;
@@ -130,9 +134,10 @@ export function trimMessages<T extends { role: string }>(
     total += messageTokens(cut) - messageTokens(m);
     body[i] = cut as unknown as T;
   }
+  if (total <= budget) return [...head, ...body];
   let from = 0;
   for (const next of starts) {
-    if (total <= budget) break;
+    if (total <= downTo) break;
     total -= historyTokens(body.slice(from, next) as HistoryMessage[]);
     from = next;
   }

@@ -192,6 +192,26 @@ test("a long turn over the budget cuts its earlier steps' results, never its new
   assert.ok(historyTokens(cut) <= 15_000);
 });
 
+test("a history over its budget is cut down to a lower mark, so the next steps leave its start as it is; no turn is dropped for that", () => {
+  const step = (n) => [
+    {
+      role: "assistant",
+      content: "",
+      tool_calls: [{ id: `s${n}`, type: "function", function: { name: "q", arguments: "{}" } }],
+    },
+    { role: "tool", tool_call_id: `s${n}`, content: "z".repeat(35_000) },
+  ];
+  const long = [{ role: "user", content: "a long question" }, ...step(1), ...step(2), ...step(3), ...step(4)];
+  const cut = trimMessages(long, 400, 35_000, 21_000);
+  assert.ok(historyTokens(cut) <= 21_000);
+  const next = [...cut, ...step(5)];
+  assert.equal(trimMessages(next, 400, 35_000, 21_000), next, "one more step fits as it is");
+
+  const turns = [{ role: "user", content: "first" }, ...step(1), { role: "user", content: "second" }, ...step(2)];
+  const kept = trimMessages(turns, 400, 15_000, 5_000);
+  assert.equal(kept.length, turns.length, "within the budget once results are cut, every turn stays");
+});
+
 test("a turn that closes on what it is about to do is asked once to go on, and a short answer is not", async () => {
   const notes = [
     "体检的读数已经查完，总览看板也画出来了，现在在整理逐项检查结果和按优先级排序的问题清单。",
