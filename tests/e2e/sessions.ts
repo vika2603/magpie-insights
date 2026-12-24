@@ -142,7 +142,7 @@ export function registerSessionsTests(): void {
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("a wide list has columns for the agent and the folder and shares its room among them all, a narrower one says both under the title; an open session fills its pane", async () => {
+  test("a wide list has columns for the agent and the folder and shares its room among them all, a narrower one says both under the title", async () => {
     clearErrors();
     const look = () =>
       evalIn<{ heads: string[]; name: string; title: number; over: number }>(`(() => {
@@ -168,17 +168,53 @@ export function registerSessionsTests(): void {
       assert.deepEqual([got.heads, got.name.trim(), got.over], [heads, name, 0], `${width}`);
       assert.ok(got.title < 0.4, `${width}: the first column takes ${got.title.toFixed(2)} of the table`);
     }
+    assert.deepEqual([...consoleErrors, ...pageErrors], []);
+  });
 
-    await openSession("sess-alpha-01", { width: 1660 });
-    const past = await evalIn<number[]>(`(() => {
-      const box = ${PANE};
-      const edge = box.getBoundingClientRect().left + box.clientWidth;
-      return [".sp-close", ".sp-user", ".sp-answer"].map((x) => Math.round(edge - document.querySelector(x).getBoundingClientRect().right));
-    })()`);
-    assert.ok(
-      past.every((x) => x > 0 && x <= 28),
-      `room right of the close button, a message and an answer: ${past.join(", ")}`,
-    );
+  test("opening a session moves nothing of the page around it; its title row stands over the conversation, in line with the list's header row, the close button in the corner, and the conversation fills the pane", async () => {
+    clearErrors();
+    const around = () =>
+      evalIn<Record<string, number[]>>(`(() => {
+        const at = {};
+        for (const x of [".page-head", ".view-bar", ".notice", ".req-bar", ".req-bar .search-box", ".sess-browser"]) {
+          const b = document.querySelector(x)?.getBoundingClientRect();
+          if (b) at[x] = [b.left, b.right, b.top];
+        }
+        return at;
+      })()`);
+    // Wider than the page grows, as wide, and narrower; with a notice over the list, and without.
+    for (const [width, period] of [
+      [1800, "7d"],
+      [1480, "today"],
+      [1316, "7d"],
+    ] as const) {
+      await setViewport(width, 900, false);
+      await goto(listUrl().replace("period=7d", `period=${period}`));
+      await waitFor(() => evalIn<boolean>(`Boolean(${rowOf("sess-alpha-01")})`));
+      const before = await around();
+      assert.equal(".notice" in before, period === "7d");
+      await evalIn(`${rowOf("sess-alpha-01")}.click()`);
+      await idle();
+      assert.deepEqual(await around(), before, `${width}`);
+
+      const { lines, corner, scrolls, past } = await evalIn<Record<string, number[]>>(`(() => {
+        const rect = (x) => document.querySelector(x).getBoundingClientRect();
+        const card = rect(".sess-browser");
+        const close = rect(".sp-close");
+        const box = ${PANE};
+        const edge = box.getBoundingClientRect().left + box.clientWidth;
+        return {
+          lines: [rect(".sp-top").bottom, rect(".sess-table thead th").bottom],
+          corner: [card.right - close.right, close.top - card.top],
+          scrolls: [box.getBoundingClientRect().top, rect(".sp-top").bottom],
+          past: [".sp-user", ".sp-answer"].map((x) => Math.round(edge - rect(x).right)),
+        };
+      })()`);
+      assert.equal(lines[0], lines[1], `${width}: the lines under the title and the list's header`);
+      assert.ok(Math.abs(corner[0] - corner[1]) <= 1 && corner[0] < 12, `${width}: the close button, ${corner}`);
+      assert.equal(scrolls[0], scrolls[1], `${width}: what scrolls starts under the title row`);
+      assert.deepEqual(past, [20, 20], `${width}: room right of a message and an answer`);
+    }
     assert.deepEqual([...consoleErrors, ...pageErrors], []);
   });
 
@@ -192,7 +228,7 @@ export function registerSessionsTests(): void {
         beside: list.width === 320 && Math.abs(sp.closest(".sess-read").getBoundingClientRect().left - list.right) < 1,
         current: ${rowOf("sess-alpha-01")}.getAttribute("aria-current"),
         label: sp.getAttribute("aria-label"),
-        title: sp.querySelector(".sp-title").textContent,
+        title: document.querySelector(".sp-title").textContent,
         facts: [...sp.querySelectorAll(".sp-facts > span")].slice(0, 3).map((x) => x.textContent),
         figs: [...sp.querySelectorAll(".sp-figs > span")].map((x) => x.textContent),
         question: sp.querySelector(".sp-user .sp-plain").textContent,
@@ -307,7 +343,7 @@ export function registerSessionsTests(): void {
 
       // Reading on moves the mark.
       await evalIn(
-        `${PANE}.scrollTop += document.querySelector('[data-question="2"]').getBoundingClientRect().top - ${PANE}.getBoundingClientRect().top - 100`,
+        `${PANE}.scrollTop += document.querySelector('[data-question="2"]').getBoundingClientRect().top - ${PANE}.getBoundingClientRect().top - 60`,
       );
       await waitFor(async () => (await atQuestion(2)).here === 2);
     });
@@ -382,6 +418,17 @@ export function registerSessionsTests(): void {
     await press("k");
     await waitFor(async () => (await param("sid")) === ids[at + 1]);
     assert.equal(await evalIn<string>(`document.activeElement.dataset.sessRow`), ids[at + 1]);
+    // From inside a conversation the keys go on to the next one.
+    await evalIn(`${PANE}.focus()`);
+    await press("k");
+    await waitFor(async () => (await param("sid")) === ids[at]);
+    assert.equal(await evalIn<boolean>(`document.activeElement === ${PANE}`), true);
+    await idle();
+    await press("ArrowDown");
+    await waitFor(() => evalIn<boolean>(`${PANE}.scrollTop > 0`));
+    assert.equal(await param("sid"), ids[at], "there the arrows scroll");
+    await press("j");
+    await waitFor(async () => (await param("sid")) === ids[at + 1]);
 
     const closed = async (how: string) => {
       await waitFor(() => evalIn<boolean>(`!document.querySelector(".sp")`));
@@ -460,13 +507,10 @@ export function registerSessionsTests(): void {
     await waitFor(async () => (await found()).note === "Not found");
     assert.deepEqual([(await found()).marks, (await found()).hits], [[], 0]);
 
-    // Esc closes the box, and gives the keys back to its button; the next Esc closes the session.
+    // Esc closes the box, and gives the keys to the conversation; the next Esc closes the session.
     await press("Escape");
     await waitFor(async () => (await found()).box === null);
-    assert.equal(
-      await evalIn<string>(`document.activeElement.getAttribute("aria-label")`),
-      "Find words in the conversation",
-    );
+    assert.equal(await evalIn<boolean>(`document.activeElement === ${PANE}`), true);
     await press("Escape");
     await waitFor(() => evalIn<boolean>(`!document.querySelector(".sp")`));
     assert.deepEqual(pageErrors, []);
@@ -485,7 +529,7 @@ export function registerSessionsTests(): void {
       await evalIn(`(() => {
         const pane = ${PANE}.getBoundingClientRect();
         const word = [...CSS.highlights.get("found-words")][0].getBoundingClientRect();
-        return { word: word.top > pane.top + 46 && word.bottom < pane.bottom, rest: /^Show the rest/.test(document.querySelector(".sp-item.hit .sp-tail button")?.textContent) };
+        return { word: word.top > pane.top && word.bottom < pane.bottom, rest: /^Show the rest/.test(document.querySelector(".sp-item.hit .sp-tail button")?.textContent) };
       })()`),
       { word: true, rest: true },
     );
@@ -505,7 +549,7 @@ export function registerSessionsTests(): void {
       evalIn<boolean>(`document.querySelector(".sp-convo").textContent.includes("The keeper does.")`),
     );
     const [gap, answer] = await evalIn<[number, string]>(`(() => {
-      const stuck = [...${PANE}.querySelectorAll(".sp-stick")].at(-1).getBoundingClientRect().bottom;
+      const stuck = (${PANE}.querySelector(".sp-asked") ?? document.querySelector(".sp-top")).getBoundingClientRect().bottom;
       return [
         Math.round(document.querySelector(".sp-item.hit").getBoundingClientRect().top - stuck),
         document.querySelector(".sp-convo > :last-child .sp-answer").textContent.slice(0, 16),

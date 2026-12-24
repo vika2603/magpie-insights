@@ -6,7 +6,7 @@ import { t } from "../../shared/i18n";
 import type { SessionQuestion, SessionQuestions } from "../../shared/session";
 import { fmtCount, fmtPct } from "../format";
 import { askedAt, spentOn } from "./SessionParts";
-import { type Loaded, SESSION_SCROLL, SESSION_STICKY, topOf } from "./useSession";
+import { type Loaded, SESSION_SCROLL, SESSION_STRIP, topOf } from "./useSession";
 
 /**
  * The question whose part of the conversation is at the pane's top, or -1; `shown` changes with what the conversation
@@ -106,7 +106,7 @@ interface QuestionStripProps {
 
 /** The strip's room, while the questions are read. */
 export const EmptyStrip = () => (
-  <div className={`sp-asked ${SESSION_STICKY}`} aria-hidden="true">
+  <div className={SESSION_STRIP} aria-hidden="true">
     <div className="sp-bars" />
     <p className="sp-asked-line" />
   </div>
@@ -137,7 +137,7 @@ export function QuestionStrip({ asked, here, dated, onGo }: QuestionStripProps) 
   };
 
   return (
-    <div className={`sp-asked ${SESSION_STICKY}`}>
+    <div className={SESSION_STRIP}>
       <div
         ref={barsRef}
         className="sp-bars"

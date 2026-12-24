@@ -485,23 +485,23 @@ export function registerTablesTests(): void {
       .filter((x) => x.by > 1)
       .map((x) => x.el.className + " '" + x.el.textContent.trim().slice(0, 20) + "' +" + x.by)`;
     // What in an open session reaches past its pane, and is not cut by a box of its own inside it, and by how much
-    const panelPast = `(() => {
-      const box = document.querySelector(".sess-scroll");
+    const panelPast = `[".sp-top", ".sp"].flatMap((x) => {
+      const top = document.querySelector(x);
+      const box = top.parentElement;
       const edge = box.getBoundingClientRect().left + box.clientLeft + box.clientWidth;
-      const sp = document.querySelector(".sp");
       const out = [];
-      for (const el of [sp, ...sp.querySelectorAll("*")]) {
+      for (const el of [top, ...top.querySelectorAll("*")]) {
         const r = el.getBoundingClientRect();
         if (!r.width || r.right <= edge + 1) continue;
         let clipped = false;
-        for (let p = el.parentElement; p && p !== sp.parentElement; p = p.parentElement) {
+        for (let p = el.parentElement; p && p !== box; p = p.parentElement) {
           if (getComputedStyle(p).overflowX !== "visible") clipped = true;
         }
         if (clipped || out.some((o) => o.el.contains(el))) continue;
         out.push({ el, by: Math.round(r.right - edge) });
       }
       return out.map((o) => o.el.className + " '" + o.el.textContent.trim().slice(0, 20) + "' +" + o.by);
-    })()`;
+    })`;
     // Gateway keys in the request log cut narrower than their cap
     const keysBelowCap = `(() => {
       const cut = [...document.querySelectorAll("tr.req-row td.cell-name .clip")].filter((el) => el.scrollWidth > el.clientWidth);

@@ -1,10 +1,10 @@
-// An open session, in the pane beside the sessions list (views/SessionsBrowser.tsx): its head, a strip of its questions
-// by cost, and the conversation, which reads on as its end is neared. Each subagent of a recorded session opens its own
-// conversation in a fold where it began.
-import { useEffect, useMemo, useRef } from "react";
+// An open session, in the pane beside the sessions list (views/SessionsBrowser.tsx): its title row, and scrolling under
+// it its head, a strip of its questions by cost, and the conversation, which reads on as its end is neared. Each subagent
+// of a recorded session opens its own conversation in a fold where it began.
+import { type RefObject, useEffect, useMemo, useRef } from "react";
 import { t } from "../../shared/i18n";
 import type { NoTextReason, SessionPage } from "../../shared/session";
-import { type SessionActions, type SessionNamed, SessionTop, sessionName } from "./SessionHead";
+import { SessionAbout, type SessionActions, type SessionNamed, SessionTop, sessionName } from "./SessionHead";
 import { PanelCtx, PartRow, StepsRow, TurnRow } from "./SessionParts";
 import { EmptyStrip, hasStrip, QuestionStrip, useQuestionInView } from "./SessionQuestions";
 import { buildRows, foldSteps, type Row } from "./sessionRows";
@@ -51,9 +51,11 @@ type SessionPanelProps = {
   /** What the list tells of the session, and what can be done with it; absent for a subagent. */
   named?: SessionNamed;
   actions?: SessionActions;
+  /** What the conversation scrolls in, for a session of its own. */
+  paneRef?: RefObject<HTMLDivElement | null>;
 };
 
-export function SessionPanel({ id, agent = "", place, given, named, actions }: SessionPanelProps) {
+export function SessionPanel({ id, agent = "", place, given, named, actions, paneRef }: SessionPanelProps) {
   const nested = agent !== "";
   const s = useSession({ id, agent, place, given });
   const { view, busy, error, nav, listRef } = s;
@@ -92,103 +94,114 @@ export function SessionPanel({ id, agent = "", place, given, named, actions }: S
 
   const name = sessionName(named ?? { id, title: head?.title ?? "", agent: head?.agent ?? "", folder: "" });
 
+  const conversation = (
+    <div
+      className={`sp${nested ? " nested" : ""}`}
+      role="region"
+      aria-label={
+        nested
+          ? t("Conversation of subagent {id}", { id: agent.slice(0, 12) })
+          : t("Conversation of {session}", { session: name })
+      }
+      aria-busy={busy !== ""}
+      tabIndex={-1}
+    >
+      {named && actions && <SessionAbout named={named} head={head} onRecords={actions.onRecords} />}
+
+      {view?.why && <p className="sp-note">{whyText(view.why)}</p>}
+
+      {view &&
+        !nested &&
+        !nav &&
+        hasStrip(view, s.asked) &&
+        (s.asked ? (
+          <QuestionStrip
+            asked={s.asked}
+            here={here}
+            dated={dated}
+            onGo={(k) => {
+              gone(k);
+              s.goTo(k);
+            }}
+          />
+        ) : (
+          <EmptyStrip />
+        ))}
+
+      {view && view.start > 0 && !nav && (
+        <button type="button" className="text sp-page" disabled={busy !== ""} onClick={s.earlier}>
+          {busy === "earlier" ? t("Loading…") : t("Load earlier")}
+        </button>
+      )}
+
+      {busy === "first" && !view && <p className="sp-note">{t("Loading the conversation…")}</p>}
+
+      {view && view.source !== "timeline" && (
+        <ol className="sp-convo" ref={listRef} key={s.seq}>
+          {items.map((x) =>
+            "steps" in x ? (
+              <StepsRow key={x.key} steps={x.steps} onLoad={s.loadPart} />
+            ) : (
+              <PartRow key={x.key} row={x.row} onLoad={s.loadPart} />
+            ),
+          )}
+        </ol>
+      )}
+      {view?.source === "timeline" && (
+        <ol className="sp-timeline" ref={listRef}>
+          {view.timeline.map((x) => (
+            <TurnRow key={x.at} x={x} />
+          ))}
+        </ol>
+      )}
+      {view && !items.length && !view.timeline.length && (
+        <p className="sp-note">{t("Nothing to show on this page.")}</p>
+      )}
+
+      {error && (
+        <p className="sp-note bad" role="alert">
+          {error}{" "}
+          {!view && (
+            <button type="button" className="text" onClick={s.first}>
+              {t("Try again")}
+            </button>
+          )}
+        </p>
+      )}
+
+      {nav && view?.next !== null && (
+        <p className="sp-note">
+          {t(
+            "Here the page reaches Insights only by loading again, so it reads no further than the start of a conversation; open Insights in magpie's desktop window to read the rest.",
+          )}
+        </p>
+      )}
+
+      {view && (
+        <div className={`sp-foot${view.next !== null && !nested && !nav ? " more" : ""}`} ref={footRef}>
+          {view.next !== null && !nav && (
+            <button type="button" className="text action sp-page" disabled={busy !== ""} onClick={s.more}>
+              {busy === "more" ? t("Loading…") : t("Load more")}
+            </button>
+          )}
+          {view.next === null && !nested && <span className="sp-src">{SOURCE_LABELS[view.source]()}</span>}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <PanelCtx.Provider value={ctx}>
-      <div
-        className={`sp${nested ? " nested" : ""}`}
-        role="region"
-        aria-label={
-          nested
-            ? t("Conversation of subagent {id}", { id: agent.slice(0, 12) })
-            : t("Conversation of {session}", { session: name })
-        }
-        aria-busy={busy !== ""}
-        tabIndex={-1}
-      >
-        {named && actions && (
+      {named && actions ? (
+        <>
           <SessionTop named={named} head={head} find={view?.canFind && !nav ? s.find : null} {...actions} />
-        )}
-
-        {view?.why && <p className="sp-note">{whyText(view.why)}</p>}
-
-        {view &&
-          !nested &&
-          !nav &&
-          hasStrip(view, s.asked) &&
-          (s.asked ? (
-            <QuestionStrip
-              asked={s.asked}
-              here={here}
-              dated={dated}
-              onGo={(k) => {
-                gone(k);
-                s.goTo(k);
-              }}
-            />
-          ) : (
-            <EmptyStrip />
-          ))}
-
-        {view && view.start > 0 && !nav && (
-          <button type="button" className="text sp-page" disabled={busy !== ""} onClick={s.earlier}>
-            {busy === "earlier" ? t("Loading…") : t("Load earlier")}
-          </button>
-        )}
-
-        {busy === "first" && !view && <p className="sp-note">{t("Loading the conversation…")}</p>}
-
-        {view && view.source !== "timeline" && (
-          <ol className="sp-convo" ref={listRef} key={s.seq}>
-            {items.map((x) =>
-              "steps" in x ? (
-                <StepsRow key={x.key} steps={x.steps} onLoad={s.loadPart} />
-              ) : (
-                <PartRow key={x.key} row={x.row} onLoad={s.loadPart} />
-              ),
-            )}
-          </ol>
-        )}
-        {view?.source === "timeline" && (
-          <ol className="sp-timeline" ref={listRef}>
-            {view.timeline.map((x) => (
-              <TurnRow key={x.at} x={x} />
-            ))}
-          </ol>
-        )}
-        {view && !items.length && !view.timeline.length && (
-          <p className="sp-note">{t("Nothing to show on this page.")}</p>
-        )}
-
-        {error && (
-          <p className="sp-note bad" role="alert">
-            {error}{" "}
-            {!view && (
-              <button type="button" className="text" onClick={s.first}>
-                {t("Try again")}
-              </button>
-            )}
-          </p>
-        )}
-
-        {nav && view?.next !== null && (
-          <p className="sp-note">
-            {t(
-              "Here the page reaches Insights only by loading again, so it reads no further than the start of a conversation; open Insights in magpie's desktop window to read the rest.",
-            )}
-          </p>
-        )}
-
-        {view && (
-          <div className={`sp-foot${view.next !== null && !nested && !nav ? " more" : ""}`} ref={footRef}>
-            {view.next !== null && !nav && (
-              <button type="button" className="text action sp-page" disabled={busy !== ""} onClick={s.more}>
-                {busy === "more" ? t("Loading…") : t("Load more")}
-              </button>
-            )}
-            {view.next === null && !nested && <span className="sp-src">{SOURCE_LABELS[view.source]()}</span>}
+          <div className={SESSION_SCROLL} ref={paneRef} tabIndex={-1}>
+            {conversation}
           </div>
-        )}
-      </div>
+        </>
+      ) : (
+        conversation
+      )}
     </PanelCtx.Provider>
   );
 }

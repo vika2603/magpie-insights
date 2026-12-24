@@ -1664,6 +1664,7 @@ export const ZH: Record<string, string> = {
     "此处页面只能通过重新加载访问洞察，因此只能显示对话的开头；请在 magpie 桌面窗口中打开洞察阅读其余部分。",
   "Finding…": "查找中…",
   Find: "查找",
+  "Ask AI what the cost went to and what could be improved": "让 AI 说明费用花在哪里、哪些地方可以改进",
   "Load earlier": "加载更早的内容",
   "Loading the conversation…": "正在加载对话…",
   "Nothing to show on this page.": "这一页没有可显示的内容。",

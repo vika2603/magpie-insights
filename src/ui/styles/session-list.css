@@ -167,12 +167,14 @@ body:has(.sess-browser.reading) {
   height: 100%;
 }
 body:has(.sess-browser.reading) {
-  padding-bottom: 12px;
+  padding-bottom: 0;
   overflow: hidden;
-  box-sizing: border-box;
 }
+/* The room under the page is inside this box, not the body's, which keeps the size it has in every view */
 body:has(.sess-browser.reading) #app {
   height: 100%;
+  padding-bottom: 12px;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
 }
@@ -188,11 +190,15 @@ body:has(.sess-browser.reading) .foot {
   display: flex;
   flex-direction: column;
 }
-/* the margins around the bar, which no longer collapse here, come to what they were, so that nothing over the list moves */
+/* margins do not collapse in here: these come to what they are in the other views, so that nothing over the list moves */
+.view-stage:has(> .sess-browser.reading) > .notice {
+  margin-block: 0 8px;
+}
 .view-stage:has(> .sess-browser.reading) > .req-bar {
   margin-block: 2px 0;
 }
 .sess-browser.reading {
+  --sess-head-h: 44px;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -215,9 +221,15 @@ body:has(.sess-browser.reading) .foot {
 .reading .req-row.picked:hover td {
   background: var(--sel);
 }
+/* the line under the header row goes on in the one under the open session's title (.sp-top) */
+.reading .sess-table thead th {
+  height: var(--sess-head-h);
+  box-sizing: border-box;
+  padding-block: 0;
+}
 /* a row brought into view stays clear of the header row and the list's end */
 .reading .req-row {
-  scroll-margin: 36px 0 12px;
+  scroll-margin: calc(var(--sess-head-h) + 6px) 0 12px;
 }
 .reading > .sess-list :is(.sess-note, .pager) {
   margin-inline: 12px;
@@ -235,14 +247,6 @@ body:has(.sess-browser.reading) .foot {
   min-width: 0;
   display: flex;
   flex-direction: column;
-}
-.sess-scroll {
-  flex: 1;
-  min-height: 0;
-  padding: 0 8px max(12px, min(var(--coai-room, 0px) - 12px, 40vh));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  outline: none;
 }
 
 @media (max-width: 999.98px) {

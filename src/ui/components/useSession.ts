@@ -20,14 +20,14 @@ import { buildRows, LONG_CHARS, type Place, showsPlace } from "./sessionRows";
 
 /** The pane a session's conversation scrolls in. */
 export const SESSION_SCROLL = "sess-scroll";
-/** What sticks to the pane's top, over the conversation: the head's first row, and the strip of the questions. */
-export const SESSION_STICKY = "sp-stick";
+/** The strip of the session's questions, which sticks to the pane's top. */
+export const SESSION_STRIP = "sp-asked";
 /** Room left over a message brought to the pane's top, in pixels. */
 const TOP_GAP = 12;
 
-/** Where in the pane a message is at its top, under what sticks there, from the pane's own top. */
+/** Where in the pane a message is at its top, under the strip, from the pane's own top. */
 export const topOf = (pane: HTMLElement): number =>
-  [...pane.querySelectorAll<HTMLElement>(`.${SESSION_STICKY}`)].reduce((n, x) => n + x.offsetHeight, TOP_GAP);
+  (pane.querySelector<HTMLElement>(`.${SESSION_STRIP}`)?.offsetHeight ?? 0) + TOP_GAP;
 /** How long a session stays open before it is read, so that those passed over with the arrow keys are not. */
 const PASSED_MS = 100;
 
@@ -400,6 +400,8 @@ export function useSession({ id, agent, place, given }: SessionToRead) {
       close: () => {
         setWords(null);
         setFound(null);
+        // The reader reads on from the place found.
+        paneOf()?.focus({ preventScroll: true });
       },
     },
     goTo: (k: number) => void goTo(k),

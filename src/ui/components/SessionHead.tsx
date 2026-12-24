@@ -1,5 +1,6 @@
-// The head of an open session: what it is called, what can be done with it, who ran it where and when, and what the whole
-// of it came to. Its first row stays in view, and turns into a box for the words looked for in the conversation.
+// The head of an open session. Over the pane, its title row: what it is called and what can be done with it, or a box for
+// the words looked for in the conversation. Where the conversation starts: who ran it where and when, and what the whole
+// of it came to.
 import { useEffect, useRef, useState } from "react";
 import { requestsText } from "../../shared/causes";
 import { t } from "../../shared/i18n";
@@ -8,7 +9,6 @@ import { fmtCount, fmtDuration, fmtMoney, fmtPct, fmtSpan } from "../format";
 import { CloseIcon, MoreIcon, SearchIcon, SparkleIcon } from "./Icons";
 import { MenuItem, MenuPop } from "./Menu";
 import { imeKey } from "./Primitives";
-import { SESSION_STICKY } from "./useSession";
 
 /** What the list tells of a session, which its head shows until the session is read. */
 export interface SessionNamed {
@@ -23,6 +23,10 @@ export const folderName = (folder: string): string => folder.split("/").pop() ||
 /** What a session is called: its title, or without one its agent, folder and the start of its id. */
 export const sessionName = (s: SessionNamed): string =>
   s.title || [s.agent, folderName(s.folder), s.id.slice(0, 8)].filter(Boolean).join(" · ");
+
+/** The session as it was read, or until then as the list tells of it. */
+const readOr = (named: SessionNamed, head: SessionHead | null): SessionNamed =>
+  head ? { id: named.id, title: head.title, agent: head.agent, folder: head.folder } : named;
 
 /** What the AI is asked about the session. */
 const askText = (id: string, head: SessionHead): string =>
@@ -67,7 +71,7 @@ function FindRow({ find, focus }: { find: SessionFind; focus: boolean }) {
   const words = find.words ?? "";
   return (
     <form
-      className={`sp-top ${SESSION_STICKY}`}
+      className="sp-top"
       onSubmit={(e) => {
         e.preventDefault();
         find.run();
@@ -103,13 +107,13 @@ function FindRow({ find, focus }: { find: SessionFind; focus: boolean }) {
         aria-label={t("Stop finding")}
         onClick={find.close}
       >
-        <CloseIcon />
+        <CloseIcon size={16} />
       </button>
     </form>
   );
 }
 
-interface SessionTopProps extends SessionActions {
+interface SessionTopProps extends Omit<SessionActions, "onRecords"> {
   named: SessionNamed;
   /** Null until the session is read. */
   head: SessionHead | null;
@@ -117,105 +121,72 @@ interface SessionTopProps extends SessionActions {
   find: SessionFind | null;
 }
 
-export function SessionTop({ named, head, find, onClose, onRecords, onAskAi, onCopy }: SessionTopProps) {
+export function SessionTop({ named, head, find, onClose, onAskAi, onCopy }: SessionTopProps) {
   const [menu, setMenu] = useState<HTMLElement | null>(null);
-  const findRef = useRef<HTMLButtonElement | null>(null);
-  // The keys go to the box the reader opens, and back to the button that opened it; not to one that comes with the
-  // session, for words not found.
+  // The keys go to the box the reader opens, not to one that comes with the session, for words not found.
   const [opened, setOpened] = useState(false);
-  const finding = find !== null && find.words !== null;
-  useEffect(() => {
-    if (finding || !opened) return;
-    setOpened(false);
-    findRef.current?.focus();
-  }, [finding, opened]);
+  if (find && find.words !== null) return <FindRow find={find} focus={opened} />;
   const { id } = named;
-  const shown = head ? { id, title: head.title, agent: head.agent, folder: head.folder } : named;
+  const shown = readOr(named, head);
   const copy = (text: string, what: string) => {
     setMenu(null);
     onCopy(text, menu, what);
   };
-  const models = head?.models ?? [];
-  const facts = [
-    shown.title && shown.agent,
-    shown.title && folderName(shown.folder) && (
-      <span title={head?.cwd || shown.folder}>{folderName(shown.folder)}</span>
-    ),
-    models.length > 0 && (
-      <span title={models.join(", ")}>{models[0] + (models.length > 1 ? ` +${models.length - 1}` : "")}</span>
-    ),
-    head && fmtSpan(head.first, head.last),
-    head && head.durationMs > 0 && fmtDuration(head.durationMs),
-  ].filter(Boolean);
 
   return (
-    <>
-      {finding ? (
-        <FindRow find={find} focus={opened} />
-      ) : (
-        <div className={`sp-top ${SESSION_STICKY}`}>
-          <h2 className={`sp-title${shown.title ? "" : " bare"}`} title={shown.title || undefined}>
-            {sessionName(shown)}
-          </h2>
-          {find && (
-            <button
-              ref={findRef}
-              type="button"
-              className="text icon-btn"
-              title={t("Find words in the conversation")}
-              aria-label={t("Find words in the conversation")}
-              onClick={() => {
-                find.open();
-                setOpened(true);
-              }}
-            >
-              <SearchIcon />
-            </button>
-          )}
-          {head && (
-            <>
-              <button
-                type="button"
-                className="text icon-btn"
-                title={t("Break down with AI")}
-                aria-label={t("Break down with AI")}
-                onClick={() => onAskAi(askText(id, head))}
-              >
-                <SparkleIcon />
-              </button>
-              <button
-                type="button"
-                className="text icon-btn"
-                title={t("More actions")}
-                aria-label={t("More actions")}
-                aria-haspopup="menu"
-                aria-expanded={menu !== null}
-                onClick={(e) => setMenu(menu ? null : e.currentTarget)}
-              >
-                <MoreIcon />
-              </button>
-            </>
-          )}
+    <div className="sp-top">
+      <h2 className={`sp-title${shown.title ? "" : " bare"}`} title={shown.title || undefined}>
+        {sessionName(shown)}
+      </h2>
+      {find && (
+        <button
+          type="button"
+          className="text"
+          title={t("Find words in the conversation")}
+          aria-label={t("Find words in the conversation")}
+          onClick={() => {
+            find.open();
+            setOpened(true);
+          }}
+        >
+          <SearchIcon />
+          <span>{t("Find")}</span>
+        </button>
+      )}
+      {head && (
+        <>
           <button
             type="button"
-            className="text icon-btn sp-close"
-            title={t("Close (Esc)")}
-            aria-label={t("Close")}
-            onClick={onClose}
+            className="text"
+            title={t("Ask AI what the cost went to and what could be improved")}
+            aria-label={t("Break down with AI")}
+            onClick={() => onAskAi(askText(id, head))}
           >
-            <CloseIcon />
+            <SparkleIcon />
+            <span>{t("Break down with AI")}</span>
           </button>
-        </div>
+          <button
+            type="button"
+            className="text icon-btn"
+            title={t("More actions")}
+            aria-label={t("More actions")}
+            aria-haspopup="menu"
+            aria-expanded={menu !== null}
+            onClick={(e) => setMenu(menu ? null : e.currentTarget)}
+          >
+            <MoreIcon />
+          </button>
+        </>
       )}
-      <div className="sp-head">
-        <p className="sp-facts">
-          {facts.map((x, i) => (
-            // The facts keep their places as the head comes in.
-            <span key={i}>{x}</span>
-          ))}
-        </p>
-        <p className="sp-figs">{head && <Figures head={head} onRecords={() => onRecords(head)} />}</p>
-      </div>
+      <button
+        type="button"
+        className="text icon-btn sp-close"
+        title={t("Close (Esc)")}
+        aria-label={t("Close")}
+        onClick={onClose}
+      >
+        <CloseIcon size={16} />
+      </button>
       {menu && head && (
         <MenuPop anchor={menu} label={t("More actions")} width={250} onClose={() => setMenu(null)}>
           {head.resume && (
@@ -233,7 +204,39 @@ export function SessionTop({ named, head, find, onClose, onRecords, onAskAi, onC
           )}
         </MenuPop>
       )}
-    </>
+    </div>
+  );
+}
+
+interface SessionAboutProps extends Pick<SessionActions, "onRecords"> {
+  named: SessionNamed;
+  /** Null until the session is read. */
+  head: SessionHead | null;
+}
+
+/** Who ran the session, where and when, and what the whole of it came to. */
+export function SessionAbout({ named, head, onRecords }: SessionAboutProps) {
+  const { title, agent, folder } = readOr(named, head);
+  const models = head?.models ?? [];
+  const facts = [
+    title && agent,
+    title && folderName(folder) && <span title={head?.cwd || folder}>{folderName(folder)}</span>,
+    models.length > 0 && (
+      <span title={models.join(", ")}>{models[0] + (models.length > 1 ? ` +${models.length - 1}` : "")}</span>
+    ),
+    head && fmtSpan(head.first, head.last),
+    head && head.durationMs > 0 && fmtDuration(head.durationMs),
+  ].filter(Boolean);
+  return (
+    <div className="sp-head">
+      <p className="sp-facts">
+        {facts.map((x, i) => (
+          // The facts keep their places as the head comes in.
+          <span key={i}>{x}</span>
+        ))}
+      </p>
+      <p className="sp-figs">{head && <Figures head={head} onRecords={() => onRecords(head)} />}</p>
+    </div>
   );
 }
 

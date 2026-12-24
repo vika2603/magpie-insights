@@ -14,7 +14,7 @@ import { BrandDot, Card, CardNote, ErrCount, HitRate, pressable } from "../compo
 import { folderName, type SessionNamed, sessionName } from "../components/SessionHead";
 import { SessionPanel } from "../components/SessionPanel";
 import { EmptyRow, Pager, TableScroll, Th } from "../components/Table";
-import { SESSION_SCROLL, type SessionPlace } from "../components/useSession";
+import type { SessionPlace } from "../components/useSession";
 import { firstDay, fmtAgo, fmtClock, fmtCompact, fmtCount, fmtDayName, fmtMoney, lastDay, magpieDate } from "../format";
 import { patternOf } from "../foundWords";
 import { stopRestore } from "../scrollRestore";
@@ -196,6 +196,8 @@ function useOpenSession(sid: string, onGo: SessionsBrowserProps["onGo"]) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const paneRef = useRef<HTMLDivElement | null>(null);
   const shownRef = useRef("");
+  // Whether the reader was in the conversation as another session was opened, whose own then takes the keys.
+  const insideRef = useRef(false);
   // The window's scroll position before the first session opened, and where the row picked was on screen.
   const leftRef = useRef<{ y: number; rowTop: number } | null>(null);
 
@@ -206,6 +208,7 @@ function useOpenSession(sid: string, onGo: SessionsBrowserProps["onGo"]) {
         return;
       }
       if (!sid) leftRef.current = { y: window.scrollY, rowTop: rowOf(id)?.getBoundingClientRect().top ?? 0 };
+      insideRef.current = paneRef.current?.contains(document.activeElement) ?? false;
       // Back closes the pane, whichever sessions were read in it.
       onGo({ sid: id, st: null }, { replace: Boolean(sid) });
     },
@@ -240,7 +243,8 @@ function useOpenSession(sid: string, onGo: SessionsBrowserProps["onGo"]) {
     if (!was && left) list.scrollTop += row.getBoundingClientRect().top - left.rowTop;
     row.scrollIntoView({ block: was || left ? "nearest" : "center" });
     const active = document.activeElement;
-    if (left && (active === document.body || list.contains(active))) row.focus({ preventScroll: true });
+    if (insideRef.current) paneRef.current?.focus({ preventScroll: true });
+    else if (left && (active === document.body || list.contains(active))) row.focus({ preventScroll: true });
   }, [sid]);
 
   return { listRef, paneRef, open };
@@ -272,10 +276,11 @@ export function SessionsBrowser({
       const step = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[e.key];
       if (!step || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       const target = e.target as Element;
-      const inside = listRef.current?.contains(target) || paneRef.current?.parentElement?.contains(target);
+      const inPane = paneRef.current?.parentElement?.contains(target);
+      const inside = inPane || listRef.current?.contains(target);
       if ((target !== document.body && !inside) || target.closest("input, textarea, select")) return;
-      // In the conversation the arrows scroll it.
-      if (e.key.startsWith("Arrow") && paneRef.current?.contains(target)) return;
+      // In the pane the arrows scroll the conversation.
+      if (e.key.startsWith("Arrow") && inPane) return;
       e.preventDefault();
       const here = rows.findIndex((s) => s.id === sid);
       const next = rows[here < 0 && step < 0 ? -1 : here + step];
@@ -491,16 +496,15 @@ export function SessionsBrowser({
             <ArrowLeftIcon />
             {t("All sessions")}
           </button>
-          <div className={SESSION_SCROLL} ref={paneRef} tabIndex={-1}>
-            <SessionPanel
-              key={sid}
-              id={sid}
-              place={placeOf(picked, d.search, at)}
-              given={given?.id === sid ? given : undefined}
-              named={named}
-              actions={{ onClose: close, onRecords, onAskAi, onCopy }}
-            />
-          </div>
+          <SessionPanel
+            key={sid}
+            id={sid}
+            place={placeOf(picked, d.search, at)}
+            given={given?.id === sid ? given : undefined}
+            named={named}
+            actions={{ onClose: close, onRecords, onAskAi, onCopy }}
+            paneRef={paneRef}
+          />
         </div>
       )}
     </Card>
