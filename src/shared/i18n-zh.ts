@@ -381,8 +381,7 @@ export const ZH: Record<string, string> = {
   "This view has no table to copy.": "此视图没有可复制的表格。",
   "Messages in remote mode are limited to {n} characters; truncated automatically":
     "远程模式单次提问最多 {n} 字，已自动截断",
-  "Lost the connection to the service; the reply goes on there. Reopen the chat to see it.":
-    "与服务的连接已断开，回复仍在服务端继续生成。重新打开对话即可查看。",
+  "The connection to the service broke off; trying again…": "与服务的连接已断开，正在重试…",
   "Could not reach the Insights service. Try again in a moment.": "无法连接洞察服务，请稍后重试。",
   "Failed to parse page data": "页面数据解析失败",
   "Time elapsed {pct}%": "时间进度 {pct}%",

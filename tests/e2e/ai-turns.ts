@@ -1,5 +1,6 @@
 // How the assistant's turn ends and goes on, on the AI page and in the dock: messages sent while it runs, a stop, a
-// failure, and Continue after either.
+// failure, and Continue after either; and what the page shows when it is reloaded, turned to another chat or cut off
+// from the service meanwhile.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DARK_TK, LIGHT_TK } from "./fixtures.ts";
@@ -14,6 +15,7 @@ import {
   pageSession,
   pluginPort,
   setViewport,
+  startPlugin,
   waitFor,
 } from "./harness.ts";
 import { say, shot } from "./helpers.ts";
@@ -48,17 +50,50 @@ const open = async (
   await new Promise((r) => setTimeout(r, 250));
 };
 
-/** Types each text into the composer and presses Enter, one right after the other. */
-const send = (place: Place, ...texts: string[]): Promise<unknown> =>
+/** Types each text into the composer, one right after the other, and presses Enter after each but with `enter` off. */
+const write = (place: Place, texts: string[], enter = true): Promise<unknown> =>
   evalIn(`(async () => {
     const box = document.getElementById(${JSON.stringify(place.box)});
     for (const text of ${JSON.stringify(texts)}) {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, text);
       box.dispatchEvent(new Event("input", { bubbles: true }));
       await new Promise((r) => requestAnimationFrame(() => r()));
-      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      if (${enter}) box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       await new Promise((r) => requestAnimationFrame(() => r()));
     }
+  })()`);
+const send = (place: Place, ...texts: string[]): Promise<unknown> => write(place, texts);
+const written = (place: Place): Promise<string> => evalIn<string>(`document.getElementById("${place.box}").value`);
+
+/** Opens the chat of that title, 24 characters at most, from the AI page's side list or the dock's history. */
+const pick = async (place: Place, title: string): Promise<void> => {
+  const inList = (selector: string): string =>
+    `[...document.querySelectorAll("${selector}")].find((x) => x.textContent.includes(${JSON.stringify(title)}))`;
+  if (place.name === "page") {
+    await evalIn(`${inList(".ai-side-pick")}.click()`);
+    return;
+  }
+  await evalIn(
+    `[...document.querySelectorAll(".coai-head button")].find((x) => x.textContent.includes("History")).click()`,
+  );
+  await waitFor(() => evalIn<boolean>(`Boolean(${inList(".pop li")})`));
+  await evalIn(`${inList(".pop li")}.click()`);
+};
+
+/**
+ * Has the page's own requests of the service go through `body`, code that sees the operation as `op`, what was sent as
+ * `init`, and asks the service itself with `ask()`.
+ */
+const intercept = (body: string): Promise<unknown> =>
+  evalIn(`(() => {
+    window.__fetch ??= window.fetch.bind(window);
+    window.fetch = async (url, init) => {
+      const op = new URL(url, location.href).searchParams.get("format");
+      const ask = () => window.__fetch(url, init);
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      ${body}
+      return ask();
+    };
   })()`);
 
 /** The conversation's lines in order, each with what it is and its button in brackets. */
@@ -79,17 +114,22 @@ const click = (selector: string): Promise<unknown> =>
   evalIn(`document.querySelector(${JSON.stringify(selector)}).click()`);
 const threadInUrl = (): Promise<string> => evalIn<string>(`new URLSearchParams(location.search).get("thread") || ""`);
 
-/** Runs `fn` with the stub model's replies that wait held back until it calls what it is given. */
-const heldBack = async (fn: (letGo: () => void) => Promise<void>): Promise<void> => {
+/** Runs `fn` with the stub model's replies that wait held back until it calls what it is given, or `hold` gives anew. */
+const heldBack = async (fn: (letGo: () => void, hold: () => () => void) => Promise<void>): Promise<void> => {
   const stub = magpieStub as MagpieStub;
-  let letGo = () => {};
-  stub.chatHold = new Promise<void>((r) => {
-    letGo = r;
-  });
+  const held: (() => void)[] = [];
+  const hold = (): (() => void) => {
+    let letGo = () => {};
+    stub.chatHold = new Promise<void>((r) => {
+      letGo = r;
+    });
+    held.push(letGo);
+    return letGo;
+  };
   try {
-    await fn(letGo);
+    await fn(hold(), hold);
   } finally {
-    letGo();
+    for (const letGo of held) letGo();
     stub.chatHold = null;
   }
 };
@@ -202,5 +242,170 @@ export function registerAiTurnsTests(): void {
     }
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
+  });
+
+  test("a chat reloaded while its reply runs takes another message without showing a word twice; one opened instead shows its own alone, then as after the reply ends", async () => {
+    clearErrors();
+    await setViewport(1280, 800, false);
+    for (const place of PLACES)
+      await heldBack(async (letGo, hold) => {
+        const other = `other chat, ${place.name}`;
+        await open(place);
+        await send(place, other);
+        await waitFor(async () => (await lines(place)).at(-1) === ANSWER && !(await running()));
+        const otherId = await threadInUrl();
+
+        await open(place);
+        await send(place, "pause halfway");
+        await waitFor(
+          async () => (await lines(place)).includes("reply: The first half.") && Boolean(await threadInUrl()),
+        );
+        const id = await threadInUrl();
+        await open(place, LOOKS[0], id);
+        assert.deepEqual(await lines(place), ["user: pause halfway", "reply: The first half."], place.name);
+        await send(place, "pause halfway again");
+        await waitFor(async () => (await lines(place)).length === 4);
+        const letGoAgain = hold();
+        letGo();
+        await waitFor(
+          async () => (await lines(place)).length === 4 && !(await lines(place)).at(-1)?.startsWith("note"),
+        );
+        assert.deepEqual(await lines(place), [
+          "user: pause halfway",
+          "reply: The first half. The second half.",
+          "user: pause halfway again",
+          "reply: The first half.",
+        ]);
+
+        await pick(place, other);
+        const shown = [`user: ${other}`, ANSWER];
+        await waitFor(async () => (await lines(place)).at(0) === shown[0]);
+        assert.deepEqual([await lines(place), await running(), await threadInUrl()], [shown, false, otherId]);
+        letGoAgain();
+        await new Promise((r) => setTimeout(r, 400));
+        assert.deepEqual([await lines(place), await threadInUrl()], [shown, otherId], place.name);
+      });
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("messages the service does not take come back in the order they were written, before what was typed since, and the reply that runs goes on", async () => {
+    clearErrors();
+    await setViewport(1280, 800, false);
+    for (const place of PLACES)
+      await heldBack(async (letGo) => {
+        await open(place);
+        await send(place, "pause halfway");
+        await waitFor(async () => (await lines(place)).includes("reply: The first half."));
+        await intercept(`if (op === "ai-chat") { await wait(150); throw new TypeError("Failed to fetch"); }`);
+        await send(place, "first", "second");
+        await write(place, ["and"], false);
+        await waitFor(async () => (await written(place)).length > 3);
+        assert.equal(await written(place), "first\n\nsecond\n\nand", place.name);
+        assert.deepEqual(await lines(place), ["user: pause halfway", "reply: The first half."]);
+        letGo();
+        await ended();
+        assert.deepEqual(await lines(place), ["user: pause halfway", "reply: The first half. The second half."]);
+      });
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("messages on their way go to the chat they were written in though another one is opened meanwhile", async () => {
+    clearErrors();
+    await setViewport(1280, 800, false);
+    for (const place of PLACES) {
+      const chats = [`one chat in the ${place.name}`, `a second chat in the ${place.name}`];
+      const ids: string[] = [];
+      for (const title of chats) {
+        await open(place);
+        await send(place, title);
+        await waitFor(async () => (await lines(place)).at(-1) === ANSWER && !(await running()));
+        ids.push(await threadInUrl());
+      }
+      await intercept(`if (op === "ai-chat" && init.method === "POST") await wait(500);`);
+      await send(place, "hello", "hello again");
+      await pick(place, chats[0]);
+      await waitFor(async () => (await lines(place)).at(0) === `user: ${chats[0]}`);
+      await new Promise((r) => setTimeout(r, 1500));
+      assert.deepEqual(await lines(place), [`user: ${chats[0]}`, ANSWER], place.name);
+      assert.deepEqual([await threadInUrl(), await written(place)], [ids[0], ""]);
+      await open(place, LOOKS[0], ids[1]);
+      const asked = (await lines(place)).filter((x) => x.startsWith("user"));
+      assert.deepEqual(asked, [`user: ${chats[1]}`, "user: hello", "user: hello again"], place.name);
+    }
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("Stop pressed before the service has the message stops its turn all the same; one that does not reach the service leaves the reply running", async () => {
+    clearErrors();
+    await setViewport(1280, 800, false);
+    for (const place of PLACES)
+      await heldBack(async (letGo) => {
+        await open(place);
+        await intercept(`if (op === "ai-chat" && init.method === "POST") await wait(400);`);
+        await send(place, "answer when let go");
+        await click(".btn-stop");
+        await ended();
+        assert.deepEqual(
+          await lines(place),
+          ["user: answer when let go", "notice: You stopped the reply here. [Continue]"],
+          place.name,
+        );
+
+        await open(place);
+        await send(place, "pause halfway");
+        await waitFor(async () => (await lines(place)).includes("reply: The first half."));
+        await intercept(`if (op === "ai-stop") throw new TypeError("Failed to fetch");`);
+        await click(".btn-stop");
+        await new Promise((r) => setTimeout(r, 3300));
+        assert.deepEqual(
+          [await running(), await lines(place)],
+          [true, ["user: pause halfway", "reply: The first half."]],
+        );
+        letGo();
+        await ended();
+        assert.equal((await lines(place)).at(-1), "reply: The first half. The second half.");
+      });
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("a page cut off from the service while a reply runs says so, and shows what became of the reply once the service is back, whether a stream or the document carried it", async () => {
+    clearErrors();
+    await setViewport(1280, 800, false);
+    const interrupted =
+      "error: Error: The service restarted and interrupted this reply. You can send a follow-up to continue. [Continue]";
+    for (const place of PLACES)
+      for (const from of ["stream", "document"] as const) {
+        // The silence that gives a document away takes 12 seconds.
+        if (place.name === "dock" && from === "document") continue;
+        await heldBack(async () => {
+          await open(place);
+          await send(place, "pause halfway");
+          await waitFor(
+            async () => (await lines(place)).includes("reply: The first half.") && Boolean(await threadInUrl()),
+          );
+          if (from === "document") await open(place, LOOKS[0], await threadInUrl());
+          else {
+            await intercept(`throw new TypeError("Failed to fetch");`);
+          }
+          // Saved a moment after the reply began.
+          await new Promise((r) => setTimeout(r, 400));
+          await startPlugin("a".repeat(32));
+          if (from === "stream") {
+            const status = (): Promise<string> =>
+              evalIn<string>(`document.querySelector(".ai-status-bar")?.textContent`);
+            await waitFor(async () => (await status())?.includes("trying again"));
+            await shot(`turn-cut-off-${place.name}`);
+            await intercept("");
+          }
+          await waitFor(async () => !(await running()), 20_000);
+          const [asked, ...rest] = await lines(place);
+          assert.deepEqual([asked, rest.at(-1)], ["user: pause halfway", interrupted], `${place.name}, ${from}`);
+        });
+      }
+    assert.deepEqual(pageErrors, []);
   });
 }

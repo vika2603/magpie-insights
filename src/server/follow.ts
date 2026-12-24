@@ -1,14 +1,20 @@
-// Follows a running AI turn on one response until the turn ends or the client goes away. The
-// fetch transport frames events as SSE; the navigation transport, whose page cannot fetch, gets
-// them as <script> chunks at the end of the streamed HTML document.
+// Follows a running AI turn on one response until the turn ends or the client goes away: as SSE, or as <script> chunks
+// at the end of a document that was asked for while the turn ran, which a page that cannot fetch relies on.
 import type http from "node:http";
+import type { AiEventName, AiEvents } from "../shared/types.ts";
 import type { AiListener, AiStore, AiThread } from "./ai/index.ts";
 
 export interface TurnWriter {
-  event(name: string, data: unknown): void;
+  event<K extends AiEventName>(name: K, data: AiEvents[K]): void;
   ping(): void;
   end(): void;
 }
+
+/**
+ * How often a response is written to while there is nothing to say: proxies close one that stays silent, and a page
+ * takes its document for cut off after a little over two of these (SILENT_MS in src/ui/turnFollower.ts).
+ */
+const PING_MS = 5000;
 
 export function sseWriter(res: http.ServerResponse): TurnWriter {
   return {
@@ -26,7 +32,7 @@ export function sseWriter(res: http.ServerResponse): TurnWriter {
 
 const scriptJson = (v: unknown): string => JSON.stringify(v).replace(/</g, "\\u003c");
 
-/** Events call `window.__aiEv` (src/ui/useAiController.ts); `tail` closes the document once the turn ends. */
+/** Events call `window.__aiEv` (src/ui/turnFollower.ts); `tail` closes the document once the turn ends. */
 export function scriptWriter(res: http.ServerResponse, tail: string): TurnWriter {
   return {
     event: (name, data) => {
@@ -34,7 +40,7 @@ export function scriptWriter(res: http.ServerResponse, tail: string): TurnWriter
         res.write(`<script>window.__aiEv&&window.__aiEv(${scriptJson(name)},${scriptJson(data)});</script>\n`);
     },
     ping: () => {
-      if (!res.writableEnded) res.write("<!-- ping -->\n");
+      if (!res.writableEnded) res.write(`<script>window.__aiEv&&window.__aiEv("ping");</script>\n`);
     },
     end: () => {
       if (!res.writableEnded) res.end(tail);
@@ -58,8 +64,7 @@ export function followTurn(
     out.end();
     return;
   }
-  // Proxies close responses that stay silent for long.
-  const ping = setInterval(() => out.ping(), 15000);
+  const ping = setInterval(() => out.ping(), PING_MS);
   ping.unref?.();
   const stop = (): void => {
     clearInterval(ping);
