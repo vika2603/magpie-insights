@@ -252,6 +252,23 @@ test("causes: none names records left over from a larger cause where its whole s
   assert.equal(rest, -96);
 });
 
+test("causes: a value renamed between the periods has the name the table shows", async (t) => {
+  atNoon(t);
+  const now = Date.now();
+  const l = ledgerOf([
+    ...many(10, now - DAY - HOUR, { callerKeyId: "k1", callerKeyName: "before" }),
+    ...many(10, now - DAY - HOUR, { callerKeyId: "k2", callerKeyName: "other" }),
+    ...many(90, now - HOUR, { callerKeyId: "k1", callerKeyName: "after" }),
+    ...many(10, now - HOUR, { callerKeyId: "k2", callerKeyName: "other" }),
+  ]);
+  const d = await analysisOf(l, "period=today&rows=callerKey&cols=none");
+  assert.equal(d.rows[0].name, "after");
+  assert.deepEqual(
+    d.causes.list.map((x) => x.parts.map((p) => p.name)),
+    [["after"]],
+  );
+});
+
 test("causes: absent without a baseline and with every row asked for", async (t) => {
   atNoon(t);
   const l = webRose();

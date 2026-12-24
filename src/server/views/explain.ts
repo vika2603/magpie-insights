@@ -293,7 +293,8 @@ export function explain(rows: Rows, prevRows: Rows, metric: Metric, filters: Fil
   const dims: Dim[] = CANDIDATES.filter(
     (key) => !onlyFilterValue(filters[key]) && (FAILURES.includes(metric) || !OUTCOMES.includes(key)),
   ).map((key) => ({ key, values: [], index: new Map() }));
-  const leaves = [...leavesOf(prevRows, 0, dims), ...leavesOf(rows, 1, dims)];
+  // The records shown first: a value renamed since the baseline has the name the table gives it.
+  const leaves = [...leavesOf(rows, 1, dims), ...leavesOf(prevRows, 0, dims)];
   const totals = [sumOf(leaves, 0), sumOf(leaves, 1)];
   const figureOf = (a: Acc): number | null => {
     if (!per) return of(a);
