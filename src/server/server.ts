@@ -19,6 +19,7 @@ import { localeTag, t } from "../shared/i18n.ts";
 import { resolveView } from "../shared/params.ts";
 import type { ConfigValues } from "../shared/types.ts";
 import { AiStore, MAX_THREADS } from "./ai/index.ts";
+import type { AnalysisTabStore } from "./analysisTabs.ts";
 import type { ConfigStore } from "./config.ts";
 import { followTurn, scriptWriter, sseWriter } from "./follow.ts";
 import { requestLang, withLang } from "./lang.ts";
@@ -128,6 +129,7 @@ const FETCH_OPS: Record<string, OpName> = {
   settings: "settings",
   resolve: "resolve",
   review: "review",
+  "analysis-tab": "tab",
   ping: "ping",
   version: "version",
 };
@@ -227,6 +229,14 @@ const NAV_OPS: NavOp[] = [
   },
   {
     ai: false,
+    params: ["tabId", "tabName", "tabQ", "tabDrop"],
+    when: (q) => q.has("tabName") || q.has("tabDrop"),
+    run: async (ops, q) => {
+      await ops.table.tab({ q });
+    },
+  },
+  {
+    ai: false,
     params: ["review"],
     when: (q) => q.get("review") === "now",
     run: async (ops, q) => {
@@ -275,6 +285,7 @@ export interface ServerOptions {
   /** Where sessions' conversations are read from, when not magpie's own places. */
   sessions?: Partial<SessionSources>;
   lastSeen?: LastSeen;
+  tabs?: AnalysisTabStore;
   review?: Review;
 }
 
@@ -293,6 +304,7 @@ export function createServer({
   apiToken = crypto.randomBytes(16).toString("hex"),
   sessions,
   lastSeen,
+  tabs,
 }: ServerOptions): http.Server {
   const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
   // The page runs in magpie's sandboxed frame (origin "null") or on this service's own address.
@@ -315,6 +327,7 @@ export function createServer({
     onUrlChanged,
     sessions,
     lastSeen,
+    tabs,
     review,
   });
 

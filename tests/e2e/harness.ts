@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { after, before } from "node:test";
+import { AnalysisTabStore } from "../../src/server/analysisTabs.ts";
 import { ConfigStore } from "../../src/server/config.ts";
 import { LastSeen } from "../../src/server/lastSeen.ts";
 import { Ledger } from "../../src/server/ledger.ts";
@@ -349,6 +350,8 @@ export type MagpieStub = {
   records: RawRequestRow[];
   chatHold: Promise<void> | null;
 };
+/** The reader's own tabs over Analysis, which a test leaves empty. */
+export const tabs = new AnalysisTabStore();
 export let magpieStub: MagpieStub | null = null;
 let chromeProc: ChildProcess | null = null;
 let chromeStderr: (() => string) | null = null;
@@ -562,6 +565,7 @@ const setUp = async (): Promise<void> => {
       configStore,
       aiFile: path.join(tmpDir, "ai-threads.json"),
       lastSeen: new LastSeen(path.join(tmpDir, "last-seen.json")),
+      tabs,
       review: new Review({
         file: "",
         magpie,

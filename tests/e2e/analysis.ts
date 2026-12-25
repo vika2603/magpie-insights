@@ -17,6 +17,7 @@ import {
   proxyPort,
   routeIn,
   setViewport,
+  tabs,
   waitFor,
 } from "./harness.ts";
 import { analysisRows, frameWhere, shot, tabOn } from "./helpers.ts";
@@ -108,6 +109,224 @@ export function registerAnalysisTests(): void {
       assert.deepEqual(pageErrors, []);
     } finally {
       ledger.drop(now - 24 * 3600_000, now, routeIn(32000, 32288));
+    }
+  });
+
+  /* ---- The reader's own tabs ---- */
+  const tabsNow = (sid?: string) =>
+    evalIn<{ names: string[]; lit: string; add: string; q: Record<string, string> }>(
+      `({
+        names: [...document.querySelectorAll(".aa-presets button")].slice(5).map((b) => b.textContent),
+        lit: document.querySelector(".aa-presets button.on")?.textContent || "",
+        add: document.querySelector(".aa-tab-add").textContent,
+        q: Object.fromEntries(new URLSearchParams(location.search)),
+      })`,
+      sid,
+    );
+  const openTab = (name: string, sid?: string) =>
+    evalIn(
+      `[...document.querySelectorAll(".aa-presets button")].find((b) => b.textContent === ${JSON.stringify(name)}).click()`,
+      sid,
+    );
+  const pressIn = async (box: string, text: string, sid?: string) => {
+    const button = `[...document.querySelectorAll(${JSON.stringify(`${box} button`)})].find((b) => b.textContent === ${JSON.stringify(text)})`;
+    await waitFor(() => evalIn<boolean>(`Boolean(${button})`, sid));
+    await evalIn(`${button}.click()`, sid);
+  };
+  /** Types `name` over the one offered, and gives that one. */
+  const nameTab = async (name: string, sid?: string): Promise<string> => {
+    const field = `document.querySelector(".aa-tab-form input")`;
+    await waitFor(() => evalIn<boolean>(`Boolean(${field})`, sid));
+    const offered = await evalIn<string>(`${field}.value`, sid);
+    await evalIn(
+      `(() => { const f = ${field}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(f, ${JSON.stringify(name)}); f.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+      sid,
+    );
+    return offered;
+  };
+  const addTab = `document.querySelector(".aa-tab-add").click()`;
+  const tabIs = (lit: string) => waitFor(async () => (await tabsNow()).lit === lit);
+
+  test("a table the reader set up is kept as a tab: it opens with its filters in the time range picked, is changed, renamed, deleted and put back; the ready-made tabs are left alone", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    await setViewport(1316, 1000, false);
+    const now = Date.now();
+    ledger.merge(analysisRows(33000, now));
+    try {
+      await goto(analysisUrl(""));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody td.aa-cell"))`));
+      // A table that is a tab already: the button says how to make another.
+      assert.equal((await tabsNow()).add, "");
+      await evalIn(addTab);
+      await waitFor(() =>
+        evalIn<boolean>(`/is the tab “Each key's models”/.test(document.querySelector(".menu-pop")?.textContent)`),
+      );
+      await evalIn(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+
+      await goto(analysisUrl("rows=model&cols=callerKey&metric=calls&callerKey=k1"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody td.aa-cell"))`));
+      assert.deepEqual([(await tabsNow()).lit, (await tabsNow()).add], ["", "Save as a tab"]);
+      await evalIn(addTab);
+      assert.equal(await nameTab("Alpha's models"), "Model × Gateway key · Requests");
+      assert.deepEqual(
+        await evalIn<unknown[]>(
+          `[document.activeElement === document.querySelector(".aa-tab-form input"), document.querySelector(".menu-pop").getAttribute("role"), getComputedStyle(document.querySelector(".aa-tab-form input")).borderTopWidth]`,
+        ),
+        [true, "dialog", "1px"],
+      );
+      await waitFor(() => evalIn<boolean>(`getComputedStyle(document.querySelector(".menu-pop")).opacity === "1"`));
+      await shot("analysis-tab-form");
+      await evalIn(
+        `document.querySelector(".aa-tab-form input").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`,
+      );
+      await tabIs("Alpha's models");
+      assert.deepEqual([(await tabsNow()).names, (await tabsNow()).add], [["Alpha's models"], ""]);
+      assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".menu-pop"))`), false);
+
+      // Another tab takes the filter it brought away with it; it comes back over the range picked since.
+      await openTab("Busiest hours");
+      await tabIs("Busiest hours");
+      assert.equal((await tabsNow()).q.callerKey, undefined);
+      await evalIn(`[...document.querySelectorAll(".view-bar .opt")].find((b) => b.textContent === "30d").click()`);
+      await waitFor(async () => (await tabsNow()).q.period === "30d");
+      await openTab("Alpha's models");
+      await tabIs("Alpha's models");
+      const { rows, cols, metric, callerKey, period } = (await tabsNow()).q;
+      assert.deepEqual([rows, cols, metric, callerKey, period], ["model", "callerKey", "calls", "k1", "30d"]);
+
+      // Sorted another way it is the same tab, which can take the change in.
+      await evalIn(`document.querySelector(".aa-table thead th button").click()`);
+      await waitFor(async () => (await tabsNow()).add === "Save as a tab");
+      const sorted = (await tabsNow()).q.sort;
+      assert.ok(sorted);
+      await openTab("Alpha's models");
+      await new Promise((r) => setTimeout(r, 300));
+      await shot("analysis-tab-menu");
+      await pressIn(".menu-pop", "Update to the table shown");
+      await waitFor(async () => (await tabsNow()).add === "");
+      await goto(analysisUrl(""));
+      await waitFor(async () => (await tabsNow().catch(() => null))?.names.length === 1);
+      await openTab("Alpha's models");
+      await waitFor(async () => (await tabsNow()).q.sort === sorted);
+
+      // Other rows leave the tab; the button then offers to put them in it.
+      await goto(analysisUrl("rows=agent&cols=none&metric=tokens"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-tab-add"))`));
+      await evalIn(addTab);
+      await nameTab("Alpha's models");
+      await pressIn(".aa-tab-form", "Save as a new tab");
+      await waitFor(() =>
+        evalIn<boolean>(`/already a tab named/.test(document.querySelector(".aa-tab-form [role=alert]")?.textContent)`),
+      );
+      await nameTab("Agents");
+      await pressIn(".aa-tab-form", "Save as a new tab");
+      await tabIs("Agents");
+
+      await openTab("Agents");
+      await pressIn(".menu-pop", "Rename…");
+      assert.equal(await nameTab("Agents' tokens"), "Agents");
+      await pressIn(".aa-tab-form", "Rename");
+      await tabIs("Agents' tokens");
+      await openTab("Agents' tokens");
+      await pressIn(".menu-pop", "Delete this tab");
+      await waitFor(async () => (await tabsNow()).names.length === 1);
+      assert.equal((await tabsNow()).q.rows, "agent", "the table stays on screen");
+      await pressIn("#toast", "Undo");
+      await tabIs("Agents' tokens");
+      assert.deepEqual((await tabsNow()).names, ["Alpha's models", "Agents' tokens"]);
+      assert.deepEqual([...pageErrors, ...consoleErrors.filter((x) => !/409/.test(x))], []);
+    } finally {
+      for (const { id } of tabs.all().list) tabs.remove(id);
+      ledger.drop(now - 24 * 3600_000, now, routeIn(33000, 33288));
+    }
+  });
+
+  test("where the page reaches the service only by loading again, a tab is kept and deleted by page loads", async () => {
+    clearErrors();
+    await setViewport(1316, 1000, false);
+    harness.blockCrossOriginFetch = true;
+    try {
+      tabs.save({ id: "other", name: "Taken", q: "rows=folder" });
+      await goto(`http://127.0.0.1:${proxyPort}/host?view=analysis&period=7d&rows=agent&cols=none`);
+      const drawn = `${tabOn("Analysis")} && Boolean(document.querySelector(".aa-tab-add"))`;
+      let sid = await waitFor(() => frameWhere(drawn), 8000);
+      await evalIn(addTab, sid);
+      // A name that is taken is refused without leaving the page, which would bring no reason back.
+      await nameTab("Taken", sid);
+      await pressIn(".aa-tab-form", "Save as a new tab", sid);
+      await waitFor(() =>
+        evalIn<boolean>(
+          `/already a tab named/.test(document.querySelector(".aa-tab-form [role=alert]")?.textContent)`,
+          sid,
+        ),
+      );
+      await nameTab("By page loads", sid);
+      await pressIn(".aa-tab-form", "Save as a new tab", sid);
+      const lit = `document.querySelector(".aa-presets button.on")?.textContent === "By page loads"`;
+      sid = await waitFor(() => frameWhere(`${drawn} && ${lit}`), 8000);
+      const { q } = await tabsNow(sid);
+      assert.deepEqual([q.tabName, q.tabQ, q.token], [undefined, undefined, undefined]);
+      await openTab("By page loads", sid);
+      await pressIn(".menu-pop", "Delete this tab", sid);
+      await waitFor(() => frameWhere(`${drawn} && document.querySelectorAll(".aa-presets button").length === 6`), 8000);
+      assert.deepEqual(
+        tabs.all().list.map((x) => x.name),
+        ["Taken"],
+      );
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      harness.blockCrossOriginFetch = false;
+      for (const { id } of tabs.all().list) tabs.remove(id);
+    }
+  });
+
+  test("many tabs with long names wrap under each other on a wide page, the thumb on the chosen one, and scroll sideways on a phone beside a button that stays", async () => {
+    clearErrors();
+    for (let i = 0; i < 14; i++)
+      tabs.save({
+        id: `long-${i}`,
+        name: `${i} 每个项目每天在各个模型上花了多少钱以及占比`,
+        q: `rows=agent&cols=none&metric=calls&model=m${i}`,
+      });
+    const box = () =>
+      evalIn<{ over: number; rows: number; thumb: number[]; on: number[]; add: number[]; widest: number }>(`(() => {
+        const r = (el) => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round); };
+        const q = (s) => document.querySelector(s);
+        const opts = [...document.querySelectorAll(".aa-presets button")];
+        return {
+          over: document.documentElement.scrollWidth - innerWidth,
+          rows: new Set(opts.map((b) => b.offsetTop)).size,
+          thumb: r(q(".aa-presets > .thumb")),
+          on: r(q(".aa-presets > .on")),
+          add: r(q(".aa-tab-add")),
+          widest: Math.max(...opts.map((b) => b.offsetWidth)),
+        };
+      })()`);
+    try {
+      for (const [width, height, phone] of [
+        [1316, 900, false],
+        [390, 844, true],
+      ] as const) {
+        await setViewport(width, height, phone);
+        for (const theme of ["light", "dark"]) {
+          await goto(analysisUrl("rows=agent&cols=none&metric=calls&model=m9", theme));
+          await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-presets > .on"))`));
+          await new Promise((r) => setTimeout(r, 300));
+          const got = await box();
+          const at = `${width} ${theme}: ${JSON.stringify(got)}`;
+          assert.ok(got.over <= 0, at);
+          assert.deepEqual(got.thumb, got.on, at);
+          assert.ok(got.widest <= 240, at);
+          assert.ok(phone ? got.rows === 1 : got.rows > 1, at);
+          assert.ok(got.on[0] >= 0 && got.on[0] + got.on[2] <= width, `the chosen tab is in view, ${at}`);
+          assert.ok(got.add[0] + got.add[2] <= width && got.add[2] >= (phone ? 40 : 32), at);
+          await shot(`analysis-tabs-${width}-${theme}`);
+        }
+      }
+      assert.deepEqual([...pageErrors, ...consoleErrors], []);
+    } finally {
+      for (const { id } of tabs.all().list) tabs.remove(id);
     }
   });
 

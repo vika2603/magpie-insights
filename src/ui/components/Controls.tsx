@@ -2,6 +2,7 @@
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
+import { ChevronIcon } from "./Icons";
 
 /** Places the thumb on the chosen item: it slides when `depKey` changes, and moves at once the first time and when
  * only `sizeKey` (what the items look like) changes. */
@@ -14,12 +15,16 @@ function useThumbPosition(ref: React.RefObject<HTMLElement | null>, depKey: stri
     const place = (instant: boolean) => {
       const thumb = box.querySelector<HTMLElement>(":scope > .thumb");
       const on = box.querySelector<HTMLElement>(":scope > .on");
+      const items = box.querySelectorAll<HTMLElement>(":scope > button");
       if (!thumb) return;
       if (instant) thumb.style.transition = "none";
       thumb.style.opacity = on ? "1" : "0";
       if (on) {
-        thumb.style.transform = `translateX(${on.offsetLeft}px)`;
+        // Items on several rows: the thumb is as tall as its row instead of the box.
+        const wrapped = items[items.length - 1].offsetTop > items[0].offsetTop;
+        thumb.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop - items[0].offsetTop}px)`;
         thumb.style.width = `${on.offsetWidth}px`;
+        thumb.style.height = wrapped ? `${on.offsetHeight}px` : "";
       }
       if (instant) {
         void thumb.offsetWidth;
@@ -48,6 +53,7 @@ export function SegGroup<T extends string>({
   children,
   className,
   label,
+  menu,
 }: {
   items: readonly (readonly [T, string, string?, string?])[];
   current: string;
@@ -55,6 +61,8 @@ export function SegGroup<T extends string>({
   children?: React.ReactNode;
   className?: string;
   label?: string;
+  /** While the item `id` is the current one, a click on it opens a menu of its own. */
+  menu?: { id: T; open: (btn: HTMLElement) => void };
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const dep = `${current}|${items.map((x) => x[1]).join(",")}`;
@@ -82,7 +90,8 @@ export function SegGroup<T extends string>({
           aria-pressed={id === current}
           aria-label={short ? name : undefined}
           title={tip || (short ? name : undefined)}
-          onClick={() => onSelect(id)}
+          aria-haspopup={menu?.id === id ? "menu" : undefined}
+          onClick={(e) => (menu?.id === id ? menu.open(e.currentTarget) : onSelect(id))}
         >
           {short ? (
             <>
@@ -90,8 +99,9 @@ export function SegGroup<T extends string>({
               <span className="opt-short">{short}</span>
             </>
           ) : (
-            name
+            <span className="opt-name">{name}</span>
           )}
+          {menu?.id === id && <ChevronIcon />}
         </button>
       ))}
       {children}

@@ -1,11 +1,8 @@
-// Analysis' presets, over its filters, and its card's head: the choices that make the table, and its menu's button.
+// The head of Analysis' card: the choices that make the table, and its menu's button.
 
 import { t } from "../../shared/i18n";
 import type { AnalysisData } from "../../shared/views";
-import { SegGroup } from "../components/Controls";
 import { ChevronIcon, MoreIcon } from "../components/Icons";
-import { PRESETS } from "../constants";
-import type { UrlChanges } from "../urlState";
 
 /** Levels under the rows at most, as the service reads them (views/analysisLevels.ts). */
 export const MAX_LEVELS = 3;
@@ -19,39 +16,6 @@ export function InfoIcon() {
       </g>
       <circle cx="8" cy="5" r="0.9" fill="currentColor" />
     </svg>
-  );
-}
-
-export function AnalysisPresets({ data: d, onGo }: { data: AnalysisData; onGo: (changes: UrlChanges) => void }) {
-  const shown = PRESETS.find(
-    (p) =>
-      p.rows === d.rowDim &&
-      (p.cols ?? "") === d.colDim &&
-      p.metric === d.metric &&
-      String(p.levels ?? "") === String(d.levels),
-  );
-  return (
-    <SegGroup
-      className="view-tabs aa-presets"
-      label={t("Presets")}
-      items={PRESETS.map((p) => [p.name, t(p.name)] as const)}
-      current={shown?.name ?? ""}
-      onSelect={(name) => {
-        const p = PRESETS.find((x) => x.name === name);
-        if (p)
-          onGo({
-            rows: p.rows,
-            levels: p.levels?.join() ?? null,
-            cols: p.cols ?? "none",
-            metric: p.metric,
-            also: null,
-            exp: null,
-            sort: null,
-            cell: null,
-            parts: null,
-          });
-      }}
-    />
   );
 }
 

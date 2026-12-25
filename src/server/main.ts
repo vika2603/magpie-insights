@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { MAGPIE_LOCAL_ADDR, SERVICE_PORT } from "../shared/constants.ts";
 import { AiStore, MAX_THREADS } from "./ai/index.ts";
+import { AnalysisTabStore } from "./analysisTabs.ts";
 import { ConfigStore } from "./config.ts";
 import { ConfigHistory, configHistory, setConfigHistory } from "./configHistory.ts";
 import { LastSeen } from "./lastSeen.ts";
@@ -109,6 +110,7 @@ function main(): void {
     aiStore,
     configStore,
     review,
+    tabs: new AnalysisTabStore(path.join(path.dirname(configStore.file), "analysis-tabs.json")),
     lastSeen: new LastSeen(path.join(cacheDir(), "last-seen.json")),
     // Kept across restarts; replaced at start once 7 days old or readable by other users (token.ts).
     apiToken: loadToken(path.join(cacheDir(), "token")),

@@ -49,6 +49,7 @@ import {
   waitsForUser,
 } from "./ai/index.ts";
 import type { Started, TurnContext } from "./ai/turn.ts";
+import { AnalysisTabStore } from "./analysisTabs.ts";
 import { requestContent } from "./archive.ts";
 import type { ViewState } from "./build.ts";
 import { build, ledgerSpans } from "./build.ts";
@@ -99,6 +100,8 @@ export interface OpsOptions {
   sessions?: Partial<SessionSources>;
   /** When the page was last open; without it, Overview says nothing of what happened since. */
   lastSeen?: LastSeen;
+  /** The reader's own tabs over Analysis; in memory only when absent. */
+  tabs?: AnalysisTabStore;
   /** The automatic review and the marks; without it, marks are kept in memory and nothing is judged. */
   review?: Review;
 }
@@ -142,6 +145,7 @@ export type OpName =
   | "save-settings"
   | "resolve"
   | "review"
+  | "tab"
   | "ping"
   | "version";
 
@@ -319,7 +323,7 @@ export interface Ops {
 }
 
 export function createOps(options: OpsOptions): Ops {
-  const { magpie, magpieBin, configStore, onUrlChanged, lastSeen } = options;
+  const { magpie, magpieBin, configStore, onUrlChanged, lastSeen, tabs = new AnalysisTabStore() } = options;
   let ledger = options.ledger;
   let aiStore = options.aiStore;
   // Threads are sent with their dashboards' query-bound panels read from the current ledger.
@@ -501,6 +505,7 @@ export function createOps(options: OpsOptions): Ops {
         ...built,
         data: reviewed(view, built.data),
         reviewVersion: review.version,
+        ...(view === "analysis" ? { tabs: tabs.all() } : {}),
         daysVersion,
         ...(today ? { today } : {}),
         ...(held.days === daysVersion ? {} : { days }),
@@ -1007,6 +1012,20 @@ export function createOps(options: OpsOptions): Ops {
     review: async () => {
       await review.run(true);
       return ok({ ok: true });
+    },
+
+    // Keeps, renames or deletes one of the reader's own tabs over Analysis; answers all of them.
+    tab: async (input) => {
+      const id = arg(input, "tabId");
+      try {
+        return ok(
+          arg(input, "tabDrop") === "1"
+            ? tabs.remove(id)
+            : tabs.save({ id, name: arg(input, "tabName"), q: arg(input, "tabQ") }),
+        );
+      } catch (e) {
+        return ok({ error: safeErrorMessage(e) }, (e instanceof TextError && e.status) || 500);
+      }
     },
 
     // Lets a page under magpie web's proxy learn whether fetch reaches the service.

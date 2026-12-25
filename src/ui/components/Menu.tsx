@@ -7,17 +7,20 @@ import { keepTabInside, popStyle } from "./Popovers";
 
 /**
  * A popover menu at `anchor`, drawn over the page so no table box clips it. A press outside, Escape or a resize
- * closes it; Escape goes no further, so it does not also close the details under it.
+ * closes it; Escape goes no further, so it does not also close the details under it. One with something to type in is a
+ * `dialog`, which stays when only the height changes, as when a phone's keyboard comes up.
  */
 export function MenuPop({
   anchor,
   label,
+  role = "menu",
   width = 280,
   onClose,
   children,
 }: {
   anchor: HTMLElement;
   label: string;
+  role?: "menu" | "dialog";
   width?: number;
   onClose: () => void;
   children: React.ReactNode;
@@ -38,22 +41,25 @@ export function MenuPop({
       e.stopImmediatePropagation();
       close(true);
     };
-    const resize = () => close(false);
+    const wide = window.innerWidth;
+    const resize = () => {
+      if (role === "menu" || window.innerWidth !== wide) close(false);
+    };
     document.addEventListener("mousedown", down);
     document.addEventListener("keydown", key, true);
     window.addEventListener("resize", resize);
-    ref.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    ref.current?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
     return () => {
       document.removeEventListener("mousedown", down);
       document.removeEventListener("keydown", key, true);
       window.removeEventListener("resize", resize);
     };
-  }, [anchor]);
+  }, [anchor, role]);
   return createPortal(
     <div
       ref={ref}
       className="pop menu-pop"
-      role="menu"
+      role={role}
       aria-label={label}
       style={popStyle(anchor.getBoundingClientRect(), width)}
       onKeyDown={(e) => keepTabInside(e.currentTarget, e)}

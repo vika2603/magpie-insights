@@ -50,6 +50,7 @@ export const WRITE_FORMATS: readonly string[] = [
   "settings",
   "resolve",
   "review",
+  "analysis-tab",
 ];
 
 /** The chat the automatic review's requests are of (chatSession), which has no thread. */

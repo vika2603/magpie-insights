@@ -10,8 +10,9 @@ import { TabsSkeleton, ViewSkeleton } from "./components/ViewSkeleton";
 import { hideTip, showTip } from "./tooltip";
 import type { KeySort, LocalUi, TrendMetric, UrlChanges } from "./urlState";
 import { isLoaded, type usePageNav } from "./usePageNav";
+import type { ShowToast } from "./useToast";
 import { AccountsView } from "./views/AccountsView";
-import { AnalysisPresets } from "./views/AnalysisMenus";
+import { AnalysisTabs } from "./views/AnalysisTabs";
 import { AnalysisView } from "./views/AnalysisView";
 import { AnomaliesView } from "./views/AnomaliesView";
 import { HubView } from "./views/HubView";
@@ -29,7 +30,7 @@ const HubPane = memo(HubView);
 
 const ViewBarPane = memo(ViewBar);
 const RequestsTabsPane = memo(RequestsTabs);
-const AnalysisPresetsPane = memo(AnalysisPresets);
+const AnalysisTabsPane = memo(AnalysisTabs);
 
 type Nav = ReturnType<typeof usePageNav>;
 
@@ -45,7 +46,7 @@ export interface ViewCallbacks {
   onOpenSettings(): void;
   onRefresh(): void;
   refreshShown: Nav["refreshShown"];
-  onNotice(message: string): void;
+  onNotice: ShowToast;
   onCopyTable(btn: HTMLElement): void;
   onChangeShare(share: Share): void;
   onChangeTrend(change: { metric?: TrendMetric; dim?: LocalUi["trendDim"] }): void;
@@ -191,7 +192,7 @@ export function ViewStage({
   if (isLoaded(state, "analysis")) {
     return (
       <div {...stageProps()} key="analysis">
-        <AnalysisPresetsPane data={state.data} onGo={onGo} />
+        <AnalysisTabsPane state={state} share={localUi.share} onGo={onGo} onNotice={onNotice} />
         {viewBar("analysis")}
         {dataNotices}
         <AnalysisPane

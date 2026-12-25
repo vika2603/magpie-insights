@@ -1,5 +1,6 @@
 // Data shapes exchanged between the service and the page.
 import type { AccountNames } from "./accountNames.ts";
+import type { AnalysisTabs } from "./analysisTabs.ts";
 import type {
   DimensionId,
   FilterKey,
@@ -780,6 +781,8 @@ interface PageBase {
   ledgerVersion?: number;
   /** The version of magpie's answers the view's data was built from; see VersionResponse. */
   magpieVersion?: number;
+  /** The reader's own tabs, with Analysis. */
+  tabs?: AnalysisTabs;
   /** The version of the automatic review's judgements and the marks (src/server/review.ts), `rv` of a version request. */
   reviewVersion?: number;
   /**

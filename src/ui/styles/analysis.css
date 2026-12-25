@@ -671,7 +671,95 @@ td.aa-cell {
   color: var(--ctl-fg);
 }
 
-/* ---- Phone: 36px targets, presets scroll sideways, and the details stack ---- */
+/* ---- Tabs: the ready-made tables, the reader's own, and the button that keeps the table shown as one more ---- */
+.aa-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  margin-top: 12px;
+}
+.aa-tabs > .view-tabs {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  min-width: 0;
+  margin-top: 0;
+}
+.aa-presets .opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 240px;
+}
+.aa-presets .opt-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.aa-presets .opt > svg {
+  flex: none;
+  margin-right: -4px;
+}
+.aa-tab-add {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--ctl-fg);
+  cursor: pointer;
+}
+.aa-tab-add:hover,
+.aa-tab-add[aria-expanded="true"] {
+  background: var(--pill);
+  color: var(--fg);
+}
+.aa-tab-add.offers {
+  color: var(--accent-ink);
+}
+.aa-tab-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px;
+}
+/* over .pop input, which draws a picker's search field without a box */
+.aa-tab-form > .cfg-input {
+  flex: none;
+  padding: 0 10px;
+  border: 1px solid var(--muted);
+  background: var(--bg);
+}
+.aa-tab-form > .cfg-input:focus {
+  border-color: var(--accent);
+}
+.aa-tab-form > p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.aa-tab-form > p:not(.bad) {
+  color: var(--fg-2);
+}
+.aa-tab-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.aa-tab-acts > button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Phone: 36px targets, the tabs scroll sideways, and the details stack ---- */
 @media (max-width: 720px) {
   .aa-presets .opt,
   .aa-level,
@@ -682,6 +770,19 @@ td.aa-cell {
   }
   .aa-icon {
     width: 36px;
+  }
+  .aa-tabs {
+    margin-top: 8px;
+  }
+  .aa-tabs > .view-tabs {
+    flex-wrap: nowrap;
+  }
+  .aa-tab-add {
+    width: 40px;
+    height: 40px;
+  }
+  .aa-tab-add > span {
+    display: none;
   }
   .tbl.aa-table th .th-sort {
     min-height: 36px;
