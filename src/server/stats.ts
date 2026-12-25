@@ -111,10 +111,12 @@ const providerOf = (tb: RowTable, i: number): string => tb.providerName.at(i) ||
 export const gatewayKeyName = (id: string, name: string): string =>
   id ? name || id.slice(0, 8) : t("(no gateway key)");
 
-/** A row's session in a line: its name, else its folder and the start of its id. */
+/** A session in a line: its name, else its folder and the start of its id. */
+export const sessionName = (tb: RowTable, session: string): string =>
+  tb.titles.sessions.get(session) || [tb.folders.get(session), session.slice(0, 8)].filter(Boolean).join(" · ");
+
 function sessionText(tb: RowTable, i: number): string {
-  const session = tb.session.at(i);
-  return tb.titles.sessions.get(session) || [tb.folder(i), session.slice(0, 8)].filter(Boolean).join(" · ");
+  return sessionName(tb, tb.session.at(i));
 }
 
 export const DIMENSIONS: Record<DimensionId, Dimension> = {
@@ -312,8 +314,8 @@ export function windowOf(ui: FilterState, clock: DayClock, now = Date.now()): Ti
  */
 export type Filters = Readonly<Record<string, string | number | undefined>>;
 
-/** Rows of the table inside the window that match the filters. */
-export function select(tb: RowTable, { start, end }: TimeWindow, filters: Filters = {}): Rows {
+/** Whether a row passes the filters; null where they keep every row. */
+export function rowFilter(filters: Filters): ((tb: RowTable, i: number) => boolean) | null {
   const ids: ((tb: RowTable, i: number) => string)[] = [];
   const passes: ((id: string) => boolean)[] = [];
   for (const k in filters) {
@@ -323,18 +325,25 @@ export function select(tb: RowTable, { start, end }: TimeWindow, filters: Filter
     ids.push(DIMENSIONS[k].id);
     passes.push(pass);
   }
+  if (!ids.length) return null;
+  return (tb, i) => {
+    for (let j = 0; j < ids.length; j++) if (!passes[j](ids[j](tb, i))) return false;
+    return true;
+  };
+}
+
+/** Rows of the table inside the window that match the filters. */
+export function select(tb: RowTable, { start, end }: TimeWindow, filters: Filters = {}): Rows {
+  const passes = rowFilter(filters);
   const lo = tb.lowerBound(start);
   const hi = Math.max(lo, tb.lowerBound(end));
   const idx = new Uint32Array(hi - lo);
-  if (!ids.length) {
+  if (!passes) {
     for (let k = 0; k < idx.length; k++) idx[k] = lo + k;
     return { tb, idx };
   }
   let n = 0;
-  next: for (let i = lo; i < hi; i++) {
-    for (let j = 0; j < ids.length; j++) if (!passes[j](ids[j](tb, i))) continue next;
-    idx[n++] = i;
-  }
+  for (let i = lo; i < hi; i++) if (passes(tb, i)) idx[n++] = i;
   return { tb, idx: idx.subarray(0, n) };
 }
 

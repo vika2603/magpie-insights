@@ -461,6 +461,9 @@ export function AnalysisView({
   );
 
   const [firstCol, ...restCols] = flatCols;
+  // Dates of one year leave it to their tooltips, for more columns to fit.
+  const years = new Set((d.columns ?? []).map((c) => /^\d{4}(?=-\d\d-\d\d)/.exec(c.name)?.[0] ?? ""));
+  const oneYear = years.size === 1 && !years.has("");
   // Where rows do not line up with the baseline they have no change to sort by (the service drops such a sort).
   let changeHead: React.ReactNode = null;
   if (cmp && rowsUnmatched) {
@@ -497,7 +500,7 @@ export function AnalysisView({
         sortHead(
           colSort(c.id),
           <span>
-            <span className="th-name">{dimName(d.colDim, c, Boolean(c.extra))}</span>
+            <span className="th-name">{oneYear ? c.name.slice(5) : dimName(d.colDim, c, Boolean(c.extra))}</span>
             {c.extra && <span className="faint"> {c.extra}</span>}
           </span>,
           `n${MONO_DIMS.includes(d.colDim) && c.id !== OTHER ? " mono" : ""}`,

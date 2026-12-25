@@ -2,6 +2,7 @@
 // adapter (303 redirects) in server.ts both run these, so both transports behave the same.
 import { createHash } from "node:crypto";
 import type { AccountNames } from "../shared/accountNames.ts";
+import type { CacheLoss } from "../shared/cacheLoss.ts";
 import type { ViewId } from "../shared/constants.ts";
 import { FILTERS, REVIEW_CHAT, VIEW_IDS } from "../shared/constants.ts";
 import { fmtRangeName } from "../shared/format.ts";
@@ -50,6 +51,7 @@ import type { Started, TurnContext } from "./ai/turn.ts";
 import { requestContent } from "./archive.ts";
 import type { ViewState } from "./build.ts";
 import { build, ledgerSpans } from "./build.ts";
+import { cacheLoss } from "./cacheLoss.ts";
 import type { ConfigStore } from "./config.ts";
 import { normalizeUrl } from "./config.ts";
 import { exportTable } from "./export.ts";
@@ -129,6 +131,7 @@ export type OpName =
   | "content"
   | "questions"
   | "agents"
+  | "losses"
   | "dashboard"
   | "settings"
   | "test-settings"
@@ -284,6 +287,8 @@ interface CachedView {
 // other entries last for the TTL at most.
 const VIEW_CACHE_MAX = 24;
 const VIEW_CACHE_TTL_MS = 15000;
+const LOSS_CACHE_MAX = 8;
+const LOSS_TTL_MS = 5 * 60_000;
 const LEDGER_ONLY_VIEWS: ReadonlySet<ViewId> = new Set(["analysis"]);
 /** A view asked for when the last poll is older than this polls first, waiting this long at most. */
 const FRESH_MS = 3000;
@@ -565,6 +570,23 @@ export function createOps(options: OpsOptions): Ops {
     await Promise.race([ledger.poll(), new Promise((r) => setTimeout(r, 5000))]);
   };
 
+  /** Cache losses by range and filters: working one out goes through all of the range's rows. */
+  const lossCache = new Map<string, { ledger: Ledger; at: number; found: Promise<CacheLoss> }>();
+  const losses = (q: URLSearchParams): Promise<CacheLoss> => {
+    const now = Date.now();
+    const ctx = viewContext(magpie, ledger, q, now);
+    const key = JSON.stringify(ctx.ui);
+    const hit = lossCache.get(key);
+    if (hit?.ledger === ledger && now - hit.at < LOSS_TTL_MS) return hit.found;
+    const found = cacheLoss(ctx);
+    lossCache.delete(key);
+    // While days are still being read, a range's figures change with each.
+    if (ledger.ready) lossCache.set(key, { ledger, at: now, found });
+    if (lossCache.size > LOSS_CACHE_MAX) lossCache.delete(lossCache.keys().next().value as string);
+    found.catch(() => lossCache.delete(key));
+    return found;
+  };
+
   const table: Record<OpName, Operation> = {
     // A sync asks for everything afresh, whatever the page holds.
     view: async ({ q }) => {
@@ -816,6 +838,8 @@ export function createOps(options: OpsOptions): Ops {
     questions: async ({ q }) => readSession.questions(q),
     // What each agent of a session cost.
     agents: async ({ q }) => readSession.agents(q),
+    // What the range's sessions paid to send again what a cache had held.
+    losses: async ({ q }) => ok(await losses(q)),
 
     // The figures of a dashboard's query-bound panels, read again with the range and filters the reader set: `panels`
     // is a JSON list of each panel's kind and query. A query that cannot be read answers its own error.

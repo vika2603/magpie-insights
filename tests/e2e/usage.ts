@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { RawRequestRow } from "../../src/server/magpie.ts";
 import { DARK_TK, makeMockRows } from "./fixtures.ts";
 import {
   cdp,
@@ -21,7 +22,109 @@ import {
 } from "./harness.ts";
 import { darkTheme, dropPrefixed, fingers, prefixedRows, say, shot, tapOn, themes } from "./helpers.ts";
 
+/**
+ * A model's requests at $4 / $20 a million, cache reads at $0.20 and writes at $5: a dozen that read all their cache
+ * held, and two sessions sent their 400,000 tokens again, one after a ten-minute pause, one on another account.
+ */
+function cacheRows(routeId: number, now: number): RawRequestRow[] {
+  const row = (i: number, min: number, session: string, read: number, written: number, account = "one@example.com") => {
+    const out = 200 + (i % 7) * 60;
+    return {
+      route_id: routeId + i,
+      t: new Date(now - min * 60_000).toISOString(),
+      provider: "claude",
+      providerName: "Claude",
+      providerAccount: account,
+      agent: "claude-code",
+      agentName: "Claude Code",
+      callerKeyId: "k1",
+      callerKeyName: "alpha-key",
+      model: "e2e-cached-model",
+      session,
+      in: 4,
+      out,
+      cache_read: read,
+      cache_write: written,
+      cost: (4 + 1.25 * written) * 4e-6 + out * 20e-6 + read * 0.2e-6,
+      priced: true,
+      status: 200,
+      ms: 2000,
+    };
+  };
+  return [
+    ...Array.from({ length: 12 }, (_, i) => row(i, 300 - i, "e2e-steady", 20_000 + i * 700, 500 + (i % 3) * 90)),
+    row(12, 200, "e2e-paused", 380_000, 20_000),
+    row(13, 190, "e2e-paused", 0, 401_000),
+    row(14, 100, "e2e-moved", 380_000, 20_000),
+    row(15, 98, "e2e-moved", 0, 401_000, "two@example.com"),
+    row(16, 97, "e2e-steady", 30_000, 500),
+  ];
+}
+
 export function registerUsageTests(): void {
+  test("Usage says what was paid again for cached context, by cause with what to do, and leads to the sessions that lost the most; a range that lost nothing says so", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now();
+    ledger.merge(cacheRows(88_000, now));
+    // Ranges no other test asks for: the service keeps what it worked out for one a few minutes.
+    const url = (hours: number, more = "") =>
+      `http://127.0.0.1:${pluginPort}/?view=usage&period=hours&hours=${hours}&model=e2e-cached-model${more}`;
+    try {
+      for (const [width, hours, more] of [
+        [1316, 31, "&lang=en&theme=light"],
+        [390, 32, `&lang=zh&theme=dark&tk=${encodeURIComponent(DARK_TK)}`],
+      ] as const) {
+        await setViewport(width, 900, width < 600);
+        await goto(url(hours, more));
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".loss-cause"))`));
+        const card = await evalIn<{ sum: string; causes: string[][]; wide: boolean }>(`(() => {
+          const card = document.querySelector(".loss-card");
+          return {
+            sum: card.querySelector(".loss-sum b").innerText,
+            causes: [...card.querySelectorAll(".loss-causes > li")].map((x) =>
+              [".loss-name", ".loss-cost", ".loss-advice"].map((c) => x.querySelector(c).innerText)),
+            wide: card.scrollWidth > card.clientWidth,
+          };
+        })()`);
+        // 400,000 tokens written at $5 a million where reading them costs $0.20, twice.
+        assert.equal(card.sum, "$3.84");
+        assert.deepEqual(
+          card.causes.map((c) => c[1]),
+          ["$1.92", "$1.92"],
+        );
+        assert.equal(card.wide, false);
+        const names = card.causes.map((c) => c[0]).sort();
+        const advice = card.causes.map((c) => c[2]).join("\n");
+        if (width === 1316) {
+          assert.deepEqual(names, [
+            "Moved to another account while the last one still served",
+            "Paused for over 5 minutes, and the cache lapsed",
+          ]);
+          assert.match(advice, /saved ≈ \$1\.92 and cost ≈ \$[\d.]+ more to write: set ENABLE_PROMPT_CACHING_1H=1/);
+          assert.match(advice, /set Stays to Session/);
+        } else assert.deepEqual(names, ["停顿超过 5 分钟，缓存过期", "换到了别的账号，而原账号仍可用"].sort());
+        await shot(`cache-loss-${width}`);
+      }
+      await evalIn(`[...document.querySelectorAll(".loss-cause")].find((x) => x.innerText.includes("5 分钟")).click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".loss-session"))`));
+      await evalIn(`document.querySelector(".loss-session").click()`);
+      await waitFor(() => evalIn<boolean>(`location.search.includes("view=requests")`));
+      assert.match(await evalIn<string>("location.search"), /session=e2e-paused/);
+
+      await setViewport(1316, 900, false);
+      await goto(
+        `http://127.0.0.1:${pluginPort}/?view=usage&period=hours&hours=33&session=e2e-steady&lang=en&theme=light`,
+      );
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".loss-none"))`));
+      assert.match(await evalIn<string>(`document.querySelector(".loss-none").innerText`), /^Nothing/);
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      ledger.drop(now - 24 * 3600_000, now + 1, routeIn(88_000, 88_100));
+    }
+  });
+
   test("the cost tile's popover projects the month's spend to its end on one line, and says what the projection rests on", async () => {
     clearErrors();
     for (const [width, lang, words] of [

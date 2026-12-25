@@ -539,6 +539,8 @@ export function registerShellTests(): void {
         window.fetch = (url, init) =>
           fetch(url, init).then((res) => {
             const q = new URL(String(url), location.href).searchParams;
+            // Usage's cache card asks for its own figures.
+            if (q.get("format") === "cache-loss") return res;
             res.clone().json().then(
               (body) => window.__asks.push({ format: q.get("format"), ls: q.get("ls"), lists: "lists" in body, changed: body.changed }),
               () => {},

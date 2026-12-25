@@ -218,12 +218,12 @@ function NowBox({
             <span className="advice none">
               <CheckIcon />
             </span>
-            <b>{t("Nothing needs you right now")}</b>
+            <b>{t("No failure needs you right now")}</b>
             <span className="grow" />
             {checked}
           </div>
           <div className="fail-calm-sub">
-            {t("Accounts and gateway keys are fine; the failures below need nothing from you.")}
+            {t("No account or gateway key keeps failing; the failures below need nothing from you.")}
           </div>
         </div>
       )}

@@ -27,6 +27,7 @@ import {
 import { EmptyRow, PhoneFigs, SortTh, TableScroll, Th } from "../components/Table";
 import { fmtChange, fmtClock, fmtCompact, fmtCount, fmtMetric, fmtModelList, fmtMoney, fmtMs, fmtPct } from "../format";
 import type { KeySort, LocalUi, TrendMetric, UrlChanges } from "../urlState";
+import { CacheLossCard } from "./CacheLossCard";
 import { splitOf, UsageTrend } from "./UsageTrend";
 
 export interface UsageViewProps {
@@ -432,6 +433,8 @@ export function UsageView({
         onShowTip={onShowTip}
         onHideTip={onHideTip}
       />
+
+      {state.filter && <CacheLossCard version={d} filter={state.filter} cost={k.cost} onGo={onGo} />}
 
       {d.key ? (
         <KeyDetailSection keyDetail={d.key} onGo={onGo} onOpenSettings={onOpenSettings} />

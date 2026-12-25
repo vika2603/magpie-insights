@@ -183,10 +183,10 @@ export function registerFailuresTests(): void {
               lines: tops.size,
             };
           })()`);
-          assert.ok(quiet.text.includes(say(lang, "Nothing needs you right now")), `${at}: ${quiet.text}`);
+          assert.ok(quiet.text.includes(say(lang, "No failure needs you right now")), `${at}: ${quiet.text}`);
           assert.ok(
             quiet.text.includes(
-              say(lang, "Accounts and gateway keys are fine; the failures below need nothing from you."),
+              say(lang, "No account or gateway key keeps failing; the failures below need nothing from you."),
             ),
             at,
           );

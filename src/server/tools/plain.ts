@@ -69,6 +69,8 @@ export function describeToolCall(name: string, args: ToolArgs, label: string): s
   switch (name) {
     case "query_usage":
       return t("Read the usage summary · {scope}", { scope: scope(args) });
+    case "analyze_cache_loss":
+      return t("Work out what cache misses cost · {scope}", { scope: scope(args) });
     case "pivot_usage":
       return str(args.col)
         ? t("Read {metric} by {row} and {col} · {scope}", {

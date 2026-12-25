@@ -16,7 +16,8 @@ import type {
   ViewLink,
 } from "../../shared/types";
 import { accountLabel, accountTip } from "../accountNames";
-import { call, failureMessage, knownMode, mode } from "../transport";
+import { call, failureMessage } from "../transport";
+import { useFetchMode } from "../useFetchMode";
 import { useSize } from "../useSize";
 import { openText } from "../viewName";
 import { ChartBody, useChartHover } from "./ChartView";
@@ -117,15 +118,6 @@ function chipsOf(panels: readonly DashboardPanel[], keyNames: Readonly<Record<st
     }
   }
   return [...out.values()];
-}
-
-/** Whether this page reaches the service by fetch, which reading a dashboard again needs; false until known. */
-function useFetchMode(): boolean {
-  const [known, setKnown] = useState(knownMode);
-  useEffect(() => {
-    if (!known) void mode().then(setKnown);
-  }, [known]);
-  return known === "fetch";
 }
 
 const isChartKind = (kind: string): boolean => (VISUAL_KINDS as readonly string[]).includes(kind);

@@ -12,7 +12,7 @@ import { FILTERS } from "../src/shared/constants.ts";
 async function pageModule() {
   const out = await esbuild.build({
     stdin: {
-      contents: `export { requestedFilter } from "./src/ui/urlState.ts"; export { firstDay } from "./src/ui/format.ts";`,
+      contents: `export { filterParams, requestedFilter } from "./src/ui/urlState.ts"; export { firstDay } from "./src/ui/format.ts";`,
       resolveDir: fileURLToPath(new URL("..", import.meta.url)),
       loader: "ts",
     },
@@ -26,7 +26,7 @@ async function pageModule() {
 }
 
 test("the range and filters a page asks for read as the service reads them, down to the range's first day", async () => {
-  const { requestedFilter, firstDay } = await pageModule();
+  const { filterParams, requestedFilter, firstDay } = await pageModule();
   for (const at of ["2026-12-04T10:30:00", "2026-12-04T19:30:00"]) {
     const now = new Date(at).getTime();
     for (const query of [
@@ -52,6 +52,8 @@ test("the range and filters a page asks for read as the service reads them, down
       assert.equal(firstDay(page, now), start ? localDate(0, start, LOCAL_CLOCK) : "", `${at} ${query}`);
       assert.equal(page.range, ui.range, query);
       for (const k of FILTERS) assert.equal(page[k], ui[k], `${query}: ${k}`);
+      // A card that reads more for the view shown asks for the same range and filters.
+      assert.deepEqual(parseFilter(filterParams(ui), LOCAL_CLOCK, now).ui, ui, query);
     }
   }
 });

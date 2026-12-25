@@ -695,13 +695,16 @@ function FailuresPanel({
             {t("Most: {cause} · {counts}", {
               cause: t(CAUSES[top.cause].label),
               counts: countsText({ failed: top.failed, blocked: top.blocked, canceled: 0, rescued: 0 }),
-            })}{" "}
+            })}
+            {"\u00a0"}
             <span aria-hidden="true">›</span>
           </button>
         )}
         {f.answeredByOther && (
           <button type="button" className="text hub-link hub-swapped" onClick={() => onGo(ANSWERED_BY_OTHER)}>
-            {answeredByOtherText(f.answeredByOther)} <span aria-hidden="true">›</span>
+            {answeredByOtherText(f.answeredByOther)}
+            {"\u00a0"}
+            <span aria-hidden="true">›</span>
           </button>
         )}
       </div>
@@ -748,7 +751,8 @@ function SessionsPanel({
               name: sessionName(top),
               cost: fmtMoney(top.cost),
               n: fmtCount(top.calls),
-            })}{" "}
+            })}
+            {"\u00a0"}
             <span aria-hidden="true">›</span>
           </button>
         )}

@@ -91,10 +91,16 @@ export function fmtUntil(iso: string | null | undefined): string {
   return t("in {n}d", { n: Math.round(h / 24) });
 }
 
+/** Seconds from which fmtMs gives minutes and seconds. */
+const IN_MINUTES = 120;
+
 export function fmtMs(n: number | null | undefined): string {
   if (missing(n)) return "—";
   const v = Number(n);
-  return v >= 1000 ? t("{n}s", { n: (v / 1000).toFixed(v >= 10000 ? 0 : 1) }) : t("{n} ms", { n: Math.round(v) });
+  if (v < 1000) return t("{n} ms", { n: Math.round(v) });
+  const s = Math.round(v / 1000);
+  if (s >= IN_MINUTES) return t("{m}m {s}s", { m: Math.floor(s / 60), s: s % 60 });
+  return t("{n}s", { n: v >= 10000 ? s : (v / 1000).toFixed(1) });
 }
 
 /** An estimate in dollars: without cents from $100 on, where they would claim a precision it does not have. */

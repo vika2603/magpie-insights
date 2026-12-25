@@ -4,7 +4,7 @@ import { SHARES, type Share } from "../shared/analysisTable";
 import { isCause } from "../shared/causes";
 import { API_DIMS, type ApiDim, FILTERS, PERIOD_NAMES, TREND_METRICS, type TrendMetric } from "../shared/constants";
 import { formatFilterValue, parseFilterValue } from "../shared/filters";
-import { APPEARANCE_PARAMS, resolveView, UI_PARAMS } from "../shared/params";
+import { APPEARANCE_PARAMS, rangeParams, resolveView, UI_PARAMS } from "../shared/params";
 import type { FilterState, ViewLink } from "../shared/types";
 import { ACCOUNT_SORTS, type AccountSort, KEY_TABS, type KeyTab } from "./accountsOrder";
 import { ACCT_STATES, RANGE_PARAMS } from "./constants";
@@ -272,6 +272,13 @@ export function requestedFilter(q: URLSearchParams): FilterState {
     if (spec) f[k] = formatFilterValue(spec.values, spec.exclude);
   }
   return f;
+}
+
+/** The range and filters of a view as a page URL asks for them: requestedFilter the other way round. */
+export function filterParams(f: FilterState): URLSearchParams {
+  const q = new URLSearchParams(rangeParams(f) ?? {});
+  for (const k of FILTERS) if (f[k]) q.set(k, f[k]);
+  return q;
 }
 
 /** Range and filters an AI question is scoped to: only when the page has a filter or `scoped`. */

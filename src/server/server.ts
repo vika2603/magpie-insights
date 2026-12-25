@@ -121,6 +121,7 @@ const FETCH_OPS: Record<string, OpName> = {
   session: "session",
   "session-questions": "questions",
   "session-agents": "agents",
+  "cache-loss": "losses",
   "request-content": "content",
   "ai-dashboard": "dashboard",
   settings: "settings",

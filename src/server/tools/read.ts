@@ -9,6 +9,7 @@ import type { FilterSpec } from "../../shared/filters.ts";
 import { formatFilterValue, onlyFilterValue, parseFilterValue } from "../../shared/filters.ts";
 import { msg, t } from "../../shared/i18n.ts";
 import type { FilterState } from "../../shared/types.ts";
+import { cacheLoss } from "../cacheLoss.ts";
 import type { AccountLookup, AccountRefs, SeenAccount } from "../lookup.ts";
 import { accountRefs, currentNames, loadLookup, resolveKey, traceAccount } from "../lookup.ts";
 import type { Magpie } from "../magpie.ts";
@@ -300,6 +301,45 @@ const queryUsage = defineReadTool({
       requests: res.kpi?.requests ?? 0,
       errors: res.kpi?.failedRequests ?? 0,
     }),
+  shownIn: async (args, toolCtx) => viewLink(await viewContext(args, toolCtx), { view: "usage" }),
+});
+
+const analyzeCacheLoss = defineReadTool({
+  name: "analyze_cache_loss",
+  kind: "read",
+  label: msg("Work out what cache misses cost"),
+  schema: toolSchema(
+    "analyze_cache_loss",
+    "What the sessions of a time range paid, in dollars, to send context again that a prompt cache had held, by cause: lapsed5m / lapsed1h (the session paused for longer than its cache is kept), model (it changed model), moved (it went to another account though the last one still served others: magpie's routing setting Stays decides this), gone (the last account failed or stopped serving), unread (same account and model; the records do not tell why). Each cause names the sessions that lost the most. hourCache compares, by agent, what keeping its cache an hour instead of 5 minutes would have saved with what its writes would have cost more. Use it for why the cache hit rate is low or how to spend less.",
+    { type: "object", properties: USAGE_FILTER_PROPERTIES },
+  ),
+  async execute(args, toolCtx) {
+    const ctx = await viewContext(args, toolCtx);
+    const found = await cacheLoss(ctx);
+    return {
+      scope: scopeOf(ctx),
+      lostUsd: round(found.lost, 2),
+      requests: found.requests,
+      causes: found.causes.map((c) => ({
+        cause: c.cause,
+        lostUsd: round(c.lost, 2),
+        requests: c.requests,
+        sessions: c.sessions,
+        topSessions: c.top.map((s) => ({
+          id: s.id,
+          name: s.name,
+          agent: s.agent,
+          gatewayKey: s.key || undefined,
+          lostUsd: round(s.lost, 2),
+          requests: s.requests,
+        })),
+      })),
+      hourCache: found.hour.map((h) => ({ agent: h.agent, savedUsd: round(h.saved, 2), extraUsd: round(h.extra, 2) })),
+      byDay: found.days.map((d) => ({ day: d.day, lostUsd: round(d.lost, 2) })),
+    };
+  },
+  summarize: (res) =>
+    t("{cost} lost over {n} {n:request|requests}", { cost: `$${res.lostUsd ?? 0}`, n: res.requests ?? 0 }),
   shownIn: async (args, toolCtx) => viewLink(await viewContext(args, toolCtx), { view: "usage" }),
 });
 
@@ -954,6 +994,7 @@ const readMagpieLog = defineReadTool({
 export const READ_TOOL_SPECS: readonly ReadToolSpec[] = [
   queryUsage,
   pivotUsage,
+  analyzeCacheLoss,
   inspectSessions,
   getLiveTrace,
   listMagpieConfig,

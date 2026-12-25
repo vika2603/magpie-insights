@@ -2,6 +2,7 @@
 // and the page's view cache both key a view by the remaining parameters (`viewDataKey`), so they agree
 // on when two URLs show the same data.
 import { DEFAULT_VIEW, FILTERS, VIEW_IDS, type ViewId } from "./constants.ts";
+import type { FilterState } from "./types.ts";
 
 /**
  * Parameters only Usage reads: its data parameters `open` (an expanded key row) and `trend` (a split by another
@@ -18,6 +19,15 @@ export function resolveView(q: URLSearchParams): ViewId {
   const asked = q.get("view") || "overview";
   if (asked === "overview" && USAGE_PARAMS.some((k) => q.get(k))) return "usage";
   return (VIEW_IDS as readonly string[]).includes(asked) ? (asked as ViewId) : DEFAULT_VIEW;
+}
+
+/** The range of `f` as the page's address names it; null for N whole days, which it has no name for. */
+export function rangeParams(f: FilterState): Record<string, string> | null {
+  if (f.range === "days") return null;
+  if (f.range === "hours") return { period: "hours", hours: String(f.hours) };
+  if (f.range !== "custom") return { period: f.range };
+  const { from = "", to = "", fromAt = "", toAt = "" } = f;
+  return { period: "custom", from, to, ...(fromAt ? { fromAt } : {}), ...(toAt ? { toAt } : {}) };
 }
 
 /**

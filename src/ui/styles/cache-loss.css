@@ -1,0 +1,171 @@
+/* What was paid again for cached context: the sum with its days at the left, the causes with their share at the right. */
+.loss-card {
+  container-type: inline-size;
+}
+.loss-card.stale > :not(.subscription-head) {
+  opacity: 0.45;
+}
+.loss-wait {
+  min-height: 210px;
+  padding: 10px 0;
+  color: var(--fg-2);
+}
+.loss-none {
+  padding: 4px 0;
+  color: var(--fg-2);
+}
+.loss-body {
+  display: grid;
+  grid-template-columns: minmax(150px, 200px) minmax(0, 1fr);
+  gap: 8px 32px;
+}
+.loss-sum {
+  display: flex;
+  flex-direction: column;
+  padding-top: 4px;
+  color: var(--fg-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.loss-sum > b {
+  color: var(--fg);
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.loss-days {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px 0;
+  max-width: 260px;
+  margin-top: 14px;
+  font-size: 11px;
+}
+.loss-days > div {
+  display: flex;
+  grid-column: 1 / -1;
+  height: 44px;
+  border-bottom: 1px solid var(--line-2);
+}
+.loss-days i {
+  display: flex;
+  flex: 1 1 0;
+  align-items: flex-end;
+  padding: 0 0.5px;
+}
+.loss-days i > b {
+  width: 100%;
+  min-height: 1px;
+  border-radius: 1.5px 1.5px 0 0;
+  background: var(--accent);
+}
+.loss-days i:hover > b {
+  background: var(--fg);
+}
+.loss-days > span:last-child {
+  text-align: right;
+}
+.loss-causes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.loss-causes > li {
+  padding: 5px 0;
+}
+.loss-causes > li + li {
+  border-top: 1px solid var(--line-2);
+}
+.loss-cause,
+.loss-session {
+  display: grid;
+  align-items: center;
+  gap: 2px 10px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+.loss-cause {
+  grid-template-columns: 12px minmax(0, 1fr) minmax(70px, 24%) 3em 5.5em;
+  min-height: 24px;
+}
+.loss-cause > .loss-name {
+  font-weight: 600;
+}
+.loss-cause:hover > .loss-name,
+.loss-session:hover > .loss-name {
+  text-decoration: underline;
+}
+.loss-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.loss-bar > b {
+  display: block;
+  min-width: 2px;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.loss-share,
+.loss-cost {
+  text-align: right;
+  white-space: nowrap;
+}
+.loss-share,
+.loss-agent {
+  color: var(--fg-2);
+}
+.loss-advice {
+  margin: 0;
+  padding-left: 22px;
+  color: var(--fg-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.loss-sessions {
+  margin: 6px 0 4px 22px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--card-2);
+}
+.loss-session {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 16em) 6em 5.5em;
+  min-height: 24px;
+}
+.loss-session > .loss-name,
+.loss-agent {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.loss-sessions > .loss-advice {
+  padding-left: 0;
+}
+@container (max-width: 640px) {
+  .loss-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .loss-cause {
+    grid-template-columns: 12px minmax(0, 1fr) 3em 5.5em;
+  }
+  .loss-bar,
+  .loss-agent {
+    display: none;
+  }
+  .loss-session {
+    grid-template-columns: minmax(0, 1fr) 6em 5.5em;
+  }
+  .loss-sessions {
+    margin-left: 0;
+  }
+}

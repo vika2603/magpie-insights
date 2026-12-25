@@ -528,7 +528,7 @@ button.hub-head:hover {
 }
 .hub-bar .ai-vis-bar-row {
   display: grid;
-  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) minmax(48px, 24%) 3.2em;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) minmax(48px, 16%) 3.2em;
   align-items: center;
   column-gap: 8px;
 }

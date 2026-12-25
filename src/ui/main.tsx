@@ -8,6 +8,7 @@ import "./styles/header.css";
 import "./styles/filter-bar.css";
 import "./styles/figures.css";
 import "./styles/tables.css";
+import "./styles/cache-loss.css";
 import "./styles/controls.css";
 import "./styles/failures.css";
 import "./styles/requests.css";
