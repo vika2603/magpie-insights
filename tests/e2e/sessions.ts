@@ -808,6 +808,7 @@ export function registerSessionsTests(): void {
     const i = Array.from({ length: tb.n }, (_, k) => k).find((k) => tb.session.at(k) === "sess-beta-01") ?? -1;
     const begun = new Date(tb.t[i]).toISOString();
     const dir = path.join(tmpDir, "request-archive", begun.slice(0, 10));
+    const stub = magpieStub as unknown as { routeRecord?: (...args: number[]) => Promise<unknown> };
     const turn = `document.querySelector(".sp .sp-turn")`;
     const notes = () =>
       evalIn<string>(`[...document.querySelectorAll(".sp-turn-more .rc-note")].map((x) => x.textContent).join(" ")`);
@@ -823,6 +824,42 @@ export function registerSessionsTests(): void {
         await evalIn<string>(`document.querySelector(".sp-turn-more .req-facts").textContent`),
         new RegExp(`Route number ${tb.routeId[i] || "—"}.*Input.*Output`),
       );
+      if (tb.routeId[i]) {
+        const seat = (who: string, more = {}) => ({ model: "codex/m", name: "ChatGPT", who, ...more });
+        let asked: number[] = [];
+        stub.routeRecord = async (...args: number[]) => {
+          asked = args;
+          return {
+            route: {
+              affinity: { kept: false, why: "spent" },
+              tries: [
+                seat("first@example.com", { done: true, status: 429, error: "usage limit reached", ms: 800 }),
+                seat("second@example.com", { done: true, status: 200, ms: 2400 }),
+              ],
+              order: [seat("first@example.com", { used: 97 }), seat("second@example.com", { used: 12 })],
+              left: [seat("third@example.com", { why: "usage_cap" })],
+            },
+          };
+        };
+        await evalIn(`${fold("Why this account")}.click()`);
+        await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".rr-seats > li").length === 3`));
+        assert.deepEqual(asked, [tb.routeId[i], Math.floor(tb.t[i] / 1000) * 1000]);
+        assert.equal(
+          await evalIn<string>(`document.querySelector(".rr-why").textContent`),
+          "The account that answered before had used up its quota.",
+        );
+        assert.deepEqual(
+          await evalIn<string[]>(
+            `[...document.querySelectorAll(".rr-seats > li")].map((x) => [...x.children].map((c) => c.textContent).join(" | "))`,
+          ),
+          [
+            "ChatGPT · first@example.com | 97% used | failed: usage limit reached",
+            "ChatGPT · second@example.com | 12% used | answered in 2.4s",
+            "ChatGPT · third@example.com |  | left out: at the usage cap you set",
+          ],
+        );
+        await shot("request-route");
+      }
       await evalIn(`${turn}.click()`);
       assert.equal(await evalIn<number>(`document.querySelectorAll(".sp-turn-more").length`), 0);
 

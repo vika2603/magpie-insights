@@ -19,6 +19,7 @@ import { fmtCompact, fmtCount } from "../format";
 import { call, failureMessage } from "../transport";
 import { CopyIcon, ExpandCaret } from "./Icons";
 import { CopyText } from "./MarkdownView";
+import { RequestRoute } from "./RequestRoute";
 import { toolSummary } from "./sessionRows";
 import "../styles/request-content.css";
 
@@ -371,14 +372,18 @@ export function RequestContent({ route, time, ms, session }: Named) {
 
   if (!got)
     return (
-      <div className="rc" role="status" aria-label={t("Loading…")}>
-        <span className="skeleton rc-awaited" />
-        <span className="skeleton rc-awaited" />
+      <div className="rc">
+        <RequestRoute route={route} time={time} />
+        <div className="rc" role="status" aria-label={t("Loading…")}>
+          <span className="skeleton rc-awaited" />
+          <span className="skeleton rc-awaited" />
+        </div>
       </div>
     );
   const { exchange, exchangeWhy, request, response, why } = got;
   return (
     <div className="rc">
+      <RequestRoute route={route} time={time} />
       {exchange && <Exchange x={exchange} />}
       {exchangeWhy && !request && <p className="rc-note">{whyNoExchange(exchangeWhy)}</p>}
       {request && (

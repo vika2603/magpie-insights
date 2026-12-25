@@ -371,6 +371,27 @@ export interface SessionRouteResponse {
   session?: string;
 }
 
+/** An account, key or provider in a route's record, by `<provider>/<model>` and, for an account, `<provider>/<id>`. */
+export interface RouteRecordSeat {
+  model?: string;
+  /** Its provider's name, and the account's or key's own. */
+  name?: string;
+  who?: string;
+  account?: string;
+  used?: number;
+  rest?: { until?: string; why?: string } | null;
+  /** Of one left out: why. */
+  why?: string;
+}
+
+/** One request's routing (/v1/magpie/route?id=). */
+export interface RouteRecord {
+  affinity?: { kept?: boolean; why?: string } | null;
+  tries?: (RouteRecordSeat & { done?: boolean; status?: number; fail?: string; error?: string; ms?: number })[];
+  order?: RouteRecordSeat[] | null;
+  left?: RouteRecordSeat[] | null;
+}
+
 /** A running route of /v1/magpie/route-events/snapshot. */
 export interface RouteEvent {
   id?: string;
@@ -947,6 +968,11 @@ export class Magpie {
   /** A session's latest route (GET /v1/magpie/route?session=); not cached. */
   sessionRoute(session: string): Promise<SessionRouteResponse> {
     return this.fetchJson(`route?session=${encodeURIComponent(session)}`, false);
+  }
+
+  /** The routing of the request `id` made at `at` ms (GET /v1/magpie/route?id=), a 404 once it is gone; not cached. */
+  routeRecord(id: number, at: number): Promise<{ route?: RouteRecord | null }> {
+    return this.fetchJson(`route?id=${id}&at=${Math.floor(at / 1000)}`, false);
   }
 
   /** The routes running now, each try's attempt and phase (GET /v1/magpie/route-events/snapshot); not cached. */

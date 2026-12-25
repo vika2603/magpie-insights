@@ -57,11 +57,12 @@ import { normalizeUrl } from "./config.ts";
 import { exportTable } from "./export.ts";
 import type { LastSeen } from "./lastSeen.ts";
 import type { Ledger } from "./ledger.ts";
-import { currentNames } from "./lookup.ts";
+import { currentNames, loadLookup } from "./lookup.ts";
 import type { MagpieSource } from "./magpie.ts";
 import { ApiError, Magpie, TextError } from "./magpie.ts";
 import { uiBuild } from "./page.ts";
 import { RecordingIndex } from "./recordings.ts";
+import { requestRoute } from "./requestRoute.ts";
 import { Review } from "./review.ts";
 import { createAskedReader } from "./sessions/asked.ts";
 import { createMagpieSessions } from "./sessions/magpie.ts";
@@ -129,6 +130,7 @@ export type OpName =
   | "export"
   | "session"
   | "content"
+  | "route"
   | "questions"
   | "agents"
   | "losses"
@@ -832,6 +834,18 @@ export function createOps(options: OpsOptions): Ops {
         readSession.exchange({ session: q.get("session") || "", route, time, ms }),
       ]);
       return ok({ ...sentAs, ...exchange });
+    },
+
+    // Why a request went to the account it did, by magpie's record of its routing.
+    route: async ({ q }) => {
+      const [id, at] = [Number(q.get("route")), Date.parse(q.get("time") || "")];
+      if (!Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(at))
+        return ok({ error: "route and time are needed" }, 400);
+      try {
+        return ok(await requestRoute(magpie, await loadLookup(magpie), { id, at }));
+      } catch (e) {
+        return ok({ error: safeErrorMessage(e) }, 502);
+      }
     },
 
     // A session's questions, each with what the requests made for it cost.
