@@ -210,7 +210,7 @@ export function SessionsBrowser({ data: d, stats, sorting, sid, at, ...rest }: R
       <CardNote
         text={
           goesOn
-            ? t("Figures are of this range, and for sessions before it of all their requests")
+            ? t("Sessions of this range count its requests only; earlier ones count all of theirs")
             : t("Sessions of this range, with their figures in it")
         }
       />

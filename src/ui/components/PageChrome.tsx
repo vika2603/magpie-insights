@@ -283,12 +283,12 @@ export function PageFooter({ source, ledger }: { source: string; ledger?: Ledger
     <p className="foot">
       {t("Data from {source}", { source })}
       {ledger &&
-        ` · ${t("Stored locally: last {days}d, {rows} req (since {date}), last sync: {time}", {
+        ` · ${t("Stored locally: last {days}d, {rows} req (since {date})", {
           days: ledger.keepDays,
           rows: fmtCount(ledger.rows),
           date: ledger.oldest,
-          time: syncedTime,
         })}`}
+      {syncedTime && ` · ${t("Last sync {time}", { time: syncedTime })}`}
       {ledger?.error && (
         <>
           {" · "}

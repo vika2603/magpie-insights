@@ -238,7 +238,7 @@ export function registerAiPageTests(): void {
           marks: 1,
           del: said(lang, "Delete {title}", { title: sideTitle(0) }),
           search: said(lang, "Search chat history"),
-          subButtons: ["", said(lang, "New chat"), said(lang, "Data packet")],
+          subButtons: ["", said(lang, "New chat"), said(lang, "Copy for another AI")],
         },
         look,
       );

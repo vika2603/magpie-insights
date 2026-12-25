@@ -41,12 +41,12 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
           {snapshot.packetText && (
             <section className="subscription-card">
               <div className="subscription-head">
-                <b>{t("Diagnostic packet")}</b>
+                <b>{t("Summary for another AI")}</b>
                 <span className="grow" />
                 <button
                   type="button"
                   className="text"
-                  onClick={(e) => actions.copyText(snapshot.packetText, e.currentTarget, t("Diagnostic packet"))}
+                  onClick={(e) => actions.copyText(snapshot.packetText, e.currentTarget, t("Summary for another AI"))}
                 >
                   {t("Copy")}
                 </button>

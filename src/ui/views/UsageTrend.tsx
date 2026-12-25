@@ -112,7 +112,7 @@ function TrendNote({ d, reading }: { d: UsageData; reading: UsualReading | null 
           }
         >
           <i aria-hidden="true" />
-          {t("Usually (middle half)")}
+          {t("Usual range")}
         </span>
       )}
     </p>

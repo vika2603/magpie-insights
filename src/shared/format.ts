@@ -62,6 +62,8 @@ export function fmtChange(ratio: number, digits = 0): string {
 
 export function fmtPct(v: number | null | undefined, digits = 1): string {
   if (missing(v)) return "—";
+  const least = 10 ** -digits;
+  if (v > 0 && v * 100 < least / 2) return `<${least}%`;
   return `${(v * 100).toFixed(digits)}%`;
 }
 

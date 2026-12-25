@@ -44,7 +44,7 @@ export function registerShellTests(): void {
         };
       })()`);
       await evalIn(
-        `[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Data packet").click()`,
+        `[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Copy for another AI").click()`,
       );
       const copied = await waitFor(() => evalIn<string>(`window.__copied || ""`));
       assert.match(copied, /^Here is the aggregated stats summary \(JSON\) from the magpie gateway\./);

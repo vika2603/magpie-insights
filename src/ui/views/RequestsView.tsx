@@ -264,7 +264,7 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
       {k.overheadShare !== null && (
         <span>
           <b>{fmtPct(k.overheadShare, 0)}</b>
-          {t("System + tool prompt share")}
+          {t("System prompt and tools, of the input")}
         </span>
       )}
     </div>

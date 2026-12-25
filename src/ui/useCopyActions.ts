@@ -66,7 +66,7 @@ export function useCopyActions({
       }
       try {
         const out = await call<{ prompt: string }>("ai-packet", scopeParams(queryRef.current));
-        copyText(out.prompt, btn, t("Diagnostic packet"));
+        copyText(out.prompt, btn, t("Summary for another AI"));
       } catch (e) {
         const message = failureMessage(e);
         if (message) showToast(t("Failed to generate data packet: {message}", { message }));

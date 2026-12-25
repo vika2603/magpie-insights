@@ -78,12 +78,24 @@ export function registerUsageTests(): void {
         await setViewport(width, 900, width < 600);
         await goto(url(hours, more));
         await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".loss-cause"))`));
+        // Folded, a cause is a line; opened, it says what to do.
+        assert.equal(await evalIn<number>(`document.querySelectorAll(".loss-advice").length`), 0);
+        const advice: string[] = [];
+        for (const i of [0, 1]) {
+          await evalIn(`document.querySelectorAll(".loss-cause")[${i}].click()`);
+          await waitFor(() =>
+            evalIn<boolean>(
+              `document.querySelectorAll(".loss-causes > li")[${i}].querySelector(".loss-advice") !== null`,
+            ),
+          );
+          advice.push(await evalIn<string>(`document.querySelector(".loss-advice").innerText`));
+        }
         const card = await evalIn<{ sum: string; causes: string[][]; wide: boolean }>(`(() => {
           const card = document.querySelector(".loss-card");
           return {
             sum: card.querySelector(".loss-sum b").innerText,
             causes: [...card.querySelectorAll(".loss-causes > li")].map((x) =>
-              [".loss-name", ".loss-cost", ".loss-advice"].map((c) => x.querySelector(c).innerText)),
+              [".loss-name", ".loss-cost"].map((c) => x.querySelector(c).innerText)),
             wide: card.scrollWidth > card.clientWidth,
           };
         })()`);
@@ -95,19 +107,28 @@ export function registerUsageTests(): void {
         );
         assert.equal(card.wide, false);
         const names = card.causes.map((c) => c[0]).sort();
-        const advice = card.causes.map((c) => c[2]).join("\n");
         if (width === 1316) {
           assert.deepEqual(names, [
             "Moved to another account while the last one still served",
             "Paused for over 5 minutes, and the cache lapsed",
           ]);
-          assert.match(advice, /saved ≈ \$1\.92 and cost ≈ \$[\d.]+ more to write: set ENABLE_PROMPT_CACHING_1H=1/);
-          assert.match(advice, /set Stays to Session/);
+          assert.match(
+            advice.join("\n"),
+            /saved ≈ \$1\.92 and cost ≈ \$[\d.]+ more to write: set ENABLE_PROMPT_CACHING_1H=1/,
+          );
+          assert.match(advice.join("\n"), /Each account has a cache of its own/);
         } else assert.deepEqual(names, ["停顿超过 5 分钟，缓存过期", "换到了别的账号，而原账号仍可用"].sort());
         await shot(`cache-loss-${width}`);
       }
-      await evalIn(`[...document.querySelectorAll(".loss-cause")].find((x) => x.innerText.includes("5 分钟")).click()`);
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".loss-session"))`));
+      await evalIn(`(() => {
+        const cause = [...document.querySelectorAll(".loss-cause")].find((x) => x.innerText.includes("5 分钟"));
+        if (cause.getAttribute("aria-expanded") === "false") cause.click();
+      })()`);
+      await waitFor(() =>
+        evalIn<boolean>(
+          `Boolean(document.querySelector(".loss-cause[aria-expanded=true] ~ .loss-sessions .loss-session")) && document.querySelector(".loss-cause[aria-expanded=true]").innerText.includes("5 分钟")`,
+        ),
+      );
       await evalIn(`document.querySelector(".loss-session").click()`);
       await waitFor(() => evalIn<boolean>(`location.search.includes("view=requests")`));
       assert.match(await evalIn<string>("location.search"), /session=e2e-paused/);

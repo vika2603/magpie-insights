@@ -1272,7 +1272,7 @@ function anomaliesSnapshot(d: FailuresData, { filter, names }: ViewportInput): V
 function defaultSuggestions(): ViewportSuggestion[] {
   return [
     {
-      title: t("Today's full checkup"),
+      title: t("What needs attention today?"),
       prompt: t("Run a full check for today: cost anomalies, accounts nearing their limits, and active failures."),
     },
     {

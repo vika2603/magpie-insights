@@ -1,5 +1,5 @@
-// What the range's sessions paid to send context again that a cache had held: how much, by why it was not read from
-// there, with what to do about each cause and the sessions that lost the most to it.
+// What the range's sessions paid to send context again that a cache had held: how much, and by why it was not read from
+// there. A cause opens to what to do about it and the sessions that lost the most to it.
 import { useEffect, useState } from "react";
 import type { CacheLoss, CauseLoss, LossCause } from "../../shared/cacheLoss";
 import { filterValueOf } from "../../shared/filters";
@@ -28,7 +28,9 @@ const CAUSES: Record<LossCause, { name: string; advice: string }> = {
   },
   moved: {
     name: msg("Moved to another account while the last one still served"),
-    advice: msg("In magpie's routing, set Stays to Session: a session then keeps to its account while that can answer"),
+    advice: msg(
+      "Each account has a cache of its own, so the first request on another one sends the whole context again",
+    ),
   },
   gone: {
     name: msg("Moved to another account after the last one failed or ran out"),
@@ -63,7 +65,7 @@ function adviceOf(c: CauseLoss, hour: CacheLoss["hour"]): string {
     : t("Kept for an hour, {agent}'s cache would have saved ≈ {saved} and cost ≈ {extra} more to write", sums);
 }
 
-/** Under this share of the range's cost the loss is no reason to change anything. */
+/** Under this share of the range's cost the loss is no reason to change anything; nor is a cause under it of the loss. */
 const SMALL = 0.01;
 
 interface CardProps {
@@ -103,7 +105,9 @@ export function CacheLossCard({ version, filter, cost, onGo }: CardProps) {
   const head = (
     <>
       <b>{t("Paid again for cached context")}</b>
-      <CardNote text={t("Context a cache had held, sent again at the price of new input")} />
+      <CardNote
+        text={t("Context a cache had held, sent again; at list price, so on a subscription it is quota, not money")}
+      />
       <span className="grow" />
     </>
   );
@@ -132,6 +136,7 @@ export function CacheLossCard({ version, filter, cost, onGo }: CardProps) {
       </Card>
     );
   const most = got.causes[0].lost;
+  const causes = got.causes.filter((c) => c.lost >= SMALL * got.lost);
   return (
     <Card className={box} head={head}>
       <div className="loss-body">
@@ -142,7 +147,7 @@ export function CacheLossCard({ version, filter, cost, onGo }: CardProps) {
           {got.days.length > 2 && <Days days={got.days} />}
         </div>
         <ul className="loss-causes">
-          {got.causes.map((c) => {
+          {causes.map((c) => {
             const isOpen = open === c.cause;
             return (
               <li key={c.cause}>
@@ -160,8 +165,12 @@ export function CacheLossCard({ version, filter, cost, onGo }: CardProps) {
                   <span className="loss-share">{fmtPct(c.lost / got.lost, 0)}</span>
                   <span className="loss-cost">{fmtMoney(c.lost)}</span>
                 </button>
-                <p className="loss-advice">{adviceOf(c, got.hour)}</p>
-                {isOpen && <Sessions c={c} onGo={onGo} />}
+                {isOpen && (
+                  <>
+                    <p className="loss-advice">{adviceOf(c, got.hour)}</p>
+                    <Sessions c={c} onGo={onGo} />
+                  </>
+                )}
               </li>
             );
           })}

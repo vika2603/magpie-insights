@@ -468,16 +468,16 @@ export function FloatingAiDock({
   // Cards that wait for the reader come before a turn that runs, as it stands still until they decide.
   const waits = openCards > 0 && (!running || awaitingUser);
   const works = running && !waits;
-  let launcherTitle = t("Screen-sharing AI ({label})", { label: viewport.label });
-  let launcherName = t("Open screen-sharing AI");
+  let launcherTitle = t("Ask AI about this page ({label})", { label: viewport.label });
+  let launcherName = t("Ask AI about what is on this page");
   if (waits) {
     launcherName = t("{n} {n:change waits|changes wait} for you", { n: openCards });
     launcherTitle = t("{what} · Click to view", { what: launcherName });
   } else if (running) {
-    launcherName = t("Screen-sharing AI is analyzing, click to expand");
+    launcherName = t("The AI is answering, click to open");
     launcherTitle = t("Analyzing: {status} · Click to view", { status: statusText || t("Thinking…") });
   } else if (hasUnread) {
-    launcherTitle = t("Screen-sharing AI finished analysis · Click to view results");
+    launcherTitle = t("The AI has answered · Click to read it");
   }
   const box = winBox(place);
   // The ball stays while it shows a running turn, a card that waits for the reader or a result they have not read.
@@ -519,7 +519,7 @@ export function FloatingAiDock({
         id="coai-win"
         className={`coai-win${box.up ? " up" : ""}${isMobile ? " narrow" : ""}${closing ? " closing" : ""}${resizing ? " resizing" : ""}`}
         style={{ top: box.top, right: box.right, width: box.width, height: box.height }}
-        aria-label={t("Screen-sharing AI dock")}
+        aria-label={t("Ask AI about this page")}
         onAnimationEnd={(e) => {
           if (e.target === e.currentTarget && closing) finishClosing();
         }}
@@ -534,8 +534,8 @@ export function FloatingAiDock({
         )}
 
         <div className="coai-head">
-          <span className="coai-head-title" title={snapshot.thread?.title || t("Screen-sharing AI")}>
-            {snapshot.thread?.title || t("Screen-sharing AI")}
+          <span className="coai-head-title" title={snapshot.thread?.title || t("Ask AI")}>
+            {snapshot.thread?.title || t("Ask AI")}
           </span>
           <div className="coai-head-btns">
             {threadsCount > 0 && (
@@ -594,12 +594,12 @@ export function FloatingAiDock({
           <div className="coai-vision-row">
             <i className="coai-vision-dot" aria-hidden="true" />
             <span className="coai-vision-label" title={viewport.summary}>
-              <b>{shareVision ? t("Sharing screen") : t("Screen sharing paused")}</b>
+              <b>{shareVision ? t("Sees this page") : t("Can't see this page")}</b>
               {viewport.label}
             </span>
             {shareVision && (
               <button type="button" className="coai-vision-toggle" onClick={() => setPreviewVision((v) => !v)}>
-                {previewVision ? t("Collapse") : t("In view")}
+                {previewVision ? t("Collapse") : t("What it sees")}
               </button>
             )}
             <button type="button" className="coai-vision-toggle" onClick={onToggleVision}>
@@ -617,9 +617,7 @@ export function FloatingAiDock({
                   ? t('Viewing the full "{view}" page with you. Ask a question or pick a prompt to start:', {
                       view: viewport.viewName,
                     })
-                  : t(
-                      "Screen sharing is paused. You can still ask questions directly or use tools to query the full local copy of request records.",
-                    )}
+                  : t("The AI does not get what this page shows. It can still answer from the request records.")}
               </div>
               {viewport.suggestions.map((s) => (
                 <button key={s.title} type="button" className="coai-suggest" onClick={() => actions.send(s.prompt)}>

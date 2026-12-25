@@ -22,46 +22,46 @@ const PREFERRED_MODELS = [
 const QUICK_PROMPTS: readonly AiQuickPrompt[] = [
   {
     id: "inspect",
-    title: msg("Today's full checkup"),
-    desc: msg("Check cost spikes, near-limit accounts, cooldown status, and active failures"),
+    title: msg("What needs attention today?"),
+    desc: msg("Cost, quotas, errors and settings, all checked at once"),
     prompt: CHECKUP_PROMPT,
   },
   {
     id: "prompt",
-    title: msg("Check prompt bloat and high-cost sessions"),
-    desc: msg("Use live trace to break down tools/memory/skills share and costliest conversations"),
+    title: msg("Where does the money go?"),
+    desc: msg("The costliest sessions, and what fills their prompts"),
     prompt: msg(
       "Check the prompt token breakdown in the live trace (how much system, tools, skills, memory, and results each account for) and today's costliest sessions. Point out which tool definitions, memory files, or extra-long conversations waste the most tokens, and give me practical optimization suggestions.",
     ),
   },
   {
     id: "balance",
-    title: msg("Check near-limit accounts and help me rebalance"),
-    desc: msg("Check remaining quota and usage attribution by account, and suggest account/key load balancing"),
+    title: msg("Which accounts are running out?"),
+    desc: msg("Who uses them, and how to spread the requests"),
     prompt: msg(
       "Read current account quotas, usage rates, and gateway key configurations, identify the most constrained accounts and the main keys consuming them, and prepare specific account rebalancing or account group changes for me to confirm.",
     ),
   },
   {
     id: "errors",
-    title: msg("Investigate active failures and suggest fixes"),
-    desc: msg("Separate retry recoveries from hard failures and locate failing accounts and local rejections"),
+    title: msg("Why do requests fail?"),
+    desc: msg("The causes of the last 7 days, and how to fix them"),
     prompt: msg(
       "Check failures and retries over the last 7 days and today, cross-reference with the live list of cooling-down accounts, separate issues recovered by automatic retries from failures that actually affected callers, and give me the root causes and remediation steps ordered by impact.",
     ),
   },
   {
     id: "live",
-    title: msg("Live status and routing inspection"),
-    desc: msg("View active requests, cooling-down accounts, and recent routing decisions"),
+    title: msg("What is running right now?"),
+    desc: msg("Requests in progress, and why each went to its account"),
     prompt: msg(
       "Call get_live_trace to inspect currently running requests, cooling-down accounts, and routing decisions for recent requests (why an account was chosen and which accounts were skipped), then give me a concise summary of gateway health.",
     ),
   },
   {
     id: "limits",
-    title: msg("Review high-spend keys and set budget limits"),
-    desc: msg("Check high-spend keys without limits and suggest reasonable daily/weekly limits"),
+    title: msg("Which keys need a limit?"),
+    desc: msg("Keys that spend a lot without one, and a limit for each"),
     prompt: msg(
       "Read the configuration and last 7 days of spend for all gateway keys, find high-spend keys that have no budget limit set yet, and recommend and prepare reasonable daily/weekly cost limit actions for me to confirm.",
     ),

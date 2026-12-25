@@ -265,7 +265,7 @@ export function BarStackChart({
       .filter((x) => x.name)
       .sort((a, b) => b.v - a.v);
     const series = named.length > 1 ? named.map(({ name, color }) => ({ name, color })) : [];
-    return usual ? [...series, { name: t("Usually (middle half)"), color: "var(--usual)" }] : series;
+    return usual ? [...series, { name: t("Usual range"), color: "var(--usual)" }] : series;
   };
 
   /** The usual range of the bar or coming time at `i` in the tooltip's words, and whether `v` is out of it. */

@@ -86,10 +86,10 @@ export function AiPage({ side, thread, aiSnapshot, actions, copyChat, copyAiPack
             <button
               type="button"
               className="text"
-              title={t("Copy compact, redacted stats packet")}
+              title={t("A short summary of the figures, redacted, to paste into any AI chat")}
               onClick={(e) => void copyAiPacket(e.currentTarget)}
             >
-              {t("Data packet")}
+              {t("Copy for another AI")}
             </button>
           </div>
         </div>

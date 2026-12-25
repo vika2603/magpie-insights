@@ -71,7 +71,7 @@
   list-style: none;
 }
 .loss-causes > li {
-  padding: 5px 0;
+  padding: 4px 0;
 }
 .loss-causes > li + li {
   border-top: 1px solid var(--line-2);
@@ -97,7 +97,7 @@
   grid-template-columns: 12px minmax(0, 1fr) minmax(70px, 24%) 3em 5.5em;
   min-height: 24px;
 }
-.loss-cause > .loss-name {
+.loss-cause[aria-expanded="true"] > .loss-name {
   font-weight: 600;
 }
 .loss-cause:hover > .loss-name,
