@@ -14,6 +14,7 @@ import {
   fmtMs,
   fmtPct,
   fmtRangeName,
+  fmtTtft,
   fmtUntil,
 } from "../shared/format";
 import { t } from "../shared/i18n";
@@ -31,6 +32,7 @@ export {
   fmtMs,
   fmtPct,
   fmtRangeName,
+  fmtTtft,
   fmtUntil,
 };
 

@@ -161,6 +161,12 @@ test("a rise to ten times or more reads as the multiple, and a fall as before, w
   p.setLangSource(() => "en");
 });
 
+test("a request nobody timed the first token of has a dash for it, not 0 ms", async () => {
+  const p = await pageFormatters();
+  p.setLangSource(() => "en");
+  assert.deepEqual([0, 510, 6000].map(p.fmtTtft), ["—", "510 ms", "6.0s"]);
+});
+
 test("a duration's change reads in the unit and precision of the value it changed to", () => {
   const ch = (now, prev) => fmtChangeOf("avgTtft", changeOf("avgTtft", now, prev));
   assert.deepEqual(

@@ -6,7 +6,7 @@ import { createContext, memo, useContext, useEffect, useRef, useState } from "re
 import { requestsText } from "../../shared/causes";
 import { t } from "../../shared/i18n";
 import type { SessionPart, SessionQuestion, SessionSubagent, SessionTurn } from "../../shared/session";
-import { fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtMs } from "../format";
+import { fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtMs, fmtTtft } from "../format";
 import { useFoundWords } from "../foundWords";
 import { AccountName } from "./AccountName";
 import { ExpandCaret } from "./Icons";
@@ -475,7 +475,7 @@ export const TurnRow = memo(function TurnRow({ x }: { x: SessionTurn }) {
         </span>
         <span className="sp-n">{x.unpriced ? "—" : fmtMoney(x.cost)}</span>
         <span className="sp-n">
-          {fmtMs(x.ttft)} / {fmtMs(x.ms)}
+          {fmtTtft(x.ttft)} / {fmtMs(x.ms)}
         </span>
         <span className="sp-x">
           {x.account && <AccountName id={x.accountId} raw={x.account} />}

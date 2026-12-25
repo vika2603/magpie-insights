@@ -97,6 +97,9 @@ export function fmtMs(n: number | null | undefined): string {
   return v >= 1000 ? t("{n}s", { n: (v / 1000).toFixed(v >= 10000 ? 0 : 1) }) : t("{n} ms", { n: Math.round(v) });
 }
 
+/** One request's time to first token, which is recorded as 0 where nobody measured it, as in agents' own files. */
+export const fmtTtft = (ms: number): string => fmtMs(ms || null);
+
 /**
  * A duration in the unit and precision fmtMs writes `like` in: a change beside the value it changed reads as that
  * value does, "+0.4s" beside "2.1s" and not "+425 ms".

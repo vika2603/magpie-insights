@@ -11,7 +11,7 @@ import { CopyIcon, ExpandCaret, SparkleIcon } from "../components/Icons";
 import { AnsweredBy, Badge, Card, CardNote, HitRate, pressable } from "../components/Primitives";
 import { RequestContent } from "../components/RequestContent";
 import { EmptyRow, Pager, PhoneFigs, SortTh, sortedBy, TableScroll, Th } from "../components/Table";
-import { fmtClock, fmtCompact, fmtCount, fmtMoney, fmtMs, fmtPct, fmtUntil } from "../format";
+import { fmtClock, fmtCompact, fmtCount, fmtMoney, fmtMs, fmtPct, fmtTtft, fmtUntil } from "../format";
 import { usePoll } from "../poll";
 import type { UrlChanges } from "../urlState";
 import { dotClass, LiveMsCell, LiveRouteDetail, LiveTokCell } from "./LiveRoutes";
@@ -296,7 +296,7 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
   type RecordRow = (typeof d.records)[number];
   let rank: [string, (r: RecordRow) => string, string?] = [t("Cost"), (r) => (r.unpriced ? "—" : fmtMoney(r.cost))];
   if (d.sort === "ms") rank = [t("Duration"), (r) => fmtMs(r.ms)];
-  else if (d.sort === "ttft") rank = [t("TTFT"), (r) => fmtMs(r.ttft)];
+  else if (d.sort === "ttft") rank = [t("TTFT"), (r) => fmtTtft(r.ttft)];
   else if (d.sort === "cw") rank = [t("write"), (r) => fmtCompact(r.cw), t("Cache write")];
   else if (d.sort === "in") rank = [t("Input"), (r) => fmtCompact(r.in + r.cr + r.cw), INPUT_NAME()];
   const ranked = rank[2] || ["ms", "ttft"].includes(d.sort) ? "" : "cost";
@@ -444,7 +444,7 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
                         <div className="tok-sub narrow-only">{fmtMs(r.ms)}</div>
                       </td>
                       <td className="n tok-cell opt-col">
-                        <div>{fmtMs(r.ttft)}</div>
+                        <div>{fmtTtft(r.ttft)}</div>
                         <div className="tok-sub">{t("Total {time}", { time: fmtMs(r.ms) })}</div>
                       </td>
                       <td>
@@ -498,7 +498,7 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
                                     true,
                                   ],
                                   ["cost", t("Cost"), r.unpriced ? "—" : fmtMoney(r.cost)],
-                                  ["ms", t("TTFT / duration"), `${fmtMs(r.ttft)} / ${fmtMs(r.ms)}`],
+                                  ["ms", t("TTFT / duration"), `${fmtTtft(r.ttft)} / ${fmtMs(r.ms)}`],
                                   ["stop", t("Ended"), r.stop || "—"],
                                 ] as [string, string, React.ReactNode, boolean?][]
                               )

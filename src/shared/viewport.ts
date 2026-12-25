@@ -50,6 +50,7 @@ import {
   fmtMs,
   fmtPct,
   fmtRangeName,
+  fmtTtft,
   fmtUntil,
 } from "./format.ts";
 import type { HubData, HubScope } from "./hub.ts";
@@ -1021,7 +1022,7 @@ function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapsh
           output: fmtCompact(r.out),
           cacheRead: fmtCompact(r.cr),
           cacheWrite: fmtCompact(r.cw),
-          ttft: fmtMs(r.ttft),
+          ttft: fmtTtft(r.ttft),
           ms: fmtMs(r.ms),
           status: r.status || "-",
         },
