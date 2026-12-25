@@ -42,7 +42,18 @@ export const THEME_TOKENS = [
  * request has no header of its own, so the browser sends no preflight: an authenticating proxy such as
  * Cloudflare Access refuses a preflight, which never carries its cookie. A `settings` GET only reads.
  */
-export const WRITE_FORMATS: readonly string[] = ["ai-action", "ai-batch-action", "ai-undo", "ai-key", "settings"];
+export const WRITE_FORMATS: readonly string[] = [
+  "ai-action",
+  "ai-batch-action",
+  "ai-undo",
+  "ai-key",
+  "settings",
+  "resolve",
+  "review",
+];
+
+/** The chat the automatic review's requests are of (chatSession), which has no thread. */
+export const REVIEW_CHAT = "review";
 
 /** How long the page offers Undo for a deleted AI chat. */
 export const AI_UNDO_DELETE_MS = 6000;

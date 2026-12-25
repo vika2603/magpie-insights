@@ -134,6 +134,7 @@ function causeItem(a: Attention): NeedItem {
     ongoing: a.ongoing,
     first: a.first,
     last: a.last,
+    failures: { message: a.message, failed: a.failed, rescued: a.rescued, accounts: [], keys: [], models: [] },
   };
 }
 

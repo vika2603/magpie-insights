@@ -278,13 +278,13 @@ export function registerHeaderTests(): void {
       await goto(
         `http://127.0.0.1:${pluginPort}/?view=accounts&period=7d&lang=en&theme=light&row=${encodeURIComponent("a:anthropic/acct-alpha@example.com")}`,
       );
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".acct-panel .acct-links .text"))`));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".acct-panel .acct-figure"))`));
       const head = await evalIn<{ hidden: string[]; titles: number[]; buttons: number[] }>(`(() => {
         const lines = (e) => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; };
         return {
           hidden: [...document.querySelectorAll(".section > .segs")].filter((s) => s.scrollWidth > s.clientWidth + 1).map((s) => s.textContent),
           titles: [...document.querySelectorAll(".section > .label")].map(lines),
-          buttons: [...new Set([...document.querySelectorAll(".acct-links .text")].map((b) => Math.round(b.getBoundingClientRect().height)))],
+          buttons: [...new Set([...document.querySelectorAll(".acct-panel .acct-figure")].map((b) => Math.round(b.getBoundingClientRect().height)))],
         };
       })()`);
       assert.deepEqual(head.hidden, [], "a section's switch hides an option");

@@ -1,5 +1,6 @@
 // Data each view sends to the page (`PageState.data`) and the filter option lists. The service's view
 // builders return these shapes and the page reads them, so neither side imports the other's modules.
+
 import type { Advice, CauseId } from "./causes.ts";
 import type {
   ApiDim,
@@ -14,6 +15,7 @@ import type {
   ViewId,
 } from "./constants.ts";
 import type { HubData } from "./hub.ts";
+import type { Judgement } from "./review.ts";
 import type { NoTextReason } from "./session.ts";
 import type { AiModelFacts, AiQuickPrompt, AiThreadSummary, AiThreadView, Stat, TimeWindow } from "./types.ts";
 
@@ -959,8 +961,38 @@ export interface IdleKey {
   lastRejected: string | null;
 }
 
+/**
+ * Whether a provider's accounts fit their load: one fewer would do, none is to spare, they are too few, the only one is
+ * enough or lets most of its quota lapse, or an account has no finished cycle to tell by.
+ */
+export type PoolVerdict = "fewer" | "tight" | "short" | "enough" | "ample" | "unknown";
+
+/** A provider's enabled accounts since they were those they are now. Amounts are list price a day. */
+export interface ProviderPool {
+  provider: string;
+  name: string;
+  accounts: number;
+  /** Those which finished a cycle in these days, whose amounts these are. */
+  known: number;
+  used: number;
+  /** Quota that lapsed unused at a reset. */
+  left: number;
+  /** What the least used account used, and what the others let lapse. */
+  least: number;
+  room: number;
+  /** Hours all of them were used up at once. */
+  outHours: number;
+  /** The days looked back on: 30, or fewer since an account joined or was last used before it left. */
+  days: number;
+  /** Those days are enough for a verdict. */
+  settled: boolean;
+  verdict: PoolVerdict;
+}
+
 export interface AccountsData {
   accounts: AccountRow[];
+  /** By provider, whatever the page's range; none under a filter other than the provider. */
+  pools: ProviderPool[];
   keys: AccountKeyRow[] | null;
   keysError: string;
   hasAdmin: boolean;
@@ -1007,6 +1039,10 @@ export interface Attention {
   appeal: string;
   closed: "" | "recovered" | "off" | "removed" | "quiet";
   closedAt: string | null;
+  /** What the AI made of it, when the automatic review is on and has read it. */
+  ai?: Judgement;
+  /** The reader had marked it resolved, and it failed again since. */
+  again?: true;
 }
 
 export interface NowData {
@@ -1014,6 +1050,10 @@ export interface NowData {
   at: string;
   open: Attention[];
   resolved: Attention[];
+  /** Open ones the reader marked resolved, which `open` leaves out. */
+  marked?: Attention[];
+  /** Messages of the range the AI judged the reader has to act on, with their cause. */
+  told?: (CauseMessage & { cause: CauseId })[];
 }
 
 /** One error message of a cause, as its panel lists it. */
@@ -1026,6 +1066,8 @@ export interface CauseMessage {
   count: number;
   rescued: number;
   last: string;
+  /** What the AI made of it lately, when the automatic review is on. */
+  ai?: Judgement;
 }
 
 /** The failures of one cause in the range under the filters. */

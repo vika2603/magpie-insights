@@ -23,6 +23,9 @@ interface PluginOptions {
   autoCompact?: unknown;
   /** The setting "Let the AI assistant search the web and read web pages": true (or "on") turns it on. */
   webTools?: unknown;
+  /** The setting "Have the AI judge errors and events by itself": true (or "on") turns it on. */
+  review?: unknown;
+  reviewModel?: unknown;
   port?: unknown;
   savedAt?: unknown;
   keySavedAt?: unknown;
@@ -110,6 +113,8 @@ export function serviceProcess(
         options?.showConversation === false || options?.showConversation === "off" ? "off" : "",
       MAGPIE_INSIGHTS_COMPACT: options?.autoCompact === false || options?.autoCompact === "off" ? "off" : "",
       MAGPIE_INSIGHTS_WEB_TOOLS: options?.webTools === true || options?.webTools === "on" ? "on" : "",
+      MAGPIE_INSIGHTS_REVIEW: options?.review === true || options?.review === "on" ? "on" : "",
+      MAGPIE_INSIGHTS_REVIEW_MODEL: option(options?.reviewModel),
       MAGPIE_INSIGHTS_SAVED_AT: option(options?.savedAt),
       MAGPIE_INSIGHTS_KEY_SAVED_AT: option(options?.keySavedAt),
     };

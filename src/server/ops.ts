@@ -3,8 +3,9 @@
 import { createHash } from "node:crypto";
 import type { AccountNames } from "../shared/accountNames.ts";
 import type { ViewId } from "../shared/constants.ts";
-import { FILTERS, VIEW_IDS } from "../shared/constants.ts";
+import { FILTERS, REVIEW_CHAT, VIEW_IDS } from "../shared/constants.ts";
 import { fmtRangeName } from "../shared/format.ts";
+import type { HubData } from "../shared/hub.ts";
 import { currentLang, localeTag, t } from "../shared/i18n.ts";
 import { resolveView, viewDataKey } from "../shared/params.ts";
 import { chatSession } from "../shared/session.ts";
@@ -26,7 +27,7 @@ import type {
   VersionResponse,
 } from "../shared/types.ts";
 import { buildViewportContext } from "../shared/viewport.ts";
-import type { DayOption } from "../shared/views.ts";
+import type { DayOption, FailuresData } from "../shared/views.ts";
 import { factsOf, modelEntries } from "./ai/context.ts";
 import type { AiThread, IncomingImage } from "./ai/index.ts";
 import {
@@ -59,6 +60,7 @@ import type { MagpieSource } from "./magpie.ts";
 import { ApiError, Magpie, TextError } from "./magpie.ts";
 import { uiBuild } from "./page.ts";
 import { RecordingIndex } from "./recordings.ts";
+import { Review } from "./review.ts";
 import { createAskedReader } from "./sessions/asked.ts";
 import { createMagpieSessions } from "./sessions/magpie.ts";
 import { createNamer } from "./sessions/names.ts";
@@ -73,6 +75,7 @@ import { listedIds, shownIds } from "./views/shown.ts";
 export interface UrlChangeResult {
   ledger?: Ledger;
   aiStore?: AiStore;
+  review?: Review;
 }
 
 export interface OpsOptions {
@@ -91,6 +94,8 @@ export interface OpsOptions {
   sessions?: Partial<SessionSources>;
   /** When the page was last open; without it, Overview says nothing of what happened since. */
   lastSeen?: LastSeen;
+  /** The automatic review and the marks; without it, marks are kept in memory and nothing is judged. */
+  review?: Review;
 }
 
 /** Query parameters plus, for POST, the JSON body; a body field wins over the parameter of the same name. */
@@ -128,6 +133,8 @@ export type OpName =
   | "settings"
   | "test-settings"
   | "save-settings"
+  | "resolve"
+  | "review"
   | "ping"
   | "version";
 
@@ -311,6 +318,9 @@ export function createOps(options: OpsOptions): Ops {
     store.showDashboard = (item) => showDashboard(item, { magpie, ledger });
   };
   showOn(aiStore);
+  let review =
+    options.review ??
+    new Review({ file: "", magpie, ledger: () => ledger, settings: () => ({ on: false, model: "" }) });
   let source = options.source;
   let aiModel = options.aiModel;
   // Changes go through magpie's management API with the admin key; without one, only the local CLI can make them.
@@ -329,6 +339,8 @@ export function createOps(options: OpsOptions): Ops {
           showConversation: true,
           autoCompact: true,
           webTools: false,
+          review: false,
+          reviewModel: "",
           source: {
             url: "none",
             key: "none",
@@ -336,6 +348,8 @@ export function createOps(options: OpsOptions): Ops {
             conversation: "none",
             compact: "none",
             webTools: "none",
+            review: "none",
+            reviewModel: "none",
           },
           configPath: "",
         };
@@ -348,7 +362,7 @@ export function createOps(options: OpsOptions): Ops {
   const showText = (): boolean => configStore?.effective().conversation !== "off";
   const sources = { ...defaultSessionSources(magpieBin), ...options.sessions };
   const sessions = createMagpieSessions({ bin: sources.bin, magpie });
-  const chatTitle = (id: string): string => aiStore.titleOf(id);
+  const chatTitle = (id: string): string => (id === REVIEW_CHAT ? t("Automatic review") : aiStore.titleOf(id));
   const sessionsSource = { sessions, showText, chatTitle, asked: createAskedReader() };
   const index = new RecordingIndex(sources.recordings);
   const readSession = createSessionReader({ magpie, ledger: () => ledger, sources, index, ...sessionsSource });
@@ -476,6 +490,8 @@ export function createOps(options: OpsOptions): Ops {
         ...(held.aiMeta === aiVersion ? {} : { aiMeta: { ...aiMeta, version: aiVersion } }),
         ...(coAi ? { coAiThread: aiStore.serialize(coAi) } : {}),
         ...built,
+        data: reviewed(view, built.data),
+        reviewVersion: review.version,
         daysVersion,
         ...(today ? { today } : {}),
         ...(held.days === daysVersion ? {} : { days }),
@@ -487,6 +503,12 @@ export function createOps(options: OpsOptions): Ops {
       const status = e && typeof e === "object" && "status" in e && typeof e.status === "number" ? e.status : 0;
       return { body: { ...base, error: safeErrorMessage(e), status }, status: failureStatus(e) };
     }
+  };
+
+  /** A view's data with what the AI made of what went wrong, and without what the reader marked resolved. */
+  const reviewed = (view: ViewId, data: ViewState["data"]): ViewState["data"] => {
+    if (view === "overview") return review.overview(data as HubData);
+    return view === "anomalies" ? review.failures(data as FailuresData) : data;
   };
 
   /** The snapshot of a view the page did not send (navigation transport), as the AI sees it. */
@@ -889,6 +911,8 @@ export function createOps(options: OpsOptions): Ops {
           showConversation: typeof body.showConversation === "boolean" ? body.showConversation : undefined,
           autoCompact: typeof body.autoCompact === "boolean" ? body.autoCompact : undefined,
           webTools: typeof body.webTools === "boolean" ? body.webTools : undefined,
+          review: typeof body.review === "boolean" ? body.review : undefined,
+          reviewModel: body.reviewModel === undefined ? undefined : str(body.reviewModel),
         });
         if (typeof magpie.configure === "function") magpie.configure({ url: eff.url, key: eff.key });
         else magpie.clear?.();
@@ -906,10 +930,12 @@ export function createOps(options: OpsOptions): Ops {
               aiStore = swapped.aiStore;
               showOn(aiStore);
             }
+            if (swapped?.review) review = swapped.review;
           } else {
             ledger.poll().catch(debugFallback("poll magpie's records"));
           }
         }
+        review.settingsSaved();
         return ok({
           ok: true,
           config: settingsView(),
@@ -921,6 +947,21 @@ export function createOps(options: OpsOptions): Ops {
       } catch (e) {
         return ok({ ok: false, error: safeErrorMessage(e) } satisfies SettingsSaveResponse, 400);
       }
+    },
+
+    // Marks an item of Overview or Failures resolved (`sig` tells its trouble from the next), or with `undo` takes the
+    // mark back.
+    resolve: async (input) => {
+      const id = arg(input, "id");
+      if (!id) return ok({ error: "id is missing" }, 400);
+      review.mark(id, arg(input, "sig"), arg(input, "undo") !== "1");
+      return ok({ ok: true });
+    },
+
+    // Has the AI judge what is new now, answered once it has.
+    review: async () => {
+      await review.run(true);
+      return ok({ ok: true });
     },
 
     // Lets a page under magpie web's proxy learn whether fetch reaches the service.
@@ -943,7 +984,16 @@ export function createOps(options: OpsOptions): Ops {
         const ledgerChanged = ledger.changedSince(lv, ledgerSpans(view, ui, win, now, q, ledger.clock));
         // The page names accounts by aliases it was sent with any view (`nv`).
         const namesChanged = q.has("nv") && q.get("nv") !== (await currentNames(magpie)).version;
-        changed = !Number.isFinite(lv) || !Number.isFinite(mv) || magpieChanged || ledgerChanged || namesChanged;
+        const rv = q.get("rv");
+        const reviewChanged =
+          rv !== null && (view === "overview" || view === "anomalies") && Number(rv) !== review.version;
+        changed =
+          !Number.isFinite(lv) ||
+          !Number.isFinite(mv) ||
+          magpieChanged ||
+          ledgerChanged ||
+          namesChanged ||
+          reviewChanged;
       }
       return ok({
         changed,

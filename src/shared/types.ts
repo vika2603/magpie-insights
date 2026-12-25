@@ -30,6 +30,10 @@ export interface ConfigValues {
   compact: string;
   /** "on" offers the AI assistant web_search and fetch_url; anything else leaves them out. */
   webTools: string;
+  /** "on" has the AI judge what goes wrong without being asked; anything else leaves it off. */
+  review: string;
+  /** The model it asks; empty for the assistant's. */
+  reviewModel: string;
 }
 
 /** Body of a settings save. An empty `key` keeps the stored key; `clearKey` removes it. */
@@ -41,6 +45,8 @@ export interface ConfigPatch {
   showConversation?: boolean;
   autoCompact?: boolean;
   webTools?: boolean;
+  review?: boolean;
+  reviewModel?: string;
 }
 
 /** Settings as shown to the page; the key itself is never included. */
@@ -55,6 +61,9 @@ export interface ConfigPublicView {
   autoCompact: boolean;
   /** The setting "Let the AI assistant search the web and read web pages". */
   webTools: boolean;
+  /** The setting "Have the AI judge errors and events by itself", and the model it asks. */
+  review: boolean;
+  reviewModel: string;
   source: Record<keyof ConfigValues, ConfigSource>;
   configPath: string;
 }
@@ -771,6 +780,8 @@ interface PageBase {
   ledgerVersion?: number;
   /** The version of magpie's answers the view's data was built from; see VersionResponse. */
   magpieVersion?: number;
+  /** The version of the automatic review's judgements and the marks (src/server/review.ts), `rv` of a version request. */
+  reviewVersion?: number;
   /**
    * Some of magpie's answers the view needs were still being read when it was built: the page asks again shortly,
    * and neither the service's view cache nor the page's keeps it.

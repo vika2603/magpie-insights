@@ -25,6 +25,7 @@ import { CourseAxis, CourseLegend } from "../components/QuotaCourse";
 import { ACCT_STATES } from "../constants";
 import type { LocalUi, UrlChanges } from "../urlState";
 import { AccountItem, AccountPanel } from "./AccountPanel";
+import { AccountPools } from "./AccountPools";
 import { rowEl, rowKeyOf, rowModel, rowName } from "./AccountRows";
 import { AccountTiles } from "./AccountTiles";
 import { KeyItem, KeyPanel, keyModel } from "./KeyPanel";
@@ -39,8 +40,6 @@ export interface AccountsViewProps {
   showOff: boolean;
   onUi: (patch: Partial<LocalUi>) => void;
   onGo: (changes: UrlChanges) => void;
-  /** Puts a prompt in the AI dock's input without sending it. */
-  onFillAi: (prompt: string) => void;
   onCopy: (text: string, btn: HTMLElement | null, what: string) => void;
   onOpenSettings: () => void;
 }
@@ -102,7 +101,6 @@ export function AccountsView({
   showOff,
   onUi,
   onGo,
-  onFillAi,
   onCopy,
   onOpenSettings,
 }: AccountsViewProps) {
@@ -217,9 +215,7 @@ export function AccountsView({
   }
   if (nearKeys) summary.push(<span key="keys">{t("Keys near budget {n}", { n: nearKeys })}</span>);
 
-  const panelOf = (a: AccountRow) => (
-    <AccountPanel a={a} now={now} costLabel={costLabel} onGo={onGo} onFillAi={onFillAi} onClose={onClose} />
-  );
+  const panelOf = (a: AccountRow) => <AccountPanel a={a} now={now} costLabel={costLabel} onGo={onGo} />;
   const accountItems = (ids: string[]) =>
     ids.map((id) => {
       const a = byId.get(id);
@@ -363,6 +359,7 @@ export function AccountsView({
 
   return (
     <>
+      <AccountPools pools={d.pools} />
       <AccountTiles accounts={shown} now={now} costLabel={costLabel} name={nameButton} />
       <div className="acct-summary" aria-live="polite">
         {summary.map((x, i) => (

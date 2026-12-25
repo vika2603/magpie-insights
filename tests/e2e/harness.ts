@@ -10,6 +10,7 @@ import { ConfigStore } from "../../src/server/config.ts";
 import { LastSeen } from "../../src/server/lastSeen.ts";
 import { Ledger } from "../../src/server/ledger.ts";
 import type { AccountRecord, RawRequestRow } from "../../src/server/magpie.ts";
+import { Review } from "../../src/server/review.ts";
 import { createServer } from "../../src/server/server.ts";
 import type { AccountsFixture } from "./accounts-fixture.ts";
 import { BC, DARK_TK, makeMockRows, makeStubMagpie } from "./fixtures.ts";
@@ -320,6 +321,8 @@ export const routeIn = (lo: number, hi: number) => (i: number) => {
 };
 let pluginSrv: http.Server | null = null;
 let proxySrv: http.Server | null = null;
+/** The plugin's settings, which a test that turns one on puts back. */
+export let configStore: ConfigStore;
 export let pluginPort = 0;
 export let proxyPort = 0;
 let blockCrossOriginFetch = false;
@@ -431,7 +434,7 @@ const setUp = async (): Promise<void> => {
   });
   await ledger.initial();
 
-  const configStore = new ConfigStore({
+  configStore = new ConfigStore({
     file: path.join(tmpDir, "config.json"),
     defaults: { aiModel: "claude-sonnet-5-5" },
   });
@@ -559,6 +562,15 @@ const setUp = async (): Promise<void> => {
       configStore,
       aiFile: path.join(tmpDir, "ai-threads.json"),
       lastSeen: new LastSeen(path.join(tmpDir, "last-seen.json")),
+      review: new Review({
+        file: "",
+        magpie,
+        ledger: () => ledger as Ledger,
+        settings: () => {
+          const { review, reviewModel, aiModel } = configStore.effective();
+          return { on: review === "on", model: reviewModel || aiModel };
+        },
+      }),
       apiToken,
       // magpie's recordings, turned on by a test that writes the settings file.
       sessions: {

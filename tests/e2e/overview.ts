@@ -15,6 +15,7 @@ import { LIGHT_TK, LOW_CONTRAST_TEXT } from "./fixtures.ts";
 import {
   cdp,
   clearErrors,
+  configStore,
   consoleErrors,
   evalIn,
   goto,
@@ -44,6 +45,72 @@ import {
 } from "./helpers.ts";
 
 export function registerOverviewTests(): void {
+  test("the automatic review: turned on from the strip, it sorts what is there into act, watch and nothing to do; an item marked resolved goes aside and comes back", async () => {
+    clearErrors();
+    const texts = (sel: string) =>
+      evalIn<string[]>(`[...document.querySelectorAll(${JSON.stringify(sel)})].map((x) => x.innerText.trim())`);
+    const press = (label: string) =>
+      evalIn(
+        `[...document.querySelectorAll(".hub-needs button")].find((b) => b.innerText.trim().startsWith(${JSON.stringify(label)})).click()`,
+      );
+    const sorted = () => evalIn<boolean>(`document.querySelectorAll(".hub-needs.sorted .told").length >= 2`);
+    try {
+      await withAccounts(async () => {
+        await setViewport(1280, 800, false);
+        await goto(hubUrl("view=overview&period=today&lang=en&theme=light&nm=1"));
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".hub-turn-on")) && ${hubShown}`));
+        assert.deepEqual(await texts(".hub-needs .told"), []);
+        await press("Let the AI judge");
+        await waitFor(() => evalIn<boolean>(`document.getElementById("cfg-review")?.disabled === false`));
+        await evalIn(`document.getElementById("cfg-review").click()`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("cfg-review-model"))`));
+        await evalIn(`document.querySelector(".cfg-btn-pri").click()`);
+        await waitFor(() => evalIn<boolean>(`!document.querySelector(".cfg-modal")`));
+        await waitFor(() =>
+          evalIn<boolean>(
+            `[...document.querySelectorAll(".hub-needs button")].some((b) => b.innerText.trim() === "Judge now")`,
+          ),
+        );
+        await press("Judge now");
+        await waitFor(sorted);
+        const told = await texts(".hub-needs > .hub-needs-items .told");
+        assert.ok(
+          told.some((x) => /What happened with 1, told in a sentence\. Do step 1/.test(x)),
+          told.join("\n"),
+        );
+        assert.ok((await evalIn<number>(`document.querySelectorAll(".hub-needs-items > li.act").length`)) >= 1);
+        assert.match((await texts(".hub-needs button")).join("\n"), /^Needs nothing \d+ ▾$/m);
+        await waitFor(async () =>
+          /Judged by the AI .* · 1 request today, 2\.3K tokens/.test((await texts(".hub-review-status"))[0]),
+        );
+        await shot("overview-review-1280-light");
+
+        const first = (await texts(".hub-needs > .hub-needs-items .hub-need-text"))[0];
+        await evalIn(`document.querySelector(".hub-needs > .hub-needs-items .hub-mark").click()`);
+        await waitFor(async () => !(await texts(".hub-needs > .hub-needs-items .hub-need-text")).includes(first));
+        await press("Resolved 1");
+        await waitFor(async () => (await texts(".hub-needs-items.aside .hub-need-text")).includes(first));
+        await press("Show again");
+        await waitFor(async () => (await texts(".hub-needs > .hub-needs-items .hub-need-text")).includes(first));
+
+        await setViewport(390, 844, true);
+        await goto(hubUrl("view=overview&period=today&lang=en&theme=light&nm=1"));
+        await waitFor(sorted);
+        const phone = await evalIn<{ over: number; marks: number[] }>(`({
+        over: document.documentElement.scrollWidth - innerWidth,
+        marks: [...document.querySelectorAll(".hub-mark")].map((b) => Math.round(b.getBoundingClientRect().height)),
+      })`);
+        assert.ok(phone.over <= 1 && phone.marks.every((h) => h >= 44), JSON.stringify(phone));
+        await shot("overview-review-390-light");
+        assert.deepEqual(pageErrors, []);
+        assert.deepEqual(consoleErrors, []);
+      });
+    } finally {
+      configStore.save({ review: false });
+      await setViewport(1280, 800, false);
+    }
+  });
+
   test("an address without a view or naming Overview opens the hub; one of the former Overview page opens Usage with every parameter kept and then reads view=usage; Back comes back to it, and the old page's remembered tab restores on Usage", async () => {
     clearErrors();
     await setViewport(1280, 800, false);

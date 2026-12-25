@@ -10,6 +10,7 @@ import { ConfigHistory, configHistory, setConfigHistory } from "./configHistory.
 import { LastSeen } from "./lastSeen.ts";
 import { Ledger } from "./ledger.ts";
 import { Magpie } from "./magpie.ts";
+import { Review } from "./review.ts";
 import { createServer } from "./server.ts";
 import { loadToken } from "./token.ts";
 import { debugFallback, errorCode } from "./util.ts";
@@ -52,6 +53,8 @@ function main(): void {
       conversation: (process.env.MAGPIE_INSIGHTS_CONVERSATION || "").trim(),
       compact: (process.env.MAGPIE_INSIGHTS_COMPACT || "").trim(),
       webTools: (process.env.MAGPIE_INSIGHTS_WEB_TOOLS || "").trim(),
+      review: (process.env.MAGPIE_INSIGHTS_REVIEW || "").trim(),
+      reviewModel: (process.env.MAGPIE_INSIGHTS_REVIEW_MODEL || "").trim(),
     },
     formSaves: {
       all: (process.env.MAGPIE_INSIGHTS_SAVED_AT || "").trim(),
@@ -83,6 +86,20 @@ function main(): void {
 
   let ledger = makeLedger(eff.url);
   let aiStore = makeAiStore(eff.url);
+  const makeReview = (targetUrl: string): Review => {
+    const made = new Review({
+      file: `${cachePath(targetUrl, "review")}.json`,
+      magpie,
+      ledger: () => ledger,
+      settings: () => {
+        const { review: on, reviewModel, aiModel } = configStore.effective();
+        return { on: on === "on", model: reviewModel || aiModel };
+      },
+    });
+    made.start();
+    return made;
+  };
+  let review = makeReview(eff.url);
   const server = createServer({
     magpie,
     ledger,
@@ -91,6 +108,7 @@ function main(): void {
     aiModel: eff.aiModel,
     aiStore,
     configStore,
+    review,
     lastSeen: new LastSeen(path.join(cacheDir(), "last-seen.json")),
     // Kept across restarts; replaced at start once 7 days old or readable by other users (token.ts).
     apiToken: loadToken(path.join(cacheDir(), "token")),
@@ -101,7 +119,9 @@ function main(): void {
       ledger = makeLedger(next.url);
       aiStore = makeAiStore(next.url);
       keepHistoryOf(next.url);
-      return { ledger, aiStore };
+      review.stop();
+      review = makeReview(next.url);
+      return { ledger, aiStore, review };
     },
   });
 

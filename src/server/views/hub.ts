@@ -34,7 +34,7 @@ import type {
   PanelBar,
   PanelLoad,
 } from "../../shared/hub.ts";
-import { mergeNeeds, type NeedKey } from "../../shared/needs.ts";
+import { mergeNeeds } from "../../shared/needs.ts";
 import type { FilterState, TimeWindow } from "../../shared/types.ts";
 import type { AiDecision } from "../ai/index.ts";
 import { CostSum, costInto } from "../cost.ts";
@@ -72,6 +72,7 @@ import { attentionByScope, attentionSpan, classify, needsYou } from "./attention
 import { previousWindow } from "./baseline.ts";
 import { cyclePoints, fetchTrace, gatewayKeys, sig } from "./common.ts";
 import { filtersOf } from "./filter.ts";
+import { errorItems, eventItems } from "./incidents.ts";
 import type { GatewayKeysResult, NowData, ViewContext } from "./types.ts";
 import { monthProjection } from "./usage.ts";
 import { rangeFrom } from "./viewLink.ts";
@@ -230,6 +231,7 @@ export async function hub(
   const data: HubData = {
     health: health(ledger, quotaError, stuck, now),
     needs: all.slice(0, MAX_NEEDS),
+    incidents: [...errorItems(tb, all, now), ...eventItems(happened, all, now)],
     needsLoad: worst(accountsLoad, keysLoad === "noAdmin" ? "ok" : keysLoad),
     now: rightNow(tb, trace, traceLoad, now),
     ...(away ? { away } : {}),
@@ -725,8 +727,8 @@ function events(
 
 /* ------------------------------ For the AI ------------------------------ */
 
-/** What needs the user now, for the AI's tools and the copied packet: waiting for every read, without threads. */
-export async function hubNeeds(ctx: ViewContext): Promise<NeedItem[]> {
+/** The accounts and keys now and what needs the user, waiting for every read. */
+async function readNow(ctx: ViewContext, spans: (now: number) => TimeWindow[] = () => []) {
   const { magpie, ledger } = ctx;
   const [quotas, accList, history, trace, gk] = await Promise.all([
     magpie
@@ -749,9 +751,24 @@ export async function hubNeeds(ctx: ViewContext): Promise<NeedItem[]> {
     gatewayKeys(magpie),
   ]);
   const now = Date.now();
-  const states = accountStates(ledger, { quotas, accList, history, trace }, now);
-  const keys: NeedKey[] | null = states.keyStates(gk);
-  return mergeNeeds({ open: states.needs.open, accounts: states.accounts, keys, now });
+  const own = spans(now);
+  const states = accountStates(ledger, { quotas, accList, history, trace }, now, own);
+  const keys = states.keyStates(gk);
+  const needs = mergeNeeds({ open: states.needs.open, accounts: states.accounts, keys, now });
+  return { now, own, states, keys, needs };
+}
+
+/** What needs the user now, for the AI's tools and the copied packet, without threads. */
+export const hubNeeds = async (ctx: ViewContext): Promise<NeedItem[]> => (await readNow(ctx)).needs;
+
+/** What the automatic review judges, and the accounts it judges it by. */
+export async function reviewFacts(ctx: ViewContext) {
+  const { ledger } = ctx;
+  const { now, own, states, keys, needs } = await readNow(ctx, (at) => [{ start: at - EVENTS_BACK, end: at + 1 }]);
+  const tb = ledger.rowsFor([...states.spans, ...own]);
+  const happened = events(ledger, tb, states.needs, states, keys, undefined, now);
+  const incidents = [...errorItems(tb, needs, now), ...eventItems(happened, needs, now)];
+  return { needs, incidents, accounts: states.accounts };
 }
 
 /**
@@ -779,6 +796,8 @@ const AI_VIEW: Record<NeedItem["kind"], string> = {
   keyRunsOut: "Accounts & limits",
   keyNear: "Accounts & limits",
   aiCards: "AI assistant",
+  errors: "Failures & retries",
+  event: "Overview",
 };
 
 /** An item as the AI tools and the copied packet describe it: in English, as only a model reads it. */
@@ -798,6 +817,8 @@ export function needForAi(x: NeedItem, names: AccountNames | null) {
     keyRunsOut: `${window} limit runs out before its reset`,
     keyNear: `${window} limit ${x.pct}% used`,
     aiCards: `${x.n} AI changes wait for confirmation`,
+    errors: `${x.cause ? CAUSES[x.cause].label : ""}: ${x.failures?.failed ?? 0} failed, ${x.failures?.rescued ?? 0} handed on`,
+    event: x.event?.kind ?? "",
   };
   let when: { since?: string; last?: string; at?: string } = {};
   if (x.kind === "cause") when = { since: x.first, last: x.last };

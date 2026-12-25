@@ -50,6 +50,10 @@ const causeText = (err: string): string =>
     .trim()
     .slice(0, 200);
 
+/** The id of the message a failed row is counted under (CauseMessage). */
+export const messageId = (tb: RowTable, i: number, cause: CauseId): string =>
+  JSON.stringify([cause, tb.status[i], tb.provider.at(i), tb.err.derived(causeText, i)]);
+
 /** Counts per value of one dimension of rows `list`, most frequent first. */
 function tally(tb: RowTable, list: readonly number[], dim: DimensionId): Tally[] {
   const d = DIMENSIONS[dim];
@@ -226,7 +230,7 @@ export async function anomalies(
     for (const m of g.raw.values()) {
       const i = m.row;
       const provider = tb.providerName.at(i) || tb.provider.at(i);
-      const id = JSON.stringify([g.cause, tb.status[i], tb.provider.at(i), tb.err.derived(causeText, i)]);
+      const id = messageId(tb, i, g.cause);
       let x = merged.get(id);
       if (!x) {
         x = { id, message: "", provider, status: tb.status[i], count: 0, rescued: 0, last: "", lastT: -1 };

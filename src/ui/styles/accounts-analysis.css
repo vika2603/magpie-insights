@@ -53,6 +53,92 @@ td[tabindex] {
 .acct-summary .acct-jump:hover {
   background: var(--pill);
 }
+/* The verdict on each provider's accounts, over the figures. */
+.acct-pools {
+  margin-top: 14px;
+  padding: 4px 16px;
+}
+.acct-pool {
+  display: grid;
+  grid-template-columns: minmax(130px, 0.8fr) minmax(0, 3fr) minmax(220px, 1.6fr);
+  align-items: center;
+  gap: 4px 20px;
+  padding: 9px 0;
+}
+.acct-pool + .acct-pool {
+  border-top: 1px solid var(--line-2);
+}
+.pool-who {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+.pool-who b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pool-who span,
+.pool-why,
+.pool-note {
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.pool-who span {
+  flex: none;
+}
+.pool-says {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.pool-says svg {
+  flex: none;
+}
+.pool-says.short {
+  color: var(--red-ink);
+}
+.pool-says.fewer {
+  color: var(--accent);
+}
+.pool-says.unknown {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.pool-why {
+  margin-top: 1px;
+}
+.pool-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+}
+.pool-bar i {
+  min-width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.pool-bar i + i {
+  background: color-mix(in srgb, var(--fg) 16%, transparent);
+}
+.pool-sums {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.pool-sums b {
+  color: var(--fg);
+  font-weight: 600;
+}
+.pool-note {
+  padding: 7px 0;
+  border-top: 1px solid var(--line-2);
+}
 /* The figures over the accounts. */
 .acct-tiles {
   grid-auto-flow: row;
@@ -703,6 +789,29 @@ td[tabindex] {
   min-height: 21px;
   font-variant-numeric: tabular-nums;
 }
+button.share-row {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+button.share-row:hover .share-name,
+.acct-figure:hover {
+  text-decoration: underline;
+}
+.acct-figure {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
 .share-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -856,8 +965,19 @@ td[tabindex] {
 /* On a phone the AI ball rests on the window's right edge (44px, 10px from it, FloatingAiDock.tsx): a row's second line
    ends clear of it, its meters packed closer, and its first line, the name and badge, keeps the whole width. */
 @media (max-width: 680px) {
+  .acct-figure {
+    min-width: 44px;
+    min-height: 44px;
+    text-align: left;
+  }
+  button.share-row {
+    min-height: 36px;
+  }
   .acct-tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .acct-pool {
+    grid-template-columns: minmax(0, 1fr);
   }
   .kpis .acct-tile {
     padding: 11px 12px 10px;

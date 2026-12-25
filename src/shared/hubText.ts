@@ -3,7 +3,7 @@
 // caller passes the page's names for them.
 import type { AccountNames } from "./accountNames.ts";
 import { forecastText } from "./accountState.ts";
-import { attentionWho, CAUSES, itemWhenText } from "./causes.ts";
+import { attentionWho, CAUSES, countsText, itemWhenText } from "./causes.ts";
 import { fmtClock, fmtCount } from "./format.ts";
 import type { HubEvent, HubFailures, HubScope, NeedItem } from "./hub.ts";
 import { msg, t } from "./i18n.ts";
@@ -81,6 +81,13 @@ export function needText(
       return t("Gateway key {name}: {period} limit {pct}% used", { name, period, pct: Math.round(x.pct ?? 0) });
     case "aiCards":
       return t("AI: {n} {n:change waits|changes wait} for you · {title}", { n: x.n ?? 0, title: name });
+    case "errors": {
+      const { failed = 0, rescued = 0 } = x.failures ?? {};
+      const cause = x.cause ? t(CAUSES[x.cause].label) : "";
+      return [name, cause, countsText({ failed, rescued, blocked: 0, canceled: 0 })].filter(Boolean).join(" · ");
+    }
+    case "event":
+      return x.event ? eventText(x.event, { names, windowName, periodName, who: whoOf }) : name;
   }
 }
 
@@ -150,8 +157,10 @@ export function answeredByOtherText(x: NonNullable<HubFailures["answeredByOther"
 export type HubLink = Record<string, string>;
 export type EventLink = Record<string, string | string[]>;
 
-/** Where an item leads: the Failures item, the Accounts row (by account or key), or the AI thread. */
-export function needLink(x: NeedItem): HubLink {
+/** Where an item leads: the Failures item or message, the Accounts row (by account or key), the AI thread or the event's. */
+export function needLink(x: NeedItem): EventLink {
+  if (x.kind === "errors") return { view: "anomalies", period: "24h", msg: x.failures?.msg || "", records: "1" };
+  if (x.event) return eventLink(x.event);
   if (x.kind === "cause") return { view: "anomalies", fi: x.id };
   if (x.kind === "aiCards") return { view: "ai", thread: x.scope.id };
   return { view: "accounts", row: `${x.scope.kind === "key" ? "k" : "a"}:${x.scope.id}` };

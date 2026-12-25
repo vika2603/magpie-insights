@@ -57,6 +57,7 @@ import type { HubData, HubScope } from "./hub.ts";
 import { answeredByOtherText, eventText, needLink, needText } from "./hubText.ts";
 import { t } from "./i18n.ts";
 import { threadNeeds } from "./needs.ts";
+import { POOL_SAYS } from "./pools.ts";
 import type { AiThreadSummary, FilterState } from "./types.ts";
 import { splitText, usualRangeText, usualReading } from "./usualText.ts";
 import type {
@@ -434,7 +435,7 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
     `\n${needs.length ? t("[Needs you now: {n}]", { n: needs.length }) : `[${t("Now")}] ${t("Nothing needs you right now")}`}`,
   );
   for (const x of needs) {
-    const view = needLink(x).view;
+    const view = String(needLink(x).view);
     lines.push(`- ${needText(x, { names, now, who })} → ${t(VIEW_NAMES[view])}`);
   }
   if (d.needsLoad === "loading") lines.push(`- ${t("Reading account states…")}`);
@@ -1116,6 +1117,24 @@ function accountsSnapshot(d: AccountsData, { names }: ViewportInput): ViewSnapsh
         },
       )}`,
     );
+  }
+  if (d.pools.length) {
+    lines.push(`\n${t("[Whether each provider's accounts fit their load, at list price]")}`);
+    for (const p of d.pools)
+      lines.push(
+        `- ${t(
+          "{provider}, {n} {n:account|accounts}: {verdict} · over the last {days} days {used} a day used, {left} a day lapsed unused, all used up at once for {hours} h",
+          {
+            provider: p.name,
+            n: p.accounts,
+            verdict: t(POOL_SAYS[p.verdict]),
+            days: Math.round(p.days),
+            used: fmtMoney(p.used),
+            left: fmtMoney(p.left),
+            hours: p.outHours.toFixed(1),
+          },
+        )}`,
+      );
   }
   const keys = d.keys || [];
   if (keys.length) {

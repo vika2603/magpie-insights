@@ -103,6 +103,18 @@
   padding: 0;
   font-size: 12px;
 }
+.hub-turn-on {
+  padding: 0;
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.hub-turn-on svg {
+  vertical-align: -1px;
+}
+.hub-watched {
+  color: var(--fg-2);
+  font-size: 12px;
+}
 .hub-needs-items {
   margin: 0;
   padding: 0;
@@ -189,6 +201,103 @@
   display: inline-flex;
   flex: none;
   color: var(--green-ink);
+}
+
+/* An item with its mark beside it, and under it what the AI made of it */
+.hub-need-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hub-need-line .hub-need {
+  flex: 1;
+  min-width: 0;
+}
+.hub-mark {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 6px;
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.hub-mark:hover {
+  background: var(--pill);
+  color: var(--fg);
+}
+/* Once the AI sorted the items, the card is plain and only what the reader has to act on is red */
+.hub-needs.sorted {
+  border-color: var(--line);
+  background: var(--card);
+}
+.hub-needs.sorted .hub-needs-items > li {
+  padding: 2px 8px;
+  border-radius: 8px;
+}
+.hub-needs.sorted .hub-needs-items > li + li {
+  margin-top: 2px;
+}
+.hub-needs.sorted .hub-needs-items > li.act {
+  background: var(--red-soft);
+}
+.hub-needs.sorted .hub-more {
+  color: var(--fg-2);
+}
+.hub-again {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--amber-ink);
+  font-size: 11px;
+}
+.told {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.told > svg {
+  flex: none;
+  margin-top: 4px;
+  color: var(--accent);
+}
+.told strong {
+  font-weight: 500;
+  color: var(--fg);
+}
+.hub-needs-items .told {
+  margin: 0 0 6px 20px;
+}
+.hub-review {
+  grid-column: 1 / -1;
+  flex-basis: 100%;
+  margin-top: 4px;
+  padding-top: 5px;
+  border-top: 1px solid color-mix(in srgb, var(--fg) 9%, transparent);
+}
+.hub-review-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.hub-review-status.bad {
+  color: var(--red-ink);
+}
+.hub-review-status svg,
+.hub-review .hub-fold svg {
+  vertical-align: -1px;
+}
+.hub-review .hub-fold {
+  padding: 0;
+  font-size: 12px;
+}
+.hub-needs-items.aside {
+  margin-top: 4px;
 }
 
 /* ---- Right now: one thin line that opens the live requests ---- */
@@ -583,7 +692,10 @@ button.hub-head:hover {
     min-height: 30px;
     padding: 0;
   }
-  .hub-more {
+  .hub-more,
+  .hub-turn-on,
+  .hub-review .hub-fold,
+  .hub-mark {
     min-height: 44px;
   }
   .hub-needs-wait {

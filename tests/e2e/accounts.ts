@@ -218,6 +218,73 @@ export function registerAccountsTests(): void {
     }
   };
 
+  test("accounts: over the figures, each provider's verdict says whether one account fewer would do and what that rests on, beside what was used and what lapsed; other filters leave it out", async () => {
+    clearErrors();
+    const DAY = 86400_000;
+    await withAccounts(async (fx) => {
+      const now = Date.now();
+      const iso = (ms: number) => new Date(ms).toISOString();
+      const reset = now + 5 * DAY;
+      const start = reset - 7 * DAY;
+      const users = ["main@example.com", "backup@example.com"];
+      fx.quotas = fx.quotas.filter((q) => q.provider === "claude" && users.includes(q.user || ""));
+      fx.accounts = fx.accounts.filter((x) => x.provider === "claude" && users.includes(x.user || ""));
+      // Both used a third of the last two weeks, so either could have held the other's load.
+      fx.history = users.map((user) => ({
+        provider: "claude",
+        user,
+        lines: [
+          {
+            name: "7 days",
+            points: [
+              ...[2, 1].flatMap((k) => {
+                const from = start - k * 7 * DAY;
+                const at = (ms: number, left: number) => ({
+                  at: iso(ms),
+                  left,
+                  start: iso(from),
+                  resetsAt: iso(from + 7 * DAY),
+                });
+                return [at(from + DAY, 90), at(from + 6 * DAY, 66)];
+              }),
+              { at: iso(now - 3600_000), left: 95, start: iso(start), resetsAt: iso(reset) },
+            ],
+          },
+        ],
+      }));
+      const pools = () =>
+        evalIn<{ who: string; says: string; why: string; sums: string[] }[]>(
+          `[...document.querySelectorAll(".acct-pool")].map((x) => ({
+            who: x.querySelector(".pool-who").innerText.replace(/\\s+/g, " "),
+            says: x.querySelector(".pool-says").innerText.trim(),
+            why: x.querySelector(".pool-why").innerText,
+            sums: [...x.querySelectorAll(".pool-sums span")].map((s) => s.innerText),
+          }))`,
+        );
+      const url = (o: string) => `http://127.0.0.1:${pluginPort}/?view=accounts&period=7d&lang=en&theme=light${o}`;
+      await setViewport(1280, 800, false);
+      await goto(url(""));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".acct-pool"))`));
+      const [claude, ...rest] = await pools();
+      assert.deepEqual([claude.who, claude.says, rest.length], ["Claude 2 accounts", "One account fewer would do", 0]);
+      assert.match(claude.why, /^Least used account: ≈ \$[\d.,]+ a day\. The others leave ≈ \$[\d.,]+ a day unused\.$/);
+      assert.match(claude.sums[1], /^≈ \$[\d.,]+ a day lapsed unused \(\d+%\)$/);
+      assert.ok(await evalIn<boolean>(`Boolean(document.querySelector(".pool-note"))`));
+      await shot("accounts-pools-1280-light");
+      await setViewport(390, 844, true);
+      await goto(url("&theme=dark"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".acct-pool"))`));
+      assert.ok((await evalIn<number>(`document.documentElement.scrollWidth - innerWidth`)) <= 1);
+      await shot("accounts-pools-390-dark");
+      await setViewport(1280, 800, false);
+      await goto(url("&callerKey=kf-cc"));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".acct-tiles"))`));
+      assert.deepEqual(await pools(), []);
+    });
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
   test("accounts: a row shows at most six items and the first screen every account that needs attention; a panel opens under its row, moving only the rows below it, one at a time", async () => {
     clearErrors();
     await setViewport(1316, 820, false);
@@ -541,27 +608,26 @@ export function registerAccountsTests(): void {
     });
   });
 
-  test("accounts: Ask AI puts an editable prompt about the account in the dock and sends nothing", async () => {
+  test("accounts: a panel's figures and shares open the requests they count, for that account", async () => {
     clearErrors();
     await setViewport(1316, 820, false);
     await withAccounts(async () => {
-      assert.ok(magpieStub);
-      const open = "a:codex/prolite@example.com";
-      await goto(accountsUrl(`period=7d&row=${encodeURIComponent(open)}`));
-      await waitFor(() => expanded(open));
-      const sent = magpieStub.chatCalls;
-      await evalIn(
-        `[...document.querySelectorAll(".acct-panel .acct-links button")].find((b) => b.textContent === "Ask AI…").click()`,
-      );
-      const prompt = await waitFor(() => evalIn<string>(`document.querySelector("#coai-input")?.value || ""`));
-      assert.match(prompt, /codex\/prolite@example\.com/);
-      assert.doesNotMatch(prompt, /action card/i);
-      await new Promise((r) => setTimeout(r, 500));
-      assert.equal(magpieStub.chatCalls, sent, "the prompt was sent");
-      assert.equal(await evalIn<string>(`document.querySelector("#coai-input").value`), prompt);
-      await evalIn(
-        `document.querySelector("#coai-input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
-      );
+      const open = "a:claude/main@example.com";
+      const search = async (sel: string) => {
+        await goto(accountsUrl(`period=7d&row=${encodeURIComponent(open)}`));
+        await waitFor(() => expanded(open));
+        await evalIn(`document.querySelector(${JSON.stringify(sel)}).click()`);
+        await waitFor(() => evalIn<boolean>(`!location.search.includes("view=accounts")`));
+        return new URLSearchParams(await evalIn<string>(`location.search`));
+      };
+      const usage = await search('.acct-figure[data-focus-key="usage"]');
+      assert.equal(usage.get("view"), "usage");
+      assert.match(usage.get("account") ?? "", /main@example\.com/);
+      const requests = await search('.acct-figure[data-focus-key="details"]');
+      assert.deepEqual([requests.get("view"), requests.get("mode")], ["requests", "records"]);
+      const model = await search(".share-bars button.share-row");
+      assert.equal(model.get("view"), "usage");
+      assert.ok(model.get("model") && model.get("account"), String(model));
       assert.deepEqual(pageErrors, []);
     });
   });
@@ -577,14 +643,14 @@ export function registerAccountsTests(): void {
         const phone = await evalIn<{ over: number; rows: number[]; buttons: number[] }>(`({
           over: document.documentElement.scrollWidth - innerWidth,
           rows: [...document.querySelectorAll(".acct-row")].map((r) => Math.round(r.getBoundingClientRect().height)),
-          buttons: [...document.querySelectorAll(".acct-panel .acct-links button")].map((b) => Math.round(b.getBoundingClientRect().height)),
+          buttons: [...document.querySelectorAll(".acct-panel .acct-figure")].map((b) => Math.round(b.getBoundingClientRect().height)),
         })`);
         assert.ok(phone.over <= 1, `${phone.over}px wider than the screen`);
         assert.ok(
           phone.rows.every((h) => h >= 48),
           `rows ${phone.rows}`,
         );
-        assert.ok(phone.buttons.length >= 5 && phone.buttons.every((h) => h >= 44), `buttons ${phone.buttons}`);
+        assert.ok(phone.buttons.length >= 2 && phone.buttons.every((h) => h >= 44), `buttons ${phone.buttons}`);
         // At any scroll position, a row's second line ends clear of the AI ball, and a window that reset says so in
         // short.
         const underBall = await evalIn<string[]>(`(async () => {

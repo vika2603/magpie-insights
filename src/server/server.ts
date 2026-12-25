@@ -29,6 +29,7 @@ import type { OpName, Ops, UrlChangeResult } from "./ops.ts";
 import { createOps } from "./ops.ts";
 import type { Encoding } from "./page.ts";
 import { pageScript, pageScriptBytes, policyFor, renderPageFor } from "./page.ts";
+import type { Review } from "./review.ts";
 import type { SessionSources } from "./sessions.ts";
 import { findMagpieBin } from "./tools/index.ts";
 import { safeErrorMessage } from "./util.ts";
@@ -123,6 +124,8 @@ const FETCH_OPS: Record<string, OpName> = {
   "request-content": "content",
   "ai-dashboard": "dashboard",
   settings: "settings",
+  resolve: "resolve",
+  review: "review",
   ping: "ping",
   version: "version",
 };
@@ -214,6 +217,22 @@ const NAV_OPS: NavOp[] = [
   },
   {
     ai: false,
+    params: ["resolve", "sig", "undo"],
+    when: (q) => Boolean(q.get("resolve")),
+    run: async (ops, q) => {
+      await ops.table.resolve({ q, body: { id: q.get("resolve") } });
+    },
+  },
+  {
+    ai: false,
+    params: ["review"],
+    when: (q) => q.get("review") === "now",
+    run: async (ops, q) => {
+      await ops.table.review({ q });
+    },
+  },
+  {
+    ai: false,
     harmless: true,
     params: ["sync"],
     when: (q) => q.has("sync"),
@@ -254,9 +273,11 @@ export interface ServerOptions {
   /** Where sessions' conversations are read from, when not magpie's own places. */
   sessions?: Partial<SessionSources>;
   lastSeen?: LastSeen;
+  review?: Review;
 }
 
 export function createServer({
+  review,
   magpie,
   ledger,
   port,
@@ -292,6 +313,7 @@ export function createServer({
     onUrlChanged,
     sessions,
     lastSeen,
+    review,
   });
 
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {

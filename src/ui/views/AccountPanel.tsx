@@ -1,27 +1,16 @@
 // An upstream account's row and the panel it opens: its quota and balance, this cycle and the past ones, and its use in
 // the range.
 import React, { memo } from "react";
-import { accountForAi } from "../../shared/accountNames";
 import { resetPassed, windowRunOut } from "../../shared/accountState";
+import { filterValueOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { AccountKeyShare, AccountRow, QuotaPace } from "../../shared/views";
-import { pageNames } from "../accountNames";
 import { planTerm, windowRunOutText } from "../accountsText";
 import { QuotaTrack } from "../components/Meters";
 import { fmtAgo, fmtClock, fmtCount, fmtMoney, fmtPct, fmtUntil, quotaWindowName } from "../format";
 import type { UrlChanges } from "../urlState";
 import { AccountCycles } from "./AccountCycles";
-import {
-  CooldownLine,
-  drillOf,
-  Item,
-  type ItemProps,
-  leaveBy,
-  PanelLinks,
-  RowBadge,
-  rowKeyOf,
-  Slot,
-} from "./AccountRows";
+import { CooldownLine, drillOf, Item, type ItemProps, leaveBy, RowBadge, Slot } from "./AccountRows";
 
 export const AccountItem = memo(
   function AccountItem({ m, open, onToggle, onClose, children }: ItemProps) {
@@ -137,11 +126,30 @@ function WindowLine({ w, now }: { w: QuotaPace; now: number }) {
   );
 }
 
-function Figure({ name, value }: { name: string; value: string }) {
+/** A figure of the range; one that counts requests opens them. */
+function Figure({
+  name,
+  value,
+  to,
+  onOpen,
+}: {
+  name: string;
+  value: string;
+  to?: string;
+  onOpen?: (e: React.MouseEvent<HTMLElement>) => void;
+}) {
   return (
     <div>
       <dt>{name}</dt>
-      <dd>{value}</dd>
+      <dd>
+        {onOpen ? (
+          <button type="button" className="acct-figure" data-focus-key={to} onClick={onOpen}>
+            {value}
+          </button>
+        ) : (
+          value
+        )}
+      </dd>
     </div>
   );
 }
@@ -149,15 +157,25 @@ function Figure({ name, value }: { name: string; value: string }) {
 /** Shares a breakdown in the panel lists before the rest is only counted. */
 const MAX_SHARES = 4;
 
-/** What an account's cost in the range went to, the largest first. */
-function ShareBars({ title, list, more = 0 }: { title: string; list: AccountKeyShare[]; more?: number }) {
+/** What an account's cost in the range went to, the largest first; a row opens its usage. */
+function ShareBars({
+  title,
+  list,
+  more = 0,
+  onOpen,
+}: {
+  title: string;
+  list: AccountKeyShare[];
+  more?: number;
+  onOpen: (id: string) => void;
+}) {
   if (!list.length) return null;
   const rest = Math.max(0, list.length - MAX_SHARES) + more;
   return (
     <div className="share-bars">
       <h5>{title}</h5>
       {list.slice(0, MAX_SHARES).map((x) => (
-        <div key={x.id} className="share-row">
+        <button key={x.id} type="button" className="share-row" onClick={() => onOpen(x.id)}>
           <span className="share-name" data-full={x.name}>
             {x.name}
           </span>
@@ -166,7 +184,7 @@ function ShareBars({ title, list, more = 0 }: { title: string; list: AccountKeyS
           </i>
           <span className="share-n">{fmtPct(x.share, 0)}</span>
           <span className="share-cost">{fmtMoney(x.cost)}</span>
-        </div>
+        </button>
       ))}
       {rest > 0 && <div className="faint">{t("{n} more", { n: rest })}</div>}
     </div>
@@ -178,18 +196,13 @@ export function AccountPanel({
   now,
   costLabel,
   onGo,
-  onFillAi,
-  onClose,
 }: {
   a: AccountRow;
   now: number;
   costLabel: string;
   onGo: (changes: UrlChanges) => void;
-  onFillAi: (prompt: string) => void;
-  onClose: (key: string) => void;
 }) {
   const drill = drillOf(a);
-  const key = rowKeyOf("a", a.id);
 
   const status: React.ReactNode[] = [];
   if (a.state === "disabled") status.push(t("Disabled"));
@@ -249,96 +262,71 @@ export function AccountPanel({
             diff: `${a.cost >= a.prevCost ? "+" : "−"}${fmtMoney(Math.abs(a.cost - a.prevCost))}`,
           });
   }
-  const named = accountForAi(pageNames(), a.id, a.account);
-  const own = a.alias ? t("{id} ({alias})", { id: a.id, alias: a.alias }) : a.id;
-  const prompt = t("Check the remaining quota, usage breakdown and errors of upstream account {account}.", {
-    account: named !== a.account ? named : own,
-  });
+  const usageOf = (dim: "model" | "agent" | "callerKey") => (id: string) =>
+    onGo({ view: "usage", ...drill, [dim]: filterValueOf(id) });
 
   return (
-    <>
-      <div className="acct-blocks">
-        <div className="acct-col">
-          <section className="acct-block">
-            <h4>{t("Quota")}</h4>
-            {a.windows.length ? (
-              a.windows.map((w, i) => <WindowLine key={`${w.name}\u0001${w.group}\u0001${i}`} w={w} now={now} />)
-            ) : (
-              <div className="faint">{t("No quota reading")}</div>
-            )}
-            {a.balance && (
-              <div>
-                {t("Balance")} <b>{a.balance}</b>
-              </div>
-            )}
-          </section>
-          <AccountCycles a={a} now={now} />
-        </div>
-        <div className="acct-col">
-          <section className="acct-block">
-            <h4>{t("In range")}</h4>
-            {a.calls > 0 || a.cost > 0 ? (
-              <>
-                <dl className="acct-stats">
-                  <Figure name={costLabel} value={fmtMoney(a.cost)} />
-                  <Figure name={t("Requests")} value={fmtCount(a.calls)} />
-                  <Figure name={t("Failed")} value={fmtCount(a.errors)} />
-                  <Figure name={t("Cache hit")} value={fmtPct(a.hitRate)} />
-                </dl>
-                {change && <div className="faint">{change}</div>}
-                <div className="acct-shares">
-                  <ShareBars title={t("Model")} list={a.byModel} />
-                  <ShareBars title={t("Agent")} list={a.byAgent} />
-                  <ShareBars title={t("Key")} list={a.byKey} more={a.moreKeys} />
-                </div>
-              </>
-            ) : (
-              <div className="faint">{t("No requests in range")}</div>
-            )}
-          </section>
-          {lines.length > 0 && (
-            <section className="acct-block">
-              <h4>{t("Status")}</h4>
-              {lines}
-            </section>
+    <div className="acct-blocks">
+      <div className="acct-col">
+        <section className="acct-block">
+          <h4>{t("Quota")}</h4>
+          {a.windows.length ? (
+            a.windows.map((w, i) => <WindowLine key={`${w.name}\u0001${w.group}\u0001${i}`} w={w} now={now} />)
+          ) : (
+            <div className="faint">{t("No quota reading")}</div>
           )}
-        </div>
+          {a.balance && (
+            <div>
+              {t("Balance")} <b>{a.balance}</b>
+            </div>
+          )}
+        </section>
+        <AccountCycles a={a} now={now} />
       </div>
-      <PanelLinks
-        rowKey={key}
-        onClose={onClose}
-        links={
-          <>
-            <button
-              type="button"
-              className="text action"
-              data-focus-key="usage"
-              onClick={leaveBy(onGo, { view: "usage", ...drill })}
-            >
-              {t("Usage")}
-            </button>
-            <button
-              type="button"
-              className="text action"
-              data-focus-key="failed"
-              onClick={leaveBy(onGo, { view: "anomalies", ...drill })}
-            >
-              {t("Failed")}
-            </button>
-            <button
-              type="button"
-              className="text action"
-              data-focus-key="details"
-              onClick={leaveBy(onGo, { view: "requests", ...drill, mode: "records" })}
-            >
-              {t("Details")}
-            </button>
-            <button type="button" className="text action" onClick={() => onFillAi(prompt)}>
-              {t("Ask AI…")}
-            </button>
-          </>
-        }
-      />
-    </>
+      <div className="acct-col">
+        <section className="acct-block">
+          <h4>{t("In range")}</h4>
+          {a.calls > 0 || a.cost > 0 ? (
+            <>
+              <dl className="acct-stats">
+                <Figure
+                  name={costLabel}
+                  value={fmtMoney(a.cost)}
+                  to="usage"
+                  onOpen={leaveBy(onGo, { view: "usage", ...drill })}
+                />
+                <Figure
+                  name={t("Requests")}
+                  value={fmtCount(a.calls)}
+                  to="details"
+                  onOpen={leaveBy(onGo, { view: "requests", ...drill, mode: "records" })}
+                />
+                <Figure
+                  name={t("Failed")}
+                  value={fmtCount(a.errors)}
+                  to="failed"
+                  onOpen={a.errors ? leaveBy(onGo, { view: "anomalies", ...drill }) : undefined}
+                />
+                <Figure name={t("Cache hit")} value={fmtPct(a.hitRate)} />
+              </dl>
+              {change && <div className="faint">{change}</div>}
+              <div className="acct-shares">
+                <ShareBars title={t("Model")} list={a.byModel} onOpen={usageOf("model")} />
+                <ShareBars title={t("Agent")} list={a.byAgent} onOpen={usageOf("agent")} />
+                <ShareBars title={t("Key")} list={a.byKey} more={a.moreKeys} onOpen={usageOf("callerKey")} />
+              </div>
+            </>
+          ) : (
+            <div className="faint">{t("No requests in range")}</div>
+          )}
+        </section>
+        {lines.length > 0 && (
+          <section className="acct-block">
+            <h4>{t("Status")}</h4>
+            {lines}
+          </section>
+        )}
+      </div>
+    </div>
   );
 }

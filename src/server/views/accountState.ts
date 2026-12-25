@@ -3,6 +3,7 @@
 // limit hits, the value of its quota cycles and its needs-you item. Accounts adds its range's figures to them
 // (accounts.ts) and the hub lists what needs the reader from them (hub.ts), so both read one reckoning, worked out once
 // per data version (accountStates).
+import { isInactive } from "../../shared/accountState.ts";
 import { DAY, HOUR } from "../../shared/constants.ts";
 import { currentLang } from "../../shared/i18n.ts";
 import type { Stat, TimeWindow } from "../../shared/types.ts";
@@ -35,6 +36,7 @@ import {
   roundPct,
   stoppingWindows,
 } from "./common.ts";
+import { poolsOf } from "./pools.ts";
 import type {
   AccountKeyRow,
   AccountQuota,
@@ -45,6 +47,7 @@ import type {
   KeyLimitForecast,
   LimitHits,
   NowData,
+  ProviderPool,
   QuotaCycle,
   QuotaPace,
   QuotaRefill,
@@ -484,6 +487,8 @@ export class AccountStates {
   /** Cost of each gateway key in the last 24 hours. */
   readonly lastDayCost: ReadonlyMap<string, number>;
 
+  private readonly pastQuotas: readonly QuotaHistoryEntry[];
+  private pooled: ProviderPool[] | null = null;
   private readonly lifted: Map<string, string>;
   private readonly usage = new Map<string, Usage>();
   private readonly pacings = new Map<string, { qt: QuotaEntry | undefined; paced: PacedWindow[] }>();
@@ -515,6 +520,7 @@ export class AccountStates {
       history.set(k, lines);
     }
     this.history = history;
+    this.pastQuotas = reads.history;
 
     // Rows are readied once for every span the states and the asking view read, the cycle spans of each account's
     // quota among them: readying them in parts would roll up again, at each build, days an earlier part had put back.
@@ -877,6 +883,25 @@ export class AccountStates {
       hitTimes: parts.hitTimes,
       stops: parts.stops,
     };
+  }
+
+  /** The verdict on each provider's accounts in use, whose quota runs in cycles. */
+  pools(): ProviderPool[] {
+    if (!this.pooled) {
+      const inUse = this.quotaListed.filter((s) => !isInactive(s) && (s.cycle || s.pastCycles.length));
+      const keys = new Set(inUse.map((s) => s.quotaKey));
+      const members = inUse.map((s) => ({
+        ...s,
+        lines: [...(this.history.get(s.quotaKey) ?? [])]
+          .filter(([name]) => s.stops.has(name))
+          .map(([name, points]) => ({ name, points })),
+      }));
+      const leavers = this.pastQuotas
+        .filter((x) => !keys.has(accountKey(x.provider, x.user)))
+        .map((x) => ({ provider: x.provider, lines: x.lines || [] }));
+      this.pooled = poolsOf(members, leavers, this.now);
+    }
+    return this.pooled;
   }
 
   /**

@@ -601,6 +601,7 @@ export function usePageNav(hooks: PageNavHooks) {
     const q = jsonParams(`?${queryRef.current}`);
     q.set("lv", String(shown.ledgerVersion));
     q.set("mv", String(shown.magpieVersion));
+    if (shown.reviewVersion !== undefined) q.set("rv", String(shown.reviewVersion));
     // Aliases changed in magpie reach the page with the next answer.
     const nv = heldRef.current.names?.version;
     if (nv !== undefined) q.set("nv", nv);

@@ -35,7 +35,7 @@ export function registerThemeTests(): void {
     await goto(
       `http://127.0.0.1:${pluginPort}/?view=accounts&period=7d&lang=en&theme=light&row=${encodeURIComponent("a:anthropic/acct-alpha@example.com")}`,
     );
-    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".acct-panel .acct-k"))`));
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".acct-panel .acct-figure"))`));
     // Every text of the list and the open panel, their colours mixed from the theme's as the page draws them
     assert.deepEqual(await evalIn<string[]>(LOW_CONTRAST_TEXT), []);
 

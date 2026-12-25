@@ -297,6 +297,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.fc-told {
+  grid-column: 1 / -1;
+  margin: -2px 0 4px;
+}
+.fi-again {
+  color: var(--amber-ink);
+  font-size: 12px;
+}
 .fc-n,
 .fc-when {
   font-variant-numeric: tabular-nums;

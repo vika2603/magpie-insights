@@ -49,6 +49,8 @@ const KEYS = [
   "conversation",
   "compact",
   "webTools",
+  "review",
+  "reviewModel",
 ] as const satisfies readonly (keyof ConfigValues)[];
 
 /** When the settings form last saved the options through magpie's window: all of them, and the key. */
@@ -70,6 +72,8 @@ function fingerprints(v: ConfigValues, saves: FormSaves): Fingerprints {
     conversation: digest(v.conversation),
     compact: digest(v.compact),
     webTools: digest(v.webTools),
+    review: digest(v.review),
+    reviewModel: digest(v.reviewModel),
     savedAt: saves.all,
     keySavedAt: saves.key,
   };
@@ -102,6 +106,8 @@ export class ConfigStore {
       conversation: defaults.conversation === "off" ? "off" : "",
       compact: defaults.compact === "off" ? "off" : "",
       webTools: defaults.webTools === "on" ? "on" : "",
+      review: defaults.review === "on" ? "on" : "",
+      reviewModel: String(defaults.reviewModel || "").trim(),
     };
     this.load();
   }
@@ -123,6 +129,8 @@ export class ConfigStore {
     if (typeof src.conversation === "string") next.conversation = src.conversation === "off" ? "off" : "";
     if (typeof src.compact === "string") next.compact = src.compact === "off" ? "off" : "";
     if (typeof src.webTools === "string") next.webTools = src.webTools === "on" ? "on" : "";
+    if (typeof src.review === "string") next.review = src.review === "on" ? "on" : "";
+    if (typeof src.reviewModel === "string") next.reviewModel = src.reviewModel.trim();
     const seen = src.optionsSeen as Partial<Fingerprints> | undefined;
     const now = fingerprints(this.defaults, this.formSaves);
     let changed = !seen;
@@ -154,6 +162,8 @@ export class ConfigStore {
       conversation: pick("conversation"),
       compact: pick("compact"),
       webTools: pick("webTools"),
+      review: pick("review"),
+      reviewModel: pick("reviewModel"),
     };
   }
 
@@ -173,6 +183,8 @@ export class ConfigStore {
       showConversation: eff.conversation !== "off",
       autoCompact: eff.compact !== "off",
       webTools: eff.webTools === "on",
+      review: eff.review === "on",
+      reviewModel: eff.reviewModel,
       source: Object.fromEntries(KEYS.map((k) => [k, this.sourceOf(k)])) as Record<keyof ConfigValues, ConfigSource>,
       configPath: this.file || "",
     };
@@ -192,6 +204,8 @@ export class ConfigStore {
     if (patch.showConversation !== undefined) next.conversation = patch.showConversation ? "" : "off";
     if (patch.autoCompact !== undefined) next.compact = patch.autoCompact ? "" : "off";
     if (patch.webTools !== undefined) next.webTools = patch.webTools ? "on" : "";
+    if (patch.review !== undefined) next.review = patch.review ? "on" : "";
+    if (patch.reviewModel !== undefined) next.reviewModel = patch.reviewModel.trim().slice(0, 120);
     const hasNewKey = typeof patch.key === "string" && patch.key.trim() !== "";
     // The stored key belongs to the stored address; never carry it over to a different one.
     const urlChanged = patch.url !== undefined && next.url !== prevUrl;

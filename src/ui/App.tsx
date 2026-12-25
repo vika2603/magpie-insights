@@ -272,6 +272,7 @@ export function App() {
           onOpenSettings,
           onRefresh,
           refreshShown,
+          onNotice: showToast,
           onCopyTable,
           onChangeShare,
           onChangeTrend,

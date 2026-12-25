@@ -180,5 +180,14 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
       lastRejected: lastRejected && (!last || lastRejected > last) ? localStamp(lastRejected, clock) : null,
     };
   });
-  return { accounts: out, keys, keysError: gk.error, hasAdmin: magpie.hasAdmin, idle };
+  // The verdict is on all of a provider's accounts and everything they served, so other filters leave it out.
+  const pools = narrowed || ui.account ? [] : st.pools();
+  return {
+    accounts: out,
+    pools: providerPass ? pools.filter((p) => providerPass(p.provider)) : pools,
+    keys,
+    keysError: gk.error,
+    hasAdmin: magpie.hasAdmin,
+    idle,
+  };
 }

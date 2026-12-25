@@ -9,22 +9,12 @@ import { CAUSES, countsText } from "../../shared/causes";
 import { FILTERS } from "../../shared/constants";
 import { filterValueOf, formatFilterValue } from "../../shared/filters";
 import type { HubAway, HubData, HubEvent, HubHealth, HubNow, NeedItem, PanelBar, PanelLoad } from "../../shared/hub";
-import {
-  answeredByOtherText,
-  CHECKUP_PROMPT,
-  type EventLink,
-  eventLink,
-  eventText,
-  type HubLink,
-  hubWho,
-  needLink,
-  needText,
-} from "../../shared/hubText";
+import { answeredByOtherText, type EventLink, eventLink, eventText, type HubLink } from "../../shared/hubText";
 import { t } from "../../shared/i18n";
-import { needsDanger, threadNeeds } from "../../shared/needs";
+import { threadNeeds } from "../../shared/needs";
 import type { AiThreadSummary, FilterState, LoadedPage, VisualChart, VisualDataPoint } from "../../shared/types";
 import { usualRangeText } from "../../shared/usualText";
-import { accountLabel, accountTip, pageNames } from "../accountNames";
+import { accountLabel, accountTip } from "../accountNames";
 import { ChartBody, useChartHover } from "../components/ChartView";
 import { TabIcon } from "../components/Controls";
 import { rowSpans } from "../components/DashboardView";
@@ -34,7 +24,6 @@ import { ANSWERED_BY_OTHER } from "../constants";
 import {
   fmtAgo,
   fmtChange,
-  fmtClock,
   fmtCompact,
   fmtCount,
   fmtMoney,
@@ -44,10 +33,11 @@ import {
   periodName,
   quotaWindowName,
 } from "../format";
+import { stampOf, textOptions } from "../hubWords";
+import { reviewCalls } from "../reviewCalls";
 import type { LocalUi, UrlChanges } from "../urlState";
+import { NeedsStrip } from "./NeedsStrip";
 
-/** Items the needs-you strip shows before "n more". */
-const FIRST_NEEDS = 3;
 /** Requests without a session ID are named in the Sessions panel past this share of the range's cost. */
 const NO_SESSION_SHARE = 0.05;
 
@@ -73,6 +63,9 @@ export interface HubViewProps {
   onFillAi: (prompt: string) => void;
   onOpenSettings: () => void;
   onRefresh: () => void;
+  /** Fetches the shown view again in place. */
+  refreshShown: () => Promise<void> | void;
+  onNotice: (message: string) => void;
 }
 
 /** The page changes a link of the hub makes: a filter's value written as the filters take it, a range in place of any other. */
@@ -94,35 +87,6 @@ function rangeEnded(f: FilterState | undefined): boolean {
   if (f?.range === "yesterday") return true;
   return f?.range === "custom" && Boolean(f.to) && String(f.to) < magpieDate();
 }
-
-/** "08:12" for a time today, "Yesterday 20:53", else "12-03 13:18", in the reader's zone as fmtClock writes it. */
-function stampOf(iso: string | null | undefined, now = Date.now()): string {
-  const full = fmtClock(iso);
-  if (!full) return "";
-  const day = (ms: number) => fmtClock(new Date(ms).toISOString()).slice(0, 5);
-  if (full.startsWith(day(now))) return full.slice(6);
-  if (full.startsWith(day(now - 86400000))) return `${t("Yesterday")} ${full.slice(6)}`;
-  return full;
-}
-
-/** A gateway key limit's period inside a sentence: "weekly", "total". */
-function limitPeriod(p: string): string {
-  const words: Record<string, string> = {
-    day: t("daily@@key limit period"),
-    week: t("weekly@@key limit period"),
-    month: t("monthly@@key limit period"),
-    total: t("total@@key limit period"),
-  };
-  return words[p] || p;
-}
-
-/** How the page words the items and events: accounts by alias, magpie's names in the page's language. */
-const textOptions = () => ({
-  names: pageNames(),
-  windowName: quotaWindowName,
-  periodName: limitPeriod,
-  clock: (iso: string | null | undefined) => stampOf(iso),
-});
 
 /** A failure rate, which a single failure among many requests leaves above nothing. */
 function rateText(rate: number | null): string {
@@ -161,13 +125,21 @@ export function HubView({
   onFillAi,
   onOpenSettings,
   onRefresh,
+  refreshShown,
+  onNotice,
 }: HubViewProps) {
   const d = state.data;
   const narrow = useSyncExternalStore(watchNarrow, isNarrow, () => false);
   const go = (link: EventLink) => onGo(linkChanges(link));
   const range = fmtRangeName(state.filter);
   const needs = [...d.needs, ...threadNeeds(threads)];
-  const ended = rangeEnded(state.filter);
+  const calls = reviewCalls(onGo, refreshShown, onNotice);
+  // An account's item counts the hour before now, which Accounts shows for today.
+  const openNeed = (x: NeedItem, link: EventLink) => {
+    if (x.scope.kind === "account" && link.view === "accounts" && rangeEnded(state.filter))
+      onGo({ ...linkChanges(link), ...TODAY });
+    else go(link);
+  };
 
   // Beside the events, the panels take a grid of two: Usage the whole width, the others one column each.
   const panels: { node: React.ReactNode; span: number }[] = [
@@ -192,11 +164,12 @@ export function HubView({
         items={needs}
         load={d.needsLoad}
         all={needsAll}
-        ended={ended}
+        review={d.review}
+        calls={calls}
         onUi={onUi}
-        go={go}
-        onGo={onGo}
+        onOpen={openNeed}
         onFillAi={onFillAi}
+        onOpenSettings={onOpenSettings}
       />
       <NowLine now={d.now} onGo={onGo} />
       {d.away && <AwayLine away={d.away} onGo={onGo} onFillAi={onFillAi} />}
@@ -242,119 +215,6 @@ function HealthLine({ health: h, onRefresh }: { health: HubHealth; onRefresh: ()
         </div>
       )}
     </>
-  );
-}
-
-function NeedIcon({ x }: { x: NeedItem }) {
-  if (x.kind === "aiCards") return <SparkleIcon size={13} />;
-  if (x.kind === "runsOut" || x.kind === "keyRunsOut" || x.kind === "cooling") return <ClockIcon />;
-  return <AlertIcon size={13} />;
-}
-
-/** An item in a line: who, what and when; a Failures item says whether it is still happening. */
-function NeedText({ x }: { x: NeedItem }) {
-  if (x.kind !== "cause") return <>{needText(x, textOptions())}</>;
-  return (
-    <>
-      {hubWho(x.scope, pageNames(), x.model)} {x.cause ? t(CAUSES[x.cause].short) : ""}{" "}
-      {x.ongoing ? (
-        <span className="hub-live">
-          <i className="dot" />
-          {t("Still happening")}
-        </span>
-      ) : (
-        <span className="hub-when">{t("Last {ago}", { ago: fmtAgo(x.last) })}</span>
-      )}
-    </>
-  );
-}
-
-function NeedsStrip({
-  items,
-  load,
-  all,
-  ended,
-  onUi,
-  go,
-  onGo,
-  onFillAi,
-}: {
-  items: NeedItem[];
-  load: PanelLoad;
-  all: boolean;
-  ended: boolean;
-  onUi: (patch: Partial<LocalUi>) => void;
-  go: (link: HubLink) => void;
-  onGo: (changes: UrlChanges) => void;
-  onFillAi: (prompt: string) => void;
-}) {
-  const n = items.length;
-  const loading = load === "loading";
-  if (!n && !loading)
-    return (
-      <section className="hub-needs quiet" aria-label={t("Nothing needs you right now")}>
-        <span className="hub-ok">
-          <CheckIcon />
-        </span>
-        <b>{t("Nothing needs you right now")}</b>
-        {/* Without the accounts' or keys' states the page cannot say they are fine. */}
-        {load === "ok" && (
-          <span className="hub-quiet-sub">{t("Accounts and gateway keys are fine, and no AI change is waiting.")}</span>
-        )}
-        <span className="grow" />
-        <button type="button" className="text hub-link hub-ask" onClick={() => onFillAi(t(CHECKUP_PROMPT))}>
-          {t("Ask AI for a checkup ›")}
-        </button>
-      </section>
-    );
-  const head = t("{n} {n:thing needs|things need} you now", { n });
-  const shown = all ? items : items.slice(0, FIRST_NEEDS);
-  const open = (x: NeedItem) => {
-    const link = needLink(x);
-    if (ended && x.scope.kind === "account" && link.view === "accounts") onGo({ ...linkChanges(link), ...TODAY });
-    else go(link);
-  };
-  // Tinted by the most urgent item; untinted while only the accounts are awaited.
-  let tint = "";
-  if (n) tint = needsDanger(items) ? " danger" : " warn";
-  return (
-    <section
-      className={`hub-needs${tint}${loading ? " loading" : ""}`}
-      aria-label={n ? head : t("Reading account states…")}
-    >
-      {/* The note on the accounts still being read sits by the count, so the items keep their room as they come. */}
-      <div className="hub-needs-head">
-        {n > 0 && <b>{head}</b>}
-        {n > FIRST_NEEDS && (
-          <button type="button" className="text hub-more" aria-expanded={all} onClick={() => onUi({ needsAll: !all })}>
-            {all ? t("Show fewer ▴") : t("{n} more ▾", { n: n - FIRST_NEEDS })}
-          </button>
-        )}
-        {loading && <span className="hub-needs-wait">{t("Reading account states…")}</span>}
-      </div>
-      <ul className="hub-needs-items">
-        {shown.map((x) => (
-          <li key={x.id}>
-            <button
-              type="button"
-              className={`hub-need ${x.level}`}
-              onClick={() => open(x)}
-              title={needText(x, textOptions())}
-            >
-              <span className={`hub-need-icon ${x.level}`}>
-                <NeedIcon x={x} />
-              </span>
-              <span className="hub-need-text">
-                <NeedText x={x} />
-              </span>
-              <span className="hub-go" aria-hidden="true">
-                ›
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 
@@ -662,7 +522,7 @@ function AccountsPanel({
 }: {
   data: HubData;
   slow: boolean;
-  go: (link: HubLink) => void;
+  go: (link: EventLink) => void;
   onGo: (changes: UrlChanges) => void;
 }) {
   const a = d.accounts;
@@ -671,6 +531,9 @@ function AccountsPanel({
     body = <NotYet load={a.load} slow={slow} failed={t("Can't read magpie's account data")} detail={a.error} />;
   else {
     const line = [t("{on} on · {off} off", { on: a.on, off: a.off })];
+    // Accounts the AI judged to need nothing, or the reader put aside, are not all fine.
+    const aside = [...d.needs, ...(d.review?.ignored ?? []), ...(d.review?.resolved ?? [])];
+    const eased = aside.some((x) => x.scope.kind === "account");
     if (a.cooling) line.push(t("{n} cooling down", { n: a.cooling }));
     body = (
       <div className="hub-body">
@@ -684,7 +547,7 @@ function AccountsPanel({
             <span className="hub-ok">
               <CheckIcon />
             </span>
-            {t("All {n} {n:account is|accounts are} fine", { n: a.on })}
+            {eased ? t("No account needs you now") : t("All {n} {n:account is|accounts are} fine", { n: a.on })}
           </div>
         )}
         <div className="hub-line">{line.join(" · ")}</div>
@@ -714,7 +577,7 @@ function KeysPanel({
 }: {
   data: HubData;
   slow: boolean;
-  go: (link: HubLink) => void;
+  go: (link: EventLink) => void;
   onGo: (changes: UrlChanges) => void;
   onOpenSettings: () => void;
 }) {

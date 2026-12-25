@@ -45,6 +45,7 @@ export interface ViewCallbacks {
   onOpenSettings(): void;
   onRefresh(): void;
   refreshShown: Nav["refreshShown"];
+  onNotice(message: string): void;
   onCopyTable(btn: HTMLElement): void;
   onChangeShare(share: Share): void;
   onChangeTrend(change: { metric?: TrendMetric; dim?: LocalUi["trendDim"] }): void;
@@ -92,6 +93,7 @@ export function ViewStage({
     onOpenSettings,
     onRefresh,
     refreshShown,
+    onNotice,
     onCopyTable,
     onChangeShare,
     onChangeTrend,
@@ -244,7 +246,6 @@ export function ViewStage({
           showOff={localUi.showOff}
           onUi={updateLocalUi}
           onGo={onGo}
-          onFillAi={onFillAi}
           onCopy={copyText}
           onOpenSettings={onOpenSettings}
         />
@@ -265,6 +266,8 @@ export function ViewStage({
           onUi={updateLocalUi}
           onGo={onGo}
           onAskAi={onAskAi}
+          refreshShown={refreshShown}
+          onNotice={onNotice}
           onShowTip={showTip}
           onHideTip={hideTip}
         />
@@ -287,6 +290,8 @@ export function ViewStage({
           onFillAi={onFillAi}
           onOpenSettings={onOpenSettings}
           onRefresh={onRefresh}
+          refreshShown={refreshShown}
+          onNotice={onNotice}
         />
       </div>
     );

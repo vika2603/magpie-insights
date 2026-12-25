@@ -315,6 +315,8 @@ export function registerFramesTests(): void {
         showConversation: true,
         autoCompact: true,
         webTools: false,
+        review: false,
+        reviewModel: "",
         savedAt: first.savedAt,
         keySavedAt: first.savedAt,
       });

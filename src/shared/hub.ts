@@ -2,6 +2,7 @@
 // builds it in src/server/views/hub.ts; src/shared/needs.ts ranks and words the needs-you items, and the AI snapshot
 // (src/shared/viewport.ts) reads it too. Times are local stamps of magpie's clock, as every view sends them.
 import type { CauseId } from "./causes.ts";
+import type { Judgement, ReviewState } from "./review.ts";
 import type { Stat } from "./types.ts";
 import type { Bucket, MonthProjection, PaceStatus } from "./views.ts";
 
@@ -14,10 +15,10 @@ export type PanelLoad = "ok" | "loading" | "unavailable" | "noAdmin";
 
 /** Who a needs-you item or an event is about. */
 export interface HubScope {
-  kind: "account" | "key" | "thread" | "model";
+  kind: "account" | "key" | "thread" | "model" | "provider";
   /**
    * An account's id (the account dimension's, which Accounts' `row=a:` takes), a gateway key's id (`row=k:`), an AI
-   * thread's id (`thread=`) or a model's id (the `model` filter).
+   * thread's id (`thread=`), a model's id (the `model` filter) or a provider's name.
    */
   id: string;
   /**
@@ -49,7 +50,28 @@ export type NeedKind =
   /** A gateway key's limit 80% or more used. */
   | "keyNear"
   /** An AI thread with action cards waiting for the reader's decision. */
-  | "aiCards";
+  | "aiCards"
+  /** One wording of the last day's failures (`failures`), once the AI judged it to be a problem. */
+  | "errors"
+  /** An event of the last day (`event`), once the AI judged it to be a problem. */
+  | "event";
+
+/** The failures behind an item. */
+export interface NeedFailures {
+  /** The newest message, its status, and the failures log's `msg` filter. */
+  message: string;
+  status?: number;
+  msg?: string;
+  /** Requests that ended failed or blocked, and failed tries magpie handed on to another account. */
+  failed: number;
+  rescued: number;
+  /** A few of those it hit. */
+  accounts: { id: string; name: string }[];
+  keys: { id: string; name: string }[];
+  models: { id: string; name: string }[];
+  /** Requests the same provider answered since the last of them. */
+  answeredAfter?: number;
+}
 
 /** Something that needs the reader now, one per account, key or thread at its most urgent reason (mergeNeeds). */
 export interface NeedItem {
@@ -59,9 +81,10 @@ export interface NeedItem {
   /**
    * 1: a Failures item of a fix cause; 2: a window or key limit used up; 3: a run-out within 24 hours; 4: a Failures
    * item of a failing account; 5: failed tries or a cooldown; 6: a window or key limit 80% used; 7: AI cards waiting.
+   * An `errors` or `event` item is a 4 when the AI judged that the reader has to act, else a 6.
    */
   rank: 1 | 2 | 3 | 4 | 5 | 6 | 7;
-  /** "danger" for ranks 1 to 4, "warn" for the rest. */
+  /** "danger" for ranks 1 to 4, "warn" for the rest and for what the AI judged only worth watching. */
   level: "danger" | "warn";
   scope: HubScope;
   /** A Failures item's cause. */
@@ -80,9 +103,15 @@ export interface NeedItem {
   n?: number;
   /** A Failures item seen within the last hour and not closed. */
   ongoing: boolean;
-  /** A Failures item's first and last failure. */
+  /** A Failures or `errors` item's first and last failure. */
   first?: string;
   last?: string;
+  failures?: NeedFailures;
+  event?: HubEvent;
+  /** What the AI made of it, when the automatic review is on and has read it. */
+  ai?: Judgement;
+  /** The reader had marked it resolved, and it failed again since. */
+  again?: true;
 }
 
 /** A panel's bar: an account's most used stopping window, or a gateway key's tightest limit. */
@@ -276,6 +305,9 @@ export interface HubData {
    * are not among them: the page and the AI snapshot add them from the thread list (mergeNeeds).
    */
   needs: NeedItem[];
+  /** What else went wrong in the last day, for the AI to judge; the service keeps them from the page. */
+  incidents?: NeedItem[];
+  review?: ReviewState;
   /** Whether the accounts' and keys' items are in; the Failures items always are. */
   needsLoad: PanelLoad;
   now: HubNow;

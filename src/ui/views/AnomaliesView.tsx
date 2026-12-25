@@ -19,6 +19,7 @@ import {
 import { FILTERS } from "../../shared/constants";
 import { filterValueOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
+import { errorsId } from "../../shared/review";
 import type { FilterState, LoadedPage } from "../../shared/types";
 import type { Attention, CauseGroup, FailuresData, FailuresHealth, Tally, TopTally } from "../../shared/views";
 import { accountTip, pageNames } from "../accountNames";
@@ -37,7 +38,9 @@ import { AnsweredBy, Badge, Card, CardNote, type HideTipFn, pressable, type Show
 import { EmptyRow, Pager, TableScroll } from "../components/Table";
 import { ANSWERED_BY_OTHER } from "../constants";
 import { fmtAgo, fmtClock, fmtCount, fmtPct, fmtRangeName } from "../format";
+import { type ReviewCalls, reviewCalls } from "../reviewCalls";
 import type { LocalUi, UrlChanges } from "../urlState";
+import { Told } from "./NeedsStrip";
 
 /** Open items the box lists before "more". */
 const FIRST_ITEMS = 5;
@@ -55,6 +58,9 @@ export interface AnomaliesViewProps {
   onAskAi: (prompt: string) => void;
   onShowTip: ShowTipFn;
   onHideTip: HideTipFn;
+  /** Fetches the shown view again in place. */
+  refreshShown: () => Promise<void> | void;
+  onNotice: (message: string) => void;
 }
 
 export function AnomaliesView({
@@ -67,11 +73,14 @@ export function AnomaliesView({
   onAskAi,
   onShowTip,
   onHideTip,
+  refreshShown,
+  onNotice,
 }: AnomaliesViewProps) {
   const d = state.data;
+  const calls = reviewCalls(onGo, refreshShown, onNotice);
   return (
     <>
-      <NowBox data={d} showResolved={showResolved} focusItem={focusItem} onUi={onUi} onGo={onGo} />
+      <NowBox data={d} showResolved={showResolved} focusItem={focusItem} calls={calls} onUi={onUi} onGo={onGo} />
       <HealthCard
         health={d.health}
         open={d.now.open}
@@ -159,23 +168,25 @@ function NowBox({
   data: d,
   showResolved,
   focusItem,
+  calls,
   onUi,
   onGo,
 }: {
   data: FailuresData;
   showResolved: boolean;
   focusItem: string;
+  calls: ReviewCalls;
   onUi: (patch: Partial<LocalUi>) => void;
   onGo: (changes: UrlChanges) => void;
 }) {
-  const { open, resolved, at } = d.now;
+  const { open, resolved, marked = [], told = [], at } = d.now;
   // An item a link points at past the first few shows with the rest; a resolved one unfolds the resolved items.
   const [showAll, setShowAll] = useState(() => open.findIndex((a) => a.id === focusItem) >= FIRST_ITEMS);
-  const focusResolved = Boolean(focusItem) && resolved.some((a) => a.id === focusItem);
+  const focusResolved = Boolean(focusItem) && [...resolved, ...marked].some((a) => a.id === focusItem);
   useEffect(() => {
     if (focusResolved && !showResolved) onUi({ failResolved: true });
   }, [focusResolved]);
-  const n = open.length;
+  const n = open.length + told.length;
   const shown = showAll ? open : open.slice(0, FIRST_ITEMS);
   const checked = <span className="faint fail-checked">{t("Checked {time}", { time: shortStamp(at) })}</span>;
   return (
@@ -189,12 +200,15 @@ function NowBox({
           </div>
           <ul className="fail-items">
             {shown.map((a) => (
-              <NowItem key={a.id} a={a} focus={a.id === focusItem} onGo={onGo} />
+              <NowItem key={a.id} a={a} focus={a.id === focusItem} calls={calls} onGo={onGo} />
+            ))}
+            {told.map((m) => (
+              <ToldItem key={m.id} m={m} calls={calls} onGo={onGo} />
             ))}
           </ul>
-          {n > shown.length && (
+          {open.length > shown.length && (
             <button type="button" className="text action fail-more" onClick={() => setShowAll(true)}>
-              {t("{n} more ›", { n: n - shown.length })}
+              {t("{n} more ›", { n: open.length - shown.length })}
             </button>
           )}
         </>
@@ -213,7 +227,7 @@ function NowBox({
           </div>
         </div>
       )}
-      {resolved.length > 0 && (
+      {resolved.length + marked.length > 0 && (
         <div className="fail-resolved">
           <button
             type="button"
@@ -222,10 +236,25 @@ function NowBox({
             onClick={() => onUi({ failResolved: !showResolved })}
           >
             <ExpandCaret open={showResolved} />
-            {t("Resolved recently: {n}", { n: resolved.length })}
+            {t("Resolved recently: {n}", { n: resolved.length + marked.length })}
           </button>
           {showResolved && (
             <ul className="fail-resolved-list">
+              {marked.map((a) => (
+                <li key={a.id} className={a.id === focusItem ? "is-focus" : undefined}>
+                  <span className="who" title={whoTip(a)}>
+                    {attentionWho(a, pageNames())}
+                  </span>{" "}
+                  {t(CAUSES[a.cause].label)}
+                  <span className="faint">
+                    {" · "}
+                    {t("marked resolved by you")}
+                  </span>{" "}
+                  <button type="button" className="text action" onClick={() => void calls.mark(a.id, "", false)}>
+                    {t("Show again")}
+                  </button>
+                </li>
+              ))}
               {resolved.map((a) => (
                 <li key={a.id} className={a.id === focusItem ? "is-focus" : undefined}>
                   <span className="who" title={whoTip(a)}>
@@ -248,8 +277,65 @@ function NowBox({
   );
 }
 
+/** An error the AI judged the reader has to act on, which no rule of the page's own names. */
+function ToldItem({
+  m,
+  calls,
+  onGo,
+}: {
+  m: NonNullable<FailuresData["now"]["told"]>[number];
+  calls: ReviewCalls;
+  onGo: (changes: UrlChanges) => void;
+}) {
+  return (
+    <li className="fail-item open" title={m.message}>
+      <div className="fi-head">
+        <span className="advice fix open">
+          <AlertIcon />
+        </span>
+        <b className="fi-label">{t(CAUSES[m.cause].label)}</b>
+        <span className="fi-who">{m.provider}</span>
+        <span className="grow" />
+        <span className="faint fi-last">{t("Last {ago}", { ago: fmtAgo(m.last) })}</span>
+      </div>
+      <div className="fi-action">{m.ai && <Told ai={m.ai} />}</div>
+      <div className="fi-foot">
+        <span className="fi-impact">
+          {countsText({ failed: m.count - m.rescued, rescued: m.rescued, blocked: 0, canceled: 0 })}
+        </span>
+        <span className="fi-buttons">
+          <button
+            type="button"
+            className="text action fail-btn"
+            onClick={() => onGo({ msg: m.id, cause: null, records: 1, page: null })}
+          >
+            {t("View these requests ›")}
+          </button>
+          <button
+            type="button"
+            className="text action fail-btn"
+            onClick={() => void calls.mark(errorsId(m.id), "", true)}
+          >
+            {t("Mark resolved")}
+          </button>
+        </span>
+      </div>
+    </li>
+  );
+}
+
 /** An open item; `focus` when a link points at it, which marks it for a moment and opens it on a phone. */
-function NowItem({ a, focus, onGo }: { a: Attention; focus: boolean; onGo: (changes: UrlChanges) => void }) {
+function NowItem({
+  a,
+  focus,
+  calls,
+  onGo,
+}: {
+  a: Attention;
+  focus: boolean;
+  calls: ReviewCalls;
+  onGo: (changes: UrlChanges) => void;
+}) {
   const narrow = useSyncExternalStore(watchNarrow, isNarrow, () => false);
   const [open, setOpen] = useState(focus);
   const cause = CAUSES[a.cause];
@@ -285,6 +371,9 @@ function NowItem({ a, focus, onGo }: { a: Attention; focus: boolean; onGo: (chan
     <button key="req" type="button" className="text action fail-btn" onClick={() => onGo(requestsOf(a))}>
       {t("View requests ›")}
     </button>,
+    <button key="mark" type="button" className="text action fail-btn" onClick={() => void calls.mark(a.id, "", true)}>
+      {t("Mark resolved")}
+    </button>,
   );
   // On a phone the action sentence waits behind a tap on the item's head.
   const head = narrow ? { ...pressable(() => setOpen((o) => !o)), "aria-expanded": open } : {};
@@ -311,7 +400,8 @@ function NowItem({ a, focus, onGo }: { a: Attention; focus: boolean; onGo: (chan
       <div className="fi-who-narrow" title={whoTip(a)}>
         {who}
       </div>
-      {(!narrow || open) && <div className="fi-action">{action}</div>}
+      {a.again && <div className="fi-again">{t("Back after you resolved it")}</div>}
+      {(!narrow || open) && <div className="fi-action">{a.ai ? <Told ai={a.ai} /> : action}</div>}
       <div className="fi-foot">
         <span className="fi-impact">
           {itemWhenText(a)} · {impactText(a)}
@@ -665,6 +755,7 @@ function CausePanel({
             >
               {t("View these requests ›")}
             </button>
+            {m.ai && <Told ai={m.ai} className="fc-told" />}
           </div>
         ))}
       </div>

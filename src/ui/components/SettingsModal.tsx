@@ -208,13 +208,17 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
   const [showConversation, setShowConversation] = useState(true);
   const [autoCompact, setAutoCompact] = useState(true);
   const [webTools, setWebTools] = useState(false);
+  const [review, setReview] = useState(false);
+  const [reviewModel, setReviewModel] = useState("");
 
-  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  /** Which model is being picked: the assistant's, or the automatic review's. */
+  const [picking, setPicking] = useState<"" | "assistant" | "review">("");
   const [pickerRect, setPickerRect] = useState<DOMRect | null>(null);
+  /** The button the open picker belongs to. */
   const pickerBtnRef = useRef<HTMLButtonElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
-  const closePicker = useCallback(() => setModelPickerOpen(false), []);
+  const closePicker = useCallback(() => setPicking(""), []);
 
   const [loadError, setLoadError] = useState("");
   const [saveMsg, setSaveMsg] = useState<{ kind: "ok" | "bad"; text: string } | null>(null);
@@ -233,7 +237,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
     setKeyInput("");
     setClearKey(false);
     setShowKey(false);
-    setModelPickerOpen(false);
+    setPicking("");
 
     if (initCfg) {
       setConfig(initCfg);
@@ -242,6 +246,8 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
       setShowConversation(initCfg.showConversation !== false);
       setAutoCompact(initCfg.autoCompact !== false);
       setWebTools(initCfg.webTools === true);
+      setReview(initCfg.review === true);
+      setReviewModel(initCfg.reviewModel || "");
     }
     setLoading(true);
     try {
@@ -267,6 +273,8 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
       setShowConversation(data.config.showConversation !== false);
       setAutoCompact(data.config.autoCompact !== false);
       setWebTools(data.config.webTools === true);
+      setReview(data.config.review === true);
+      setReviewModel(data.config.reviewModel || "");
     } catch (e) {
       if (tokenExpired(e)) return;
       setLoadError(
@@ -289,9 +297,9 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !imeKey(e)) {
-        if (modelPickerOpen) {
+        if (picking) {
           e.stopPropagation();
-          setModelPickerOpen(false);
+          setPicking("");
           pickerBtnRef.current?.focus();
         } else {
           onClose();
@@ -300,7 +308,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, modelPickerOpen, onClose]);
+  }, [open, picking, onClose]);
 
   // A modal dialog: it takes the focus when it opens, Tab and Shift+Tab go round its own controls, and on closing the
   // focus goes back to what held it, such as the Settings button.
@@ -357,6 +365,8 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
         showConversation,
         autoCompact,
         webTools,
+        review,
+        reviewModel,
         key: keySet ? keyInput.trim() : (current.key ?? ""),
         savedAt: now,
         ...(keySet ? { keySavedAt: now } : {}),
@@ -397,6 +407,8 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             showConversation,
             autoCompact,
             webTools,
+            review,
+            reviewModel,
           },
         },
       );
@@ -429,20 +441,33 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
       ).split("{mode}");
 
   const modelOptions = [...models];
-  if (aiModelInput && !modelOptions.includes(aiModelInput)) modelOptions.unshift(aiModelInput);
+  for (const m of [reviewModel, aiModelInput]) if (m && !modelOptions.includes(m)) modelOptions.unshift(m);
   const effectiveHasKey = clearKey ? Boolean(keyInput.trim()) : Boolean(keyInput.trim() || config?.hasKey);
   const newAddress = config !== null && urlInput.trim().replace(/\/+$/, "") !== config.url;
 
-  const toggleModelPicker = () => {
-    if (loading || saving) return;
-    if (modelPickerOpen) {
-      setModelPickerOpen(false);
-      return;
-    }
-    const r = pickerBtnRef.current?.getBoundingClientRect() || null;
-    setPickerRect(r);
-    setModelPickerOpen(Boolean(r));
-  };
+  /** A button that shows the model picked for `which` and opens the list of models under it. */
+  const modelPicker = (which: "assistant" | "review", id: string, model: string, none: string) => (
+    <button
+      id={id}
+      type="button"
+      className={`cfg-picker-btn${picking === which ? " open" : ""}`}
+      aria-haspopup="listbox"
+      aria-expanded={picking === which}
+      disabled={loading || saving}
+      onClick={(e) => {
+        pickerBtnRef.current = e.currentTarget;
+        setPickerRect(e.currentTarget.getBoundingClientRect());
+        setPicking(picking === which ? "" : which);
+      }}
+    >
+      {model && <BrandDot name={model} />}
+      <span className={`cfg-picker-val${model ? " mono" : " is-auto"}`}>{model || none}</span>
+      <span className="cfg-picker-chev">
+        <ChevronIcon />
+      </span>
+    </button>
+  );
+  const picked = picking === "review" ? reviewModel : aiModelInput;
 
   return (
     <div
@@ -579,24 +604,34 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             </label>
             {config && <span className="cfg-source">{sourceLabel(config.source.aiModel)}</span>}
           </div>
-          <button
-            ref={pickerBtnRef}
-            id="cfg-model-picker"
-            type="button"
-            className={`cfg-picker-btn${modelPickerOpen ? " open" : ""}`}
-            aria-haspopup="listbox"
-            aria-expanded={modelPickerOpen}
-            disabled={loading || saving}
-            onClick={toggleModelPicker}
-          >
-            {aiModelInput && <BrandDot name={aiModelInput} />}
-            <span className={`cfg-picker-val${aiModelInput ? " mono" : " is-auto"}`}>
-              {aiModelInput || t("Auto-select (by available gateway model priority)")}
-            </span>
-            <span className="cfg-picker-chev">
-              <ChevronIcon />
-            </span>
-          </button>
+          {modelPicker(
+            "assistant",
+            "cfg-model-picker",
+            aiModelInput,
+            t("Auto-select (by available gateway model priority)"),
+          )}
+        </div>
+
+        <div className="cfg-field">
+          <div className="cfg-label-row">
+            <label className="cfg-label cfg-check" htmlFor="cfg-review">
+              <input
+                id="cfg-review"
+                type="checkbox"
+                checked={review}
+                onChange={(e) => setReview(e.target.checked)}
+                disabled={loading || saving}
+              />
+              {t("Have the AI judge errors and events by itself")}
+            </label>
+            {config && <span className="cfg-source">{sourceLabel(config.source.review)}</span>}
+          </div>
+          <p className="cfg-help">
+            {t(
+              "Every few minutes, also while this page is closed, the AI reads what is new among errors, account states and events, and Overview says whether each is a problem, what happened and what to do. It changes nothing. It asks at most 24 times a day, a few thousand tokens each; account names and error messages go to the model.",
+            )}
+          </p>
+          {review && modelPicker("review", "cfg-review-model", reviewModel, t("Same model as the assistant"))}
         </div>
 
         <div className="cfg-field">
@@ -704,14 +739,15 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
         </div>
       </form>
 
-      {modelPickerOpen && pickerRect && (
+      {picking && pickerRect && (
         <ModelPickerMenu
           rect={pickerRect}
           models={modelOptions}
-          current={aiModelInput}
+          current={picked}
           buttonRef={pickerBtnRef}
           onPick={(m) => {
-            setAiModelInput(m);
+            if (picking === "review") setReviewModel(m);
+            else setAiModelInput(m);
             // The menu's search field, which held the focus, goes with the menu.
             pickerBtnRef.current?.focus();
           }}

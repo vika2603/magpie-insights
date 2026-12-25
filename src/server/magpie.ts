@@ -181,10 +181,16 @@ export interface QuotaHistoryPoint {
   resetsAt?: string;
 }
 
+/** The readings of one quota window. */
+export interface QuotaHistoryLine {
+  name: string;
+  points?: QuotaHistoryPoint[];
+}
+
 export interface QuotaHistoryEntry {
   provider: string;
   user?: string;
-  lines?: { name: string; points?: QuotaHistoryPoint[] }[];
+  lines?: QuotaHistoryLine[];
 }
 
 export interface QuotasHistoryResponse {

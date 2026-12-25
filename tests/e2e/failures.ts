@@ -77,7 +77,11 @@ export function registerFailuresTests(): void {
               assert.ok(first.text.includes(want), `${at}: ${want} in ${first.text}`);
             }
             assert.ok(first.top >= first.bar - 1 && first.bottom <= height, `${at}: ${JSON.stringify(first)}`);
-            assert.deepEqual(first.buttons, [say(lang, "Switch off in Accounts ›"), say(lang, "View requests ›")], at);
+            assert.deepEqual(
+              first.buttons,
+              [say(lang, "Switch off in Accounts ›"), say(lang, "View requests ›"), say(lang, "Mark resolved")],
+              at,
+            );
             assert.equal(first.wide, false, at);
           }
         }

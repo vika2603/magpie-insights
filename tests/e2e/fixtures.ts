@@ -682,6 +682,22 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
         stub.summaries++;
         return { text: E2E_SUMMARY, toolCalls: [], usage: { prompt_tokens: 300, completion_tokens: 40 } };
       }
+      // The automatic review: its first item needs the reader, the second is to watch, the rest need nothing.
+      if (String(messages?.[0]?.content || "").startsWith("You review")) {
+        const text = String(messages?.[1]?.content || "");
+        const n = text.slice(text.indexOf("Items:")).match(/^\d+\. /gm)?.length ?? 0;
+        const items = Array.from({ length: n }, (_, i) => ({
+          n: i + 1,
+          verdict: ["act", "watch"][i] ?? "ignore",
+          what: `What happened with ${i + 1}, told in a sentence.`,
+          fix: i < 2 ? `Do step ${i + 1} on the Providers page.` : "",
+        }));
+        return {
+          text: JSON.stringify({ items }),
+          toolCalls: [],
+          usage: { prompt_tokens: 2000, completion_tokens: 300 },
+        };
+      }
       stub.lastMessages = messages || [];
       const last = messages?.at(-1);
       if (last?.role === "user" && Array.isArray(last.content)) {
