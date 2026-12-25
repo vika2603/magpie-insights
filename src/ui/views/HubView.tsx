@@ -222,13 +222,11 @@ function HealthLine({ health: h, onRefresh }: { health: HubHealth; onRefresh: ()
 function NowLine({ now: n, onGo }: { now: HubNow; onGo: (changes: UrlChanges) => void }) {
   const quiet = n.inFlight === 0 && Boolean(n.lastAt);
   const rate = n.perMin >= 10 ? Math.round(n.perMin) : Math.round(n.perMin * 10) / 10;
-  const text = quiet
-    ? t("Nothing in flight · last request {ago}", { ago: fmtAgo(n.lastAt) })
-    : t("{n} {n:request|requests} in flight · {s} active {s:session|sessions} · ≈ {r} requests/min", {
-        n: n.inFlight === null ? "—" : fmtCount(n.inFlight),
-        s: fmtCount(n.activeSessions),
-        r: rate,
-      });
+  const busy = t("{s} active {s:session|sessions} · ≈ {r} requests/min", { s: fmtCount(n.activeSessions), r: rate });
+  let text = busy;
+  if (quiet) text = t("Nothing in flight · last request {ago}", { ago: fmtAgo(n.lastAt) });
+  else if (n.inFlight !== null)
+    text = `${t("{n} {n:request|requests} in flight", { n: fmtCount(n.inFlight) })} · ${busy}`;
   return (
     <button type="button" className="hub-now" onClick={() => onGo({ view: "requests", mode: "live" })}>
       <i className={quiet ? "hub-dot" : "live-pulse"} />

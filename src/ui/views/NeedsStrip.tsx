@@ -220,7 +220,14 @@ export function NeedsStrip({
     </div>
   );
 
-  if (!todo.length && !loading)
+  // Mostly nothing needs the reader, so with nothing found yet the strip has the one line it will most likely end with.
+  if (!todo.length && loading)
+    return (
+      <section className="hub-needs quiet" aria-label={t("Reading account states…")}>
+        <span className="hub-needs-wait">{t("Reading account states…")}</span>
+      </section>
+    );
+  if (!todo.length)
     return (
       <section className="hub-needs quiet" aria-label={t("Nothing needs you right now")}>
         <span className="hub-ok">
@@ -245,17 +252,12 @@ export function NeedsStrip({
     );
 
   const head = t("{n} {n:thing needs|things need} you now", { n: todo.length });
-  const danger = todo.some((x) => x.level === "danger");
-  let tint = "";
-  if (todo.length) tint = danger ? " danger" : " warn";
+  const tint = todo.some((x) => x.level === "danger") ? "danger" : "warn";
   return (
-    <section
-      className={`hub-needs${tint}${loading ? " loading" : ""}`}
-      aria-label={todo.length ? head : t("Reading account states…")}
-    >
+    <section className={`hub-needs ${tint}${loading ? " loading" : ""}`} aria-label={head}>
       {/* The note on the accounts still being read sits by the count, so the items keep their room as they come. */}
       <div className="hub-needs-head">
-        {todo.length > 0 && <b>{head}</b>}
+        <b>{head}</b>
         {fold}
         {turnOn}
         {loading && <span className="hub-needs-wait">{t("Reading account states…")}</span>}

@@ -526,14 +526,12 @@ export const ZH: Record<string, string> = {
   "✓ Gateway connected": "✓ 网关连通正常",
   "✕ Failed ({error})": "✕ 失败（{error}）",
   "✕ Cannot connect to gateway": "✕ 无法连接网关",
-  "Optional for viewing usage and request details. Providing an admin key unlocks gateway key limits, account group mappings, and deep diagnostics in the AI assistant. Saved to a local file with {mode} permissions.":
-    "不填也能看用量和明细；填管理 Key 后解锁网关 Key 限额、账号组映射和 AI 助手的深度诊断。保存在本机 {mode} 权限文件中。",
   "The assistant's chats stay with the current address and show again when you change back to it. A reply still running is stopped.":
     "助手的对话跟随当前地址保存，换回来就能再看到；还在进行的回复会停止。",
   "An action the assistant ran is still executing. Save again once it has finished.":
     "助手的一项操作还在执行。请等它结束后再保存。",
   "Fill in only when monitoring magpie on another machine; leave blank when connecting locally.":
-    "仅在监控另一台机器上的 magpie 时填写；连接本机请保持为空。",
+    "要看另一台机器上的 magpie 时才填；看本机请留空。",
   "Saving…": "保存中…",
   "Failed to save": "保存失败",
   "Save and apply": "保存并生效",
@@ -546,16 +544,19 @@ export const ZH: Record<string, string> = {
   "Plugin settings": "插件设置",
   "Search model name…": "搜索模型名称…",
   "Undo clear": "撤销清除",
-  "Supports AI config changes": "支持 AI 改配置",
-  "No need to edit JSON manually on the magpie plugins page. Changes take effect immediately after saving.":
-    "无需在 magpie 插件页手写 JSON，保存后立即生效。",
+  "Supports AI config changes": "AI 可以修改配置",
+  "Changes take effect once saved.": "保存后立即生效。",
   Show: "显示",
-  "No key provided (basic usage only)": "未提供 Key（仅基础用量）",
+  "No key provided (basic usage only)": "没有填写，只能看用量和明细",
   "Not set": "未设置",
-  "Admin key not configured (basic usage only)": "未配置管理 Key（仅基础用量）",
+  "Admin key not configured (basic usage only)": "没有管理 Key，看不到 Key 限额",
   "Local {addr}": "本机 {addr}",
-  "From host plugin JSON": "来自宿主插件 JSON",
-  "From page settings": "来自页面设置",
+  "Set in magpie's plugin options": "在 magpie 的插件选项里设置",
+  "Set on this page": "在本页设置",
+  "Usage and request details show without it. With it, the page also shows each gateway key's limits and allowed accounts, and the AI assistant can look into more.":
+    "不填也能看用量和明细。填写后还能看到每个网关 Key 的限额和可用账号，AI 助手也能查到更多。",
+  "It is kept on this computer, in a file only you can read.": "保存在本机，只有你能读取。",
+  "It is kept in the plugin's options in magpie.": "保存在 magpie 的插件选项里。",
   "No matching models": "没有匹配的模型",
   "Testing…": "测试中…",
   "Test failed: {error}": "测试失败：{error}",
@@ -564,7 +565,7 @@ export const ZH: Record<string, string> = {
   "Leave blank to keep the current key": "留空保持当前 Key",
   "Admin key configured": "管理 Key 已配置",
   "Admin access: {status}": "管理权限：{status}",
-  "Auto-select (by available gateway model priority)": "自动选择（按网关可用模型优先级）",
+  "Auto-select (by available gateway model priority)": "自动选择",
   "Settings saved and applied. Refreshing data…": "设置已保存并立即生效，正在刷新数据…",
   "Admin gateway key, e.g. mstats-…": "有管理权限的网关 Key，如 mstats-…",
   "Leave blank for {url}": "留空即连接 {url}",
@@ -994,8 +995,6 @@ export const ZH: Record<string, string> = {
   "Settings cannot be saved from this page here; change the plugin's options on magpie's Plugins page.":
     "这里无法从本页保存设置，请在 magpie 的插件页修改本插件的选项。",
   "Saved. magpie starts the plugin again with these settings…": "已保存，magpie 正在用新设置重启插件…",
-  "Optional for viewing usage and request details. Providing an admin key unlocks gateway key limits, account group mappings, and deep diagnostics in the AI assistant. Saved in the plugin's options in magpie.":
-    "不填也能看用量和明细；填管理 Key 后解锁网关 Key 限额、账号组映射和 AI 助手的深度诊断。保存在 magpie 的插件选项中。",
   "In this browser the page reaches the plugin only by loading again, so the settings are saved through magpie as the plugin's options; magpie starts the plugin again to apply them, which briefly restarts its other plugins too.":
     "在这个浏览器里，页面只能通过重新加载访问插件服务，所以设置会经 magpie 保存为插件选项；magpie 会重启插件使其生效，期间其他插件也会短暂重启。",
   "{spent} so far this month; the {left} {left:day|days} left at {rate} a day, the average of the last {days} {days:day|days}":
@@ -2227,8 +2226,8 @@ export const ZH: Record<string, string> = {
   "[Needs you now: {n}]": "[现在需要你处理：{n} 件]",
   "Reading account states…": "正在读取账号状态…",
   "Nothing in flight · last request {ago}": "现在没有进行中的请求 · 最近一次 {ago}",
-  "{n} {n:request|requests} in flight · {s} active {s:session|sessions} · ≈ {r} requests/min":
-    "{n} 个请求进行中 · {s} 个活跃会话 · 每分钟约 {r} 个请求",
+  "{n} {n:request|requests} in flight": "{n} 个请求进行中",
+  "{s} active {s:session|sessions} · ≈ {r} requests/min": "{s} 个活跃会话 · 每分钟约 {r} 个请求",
   "[Right now]": "[此刻]",
   "[Usage · {range}]": "[用量 · {range}]",
   "cost {cost} · requests {calls} · tokens {tokens}": "费用 {cost} · 请求 {calls} · Token {tokens}",

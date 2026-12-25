@@ -15,10 +15,12 @@ import { CheckIcon, ChevronIcon, SearchIcon } from "./Icons";
 import { keepTabInside, matchItems, popStyle, useActiveRow } from "./Popovers";
 import { BrandDot, imeKey } from "./Primitives";
 
-function sourceLabel(src: ConfigSource): string {
-  if (src === "file") return t("From page settings");
-  if (src === "plugin-options") return t("From host plugin JSON");
-  return t("Not set");
+/** Where a setting's value was set; nothing for one at its default. */
+function SourceLabel({ src }: { src: ConfigSource | undefined }) {
+  if (src !== "file" && src !== "plugin-options") return null;
+  return (
+    <span className="cfg-source">{src === "file" ? t("Set on this page") : t("Set in magpie's plugin options")}</span>
+  );
 }
 
 /** The service restarted with another token, and the transport loads the page again for the new one. */
@@ -429,16 +431,9 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
     }
   };
 
-  const [keyHelpBefore, keyHelpAfter] = viaMagpie
-    ? [
-        t(
-          "Optional for viewing usage and request details. Providing an admin key unlocks gateway key limits, account group mappings, and deep diagnostics in the AI assistant. Saved in the plugin's options in magpie.",
-        ),
-        "",
-      ]
-    : t(
-        "Optional for viewing usage and request details. Providing an admin key unlocks gateway key limits, account group mappings, and deep diagnostics in the AI assistant. Saved to a local file with {mode} permissions.",
-      ).split("{mode}");
+  const keyKept = viaMagpie
+    ? t("It is kept in the plugin's options in magpie.")
+    : t("It is kept on this computer, in a file only you can read.");
 
   const modelOptions = [...models];
   for (const m of [reviewModel, aiModelInput]) if (m && !modelOptions.includes(m)) modelOptions.unshift(m);
@@ -486,11 +481,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             <h2 className="cfg-title" id="cfg-modal-title">
               {t("Plugin settings")}
             </h2>
-            <p className="cfg-sub">
-              {t(
-                "No need to edit JSON manually on the magpie plugins page. Changes take effect immediately after saving.",
-              )}
-            </p>
+            <p className="cfg-sub">{t("Changes take effect once saved.")}</p>
           </div>
           <button type="button" className="cfg-close" onClick={onClose} aria-label={t("Close settings")}>
             ×
@@ -512,7 +503,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             <label className="cfg-label" htmlFor="cfg-key-input">
               {t("Magpie admin key")}
             </label>
-            {config && <span className="cfg-source">{sourceLabel(config.source.key)}</span>}
+            <SourceLabel src={config?.source.key} />
           </div>
           <div className="cfg-input-row">
             <input
@@ -564,9 +555,10 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             </div>
           )}
           <p className="cfg-help">
-            {keyHelpBefore}
-            {!viaMagpie && <code>0600</code>}
-            {keyHelpAfter}
+            {t(
+              "Usage and request details show without it. With it, the page also shows each gateway key's limits and allowed accounts, and the AI assistant can look into more.",
+            )}{" "}
+            {keyKept}
           </p>
         </div>
 
@@ -575,7 +567,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             <label className="cfg-label" htmlFor="cfg-url-input">
               {t("Remote Magpie address (optional)")}
             </label>
-            {config && <span className="cfg-source">{sourceLabel(config.source.url)}</span>}
+            <SourceLabel src={config?.source.url} />
           </div>
           <input
             id="cfg-url-input"
@@ -602,7 +594,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             <label className="cfg-label" htmlFor="cfg-model-picker">
               {t("AI assistant default model")}
             </label>
-            {config && <span className="cfg-source">{sourceLabel(config.source.aiModel)}</span>}
+            <SourceLabel src={config?.source.aiModel} />
           </div>
           {modelPicker(
             "assistant",
@@ -624,7 +616,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
               />
               {t("Have the AI judge errors and events by itself")}
             </label>
-            {config && <span className="cfg-source">{sourceLabel(config.source.review)}</span>}
+            <SourceLabel src={config?.source.review} />
           </div>
           <p className="cfg-help">
             {t(
@@ -646,7 +638,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
               />
               {t("Show conversation content")}
             </label>
-            {config && <span className="cfg-source">{sourceLabel(config.source.conversation)}</span>}
+            <SourceLabel src={config?.source.conversation} />
           </div>
           <p className="cfg-help">
             {t(
@@ -667,7 +659,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
               />
               {t("Compact long AI chats automatically")}
             </label>
-            {config && <span className="cfg-source">{sourceLabel(config.source.compact)}</span>}
+            <SourceLabel src={config?.source.compact} />
           </div>
           <p className="cfg-help">
             {t(
@@ -688,7 +680,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
               />
               {t("Let the AI assistant search the web and read web pages")}
             </label>
-            {config && <span className="cfg-source">{sourceLabel(config.source.webTools)}</span>}
+            <SourceLabel src={config?.source.webTools} />
           </div>
           <p className="cfg-help">
             {t(

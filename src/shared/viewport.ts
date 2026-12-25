@@ -449,11 +449,12 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
   const live =
     n.inFlight === 0 && n.lastAt
       ? t("Nothing in flight · last request {ago}", { ago: fmtClock(n.lastAt) })
-      : t("{n} {n:request|requests} in flight · {s} active {s:session|sessions} · ≈ {r} requests/min", {
-          n: n.inFlight === null ? "—" : fmtCount(n.inFlight),
-          s: fmtCount(n.activeSessions),
-          r: n.perMin,
-        });
+      : [
+          n.inFlight !== null && t("{n} {n:request|requests} in flight", { n: fmtCount(n.inFlight) }),
+          t("{s} active {s:session|sessions} · ≈ {r} requests/min", { s: fmtCount(n.activeSessions), r: n.perMin }),
+        ]
+          .filter(Boolean)
+          .join(" · ");
   lines.push(`${t("[Right now]")} ${live}`);
 
   const u = d.usage;
