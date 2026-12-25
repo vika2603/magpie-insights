@@ -1,36 +1,95 @@
-/* What a request carried, under its details: each way a fold with its body in a box that scrolls */
+/* What a request carried, under its details: folds of one line each, whose texts are in boxes that scroll */
 .rc {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  min-width: 0;
+  cursor: auto;
+}
+.rc-side {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
 }
-.rc-part {
-  position: relative;
-  min-width: 0;
+.rc-side > h4 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 0 0 2px;
+  font-size: 12px;
+  font-weight: calc(600 + var(--ui-shift, 0));
+  color: var(--fg);
 }
-.rc-part > summary {
+.rc-side > h4 > span {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.rc-line {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 28px;
-  padding-right: 140px;
-  cursor: pointer;
+  min-height: 26px;
 }
-.rc-tools {
-  position: absolute;
-  top: 0;
-  right: 0;
+.rc-name {
+  flex: 1;
   display: flex;
   align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  color: var(--muted);
+  cursor: pointer;
+}
+.rc-name > b {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.rc-name:hover > b {
+  color: var(--fg);
+}
+.rc-lead {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rc-size {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.rc-in {
+  display: flex;
+  flex-direction: column;
   gap: 4px;
-  min-height: 28px;
+  min-width: 0;
+  margin: 0 0 6px 5px;
+  padding-left: 11px;
+  border-left: 2px solid var(--line);
+}
+.rc-in > .text {
+  align-self: flex-start;
 }
 .rc-body {
   max-height: 360px;
   margin: 0;
   padding: 9px 11px;
   overflow: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--line-2);
   border-radius: 7px;
   background: var(--bg);
@@ -40,8 +99,39 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.rc-fields {
+  margin: 0;
+  font-size: 11.5px;
+}
+.rc-fields > div {
+  display: grid;
+  grid-template-columns: minmax(90px, 190px) minmax(0, 1fr);
+  gap: 10px;
+  padding: 3px 0;
+}
+.rc-fields > div + div {
+  border-top: 1px solid var(--line-2);
+}
+.rc-fields dt {
+  overflow-wrap: anywhere;
+  color: var(--fg-2);
+}
+.rc-fields dd {
+  max-height: 160px;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
+  overflow-wrap: anywhere;
+}
 .rc-note {
   margin: 0;
   font-size: 11.5px;
+  line-height: 1.5;
   color: var(--ctl-fg);
+}
+.rc-note.bad {
+  color: var(--red-ink);
+}
+.rc-awaited {
+  height: 26px;
 }

@@ -9,7 +9,7 @@ import { after, before } from "node:test";
 import { ConfigStore } from "../../src/server/config.ts";
 import { LastSeen } from "../../src/server/lastSeen.ts";
 import { Ledger } from "../../src/server/ledger.ts";
-import type { AccountRecord } from "../../src/server/magpie.ts";
+import type { AccountRecord, RawRequestRow } from "../../src/server/magpie.ts";
 import { createServer } from "../../src/server/server.ts";
 import type { AccountsFixture } from "./accounts-fixture.ts";
 import { BC, DARK_TK, makeMockRows, makeStubMagpie } from "./fixtures.ts";
@@ -339,6 +339,7 @@ export type MagpieStub = {
   traceMostAtOnce: number;
   traceDelayMs: number;
   lastMessages: { role?: string; content?: unknown }[];
+  records: RawRequestRow[];
   chatHold: Promise<void> | null;
 };
 export let magpieStub: MagpieStub | null = null;

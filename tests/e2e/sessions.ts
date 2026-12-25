@@ -10,7 +10,9 @@ import {
   consoleErrors,
   evalIn,
   goto,
+  harness,
   ledger,
+  magpieStub,
   pageErrors,
   pageSession,
   pluginPort,
@@ -63,22 +65,30 @@ const openSession = async (id = "sess-alpha-01", { width = 1316, theme = "light"
   await idle();
 };
 
-/** Requests of the session `id` in the ledger while `fn` runs: at `times`, each costing `costs[k]`. */
+/** Requests of the session `id` in the ledger while `fn` runs: at `times`, each costing `costs[k]`, answered as `msg_k`. */
 const withRequests = async (
   id: string,
   times: number[],
   fn: () => Promise<void>,
   costs: (k: number) => number = () => 0.1,
 ): Promise<void> => {
-  assert.ok(ledger);
+  assert.ok(ledger && magpieStub);
   const row = makeMockRows()[0];
   const from = 75000;
-  ledger.merge(
-    times.map((t, k) => ({ ...row, t: new Date(t).toISOString(), route_id: from + k, session: id, cost: costs(k) })),
-  );
+  const rows = times.map((t, k) => ({
+    ...row,
+    t: new Date(t).toISOString(),
+    route_id: from + k,
+    response_id: `msg_${k}`,
+    session: id,
+    cost: costs(k),
+  }));
+  ledger.merge(rows);
+  magpieStub.records = rows;
   try {
     await fn();
   } finally {
+    magpieStub.records = [];
     ledger.drop(Math.min(...times) - 1000, Math.max(...times) + 1000, routeIn(from, from + times.length));
   }
 };
@@ -92,6 +102,33 @@ const withQuestions = (fn: () => Promise<void>) =>
     (k) => ({ 3: 5, 20: 4 })[k] ?? 0.1,
   );
 const clock = (ms: number) => evalIn<string>(`new Date(${ms}).toTimeString().slice(0, 5)`);
+
+/** What happens to the pages of a session asked for while `fn` runs: they wait until let go, or fail. */
+const holdingPages = async (fn: (held: { letGo: () => void; fail: () => void }) => Promise<void>): Promise<void> => {
+  const client = cdp;
+  assert.ok(client);
+  const held: [string, string | undefined][] = [];
+  let open: "" | "go" | "fail" = "";
+  const end = ([requestId, sid]: [string, string | undefined]) =>
+    open === "fail"
+      ? client.send("Fetch.failRequest", { requestId, errorReason: "Failed" }, sid).catch(() => {})
+      : client.send("Fetch.continueRequest", { requestId }, sid).catch(() => {});
+  const all = (how: "go" | "fail") => () => {
+    open = how;
+    for (const x of held.splice(0)) void end(x);
+    open = "";
+  };
+  harness.onFetchPaused = (requestId, sid) => {
+    held.push([requestId, sid]);
+  };
+  await client.send("Fetch.enable", { patterns: [{ urlPattern: "*format=session&*" }] }, pageSession);
+  try {
+    await fn({ letGo: all("go"), fail: all("fail") });
+  } finally {
+    all("go")();
+    await client.send("Fetch.disable", {}, pageSession);
+  }
+};
 
 /** Which question the strip marks, and how far under what sticks to the pane's top its message is. */
 const atQuestion = (k: number) =>
@@ -764,20 +801,24 @@ export function registerSessionsTests(): void {
     assert.deepEqual(pageErrors, []);
   });
 
-  test("a request of a session opens in place: its figures, and what it carried where magpie's request archive has it, else why not", async () => {
+  test("a request of a session opens in place: its figures, why its content is not to be had, and all of it where magpie's request archive has it", async () => {
     clearErrors();
     assert.ok(ledger);
     const tb = ledger.rowsFor([]);
     const i = Array.from({ length: tb.n }, (_, k) => k).find((k) => tb.session.at(k) === "sess-beta-01") ?? -1;
-    const begun = new Date(tb.t[i] - tb.ms[i]).toISOString();
+    const begun = new Date(tb.t[i]).toISOString();
     const dir = path.join(tmpDir, "request-archive", begun.slice(0, 10));
     const turn = `document.querySelector(".sp .sp-turn")`;
-    const note = () => evalIn<string>(`document.querySelector(".sp-turn-more .rc-note")?.textContent ?? ""`);
+    const notes = () =>
+      evalIn<string>(`[...document.querySelectorAll(".sp-turn-more .rc-note")].map((x) => x.textContent).join(" ")`);
+    const fold = (name: string) =>
+      `[...document.querySelectorAll(".rc-name")].find((x) => x.querySelector("b").textContent === ${JSON.stringify(name)})`;
     try {
       await openSession("sess-beta-01");
       assert.equal(await evalIn<string>(`${turn}.getAttribute("aria-expanded")`), "false");
       await evalIn(`${turn}.click()`);
-      await waitFor(async () => /turn on "Request archive"/.test(await note()));
+      await waitFor(async () => /turn on "Request archive"/.test(await notes()));
+      assert.match(await notes(), /Neither the agent's file of this session nor a recording/);
       assert.match(
         await evalIn<string>(`document.querySelector(".sp-turn-more .req-facts").textContent`),
         new RegExp(`Route number ${tb.routeId[i] || "—"}.*Input.*Output`),
@@ -786,28 +827,182 @@ export function registerSessionsTests(): void {
       assert.equal(await evalIn<number>(`document.querySelectorAll(".sp-turn-more").length`), 0);
 
       if (!tb.routeId[i]) return;
+      const body = {
+        model: "m",
+        stream: true,
+        instructions: "Answer in one line.",
+        tools: [{ type: "function", name: "chart", description: "Reads a chart" }],
+        input: Array.from({ length: 40 }, (_, k) => ({ role: "user", content: `where is harbour ${k}?` })),
+      };
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(
         path.join(dir, `${begun.slice(11, 19).replaceAll(":", "")}-00000000000000aa.json`),
         JSON.stringify({
           id: "x",
           call: { id: 1, route: tb.routeId[i] },
-          request: { method: "POST", path: "/v1/responses", body: '{"model":"m","input":"where is the harbour?"}' },
+          request: {
+            method: "POST",
+            path: "/v1/responses",
+            headers: { "User-Agent": ["boat/1"] },
+            body: JSON.stringify(body),
+          },
           response: { status: 200, body: 'data: {"type":"response.output_text.delta","delta":"By the sea."}\n\n' },
         }),
       );
       await evalIn(`${turn}.click()`);
-      const bodies = `[...document.querySelectorAll(".rc-body")].map((x) => x.textContent)`;
-      await waitFor(() => evalIn<boolean>(`${bodies}.length === 2`));
-      const [request, answer] = await evalIn<string[]>(bodies);
-      assert.deepEqual([JSON.parse(request).input, answer], ["where is the harbour?", "By the sea."]);
-      await evalIn(`${named(".rc", "Show it as it was sent")}.click()`);
-      assert.match((await evalIn<string[]>(bodies))[1], /^data: /);
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".rc-side > h4").length === 2`));
+      const shown = await evalIn<{ sides: string[]; fields: string[]; last: string; listed: number }>(`(() => ({
+        sides: [...document.querySelectorAll(".rc-side > h4")].map((x) => x.firstChild.textContent + " " + x.children[0].textContent),
+        fields: [...document.querySelector(".rc-fields").children].map((x) => x.textContent),
+        last: document.querySelector(".rc .rc-body").textContent,
+        listed: ${fold("Messages")}.closest(".rc-fold").querySelectorAll(".rc-in > .rc-fold").length,
+      }))()`);
+      assert.deepEqual(shown.sides, ["The whole request POST /v1/responses", "The whole answer 200"]);
+      assert.deepEqual(shown.fields, ["modelm", "streamtrue"]);
+      assert.equal(shown.last, "where is harbour 39?", "the last message is open");
       await shot("request-content");
+      await evalIn(`${named(".rc", "Show the 10 before these")}.click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(${fold("1 · user")})`));
+      for (const [name, text] of [
+        ["System prompt", "Answer in one line."],
+        ["Its words", "By the sea."],
+        ["Tools", "chart"],
+      ]) {
+        await evalIn(`${fold(name)}.click()`);
+        assert.match(await evalIn<string>(`${fold(name)}.closest(".rc-fold").textContent`), new RegExp(text));
+      }
       assert.deepEqual([...consoleErrors, ...pageErrors], []);
     } finally {
       fs.rmSync(path.join(tmpDir, "request-archive"), { recursive: true, force: true });
     }
+  });
+
+  test("beside its conversation a session has its requests, each under its question with what it added and what came back, and one leads to the other", async () => {
+    clearErrors();
+    const visible = (what: string) =>
+      `[...document.querySelectorAll(${JSON.stringify(what)})].filter((x) => x.getClientRects().length)`;
+    const opt = (k: number) => `document.querySelectorAll(".sp-shows .opt")[${k}]`;
+    await withQuestions(async () => {
+      await openSession("sess-asked-01");
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sp-shows"))`));
+      assert.equal(await evalIn<string>(`${opt(1)}.textContent`), "Requests 30");
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".sp-bars > i").length === 30`));
+      await evalIn(`${opt(1)}.click()`);
+      await waitFor(() => evalIn<boolean>(`${visible(".sp-turn")}.length === 30`));
+      const listed = await evalIn<{ over: number; first: string; said: number }>(`({
+        over: ${visible(".sp-for")}.length,
+        first: ${visible(".sp-for")}[0].textContent,
+        said: ${visible(".sp-convo")}.length,
+      })`);
+      assert.deepEqual([listed.over, listed.said], [30, 0]);
+      assert.match(listed.first, /^Question 1Asked 0: how do the nets hold in wind 0\?.*\$0\.10 · 1 request/);
+
+      await evalIn(`${visible(".sp-turn")}[6].click()`);
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".rc-side").length === 2`));
+      const sides = await evalIn<string[][]>(
+        `[...document.querySelectorAll(".rc-side")].map((x) => [...x.querySelectorAll(".rc-name > b")].map((b) => b.textContent))`,
+      );
+      assert.deepEqual(sides, [["Result of Bash", "Result of Bash", "Result of Bash", "Result of Read"], ["Reply"]]);
+      assert.match(
+        await evalIn<string>(`document.querySelectorAll(".rc-side")[1].querySelector("pre").textContent`),
+        /^\*\*Told 6\./,
+      );
+      assert.match(
+        await evalIn<string>(`document.querySelector(".rc").textContent`),
+        /From the agent's own file.*turn on "Request archive"/,
+      );
+      await shot("session-requests");
+
+      // To the question of the request, on a page of the conversation not read yet or read.
+      await evalIn(`${visible(".sp-turn")}[20].click()`);
+      await waitFor(() => evalIn<boolean>(`${visible(".sp-turn-more")}.length === 2`));
+      await evalIn(`${visible(".sp-turn-more")}[1].querySelector(".text.action").click()`);
+      await waitFor(async () => (await atQuestion(20)).here === 20);
+      assert.deepEqual(await atQuestion(20), { here: 20, under: 12 });
+      assert.equal(await evalIn<number>(`${visible(".sp-timeline")}.length`), 0);
+
+      // And back: the list as it was left, or from a question's own requests on.
+      await evalIn(`${opt(1)}.click()`);
+      assert.equal(await evalIn<number>(`${visible(".sp-turn-more")}.length`), 2);
+      await evalIn(`${opt(0)}.click()`);
+      await evalIn(`document.querySelector('[data-question="20"] button.sp-spent').click()`);
+      await waitFor(() => evalIn<boolean>(`${visible(".sp-turn")}.length === 10`));
+      assert.match(await evalIn<string>(`${visible(".sp-for")}[0].textContent`), /^Question 21/);
+      await evalIn(`${named(".sp-requests", "Load earlier")}.click()`);
+      await waitFor(() => evalIn<boolean>(`${visible(".sp-turn")}.length === 30`));
+
+      await setViewport(390, 844, true);
+      await evalIn(`${visible(".sp-turn")}[3].click()`);
+      await waitFor(() => evalIn<boolean>(`${visible(".rc-side")}.length > 0`));
+      assert.equal(await evalIn<number>("document.documentElement.scrollWidth - innerWidth"), 0);
+      const [title, asked] = await evalIn<number[]>(
+        `[document.querySelector(".sp-title"), ${visible(".sp-for-text")}[0]].map((x) => x.getBoundingClientRect().width)`,
+      );
+      assert.ok(title > 180 && asked > 180, `the title has ${title}px and a question ${asked}px`);
+      await shot("session-requests-390");
+    });
+    assert.deepEqual([...consoleErrors, ...pageErrors], []);
+  });
+
+  test("a reader faster than the pages come sees lines where the conversation goes on and what is being read, or why it failed, never a blank pane", async () => {
+    clearErrors();
+    const room = () =>
+      evalIn<{ lines: number; says: string; inView: boolean }>(`(() => {
+        const pane = ${PANE}.getBoundingClientRect();
+        const next = document.querySelector(".sp-next");
+        const r = next?.getBoundingClientRect();
+        return {
+          lines: [...document.querySelectorAll(".sp-awaited > .skeleton")].filter((x) => {
+            const y = x.getBoundingClientRect();
+            return y.top > pane.top && y.bottom < pane.bottom;
+          }).length,
+          says: next?.textContent ?? "",
+          inView: Boolean(r) && r.top >= pane.top && r.bottom <= pane.bottom,
+        };
+      })()`);
+    await openSession("sess-long-01");
+    await holdingPages(async ({ letGo, fail }) => {
+      await evalIn(`${PANE}.scrollTop = ${PANE}.scrollHeight`);
+      await waitFor(async () => (await room()).says === "Reading on…");
+      const waits = await room();
+      assert.ok(waits.lines > 10 && waits.inView, JSON.stringify(waits));
+      await shot("session-reading-on");
+      fail();
+      await waitFor(async () => /Load more$/.test((await room()).says));
+      assert.ok((await room()).inView, "the failure is said where the reader is");
+      const rows = await evalIn<number>(`document.querySelectorAll(".sp-item").length`);
+      await evalIn(`${named(".sp-next", "Load more")}.click()`);
+      await waitFor(async () => (await room()).says === "Reading on…");
+      letGo();
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".sp-item").length > ${rows}`));
+    });
+    // A question whose page is still being read is marked at once.
+    await withQuestions(async () => {
+      await openSession("sess-asked-01");
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".sp-bars > i").length === 30`));
+      await waitFor(() => evalIn<boolean>(`document.querySelector(".sp").getAttribute("aria-busy") === "false"`));
+      await evalIn(`${PANE}.scrollTop = 0`);
+      await holdingPages(async ({ letGo }) => {
+        const unread = await evalIn<number>(
+          `[...document.querySelectorAll(".sp-bars > i")].findIndex((_, k) => !document.querySelector('[data-question="' + k + '"]'))`,
+        );
+        assert.ok(unread > 0, "some of it is not read yet");
+        await evalIn(`document.querySelector(".sp-bars").focus()`);
+        await press("End");
+        await waitFor(() =>
+          evalIn<boolean>(`document.querySelector(".sp-asked-line").textContent === "Opening question 30…"`),
+        );
+        assert.equal(
+          await evalIn<number>(
+            `[...document.querySelectorAll(".sp-bars > i")].findIndex((x) => x.classList.contains("going"))`,
+          ),
+          29,
+        );
+        letGo();
+        await waitFor(async () => (await atQuestion(29)).here === 29);
+      });
+    });
+    assert.deepEqual(pageErrors, []);
   });
 
   test("a session's menu copies the command that resumes it and its id, and its requests open in the log", async () => {

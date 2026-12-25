@@ -575,7 +575,7 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
                               </button>
                             </div>
                             {r.message && <div className="req-detail-err">{r.message}</div>}
-                            <RequestContent route={r.routeId} time={r.t} ms={r.ms} />
+                            <RequestContent route={r.routeId} time={r.t} ms={r.ms} session={r.session} />
                           </div>
                         </td>
                       </tr>

@@ -14,6 +14,8 @@ import { debugFallback } from "./util.ts";
 export interface RawRequestRow {
   t: string;
   route_id?: number | string;
+  /** The id of the answer, as its agent was given it. */
+  response_id?: string;
   agent?: string;
   agentName?: string;
   provider?: string;

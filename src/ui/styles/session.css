@@ -43,6 +43,14 @@
 .sp:focus {
   outline: none;
 }
+.sess-scroll[hidden] {
+  display: none;
+}
+.sp-shows {
+  flex: none;
+  align-self: center;
+  margin-right: 6px;
+}
 .sp-title {
   flex: 1;
   min-width: 0;
@@ -492,10 +500,14 @@ button.sp-agent:hover {
 /* It stays under the strip wherever in that room the reader is */
 .sp-foot.more > .sp-next {
   position: sticky;
-  top: 74px;
+  top: 0;
   z-index: 1;
-  padding: 0 8px 0 0;
+  width: 100%;
+  padding: 8px 0;
   background: var(--card);
+}
+.sp:has(> .sp-asked) > .sp-foot.more > .sp-next {
+  top: 66px;
 }
 .sp-next {
   display: flex;
@@ -552,6 +564,33 @@ button.sp-agent:hover {
 .sp-turn-more {
   padding: 2px 0 10px 16px;
 }
+/* The question the requests under it were made for */
+.sp-for {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 0 5px;
+  background: var(--card);
+  color: var(--muted);
+}
+.sp-for > * {
+  flex: none;
+}
+.sp-for > b {
+  font-weight: calc(600 + var(--ui-shift, 0));
+  color: var(--fg-2);
+}
+.sp-for > .sp-for-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
 .sp-t {
   color: var(--muted);
   white-space: nowrap;
@@ -592,6 +631,27 @@ button.sp-agent:hover {
   }
   .sp-top {
     padding: 0 4px 0 10px;
+  }
+  .sp-top:has(> .sp-shows) {
+    flex-wrap: wrap;
+    height: auto;
+    padding-bottom: 8px;
+  }
+  .sp-shows {
+    order: 1;
+    flex: 1 0 100%;
+    margin: 2px 6px 0 0;
+  }
+  .sp-shows > .opt {
+    flex: 1;
+    height: 30px;
+  }
+  .sp-for {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .sp-for > :last-child {
+    flex: 1 0 100%;
   }
   .sp-foot .text {
     min-height: 32px;

@@ -21,9 +21,11 @@ import type {
 } from "../shared/session.ts";
 import { termsOf } from "../shared/session.ts";
 import type { Ledger } from "./ledger.ts";
+import type { Magpie } from "./magpie.ts";
 import type { RawPart, RawRecord, ReadOptions } from "./recorded.ts";
 import { RecordingIndex, recordingOn } from "./recordings.ts";
 import { type Asked, type AskedReader, createAskedReader, ownWords } from "./sessions/asked.ts";
+import { createExchangeReader, type ExchangeAnswer, type NamedRequest } from "./sessions/exchangeReader.ts";
 import type {
   Answer as MagpieAnswer,
   MagpieSession,
@@ -84,7 +86,7 @@ export function defaultSessionSources(bin: string): SessionSources {
 }
 
 export interface SessionReaderOptions {
-  magpie: { remote: boolean };
+  magpie: Pick<Magpie, "remote" | "page">;
   ledger: () => Ledger;
   /** The plugin setting "Show conversation content", which the page and the AI's tools follow. */
   showText: () => boolean;
@@ -159,6 +161,8 @@ export type SessionReader = ((q: URLSearchParams) => Promise<Answer>) & {
   questions(q: URLSearchParams): Promise<{ status: number; body: SessionQuestions } | Failure>;
   /** What each agent of session `id` cost (format=session-agents). */
   agents(q: URLSearchParams): Promise<{ status: number; body: SessionAgents } | Failure>;
+  /** What a request added to its session and what it answered (format=request-content). */
+  exchange(r: NamedRequest): Promise<ExchangeAnswer>;
 };
 
 const badRequest = (error: string, code = "bad_request"): Failure => ({ status: 400, body: { error, code } });
@@ -384,8 +388,14 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     const timeline = (why?: NoTextReason, listed?: MagpieSession): Answer => {
       const total = turns.length;
       if (!total && !listed) return unknown;
-      const end = before !== null ? Math.min(before, total) : Math.min(total, (from ?? 0) + TIMELINE_PAGE);
-      const start = before !== null ? Math.max(0, end - TIMELINE_PAGE) : Math.min(from ?? 0, total);
+      let first = from ?? 0;
+      const time = Date.parse(q.get("time") || "");
+      if (from === null && time > 0) {
+        first = turns.findIndex((x) => x.time >= time);
+        if (first < 0) first = Math.max(0, total - 1);
+      }
+      const end = before !== null ? Math.min(before, total) : Math.min(total, first + TIMELINE_PAGE);
+      const start = before !== null ? Math.max(0, end - TIMELINE_PAGE) : Math.min(first, total);
       const page: SessionPage = {
         ...base("timeline", listed),
         ...(why ? { why } : {}),
@@ -504,6 +514,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     asked: readAsked,
     questions,
     agents,
+    exchange: createExchangeReader({ ledger: o.ledger, magpie: o.magpie, listed: listedAs, recorded: openRecorded }),
   });
 }
 

@@ -3,10 +3,9 @@
 // internal/sessions/content.go). Claude Code's and Codex's files are known, plain or packed as Codex packs its older
 // ones; any other gives none. A file is read once, a chunk at a time, and again only when it changed.
 import type { Stats } from "node:fs";
-import fs from "node:fs";
 import fsp from "node:fs/promises";
-import zlib from "node:zlib";
 import { maskKeys } from "../util.ts";
+import { chunksOf } from "./files.ts";
 
 /** A message of the user's in a session. */
 export interface Asked {
@@ -45,9 +44,6 @@ export function questionFinder(asked: readonly Asked[]): (time: number, subagent
 export const ASKED_CHARS = 200;
 /** Files whose questions are kept, those read longest ago dropped first: more than the sessions of any list. */
 const KEPT_FILES = 10_000;
-/** The first bytes of a file packed with Zstandard. */
-const ZSTD = 0xfd2fb528;
-
 const NEWLINE = 10;
 
 type Json = Record<string, unknown>;
@@ -201,39 +197,6 @@ const LINES: Record<string, (line: Buffer, out: Outline) => void> = {
   "claude-desktop": claudeLine,
   codex: codexLine,
 };
-
-/** Bytes of a file read at once. */
-const CHUNK = 1 << 20;
-
-/**
- * The bytes of a file, unpacked where it is packed, a chunk at a time. A plain file's chunks share one buffer, as Bun
- * is slow to give back the memory of many: a chunk is valid until the next is asked for.
- */
-async function* chunksOf(file: string): AsyncGenerator<Buffer> {
-  const fh = await fsp.open(file, "r");
-  try {
-    const buf = Buffer.allocUnsafe(CHUNK);
-    let { bytesRead } = await fh.read(buf, 0, CHUNK, 0);
-    if (bytesRead >= 4 && buf.readUInt32LE(0) === ZSTD) {
-      const raw = fs.createReadStream(file, { highWaterMark: CHUNK });
-      const unpacked = zlib.createZstdDecompress();
-      // A stream's error ends the loop over what it feeds only when it is passed on.
-      raw.on("error", (e) => unpacked.destroy(e));
-      try {
-        yield* raw.pipe(unpacked) as AsyncIterable<Buffer>;
-      } finally {
-        raw.destroy();
-      }
-      return;
-    }
-    for (let at = 0; bytesRead > 0; { bytesRead } = await fh.read(buf, 0, CHUNK, at)) {
-      at += bytesRead;
-      yield buf.subarray(0, bytesRead);
-    }
-  } finally {
-    await fh.close();
-  }
-}
 
 async function readAsked(file: string, take: (line: Buffer, out: Outline) => void): Promise<Asked[]> {
   const out = new Outline();

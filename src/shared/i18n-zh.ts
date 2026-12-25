@@ -1740,18 +1740,55 @@ export const ZH: Record<string, string> = {
   "(empty)": "（空）",
   "This magpie runs on another machine, where Insights cannot read what its requests carried.":
     "这个 magpie 运行在另一台机器上，插件读不到请求的内容。",
-  'magpie did not keep what this request carried. To keep it from now on, turn on "Request archive" at the top of Usage › Requests in magpie.':
-    "magpie 没有保存这次请求的内容。要从现在起保存，请在 magpie 的「用量 › 请求」顶部打开“请求存档”。",
+  'The whole request as it was sent is kept only by magpie\'s request archive, which is off. To have it from now on, turn on "Request archive" at the top of Usage › Requests in magpie.':
+    "完整的请求体只有 magpie 的请求存档会保留，目前没有打开。要从现在起保留，请在 magpie 的「用量 › 请求」顶部打开“请求存档”。",
+  "The request named no session, so what it added to a conversation cannot be told.":
+    "这条请求没有注明会话，无法得知它给哪个对话新增了什么。",
+  "Neither the agent's file of this session nor a recording of it is on this computer.":
+    "这台电脑上既没有该会话的 Agent 文件，也没有它的录制。",
+  "Insights does not read this agent's files request by request; the conversation has what was said.":
+    "Insights 不支持按请求读取这个 Agent 的文件；可以在对话里查看内容。",
+  "The session has no answer of this request, as when it failed or was one the agent makes for itself, such as for a title.":
+    "会话里没有这条请求的回答：请求失败，或是 Agent 自用的请求（例如生成标题）时会这样。",
+  "The agent's file of this session could not be read.": "无法读取该会话的 Agent 文件。",
+  "Copy {name}": "复制{name}",
+  "Result of {tool}": "{tool} 的结果",
+  "User message": "用户消息",
+  Reply: "回复",
+  "From the agent's own file of the session.": "内容来自 Agent 自己的会话文件。",
+  "From magpie's recording of the gateway's conversations.": "内容来自 magpie 的网关对话录制。",
+  "The agent keeps no id of an answer, so this one was found by when it was written.":
+    "这个 Agent 不保存回答的 ID，此处按写入时间对应。",
+  "The request before was too far back to be read, so more may have been added.":
+    "上一条请求距离太远，没有读到，实际新增的内容可能更多。",
+  "Added to the conversation": "本次新增",
+  "Nothing: the request sent again what the one before had.": "没有新增：这条请求发送的内容与上一条相同。",
+  "The model answered": "模型返回",
+  "Nothing was kept of its answer.": "没有保留它的回答。",
+  "{n} {n:part|parts}": "{n} 段",
+  "Load all of this message": "加载这条消息的全部内容",
+  Messages: "消息",
+  "Show the {n} before these": "显示前面 {n} 条",
+  Parameters: "参数",
+  "System prompt": "系统提示词",
+  Tools: "工具",
+  "Its words": "回答文字",
+  Headers: "请求头",
+  "The body as it was sent": "原始内容",
+  "The whole request": "完整请求",
+  "The whole answer": "完整响应",
+  "What to show of the session": "查看会话的哪一部分",
+  Conversation: "对话",
+  "Requests {n}": "请求 {n}",
+  "Show the requests made for it": "查看这次提问产生的请求",
+  "Show its question in the conversation": "在对话中查看对应的提问",
+  "Requests of the session": "会话的请求",
   "magpie keeps its requests in your sync bucket only, which Insights does not read.":
     "magpie 只把请求存到你的同步存储桶里，插件不读取那里。",
   "This request is not in magpie's request archive: it was made before the archive was on, or was removed to keep the archive within its size.":
     "magpie 的请求存档里没有这次请求：它发生在打开存档之前，或者因为存档超出大小已被删除。",
   "What this request carried is too large to show here.": "这次请求的内容太大，无法在这里显示。",
   "What this request carried could not be read.": "读取这次请求的内容时出错。",
-  Request: "请求",
-  Answer: "回复",
-  "Show its words only": "只看文字",
-  "Show it as it was sent": "看原始数据",
   "Only its start is shown.": "只显示了开头部分。",
   "Its result is not on the pages loaded.": "它的结果不在已加载的页面中。",
   "Tool result": "工具结果",

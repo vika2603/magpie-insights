@@ -101,13 +101,17 @@ export interface SessionToRead {
   id: string;
   /** A subagent of the session, whose recorded requests are then read alone. */
   agent: string;
+  /** What to read of it, when not the best there is. */
+  src?: SessionPage["source"];
   place?: SessionPlace;
   /** The session's first page, when the page came with it. */
   given?: SessionPage;
 }
 
-export function useSession({ id, agent, place, given }: SessionToRead) {
-  const key = `session\n${id}\n${agent}`;
+export type SessionRead = ReturnType<typeof useSession>;
+
+export function useSession({ id, agent, src = agent ? "recording" : undefined, place, given }: SessionToRead) {
+  const key = `session\n${id}\n${agent}\n${src ?? ""}`;
   const [was] = useState(() => restoredFor<Kept>(key));
   const [view, setView] = useState<Loaded | null>(was?.view ?? null);
   const [asked, setAsked] = useState<SessionQuestions | null>(was?.asked ?? null);
@@ -225,11 +229,11 @@ export function useSession({ id, agent, place, given }: SessionToRead) {
       }
     } else if (!navigates) {
       const time = openAt.place?.time;
-      const page = await ask({ ...(agent ? { src: "recording" } : {}), ...(time ? { time } : {}) });
+      const page = await ask({ ...(src ? { src } : {}), ...(time ? { time } : {}) });
       if (page) showAt(page);
     }
     done("first");
-  }, [ask, agent, openAt, showAt, done]);
+  }, [ask, src, openAt, showAt, done]);
 
   /** The page after those loaded, from position `from`, put after them. */
   const loadAfter = useCallback(

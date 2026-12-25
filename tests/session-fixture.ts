@@ -223,15 +223,20 @@ export interface FixtureQuestion {
   answer: string;
 }
 
-/** A Claude Code session of `questions`: its parts as magpie gives them, and the file Claude Code keeps of it. */
+/**
+ * A Claude Code session of `questions`: its parts as magpie gives them, and the file Claude Code keeps of it, in which
+ * the last answer to question k has the id `msg_<k>`.
+ */
 export function claudeSession(questions: readonly FixtureQuestion[]): { parts: FixturePart[]; file: string } {
   const parts: FixturePart[] = [];
   const lines: string[] = [];
   const model = "claude-opus-5-5";
-  for (const { time, text, tools = [], answer } of questions) {
+  for (const [k, { time, text, tools = [], answer }] of questions.entries()) {
+    let id = `msg_${k}_first`;
     const line = (type: "user" | "assistant", content: unknown): void => {
       const timestamp = new Date(time + lines.length).toISOString();
-      lines.push(JSON.stringify({ type, message: { role: type, content }, timestamp, isSidechain: false }));
+      const message = { ...(type === "assistant" ? { id } : {}), role: type, content };
+      lines.push(JSON.stringify({ type, message, timestamp, isSidechain: false }));
     };
     const say = (part: FixturePart, block: unknown): void => {
       line("assistant", [block]);
@@ -241,15 +246,17 @@ export function claudeSession(questions: readonly FixtureQuestion[]): { parts: F
     parts.push({ role: "user", kind: "text", text });
     const thinking = "What has to be read first.";
     say({ role: "assistant", kind: "thinking", text: thinking }, { type: "thinking", thinking });
-    for (const [name, command] of tools) {
+    for (const [j, [name, command]] of tools.entries()) {
       const input = { command };
+      const call = `call_${k}_${j}`;
       say(
         { role: "assistant", kind: "tool_use", name, text: JSON.stringify(input) },
-        { type: "tool_use", name, input },
+        { type: "tool_use", id: call, name, input },
       );
-      line("user", [{ type: "tool_result", content: "done" }]);
+      line("user", [{ type: "tool_result", tool_use_id: call, content: "done" }]);
       parts.push({ role: "tool", kind: "tool_result", text: "done" });
     }
+    id = `msg_${k}`;
     say({ role: "assistant", kind: "text", text: answer }, { type: "text", text: answer });
   }
   return { parts, file: `${lines.join("\n")}\n` };

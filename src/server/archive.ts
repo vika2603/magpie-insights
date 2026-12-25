@@ -4,6 +4,7 @@
 import fsp from "node:fs/promises";
 import path from "node:path";
 import type { ContentPart, NoContentReason, RequestContent } from "../shared/requestContent.ts";
+import { outlineOf } from "./requestOutline.ts";
 import { isRecord, maskDeep, maskKeys, safeErrorMessage } from "./util.ts";
 
 const DAY = 86_400_000;
@@ -19,9 +20,8 @@ const BODY_CHARS = 300_000;
 export interface ArchivedRequest {
   /** magpie's routing number, which all tries of a request share. */
   route: number;
-  /** The record's time and duration, ms. */
+  /** When the try its record is of began, ms. */
   time: number;
-  ms: number;
 }
 
 const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
@@ -52,9 +52,8 @@ async function routeOf(file: string): Promise<number> {
   }
 }
 
-async function findCall(dir: string, { route, time, ms }: ArchivedRequest): Promise<string | null> {
-  const begun = time - ms;
-  for (const file of await filesOf(dir, begun - WAIT_MS, time + LATE_MS, begun))
+async function findCall(dir: string, { route, time }: ArchivedRequest): Promise<string | null> {
+  for (const file of await filesOf(dir, time - WAIT_MS, time + LATE_MS, time))
     if ((await routeOf(file)) === route) return file;
   return null;
 }
@@ -87,19 +86,33 @@ export function streamedText(body: string): string {
   return out;
 }
 
-function partOf(raw: unknown, head: string): ContentPart {
-  const p = isRecord(raw) ? raw : {};
-  const text = typeof p.body === "string" ? p.body : "";
-  let body: string;
-  let words = "";
+interface Archived {
+  method?: string;
+  path?: string;
+  status?: number;
+  headers?: Record<string, string[]>;
+  body?: string;
+  size?: number;
+  truncated?: boolean;
+}
+
+const bodyOf = (p: Archived): string => (typeof p.body === "string" ? p.body : "");
+
+function parsed(text: string): unknown {
   try {
-    body = JSON.stringify(maskDeep(JSON.parse(text)), null, 2);
+    return JSON.parse(text);
   } catch {
-    body = maskKeys(text);
-    words = maskKeys(streamedText(text)).slice(0, BODY_CHARS);
+    return undefined;
   }
+}
+
+function partOf(p: Archived, json: unknown, head: string): ContentPart {
+  const text = bodyOf(p);
+  const words = json === undefined ? maskKeys(streamedText(text)).slice(0, BODY_CHARS) : "";
+  const body = json === undefined ? maskKeys(text) : JSON.stringify(maskDeep(json), null, 2);
   return {
     head,
+    headers: Object.entries(p.headers ?? {}).map(([name, values]) => [name, maskKeys([values].flat().join(", "))]),
     ...(words ? { words } : {}),
     body: body.slice(0, BODY_CHARS),
     bytes: Number(p.size) || Buffer.byteLength(text),
@@ -118,16 +131,32 @@ async function whyNone(settingsFile: string): Promise<NoContentReason> {
   }
 }
 
-/** What request `r` carried both ways, from the archive in `dir`, or why it cannot be shown. */
-export async function requestContent(dir: string, settingsFile: string, r: ArchivedRequest): Promise<RequestContent> {
+/**
+ * What request `r` carried both ways, from the archive in `dir`, or why it cannot be shown. With `message`, only that
+ * message of the request, whole.
+ */
+export async function requestContent(
+  dir: string,
+  settingsFile: string,
+  r: ArchivedRequest,
+  message?: number,
+): Promise<RequestContent> {
   const file = r.route > 0 ? await findCall(dir, r) : null;
   if (!file) return { why: await whyNone(settingsFile) };
   try {
     if ((await fsp.stat(file)).size > MAX_FILE_BYTES) return { why: "large" };
-    const { request, response } = JSON.parse(await fsp.readFile(file, "utf8"));
+    const archived = JSON.parse(await fsp.readFile(file, "utf8"));
+    const [request, response]: Archived[] = [archived.request ?? {}, archived.response ?? {}];
+    const json = parsed(bodyOf(request));
+    const outline = outlineOf(json, message);
+    if (message !== undefined)
+      return { request: { head: "", headers: [], body: "", bytes: 0, cut: false, ...(outline ? { outline } : {}) } };
     return {
-      request: partOf(request, [request?.method, request?.path].filter(Boolean).join(" ")),
-      response: partOf(response, String(response?.status || "")),
+      request: {
+        ...partOf(request, json, [request.method, request.path].filter(Boolean).join(" ")),
+        ...(outline ? { outline } : {}),
+      },
+      response: partOf(response, parsed(bodyOf(response)), String(response.status || "")),
     };
   } catch (e) {
     return { why: "unread", error: safeErrorMessage(e) };

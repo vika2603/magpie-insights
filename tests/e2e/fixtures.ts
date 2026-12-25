@@ -535,6 +535,11 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     traceDelayMs: 0,
     /** What a question that asks to be answered when let go waits for, and one that asks to pause halfway. */
     chatHold: null as Promise<void> | null,
+    /** magpie's records as a page of them has them, whatever the period asked for. */
+    records: [] as RawRequestRow[],
+    async page(period: string) {
+      return { period, rows: stub.records };
+    },
     /** A refresh drops magpie's cached answers; the stub keeps none. */
     clear() {},
     async requests() {

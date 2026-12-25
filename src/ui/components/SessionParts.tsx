@@ -37,6 +37,9 @@ interface Panel {
   /** What each question cost, once known, and whether the session ran on more than one day. */
   questions: readonly SessionQuestion[];
   dated: boolean;
+  /** Shows the session's requests from a time on, and the question a request was made for; absent without both. */
+  showRequests?: (from: string) => void;
+  showSaid?: (time: string) => void;
 }
 
 export const PanelCtx = createContext<Panel>({
@@ -203,7 +206,7 @@ export const spentOn = (q: SessionQuestion): string =>
 export const askedAt = (q: { t: string }, dated: boolean): string => (dated ? fmtClock(q.t) : fmtClock(q.t).slice(6));
 
 function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void }) {
-  const { nested, questions, dated } = useContext(PanelCtx);
+  const { nested, questions, dated, showRequests } = useContext(PanelCtx);
   const { part } = row;
   const q = part.question === undefined ? undefined : questions[part.question];
   return (
@@ -214,7 +217,17 @@ function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void 
             .filter(Boolean)
             .join(" · ")}
         </span>
-        {q && q.requests > 0 && <span className="sp-spent">{spentOn(q)}</span>}
+        {q && q.requests > 0 && !showRequests && <span className="sp-spent">{spentOn(q)}</span>}
+        {q && q.requests > 0 && showRequests && (
+          <button
+            type="button"
+            className="inline-link sp-spent"
+            title={t("Show the requests made for it")}
+            onClick={() => showRequests(q.t)}
+          >
+            {spentOn(q)}
+          </button>
+        )}
       </div>
       <LongText className="sp-plain" text={part.text} keyOf={row.key} />
       <PartTail part={part} onLoad={onLoad} />
@@ -395,6 +408,7 @@ function dotOf(kind: SessionTurn["kind"]): string {
 
 /** What a request's line leaves out, and what it carried. */
 function TurnDetail({ x }: { x: SessionTurn }) {
+  const { id, questions, showSaid } = useContext(PanelCtx);
   const facts: [string, ReactNode][] = [
     [t("Route number"), x.routeId || "—"],
     [t("Gateway key"), x.keyName],
@@ -416,8 +430,13 @@ function TurnDetail({ x }: { x: SessionTurn }) {
               </span>
             ),
         )}
+        {showSaid && questions.length > 0 && (
+          <button type="button" className="text action" onClick={() => showSaid(x.t)}>
+            {t("Show its question in the conversation")}
+          </button>
+        )}
       </div>
-      <RequestContent route={x.routeId} time={x.t} ms={x.ms} />
+      <RequestContent route={x.routeId} time={x.t} ms={x.ms} session={id} />
     </div>
   );
 }

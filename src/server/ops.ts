@@ -771,14 +771,23 @@ export function createOps(options: OpsOptions): Ops {
     // One session's conversation, or its requests where no source has the text (sessions.ts).
     session: async ({ q }) => readSession(q),
 
-    // What a request carried, where magpie's request archive has it (archive.ts).
+    // What a request carried: what it added to its session and what came back (sessions/exchangeReader.ts), and the
+    // whole of it where magpie's request archive has it (archive.ts).
     content: async ({ q }) => {
       const [route, time, ms] = [Number(q.get("route")), Date.parse(q.get("time") || ""), Number(q.get("ms"))];
       if (!Number.isSafeInteger(route) || !Number.isFinite(time) || !Number.isFinite(ms))
         return ok({ error: "route, time and ms are needed" }, 400);
       if (!showText()) return ok({ why: "hidden" });
       if (magpie.remote) return ok({ why: "remote" });
-      return ok(await requestContent(sources.archive, sources.settingsFile, { route, time, ms }));
+      const archived = (message?: number) =>
+        requestContent(sources.archive, sources.settingsFile, { route, time }, message);
+      const message = q.get("message");
+      if (message !== null) return ok(await archived(Number(message)));
+      const [sentAs, exchange] = await Promise.all([
+        archived(),
+        readSession.exchange({ session: q.get("session") || "", route, time, ms }),
+      ]);
+      return ok({ ...sentAs, ...exchange });
     },
 
     // A session's questions, each with what the requests made for it cost.

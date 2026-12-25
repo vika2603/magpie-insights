@@ -1,7 +1,7 @@
 // The head of an open session. Over the pane, its title row: what it is called and what can be done with it, or a box for
 // the words looked for in the conversation. Where the conversation starts: who ran it where and when, and what the whole
 // of it came to.
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { requestsText } from "../../shared/causes";
 import { t } from "../../shared/i18n";
 import type { SessionHead } from "../../shared/session";
@@ -117,13 +117,15 @@ function FindRow({ find, focus }: { find: SessionFind; focus: boolean }) {
 
 interface SessionTopProps extends Omit<SessionActions, "onRecords"> {
   named: SessionNamed;
+  /** After the title. */
+  children?: ReactNode;
   /** Null until the session is read. */
   head: SessionHead | null;
   /** Null where the conversation cannot be searched. */
   find: SessionFind | null;
 }
 
-export function SessionTop({ named, head, find, onClose, onAskAi, onCopy }: SessionTopProps) {
+export function SessionTop({ named, head, find, children, onClose, onAskAi, onCopy }: SessionTopProps) {
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   // The keys go to the box the reader opens, not to one that comes with the session, for words not found.
   const [opened, setOpened] = useState(false);
@@ -140,6 +142,7 @@ export function SessionTop({ named, head, find, onClose, onAskAi, onCopy }: Sess
       <h2 className={`sp-title${shown.title ? "" : " bare"}`} title={shown.title || undefined}>
         {sessionName(shown)}
       </h2>
+      {children}
       {find && (
         <button
           type="button"
