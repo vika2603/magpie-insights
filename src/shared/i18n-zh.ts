@@ -1820,6 +1820,8 @@ export const ZH: Record<string, string> = {
   "Loading the conversation…": "正在加载对话…",
   "Nothing to show on this page.": "这一页没有可显示的内容。",
   "Try again": "重试",
+  "Reading on…": "正在读取后面的内容…",
+  "Opening question {n}…": "正在打开第 {n} 个提问…",
   "Load more": "加载更多",
   "Show conversation content": "显示对话内容",
   "A session opened in Requests & sessions shows what was asked and answered, as magpie on this machine keeps it, and the AI assistant can read it to answer you. When off, the page shows only the session's requests, and the assistant reads no conversation either.":

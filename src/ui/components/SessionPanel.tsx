@@ -11,8 +11,24 @@ import { buildRows, foldSteps, type Row } from "./sessionRows";
 import { SESSION_SCROLL, type SessionPlace, useSession } from "./useSession";
 import "../styles/session.css";
 
-/** Pixels before the conversation's end at which the next page is read. */
-const NEAR_END = 900;
+/** How far before the conversation's end the next page is read: panes, as most of a page's parts fold into few lines. */
+const READ_AHEAD = "0px 0px 250% 0px";
+
+/** Widths of the lines that stand for a message, its steps and the answer. */
+const AWAITED = ["38%", "94%", "86%", "57%"];
+/** Messages that fill the room under a conversation. */
+const AWAITED_MESSAGES = 8;
+
+/** What stands where a conversation is still being read, so that no part of the pane is blank. */
+function Awaited() {
+  return (
+    <div className="sp-awaited" aria-hidden="true">
+      {Array.from({ length: AWAITED_MESSAGES * AWAITED.length }, (_, i) => (
+        <span key={i} className="skeleton" style={{ width: AWAITED[i % AWAITED.length] }} />
+      ))}
+    </div>
+  );
+}
 
 const SOURCE_LABELS: Record<SessionPage["source"], () => string> = {
   cli: () => t("From the local transcript"),
@@ -80,13 +96,14 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
   const [here, gone] = useQuestionInView(listRef, items);
 
   // Read on as the end is neared; after a failure only when asked to.
-  const reads = view !== null && view.next !== null && !nav && !error && busy === "";
+  const goesOn = view !== null && view.next !== null && !nav;
+  const reads = goesOn && !error && busy === "";
   useEffect(() => {
     const foot = footRef.current;
     if (!reads || !foot) return;
     const near = new IntersectionObserver((seen) => seen.some((x) => x.isIntersecting) && s.more(), {
       root: foot.closest(`.${SESSION_SCROLL}`),
-      rootMargin: `${NEAR_END}px 0px`,
+      rootMargin: READ_AHEAD,
     });
     near.observe(foot);
     return () => near.disconnect();
@@ -118,6 +135,7 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
           <QuestionStrip
             asked={s.asked}
             here={here}
+            going={s.going}
             dated={dated}
             onGo={(k) => {
               gone(k);
@@ -134,10 +152,17 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
         </button>
       )}
 
-      {busy === "first" && !view && <p className="sp-note">{t("Loading the conversation…")}</p>}
+      {busy === "first" && !view && (
+        <div className="sp-first">
+          <p className="sp-note" role="status">
+            {t("Loading the conversation…")}
+          </p>
+          <Awaited />
+        </div>
+      )}
 
       {view && view.source !== "timeline" && (
-        <ol className="sp-convo" ref={listRef} key={s.seq}>
+        <ol className={`sp-convo${busy === "place" ? " leaving" : ""}`} ref={listRef} key={s.seq}>
           {items.map((x) =>
             "steps" in x ? (
               <StepsRow key={x.key} steps={x.steps} onLoad={s.loadPart} />
@@ -158,7 +183,7 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
         <p className="sp-note">{t("Nothing to show on this page.")}</p>
       )}
 
-      {error && (
+      {error && !goesOn && (
         <p className="sp-note bad" role="alert">
           {error}{" "}
           {!view && (
@@ -178,12 +203,20 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
       )}
 
       {view && (
-        <div className={`sp-foot${view.next !== null && !nested && !nav ? " more" : ""}`} ref={footRef}>
-          {view.next !== null && !nav && (
-            <button type="button" className="text action sp-page" disabled={busy !== ""} onClick={s.more}>
-              {busy === "more" ? t("Loading…") : t("Load more")}
-            </button>
+        <div className={`sp-foot${goesOn && !nested ? " more" : ""}`} ref={footRef}>
+          {goesOn && (
+            <div className="sp-next">
+              {error && (
+                <span className="sp-note bad" role="alert">
+                  {error}
+                </span>
+              )}
+              <button type="button" className="text action sp-page" disabled={busy !== ""} onClick={s.more}>
+                {busy === "more" ? t("Reading on…") : t("Load more")}
+              </button>
+            </div>
           )}
+          {goesOn && !nested && !error && <Awaited />}
           {view.next === null && !nested && <span className="sp-src">{SOURCE_LABELS[view.source]()}</span>}
         </div>
       )}

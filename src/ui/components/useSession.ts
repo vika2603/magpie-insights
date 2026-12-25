@@ -94,6 +94,9 @@ export interface SessionPlace {
   time?: string;
 }
 
+/** What is being read: the first page, those before or after it, or that of a place gone to. */
+type Busy = "" | "first" | "earlier" | "more" | "place";
+
 export interface SessionToRead {
   id: string;
   /** A subagent of the session, whose recorded requests are then read alone. */
@@ -110,10 +113,12 @@ export function useSession({ id, agent, place, given }: SessionToRead) {
   const [asked, setAsked] = useState<SessionQuestions | null>(was?.asked ?? null);
   const [error, setError] = useState("");
   const [nav, setNav] = useState(false);
-  const [busy, setBusy] = useState<"" | "first" | "earlier" | "more" | "place">(() => {
+  const [busy, setBusy] = useState<Busy>(() => {
     if (!was) return "first";
     return readOnFrom(was.view) === null ? "" : "more";
   });
+  /** The question whose page is being read, to be gone to; -1 when none is. */
+  const [going, setGoing] = useState(-1);
   /** The words in the box to look for; null while it is closed. */
   const [words, setWords] = useState(was?.words ?? null);
   const [missed, setMissed] = useState(false);
@@ -128,6 +133,10 @@ export function useSession({ id, agent, place, given }: SessionToRead) {
   /** The place to bring to the pane's top once it is drawn, and the words looked for there. */
   const bringRef = useRef<{ place: Place; terms: string[] } | null>(null);
   const topRef = useRef(was?.top ?? 0);
+  /** Counts the places gone to: a page read for one is dropped once another is asked for. */
+  const placesRef = useRef(0);
+  /** Ends what `what` was busy with, unless something else was begun in its place. */
+  const done = useCallback((what: Busy) => setBusy((now) => (now === what ? "" : now)), []);
 
   const paneOf = () => listRef.current?.closest<HTMLElement>(`.${SESSION_SCROLL}`) ?? null;
 
@@ -219,8 +228,8 @@ export function useSession({ id, agent, place, given }: SessionToRead) {
       const page = await ask({ ...(agent ? { src: "recording" } : {}), ...(time ? { time } : {}) });
       if (page) showAt(page);
     }
-    setBusy("");
-  }, [ask, agent, openAt, showAt]);
+    done("first");
+  }, [ask, agent, openAt, showAt, done]);
 
   /** The page after those loaded, from position `from`, put after them. */
   const loadAfter = useCallback(
@@ -238,9 +247,9 @@ export function useSession({ id, agent, place, given }: SessionToRead) {
               next: page.next,
             },
         );
-      setBusy("");
+      done("more");
     },
-    [ask],
+    [ask, done],
   );
 
   // A panel given back by Back or Forward reads on from where it ended, so that a session still going is current.
@@ -310,20 +319,30 @@ export function useSession({ id, agent, place, given }: SessionToRead) {
           },
       );
     }
-    setBusy("");
+    done("earlier");
+  };
+
+  /** Shows the page `params` name once it is read, unless another place is asked for meanwhile. */
+  const goToPage = async (params: Record<string, string | number>, show: (page: SessionPage) => void) => {
+    const turn = ++placesRef.current;
+    setBusy("place");
+    const page = await ask(params);
+    if (turn !== placesRef.current) return;
+    if (page) show(page);
+    setGoing(-1);
+    done("place");
   };
 
   const runFind = async () => {
     const typed = words?.trim();
     if (!view || !typed) return;
-    setBusy("place");
+    setGoing(-1);
     setMissed(false);
-    const page = await ask({ src: view.source, find: typed });
-    if (page?.found === false) {
+    await goToPage({ src: view.source, find: typed }, (page) => {
+      if (page.found !== false) return showAt(page, typed);
       setMissed(true);
       setFound(null);
-    } else if (page) showAt(page, typed);
-    setBusy("");
+    });
   };
 
   /** Goes to question `k`: to where it is loaded, else to the page it is on. */
@@ -333,10 +352,8 @@ export function useSession({ id, agent, place, given }: SessionToRead) {
       bring(part);
       return;
     }
-    setBusy("place");
-    const page = await ask({ question: k });
-    if (page) showAt(page);
-    setBusy("");
+    setGoing(k);
+    await goToPage({ question: k }, showAt);
   };
 
   const source = view?.source ?? "timeline";
@@ -380,6 +397,7 @@ export function useSession({ id, agent, place, given }: SessionToRead) {
     error,
     nav,
     busy,
+    going,
     found,
     seq,
     open,

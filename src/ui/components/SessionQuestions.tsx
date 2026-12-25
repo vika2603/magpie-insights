@@ -99,6 +99,8 @@ interface QuestionStripProps {
   asked: SessionQuestions;
   /** The question in view, or -1. */
   here: number;
+  /** The question whose page is being read, or -1. */
+  going: number;
   /** The session ran on more than one day. */
   dated: boolean;
   onGo: (k: number) => void;
@@ -126,7 +128,7 @@ function follow(box: HTMLElement, k: number, smooth: boolean): void {
   });
 }
 
-export function QuestionStrip({ asked, here, dated, onGo }: QuestionStripProps) {
+export function QuestionStrip({ asked, here, going, dated, onGo }: QuestionStripProps) {
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   /** The question under the pointer, and where the pointer is. */
   const [over, setOver] = useState(-1);
@@ -134,7 +136,7 @@ export function QuestionStrip({ asked, here, dated, onGo }: QuestionStripProps) 
   const { questions } = asked;
   const last = questions.length - 1;
   const most = Math.max(...questions.map((q) => q.cost)) || 1;
-  const now = Math.max(here, 0);
+  const now = going >= 0 ? going : Math.max(here, 0);
 
   const { w } = useSize(box, false);
   const scrolls = box !== null && w > 0 && box.scrollWidth > w;
@@ -166,6 +168,8 @@ export function QuestionStrip({ asked, here, dated, onGo }: QuestionStripProps) 
     if (to >= 0 && to <= last) onGo(to);
   };
 
+  let line = over >= 0 ? lineOf(questions[over], dated) : summaryOf(asked);
+  if (going >= 0) line = t("Opening question {n}…", { n: going + 1 });
   return (
     <div className={SESSION_STRIP}>
       <div
@@ -190,7 +194,11 @@ export function QuestionStrip({ asked, here, dated, onGo }: QuestionStripProps) 
         {questions.map((q) => (
           <i
             key={q.at}
-            className={[q.at === here && "here", q.at === over && "over"].filter(Boolean).join(" ") || undefined}
+            className={
+              [q.at === here && going < 0 && "here", q.at === going && "going", q.at === over && "over"]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
           >
             <b style={{ height: `${Math.sqrt(q.cost / most) * 100}%` }} />
           </i>
@@ -203,7 +211,9 @@ export function QuestionStrip({ asked, here, dated, onGo }: QuestionStripProps) 
           ))}
         </div>
       )}
-      <p className="sp-asked-line">{over >= 0 ? lineOf(questions[over], dated) : summaryOf(asked)}</p>
+      <p className="sp-asked-line" role={going >= 0 ? "status" : undefined}>
+        {line}
+      </p>
     </div>
   );
 }

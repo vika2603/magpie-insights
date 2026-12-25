@@ -213,8 +213,22 @@ button.sp-agent:hover {
 .sp-bars > .over > b {
   background: color-mix(in srgb, var(--fg) 48%, transparent);
 }
-.sp-bars > .here > b {
+.sp-bars > .here > b,
+.sp-bars > .going > b {
   background: var(--accent);
+}
+.sp-bars > .going > b {
+  animation: sp-going 0.9s ease-in-out infinite alternate;
+}
+@keyframes sp-going {
+  to {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sp-bars > .going > b {
+    animation: none;
+  }
 }
 .sp-asked-line {
   margin: 0;
@@ -264,6 +278,11 @@ button.sp-agent:hover {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+/* Another place is being read, which takes this one's; a page that comes at once dims nothing */
+.sp-convo.leaving {
+  opacity: 0.45;
+  transition: opacity 0.2s 0.12s;
 }
 .sp-item {
   position: relative;
@@ -465,8 +484,44 @@ button.sp-agent:hover {
 }
 /* With more to come there is room below, so that a message near the end of what is loaded still reaches the pane's top */
 .sp-foot.more {
+  position: relative;
   align-content: flex-start;
+  align-items: flex-start;
   min-height: 100vh;
+}
+/* It stays under the strip wherever in that room the reader is */
+.sp-foot.more > .sp-next {
+  position: sticky;
+  top: 74px;
+  z-index: 1;
+  padding: 0 8px 0 0;
+  background: var(--card);
+}
+.sp-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.sp-awaited {
+  display: grid;
+  gap: 11px;
+}
+.sp-awaited > .skeleton {
+  height: 11px;
+}
+.sp-awaited > :nth-child(4n + 1):not(:first-child) {
+  margin-top: 16px;
+}
+.sp-foot.more > .sp-awaited {
+  position: absolute;
+  inset: 44px 0 0;
+  align-content: start;
+  overflow: hidden;
+}
+.sp-first {
+  display: grid;
+  gap: 16px;
 }
 .sp-src {
   font-size: 11.5px;
