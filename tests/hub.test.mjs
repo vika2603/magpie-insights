@@ -12,7 +12,6 @@ import { LastSeen } from "../src/server/lastSeen.ts";
 import { createOps, MAGPIE_SOURCES } from "../src/server/ops.ts";
 import { executeReadTool } from "../src/server/tools/index.ts";
 import { viewContext } from "../src/server/views/filter.ts";
-import { hub } from "../src/server/views/hub.ts";
 import { needsAttention, RUN_OUT_SOON } from "../src/shared/accountState.ts";
 import { eventLink, eventText, needAdvice, needLink, needText } from "../src/shared/hubText.ts";
 import { asksReader, mergeNeeds } from "../src/shared/needs.ts";
@@ -292,6 +291,7 @@ test("the hub's usage, failures and sessions equal Usage's figures, Failures' he
       cost: ov.kpi.cost,
       calls: ov.kpi.calls,
       tokens: ov.kpi.tokens,
+      hitRate: ov.kpi.hitRate,
       unpriced: ov.kpi.unpriced,
     });
     assert.equal(h.usage.bucket, ov.bucket);
@@ -304,6 +304,7 @@ test("the hub's usage, failures and sessions equal Usage's figures, Failures' he
       cost: ov.compare.kpi.cost,
       calls: ov.compare.kpi.calls,
       tokens: ov.compare.kpi.tokens,
+      hitRate: ov.compare.kpi.hitRate,
     });
     assert.deepEqual(h.usage.month, ov.month);
     const health = an.health;
@@ -319,13 +320,43 @@ test("the hub's usage, failures and sessions equal Usage's figures, Failures' he
       .sort((a, b) => b.failed + b.blocked - (a.failed + a.blocked))[0];
     assert.deepEqual(h.failures.topCause, { cause: top.cause, failed: top.failed, blocked: top.blocked });
     assert.equal(h.sessions.count, rq.sessionCount);
-    const first = rq.sessions[0];
     assert.deepEqual(
-      [h.sessions.costliest.id, h.sessions.costliest.cost, h.sessions.costliest.calls],
-      [first.id, first.cost, first.calls],
+      h.sessions.top.map((x) => [x.id, x.cost, x.calls]),
+      rq.sessions.slice(0, 3).map((x) => [x.id, x.cost, x.calls]),
     );
+    for (const [dim, spend] of Object.entries(h.spend)) {
+      const table = (await build(magpie, ledger, "analysis", new URLSearchParams(`${q}&rows=${dim}&cols=none&all=1`)))
+        .data;
+      const paid = table.rows.filter((x) => x.stat.cost > 0 && x.id !== "");
+      assert.equal(spend.none, table.rows.find((x) => x.id === "")?.stat.cost ?? 0, dim);
+      assert.deepEqual(
+        spend.top.map((x) => [x.id, x.name, x.cost.toFixed(6)]),
+        paid.slice(0, 5).map((x) => [x.id, x.name, x.stat.cost.toFixed(6)]),
+        dim,
+      );
+      assert.equal(spend.more, Math.max(0, paid.length - 5), dim);
+    }
     assert.deepEqual(h.sessions.noSession, { calls: rq.noSessionCalls, cost: rq.noSessionCost });
   }
+});
+
+test("what moved the cost since the period before is Analysis' first causes, the others in the rest", async (ctx) => {
+  atNoon(ctx);
+  const now = Date.now();
+  // Seven models: each cost $10 yesterday, and $10 more than the one before it today.
+  const day = (at, cost) =>
+    Array.from({ length: 7 }, (_, m) =>
+      Array.from({ length: 10 }, (_, i) =>
+        req(at - (m * 10 + i) * MIN, { model: `m${m}`, session: "", cost: cost(m) }),
+      ),
+    ).flat();
+  const ledger = ledgerOf([...day(now - DAY, () => 1), ...day(now, (m) => 1 + m)]);
+  const h = await hubOf(stubMagpie(), ledger, "period=today");
+  const why = (await build(stubMagpie(), ledger, "analysis", new URLSearchParams("period=today"))).data.causes;
+  assert.ok(why.list.length > 3);
+  assert.deepEqual(h.causes.list, why.list.slice(0, 3));
+  assert.equal(h.causes.change, why.change);
+  assert.ok(Math.abs(h.causes.list.reduce((a, x) => a + x.change, h.causes.rest) - why.change) < 1e-6);
 });
 
 test("the hub ignores filters: a key, a model or a session filter changes none of its figures", async (ctx) => {
@@ -622,17 +653,14 @@ test("the service serves the hub at view=overview for the state and version oper
   assert.equal((await ops.table.export({ q: new URLSearchParams("view=overview&period=today") })).status, 400);
 });
 
-test("health: records more than 2 minutes behind, or a stuck sync, show how far behind; a fresh poll shows nothing", async (ctx) => {
+test("a range without a period before it to compare with, or without requests there, names no causes", async (ctx) => {
   atNoon(ctx);
   const now = Date.now();
-  const ledger = ledgerOf(dayRows(now));
-  ledger.syncedAt = now - 3 * MIN;
-  assert.equal((await hubOf(stubMagpie(), ledger)).health.behindMin, 3);
-  ledger.syncedAt = now - 5000;
-  const fresh = await hubOf(stubMagpie(), ledger);
-  assert.deepEqual([fresh.health.behindMin, fresh.health.magpie.ok], [null, true]);
-  const ctxOf = viewContext(stubMagpie(), ledger, new URLSearchParams("period=today"));
-  assert.equal((await hub(ctxOf, { stuck: true })).health.behindMin, 1);
+  assert.equal((await hubOf(stubMagpie(), ledgerOf(dayRows(now)), "period=all")).causes, null);
+  const empty = await hubOf(stubMagpie(), ledgerOf([]), "period=today");
+  assert.equal(empty.causes, null);
+  assert.deepEqual(empty.spend.model, { top: [], more: 0, none: 0 });
+  assert.deepEqual([empty.sessions.count, empty.sessions.top, empty.usage.kpi.hitRate], [0, [], null]);
 });
 
 /* ------------------------------ Events ------------------------------ */

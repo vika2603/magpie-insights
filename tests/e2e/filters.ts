@@ -246,7 +246,7 @@ export function registerFiltersTests(): void {
         ["view=requests&period=7d&mode=records", "Requests", true, true],
         ["view=requests&period=7d&mode=live", "Live", true, false],
         ["view=requests&period=7d&q=alpha", "Sessions", true, false],
-        ["view=analysis&period=7d", "Key", false, true],
+        ["view=analysis&period=7d", "Each", false, true],
       ] as const) {
         await goto(`http://127.0.0.1:${pluginPort}/?${query}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
         await waitFor(() =>

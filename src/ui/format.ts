@@ -255,6 +255,8 @@ const WARN_AT: Partial<Record<string, (v: number) => boolean>> = {
 export function warns(m: string, s: Stat, totalCost: number): boolean {
   const past = WARN_AT[m];
   const v = s[m as keyof Stat];
+  // Neither read nor written, it is a model or provider without a cache.
+  if (m === "hitRate" && !s.cacheRead && !s.cacheWrite) return false;
   return past !== undefined && s.calls >= 10 && s.cost >= totalCost * 0.01 && typeof v === "number" && past(v);
 }
 

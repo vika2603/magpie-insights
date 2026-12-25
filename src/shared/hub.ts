@@ -4,7 +4,7 @@
 import type { CauseId } from "./causes.ts";
 import type { Judgement, ReviewState } from "./review.ts";
 import type { Stat } from "./types.ts";
-import type { Bucket, MonthProjection, PaceStatus } from "./views.ts";
+import type { AnalysisCauses, Bucket, MonthProjection, PaceStatus } from "./views.ts";
 
 /**
  * Whether a panel's magpie data is in: read ("ok"); still being read after the hub stopped waiting for it, so the
@@ -198,15 +198,13 @@ export interface HubHealth {
   magpie: { ok: boolean; error: string; since: string | null };
   /** The ledger's last good poll, ms since the epoch; 0 before the first. */
   syncedAt: number;
-  /** Minutes the records are behind, when the last good poll is over 2 minutes old or the sync is stuck; else null. */
-  behindMin: number | null;
 }
 
 /** Right now, whatever the range. */
 export interface HubNow {
   /** "loading" while magpie's trace is still being read, which `inFlight` and the accounts' cooldowns come from. */
   load: PanelLoad;
-  /** Requests magpie's trace shows running, as the Live tab counts them; null while the trace is unread. */
+  /** Requests magpie's trace shows running, as the Live tab counts them; null while the trace is unread or when it cannot be read. */
   inFlight: number | null;
   /** Sessions with a request in the ledger in the last 10 minutes or running now. */
   activeSessions: number;
@@ -218,14 +216,28 @@ export interface HubNow {
 
 /** The range's usage, as Usage's figures (UsageData.kpi) count it, without filters. */
 export interface HubUsage {
-  kpi: Pick<Stat, "cost" | "calls" | "tokens" | "unpriced">;
+  kpi: Pick<Stat, "cost" | "calls" | "tokens" | "hitRate" | "unpriced">;
   /** The previous period's figures; null when the range has none. */
-  prev: { label: string; cost: number; calls: number; tokens: number } | null;
+  prev: ({ label: string } & Pick<Stat, "cost" | "calls" | "tokens" | "hitRate">) | null;
   /** This calendar month so far and projected to its end. */
   month: MonthProjection;
   bucket: Bucket;
-  /** Cost by hour or day across the range, as Usage's trend buckets it. */
-  trend: { time: string; cost: number }[];
+  /** Cost and requests by hour or day across the range, as Usage's trend buckets them. */
+  trend: { time: string; cost: number; calls: number }[];
+}
+
+/** What the range's cost is ranked by. */
+export const SPEND_DIMS = ["model", "folder", "callerKey", "agent"] as const;
+export type SpendDim = (typeof SPEND_DIMS)[number];
+
+/** The values of a dimension the range's cost went to. */
+export interface HubSpend {
+  /** At most 5, the most cost first. */
+  top: { id: string; name: string; cost: number }[];
+  /** How many more have a cost. */
+  more: number;
+  /** The cost of the requests without a value, which the ranking leaves out. */
+  none: number;
 }
 
 /** The accounts now, as Accounts lists them for today (account states). */
@@ -242,6 +254,8 @@ export interface HubAccounts {
   attention: number;
   /** Up to 3: each enabled account's most used stopping window, the most used first. */
   bars: PanelBar[];
+  /** Up to 3 accounts with the most of the range's cost, where none has a quota and `bars` is empty. */
+  top: { id: string; name: string; provider: string; cost: number }[];
 }
 
 /** The range's failures, as Failures' health counts them, without filters. */
@@ -267,8 +281,8 @@ export interface HubFailures {
 /** The range's sessions, as Requests counts them, without filters. */
 export interface HubSessions {
   count: number;
-  /** The session with the most cost: its id, its project folder ("" unknown), its agent, cost and requests. */
-  costliest: { id: string; name: string; agent: string; cost: number; calls: number } | null;
+  /** At most 3, the most cost first: its id, its title and project folder ("" unknown), its agent, cost and requests. */
+  top: { id: string; title: string; folder: string; agent: string; cost: number; calls: number }[];
   /** Requests without a session id, and their cost. */
   noSession: { calls: number; cost: number };
 }
@@ -319,6 +333,9 @@ export interface HubData {
   /** Only for an hour after the page is opened again, and when something happened meanwhile. */
   away?: HubAway;
   usage: HubUsage;
+  /** What moved the cost against the previous period, at most 3 causes; null where the two do not compare. */
+  causes: AnalysisCauses | null;
+  spend: Record<SpendDim, HubSpend>;
   accounts: HubAccounts;
   failures: HubFailures;
   sessions: HubSessions;

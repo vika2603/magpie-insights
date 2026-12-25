@@ -116,7 +116,6 @@ export async function build(
   switch (view) {
     case "overview": {
       const d = await hub(ctx, {
-        stuck: ledger.sync.stuck(),
         decisions: aiStore ? (since) => aiStore.decisions(since) : undefined,
         seenBefore,
       });

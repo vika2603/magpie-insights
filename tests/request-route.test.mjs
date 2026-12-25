@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import http from "node:http";
 import { test } from "node:test";
 import { buildAccountLookup } from "../src/server/lookup.ts";
-import { ApiError } from "../src/server/magpie.ts";
+import { ApiError, Magpie } from "../src/server/magpie.ts";
 import { requestRoute } from "../src/server/requestRoute.ts";
 
 const lookup = buildAccountLookup([
@@ -94,4 +95,29 @@ test("a request whose routing magpie no longer has is gone; any other error is p
     left: [],
   });
   await assert.rejects(requestRoute(failing(403), null, { id: 7, at: 0 }), /no route 7 here/);
+});
+
+test("whether magpie tells a request's routing: not one whose endpoint takes only a session, or that has none; asked once", async (t) => {
+  let answer = [400, ""];
+  let asked = 0;
+  const srv = http.createServer((req, res) => {
+    asked++;
+    assert.equal(req.url, "/v1/magpie/route?id=0");
+    res.writeHead(answer[0], { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: { message: answer[1] } }));
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  t.after(() => srv.close());
+  const tells = async (status, message) => {
+    answer = [status, message];
+    const magpie = new Magpie({ localAddr: `127.0.0.1:${srv.address().port}`, key: "" });
+    const [first, again] = [await magpie.tellsRoutes(), await magpie.tellsRoutes()];
+    assert.equal(first, again);
+    return first;
+  };
+  // magpie 0.1.7493 and 0.1.5959.
+  assert.equal(await tells(400, "name the route: ?id=<its id>, as a request's route_id says it"), true);
+  assert.equal(await tells(400, "name the session: ?session=<id> or the X-Magpie-Session header"), false);
+  assert.equal(await tells(404, "not found"), false);
+  assert.equal(asked, 3);
 });

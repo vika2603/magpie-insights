@@ -154,7 +154,7 @@ export function AiChatView({ snapshot, actions }: AiChatViewProps) {
               </span>
               {snapshot.modelsError && (
                 <span className="bad" style={{ fontSize: 11.5 }}>
-                  {snapshot.modelsError}
+                  {t("Can't read magpie's models: {error}", { error: snapshot.modelsError })}
                 </span>
               )}
               <span className="grow" />

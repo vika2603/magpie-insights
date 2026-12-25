@@ -37,7 +37,9 @@ export function BrandDot({ name }: { name: string | null | undefined }) {
 export function HitRate({ value }: { value: number | null | undefined }) {
   if (value === null || value === undefined) return <span className="zero-muted">—</span>;
   let cls = "hit-mid";
-  if (value >= 0.9) cls = "hit-good";
+  // None at all is a model or provider without a cache rather than one used badly.
+  if (value === 0) cls = "zero-muted";
+  else if (value >= 0.9) cls = "hit-good";
   else if (value < 0.75) cls = "hit-low";
   return <span className={cls}>{fmtPct(value)}</span>;
 }

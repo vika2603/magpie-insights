@@ -475,7 +475,7 @@ export class AccountStates {
   readonly keyAttention: ReadonlyMap<string, RowAttention>;
   /**
    * The accounts listed now, as Accounts lists them for today without filters: those with use today, those with a
-   * quota, and those with an open needs-you item.
+   * quota, those with an open needs-you item, and the others magpie lists.
    */
   readonly accounts: AccountState[];
   /**
@@ -484,6 +484,8 @@ export class AccountStates {
    */
   readonly quotaListed: AccountState[];
   readonly itemListed: AccountState[];
+  /** The accounts and upstream API keys magpie lists that are in neither, whatever today's use. */
+  readonly otherListed: AccountState[];
   /** Cost of each gateway key in the last 24 hours. */
   readonly lastDayCost: ReadonlyMap<string, number>;
 
@@ -599,10 +601,20 @@ export class AccountStates {
       seen.add(k);
       accounts.push(state);
     }
+    const otherListed: AccountState[] = [];
+    const known = new Set([...quotaListed, ...itemListed].flatMap((s) => [s.quotaKey, s.id]));
+    for (const { state, quotaKey } of this.recordStates(reads.accList ?? [], fresh)) {
+      if (known.has(quotaKey) || known.has(state.id)) continue;
+      otherListed.push(state);
+      if (todays.has(state.id) || seen.has(quotaKey)) continue;
+      seen.add(quotaKey);
+      accounts.push(state);
+    }
     this.cycleValues(tb, fresh);
     markVendorResets(accounts);
     this.quotaListed = quotaListed;
     this.itemListed = itemListed;
+    this.otherListed = otherListed;
     this.accounts = accounts;
   }
 
@@ -859,6 +871,39 @@ export class AccountStates {
       usageKey: k,
       aliasUnless: "",
     });
+  }
+
+  /** The accounts and upstream API keys of magpie's list, each with the key of the quota it would have. */
+  private *recordStates(
+    list: readonly AccountRecord[],
+    fresh: Fresh,
+  ): Generator<{ state: AccountState; quotaKey: string }> {
+    const keysOf = new Map<string, number>();
+    for (const r of list) if (r.kind === "key") keysOf.set(r.provider ?? "", (keysOf.get(r.provider ?? "") ?? 0) + 1);
+    for (const r of list) {
+      const provider = r.provider ?? "";
+      const served = r.kind === "key";
+      const own = served ? r.id : r.user || r.label;
+      if (!provider || !own) continue;
+      const id = `${provider}/${own}`;
+      const plain = accountKey(provider, served ? "" : own);
+      // As rowQuotaKey: a provider's userless quota is that of its only key.
+      const quotaKey = served && keysOf.get(provider) !== 1 ? `${plain}\u0001${id}` : plain;
+      const account = served ? r.label || own : own;
+      const usageKey = served ? id : quotaKey;
+      const state = this.named(this.partsOf(quotaKey, usageKey, r, false, fresh), {
+        id,
+        provider,
+        providerName: r.providerName || provider,
+        account,
+        keyServed: served,
+        drill: { account: id },
+        quotaKey,
+        usageKey,
+        aliasUnless: account,
+      });
+      yield { state, quotaKey };
+    }
   }
 
   private named(

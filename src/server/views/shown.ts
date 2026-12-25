@@ -3,6 +3,7 @@ import { ownIdOf, rowDimOf } from "../../shared/analysisTable.ts";
 import type { DimensionId, ViewId } from "../../shared/constants.ts";
 import { OTHER } from "../../shared/constants.ts";
 import { parseFilterValue } from "../../shared/filters.ts";
+import type { HubData } from "../../shared/hub.ts";
 import type { FilterState } from "../../shared/types.ts";
 import type { RowTable } from "../ledger.ts";
 import type { AnalysisData, FilterOptions, UsageData, ViewData } from "./types.ts";
@@ -30,7 +31,7 @@ export function shownIds(view: ViewId, filter: FilterState, data: ViewData): Sho
     for (const r of [d.rows, ...Object.values(d.children ?? {})].flat()) add(rowDimOf(d, r), [ownIdOf(r)]);
     add(d.colDim, idsOf(d.columns));
     for (const dim of d.cell?.partDims ?? []) add(dim, idsOf(d.cell?.parts[dim] ?? []));
-  }
+  } else if (view === "overview") add("session", idsOf((data as HubData).sessions.top));
   return shown;
 }
 

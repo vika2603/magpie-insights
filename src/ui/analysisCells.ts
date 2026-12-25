@@ -39,6 +39,8 @@ export function rowFilter(d: AnalysisData, row: string): UrlChanges | null {
   return filters.every((f) => f !== null) ? Object.assign({}, ...filters) : null;
 }
 
+const COST_METRICS: ReadonlySet<string> = new Set(["cost", "avgCost", "costPerMTok"]);
+
 /** What a table's cells say, by one of them, `at`, and what a click opens: one sentence each. */
 export function howToRead(
   d: AnalysisData,
@@ -48,6 +50,8 @@ export function howToRead(
 ): string[] {
   const metric = t(METRIC_NAMES[d.metric]);
   const out: string[] = [];
+  if (COST_METRICS.has(d.metric) && !d.total.cost && d.total.calls)
+    return [t("No cost on record for these requests. Set the figure to requests or tokens to compare them.")];
   if (at && mode === "value")
     out.push(t("How to read it: where row “{row}” meets column “{col}”, {metric} is {value}.", { ...at, metric }));
   else if (at && mode === "row")

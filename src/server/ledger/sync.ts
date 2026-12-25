@@ -478,11 +478,17 @@ export class LedgerSync {
       const savedAt = l.ready ? 0 : await l.restore();
       if (l.stopped) return;
       const days: string[] = [];
+      /** The days read again though the saved copy has them. */
+      const saved = new Set<string>();
       // magpie's first day may be cut partway through, so rows of it that magpie lacks are kept.
       let magpieFirst = "";
       if (savedAt && l.date(0, savedAt) >= limit) {
         l.markReady();
-        for (let i = 0; l.date(-i, now) >= l.date(-1, savedAt); i++) days.push(l.date(-i, now));
+        for (let i = 0; l.date(-i, now) >= l.date(-1, savedAt); i++) {
+          const day = l.date(-i, now);
+          days.push(day);
+          if (day <= l.date(0, savedAt)) saved.add(day);
+        }
         // A copy that begins after the limit may lack days magpie has, as one kept for fewer days does;
         // when magpie's first day cannot be read, the next start looks again.
         if (l.oldest > limit) {
@@ -507,11 +513,11 @@ export class LedgerSync {
         if (l.rows.n) l.markReady();
       }
       days.push(...this.pendingBesides(days).filter((d) => d >= limit));
-      l.startProgress(days.length);
+      l.startProgress(days.length - saved.size);
       for (const d of days) {
         await this.fetchDay(d, l.ready && d > magpieFirst);
         if (l.stopped) return;
-        l.stepProgress();
+        if (!saved.has(d)) l.stepProgress();
       }
       // Today's page may have shown another clock than the one the days were named by.
       for (const d of [l.date(0, now), l.date(-1, now)]) {
@@ -673,6 +679,8 @@ export class LedgerSync {
           return false;
         }));
       if (l.stopped) return;
+      // What follows only checks what the ledger has.
+      if (caught) l.markSynced();
       const unsettled = this.unsettled(yesterday, today);
       const days: string[] = [];
       const checked: string[] = [];
@@ -729,9 +737,9 @@ export class LedgerSync {
   }
 
   /**
-   * Notes a view, AI or API request; the first after an idle spell polls at once. By range it sweeps
-   * instead: idle sweeps moved the poll on, and calls written late meanwhile may be older than the
-   * hour a poll checks.
+   * Notes a view, AI or API request; the first after an idle spell polls at once, for the view to show
+   * what is new. By range a sweep follows: idle sweeps moved the poll on, and calls written late
+   * meanwhile may be older than the hour a poll checks.
    */
   active(): void {
     const l = this.ledger;
@@ -739,7 +747,9 @@ export class LedgerSync {
     const resumed = this.idle(now);
     this.activeAt = now;
     if (resumed) this.activeSince = now;
-    if (resumed && this.timers.length) void (l.ready && this.rangesUsable() ? this.sweep() : this.poll());
+    if (!resumed || !this.timers.length) return;
+    void this.poll();
+    if (l.ready && this.rangesUsable()) void this.sweep();
   }
 
   start(): void {

@@ -23,21 +23,22 @@ import type {
   HubAway,
   HubData,
   HubEvent,
-  HubFailures,
   HubHealth,
   HubKeys,
   HubNow,
   HubScope,
-  HubSessions,
-  HubUsage,
+  HubSpend,
   NeedItem,
   PanelBar,
   PanelLoad,
+  SpendDim,
 } from "../../shared/hub.ts";
 import { asksReader, mergeNeeds } from "../../shared/needs.ts";
 import type { FilterState, TimeWindow } from "../../shared/types.ts";
+import type { AnalysisCauses } from "../../shared/views.ts";
 import type { AiDecision } from "../ai/index.ts";
-import { CostSum, costInto } from "../cost.ts";
+import { CostSum, costAt, costInto } from "../cost.ts";
+import type { StrCol } from "../ledger/table.ts";
 import type { LedgerReader, RowTable } from "../ledger.ts";
 import type { AccountRecord, QuotaEntry, QuotaHistoryEntry, TraceResponse } from "../magpie.ts";
 import {
@@ -46,11 +47,13 @@ import {
   DIMENSIONS,
   emptyAcc,
   finish,
+  group,
   isFailed,
   isProbe,
   isRejected,
   isRequest,
   isUsage,
+  type Rows,
   select,
   series,
   total,
@@ -71,6 +74,7 @@ import {
 import { attentionByScope, attentionSpan, classify, needsYou } from "./attention.ts";
 import { previousWindow } from "./baseline.ts";
 import { cyclePoints, fetchTrace, gatewayKeys, sig } from "./common.ts";
+import { explain } from "./explain.ts";
 import { filtersOf } from "./filter.ts";
 import { errorItems, eventItems } from "./incidents.ts";
 import type { GatewayKeysResult, NowData, ViewContext } from "./types.ts";
@@ -88,8 +92,10 @@ const EVENTS_BACK = 7 * DAY;
 /** The span the right-now figures read: active sessions over 10 minutes, the request rate over 5. */
 const ACTIVE_SPAN = 10 * 60000;
 const RATE_SPAN = 5 * 60000;
-/** A last good poll older than this means the records are behind. */
-const BEHIND_MS = 2 * 60000;
+/** Costliest values the hub names of each dimension, costliest sessions, and causes of the cost's change. */
+const MAX_SPEND = 5;
+const MAX_SESSIONS = 3;
+const MAX_CAUSES = 3;
 /** The ledger memo of each model's first row (firstModels). */
 const MEMO_FIRST_MODELS = "hub.firstModels";
 
@@ -180,8 +186,6 @@ async function readMagpie(ctx: ViewContext, wait: number): Promise<HubReads> {
 const answerOf = <T>(r: Read<T> | null, none: T): T => (r?.state === "ok" ? r.value : none);
 
 export interface HubOptions {
-  /** Whether the ledger's sync has stopped moving (LedgerSync.stuck). */
-  stuck?: boolean;
   /** AI action cards that ran, which join the events (AiStore.decisions). */
   decisions?: (since: number) => AiDecision[];
   /** How long magpie's reads are waited for, ms. */
@@ -192,7 +196,7 @@ export interface HubOptions {
 
 export async function hub(
   ctx: ViewContext,
-  { stuck = false, decisions, wait = MAGPIE_WAIT, seenBefore = 0 }: HubOptions = {},
+  { decisions, wait = MAGPIE_WAIT, seenBefore = 0 }: HubOptions = {},
 ): Promise<HubData> {
   const { ledger, ui, win, clock } = ctx;
   const reads = await readMagpie(ctx, wait);
@@ -216,8 +220,8 @@ export async function hub(
     : forecastKeys(gk, lastDayCostOf(tb, now), attentionByScope(needsNow, "key"), now, clock);
 
   const all = mergeNeeds({ open: needsNow.open, accounts: statesIn?.accounts ?? null, keys: keyList, now });
-  // The trace never fails (fetchTrace reads none instead), but it may still be loading.
-  const traceLoad: PanelLoad = reads.trace.state === "loading" ? "loading" : "ok";
+  // A trace that failed, or that an older magpie lacks, is read as none (fetchTrace).
+  const traceLoad: PanelLoad = trace ? "ok" : loadOf(reads.trace, "no trace");
   // The account states need the quotas, the account list, the history and the trace's cooldowns; only the quotas'
   // failure leaves them out.
   const accountsLoad: PanelLoad = [reads.accList, reads.history, reads.trace].some((r) => r.state === "loading")
@@ -229,7 +233,7 @@ export async function hub(
   const happened = events(ledger, tb, needsNow, statesIn, keyList, decisions, now);
   const away = seenBefore ? awaySince(seenBefore, tb, happened, now) : null;
   const data: HubData = {
-    health: health(ledger, quotaError, stuck, now),
+    health: health(ledger, quotaError),
     needs: all.slice(0, MAX_NEEDS),
     incidents: [...errorItems(tb, all, now), ...eventItems(happened, all, now)],
     needsLoad: worst(accountsLoad, keysLoad === "noAdmin" ? "ok" : keysLoad),
@@ -240,6 +244,7 @@ export async function hub(
     keys: keysPanel(keyList, keysLoad, gk.error, now),
     events: happened.slice(0, MAX_EVENTS),
   };
+  if (data.accounts.load === "ok" && !data.accounts.bars.length) data.accounts.top = costliestAccounts(tb, win);
   return data;
 }
 
@@ -252,15 +257,13 @@ function loadOf(r: Read<unknown>, error = ""): PanelLoad {
 const LOADS: PanelLoad[] = ["ok", "noAdmin", "unavailable", "loading"];
 const worst = (a: PanelLoad, b: PanelLoad): PanelLoad => (LOADS.indexOf(a) >= LOADS.indexOf(b) ? a : b);
 
-function health(ledger: LedgerReader, readError: string, stuck: boolean, now: number): HubHealth {
+function health(ledger: LedgerReader, readError: string): HubHealth {
   const status = ledger.status();
   const { syncedAt } = status;
   const error = status.error || readError;
-  const behind = syncedAt > 0 && (stuck || now - syncedAt > BEHIND_MS);
   return {
     magpie: { ok: !error, error, since: syncedAt > 0 ? localStamp(syncedAt, ledger.clock) : null },
     syncedAt,
-    behindMin: behind ? Math.max(1, Math.floor((now - syncedAt) / 60000)) : null,
   };
 }
 
@@ -331,21 +334,75 @@ function swapOf<T extends Swap>(swaps: Map<string, T>, tb: RowTable, i: number, 
   return s;
 }
 
+/** Costs by a column's ids, and of each id a row that names it. */
+class SpentBy {
+  private readonly cost: Float64Array;
+  private readonly row: Int32Array;
+  private readonly col: StrCol;
+
+  constructor(col: StrCol) {
+    this.col = col;
+    this.cost = new Float64Array(col.values.length);
+    this.row = new Int32Array(col.values.length).fill(-1);
+  }
+
+  add(i: number, cost: number): void {
+    const id = this.col.ids[i];
+    this.cost[id] += cost;
+    this.row[id] = i;
+  }
+
+  *entries(): Generator<Spent> {
+    for (let id = 0; id < this.row.length; id++)
+      if (this.row[id] >= 0) yield { row: this.row[id], cost: this.cost[id] };
+  }
+}
+
+/** A value's cost, and a row of it that names it. */
+interface Spent {
+  row: number;
+  cost: number;
+}
+
+function spendOf(tb: RowTable, dim: SpendDim, spent: Iterable<Spent>): HubSpend {
+  const { id, name } = DIMENSIONS[dim];
+  const paid = [...spent]
+    .map(({ cost, row }) => ({ id: id(tb, row), row, cost }))
+    .filter((x) => x.cost > 0)
+    .sort((a, b) => b.cost - a.cost);
+  const named = paid.filter((x) => x.id !== "");
+  return {
+    top: named.slice(0, MAX_SPEND).map((x) => ({ id: x.id, name: name(tb, x.row), cost: sig(x.cost) })),
+    more: Math.max(0, named.length - MAX_SPEND),
+    none: sig(paid.find((x) => x.id === "")?.cost ?? 0),
+  };
+}
+
+/** What moved the cost from `before` to `rows`, the largest causes with the others in the rest. */
+function costCauses(rows: Rows, before: Rows): AnalysisCauses | null {
+  const found = explain(rows, before, "cost");
+  if (!found) return null;
+  const list = found.list.slice(0, MAX_CAUSES);
+  return { ...found, list, rest: found.rest + found.list.slice(MAX_CAUSES).reduce((a, x) => a + x.change, 0) };
+}
+
 /**
  * The range's figures in one pass over its rows without filters: the totals Usage and Failures count, each session's
- * cost and requests as Requests counts them, and the failed and blocked requests of each cause; then the cost by
- * bucket, and the previous period's totals.
+ * cost and requests as Requests counts them, the cost of each model, key, agent and folder, and the failed and blocked
+ * requests of each cause; then the cost by bucket, the previous period's totals, and what moved the cost since.
  */
 function rangePass(
   { ledger, ui, win, clock }: ViewContext,
   tb: RowTable,
   now: number,
-): { usage: HubUsage; failures: HubFailures; sessions: HubSessions } {
+): Pick<HubData, "usage" | "causes" | "spend" | "failures" | "sessions"> {
   const rows = select(tb, win);
   const acc = emptyAcc();
   const to = [acc];
   const sessions = new Map<number, { cost: CostSum; calls: number; row: number }>();
+  const [models, keys, agents] = [new SpentBy(tb.model), new SpentBy(tb.key), new SpentBy(tb.agent)];
   let noSessionCalls = 0;
+  let noSessionRow = -1;
   const noSessionCost = new CostSum();
   const causes = new Map<CauseId, CauseCount>();
   const swaps = new Map<string, Swap>();
@@ -370,11 +427,16 @@ function rangePass(
     }
     // Counted as Failures counts them: a try handed on and a cancelled request are no failed request.
     if (!tb.handedOn[i] && !tb.canceled[i] && isFailed(tb, i)) count(i, false);
+    const cost = costAt(tb, i);
+    models.add(i, cost);
+    keys.add(i, cost);
+    agents.add(i, cost);
     const sid = tb.session.ids[i];
     const calls = isRequest(tb, i) ? tb.weight(i) : 0;
     if (calls && answeredByOther(tb, i)) swapOf(swaps, tb, i).n += calls;
     if (sid === 0) {
       noSessionCalls += calls;
+      noSessionRow = i;
       costInto(noSessionCost, tb, i);
       continue;
     }
@@ -385,26 +447,31 @@ function rangePass(
   }
   const st = finish(acc);
   const prevWin = previousWindow(ui, win, clock, now);
-  const prev = prevWin ? total(select(tb, prevWin)) : null;
+  const prevRows = prevWin && select(tb, prevWin);
+  const prev = prevRows && total(prevRows);
   const trend = series(rows, win);
 
-  let costliest: HubSessions["costliest"] = null;
-  let top: { cost: number; calls: number; row: number } | null = null;
-  for (const s of sessions.values()) {
-    const cost = s.cost.value();
-    if (!top || cost > top.cost || (cost === top.cost && s.calls > top.calls))
-      top = { cost, calls: s.calls, row: s.row };
-  }
-  if (top) {
-    const id = tb.session.at(top.row);
-    costliest = {
-      id,
-      name: ledger.folders.get(id) || "",
-      agent: tb.agentName.at(top.row) || tb.agent.at(top.row),
-      cost: top.cost,
-      calls: top.calls,
-    };
-  }
+  // A folder is known by its sessions, so their costs add up to its.
+  const folders = new Map<string, Spent>();
+  const inFolder = (folder: string, row: number, cost: number) =>
+    folders.set(folder, { row, cost: (folders.get(folder)?.cost ?? 0) + cost });
+  const spentIn = [...sessions.values()].map((x) => ({ ...x, cost: x.cost.value() }));
+  for (const x of spentIn) inFolder(tb.folder(x.row), x.row, x.cost);
+  if (noSessionRow >= 0) inFolder("", noSessionRow, noSessionCost.value());
+  const top = spentIn
+    .sort((a, b) => b.cost - a.cost || b.calls - a.calls)
+    .slice(0, MAX_SESSIONS)
+    .map(({ row, cost, calls }) => {
+      const id = tb.session.at(row);
+      return {
+        id,
+        title: tb.titles.sessions.get(id) ?? "",
+        folder: tb.folder(row),
+        agent: tb.agentName.at(row) || tb.agent.at(row),
+        cost,
+        calls,
+      };
+    });
   let topCause: CauseCount | null = null;
   for (const c of causes.values()) {
     const n = c.failed + c.blocked;
@@ -421,11 +488,21 @@ function rangePass(
 
   return {
     usage: {
-      kpi: { cost: st.cost, calls: st.calls, tokens: st.tokens, unpriced: st.unpriced },
-      prev: prevWin && prev ? { label: prevWin.label, cost: prev.cost, calls: prev.calls, tokens: prev.tokens } : null,
+      kpi: { cost: st.cost, calls: st.calls, tokens: st.tokens, hitRate: st.hitRate, unpriced: st.unpriced },
+      prev:
+        prevWin && prev
+          ? { label: prevWin.label, cost: prev.cost, calls: prev.calls, tokens: prev.tokens, hitRate: prev.hitRate }
+          : null,
       month: monthProjection(ledger, {}, now),
       bucket: trend.bucket,
-      trend: trend.buckets.map((b) => ({ time: b.time, cost: sig(b.cost) })),
+      trend: trend.buckets.map((b) => ({ time: b.time, cost: sig(b.cost), calls: b.calls })),
+    },
+    causes: prevRows && prev?.cost && st.cost ? costCauses(rows, prevRows) : null,
+    spend: {
+      model: spendOf(tb, "model", models.entries()),
+      folder: spendOf(tb, "folder", folders.values()),
+      callerKey: spendOf(tb, "callerKey", keys.entries()),
+      agent: spendOf(tb, "agent", agents.entries()),
     },
     failures: {
       requests: st.calls,
@@ -445,7 +522,7 @@ function rangePass(
     },
     sessions: {
       count: sessions.size,
-      costliest,
+      top,
       noSession: { calls: noSessionCalls, cost: noSessionCost.value() },
     },
   };
@@ -465,7 +542,7 @@ function accountsPanel(
   error: string,
   now: number,
 ): HubAccounts {
-  if (!states) return { load, ...(error ? { error } : {}), on: 0, off: 0, cooling: 0, attention: 0, bars: [] };
+  if (!states) return { load, ...(error ? { error } : {}), on: 0, off: 0, cooling: 0, attention: 0, bars: [], top: [] };
   const on = states.accounts.filter((a) => !isInactive(a));
   const bars: PanelBar[] = [];
   for (const a of on) {
@@ -491,7 +568,17 @@ function accountsPanel(
     cooling: on.filter((a) => isCooling(a, now)).length,
     attention: needs.filter((x) => x.scope.kind === "account" && asksReader(x)).length,
     bars: bars.slice(0, MAX_BARS),
+    top: [],
   };
+}
+
+/** The accounts with the most cost in the range. */
+function costliestAccounts(tb: RowTable, win: TimeWindow): HubAccounts["top"] {
+  return group(select(tb, win), "account")
+    .filter((x) => x.id && x.stat.cost > 0)
+    .sort((a, b) => b.stat.cost - a.stat.cost)
+    .slice(0, MAX_BARS)
+    .map((x) => ({ id: x.id, name: x.name, provider: x.extra, cost: sig(x.stat.cost) }));
 }
 
 function keysPanel(keys: readonly KeyNow[] | null, load: PanelLoad, error: string, now: number): HubKeys {

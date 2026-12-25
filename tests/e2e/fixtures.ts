@@ -540,6 +540,10 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     async page(period: string) {
       return { period, rows: stub.records };
     },
+    /** As a magpie that tells only a session's latest route; a test has it tell a request's. */
+    async tellsRoutes() {
+      return false;
+    },
     /** A refresh drops magpie's cached answers; the stub keeps none. */
     clear() {},
     async requests() {

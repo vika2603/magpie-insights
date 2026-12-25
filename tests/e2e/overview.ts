@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { AccountRecord } from "../../src/server/magpie.ts";
 import { FILTERS } from "../../src/shared/constants.ts";
 import { formatFilterValue } from "../../src/shared/filters.ts";
-import type { HubEvent, NeedItem } from "../../src/shared/hub.ts";
+import type { HubData, HubEvent, NeedItem } from "../../src/shared/hub.ts";
 import { type EventLink, eventLink, needLink } from "../../src/shared/hubText.ts";
 import { ZH } from "../../src/shared/i18n-zh.ts";
 import { threadNeeds } from "../../src/shared/needs.ts";
@@ -179,7 +179,7 @@ export function registerOverviewTests(): void {
     return { todo: todo + cards, later: s.data.needs.length - todo };
   })()`;
 
-  test("the hub opens by default and at view=overview, at 1316 and 390px in Chinese and English, light and dark: what needs you first, right now, then its six panels; no filters, Copy CSV or breakdown; one screen at 1316px, one column on a phone with every link a finger's size; text on the tinted strip readable", async () => {
+  test("the hub opens by default and at view=overview, at 1316 and 390px in Chinese and English, light and dark: what needs you first, right now, then its panels, the spend and the events in a column of their own; no filters, Copy CSV or table; one screen at 1316px, one column on a phone with every link a finger's size; text on the tinted strip readable", async () => {
     assert.ok(ledger && cdp);
     clearErrors();
     const now = Date.now();
@@ -207,6 +207,8 @@ export function registerOverviewTests(): void {
                 tab: string;
                 order: string[];
                 panels: string[];
+                columns: number;
+                causes: boolean;
                 filters: number;
                 copy: boolean;
                 breakdown: number;
@@ -222,14 +224,16 @@ export function registerOverviewTests(): void {
                 const top = (el) => el.getBoundingClientRect().top;
                 const parts = [".hub-needs", ".hub-now", ".hub-usage"].map(q);
                 const panels = [...document.querySelectorAll(".hub .hub-panel")];
-                const byTop = [...panels].sort((a, b) => top(a) - top(b) || a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+                const byColumn = [...panels].sort((a, b) => a.closest(".hub-side, .hub-main").getBoundingClientRect().left - b.closest(".hub-side, .hub-main").getBoundingClientRect().left || top(a) - top(b) || a.getBoundingClientRect().left - b.getBoundingClientRect().left);
                 return {
                   tab: q('.ptabs [aria-selected="true"]').id,
                   order: parts.map((el) => el.className.split(" ")[0] + "@" + Math.round(top(el))),
-                  panels: byTop.map((p) => p.querySelector(".hub-head b").textContent),
+                  panels: byColumn.map((p) => p.querySelector(".hub-head b").textContent),
+                  columns: new Set(panels.map((p) => Math.round(p.getBoundingClientRect().left))).size,
+                  causes: Boolean(JSON.parse(document.getElementById("state").textContent).data.causes?.list.length),
                   filters: document.querySelectorAll(".view-stage .view-bar .filter-btn, .view-stage .view-bar .chip").length,
                   copy: Boolean(q("header.bar [data-export]")),
-                  breakdown: document.querySelectorAll(".hub .segs, .hub table, .hub .ranking").length,
+                  breakdown: document.querySelectorAll(".hub .segs:not(.hub-switch), .hub table, .hub .ranking").length,
                   head: q(".hub-needs-head b")?.textContent || "",
                   items: document.querySelectorAll(".hub-need").length,
                   more: q(".hub-more")?.textContent || "",
@@ -248,10 +252,22 @@ export function registerOverviewTests(): void {
               );
               const tops = page.order.map((x) => Number(x.split("@")[1]));
               assert.ok(tops[0] < tops[1] && tops[1] < tops[2], `${at}: ${page.order}`);
-              const names = ["Usage", "Accounts", "Failures & retries", "Sessions", "Gateway keys", "Recent events"];
-              const want = names.map((x) => say(lang, x));
-              // On a phone one column in the brief's order; wide, Usage then Recent events beside it, then two rows.
-              assert.deepEqual(page.panels, mobile ? want : [want[0], want[5], want[1], want[2], want[3], want[4]], at);
+              const names = [
+                "Usage",
+                ...(page.causes ? ["Why the cost changed"] : []),
+                "Sessions",
+                "Accounts",
+                "Failures & retries",
+                "Gateway keys",
+                "Where the cost went",
+                "Recent events",
+              ];
+              assert.deepEqual(
+                page.panels,
+                names.map((x) => say(lang, x)),
+                at,
+              );
+              assert.equal(page.columns, mobile ? 1 : 3, at);
               assert.equal(page.filters, 0, `${at}: filter controls`);
               assert.equal(page.copy, false, `${at}: Copy CSV`);
               assert.equal(page.breakdown, 0, `${at}: a switch, table or ranking`);
@@ -331,7 +347,7 @@ export function registerOverviewTests(): void {
     const now = Date.now();
     const look = `lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`;
     type Served = {
-      data: { needs: NeedItem[]; events: HubEvent[]; keys: { bars: { id: string }[] } };
+      data: { needs: NeedItem[]; events: HubEvent[]; keys: { bars: { id: string }[] }; spend: HubData["spend"] };
       aiMeta?: { threads: AiThreadSummary[] };
     };
     /** Clicks the `i`th of `sel` on the hub opened anew at `q`, and waits for the view it leads to. */
@@ -398,17 +414,42 @@ export function registerOverviewTests(): void {
 
         // Each panel's head opens its view.
         const tightest = served.data.keys.bars[0]?.id;
-        for (const [n, want] of [
-          [0, { view: "usage" }],
-          [1, { view: "accounts" }],
-          [2, { view: "anomalies" }],
-          [3, { view: "requests", mode: "sessions", sort: "cost" }],
-          [4, { view: "accounts", row: `k:${tightest}` }],
-        ] as const) {
+        await goto(hubUrl(`view=overview&period=7d&${look}`));
+        await waitFor(() => evalIn<boolean>(hubShown));
+        const heads = await evalIn<string[]>(
+          `[...document.querySelectorAll("button.hub-head b")].map((b) => b.textContent)`,
+        );
+        const leads: Record<string, Record<string, string>> = {
+          Usage: { view: "usage" },
+          "Why the cost changed": { view: "analysis" },
+          Sessions: { view: "requests", mode: "sessions", sort: "cost" },
+          Accounts: { view: "accounts" },
+          "Failures & retries": { view: "anomalies" },
+          "Gateway keys": { view: "accounts", row: `k:${tightest}` },
+        };
+        assert.ok(heads.length >= 5, `heads: ${heads}`);
+        for (const [n, name] of heads.entries()) {
           const got = await follow(`view=overview&period=7d&${look}`, "button.hub-head", n);
-          for (const [k, v] of Object.entries(want)) assert.equal(got.get(k), v, `head ${n}: ${got}`);
-          assert.equal(got.get("period"), "7d", `head ${n} keeps the range`);
+          assert.ok(leads[name], `no view known for ${name}`);
+          for (const [k, v] of Object.entries(leads[name])) assert.equal(got.get(k), v, `${name}: ${got}`);
+          assert.equal(got.get("period"), "7d", `${name} keeps the range`);
         }
+
+        // The spend is ranked by what the reader picks, and a line of it opens Usage of that value.
+        await goto(hubUrl(`view=overview&period=7d&${look}`));
+        await waitFor(() => evalIn<boolean>(hubShown));
+        await evalIn(
+          `[...document.querySelectorAll(".hub-switch .opt")].find((b) => b.textContent === "Agent").click()`,
+        );
+        const agent = served.data.spend.agent.top[0];
+        await waitFor(() =>
+          evalIn<boolean>(
+            `document.querySelector(".hub-spend .hub-rank-name")?.textContent === ${JSON.stringify(agent.name)}`,
+          ),
+        );
+        await evalIn(`document.querySelector(".hub-spend .hub-rank").click()`);
+        await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("view") === "usage"`));
+        assert.equal(await evalIn<string>(`new URLSearchParams(location.search).get("agent")`), agent.id);
       } finally {
         dropFailures(now);
       }

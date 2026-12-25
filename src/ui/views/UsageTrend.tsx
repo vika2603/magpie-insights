@@ -142,7 +142,7 @@ function UsualMark({ usual, value, metric }: { usual: SplitUsual[string]; value:
 
 export function UsageTrend({
   state,
-  metric,
+  metric: picked,
   pickedDim,
   onChange,
   onDrillTime,
@@ -153,6 +153,9 @@ export function UsageTrend({
 }: UsageTrendProps) {
   const [hover] = useState(seriesHoverStore);
   const d = state.data;
+  // Local models and failed requests cost nothing: a figure the range has none of draws nothing to look at.
+  const offered = TREND_METRICS.filter((m) => m === "calls" || d.kpi[m] > 0);
+  const metric = offered.includes(picked) ? picked : "calls";
   const commonDim = pickedDim || autoTrendDim(state.filter);
   const dim: FilterKey = d.trend?.dim || commonDim;
 
@@ -268,11 +271,13 @@ export function UsageTrend({
             text={t("Click a bar to drill into that period; hover an item on the right to highlight its bar segments")}
           />
           <span className="grow head-break" />
-          <SegGroup
-            items={TREND_METRICS.map((id) => [id, t(TREND_METRIC_NAMES[id])] as const)}
-            current={metric}
-            onSelect={(v) => onChange({ metric: v })}
-          />
+          {offered.length > 1 && (
+            <SegGroup
+              items={offered.map((id) => [id, t(TREND_METRIC_NAMES[id])] as const)}
+              current={metric}
+              onSelect={(v) => onChange({ metric: v })}
+            />
+          )}
           <SegGroup
             items={TREND_DIMS.map(([id, name]) => [id, t(name)] as const)}
             current={dim}

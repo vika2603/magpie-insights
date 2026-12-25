@@ -4,24 +4,39 @@
 // items and events and says where each leads. The panels are the AI dashboard's: Card on a grid of spans (rowSpans)
 // with ChartBody for the figures, the trend and the bars.
 import type React from "react";
-import { type CSSProperties, useState, useSyncExternalStore } from "react";
+import { type CSSProperties, Fragment, useState, useSyncExternalStore } from "react";
+import { changeOf, fmtChangeOf } from "../../shared/analysisTable";
 import { CAUSES, countsText } from "../../shared/causes";
 import { FILTERS } from "../../shared/constants";
 import { filterValueOf, formatFilterValue } from "../../shared/filters";
-import type { HubAway, HubData, HubEvent, HubHealth, HubNow, NeedItem, PanelBar, PanelLoad } from "../../shared/hub";
+import type {
+  HubAway,
+  HubData,
+  HubEvent,
+  HubHealth,
+  HubNow,
+  NeedItem,
+  PanelBar,
+  PanelLoad,
+  SpendDim,
+} from "../../shared/hub";
 import { answeredByOtherText, type EventLink, eventLink, eventText, type HubLink } from "../../shared/hubText";
-import { t } from "../../shared/i18n";
+import { msg, t } from "../../shared/i18n";
 import { threadNeeds } from "../../shared/needs";
 import type { AiThreadSummary, FilterState, LoadedPage, VisualChart, VisualDataPoint } from "../../shared/types";
 import { usualRangeText } from "../../shared/usualText";
-import { accountLabel, accountTip } from "../accountNames";
+import type { AnalysisCauses } from "../../shared/views";
+import { accountLabel, accountTip, dimName, dimTip } from "../accountNames";
+import { roundsToNothing } from "../causesText";
 import { ChartBody, useChartHover } from "../components/ChartView";
-import { TabIcon } from "../components/Controls";
+import { SegGroup, TabIcon } from "../components/Controls";
 import { rowSpans } from "../components/DashboardView";
+import { dimLabel } from "../components/filterSlots";
 import { AlertIcon, CheckIcon, ClockIcon, CloseIcon, SparkleIcon } from "../components/Icons";
 import { Card } from "../components/Primitives";
 import { ANSWERED_BY_OTHER } from "../constants";
 import {
+  filterOf,
   fmtAgo,
   fmtChange,
   fmtCompact,
@@ -134,6 +149,12 @@ export function HubView({
   const range = fmtRangeName(state.filter);
   const needs = [...d.needs, ...threadNeeds(threads)];
   const calls = reviewCalls(onGo, refreshShown, onNotice);
+  let fine = "";
+  if (d.accounts.on)
+    fine =
+      d.keys.load === "noAdmin"
+        ? t("Accounts are fine, and no AI change is waiting.")
+        : t("Accounts and gateway keys are fine, and no AI change is waiting.");
   // An account's item counts the hour before now, which Accounts shows for today.
   const openNeed = (x: NeedItem, link: EventLink) => {
     if (x.scope.kind === "account" && link.view === "accounts" && rangeEnded(state.filter))
@@ -141,16 +162,32 @@ export function HubView({
     else go(link);
   };
 
-  // Beside the events, the panels take a grid of two: Usage the whole width, the others one column each.
+  // Beside the spend and the events, the panels take a grid of two: Usage the whole width, the others one column each.
   const panels: { node: React.ReactNode; span: number }[] = [
     { node: <UsagePanel key="usage" data={d} range={range} narrow={narrow} onGo={onGo} />, span: 2 },
-    { node: <AccountsPanel key="accounts" data={d} slow={slow} go={go} onGo={onGo} />, span: 1 },
-    { node: <FailuresPanel key="failures" data={d} range={range} onGo={onGo} />, span: 1 },
+    ...(d.causes && d.usage.prev && (d.causes.list.length || !roundsToNothing("cost", d.causes, d.causes.change))
+      ? [
+          {
+            node: (
+              <CausesPanel
+                key="causes"
+                causes={d.causes}
+                vs={d.usage.prev.label}
+                range={range}
+                onUi={onUi}
+                onGo={onGo}
+              />
+            ),
+            span: 1,
+          },
+        ]
+      : []),
     { node: <SessionsPanel key="sessions" data={d} range={range} onGo={onGo} />, span: 1 },
-    {
-      node: <KeysPanel key="keys" data={d} slow={slow} go={go} onGo={onGo} onOpenSettings={onOpenSettings} />,
-      span: 1,
-    },
+    { node: <AccountsPanel key="accounts" data={d} range={range} slow={slow} go={go} onGo={onGo} />, span: 1 },
+    { node: <FailuresPanel key="failures" data={d} range={range} onGo={onGo} />, span: 1 },
+    ...(d.keys.load === "noAdmin"
+      ? []
+      : [{ node: <KeysPanel key="keys" data={d} slow={slow} go={go} onGo={onGo} />, span: 1 }]),
   ];
   const spans = rowSpans(
     panels.map((p) => p.span),
@@ -163,6 +200,7 @@ export function HubView({
       <NeedsStrip
         items={needs}
         load={d.needsLoad}
+        fine={fine}
         all={needsAll}
         review={d.review}
         calls={calls}
@@ -181,7 +219,10 @@ export function HubView({
             </div>
           ))}
         </div>
-        <EventsPanel events={d.events} go={go} onGo={onGo} />
+        <div className="hub-side">
+          <SpendPanel data={d} range={range} onGo={onGo} onOpenSettings={onOpenSettings} />
+          <EventsPanel events={d.events} go={go} onGo={onGo} />
+        </div>
       </div>
     </div>
   );
@@ -189,42 +230,38 @@ export function HubView({
 
 /* ------------------------------ Health, needs and right now ------------------------------ */
 
-/** Only when something is wrong: magpie unreadable, or the records behind. */
+/** Only when magpie cannot be read. */
 function HealthLine({ health: h, onRefresh }: { health: HubHealth; onRefresh: () => void }) {
-  if (h.magpie.ok && h.behindMin === null) return null;
+  if (h.magpie.ok) return null;
   return (
-    <>
-      {!h.magpie.ok && (
-        <div className="hub-health danger" role="alert">
-          <AlertIcon />
-          <span className="hub-health-text">
-            {t("Can't reach magpie: {error}. The figures below are from {time}.", {
-              error: h.magpie.error,
-              time: stampOf(h.magpie.since),
-            })}
-          </span>
-          <button type="button" className="text action" onClick={onRefresh}>
-            {t("Retry")}
-          </button>
-        </div>
-      )}
-      {h.behindMin !== null && (
-        <div className="hub-health warn" role="status">
-          <ClockIcon />
-          <span className="hub-health-text">{t("Records are {n} min behind", { n: h.behindMin })}</span>
-        </div>
-      )}
-    </>
+    <div className="hub-health danger" role="alert">
+      <AlertIcon />
+      <span className="hub-health-text">
+        {t("Can't reach magpie: {error}. The figures below are from {time}.", {
+          error: h.magpie.error,
+          time: stampOf(h.magpie.since),
+        })}
+      </span>
+      <button type="button" className="text action" onClick={onRefresh}>
+        {t("Retry")}
+      </button>
+    </div>
   );
 }
 
 /** Requests in flight, sessions active and the rate now, whatever the range; it opens the live requests. */
 function NowLine({ now: n, onGo }: { now: HubNow; onGo: (changes: UrlChanges) => void }) {
-  const quiet = n.inFlight === 0 && Boolean(n.lastAt);
+  const idle = !n.activeSessions && !n.perMin;
+  const quiet = n.inFlight === 0 || (n.inFlight === null && idle);
   const rate = n.perMin >= 10 ? Math.round(n.perMin) : Math.round(n.perMin * 10) / 10;
   const busy = t("{s} active {s:session|sessions} · ≈ {r} requests/min", { s: fmtCount(n.activeSessions), r: rate });
   let text = busy;
-  if (quiet) text = t("Nothing in flight · last request {ago}", { ago: fmtAgo(n.lastAt) });
+  if (quiet && !n.lastAt) text = t("No requests yet");
+  else if (quiet)
+    text =
+      n.inFlight === null
+        ? t("Last request {ago}", { ago: fmtAgo(n.lastAt) })
+        : t("Nothing in flight · last request {ago}", { ago: fmtAgo(n.lastAt) });
   else if (n.inFlight !== null)
     text = `${t("{n} {n:request|requests} in flight", { n: fmtCount(n.inFlight) })} · ${busy}`;
   return (
@@ -378,27 +415,38 @@ function UsagePanel({
 }) {
   const u = d.usage;
   const p = u.prev;
-  const change = (now: number, before: number | undefined) => (before ? fmtChange(now / before - 1) : "");
+  const moved = (text: string) => (/[1-9]/.test(text) ? text : t("Unchanged"));
+  const change = (now: number, before: number | undefined) => (before ? moved(fmtChange(now / before - 1)) : "");
   const vs = p ? t("vs {period}", { period: inSentence(p.label) }) : "";
   const costChange = change(u.kpi.cost, p?.cost);
+  const hits = changeOf("hitRate", u.kpi.hitRate, p?.hitRate ?? null);
+  const hitChange = hits ? moved(fmtChangeOf("hitRate", hits)) : "";
   const figures = chartOf("kpis", t("Usage"), [
     point({ label: t("Estimated cost"), valueText: fmtMoney(u.kpi.cost), sub: costChange && `${costChange} ${vs}` }),
     point({ label: t("Requests"), valueText: fmtCount(u.kpi.calls), sub: change(u.kpi.calls, p?.calls) }),
     point({ label: t("Tokens"), valueText: fmtCompact(u.kpi.tokens), sub: change(u.kpi.tokens, p?.tokens) }),
+    point({ label: t("Cache hit"), valueText: fmtPct(u.kpi.hitRate), sub: hitChange }),
   ]);
   const hourly = u.bucket === "hour";
+  // Requests without a price draw no cost.
+  const free = u.kpi.cost <= 0;
+  const name = free ? [t("Requests by hour"), t("Requests by day")] : [t("Cost by hour"), t("Cost by day")];
   // The head's note is the month, or the bar under the pointer.
   const trend: VisualChart = {
     ...chartOf(
       "trend",
-      hourly ? t("Cost by hour") : t("Cost by day"),
-      u.trend.map((b) => point({ label: hourly ? b.time.slice(11, 16) : b.time.slice(5, 10), value: b.cost })),
-      "usd",
+      name[hourly ? 0 : 1],
+      u.trend.map((b) =>
+        point({ label: hourly ? b.time.slice(11, 16) : b.time.slice(5, 10), value: free ? b.calls : b.cost }),
+      ),
+      free ? "count" : "usd",
     ),
-    subtitle: t("This month {spent} · Month-end ≈ {cost}", {
-      spent: fmtMoney(u.month.spent),
-      cost: u.month.range ? usualRangeText("cost", u.month.range) : fmtMoney(u.month.projected),
-    }),
+    subtitle: u.month.projected
+      ? t("This month {spent} · Month-end ≈ {cost}", {
+          spent: fmtMoney(u.month.spent),
+          cost: u.month.range ? usualRangeText("cost", u.month.range) : fmtMoney(u.month.projected),
+        })
+      : "",
   };
   const { hoverIdx, setHoverIdx, note } = useChartHover(trend);
   return (
@@ -414,7 +462,11 @@ function UsagePanel({
       {u.kpi.calls ? (
         <ChartBody chart={trend} hoverIdx={hoverIdx} onHover={setHoverIdx} height={narrow ? 72 : 96} />
       ) : (
-        <div className="hub-line hub-usage-empty">{t("No requests in this time range")}</div>
+        <div className="hub-line hub-usage-empty">
+          {d.now.lastAt
+            ? t("No requests in this time range")
+            : t("Send one through magpie from any agent, and its usage shows here.")}
+        </div>
       )}
       {u.kpi.unpriced > 0 && (
         <div className="hub-line warn">
@@ -514,11 +566,13 @@ function Bars({ bars, kind, go }: { bars: PanelBar[]; kind: "account" | "key"; g
 
 function AccountsPanel({
   data: d,
+  range,
   slow,
   go,
   onGo,
 }: {
   data: HubData;
+  range: string;
   slow: boolean;
   go: (link: EventLink) => void;
   onGo: (changes: UrlChanges) => void;
@@ -528,11 +582,18 @@ function AccountsPanel({
   if (a.load === "loading" || a.load === "unavailable")
     body = <NotYet load={a.load} slow={slow} failed={t("Can't read magpie's account data")} detail={a.error} />;
   else {
-    const line = [t("{on} on · {off} off", { on: a.on, off: a.off })];
+    const line = [
+      a.on || a.off
+        ? t("{on} on · {off} off", { on: a.on, off: a.off })
+        : t("Sign in to an account or add an API key in magpie, and it shows here."),
+    ];
     // Accounts the AI judged to need nothing, or the reader put aside, are not all fine.
     const aside = [...d.needs, ...(d.review?.ignored ?? []), ...(d.review?.resolved ?? [])];
     const eased = aside.some((x) => x.scope.kind === "account");
     if (a.cooling) line.push(t("{n} cooling down", { n: a.cooling }));
+    let fine = t("All {n} {n:account is|accounts are} fine", { n: a.on });
+    if (!a.on) fine = a.off ? t("No account is on") : t("No accounts yet");
+    else if (eased) fine = t("No account needs you now");
     body = (
       <div className="hub-body">
         {a.attention > 0 ? (
@@ -542,14 +603,34 @@ function AccountsPanel({
           </div>
         ) : (
           <div className="hub-big">
-            <span className="hub-ok">
-              <CheckIcon />
-            </span>
-            {eased ? t("No account needs you now") : t("All {n} {n:account is|accounts are} fine", { n: a.on })}
+            {a.on > 0 && (
+              <span className="hub-ok">
+                <CheckIcon />
+              </span>
+            )}
+            {fine}
           </div>
         )}
         <div className="hub-line">{line.join(" · ")}</div>
-        <Bars bars={a.bars} kind="account" go={go} />
+        {a.bars.length > 0 && <Bars bars={a.bars} kind="account" go={go} />}
+        {a.top.length > 0 && (
+          <>
+            <div className="hub-line">{t("The costliest, {range}", { range })}</div>
+            <Ranking
+              rows={a.top.map((x): RankRow => {
+                const value = fmtMoney(x.cost);
+                return {
+                  key: x.id,
+                  name: accountLabel(x.id, x.name),
+                  title: [x.provider, accountTip(x.id, x.name), value].filter(Boolean).join(" · "),
+                  value,
+                  share: d.usage.kpi.cost > 0 ? x.cost / d.usage.kpi.cost : 0,
+                  onOpen: () => go({ view: "accounts", row: `a:${x.id}` }),
+                };
+              })}
+            />
+          </>
+        )}
       </div>
     );
   }
@@ -571,26 +652,16 @@ function KeysPanel({
   slow,
   go,
   onGo,
-  onOpenSettings,
 }: {
   data: HubData;
   slow: boolean;
   go: (link: EventLink) => void;
   onGo: (changes: UrlChanges) => void;
-  onOpenSettings: () => void;
 }) {
   const k = d.keys;
   const tightest = k.bars[0]?.id;
   let body: React.ReactNode;
-  if (k.load === "noAdmin")
-    body = (
-      <div className="hub-body">
-        <button type="button" className="text hub-link hub-wrap" onClick={onOpenSettings}>
-          {t("Add an admin key to see each key's limits ›")}
-        </button>
-      </div>
-    );
-  else if (k.load !== "ok")
+  if (k.load !== "ok")
     body = (
       <NotYet load={k.load} slow={slow} failed={t("Can't read gateway keys: {error}", { error: k.error || "" })} />
     );
@@ -710,11 +781,37 @@ function FailuresPanel({
   );
 }
 
-/** A session's name as the panel shows it: its project folder's last part, else its agent. */
-function sessionName(s: { name: string; agent: string }): string {
-  const folder = s.name.split("/").filter(Boolean).pop() || "";
-  return folder || s.agent || t("(none)");
+interface RankRow {
+  key: string;
+  name: React.ReactNode;
+  /** The tooltip, which says the name whole. */
+  title: string;
+  value: string;
+  /** The bar's length, 0 to 1. */
+  share: number;
+  tone?: "up" | "down";
+  onOpen: () => void;
 }
+
+/** What costs the most or moved the most, a bar each. */
+function Ranking({ rows, className = "" }: { rows: RankRow[]; className?: string }) {
+  return (
+    <div className={`hub-ranks${className ? ` ${className}` : ""}`}>
+      {rows.map((x) => (
+        <button key={x.key} type="button" className="hub-rank" title={x.title} onClick={x.onOpen}>
+          <span className="hub-rank-name">{x.name}</span>
+          <span className="hub-rank-bar" aria-hidden="true">
+            <i className={x.tone} style={{ width: `${Math.max(0, Math.min(1, x.share)) * 100}%` }} />
+          </span>
+          <span className="hub-rank-value">{x.value}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A path's last part. */
+const lastPart = (path: string): string => path.split("/").filter(Boolean).pop() ?? "";
 
 function SessionsPanel({
   data: d,
@@ -726,9 +823,20 @@ function SessionsPanel({
   onGo: (changes: UrlChanges) => void;
 }) {
   const s = d.sessions;
-  const top = s.costliest;
   const cost = d.usage.kpi.cost;
   const loose = s.noSession.calls > 0 && cost > 0 && s.noSession.cost > cost * NO_SESSION_SHARE;
+  const rows = s.top.map((x): RankRow => {
+    const name = x.title || lastPart(x.folder) || x.agent || t("(none)");
+    const calls = t("{n} {n:request|requests}", { n: fmtCount(x.calls) });
+    return {
+      key: x.id,
+      name,
+      title: [x.title, x.folder, x.agent, fmtMoney(x.cost), calls].filter(Boolean).join(" · "),
+      value: fmtMoney(x.cost),
+      share: cost > 0 ? x.cost / cost : 0,
+      onOpen: () => onGo({ view: "requests", mode: "records", session: filterValueOf(x.id), sort: "recent" }),
+    };
+  });
   return (
     <Panel
       icon={<TabIcon id="requests" />}
@@ -737,23 +845,11 @@ function SessionsPanel({
       onOpen={() => onGo({ view: "requests", mode: "sessions", sort: "cost" })}
     >
       <div className="hub-body">
-        <div className="hub-big">{t("{n} {n:session|sessions}", { n: fmtCount(s.count) })}</div>
-        {top && (
-          <button
-            type="button"
-            className="text hub-link"
-            title={[top.name, top.agent].filter(Boolean).join(" · ")}
-            onClick={() => onGo({ view: "requests", mode: "records", session: filterValueOf(top.id), sort: "recent" })}
-          >
-            {t("Costliest: {name} · {cost} · {n} {n:request|requests}", {
-              name: sessionName(top),
-              cost: fmtMoney(top.cost),
-              n: fmtCount(top.calls),
-            })}
-            {"\u00a0"}
-            <span aria-hidden="true">›</span>
-          </button>
-        )}
+        <div className="hub-big">
+          {t("{n} {n:session|sessions}", { n: fmtCount(s.count) })}
+          {s.count > rows.length && rows.length > 0 && <span className="hub-sub">{t("the costliest")}</span>}
+        </div>
+        {rows.length > 0 && <Ranking rows={rows} />}
         {loose && (
           <div className="hub-line hub-extra">
             {t("{n} {n:request|requests} without a session ID ({cost})", {
@@ -763,6 +859,171 @@ function SessionsPanel({
           </div>
         )}
       </div>
+    </Panel>
+  );
+}
+
+/** Shorter names of dimensions than those of the filters. */
+const SHORT_DIMS: Readonly<Record<string, string>> = {
+  callerKey: msg("Key"),
+  account: msg("Account"),
+  folder: msg("Project"),
+};
+
+/** What moved the cost since the previous period: how far, and the slices behind it, each opened in Analysis. */
+function CausesPanel({
+  causes,
+  vs,
+  range,
+  onUi,
+  onGo,
+}: {
+  causes: AnalysisCauses;
+  vs: string;
+  range: string;
+  onUi: (patch: Partial<LocalUi>) => void;
+  onGo: (changes: UrlChanges) => void;
+}) {
+  const { change, before, list } = causes;
+  const moved = (part: number) =>
+    part > 0 ? t("{cost} more", { cost: fmtMoney(part) }) : t("{cost} less", { cost: fmtMoney(-part) });
+  const most = Math.max(...list.map((x) => Math.abs(x.change)));
+  const rows = list.map((x, i): RankRow => {
+    return {
+      key: String(i),
+      name: x.parts.map((p, k) => (
+        <Fragment key={p.dim}>
+          <span className="faint">
+            {k > 0 && " · "}
+            {SHORT_DIMS[p.dim] ? t(SHORT_DIMS[p.dim]) : dimLabel(p.dim)}{" "}
+          </span>
+          {p.dim === "folder" ? lastPart(p.name) || p.name : dimName(p.dim, p)}
+        </Fragment>
+      )),
+      title: `${x.parts.map((p) => `${dimLabel(p.dim)} ${dimTip(p.dim, p)}`).join(" · ")} · ${fmtMoney(x.before)} → ${fmtMoney(x.now)}`,
+      value: moved(x.change),
+      share: Math.abs(x.change) / most,
+      tone: x.change > 0 ? "up" : "down",
+      onOpen: () => onGo({ view: "analysis", ...Object.assign({}, ...x.parts.map((p) => filterOf(p.dim, p.id))) }),
+    };
+  });
+  const same = roundsToNothing("cost", causes, change);
+  return (
+    <Panel
+      icon={<TabIcon id="analysis" />}
+      title={t("Why the cost changed")}
+      tag={range}
+      onOpen={() => {
+        onUi({ causesOpen: true });
+        onGo({ view: "analysis" });
+      }}
+    >
+      <div className="hub-body">
+        <div className="hub-big">
+          {same ? t("Same cost") : moved(change)}
+          <span className="hub-sub">
+            {[same || !before ? "" : fmtChange(change / before), t("vs {period}", { period: inSentence(vs) })]
+              .filter(Boolean)
+              .join(" ")}
+          </span>
+        </div>
+        {rows.length > 0 ? (
+          <Ranking rows={rows} />
+        ) : (
+          !same && <div className="hub-line">{t("No model, key or project stands out")}</div>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+const SPEND_NAMES: readonly (readonly [SpendDim, string])[] = [
+  ["model", msg("Model")],
+  ["folder", msg("Project")],
+  ["callerKey", msg("Key")],
+  ["agent", msg("Agent")],
+];
+/** What the spend is ranked by, kept while the page is. */
+let spendBy: SpendDim = "model";
+
+/** What the range's cost went to, by one dimension at a time. */
+function SpendPanel({
+  data: d,
+  range,
+  onGo,
+  onOpenSettings,
+}: {
+  data: HubData;
+  range: string;
+  onGo: (changes: UrlChanges) => void;
+  onOpenSettings: () => void;
+}) {
+  const [dim, setDim] = useState(spendBy);
+  const { top, more, none } = d.spend[dim];
+  const cost = d.usage.kpi.cost;
+  const inAnalysis: UrlChanges = {
+    view: "analysis",
+    rows: dim,
+    cols: "none",
+    metric: "cost",
+    levels: null,
+    sort: null,
+  };
+  const rows = top.map((x): RankRow => {
+    const share = cost > 0 ? x.cost / cost : 0;
+    return {
+      key: x.id,
+      name: dim === "folder" ? lastPart(x.name) || x.name : x.name,
+      title: `${x.name} · ${fmtMoney(x.cost)} · ${fmtPct(share)}`,
+      value: fmtMoney(x.cost),
+      share,
+      onOpen: () => onGo({ view: "usage", ...filterOf(dim, x.id) }),
+    };
+  });
+  return (
+    <Panel
+      icon={<TabIcon id="analysis" />}
+      title={t("Where the cost went")}
+      tag={range}
+      className="hub-spend"
+      action={
+        <SegGroup
+          className="hub-switch"
+          label={t("Rank by")}
+          items={SPEND_NAMES.map(([id, name]) => [id, t(name)] as const)}
+          current={dim}
+          onSelect={(id) => {
+            spendBy = id;
+            setDim(id);
+          }}
+        />
+      }
+    >
+      {rows.length > 0 && <Ranking rows={rows} />}
+      {!rows.length && !none && (
+        <div className="hub-line">
+          {d.usage.kpi.calls ? t("No cost on record for these requests") : t("No cost in this time range")}
+        </div>
+      )}
+      {none > 0 && (
+        <div className="hub-line">
+          {dim === "folder"
+            ? t("{cost} more with no known project", { cost: fmtMoney(none) })
+            : t("{cost} more without a name", { cost: fmtMoney(none) })}
+        </div>
+      )}
+      {more > 0 && (
+        <button type="button" className="text hub-link" onClick={() => onGo(inAnalysis)}>
+          {t("{n} more", { n: fmtCount(more) })}
+          {"\u00a0"}
+          <span aria-hidden="true">›</span>
+        </button>
+      )}
+      {dim === "callerKey" && d.keys.load === "noAdmin" && (
+        <button type="button" className="text hub-link hub-wrap" onClick={onOpenSettings}>
+          {t("Add an admin key to see each key's limits ›")}
+        </button>
+      )}
     </Panel>
   );
 }

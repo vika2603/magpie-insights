@@ -233,10 +233,10 @@ test("the poll stops after five minutes without a request and resumes at once wi
 
   l.sync.active();
   await l.sync.busy;
-  assert.deepEqual([reads(), sweeps()], [1, 1], "the first request after an idle spell sweeps at once");
+  assert.deepEqual([reads(), sweeps()], [2, 1], "the first request after an idle spell polls at once, then sweeps");
   await pass(l, clock, 10 * MINUTE);
   // Ticks 20 s to 280 s after the request poll; from 300 s on the service is idle.
-  assert.equal(polls(), 14);
+  assert.equal(polls(), 1 + 14);
   assert.equal(sweeps(), 1, "the active spell was too short for another sweep");
 
   // Idle: the sweep runs an hour after the last one began, which was at the request.
@@ -246,15 +246,50 @@ test("the poll stops after five minutes without a request and resumes at once wi
   assert.equal(sweeps(), 2);
   await pass(l, clock, HOUR);
   assert.equal(sweeps(), 3);
-  assert.equal(polls(), 14, "no poll while idle but the sweeps' own");
+  assert.equal(polls(), 1 + 14, "no poll while idle but the sweeps' own");
 
   l.sync.active();
   await l.sync.busy;
   assert.equal(sweeps(), 4);
   await pass(l, clock, 10 * MINUTE - TICK, () => l.sync.active());
-  assert.deepEqual([polls(), sweeps()], [14 + 29, 4]);
+  assert.deepEqual([polls(), sweeps()], [1 + 14 + 1 + 29, 4]);
   await pass(l, clock, TICK, () => l.sync.active());
   assert.equal(sweeps(), 5, "while requests come in, the sweep runs ten minutes after the last one");
+});
+
+test("after a pause the ledger has what is new, and says so, before it checks what it has", async (t) => {
+  const t0 = at("2026-12-04", 9);
+  const clock = fakeClock(t0);
+  const magpie = fakeMagpie(clock);
+  const l = await startedLedger(t, clock, magpie);
+  await pass(l, clock, HOUR / 2);
+  magpie.add(req(clock.now - 1000));
+  const seen = [];
+  const { markSynced } = l;
+  l.markSynced = () => {
+    seen.push([
+      l.status().rows,
+      magpie.served.some((x) => x.period.startsWith("2026-12-04T00:00..") && x.at === clock.now),
+    ]);
+    markSynced.call(l);
+  };
+  l.sync.active();
+  await l.sync.busy;
+  assert.deepEqual(seen[0], [1, false]);
+  assert.equal(l.status().syncedAt, clock.now);
+});
+
+test("a restart with a saved copy counts only the days the copy lacks as still to read", async (t) => {
+  const t0 = at("2026-12-04", 9);
+  for (const [savedAt, total] of [
+    [t0 - HOUR, 0],
+    [t0 - 24 * HOUR, 1],
+  ]) {
+    const dir = await tempDir(t);
+    await savedCopy(dir, [req(savedAt - HOUR)], savedAt, 3);
+    const l = await startedLedger(t, fakeClock(t0), fakeMagpie(fakeClock(t0)), { dir, source: "local" });
+    assert.deepEqual(l.status().progress, { done: total, total });
+  }
 });
 
 test("a three-hour pause loses no rows: the first poll after it reads back to an hour before the last successful poll", async (t) => {

@@ -32,7 +32,9 @@ import {
 import {
   DEFAULT_VIEW,
   DIM_NAMES,
+  type DimensionId,
   FILTERS,
+  type FilterKey,
   METRIC_NAMES,
   type Metric,
   RATIO_METRICS,
@@ -53,7 +55,7 @@ import {
   fmtTtft,
   fmtUntil,
 } from "./format.ts";
-import type { HubData, HubScope, NeedItem } from "./hub.ts";
+import { type HubData, type HubScope, type NeedItem, SPEND_DIMS } from "./hub.ts";
 import { answeredByOtherText, eventText, needLink, needText } from "./hubText.ts";
 import { t } from "./i18n.ts";
 import { asksReader, threadNeeds } from "./needs.ts";
@@ -62,6 +64,7 @@ import type { AiThreadSummary, FilterState } from "./types.ts";
 import { splitText, usualRangeText, usualReading } from "./usualText.ts";
 import type {
   AccountsData,
+  AnalysisCauses,
   AnalysisData,
   AnalysisRow,
   FailuresData,
@@ -410,6 +413,25 @@ const hubWhoForAi =
     return scope.name;
   };
 
+const dimName = (dim: DimensionId): string => t(DIM_NAMES[dim]);
+
+/** What made up a metric's change, each slice with the names of its dimensions and values. */
+function causesText(
+  metric: Metric,
+  causes: AnalysisCauses,
+  label: (dim: FilterKey) => string,
+  name: (dim: string, x: { id: string; name: string }) => string,
+): string {
+  const items = causes.list.map((x) => {
+    const slice = x.parts.map((p) => `${label(p.dim)} ${name(p.dim, p)}`).join(" · ");
+    return `${slice} ${fmtCausePart(metric, causes, x.change)} (${fmtMetric(metric, x.before)} → ${fmtMetric(metric, x.now)})`;
+  });
+  return t("What made up the change of {change}: {items}", {
+    change: fmtCausePart(metric, causes, causes.change),
+    items: items.join(t("; ")),
+  });
+}
+
 /** A change against the previous period, or "" without one. */
 const changeOf = (now: number, prev: number | null | undefined): string => (prev ? fmtChange(now / prev - 1) : "");
 
@@ -427,7 +449,6 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
         time: fmtClock(d.health.magpie.since),
       }),
     );
-  if (d.health.behindMin !== null) health.push(t("Records are {n} min behind", { n: d.health.behindMin }));
   if (health.length) lines.push(`\n${t("[Health]")} ${health.join(" · ")}`);
 
   const needs = [...d.needs, ...threadNeeds(threads)];
@@ -460,11 +481,15 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
   const u = d.usage;
   const p = u.prev;
   lines.push(
-    `${t("[Usage · {range}]", { range })} ${t("cost {cost} · requests {calls} · tokens {tokens}", {
-      cost: fmtMoney(u.kpi.cost),
-      calls: fmtCount(u.kpi.calls),
-      tokens: fmtCompact(u.kpi.tokens),
-    })}`,
+    `${t("[Usage · {range}]", { range })} ${t(
+      "cost {cost} · requests {calls} · tokens {tokens} · cache hit {hitRate}",
+      {
+        cost: fmtMoney(u.kpi.cost),
+        calls: fmtCount(u.kpi.calls),
+        tokens: fmtCompact(u.kpi.tokens),
+        hitRate: fmtPct(u.kpi.hitRate),
+      },
+    )}`,
   );
   if (p)
     lines.push(
@@ -507,6 +532,19 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
     );
   }
 
+  if (d.causes?.list.length)
+    lines.push(
+      `- ${causesText("cost", d.causes, dimName, (dim, x) => (dim === "account" ? accountForAi(names, x.id, x.name) : x.name))}`,
+    );
+  for (const dim of SPEND_DIMS) {
+    const { top, more, none } = d.spend[dim];
+    if (!top.length) continue;
+    const items = top.map((x) => `${x.name} ${fmtMoney(x.cost)}`);
+    if (more) items.push(t("{n} more", { n: fmtCount(more) }));
+    if (none) items.push(`${t("(none)")} ${fmtMoney(none)}`);
+    lines.push(`- ${dimName(dim)}: ${items.join(" · ")}`);
+  }
+
   const a = d.accounts;
   let accountsLine: string;
   if (a.load === "loading") accountsLine = t("Reading account states…");
@@ -547,12 +585,13 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
 
   const se = d.sessions;
   const sessionParts = [t("{n} {n:session|sessions}", { n: fmtCount(se.count) })];
-  if (se.costliest)
+  const [costliest] = se.top;
+  if (costliest)
     sessionParts.push(
       t("costliest {name} {cost} ({n} {n:request|requests})", {
-        name: se.costliest.name || se.costliest.agent || se.costliest.id.slice(0, 8),
-        cost: fmtMoney(se.costliest.cost),
-        n: fmtCount(se.costliest.calls),
+        name: costliest.title || costliest.folder || costliest.agent || costliest.id.slice(0, 8),
+        cost: fmtMoney(costliest.cost),
+        n: fmtCount(costliest.calls),
       }),
     );
   if (se.noSession.calls)
@@ -672,17 +711,7 @@ function analysisSnapshot(d: AnalysisData, { share, names }: ViewportInput): Vie
     if (note) lines.push(`- ${note}`);
   }
   if (d.causes?.list.length) {
-    const { causes } = d;
-    const items = causes.list.map((x) => {
-      const slice = x.parts.map((p) => `${dimLabel(d, p.dim)} ${named(p.dim, p)}`).join(" · ");
-      return `${slice} ${fmtCausePart(metric, causes, x.change)} (${fmtMetric(metric, x.before)} → ${fmtMetric(metric, x.now)})`;
-    });
-    lines.push(
-      `- ${t("What made up the change of {change}: {items}", {
-        change: fmtCausePart(metric, causes, causes.change),
-        items: items.join(t("; ")),
-      })}`,
-    );
+    lines.push(`- ${causesText(metric, d.causes, (dim) => dimLabel(d, dim), named)}`);
   }
   const cols = d.columns;
   const rows = d.rows;

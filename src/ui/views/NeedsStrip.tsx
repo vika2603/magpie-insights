@@ -150,6 +150,7 @@ function AiStatus({ r, calls }: { r: ReviewState; calls: ReviewCalls }) {
 export function NeedsStrip({
   items,
   load,
+  fine,
   all,
   review,
   calls,
@@ -160,6 +161,8 @@ export function NeedsStrip({
 }: {
   items: NeedItem[];
   load: PanelLoad;
+  /** What was found fine, for when nothing needs the reader. */
+  fine: string;
   all: boolean;
   review: ReviewState | undefined;
   calls: ReviewCalls;
@@ -227,17 +230,21 @@ export function NeedsStrip({
         <span className="hub-needs-wait">{t("Reading account states…")}</span>
       </section>
     );
-  if (!todo.length)
+  if (!todo.length) {
+    // Without the accounts' or keys' states the page cannot tell.
+    const read = load === "ok";
+    const verdict = read ? t("Nothing needs you right now") : t("Can't tell whether anything needs you");
+    let sub = later ? "" : fine;
+    if (!read) sub = t("magpie's accounts or gateway keys can't be read");
     return (
-      <section className="hub-needs quiet" aria-label={t("Nothing needs you right now")}>
-        <span className="hub-ok">
-          <CheckIcon />
-        </span>
-        <b>{t("Nothing needs you right now")}</b>
-        {/* Without the accounts' or keys' states the page cannot say they are fine. */}
-        {load === "ok" && !later && (
-          <span className="hub-quiet-sub">{t("Accounts and gateway keys are fine, and no AI change is waiting.")}</span>
+      <section className="hub-needs quiet" aria-label={verdict}>
+        {read && (
+          <span className="hub-ok">
+            <CheckIcon />
+          </span>
         )}
+        <b>{verdict}</b>
+        {sub && <span className="hub-quiet-sub">{sub}</span>}
         {fold}
         <span className="grow" />
         {review?.on ? (
@@ -250,6 +257,7 @@ export function NeedsStrip({
         {folded}
       </section>
     );
+  }
 
   const head = t("{n} {n:thing needs|things need} you now", { n: todo.length });
   const tint = todo.some((x) => x.level === "danger") ? "danger" : "warn";

@@ -975,6 +975,20 @@ export class Magpie {
     return this.fetchJson(`route?id=${id}&at=${Math.floor(at / 1000)}`, false);
   }
 
+  /** Whether this magpie tells a request's routing by its id (routeRecord); older ones tell only a session's latest. */
+  tellsRoutes(): Promise<boolean> {
+    return this.cached("__tells_routes__", 600000, async () => {
+      try {
+        await this.fetchJson("route?id=0", false);
+        return true;
+      } catch (e) {
+        if (!(e instanceof ApiError)) throw e;
+        // Every magpie refuses the id 0: one that reads ids asks for a valid one, an older one for a session.
+        return e.status === 400 && !e.message.includes("?session=");
+      }
+    });
+  }
+
   /** The routes running now, each try's attempt and phase (GET /v1/magpie/route-events/snapshot); not cached. */
   routeEvents(): Promise<RouteEventsSnapshot> {
     return this.fetchJson("route-events/snapshot", false);

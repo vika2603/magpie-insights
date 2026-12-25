@@ -1,5 +1,5 @@
 // The figures over the accounts: how many can be used, which runs out first, which recovers next, what the quota left is
-// worth and what the range cost.
+// worth and what the range cost. Accounts without a quota, as those of API keys, have their requests and failures instead.
 import type React from "react";
 import {
   blockingWindow,
@@ -15,7 +15,7 @@ import { t } from "../../shared/i18n";
 import type { AccountRow, QuotaPace } from "../../shared/views";
 import { shortTime } from "../accountsText";
 import { quotaLeft, runningCycle } from "../accountsWorth";
-import { fmtAbout, fmtMoney, fmtPct, quotaWindowName } from "../format";
+import { fmtAbout, fmtCompact, fmtCount, fmtMoney, fmtPct, quotaWindowName } from "../format";
 
 interface Recovery {
   a: AccountRow;
@@ -59,18 +59,26 @@ function Tile({
   );
 }
 
+/** The account with the most of `figure`, or null when none has any. */
+const mostOf = (accounts: readonly AccountRow[], figure: "cost" | "errors"): AccountRow | null =>
+  accounts.reduce<AccountRow | null>((m, a) => (a[figure] > (m?.[figure] ?? 0) ? a : m), null);
+
 export function AccountTiles({
   accounts,
+  known,
   now,
   costLabel,
   name,
 }: {
   accounts: readonly AccountRow[];
+  /** Whether magpie's quotas were read, without which no account can be told ready. */
+  known: boolean;
   now: number;
   costLabel: string;
   /** An account's name as a button that opens its row. */
   name: (a: AccountRow) => React.ReactNode;
 }) {
+  if (!accounts.length) return null;
   const on = accounts.filter((a) => !isInactive(a));
   const usable = on.filter((a) => !blockingWindow(a, now) && !isCooling(a, now) && !a.attention).length;
   const urgent = on.filter((a) => needsAttention(a, now)).length;
@@ -89,22 +97,13 @@ export function AccountTiles({
   const cycles = on.filter((a) => runningCycle(a, now)).length;
   const unused = quota.spare.reduce((n, x) => n + x.cost, 0);
 
-  const cost = accounts.reduce((n, a) => n + a.cost, 0);
-  const top = accounts.reduce<AccountRow | null>((m, a) => (a.cost > (m?.cost ?? 0) ? a : m), null);
+  const sum = (figure: "cost" | "calls" | "errors" | "tokens") => accounts.reduce((n, a) => n + a[figure], 0);
+  const [cost, calls, failed] = [sum("cost"), sum("calls"), sum("errors")];
+  const top = mostOf(accounts, "cost");
+  const failing = mostOf(accounts, "errors");
 
-  return (
-    <div className="kpis acct-tiles">
-      <Tile
-        value={
-          <>
-            {usable}
-            <small> / {on.length}</small>
-          </>
-        }
-        label={t("Accounts ready")}
-      >
-        {urgent ? t("{n} {n:needs|need} attention", { n: urgent }) : t("No account needs attention")}
-      </Tile>
+  const quotaTiles = (
+    <>
       <Tile value={runsOut || "—"} label={t("Runs out first")} tone={first ? "danger" : ""}>
         {first ? name(first.a) : t("None before its reset")}
       </Tile>
@@ -135,6 +134,46 @@ export function AccountTiles({
           )}
         </Tile>
       )}
+    </>
+  );
+  const useTiles = (
+    <>
+      <Tile value={fmtCount(calls)} label={t("Requests")}>
+        {calls ? t("{n} tokens", { n: fmtCompact(sum("tokens")) }) : t("No requests in range")}
+      </Tile>
+      <Tile value={fmtCount(failed)} label={t("Failed")}>
+        {failing ? (
+          <>
+            {name(failing)}
+            <span>{fmtPct(failing.errors / failed, 0)}</span>
+          </>
+        ) : (
+          t("No failures")
+        )}
+      </Tile>
+    </>
+  );
+  const noCost = calls ? t("No cost on record for these requests") : t("No requests in range");
+  let ready = t("No account needs attention");
+  if (!on.length) ready = t("No account is on");
+  else if (urgent) ready = t("{n} {n:needs|need} attention", { n: urgent });
+
+  return (
+    <div className="kpis acct-tiles">
+      {known && (
+        <Tile
+          value={
+            <>
+              {usable}
+              <small> / {on.length}</small>
+            </>
+          }
+          label={t("Accounts ready")}
+        >
+          {ready}
+        </Tile>
+      )}
+      {on.some((a) => a.windows.length > 0) ? quotaTiles : useTiles}
       <Tile value={fmtMoney(cost)} label={costLabel}>
         {top && cost > 0 ? (
           <>
@@ -142,7 +181,7 @@ export function AccountTiles({
             <span>{fmtPct(top.cost / cost, 0)}</span>
           </>
         ) : (
-          t("No requests in range")
+          noCost
         )}
       </Tile>
     </div>

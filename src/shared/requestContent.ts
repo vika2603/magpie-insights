@@ -67,4 +67,6 @@ export interface RequestContent {
   exchangeWhy?: NoExchangeReason;
   request?: ContentPart & { outline?: RequestOutline };
   response?: ContentPart;
+  /** magpie can tell why the request went to its account (format=request-route). */
+  routed?: true;
 }

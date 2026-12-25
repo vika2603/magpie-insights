@@ -104,7 +104,7 @@ function Hub() {
             <section className="subscription-card hub-panel">
               <Head title={90} note={40} />
               <div className="sk-stats">
-                {[0, 1, 2].map((i) => (
+                {[0, 1, 2, 3].map((i) => (
                   <span key={i}>
                     <Bar w={64} h={9} />
                     <Bar w={96} h={17} />
@@ -116,14 +116,20 @@ function Hub() {
           </div>
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="hub-cell" style={{ "--span-2": 1 } as React.CSSProperties}>
-              {panel(1, i === 0 || i === 3 ? 3 : 0)}
+              {panel(i < 2 ? 0 : 1, i < 3 ? 3 : 0)}
             </div>
           ))}
         </div>
-        <section className="subscription-card hub-panel hub-events">
-          <Head title={110} />
-          <Rows n={8} cols={2} />
-        </section>
+        <div className="hub-side">
+          <section className="subscription-card hub-panel">
+            <Head title={90} note={160} />
+            <Rows n={5} cols={2} />
+          </section>
+          <section className="subscription-card hub-panel hub-events">
+            <Head title={110} />
+            <Rows n={8} cols={2} />
+          </section>
+        </div>
       </div>
     </div>
   );

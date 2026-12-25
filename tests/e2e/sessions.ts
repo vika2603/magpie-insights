@@ -808,7 +808,11 @@ export function registerSessionsTests(): void {
     const i = Array.from({ length: tb.n }, (_, k) => k).find((k) => tb.session.at(k) === "sess-beta-01") ?? -1;
     const begun = new Date(tb.t[i]).toISOString();
     const dir = path.join(tmpDir, "request-archive", begun.slice(0, 10));
-    const stub = magpieStub as unknown as { routeRecord?: (...args: number[]) => Promise<unknown> };
+    const stub = magpieStub as unknown as {
+      routeRecord?: (...args: number[]) => Promise<unknown>;
+      tellsRoutes: () => Promise<boolean>;
+    };
+    const { tellsRoutes } = stub;
     const turn = `document.querySelector(".sp .sp-turn")`;
     const notes = () =>
       evalIn<string>(`[...document.querySelectorAll(".sp-turn-more .rc-note")].map((x) => x.textContent).join(" ")`);
@@ -819,7 +823,8 @@ export function registerSessionsTests(): void {
       assert.equal(await evalIn<string>(`${turn}.getAttribute("aria-expanded")`), "false");
       await evalIn(`${turn}.click()`);
       await waitFor(async () => /turn on "Request archive"/.test(await notes()));
-      assert.match(await notes(), /Neither the agent's file of this session nor a recording/);
+      assert.match(await notes(), /^This computer has no file of this session/);
+      assert.equal(await evalIn<boolean>(`Boolean(${fold("Why this account")})`), false, "a magpie that cannot tell");
       assert.match(
         await evalIn<string>(`document.querySelector(".sp-turn-more .req-facts").textContent`),
         new RegExp(`Route number ${tb.routeId[i] || "—"}.*Input.*Output`),
@@ -841,6 +846,11 @@ export function registerSessionsTests(): void {
             },
           };
         };
+        stub.tellsRoutes = async () => true;
+        await evalIn(`${turn}.click()`);
+        await waitFor(() => evalIn<boolean>(`!document.querySelector(".sp-turn-more")`));
+        await evalIn(`${turn}.click()`);
+        await waitFor(() => evalIn<boolean>(`Boolean(${fold("Why this account")})`));
         await evalIn(`${fold("Why this account")}.click()`);
         await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".rr-seats > li").length === 3`));
         assert.deepEqual(asked, [tb.routeId[i], Math.floor(tb.t[i] / 1000) * 1000]);
@@ -910,6 +920,7 @@ export function registerSessionsTests(): void {
       }
       assert.deepEqual([...consoleErrors, ...pageErrors], []);
     } finally {
+      stub.tellsRoutes = tellsRoutes;
       fs.rmSync(path.join(tmpDir, "request-archive"), { recursive: true, force: true });
     }
   });

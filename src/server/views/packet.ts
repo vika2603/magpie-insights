@@ -61,24 +61,28 @@ export async function buildCopyPacket(ctx: ViewContext): Promise<string> {
       costUsd: round(s.cost, 2),
       maxContext: s.maxContext,
     })),
-    accounts: ac.accounts.slice(0, 14).map((a) => ({
-      provider: a.providerName,
-      account: listedForAi(names, a),
-      state: a.state,
-      cooldownUntil: a.cooldownUntil || null,
-      costUsd: round(a.cost, 2),
-      quota: a.quota
-        ? {
-            name: a.quota.name,
-            used: a.quota.used,
-            etaAt: a.quota.etaAt || null,
-            // A run-out time that passed while the window still rose is given as the build's time: due now.
-            runsOutNow: Boolean(a.quota.etaAt) && Date.parse(a.quota.etaAt || "") <= now,
-            etaUntil: a.quota.etaUntil || null,
-            etaPaceHours: a.quota.etaAt && a.quota.etaBasis ? Math.round(a.quota.etaBasis * 100) / 100 : null,
-          }
-        : null,
-    })),
+    // Those with neither use nor a quota say nothing the reader could compare.
+    accounts: ac.accounts
+      .filter((a) => a.tries || a.windows.length || a.attention)
+      .slice(0, 14)
+      .map((a) => ({
+        provider: a.providerName,
+        account: listedForAi(names, a),
+        state: a.state,
+        cooldownUntil: a.cooldownUntil || null,
+        costUsd: round(a.cost, 2),
+        quota: a.quota
+          ? {
+              name: a.quota.name,
+              used: a.quota.used,
+              etaAt: a.quota.etaAt || null,
+              // A run-out time that passed while the window still rose is given as the build's time: due now.
+              runsOutNow: Boolean(a.quota.etaAt) && Date.parse(a.quota.etaAt || "") <= now,
+              etaUntil: a.quota.etaUntil || null,
+              etaPaceHours: a.quota.etaAt && a.quota.etaBasis ? Math.round(a.quota.etaBasis * 100) / 100 : null,
+            }
+          : null,
+      })),
     needsYou: an.now.open.map((a) => attentionForAi(a, names)),
     failureCauses: an.causes.slice(0, 10).map((g) => causeForAi(g, an.now.open, names)),
     cooldownAccounts: Object.fromEntries(

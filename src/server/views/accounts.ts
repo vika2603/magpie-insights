@@ -11,7 +11,7 @@ import { filterMatcher } from "../../shared/filters.ts";
 import type { TimeWindow } from "../../shared/types.ts";
 import type { Rows } from "../stats.ts";
 import { DIMENSIONS, filterRows, group, isProbe, isRejected, isUsage, select, total } from "../stats.ts";
-import { debugFallback, localStamp } from "../util.ts";
+import { debugFallback, localStamp, safeErrorMessage } from "../util.ts";
 import {
   type AccountNow,
   type AccountState,
@@ -45,8 +45,12 @@ const shares = (rows: Rows, dim: "callerKey" | "agent" | "model", base: number):
 
 export async function accounts(ctx: ViewContext): Promise<AccountsData> {
   const { magpie, ledger, ui, win, clock } = ctx;
+  let quotaError = "";
   const [q, accList, history, trace, gk] = await Promise.all([
-    magpie.quotas().catch(debugFallback("read magpie's quotas", { data: NO_QUOTAS })),
+    magpie.quotas().catch((e: unknown) => {
+      quotaError = safeErrorMessage(e, "no answer");
+      return debugFallback("read magpie's quotas", { data: NO_QUOTAS })(e);
+    }),
     fetchAccounts(magpie),
     fetchQuotaHistory(magpie),
     fetchTrace(magpie, ledger),
@@ -121,9 +125,9 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
       byModel: shares(accRows, "model", accStat.cost).slice(0, MAX_PARTS),
     });
   }
-  // Accounts with a quota or an open needs-you item but no use in the period, whether or not they were used today.
+  // Accounts without use in the period, whether or not they were used today.
   if (!narrowed) {
-    for (const s of [...st.quotaListed, ...st.itemListed]) {
+    for (const s of [...st.quotaListed, ...st.itemListed, ...st.otherListed]) {
       if (
         seen.has(s.quotaKey) ||
         seen.has(s.id) ||
@@ -184,6 +188,7 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
   const pools = narrowed || ui.account ? [] : st.pools();
   return {
     accounts: out,
+    quotaError,
     pools: providerPass ? pools.filter((p) => providerPass(p.provider)) : pools,
     keys,
     keysError: gk.error,

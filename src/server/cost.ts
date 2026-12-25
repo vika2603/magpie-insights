@@ -82,6 +82,13 @@ export function costInto(s: CostParts, tb: RowTable, i: number): void {
   addParts(s, r.costHi[e], r.costMid[e], r.costLo[e]);
 }
 
+/** The cost of item i of `tb` as one number, for a sum that need not come out the same in any order. */
+export function costAt(tb: RowTable, i: number): number {
+  const e = tb.entry[i];
+  const r = tb.rollups;
+  return e === 0 ? tb.cost[i] : r.costHi[e] + r.costMid[e] + r.costLo[e];
+}
+
 /** A cost sum on its own. */
 export class CostSum implements CostParts {
   costHi = 0;

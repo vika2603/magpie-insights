@@ -2,6 +2,7 @@
 // a panel right under it; one panel is open on the page at a time, and which one is kept in the URL.
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isInactive, nearBudget, needsAttention } from "../../shared/accountState";
+import { FILTERS } from "../../shared/constants";
 import { filterMatcher, onlyFilterValue } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { LoadedPage } from "../../shared/types";
@@ -246,7 +247,18 @@ export function AccountsView({
 
   let accountsBody: React.ReactNode;
   if (!shown.length) {
-    accountsBody = <div className="acct-empty faint">{t("No accounts match the current filters")}</div>;
+    const filtered = d.accounts.length > 0 || FILTERS.some((k) => state.filter?.[k]);
+    accountsBody =
+      filtered || d.quotaError ? (
+        <div className="acct-empty faint">
+          {filtered ? t("No accounts match the current filters") : t("No requests in range")}
+        </div>
+      ) : (
+        <div className="empty-state">
+          <b>{t("No accounts yet")}</b>
+          {t("Sign in to an account or add an API key in magpie, and it shows here.")}
+        </div>
+      );
   } else {
     accountsBody = (
       <>
@@ -368,7 +380,14 @@ export function AccountsView({
 
   return (
     <>
-      <AccountTiles accounts={shown} now={now} costLabel={costLabel} name={nameButton} />
+      {d.quotaError && (
+        <div className="notice bad" role="alert">
+          {t("Can't read magpie's account data: {error}. Listed are the accounts the request records name.", {
+            error: d.quotaError,
+          })}
+        </div>
+      )}
+      <AccountTiles accounts={shown} known={!d.quotaError} now={now} costLabel={costLabel} name={nameButton} />
       <div className="acct-summary" aria-live="polite">
         {summary.map((x, i) => (
           <React.Fragment key={i}>

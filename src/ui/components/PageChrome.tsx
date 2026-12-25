@@ -324,7 +324,7 @@ export const DataNotices = memo(function DataNotices({
         : t("Reading request records from magpie. Figures cover the days read so far.")}
     </div>
   );
-  if (!l.oldest || !filter || firstDay(filter) >= l.oldest) return loadingNotice || null;
+  if (!l.rows || !l.oldest || !filter || firstDay(filter) >= l.oldest) return loadingNotice || null;
   // A range wholly before magpie's first record holds nothing, which its empty figures already say. One wholly
   // before the stored days keeps the notice: magpie may hold requests there that the ledger has dropped.
   if (!l.cut && lastDay(filter) < l.oldest) return loadingNotice || null;

@@ -991,6 +991,8 @@ export interface ProviderPool {
 
 export interface AccountsData {
   accounts: AccountRow[];
+  /** Why magpie's quotas could not be read; "" when they were. */
+  quotaError: string;
   /** By provider, whatever the page's range; none under a filter other than the provider. */
   pools: ProviderPool[];
   keys: AccountKeyRow[] | null;

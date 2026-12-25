@@ -43,6 +43,7 @@ import { MenuItem, MenuPop } from "../components/Menu";
 import { Card, type HideTipFn, pressable, type ShowTipFn } from "../components/Primitives";
 import { EmptyRow, SortTh, TableScroll } from "../components/Table";
 import { MONO_DIMS } from "../constants";
+import { noRequestsText } from "../emptyText";
 import { fmtCount, fmtMetric, fmtPct, fmtShort, warns } from "../format";
 import type { LocalUi, UrlChanges } from "../urlState";
 import { AnalysisControls, InfoIcon, MAX_LEVELS } from "./AnalysisMenus";
@@ -91,6 +92,7 @@ export function AnalysisView({
   onHideTip,
 }: AnalysisViewProps) {
   const d = state.data;
+  const none = noRequestsText(state.ledger);
   const m = d.metric;
   const split = Boolean(d.colDim);
   const additive = !RATIO_METRICS.includes(m);
@@ -624,8 +626,8 @@ export function AnalysisView({
                   {foldShown && rowsOf(folded)}
                 </>
               ) : (
-                <EmptyRow cols={colCount} hint={t("Pick a longer range or clear the filters.")}>
-                  {t("No requests in this time range")}
+                <EmptyRow cols={colCount} hint={none.hint}>
+                  {none.title}
                 </EmptyRow>
               )}
             </tbody>

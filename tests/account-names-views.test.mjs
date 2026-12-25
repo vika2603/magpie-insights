@@ -201,7 +201,8 @@ test("the Accounts snapshot and the copied packet give an alias with a reference
   const summary = withLang("en", () => buildViewportContext({ ...state }).summary);
   assert.match(summary, /- work \(claude\/work\) \[Claude\]/);
   assert.match(summary, /- team · dan… \(claude\/c3\) \[Claude\]/);
-  assert.ok(!/mail\.test/.test(summary), "no email in the snapshot");
+  // ann@mail.test is also an account of ChatGPT without an alias, which has no other name.
+  assert.doesNotMatch(summary, /(?:dan\.one|dave|cat)@mail\.test|ann@mail\.test.*\[Claude\]/);
 
   const packet = (await withLang("en", () => ops.table.packet({ q: new URLSearchParams("view=usage&period=7d") }))).body
     .prompt;

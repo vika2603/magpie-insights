@@ -37,9 +37,7 @@ function whyText(why: NoContentReason): string {
     case "remote":
       return t("This magpie runs on another machine, where Insights cannot read what its requests carried.");
     case "off":
-      return t(
-        'The whole request as it was sent is kept only by magpie\'s request archive, which is off. To have it from now on, turn on "Request archive" at the top of Usage › Requests in magpie.',
-      );
+      return t('To see the whole of new requests, turn on "Request archive" at the top of Usage › Requests in magpie.');
     case "bucket":
       return t("magpie keeps its requests in your sync bucket only, which Insights does not read.");
     case "missing":
@@ -58,7 +56,7 @@ function whyNoExchange(why: NoExchangeReason): string {
     case "unnamed":
       return t("The request named no session, so what it added to a conversation cannot be told.");
     case "gone":
-      return t("Neither the agent's file of this session nor a recording of it is on this computer.");
+      return t("This computer has no file of this session, so what the request said cannot be shown.");
     case "agent":
       return t("Insights does not read this agent's files request by request; the conversation has what was said.");
     case "absent":
@@ -373,7 +371,6 @@ export function RequestContent({ route, time, ms, session }: Named) {
   if (!got)
     return (
       <div className="rc">
-        <RequestRoute route={route} time={time} />
         <div className="rc" role="status" aria-label={t("Loading…")}>
           <span className="skeleton rc-awaited" />
           <span className="skeleton rc-awaited" />
@@ -381,22 +378,20 @@ export function RequestContent({ route, time, ms, session }: Named) {
       </div>
     );
   const { exchange, exchangeWhy, request, response, why } = got;
+  const missing = [exchangeWhy && !request && whyNoExchange(exchangeWhy), why && whyText(why), got.error].filter(
+    Boolean,
+  );
   return (
     <div className="rc">
-      <RequestRoute route={route} time={time} />
       {exchange && <Exchange x={exchange} />}
-      {exchangeWhy && !request && <p className="rc-note">{whyNoExchange(exchangeWhy)}</p>}
       {request && (
         <Sent part={request} title={t("The whole request")}>
           {request.outline && <Outline o={request.outline} of={{ route, time, ms, session }} open={!exchange} />}
         </Sent>
       )}
       {response && <Sent part={response} title={t("The whole answer")} />}
-      {why && (
-        <p className="rc-note">
-          {whyText(why)} {got.error}
-        </p>
-      )}
+      {missing.length > 0 && <p className="rc-note">{missing.join(" ")}</p>}
+      {got.routed && <RequestRoute route={route} time={time} />}
     </div>
   );
 }

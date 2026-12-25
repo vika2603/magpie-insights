@@ -231,6 +231,20 @@ export const ZH: Record<string, string> = {
   "Baseline for changes: {label} (overall {metric} then: {value})": "对比基准：{label}（当时总体{metric}：{value}）",
   "What made up the change of {change}: {items}": "变化 {change} 的主要来源：{items}",
   "What made up the change": "变化的主要来源",
+  "Why the cost changed": "花费为什么变了",
+  "{cost} more": "多花 {cost}",
+  "{cost} less": "少花 {cost}",
+  "Same cost": "花费持平",
+  "No model, key or project stands out": "没有哪个模型、Key 或项目特别突出",
+  "Where the cost went": "钱花在哪",
+  Project: "项目",
+  "Rank by": "排名依据",
+  "No cost in this time range": "这段时间没有费用",
+  "{cost} more with no known project": "另有 {cost} 不知道属于哪个项目",
+  "{cost} more without a name": "另有 {cost} 没有名称",
+  "the costliest": "花费最多的",
+  "cost {cost} · requests {calls} · tokens {tokens} · cache hit {hitRate}":
+    "费用 {cost} · 请求 {calls} · Token {tokens} · 缓存命中 {hitRate}",
   "{metric} rose {size} vs {period}": "{metric}比{period}上升 {size}",
   "{metric} fell {size} vs {period}": "{metric}比{period}下降 {size}",
   "{metric} did not change vs {period}": "{metric}与{period}持平",
@@ -1888,12 +1902,12 @@ export const ZH: Record<string, string> = {
   "(empty)": "（空）",
   "This magpie runs on another machine, where Insights cannot read what its requests carried.":
     "这个 magpie 运行在另一台机器上，插件读不到请求的内容。",
-  'The whole request as it was sent is kept only by magpie\'s request archive, which is off. To have it from now on, turn on "Request archive" at the top of Usage › Requests in magpie.':
-    "完整的请求体只有 magpie 的请求存档会保留，目前没有打开。要从现在起保留，请在 magpie 的「用量 › 请求」顶部打开“请求存档”。",
+  'To see the whole of new requests, turn on "Request archive" at the top of Usage › Requests in magpie.':
+    "想看之后每个请求的完整内容，可以在 magpie 的「用量 › 请求」顶部打开“请求存档”。",
   "The request named no session, so what it added to a conversation cannot be told.":
     "这条请求没有注明会话，无法得知它给哪个对话新增了什么。",
-  "Neither the agent's file of this session nor a recording of it is on this computer.":
-    "这台电脑上既没有该会话的 Agent 文件，也没有它的录制。",
+  "This computer has no file of this session, so what the request said cannot be shown.":
+    "这台电脑上没有这个会话的文件，看不到请求的内容。",
   "Insights does not read this agent's files request by request; the conversation has what was said.":
     "Insights 不支持按请求读取这个 Agent 的文件；可以在对话里查看内容。",
   "The session has no answer of this request, as when it failed or was one the agent makes for itself, such as for a title.":
@@ -2240,7 +2254,6 @@ export const ZH: Record<string, string> = {
   "AI change failed: {title}": "AI 修改未成功：{title}",
   "AI changed: {title}": "AI 修改了：{title}",
   "Can't reach magpie: {error}. The figures below are from {time}.": "读不到 magpie：{error}。下面是 {time} 的数据。",
-  "Records are {n} min behind": "明细同步落后 {n} 分钟",
   "[Health]": "[运行状态]",
   "[Needs you now: {n}]": "[现在需要你处理：{n} 件]",
   "Reading account states…": "正在读取账号状态…",
@@ -2249,13 +2262,34 @@ export const ZH: Record<string, string> = {
   "{s} active {s:session|sessions} · ≈ {r} requests/min": "{s} 个活跃会话 · 每分钟约 {r} 个请求",
   "[Right now]": "[此刻]",
   "[Usage · {range}]": "[用量 · {range}]",
-  "cost {cost} · requests {calls} · tokens {tokens}": "费用 {cost} · 请求 {calls} · Token {tokens}",
   "vs {label} ({cost}, {calls} {calls:request|requests}, {tokens} {tokens:token|tokens}): cost {costChange}, requests {callsChange}, tokens {tokensChange}":
     "对比{label}（{cost}，{calls} 个请求，{tokens} Token）：费用 {costChange}，请求 {callsChange}，Token {tokensChange}",
   "{n} unpriced {n:request|requests} not counted": "{n} 个请求没有价格，未计入",
   "Costliest hours: {items}": "费用最高的小时：{items}",
   "Costliest days: {items}": "费用最高的日期：{items}",
   "Can't read magpie's account data": "读不到 magpie 的账号数据",
+  "Can't read magpie's account data: {error}. Listed are the accounts the request records name.":
+    "读不到 magpie 的账号数据：{error}。下面只列出请求记录里出现过的账号。",
+  "Can't read magpie's models: {error}": "读不到 magpie 的模型列表：{error}",
+  "Can't tell whether anything needs you": "暂时看不出有没有需要你处理的事",
+  "magpie's accounts or gateway keys can't be read": "读不到 magpie 的账号或网关 Key",
+  "No requests yet": "还没有请求",
+  "Last request {ago}": "最近一次请求 {ago}",
+  "Send one through magpie from any agent, and its usage shows here.":
+    "用任意 Agent 通过 magpie 发一个请求，这里就会显示用量。",
+  "No accounts yet": "还没有账号",
+  "No account is on": "没有启用的账号",
+  "Sign in to an account or add an API key in magpie, and it shows here.":
+    "在 magpie 里登录账号或添加 API Key 后，会显示在这里。",
+  "No quota data": "没有额度数据",
+  "The costliest, {range}": "{range}花费最多的",
+  "No cost on record for these requests": "这些请求没有可统计的费用",
+  "No cost on record for these requests. Set the figure to requests or tokens to compare them.":
+    "这些请求没有可统计的费用，可以把“看什么”换成请求数或 Token 再比较。",
+  "Requests by hour": "每小时请求数",
+  "Requests by day": "每天请求数",
+  Unchanged: "持平",
+  "Accounts are fine, and no AI change is waiting.": "账号都正常，也没有待确认的 AI 修改。",
   "{on} on, {off} off, {cooling} cooling down, {n} {n:needs|need} attention":
     "{on} 个在用，{off} 个已停用，{cooling} 个冷却中，{n} 个需处理",
   "[Accounts · now]": "[账号 · 现在]",
@@ -2716,7 +2750,7 @@ export const ZH: Record<string, string> = {
   "magpie is slow to answer; this updates by itself": "magpie 回应很慢，稍后会自动更新",
   Accounts: "账号",
   "{n} {n:account needs|accounts need} attention": "{n} 个账号需处理",
-  "All {n} {n:account is|accounts are} fine": "{n} 个账号都正常",
+  "All {n} {n:account is|accounts are} fine": "{n} 个账号状态正常",
   "{on} on · {off} off": "{on} 个在用 · {off} 个已停用",
   "{n} cooling down": "{n} 个冷却中",
   "Gateway keys": "网关 Key",
@@ -2729,7 +2763,6 @@ export const ZH: Record<string, string> = {
   "Failure rate {rate}": "失败率 {rate}",
   "Failed {n}": "失败 {n}",
   Sessions: "会话",
-  "Costliest: {name} · {cost} · {n} {n:request|requests}": "最贵：{name} · {cost} · {n} 个请求",
   "Recent events": "最近发生",
   "Since you last looked, {time}: {figures}": "上次打开（{time}）以来：{figures}",
   "Ask what happened": "问问发生了什么",

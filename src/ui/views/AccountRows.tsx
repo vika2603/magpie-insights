@@ -151,9 +151,13 @@ export function rowModel(a: AccountRow, now: number, tag: string, grouped = fals
   const reset = resets?.resetsAt;
   const timed = runsOut ?? resets;
   const left = isInactive(a) ? null : runningCycle(a, now)?.c.left;
-  let when = balance ? "" : "—";
+  let when = balance || a.windows.length || isInactive(a) ? "" : t("No quota data");
   if (out !== null) when = windowRunOutText(out, now);
   else if (reset) when = t("Resets {date}", { date: shortTime(reset, now) });
+  let spend = "";
+  if (!main && a.calls > 0)
+    spend = t("{cost} · {n} {n:request|requests} in range", { cost: fmtMoney(a.cost), n: a.calls });
+  else if (!main && !balance) spend = t("No requests in range");
   let whenWindow = "";
   if (timed && timed !== main)
     whenWindow = timed === other && otherSlot ? otherSlot.short : quotaWindowShort(timed.name);
@@ -172,10 +176,7 @@ export function rowModel(a: AccountRow, now: number, tag: string, grouped = fals
     other: otherSlot,
     now: minute,
     balance,
-    spend:
-      !main && a.calls > 0
-        ? t("{cost} · {n} {n:request|requests} in range", { cost: fmtMoney(a.cost), n: a.calls })
-        : "",
+    spend,
     when,
     whenWindow,
     whenTone: out !== null ? "warn-text" : "",

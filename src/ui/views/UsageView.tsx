@@ -25,6 +25,7 @@ import {
   type ShowTipFn,
 } from "../components/Primitives";
 import { EmptyRow, PhoneFigs, SortTh, TableScroll, Th } from "../components/Table";
+import { noRequestsText } from "../emptyText";
 import { fmtChange, fmtClock, fmtCompact, fmtCount, fmtMetric, fmtModelList, fmtMoney, fmtMs, fmtPct } from "../format";
 import type { KeySort, LocalUi, TrendMetric, UrlChanges } from "../urlState";
 import { CacheLossCard } from "./CacheLossCard";
@@ -218,12 +219,13 @@ export function UsageView({
 
   // A range without requests shows one message; the trend and tables would only repeat it.
   if (!k.calls && !k.rejected) {
+    const { title, hint } = noRequestsText(state.ledger);
     return (
       <>
         <div className="kpis empty">
           <div className="empty-state">
-            <b>{t("No requests in this time range")}</b>
-            {t("Pick a longer range or clear the filters.")}
+            <b>{title}</b>
+            {hint}
           </div>
         </div>
         {d.key && <KeyDetailSection keyDetail={d.key} onGo={onGo} onOpenSettings={onOpenSettings} />}
@@ -434,7 +436,10 @@ export function UsageView({
         onHideTip={onHideTip}
       />
 
-      {state.filter && <CacheLossCard version={d} filter={state.filter} cost={k.cost} onGo={onGo} />}
+      {/* Without a cache read or written there is none whose loss could be told. */}
+      {state.filter && k.cacheRead + k.cacheWrite > 0 && (
+        <CacheLossCard version={d} filter={state.filter} cost={k.cost} onGo={onGo} />
+      )}
 
       {d.key ? (
         <KeyDetailSection keyDetail={d.key} onGo={onGo} onOpenSettings={onOpenSettings} />

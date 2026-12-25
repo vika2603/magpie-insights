@@ -92,8 +92,8 @@ const VIEW_BUDGETS = {
   "anomalies, all days": ["view=anomalies&period=all", 1.6, 75],
   "anomalies, all days, records open": ["view=anomalies&period=all&records=1", 1.6, 95],
   // The hub, without an admin key, so with no gateway keys.
-  "hub, 30 days": ["view=overview&period=30d&lang=en", 1, 40, 0.2],
-  "hub, all days": ["view=overview&period=all", 1.8, 40, 0.2],
+  "hub, 30 days": ["view=overview&period=30d&lang=en", 1.5, 40, 0.2],
+  "hub, all days": ["view=overview&period=all", 2.3, 48, 0.2],
   // The saved copy ends yesterday, so the last 24 hours have rows today has not; its previous period is of days kept as
   // rows, so it reads back no rolled-up day that the views after it in a round would have to roll up again.
   "hub, 24 hours": ["view=overview&period=24h&lang=en", 1, 40],

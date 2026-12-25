@@ -9,6 +9,7 @@ import { fmtRangeName } from "../shared/format.ts";
 import type { HubData } from "../shared/hub.ts";
 import { currentLang, localeTag, t } from "../shared/i18n.ts";
 import { resolveView, viewDataKey } from "../shared/params.ts";
+import type { RequestContent } from "../shared/requestContent.ts";
 import { chatSession } from "../shared/session.ts";
 import type {
   AiChatSpend,
@@ -71,6 +72,7 @@ import { headOf, sessionTurns } from "./sessions/turns.ts";
 import { createSessionReader, defaultSessionSources, type SessionSources } from "./sessions.ts";
 import { MAX_PANELS, panelFigures, parsePageQuery, showDashboard } from "./tools/index.ts";
 import { debugFallback, errorCode, localDate, safeErrorMessage } from "./util.ts";
+import { within } from "./views/hub.ts";
 import { buildCopyPacket, dayOptions, filterOptions, filtersOf, parseFilter, viewContext } from "./views/index.ts";
 import { listedIds, shownIds } from "./views/shown.ts";
 
@@ -823,17 +825,22 @@ export function createOps(options: OpsOptions): Ops {
       const [route, time, ms] = [Number(q.get("route")), Date.parse(q.get("time") || ""), Number(q.get("ms"))];
       if (!Number.isSafeInteger(route) || !Number.isFinite(time) || !Number.isFinite(ms))
         return ok({ error: "route, time and ms are needed" }, 400);
-      if (!showText()) return ok({ why: "hidden" });
-      if (magpie.remote) return ok({ why: "remote" });
       const archived = (message?: number) =>
         requestContent(sources.archive, sources.settingsFile, { route, time }, message);
-      const message = q.get("message");
-      if (message !== null) return ok(await archived(Number(message)));
-      const [sentAs, exchange] = await Promise.all([
-        archived(),
-        readSession.exchange({ session: q.get("session") || "", route, time, ms }),
-      ]);
-      return ok({ ...sentAs, ...exchange });
+      const carried = async (): Promise<RequestContent> => {
+        if (!showText()) return { why: "hidden" };
+        if (magpie.remote) return { why: "remote" };
+        const message = q.get("message");
+        if (message !== null) return archived(Number(message));
+        const [sentAs, exchange] = await Promise.all([
+          archived(),
+          readSession.exchange({ session: q.get("session") || "", route, time, ms }),
+        ]);
+        return { ...sentAs, ...exchange };
+      };
+      // A slow link to magpie holds up no content: the routing is then offered with the next request opened.
+      const [content, routed] = await Promise.all([carried(), within(magpie.tellsRoutes(), 1000)]);
+      return ok({ ...content, ...(routed.state === "ok" && routed.value ? { routed: true } : {}) });
     },
 
     // Why a request went to the account it did, by magpie's record of its routing.

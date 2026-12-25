@@ -300,7 +300,7 @@ export class Ledger implements LedgerReader {
     this.syncedAt = this.now();
   }
 
-  /** Startup progress: `total` days to fetch, none done yet. */
+  /** Startup progress: `total` days to fetch that the ledger lacks, none done yet. */
   startProgress(total: number): void {
     this.progress = { done: 0, total };
   }
