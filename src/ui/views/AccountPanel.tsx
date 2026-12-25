@@ -154,6 +154,7 @@ export function AccountPanel({
   const key = rowKeyOf("a", a.id);
   const c = a.cycle;
   const windowLabel = c ? quotaWindowName(c.window) : "";
+  const used = c ? { window: windowLabel, date: fmtClock(c.start), cost: fmtMoney(c.cost) } : undefined;
 
   const status: React.ReactNode[] = [];
   if (a.state === "disabled") status.push(t("Disabled"));
@@ -236,11 +237,9 @@ export function AccountPanel({
           )}
           {c && c.cost > 0 && (
             <div className="acct-cycle">
-              {t("This cycle ({window}) since {date}: {cost} at list price", {
-                window: windowLabel,
-                date: fmtClock(c.start),
-                cost: fmtMoney(c.cost),
-              })}
+              {c.refilled
+                ? t("This cycle ({window}) since its refill on {date}: {cost} at list price", used)
+                : t("This cycle ({window}) since {date}: {cost} at list price", used)}
               {c.atReset !== null && <> · {t("≈ {cost} by reset at this pace", { cost: fmtMoney(c.atReset) })}</>}
               {c.fullValue !== null && <> · {t("full allowance ≈ {cost}", { cost: fmtMoney(c.fullValue) })}</>}
             </div>
@@ -265,8 +264,16 @@ export function AccountPanel({
                   .reverse()
                   .map((p) => (
                     <tr key={p.start}>
-                      <td>{cycleSpan(p.start, p.end)}</td>
-                      <td className="n">{p.peak}%</td>
+                      <td>
+                        {cycleSpan(p.start, p.end)}
+                        {p.refilled && (
+                          <span className="faint" title={t("The window was refilled then, before its reset")}>
+                            {" "}
+                            {t("refilled early")}
+                          </span>
+                        )}
+                      </td>
+                      <td className="n">{p.from ? `${p.from}% → ${p.peak}%` : `${p.peak}%`}</td>
                       <td className="n">{fmtMoney(p.cost)}</td>
                     </tr>
                   ))}

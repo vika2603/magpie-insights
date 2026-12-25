@@ -815,6 +815,10 @@ export const ZH: Record<string, string> = {
   "{n} more": "另 {n}",
   "No quota reading": "暂无额度读数",
   "This cycle ({window}) since {date}: {cost} at list price": "本周期（{window}，{date} 起）按标价已用 {cost}",
+  "This cycle ({window}) since its refill on {date}: {cost} at list price":
+    "本周期（{window}，{date} 提前补充后起算）按标价已用 {cost}",
+  "refilled early": "提前补充",
+  "The window was refilled then, before its reset": "额度在重置之前就已补充，之后的用量算作下一段",
   "Past cycles ({window})": "往期（{window}）",
   "Past cycles": "往期",
   "Ask AI…": "问 AI…",

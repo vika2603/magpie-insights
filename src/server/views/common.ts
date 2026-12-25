@@ -30,7 +30,7 @@ import {
 import type { DayClock } from "../util.ts";
 import { debugFallback, localStamp, maskKeys, safeErrorMessage } from "../util.ts";
 import { filterOptions } from "./filter.ts";
-import type { EventRow, GatewayKeysResult, QuotaBurn, QuotaPace } from "./types.ts";
+import type { EventRow, GatewayKeysResult, QuotaBurn, QuotaCycle, QuotaPace } from "./types.ts";
 
 export const PAGE_SIZE = 50;
 
@@ -464,6 +464,72 @@ function inUseUntil(use: readonly Reading[]): number | null {
   return rises[rises.length - 1] + Math.min(MAX_IN_USE, Math.max(MIN_IN_USE, 1.5 * gap));
 }
 
+/** Whether `b` is read before the reset that `a` names, and names the same one. */
+const sameReset = (a: CyclePoint, b: CyclePoint): boolean =>
+  a.resetsAt !== null && b.resetsAt !== null && a.resetsAt > b.at && Math.abs(b.resetsAt - a.resetsAt) <= CYCLE_SLACK;
+
+/** The readings of one allowance, `refilled` when it began with a refill before the reset. */
+interface Allowance {
+  points: CyclePoint[];
+  refilled: boolean;
+}
+
+const lastPoint = ({ points }: Allowance): CyclePoint => points[points.length - 1];
+
+/**
+ * A window's readings by the allowance they are of. Between two readings of one cycle a vendor may name no reset, or
+ * the unused window to come; those readings are left out.
+ */
+function allowancesOf(sorted: readonly CyclePoint[]): Allowance[] {
+  const out: Allowance[] = [];
+  for (const p of sorted) {
+    const stray = out[out.length - 1];
+    if (
+      out.length > 1 &&
+      !stray.refilled &&
+      stray.points.every((x) => x.resetsAt === null || !usedOf(x)) &&
+      sameReset(lastPoint(out[out.length - 2]), p)
+    )
+      out.pop();
+    const latest = out[out.length - 1] as Allowance | undefined;
+    if (latest && !newCycle(lastPoint(latest), p)) latest.points.push(p);
+    else out.push({ points: [p], refilled: latest !== undefined && sameReset(lastPoint(latest), p) });
+  }
+  return out;
+}
+
+/** When an allowance began; the start a window names may move until it is first used, so its latest counts. */
+const beginOf = (a: Allowance): number | null => (a.refilled ? a.points[0].at : lastPoint(a).start);
+
+/**
+ * The finished cycles among `all`, whose last is the current one when `running`, each until the next began if that was
+ * before its reset. The start of some windows moves with the reading until they are used; those are no cycles.
+ */
+function pastCycles(all: readonly Allowance[], running: boolean, clock: DayClock): QuotaCycle[] {
+  const out: QuotaCycle[] = [];
+  let next = Number.POSITIVE_INFINITY;
+  for (let k = all.length - 1; k >= 0; k--) {
+    const { points, refilled } = all[k];
+    const start = beginOf(all[k]);
+    if (start === null) continue;
+    const last = lastPoint(all[k]);
+    const reset = last.resetsAt ?? last.at;
+    const end = Math.min(reset, next);
+    next = start;
+    const peak = Math.max(...points.map(usedOf));
+    if ((running && k === all.length - 1) || (!peak && end < reset - CYCLE_SLACK)) continue;
+    const from = refilled ? usedOf(points[0]) : 0;
+    out.push({
+      start: localStamp(start, clock),
+      end: localStamp(end, clock),
+      peak,
+      ...(from ? { from } : {}),
+      ...(all[k + 1]?.refilled ? { refilled: true as const } : {}),
+    });
+  }
+  return out.reverse();
+}
+
 /**
  * The current cycle's used-% curve of a quota window from its history points, its start, the cycles before it,
  * until when it counts as in use (inUseUntil), and while it does, when it fills up at its recent pace (burnPace) if
@@ -478,26 +544,13 @@ export function quotaBurn(
 ): QuotaBurn | null {
   const sorted = cyclePoints(points);
   if (!sorted.length) return null;
-  const cycles: CyclePoint[][] = [[sorted[0]]];
-  for (let i = 1; i < sorted.length; i++) {
-    if (newCycle(sorted[i - 1], sorted[i])) cycles.push([]);
-    cycles[cycles.length - 1].push(sorted[i]);
-  }
+  const all = allowancesOf(sorted);
   const tail = sorted[sorted.length - 1];
   const resetMs = msOf(resetsAt);
   // The live window continues the last cycle unless it has started again since the last reading.
   const live: CyclePoint = { at: now, left: tail.left, start: null, resetsAt: resetMs };
-  const current = newCycle(tail, live) ? [] : (cycles.pop() as CyclePoint[]);
-  const past = cycles
-    .filter((c) => c[0].start !== null)
-    .map((c) => {
-      const last = c[c.length - 1];
-      return {
-        start: localStamp(c[0].start as number, clock),
-        end: localStamp(last.resetsAt ?? last.at, clock),
-        peak: Math.max(...c.map(usedOf)),
-      };
-    });
+  const running = newCycle(tail, live) ? null : all[all.length - 1];
+  const current = running?.points ?? [];
   // Only a fixed window has a start: a rolling one's moves with every reading.
   const first = current[0];
   const fixed =
@@ -518,11 +571,11 @@ export function quotaBurn(
     const latest = series[series.length - 1];
     if (curve[curve.length - 1] !== latest.used) curve.push(latest.used);
   }
-  // A fixed window's start is a reading of 0%, so a burn from the start paces at once.
-  const begun = fixed ? current[current.length - 1].start : null;
+  // A fixed window's start is a reading of 0%, so a burn from the start paces at once; a refill has its own.
+  const begun = fixed && !running?.refilled ? current[current.length - 1].start : null;
   const readings = begun !== null && series.length && begun < series[0].t ? [{ t: begun, used: 0 }, ...series] : series;
   // Use that goes on across a reset: the cycle before, then this one's readings on top of its last share.
-  const before = cycles.length ? cycles[cycles.length - 1].map((p) => ({ t: p.at, used: usedOf(p) })) : [];
+  const before = (all[all.length - (running ? 2 : 1)]?.points ?? []).map((p) => ({ t: p.at, used: usedOf(p) }));
   const carried = before.length ? before[before.length - 1].used : 0;
   const use = [...before, ...readings.map((r) => ({ t: r.t, used: carried + r.used }))];
   const until = inUseUntil(use);
@@ -546,7 +599,8 @@ export function quotaBurn(
     etaBasis,
     etaUntil: etaAt && until !== null ? localStamp(until, clock) : null,
     start,
-    past,
+    refill: running?.refilled ? { at: localStamp(first.at, clock), used: usedOf(first) } : null,
+    past: pastCycles(all, running !== null, clock),
     inUse,
     inUseUntil: until === null ? null : localStamp(until, clock),
   };

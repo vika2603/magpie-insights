@@ -141,12 +141,24 @@ export interface QuotaPace {
   etaUntil?: string | null;
 }
 
-/** A finished cycle of a quota window from its history. */
+/**
+ * A finished cycle of a quota window from its history. A vendor may refill a window before its reset; what came before
+ * and after the refill are then cycles of their own, though they reset at the same time.
+ */
 export interface QuotaCycle {
   start: string;
   end: string;
   /** Highest used % read in the cycle. */
   peak: number;
+  /** Used % it began at, when a refill left some. */
+  from?: number;
+  /** It ended with a refill before its reset. */
+  refilled?: true;
+}
+
+export interface QuotaRefill {
+  at: string;
+  used: number;
 }
 
 export interface QuotaBurn {
@@ -160,6 +172,8 @@ export interface QuotaBurn {
   etaUntil: string | null;
   /** Start of the current cycle, local time; null for a rolling window or without history. */
   start: string | null;
+  /** When the window was last refilled within the current cycle, and the used % left then; null when it was not. */
+  refill: QuotaRefill | null;
   /** Finished cycles with a known start, oldest first. */
   past: QuotaCycle[];
   /** Whether the window counts as in use now, by its last rises (see quotaBurn); null without a reading. */
@@ -811,13 +825,16 @@ export interface AccountKeyShare {
 }
 
 /**
- * List-price value of the current cycle of the account's cycle window, from ledger cost since the window start.
+ * List-price value of the current cycle of the account's cycle window, from ledger cost since the window's start or its
+ * last refill.
  * The cycle window is the stopping window with the longest cycle, so it does not change as use shifts.
  */
 export interface CycleValue {
   /** Name of the cycle window; `pastCycles` are its cycles too. */
   window: string;
   start: string;
+  /** `start` is a refill before the reset. */
+  refilled?: true;
   cost: number;
   /** Value of the whole allowance: magpie's reckoning, or cost ÷ used share once 5% is used. */
   fullValue: number | null;

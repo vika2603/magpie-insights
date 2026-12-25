@@ -45,6 +45,7 @@ import type {
   NowData,
   QuotaCycle,
   QuotaPace,
+  QuotaRefill,
   RowAttention,
 } from "./types.ts";
 
@@ -60,6 +61,8 @@ const HITS_BACK = 7 * DAY;
 interface PacedWindow {
   p: QuotaPace;
   past: QuotaCycle[];
+  /** Its last refill within the current cycle. */
+  refill: QuotaRefill | null;
   /** Whether its readings show use; null without a reading. */
   inUse: boolean | null;
   /** Until when it counts as in use; null without a rise. */
@@ -174,13 +177,12 @@ function nominalLength(name: string): number {
 
 const startKnown = ({ p }: PacedWindow): boolean => Number.isFinite(Date.parse(p.start || ""));
 
-/** Length of a window's cycle: from its start to its reset, else its last finished cycle's, else its nominal one. */
+/** Length of a window's cycle: from its start to its reset, else its longest finished cycle's, else its nominal one. */
 function cycleLength({ p, past }: PacedWindow): number {
   const start = Date.parse(p.start || "");
   const reset = Date.parse(p.resetsAt || "");
   if (reset > start) return reset - start;
-  const last = past[past.length - 1];
-  return (last && Date.parse(last.end) - Date.parse(last.start)) || nominalLength(p.name);
+  return Math.max(0, ...past.map((c) => Date.parse(c.end) - Date.parse(c.start))) || nominalLength(p.name);
 }
 
 /**
@@ -324,9 +326,8 @@ interface AccountParts {
 /** A quota's account as the states know it from magpie's lists, before its rows are read. */
 interface QuotaOfAccount {
   quota: AccountQuota;
-  /** The window the cycle value follows, and its finished cycles. */
-  cycle: QuotaPace | null;
-  past: QuotaCycle[];
+  /** The window the cycle value follows, with its latest finished cycles. */
+  cycle: PacedWindow | null;
   /** Names of the windows that stop the account when used up, the headline's candidates. */
   stops: Set<string>;
 }
@@ -335,7 +336,7 @@ interface QuotaOfAccount {
 type UsageKeyOf = (i: number) => string;
 
 /** Parts whose cycle values are still to be summed, with their usage key and the window their cycle follows. */
-type Fresh = [AccountParts, string, QuotaPace | null][];
+type Fresh = [AccountParts, string, PacedWindow | null][];
 
 /** One build of the states, kept in Ledger.memos while the data it was worked out from stays the same. */
 interface StatesMemo {
@@ -559,7 +560,13 @@ export class AccountStates {
           p.etaUntil = burn.etaUntil;
         }
       }
-      return { p, past: burn?.past || [], inUse: burn?.inUse ?? null, inUseUntil: burn?.inUseUntil ?? null };
+      return {
+        p,
+        past: burn?.past || [],
+        refill: burn?.refill ?? null,
+        inUse: burn?.inUse ?? null,
+        inUseUntil: burn?.inUseUntil ?? null,
+      };
     });
     gateByShortWindow(paced);
     const heads = stoppingWindows(paced, (x) => x.p);
@@ -610,8 +617,7 @@ export class AccountStates {
     };
     const out: QuotaOfAccount = {
       quota,
-      cycle: cw?.p || null,
-      past: cw ? cw.past.slice(-MAX_PAST_CYCLES) : [],
+      cycle: cw,
       stops,
     };
     return out;
@@ -642,9 +648,17 @@ export class AccountStates {
     const lastServedAt = qt?.lastServedAt;
     // The cycle values are made here, as the rows named by them take them now, and summed in cycleValues.
     const w = qo.cycle;
+    const start = w?.refill?.at ?? w?.p.start;
     const cycle: CycleValue | null =
-      w?.start && Number.isFinite(Date.parse(w.start))
-        ? { window: w.name, start: w.start, cost: 0, fullValue: null, atReset: null }
+      w && start && Number.isFinite(Date.parse(start))
+        ? {
+            window: w.p.name,
+            start,
+            ...(w.refill ? { refilled: true as const } : {}),
+            cost: 0,
+            fullValue: null,
+            atReset: null,
+          }
         : null;
     const parts: AccountParts = {
       quota: qo.quota,
@@ -656,7 +670,7 @@ export class AccountStates {
         limitHits: episodes(limits, this.clock),
       },
       cycle,
-      pastCycles: qo.past.map((c) => ({ ...c, cost: 0 })),
+      pastCycles: (w?.past ?? []).slice(-MAX_PAST_CYCLES).map((c) => ({ ...c, cost: 0 })),
       hitTimes,
       stops: qo.stops,
     };
@@ -680,10 +694,15 @@ export class AccountStates {
         spans.push({ key, start: Date.parse(cycle.start), end: now + 1, cost: sum });
         finishers.push(() => {
           cycle.cost = sum.value();
-          if (w.used >= VALUE_FLOOR) cycle.fullValue = cycle.cost / (w.used / 100);
-          if (w.elapsed !== null && w.elapsed >= 0.05) {
-            const paced = cycle.cost / w.elapsed;
-            cycle.atReset = cycle.fullValue !== null ? Math.min(cycle.fullValue, paced) : paced;
+          const { p, refill } = w;
+          // A refill may leave some of the window used, which the cost since then did not buy.
+          const kept = refill?.used ?? 0;
+          if (p.used - kept >= VALUE_FLOOR) cycle.fullValue = cycle.cost / ((p.used - kept) / 100);
+          const since = Date.parse(cycle.start);
+          const elapsed = refill ? (now - since) / (Date.parse(p.resetsAt || "") - since) : p.elapsed;
+          if (elapsed !== null && elapsed >= 0.05) {
+            const paced = cycle.cost / elapsed;
+            cycle.atReset = cycle.fullValue !== null ? Math.min(cycle.fullValue * (1 - kept / 100), paced) : paced;
           }
         });
       }

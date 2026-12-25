@@ -35,6 +35,114 @@ test("quota burn keeps one cycle whose reset is read a few seconds differently, 
   );
 });
 
+test("a window refilled before its reset has a cycle on each side of the refill, a part refill's from the share it left", () => {
+  const start = "2026-12-01T00:00:00Z";
+  const reset = "2026-12-08T00:00:00Z";
+  const week = (at, used) => ({ at, left: 100 - used, start, resetsAt: reset });
+  const points = [
+    { at: "2026-11-30T20:00:00Z", left: 5, start: "2026-11-24T00:00:00Z", resetsAt: start },
+    week("2026-12-02T00:00:00Z", 40),
+    week("2026-12-03T00:00:00Z", 76),
+    week("2026-12-03T00:01:00Z", 27),
+    week("2026-12-04T00:00:00Z", 94),
+    week("2026-12-04T00:02:00Z", 0),
+    week("2026-12-05T00:00:00Z", 30),
+  ];
+  const burn = quotaBurn(points, reset, Date.parse("2026-12-05T01:00:00Z"), LOCAL_CLOCK);
+  const spans = burn.past.map((c) => ({ ...c, start: iso(Date.parse(c.start)), end: iso(Date.parse(c.end)) }));
+  const at = (t) => iso(Date.parse(t));
+  assert.deepEqual(spans, [
+    { start: at("2026-11-24T00:00:00Z"), end: at(start), peak: 95 },
+    { start: at(start), end: at("2026-12-03T00:01:00Z"), peak: 76, refilled: true },
+    { start: at("2026-12-03T00:01:00Z"), end: at("2026-12-04T00:02:00Z"), peak: 94, from: 27, refilled: true },
+  ]);
+  assert.deepEqual(burn.curve, [0, 30]);
+  assert.equal(Date.parse(burn.start), Date.parse(start), "the window still resets when it did");
+  assert.deepEqual([Date.parse(burn.refill.at), burn.refill.used], [Date.parse("2026-12-04T00:02:00Z"), 0]);
+});
+
+test("readings that name no reset, or the unused window to come, within a cycle do not split it", () => {
+  const start = "2026-12-01T00:00:00Z";
+  const reset = "2026-12-08T00:00:00Z";
+  const points = [
+    { at: "2026-12-02T00:00:00Z", left: 98, start, resetsAt: reset },
+    { at: "2026-12-02T01:00:00Z", left: 100 },
+    { at: "2026-12-02T02:00:00Z", left: 97, start, resetsAt: reset },
+    { at: "2026-12-02T02:30:00Z", left: 100, start: "2026-12-02T02:30:00Z", resetsAt: "2026-12-09T02:30:00Z" },
+    { at: "2026-12-02T02:40:00Z", left: 96, start, resetsAt: reset },
+  ];
+  const burn = quotaBurn(points, reset, Date.parse("2026-12-02T03:00:00Z"), LOCAL_CLOCK);
+  assert.deepEqual([burn.past, burn.refill, burn.curve], [[], null, [2, 3, 4]]);
+});
+
+test("a window whose start moves with the reading until it is used has no cycles from then", () => {
+  const five = (at, start, used) => ({
+    at: iso(at),
+    left: 100 - used,
+    start: iso(start),
+    resetsAt: iso(start + 5 * HOUR),
+  });
+  const t = Date.parse("2026-12-02T00:00:00Z");
+  const points = [
+    five(t, t, 0),
+    five(t + HOUR, t + HOUR, 0),
+    five(t + 2 * HOUR, t + 2 * HOUR, 0),
+    five(t + 3 * HOUR, t + 2 * HOUR, 30),
+    // Started anew before the reset the readings before named.
+    five(t + 6 * HOUR, t + 6 * HOUR, 0),
+    five(t + 7 * HOUR, t + 6 * HOUR, 10),
+  ];
+  const burn = quotaBurn(points, iso(t + 11 * HOUR), t + 8 * HOUR, LOCAL_CLOCK);
+  assert.deepEqual(
+    burn.past.map((c) => [(Date.parse(c.start) - t) / HOUR, (Date.parse(c.end) - t) / HOUR, c.peak]),
+    [[2, 6, 30]],
+  );
+});
+
+test("accounts: each side of a refill counts its own cost once, and the whole allowance is reckoned from the use since", async () => {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const start = now - 4 * DAY;
+  const reset = now + 3 * DAY;
+  const refill = now - DAY;
+  const week = (at, used) => ({ at: iso(at), left: 100 - used, start: iso(start), resetsAt: iso(reset) });
+  const magpie = stubMagpie({
+    quotas: async () => ({
+      data: [
+        {
+          provider: "claude",
+          kind: "subscription",
+          user: "x@a",
+          windows: [{ name: "7 days", used: 45, resetsAt: iso(reset) }],
+        },
+      ],
+    }),
+    quotasHistory: async () => ({
+      data: [
+        {
+          provider: "claude",
+          user: "x@a",
+          lines: [
+            {
+              name: "7 days",
+              points: [week(start + HOUR, 1), week(refill - HOUR, 80), week(refill, 25), week(now - HOUR, 45)],
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  const rows = [req(now - 2 * DAY, { cost: 100 }), req(now - 2 * HOUR, { cost: 5 })];
+  const a = (await accountsOf(magpie, rows)).accounts.find((x) => x.account === "x@a");
+  assert.deepEqual(
+    a.pastCycles.map((c) => [Date.parse(c.start), Date.parse(c.end), c.peak, c.cost, c.refilled]),
+    [[start, refill, 80, 100, true]],
+  );
+  assert.deepEqual([Date.parse(a.cycle.start), a.cycle.refilled, a.cycle.cost], [refill, true, 5]);
+  assert.equal(Math.round(a.cycle.fullValue * 100) / 100, 25, "$5 for the 20% used since");
+  // A day into the four from the refill to the reset, $5 comes to $20, but only 75% was left to use.
+  assert.ok(Math.abs(a.cycle.atReset - 18.75) < 0.01, `${a.cycle.atReset}`);
+});
+
 test("a window started again since the last reading has no current curve", () => {
   const now = Date.parse("2026-12-03T12:00:00Z");
   const points = [
