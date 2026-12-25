@@ -4,8 +4,7 @@ import { useSyncExternalStore } from "react";
 import { FILTERS, type FilterKey } from "../../shared/constants";
 import { filterValueName } from "../../shared/filters";
 import { t } from "../../shared/i18n";
-import type { FilterState } from "../../shared/types";
-import type { FilterOptions } from "../../shared/views";
+import type { FilterState, PageState } from "../../shared/types";
 import { pageNames } from "../accountNames";
 import { DIM_NAMES, VIEW_FILTERS } from "../constants";
 
@@ -16,9 +15,9 @@ export const dimLabel = (name: string): string => (isFilter(name) ? t(DIM_NAMES[
 /** The parameter of filter `name` in the page's filters; "" when it is unset or not a filter. */
 export const filterParam = (f: FilterState | undefined, name: string): string => (isFilter(name) && f?.[name]) || "";
 
-/** Display name of one value of a filter: from the option lists, a session by its id's start, an account by its alias. */
-export function valueName(lists: FilterOptions | undefined, dim: string): (id: string) => string {
-  return filterValueName(lists, dim, pageNames());
+/** Display name of one value of a filter: from the option lists, a session by its name, an account by its alias. */
+export function valueName({ lists, named }: Pick<PageState, "lists" | "named">, dim: string): (id: string) => string {
+  return filterValueName(lists, dim, pageNames(), named);
 }
 
 const NARROW_BAR = "(max-width: 880px)";

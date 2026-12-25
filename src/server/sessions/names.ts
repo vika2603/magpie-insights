@@ -1,0 +1,333 @@
+// What sessions and subagents are called, for the views that rank them by cost: an id tells a reader nothing. A session
+// goes by magpie's title of it or the assistant's chat it is, a subagent by the task Claude Code noted of it, and either
+// by the first thing it was asked where magpie records the gateway's conversations, as a magpie that serves other
+// computers has none of their agents' files. Names are read when a view shows an id without one, in the background, and
+// kept in memory alone.
+import { DAY } from "../../shared/constants.ts";
+import { formatFilterValue } from "../../shared/filters.ts";
+import type { Ledger, Titles } from "../ledger.ts";
+import type { RawRecord } from "../recorded.ts";
+import { type RecordingIndex, recordingOn } from "../recordings.ts";
+import { EVERY, select } from "../stats.ts";
+import { debugLog, maskKeys } from "../util.ts";
+import { ownWords } from "./asked.ts";
+import type { MagpieSession, MagpieSessions } from "./magpie.ts";
+import { readFirst } from "./recording.ts";
+import { readTasks } from "./subagents.ts";
+import { sessionTurns } from "./turns.ts";
+
+/** Characters of a name kept. */
+const NAME_CHARS = 80;
+/** Names kept of each kind, the oldest dropped first. */
+const MAX_NAMES = 5000;
+/** Characters of a name a list is sure to show: names that begin alike for so long look the same in it. */
+const SHOWN_CHARS = 28;
+/** Subagents whose tasks are kept, to tell apart those that begin alike, and characters of each. */
+const MAX_TASKS = 500;
+const TASK_CHARS = 8000;
+/** How long an id no name was found for is left alone. */
+const RETRY_MS = 10 * 60_000;
+/** How long before and after an agent's first request its recording is looked for among the session's. */
+const NEAR_MS = 60_000;
+
+/** The blocks agents put in the user's place, by their tags' names; one cut short runs to the text's end. */
+const BLOCKS = /<([a-z]+(?:[-_][a-z]+)+)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/g;
+/** What agents send by themselves: a probe of the quota, a warm-up, a summary in place of what was said before. */
+const SENT_ALONE =
+  /^(?:quota|warmup)$|^This session is being continued from a previous conversation|^\[Request interrupted|^# AGENTS\.md/i;
+/** The line Claude Code's workflow tool puts before a task. */
+const HARNESS = /^\[Workflow harness\b[^\n]*\n/;
+/** Claude Code's own request for a title of the session, around what the user said. */
+const TITLE_ASK = /^<session>([\s\S]*?)<\/session>/;
+
+/** What a message says without what the agent put in it, keys masked; "" when all of it is the agent's. */
+export function askedText(said: string): string {
+  const own = ownWords(said).replace(BLOCKS, "").trim().replace(HARNESS, "").trim();
+  return !own || SENT_ALONE.test(own) ? "" : maskKeys(own.slice(0, 2 * TASK_CHARS)).slice(0, TASK_CHARS);
+}
+
+/** A line that only says where the work is, as `Repository: /path` does. */
+const PLACE = /^[\p{L}\d ]{1,30}[:：]\s*[`"']?(?:~?\/|[A-Z]:\\)/u;
+
+/**
+ * The first line of a text that says something, without its marks, cut to a name's length; one that only says where the
+ * work is only where no other does; "" when none does.
+ */
+export function nameOf(text: string): string {
+  let place = "";
+  for (const line of text.split("\n")) {
+    const words = line
+      .replace(/^[\s#>*-]+/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!/[\p{L}\p{N}]/u.test(words)) continue;
+    const name = words.length > NAME_CHARS ? `${words.slice(0, NAME_CHARS - 1)}…` : words;
+    if (!PLACE.test(words)) return name;
+    place ||= name;
+  }
+  return place;
+}
+
+/** The title the model gave to Claude Code's request for one, in JSON or plain. */
+function titleIn(rec: RawRecord): string {
+  const said = rec.parts
+    .filter((p) => p.output && p.kind === "text")
+    .map((p) => p.text)
+    .join("")
+    .trim();
+  try {
+    const { title } = JSON.parse(said);
+    return typeof title === "string" ? nameOf(maskKeys(title)) : "";
+  } catch {
+    return nameOf(maskKeys(said));
+  }
+}
+
+/** What a recorded request says of its session: the title it was given, else what the user asked in it. */
+export function saidIn(rec: RawRecord): { title: string; text: string } {
+  for (const p of rec.parts) {
+    const text = !p.output && p.role === "user" && p.kind === "text" ? askedText(p.text) : "";
+    if (!text) continue;
+    const ask = TITLE_ASK.exec(text);
+    return ask ? { title: titleIn(rec), text: askedText(ask[1]) } : { title: "", text };
+  }
+  return { title: "", text: "" };
+}
+
+/** How many characters all of `texts` begin with. */
+function sharedStart(texts: readonly string[]): number {
+  let n = 0;
+  while (texts.every((x) => n < x.length && x[n] === texts[0][n])) n++;
+  return n;
+}
+
+/**
+ * Names of the subagents of a session by their tasks. Those that begin alike, as tasks written by one template do, go
+ * by what follows where they part; tasks the same to the end are numbered.
+ */
+export function namesOf(tasks: ReadonlyMap<string, string>): Map<string, string> {
+  const alike = new Map<string, { id: string; name: string; text: string }[]>();
+  for (const [id, text] of tasks) {
+    const name = nameOf(text);
+    const start = name.slice(0, SHOWN_CHARS);
+    if (name) alike.set(start, [...(alike.get(start) ?? []), { id, name, text }]);
+  }
+  const names = new Map<string, string>();
+  const used = new Map<string, number>();
+  for (const group of alike.values()) {
+    const shared = group.length > 1 ? sharedStart(group.map((x) => x.text)) : 0;
+    const before = group[0].text.slice(0, shared);
+    // From the start of the word they part in, or of its line where that is near.
+    const line = before.lastIndexOf("\n") + 1;
+    const word = shared - (/[\p{L}\p{N}_-]*$/u.exec(before)?.[0].length ?? 0);
+    const from = line > 0 && shared - line < SHOWN_CHARS ? line : word;
+    const parted = from > 0 && new Set(group.map((x) => x.text)).size > 1;
+    for (const { id, name, text } of group) {
+      const rest = parted ? nameOf(text.slice(from)) : "";
+      const own = rest ? `…${rest}` : name;
+      const n = (used.get(own) ?? 0) + 1;
+      used.set(own, n);
+      names.set(id, n > 1 ? `#${n} ${own}` : own);
+    }
+  }
+  return names;
+}
+
+export interface NamerOptions {
+  ledger: () => Ledger;
+  magpie: { remote: boolean };
+  sessions: MagpieSessions;
+  showText: () => boolean;
+  chatTitle?: (id: string) => string;
+  index: RecordingIndex;
+  /** magpie's settings, which turn its recordings on. */
+  settingsFile: string;
+}
+
+/** Ids of sessions and subagents to name. */
+export interface Ids {
+  sessions: Iterable<string>;
+  subagents: Iterable<string>;
+}
+
+export interface Namer {
+  /** Has the ids without a name read; whether any of them is still being read, so that a name may follow shortly. */
+  want(ids: Ids): boolean;
+  /** Drops every name, as the setting that hides conversations hides what they began with. */
+  forget(): void;
+  /** Resolves when nothing is being read. */
+  idle(): Promise<void>;
+}
+
+/** Where an id's first row is: its time and its session, with the session's agent. */
+interface Start {
+  t: number;
+  /** The time of the last row, or of a rollup entry that holds it. */
+  last: number;
+  session: string;
+  agent: string;
+}
+
+/** The first and last row of each value of `dim` in the ledger. */
+function startsOf(ledger: Ledger, dim: "session" | "subagent", ids: readonly string[]): Map<string, Start> {
+  const out = new Map<string, Start>();
+  if (!ids.length) return out;
+  const { tb, idx } = select(ledger.rowsFor([]), EVERY, { [dim]: formatFilterValue([...ids], false) });
+  for (let k = 0; k < idx.length; k++) {
+    const i = idx[k];
+    const id = tb[dim].at(i);
+    const known = out.get(id);
+    if (known) known.last = tb.t[i];
+    else out.set(id, { t: tb.t[i], last: tb.t[i], session: tb.session.at(i), agent: tb.agent.at(i) });
+  }
+  return out;
+}
+
+export function createNamer(o: NamerOptions): Namer {
+  let titles: Titles = { sessions: new Map(), subagents: new Map() };
+  const tried = { sessions: new Map<string, number>(), subagents: new Map<string, number>() };
+  const queued = { sessions: new Set<string>(), subagents: new Set<string>() };
+  let reading: { sessions: Set<string>; subagents: Set<string> } | null = null;
+  let run: Promise<void> = Promise.resolve();
+  /** What the subagents named by a recording were asked, by id. */
+  const tasks = new Map<string, { session: string; text: string }>();
+
+  const publish = (sessions: ReadonlyMap<string, string>, subagents: ReadonlyMap<string, string>): void => {
+    if ((!sessions.size && !subagents.size) || !o.showText()) return;
+    const merged = (known: ReadonlyMap<string, string>, more: ReadonlyMap<string, string>) =>
+      new Map([...known, ...more].slice(-MAX_NAMES));
+    titles = { sessions: merged(titles.sessions, sessions), subagents: merged(titles.subagents, subagents) };
+    o.ledger().noteTitles(titles);
+  };
+
+  /** What magpie lists of sessions on this machine, by id; none where it cannot be asked. */
+  const listed = async (): Promise<Map<string, MagpieSession>> => {
+    const r = await o.sessions.list();
+    return new Map(r.ok ? r.value.map((s) => [s.id, s]) : []);
+  };
+
+  /** Names by magpie's list and the notes agents keep, of all the ids at once. */
+  const byFiles = async (sessions: ReadonlySet<string>, starts: ReadonlyMap<string, Start>): Promise<void> => {
+    const known = await listed();
+    const names = new Map<string, string>();
+    for (const id of sessions) {
+      const name = nameOf(known.get(id)?.title || o.chatTitle?.(id) || "");
+      if (name) names.set(id, name);
+    }
+    const bySession = new Map<string, Set<string>>();
+    for (const [id, { session }] of starts) bySession.set(session, (bySession.get(session) ?? new Set()).add(id));
+    const notes = new Map<string, string>();
+    for (const [session, ids] of bySession) {
+      const s = known.get(session);
+      if (!s) continue;
+      for (const [id, { task }] of await readTasks(s.agent, s.file, ids)) {
+        const name = nameOf(task);
+        if (name) notes.set(id, name);
+      }
+    }
+    publish(names, notes);
+  };
+
+  /** What the agent whose first request is at `start` was asked first, from magpie's recordings of its session. */
+  const recorded = async ({ t, last, session }: Start, subagent: string): Promise<{ title: string; text: string }> => {
+    const found = { title: "", text: "" };
+    // Recordings begin later than the session where they were turned on, or old days of them dropped, meanwhile.
+    for (const at of new Set([t, last])) {
+      const near = { start: at - NEAR_MS, end: (subagent ? at : at + DAY) + NEAR_MS };
+      const lines = (await o.index.linesOf(session, [at])).filter((x) => x.time >= near.start && x.time < near.end);
+      if (!lines.length) continue;
+      const turns = subagent ? sessionTurns(o.ledger(), session, near) : [];
+      await readFirst(lines, turns, subagent, (rec) => {
+        const { title, text } = saidIn(rec);
+        found.title ||= title;
+        found.text ||= text;
+        return Boolean(found.title || (subagent && found.text));
+      });
+      if (found.title || found.text) break;
+    }
+    return found;
+  };
+
+  const byRecordings = async (sessions: ReadonlySet<string>, starts: ReadonlyMap<string, Start>): Promise<void> => {
+    const left = [...starts].filter(([id]) => !titles.subagents.has(id));
+    const own = [
+      ...startsOf(
+        o.ledger(),
+        "session",
+        [...sessions].filter((id) => !titles.sessions.has(id)),
+      ),
+    ];
+    if ((!left.length && !own.length) || o.magpie.remote || !(await recordingOn(o.settingsFile))) return;
+    const names = new Map<string, string>();
+    for (const [id, start] of own) {
+      const { title, text } = await recorded(start, "");
+      const name = title || nameOf(text);
+      if (name) names.set(id, name);
+    }
+    const touched = new Set<string>();
+    for (const [id, start] of left) {
+      const { text } = await recorded(start, id);
+      if (!text || !o.showText()) continue;
+      tasks.set(id, { session: start.session, text });
+      touched.add(start.session);
+    }
+    for (const id of [...tasks.keys()].slice(0, Math.max(0, tasks.size - MAX_TASKS))) tasks.delete(id);
+    const named = [...touched].flatMap((session) => [
+      ...namesOf(new Map([...tasks].flatMap(([id, x]) => (x.session === session ? [[id, x.text]] : [])))),
+    ]);
+    publish(names, new Map(named));
+  };
+
+  const readQueued = async (): Promise<void> => {
+    while (queued.sessions.size || queued.subagents.size) {
+      const now = { sessions: new Set(queued.sessions), subagents: new Set(queued.subagents) };
+      reading = now;
+      queued.sessions.clear();
+      queued.subagents.clear();
+      try {
+        const starts = startsOf(o.ledger(), "subagent", [...now.subagents]);
+        // A subagent shows with the session it is of.
+        const sessions = new Set(now.sessions);
+        for (const { session } of starts.values()) if (session && !titles.sessions.has(session)) sessions.add(session);
+        await byFiles(sessions, starts);
+        await byRecordings(sessions, starts);
+      } catch (e) {
+        debugLog("name sessions", e);
+      }
+      if (!o.showText()) continue;
+      const at = Date.now();
+      for (const id of now.sessions) tried.sessions.set(id, at);
+      for (const id of now.subagents) tried.subagents.set(id, at);
+    }
+    reading = null;
+  };
+
+  const unnamed = (kind: "sessions" | "subagents", ids: Iterable<string>): string[] =>
+    [...ids].filter((id) => id && !titles[kind].has(id) && !(Date.now() - (tried[kind].get(id) ?? 0) < RETRY_MS));
+
+  return {
+    want({ sessions, subagents }) {
+      const ledger = o.ledger();
+      if (!o.showText() || !ledger.ready) return false;
+      if (ledger.titles !== titles && (titles.sessions.size || titles.subagents.size)) ledger.noteTitles(titles);
+      const more = { sessions: unnamed("sessions", sessions), subagents: unnamed("subagents", subagents) };
+      for (const kind of ["sessions", "subagents"] as const)
+        for (const id of more[kind]) if (!reading?.[kind].has(id)) queued[kind].add(id);
+      if (!reading && (queued.sessions.size || queued.subagents.size)) {
+        reading = { sessions: new Set(), subagents: new Set() };
+        run = readQueued();
+      }
+      return more.sessions.length > 0 || more.subagents.length > 0;
+    },
+    forget() {
+      titles = { sessions: new Map(), subagents: new Map() };
+      tasks.clear();
+      for (const kind of ["sessions", "subagents"] as const) {
+        tried[kind].clear();
+        queued[kind].clear();
+      }
+      o.ledger().noteTitles(titles);
+    },
+    idle: () => run,
+  };
+}

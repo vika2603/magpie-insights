@@ -2,6 +2,8 @@
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { msg, t } from "../../shared/i18n";
+import { standingOf } from "../../shared/usualText";
+import type { UsualBand } from "../../shared/views";
 import { chartPng, type LegendItem, shareChart } from "../chartImage";
 import { fmtClock, fmtCompact, fmtMetric, niceStep } from "../format";
 import type { TrendMetric } from "../urlState";
@@ -133,6 +135,12 @@ const COUNT_METRICS = new Set([
   "rejected",
 ]);
 
+/** How many times the highest bar what is usual may take the axis to. */
+const BAND_OVER = 3;
+
+/** A small triangle standing on (x, y), over a bar that is above its usual range. */
+const overMark = (x: number, y: number): string => `M${x - 3.5} ${y}h7l-3.5 -5z`;
+
 /** Fewest decimals that write a tick step such as 0.5 or 0.025 exactly. */
 function decimalsOf(step: number): number {
   let d = 0;
@@ -156,6 +164,8 @@ export function BarStackChart({
   focus = "",
   drillable = false,
   highlightSeries = null,
+  usual,
+  ahead = [],
   empty,
   imageTitle,
   onDrill,
@@ -171,6 +181,10 @@ export function BarStackChart({
   focus?: string;
   drillable?: boolean;
   highlightSeries?: string | null;
+  /** The usual range of each bar, drawn as a band behind them, then of each of `ahead`. */
+  usual?: readonly (UsualBand | null)[];
+  /** Times still to come, which have a place after the bars and no bar. */
+  ahead?: readonly string[];
   /** Shown instead of an empty grid when no bar has a value. */
   empty?: string;
   /** With a title, the chart can be copied or saved as an image under it, its series named in a legend. */
@@ -204,7 +218,10 @@ export function BarStackChart({
   const m = { l: 52, r: 4, t: 8, b: 24 };
   const iw = W - m.l - m.r;
   const ih = H - m.t - m.b;
-  const max = Math.max(...stacks.map((s) => s.total), 0);
+  const barMax = Math.max(...stacks.map((s) => s.total), 0);
+  // What is usual may lie far over the bars: the axis takes its middle half in up to where it would flatten them.
+  const usualMax = Math.max(...(usual ?? []).map((u) => u?.to ?? 0), 0);
+  const max = Math.max(barMax, Math.min(BAND_OVER * barMax, usualMax));
   const step = COUNT_METRICS.has(metric) ? Math.max(1, niceStep(max / 4)) : niceStep(max / 4);
   const tickDigits = step < 1 ? decimalsOf(step) : 0;
   const tickLabel = (v: number) => {
@@ -213,19 +230,19 @@ export function BarStackChart({
   };
   const top = Math.max(step * Math.ceil(max / step), step);
   const y = (v: number) => m.t + ih - (v / top) * ih;
-  const n = stacks.length || 1;
+  const n = stacks.length + ahead.length || 1;
   const band = iw / n;
   const bw = Math.max(2, Math.min(36, band * 0.62));
   const every = Math.ceil(n / Math.max(1, Math.floor(iw / 56)));
-  const labels = stacks.map((s) =>
-    hourly ? t("{hour}:00", { hour: (s.time || "").slice(11, 13) }) : (s.time || "").slice(5, 10),
+  const labels = [...stacks.map((s) => s.time || ""), ...ahead].map((time) =>
+    hourly ? t("{hour}:00", { hour: time.slice(11, 13) }) : time.slice(5, 10),
   );
   const labelWidth = useTextWidths(svg, labels);
 
   const ticks: number[] = [];
   for (let v = 0; v <= top + 1e-9; v += step) ticks.push(v);
 
-  if (empty && max <= 0) {
+  if (empty && barMax <= 0) {
     return (
       <div className="chart chart-empty empty-state" id={id} ref={boxRef} style={{ height: H }}>
         {empty}
@@ -247,7 +264,32 @@ export function BarStackChart({
       .map(([id, x]) => ({ name: label(id), color: color(x.slot), v: x.v }))
       .filter((x) => x.name)
       .sort((a, b) => b.v - a.v);
-    return named.length > 1 ? named.map(({ name, color }) => ({ name, color })) : [];
+    const series = named.length > 1 ? named.map(({ name, color }) => ({ name, color })) : [];
+    return usual ? [...series, { name: t("Usually (middle half)"), color: "var(--usual)" }] : series;
+  };
+
+  /** The usual range of the bar or coming time at `i` in the tooltip's words, and whether `v` is out of it. */
+  const usualTip = (i: number, v?: number) => {
+    const u = usual?.[i];
+    if (!u) return null;
+    const over = v !== undefined && standingOf(v, u) === "above";
+    return (
+      <div>
+        <span>{t("Usually")}</span> {fmt(u.lo)}–{fmt(u.hi)} <span>{t("middle {value}", { value: fmt(u.mid) })}</span>
+        {over && <b className="warn"> {t("above usual")}</b>}
+      </div>
+    );
+  };
+  // Each step as wide as its bar's place, so that the steps join; what is over the axis is cut off.
+  const usualBand = (i: number, u: UsualBand) => {
+    const x = m.l + band * i;
+    const up = y(Math.min(u.to, top));
+    return (
+      <g key={`usual${i}`} className="usual-band">
+        <rect x={x} y={up} width={band} height={Math.max(0, y(Math.min(u.from, top)) - up)} fill="var(--usual)" />
+        {u.mid <= top && <line x1={x} x2={x + band} y1={y(u.mid)} y2={y(u.mid)} />}
+      </g>
+    );
   };
 
   return (
@@ -262,6 +304,7 @@ export function BarStackChart({
             </text>
           </g>
         ))}
+        {usual?.map((u, i) => u && usualBand(i, u))}
         {stacks.map((s, i) => {
           const x = m.l + band * i + (band - bw) / 2;
           let base = 0;
@@ -276,6 +319,7 @@ export function BarStackChart({
                 <div>
                   <span>{t("Total")}</span> {fmt(s.total)}
                 </div>
+                {usualTip(i, s.total)}
                 {s.parts.length > 1 &&
                   topParts.map((p) => (
                     <div key={p.id}>
@@ -315,6 +359,9 @@ export function BarStackChart({
                   />
                 );
               })}
+              {standingOf(s.total, usual?.[i]) === "above" && (
+                <path className="over-usual" d={overMark(m.l + band * i + band / 2, y(s.total) - 4)} />
+              )}
               {i % every === 0 && (
                 <text x={insideX(m.l + band * i + band / 2, labelWidth(i), W)} y={H - 6} textAnchor="middle">
                   {labels[i]}
@@ -340,6 +387,43 @@ export function BarStackChart({
                     }
                   : {})}
               />
+            </g>
+          );
+        })}
+        {ahead.map((time, k) => {
+          const i = stacks.length + k;
+          const tip = usualTip(i);
+          return (
+            <g key={time}>
+              {i % every === 0 && (
+                <text
+                  className="ahead"
+                  x={insideX(m.l + band * i + band / 2, labelWidth(i), W)}
+                  y={H - 6}
+                  textAnchor="middle"
+                >
+                  {labels[i]}
+                </text>
+              )}
+              {tip && (
+                <rect
+                  x={m.l + band * i}
+                  y={m.t}
+                  width={band}
+                  height={ih}
+                  fill="transparent"
+                  onMouseMove={(e) =>
+                    onShowTip?.(
+                      <>
+                        <b>{hourly ? fmtClock(time) : time.slice(0, 10)}</b>
+                        {tip}
+                      </>,
+                      e,
+                    )
+                  }
+                  onMouseLeave={onHideTip}
+                />
+              )}
             </g>
           );
         })}

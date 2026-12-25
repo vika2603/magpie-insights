@@ -1,15 +1,14 @@
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { ApiDim, FilterKey } from "../../shared/constants";
-import { OTHER } from "../../shared/constants";
-import { filterValueOf, optionsOf } from "../../shared/filters";
+import React, { useEffect, useMemo, useState } from "react";
+import type { ApiDim } from "../../shared/constants";
+import { filterValueOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
-import type { FilterState, LoadedPage } from "../../shared/types";
-import type { KeyBreakdownBrief, KeyDetail, NamedStat, SeriesBucket, SplitValue } from "../../shared/views";
-import { accountLabel, dimName, dimTip, scopeTip } from "../accountNames";
+import type { LoadedPage } from "../../shared/types";
+import { usualRangeText } from "../../shared/usualText";
+import type { KeyBreakdownBrief, KeyDetail } from "../../shared/views";
+import { scopeTip } from "../accountNames";
 import { AccountName } from "../components/AccountName";
-import { type BarStackBucket, BarStackChart, TREND_METRIC_NAMES } from "../components/Charts";
 import { SegGroup } from "../components/Controls";
-import { ArrowIcon, ChevronIcon, ExpandCaret, SearchIcon } from "../components/Icons";
+import { ArrowIcon, ExpandCaret, SearchIcon } from "../components/Icons";
 import { KpiTile } from "../components/KpiTile";
 import { LimitWindow } from "../components/Meters";
 import {
@@ -26,23 +25,9 @@ import {
   type ShowTipFn,
 } from "../components/Primitives";
 import { EmptyRow, PhoneFigs, SortTh, TableScroll, Th } from "../components/Table";
-import { DIM_NAMES, TREND_DIMS } from "../constants";
-import {
-  fmtChange,
-  fmtClock,
-  fmtCompact,
-  fmtCount,
-  fmtMetric,
-  fmtModelList,
-  fmtMoney,
-  fmtMs,
-  fmtPct,
-  fmtRangeName,
-} from "../format";
-import { type KeySort, type LocalUi, TREND_METRICS, type TrendMetric, type UrlChanges } from "../urlState";
-
-/** A row of a ranking the trend can split by. */
-type SplitRow = NamedStat & { extra?: string };
+import { fmtChange, fmtClock, fmtCompact, fmtCount, fmtMetric, fmtModelList, fmtMoney, fmtMs, fmtPct } from "../format";
+import type { KeySort, LocalUi, TrendMetric, UrlChanges } from "../urlState";
+import { splitOf, UsageTrend } from "./UsageTrend";
 
 export interface UsageViewProps {
   state: LoadedPage<"usage">;
@@ -62,50 +47,6 @@ export interface UsageViewProps {
 
 /** Days to one decimal: the month's days left and the projection's rate days are fractions of a day. */
 const fmtDays = (n: number): string => String(Math.round(n * 10) / 10);
-
-/** The values of one split in a series bucket; empty when the bucket has none. */
-function splitOf(b: SeriesBucket, dim: string): Record<string, SplitValue> {
-  const v = b[dim];
-  return typeof v === "object" ? v : {};
-}
-
-function autoTrendDim(f: FilterState | undefined): ApiDim {
-  if (f?.callerKey && !f.model) return "model";
-  if (f?.model && !f.callerKey) return "callerKey";
-  if (f?.provider && !f.account) return "account";
-  if (f?.account && !f.callerKey) return "callerKey";
-  if (f?.agent && !f.model) return "model";
-  return "callerKey";
-}
-
-/** The trend ranking's hovered series. It has a store of its own, as the tooltip has (tooltip.tsx), so a hover
- *  re-renders only the chart and not the whole view. */
-function seriesHoverStore() {
-  let current: string | null = null;
-  const listeners = new Set<() => void>();
-  return {
-    get: () => current,
-    set(next: string | null) {
-      if (next === current) return;
-      current = next;
-      for (const fn of listeners) fn();
-    },
-    subscribe(fn: () => void) {
-      listeners.add(fn);
-      return () => {
-        listeners.delete(fn);
-      };
-    },
-  };
-}
-
-function TrendChart({
-  hover,
-  ...props
-}: { hover: ReturnType<typeof seriesHoverStore> } & React.ComponentProps<typeof BarStackChart>) {
-  const highlight = useSyncExternalStore(hover.subscribe, hover.get);
-  return <BarStackChart {...props} highlightSeries={highlight} />;
-}
 
 /** A label and its figure on one line: a tile's sub-line wraps between pairs, never inside one. */
 function Kv({ label, bad, children }: { label: string; bad?: boolean; children: React.ReactNode }) {
@@ -179,87 +120,10 @@ export function UsageView({
   onHideTip,
 }: UsageViewProps) {
   const [keySearch, setKeySearch] = useState("");
-  const [hover] = useState(seriesHoverStore);
 
   const d = state.data;
   const k = d.kpi;
   const c = d.compare;
-  const commonDim = trendDim || autoTrendDim(state.filter);
-  const curDim: FilterKey = d.trend?.dim || commonDim;
-
-  const groupsOf = (dim: ApiDim): SplitRow[] =>
-    ({
-      callerKey: d.keys,
-      model: d.models,
-      provider: d.providers,
-      account: d.accounts,
-      agent: d.agents,
-    })[dim];
-
-  const { top, rest, slotOf, stacks, labelOf } = useMemo(() => {
-    const baseOrder: string[] = d.trend ? [] : d.order[commonDim] || [];
-    const list = d.trend?.items || groupsOf(commonDim);
-    const ranked = list.filter((x) => x[trendMetric] > 0).sort((a, b) => b[trendMetric] - a[trendMetric]);
-    const topItems = ranked.slice(0, 8);
-    const slotMap = new Map<string, number>();
-    const used = new Set<number>();
-    for (const x of topItems) {
-      const idx = baseOrder.indexOf(x.id);
-      if (idx >= 0 && idx < 8 && !used.has(idx)) {
-        slotMap.set(x.id, idx);
-        used.add(idx);
-      }
-    }
-    let nextSlot = 0;
-    for (const x of topItems) {
-      if (slotMap.has(x.id)) continue;
-      while (used.has(nextSlot)) nextSlot++;
-      slotMap.set(x.id, nextSlot);
-      used.add(nextSlot);
-    }
-
-    const nameMap = new Map<string, string>(list.map((x) => [x.id, x.name]));
-    for (const x of optionsOf(state.lists, curDim)) {
-      if (!nameMap.has(x.id)) nameMap.set(x.id, x.name);
-    }
-    const labelFn = (id: string) => {
-      if (id === OTHER) return t("Other");
-      const name = nameMap.get(id) || id.slice(0, 8);
-      return curDim === "account" ? accountLabel(id, name) : name;
-    };
-
-    const stackBuckets: BarStackBucket[] = d.buckets.map((b) => {
-      const parts: { id: string; slot: number; v: number }[] = [];
-      const split = splitOf(b, curDim);
-      let sum = 0;
-      for (const x of topItems) {
-        const v = split[x.id]?.[trendMetric] || 0;
-        if (v > 0) {
-          parts.push({ id: x.id, slot: slotMap.get(x.id) ?? 0, v });
-          sum += v;
-        }
-      }
-      const other = Math.max(0, (b[trendMetric] || 0) - sum);
-      if (other > (b[trendMetric] || 0) * 1e-6 && other > 0) {
-        parts.push({ id: OTHER, slot: -1, v: other });
-      }
-      return { time: b.time, total: b[trendMetric] || 0, parts };
-    });
-
-    return {
-      top: topItems,
-      rest: ranked.slice(8),
-      slotOf: slotMap,
-      stacks: stackBuckets,
-      labelOf: labelFn,
-    };
-  }, [d, commonDim, curDim, trendMetric, state.lists]);
-
-  const totalTrendVal = d.kpi[trendMetric] || 0;
-  const restTrendVal = rest.reduce((s, x) => s + x[trendMetric], d.trend?.rest[trendMetric] || 0);
-  const restCount = rest.length + (d.trend?.rest.count || 0);
-  const trendEmpty = !stacks.some((s) => s.total > 0);
-
   const vsPill = (
     now: number,
     prev: number | null | undefined,
@@ -386,7 +250,10 @@ export function UsageView({
               <PopKv label={t("Avg cost per request")}>{fmtMoney(k.avgCost)}</PopKv>
               {d.month.projected > 0 && (
                 <>
-                  <PopKv label={t("Month-end")}>≈ {fmtMoney(d.month.projected)}</PopKv>
+                  <PopKv label={t("Month-end")}>
+                    ≈ {fmtMoney(d.month.projected)}
+                    {d.month.range && ` (${usualRangeText("cost", d.month.range)})`}
+                  </PopKv>
                   <PopNote>
                     {t(
                       "{spent} so far this month; the {left} {left:day|days} left at {rate} a day, the average of the last {days} {days:day|days}",
@@ -397,6 +264,8 @@ export function UsageView({
                         days: fmtDays(d.month.rateDays),
                       },
                     )}
+                    {d.month.range &&
+                      ` ${t("Half of the projections made so for as many days ahead came true within the range in brackets.")}`}
                   </PopNote>
                 </>
               )}
@@ -552,139 +421,17 @@ export function UsageView({
         </KpiTile>
       </div>
 
-      <Card
-        className="trend-card"
-        head={
-          <>
-            <b>{t("Usage trend & breakdown")}</b>
-            <CardNote
-              text={t(
-                "Click a bar to drill into that period; hover an item on the right to highlight its bar segments",
-              )}
-            />
-            <span className="grow head-break" />
-            <SegGroup
-              items={TREND_METRICS.map((id) => [id, t(TREND_METRIC_NAMES[id])] as const)}
-              current={trendMetric}
-              onSelect={(v) => onChangeTrend({ metric: v })}
-            />
-            <SegGroup
-              items={TREND_DIMS.map(([id, name]) => [id, t(name)] as const)}
-              current={curDim}
-              onSelect={(v) => onChangeTrend({ dim: v })}
-            >
-              <button
-                type="button"
-                className={`opt${d.trend ? " on" : ""}`}
-                aria-pressed={Boolean(d.trend)}
-                aria-haspopup="listbox"
-                title={t("Break down by another dimension")}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => onOpenPicker("trend", e.currentTarget)}
-              >
-                {d.trend ? t(DIM_NAMES[d.trend.dim]) : t("More")}
-                <ChevronIcon />
-              </button>
-            </SegGroup>
-          </>
-        }
-      >
-        <div className={trendEmpty ? undefined : "trend-split"}>
-          <div>
-            <TrendChart
-              id="trend"
-              height={300}
-              stacks={stacks}
-              metric={trendMetric}
-              hourly={d.bucket === "hour"}
-              label={labelOf}
-              drillable={d.buckets.length > 1}
-              hover={hover}
-              empty={k.calls ? t("No data") : t("No requests in this time range")}
-              imageTitle={`${t("Usage trend & breakdown")} · ${fmtRangeName(state.filter)}`}
-              onDrill={onDrillTime}
-              onShowTip={onShowTip}
-              onHideTip={onHideTip}
-            />
-          </div>
-          {!trendEmpty && (
-            <div className="ranking" id="trend-ranking" onMouseLeave={() => hover.set(null)}>
-              {top.length === 0 ? (
-                <span className="faint">{t("No data")}</span>
-              ) : (
-                <>
-                  {top.map((x) => {
-                    const slot = slotOf.get(x.id) ?? 0;
-                    const val = x[trendMetric] || 0;
-                    const share = totalTrendVal ? val / totalTrendVal : 0;
-                    const seriesCol = `var(--s${slot + 1})`;
-                    return (
-                      <div
-                        key={x.id}
-                        className="quota"
-                        data-series={x.id}
-                        onMouseEnter={() => hover.set(x.id)}
-                        onFocus={() => hover.set(x.id)}
-                        onBlur={() => hover.set(null)}
-                        {...pressable(() => onGo({ [curDim]: filterValueOf(x.id) }))}
-                      >
-                        <div
-                          className="quota-labels"
-                          title={`${fmtMoney(x.cost)} · ${t("{n} req", { n: fmtCount(x.calls) })} · ${fmtCompact(x.tokens)} ${t("Tokens")}${x.errors ? ` · ${t("Failed requests: {n}", { n: fmtCount(x.errors) })}` : ""}`}
-                        >
-                          <span
-                            className="quota-name"
-                            title={x.extra ? `${dimTip(curDim, x, true)} ${x.extra}` : dimTip(curDim, x)}
-                          >
-                            <i className="dot" style={{ background: seriesCol }} />
-                            <span style={{ color: "var(--fg)", fontWeight: 500 }}>
-                              {dimName(curDim, x, Boolean(x.extra))}
-                            </span>
-                            {x.extra && (
-                              <>
-                                {" "}
-                                <span className="faint">{x.extra}</span>
-                              </>
-                            )}
-                          </span>
-                          <span className="quota-n">
-                            {fmtMetric(trendMetric, val)} <span className="faint">{fmtPct(share, 0)}</span>
-                          </span>
-                        </div>
-                        <div className="quota-track">
-                          <i style={{ width: `${share * 100}%`, background: seriesCol }} />
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {restCount > 0 && restTrendVal > 0 && (
-                    <div className="quota other" data-series={OTHER} onMouseEnter={() => hover.set(OTHER)}>
-                      <div className="quota-labels">
-                        <span className="quota-name">
-                          <i className="dot" style={{ background: "var(--other)" }} />
-                          {t("Other ({n})", { n: restCount })}
-                        </span>
-                        <span className="quota-n">
-                          {fmtMetric(trendMetric, restTrendVal)}{" "}
-                          <span className="faint">{fmtPct(totalTrendVal ? restTrendVal / totalTrendVal : 0, 0)}</span>
-                        </span>
-                      </div>
-                      <div className="quota-track">
-                        <i
-                          style={{
-                            width: `${(totalTrendVal ? restTrendVal / totalTrendVal : 0) * 100}%`,
-                            background: "var(--other)",
-                          }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      </Card>
+      <UsageTrend
+        state={state}
+        metric={trendMetric}
+        pickedDim={trendDim}
+        onChange={onChangeTrend}
+        onDrillTime={onDrillTime}
+        onGo={onGo}
+        onOpenPicker={onOpenPicker}
+        onShowTip={onShowTip}
+        onHideTip={onHideTip}
+      />
 
       {d.key ? (
         <KeyDetailSection keyDetail={d.key} onGo={onGo} onOpenSettings={onOpenSettings} />

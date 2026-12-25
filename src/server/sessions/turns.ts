@@ -2,6 +2,7 @@
 import type { CauseId } from "../../shared/causes.ts";
 import { filterValueOf } from "../../shared/filters.ts";
 import type { SessionAgents, SessionHead, SessionQuestions, SessionTurn } from "../../shared/session.ts";
+import type { TimeWindow } from "../../shared/types.ts";
 import type { Ledger, RowTable } from "../ledger.ts";
 import { UNPRICED } from "../ledger.ts";
 import { answeredByOther, DIMENSIONS, EVERY, eachRow, isProbe, upKeyLabel } from "../stats.ts";
@@ -60,10 +61,10 @@ function turnOf(tb: RowTable, i: number): LedgerTurn {
   };
 }
 
-/** Every request of session `id` the ledger keeps, oldest first. */
-export function sessionTurns(ledger: Ledger, id: string): LedgerTurn[] {
+/** Every request of session `id` the ledger keeps, or of those within `win`, oldest first. */
+export function sessionTurns(ledger: Ledger, id: string, win: TimeWindow = EVERY): LedgerTurn[] {
   const out: LedgerTurn[] = [];
-  eachRow(ledger, EVERY, { session: filterValueOf(id) }, (tb, i) => {
+  eachRow(ledger, win, { session: filterValueOf(id) }, (tb, i) => {
     if (!isProbe(tb, i)) out.push(turnOf(tb, i));
   });
   out.sort((a, b) => a.time - b.time);

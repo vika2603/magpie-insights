@@ -184,6 +184,37 @@ export async function joinedLines(
   return { all, joined: known.joined.map((at) => (at === null ? null : turns[at])), uncertain: known.uncertain };
 }
 
+/** Requests of an agent's read for what it was asked first: it may send a few by itself before it. */
+const FIRST_READS = 8;
+
+/**
+ * The first of the recorded requests `lines` that the session's agent `subagent` ("" for the main one) sent, one after
+ * another until `enough` says so. `turns` are the ledger's rows of the session around them.
+ */
+export async function readFirst(
+  lines: readonly LineRef[],
+  turns: readonly LedgerTurn[],
+  subagent: string,
+  enough: (rec: RawRecord) => boolean,
+): Promise<void> {
+  const reader = new LineReader();
+  try {
+    let own = lines;
+    if (subagent) {
+      const { rows } = await joinRecords(lines, turns, async (k) =>
+        featuresOf(await reader.record(lines[k], { keepBytes: 0 })),
+      );
+      own = lines.filter((_, k) => rows[k]?.subagent === subagent);
+    }
+    for (const line of own.slice(0, FIRST_READS)) {
+      const rec = await reader.record(line);
+      if (rec && enough(rec)) return;
+    }
+  } finally {
+    await reader.close();
+  }
+}
+
 /**
  * The session's recorded requests of `agent`: a subagent's id, or "" for the main agent. A recording does not tell
  * which agent sent a request, so the ledger row joined to it tells (its `subagent`); a request without a row is taken

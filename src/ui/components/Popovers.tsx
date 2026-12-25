@@ -333,7 +333,7 @@ function ListPickerPop({
     const items: PickerItem[] = slots.more.map((k) => ({
       value: k,
       name: dimLabel(k),
-      sub: filterText(filterParam(f, k), valueName(state.lists, k)),
+      sub: filterText(filterParam(f, k), valueName(state, k)),
     }));
     return { placeholder: t("Select filter dimension"), current: "", items, pick: null };
   }, [name, state, slots, aiModel, aiModels, aiFacts, aiModelInUse, aiEffort, aiThreads, activeThreadId]);
@@ -523,7 +523,7 @@ function FilterPickerPop({
   // Values in the filter but not among the options (older than the lists' 90 days, or typed into the
   // URL) are listed first so that they can be taken out. An account is listed by its alias and found
   // by its own name too.
-  const names = state.names;
+  const { names, named: heldNames } = state;
   const items = useMemo((): PickerItem[] => {
     const named = (x: PickerItem): PickerItem => {
       const shown = name === "account" ? accountName(names, x.value, x.name, Boolean(x.sub)) : x.name;
@@ -533,13 +533,13 @@ function FilterPickerPop({
       named({ value: x.id, name: x.name, sub: x.extra || "" }),
     );
     const known = new Set(listed.map((x) => x.value));
-    const nameOf = valueName(lists, name);
+    const nameOf = valueName({ lists, named: heldNames }, name);
     // Not listed, an account has no name but its id.
     const extra = (initial?.values || [])
       .filter((v) => !known.has(v))
       .map((v) => named({ value: v, name: name === "account" ? v : nameOf(v) }));
     return [...extra, ...listed];
-  }, [lists, name, initial, names]);
+  }, [lists, name, initial, names, heldNames]);
 
   const shown = useMemo(() => matchItems(items, query), [query, items]);
   const { active, setActive, listRef, onArrow } = useActiveRow(shown.length, 0);

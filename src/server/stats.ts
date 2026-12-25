@@ -111,6 +111,12 @@ const providerOf = (tb: RowTable, i: number): string => tb.providerName.at(i) ||
 export const gatewayKeyName = (id: string, name: string): string =>
   id ? name || id.slice(0, 8) : t("(no gateway key)");
 
+/** A row's session in a line: its name, else its folder and the start of its id. */
+function sessionText(tb: RowTable, i: number): string {
+  const session = tb.session.at(i);
+  return tb.titles.sessions.get(session) || [tb.folder(i), session.slice(0, 8)].filter(Boolean).join(" · ");
+}
+
 export const DIMENSIONS: Record<DimensionId, Dimension> = {
   callerKey: {
     label: DIM_NAMES.callerKey,
@@ -172,8 +178,9 @@ export const DIMENSIONS: Record<DimensionId, Dimension> = {
     id: (tb, i) => tb.session.at(i),
     name: (tb, i) => {
       const session = tb.session.at(i);
-      return session ? session.slice(0, 8) : t("(no session)");
+      return session ? tb.titles.sessions.get(session) || session.slice(0, 8) : t("(no session)");
     },
+    extra: (tb, i) => tb.folder(i),
   },
   // Known for the sessions magpie's trace named; see Ledger.noteFolders.
   folder: {
@@ -201,8 +208,10 @@ export const DIMENSIONS: Record<DimensionId, Dimension> = {
     id: (tb, i) => tb.subagent.at(i),
     name: (tb, i) => {
       const subagent = tb.subagent.at(i);
-      return subagent ? subagent.slice(0, 8) : t("(main agent)");
+      return subagent ? tb.titles.subagents.get(subagent) || subagent.slice(0, 8) : t("(main agent)");
     },
+    // The session it was started in, which tells what it was for where its own name does not.
+    extra: (tb, i) => (tb.subagent.at(i) ? sessionText(tb, i) : ""),
   },
   tier: {
     label: DIM_NAMES.tier,

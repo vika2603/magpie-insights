@@ -94,6 +94,8 @@ export interface SessionReaderOptions {
   sessions: MagpieSessions;
   asked?: AskedReader;
   sources: Pick<SessionSources, "recordings" | "settingsFile">;
+  /** The index of the recordings, when others read them too. */
+  index?: RecordingIndex;
 }
 
 type Failure = { status: number; body: { error: string; code?: string } };
@@ -224,7 +226,7 @@ const withMidTurn = (parts: SessionPart[], asked: readonly Asked[]): SessionPart
  * index and the joins.
  */
 export function createSessionReader(o: SessionReaderOptions): SessionReader {
-  const index = new RecordingIndex(o.sources.recordings);
+  const index = o.index ?? new RecordingIndex(o.sources.recordings);
   const joins: JoinCache = new Map();
   const readAsked = o.asked ?? createAskedReader();
 

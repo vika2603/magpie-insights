@@ -166,6 +166,10 @@ test("filters: a value is named by its option, an unknown one by its id, and a s
   assert.equal(filterValueName(lists, "model")("m9"), "m9");
   assert.equal(filterValueName(undefined, "provider")("claude"), "claude");
   assert.equal(filterValueName(lists, "session")("sess-1234567890abcdef"), "sess-123");
+  const named = { "sess-1234567890abcdef": "Mend the net", "sub-1": "Find the leak" };
+  assert.equal(filterValueName(lists, "session", null, named)("sess-1234567890abcdef"), "Mend the net");
+  assert.equal(filterValueName(undefined, "subagent", null, named)("sub-1"), "Find the leak");
+  assert.equal(filterValueName(undefined, "subagent", null, named)("sub-2"), "sub-2");
 });
 
 test("filters: the AI snapshot names every value of a list and marks values left out", () => {

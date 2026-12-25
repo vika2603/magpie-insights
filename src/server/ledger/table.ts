@@ -300,6 +300,13 @@ export type KeyNames = ReadonlyMap<string, ReadonlyMap<string, string>>;
 /** Project folder of each session, by session id. */
 export type Folders = ReadonlyMap<string, string>;
 
+/** What sessions are called and what subagents were started to do, by id; one without a name is absent. */
+export interface Titles {
+  readonly sessions: ReadonlyMap<string, string>;
+  readonly subagents: ReadonlyMap<string, string>;
+}
+export const NO_TITLES: Titles = { sessions: new Map(), subagents: new Map() };
+
 /**
  * Rows of the ledger by column, in ascending time order. `n` rows are in use; columns may hold more
  * (`cap`). A column array is replaced when the table grows or a column widens, so read it from the
@@ -372,6 +379,8 @@ export class RowTable {
   /** Project folders of sessions; see folder(). */
   folders: Folders = new Map();
   private folderOf = (session: string): string => this.folders.get(session) || "";
+  /** Names of sessions and subagents; the ids stand for those without one. */
+  titles: Titles = NO_TITLES;
   /** magpie's date and hour per quarter hour: every UTC offset is a multiple of 15 minutes. */
   slots = new Map<number, Slot>();
   /** Hour keys by day id × 24 + hour. */

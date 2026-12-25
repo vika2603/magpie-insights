@@ -787,6 +787,8 @@ interface PageBase {
   /** Today's entry of `days` as it stands now, in every answer while today has requests. */
   today?: DayOption;
   lists?: FilterOptions;
+  /** Names of the sessions and subagents the filters hold, by id, where they have any. */
+  named?: Record<string, string>;
   /** Names of magpie's accounts; JSON answers leave them out while the page has their version. */
   names?: AccountNames;
   error?: string;

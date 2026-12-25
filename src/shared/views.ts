@@ -10,6 +10,7 @@ import type {
   RecordColumn,
   RecordKind,
   SessionColumn,
+  TrendMetric,
   ViewId,
 } from "./constants.ts";
 import type { HubData } from "./hub.ts";
@@ -214,6 +215,9 @@ export interface NamedStat {
 /** A ranking row whose name has a second part, such as an account's provider. */
 export type NamedExtraStat = NamedStat & { extra: string };
 
+/** A value the usage trend ranks: with a second part of its name, and the session a subagent was started in. */
+export type TrendItem = NamedStat & { extra?: string; session?: string };
+
 export type UsageKeyRow = NamedStat &
   Pick<Stat, "avgCost" | "hitRate" | "rejected"> & {
     prevCost: number | null;
@@ -291,15 +295,59 @@ export interface MonthProjection {
   daysLeft: number;
   /** `spent` plus `dailyRate` for each day left. */
   projected: number;
+  /**
+   * The range half of the projections made so for as many days ahead came true in, by the ledger's own past; absent
+   * where it has too little of one.
+   */
+  range?: { lo: number; hi: number };
 }
+
+/** Where a value usually lies: the median of the days before, and the range four in five of them fall in. */
+export interface UsualRange {
+  lo: number;
+  mid: number;
+  hi: number;
+}
+
+/** What is usual for a bucket of the trend, with the range the middle half of the days before fall in. */
+export interface UsualBand extends UsualRange {
+  from: number;
+  to: number;
+}
+
+/** What is usual for Usage's range and filters, by the days before (views/usual.ts). */
+export interface UsageUsual {
+  /** How many days before have a say in the range as a whole, or at most in each bucket. */
+  days: number;
+  /** The usual range of each of the trend's buckets, then of `ahead`; null where too few days before it have a say. */
+  buckets: Record<TrendMetric, (UsualBand | null)[]>;
+  /** The hours of today still to come. */
+  ahead: string[];
+  /** For a range within a day: its total by the same time on the days before, and on how many of them it was less. */
+  total?: Record<TrendMetric, UsualRange & { below: number }>;
+  /** For today: what it comes to by its end, its rest going as on the days before. */
+  day?: Record<TrendMetric, UsualRange>;
+  /**
+   * For a range within a day: the usual range of each value a split draws, by dimension and id; null for a value without
+   * any use on those days, none for one used on too few.
+   */
+  items?: Partial<Record<DimensionId, Record<string, Record<TrendMetric, UsualRange> | null>>>;
+}
+
+/** The share of the cost whose few makers are counted (TrendSplit.core). */
+export const CORE_SHARE = 0.8;
 
 /** The trend chart's split by a dimension other than the five Usage always has (`trend` parameter). */
 export interface TrendSplit {
   dim: FilterKey;
   /** The values `buckets` carry, with their totals in the range. */
-  items: NamedExtraStat[];
+  items: TrendItem[];
   /** The other values: how many, and their totals. */
   rest: { count: number; cost: number; calls: number; tokens: number };
+  /** Of a split by session: how many there are, and how few of them make up CORE_SHARE of the cost. */
+  core?: { count: number; few: number };
+  /** Of a split by subagent: how many there are, their cost, the sessions they are of, and the one with most of it. */
+  subagents?: { count: number; cost: number; sessions: number; top: { id: string; name: string; cost: number } };
 }
 
 export interface UsageData {
@@ -325,6 +373,8 @@ export interface UsageData {
   days: number | null;
   month: MonthProjection;
   trend?: TrendSplit;
+  /** Absent where too few days before the range have a say. */
+  usual?: UsageUsual;
   open?: KeyBreakdown;
   /** Every key's breakdown for expanding its row without a reload; floats are rounded to 6 significant digits. */
   keyBreakdowns?: Record<string, KeyBreakdownBrief>;

@@ -4,6 +4,7 @@ import type { DimensionId, FilterKey } from "../../shared/constants.ts";
 import { DAY, FILTERS, NONE_KEY, SPLITS } from "../../shared/constants.ts";
 import { onlyFilterValue } from "../../shared/filters.ts";
 import type { FilterState, Stat, TimeWindow } from "../../shared/types.ts";
+import { CORE_SHARE } from "../../shared/views.ts";
 import { CostSum, costInto } from "../cost.ts";
 import { BIG_WRITE } from "../ledger/rollup.ts";
 import type { LedgerReader, RowTable } from "../ledger.ts";
@@ -12,6 +13,7 @@ import {
   add,
   collectLatency,
   DIMENSIONS,
+  EVERY,
   emptyAcc,
   filterRows,
   finish,
@@ -25,7 +27,7 @@ import type { DayClock } from "../util.ts";
 import { addDays, dayStart, localDate, localStamp } from "../util.ts";
 import { previousWindow } from "./baseline.ts";
 import { eventOf, gatewayKeys, isAnomaly, oneOf, sig } from "./common.ts";
-import { filtersOf } from "./filter.ts";
+import { dayOptions, filtersOf } from "./filter.ts";
 import type {
   BigWrite,
   FilterValues,
@@ -37,25 +39,69 @@ import type {
   NamedStat,
   SeriesOrder,
   ShareStat,
+  TrendSplit,
   UsageData,
   ViewContext,
 } from "./types.ts";
+import { quantile, usualOf, usualSpan } from "./usual.ts";
 
 const MAX_SERIES = 8;
+/** Dimensions whose values are mostly new each day, so that no day before says what is usual for one. */
+const EACH_NEW: readonly DimensionId[] = ["session", "subagent"];
 
-/** magpie's full days before today that the month-end projection takes its daily rate from, with today so far. */
-const RATE_DAYS = 7;
+/**
+ * magpie's full days before today that the month-end projection takes its daily rate from, with today so far. On the
+ * past of two magpies, of 61 and 150 days, two weeks projected one to three weeks ahead closer than one week did.
+ */
+const RATE_DAYS = 14;
+/** The fewest days a rate of the past is taken from, and the fewest projections that tell how far they were off. */
+const MIN_RATE_DAYS = 7;
+const MIN_PAST = 14;
 
 /** Start of magpie's calendar month at `now`. */
 const monthStart = (clock: DayClock, now: number): number =>
   dayStart(`${localDate(0, now, clock).slice(0, 8)}01`, clock);
 
+/** Cost of each of magpie's days before `today` from the first with any use, under the filters. */
+function dailyCosts(ledger: LedgerReader, filters: FilterValues, today: string): number[] {
+  const byDay = new Map<string, number>();
+  if (Object.keys(filters).length) {
+    const sums = new Map<string, CostSum>();
+    const { tb, idx } = select(ledger.rowsFor([]), EVERY, filters);
+    for (let k = 0; k < idx.length; k++) if (isUsage(tb, idx[k])) costInto(sumAt(sums, tb.day.at(idx[k])), tb, idx[k]);
+    for (const [day, sum] of sums) byDay.set(day, sum.value());
+  } else for (const { date, cost } of dayOptions(ledger)) byDay.set(date, cost);
+  const first = [...byDay].reduce((a, [day, cost]) => (cost > 0 && day < a ? day : a), today);
+  const out: number[] = [];
+  for (let day = first; day < today; day = addDays(day, 1)) out.push(byDay.get(day) ?? 0);
+  return out;
+}
+
+/**
+ * How far projections of `ahead` days had been off, as the factor half of them were within: each day of `daily` that
+ * has as many after it is projected from by the rule monthProjection() follows. Null for too few of them.
+ */
+export function usualMiss(daily: readonly number[], ahead: number): number | null {
+  const upTo = [0];
+  for (const x of daily) upTo.push(upTo[upTo.length - 1] + x);
+  const off: number[] = [];
+  for (let day = MIN_RATE_DAYS; day + ahead <= daily.length; day++) {
+    const from = Math.max(0, day - RATE_DAYS);
+    const projected = ((upTo[day] - upTo[from]) / (day - from)) * ahead;
+    const came = upTo[day + ahead] - upTo[day];
+    if (projected > 0) off.push(came > 0 ? Math.abs(Math.log(came / projected)) : Infinity);
+  }
+  if (off.length < MIN_PAST) return null;
+  const miss = Math.exp(quantile(off, 0.5));
+  return Number.isFinite(miss) ? miss : null;
+}
+
 /**
  * Spend of magpie's current calendar month and a projection to its end: the cost so far plus, for
  * the time left, the cost per day of the last RATE_DAYS of magpie's days and today so far, or of the
- * days since the ledger's oldest when it holds fewer. A recent rate follows a change in usage sooner
- * than the month's average, and has data on the month's first days. Both windows start at the start
- * of one of magpie's days, which no rollup entry spans, so their rows need no readying.
+ * days since the ledger's oldest when it holds fewer; with the range such projections had come true in
+ * half of the time. Quantiles of the days before give no such range: tried on the same past, one meant
+ * to hold four times in five held at most two times in three with a week or more left, and at times never.
  */
 export function monthProjection(ledger: LedgerReader, filters: FilterValues, now = Date.now()): MonthProjection {
   const tb = ledger.rowsFor([]);
@@ -80,7 +126,17 @@ export function monthProjection(ledger: LedgerReader, filters: FilterValues, now
   const rateDays = Math.max(0, now - rateFrom) / DAY;
   const dailyRate = rateDays > 0 ? rateSum.value() / rateDays : 0;
   const daysLeft = Math.max(0, end - now) / DAY;
-  return { month: today.slice(0, 7), spent, dailyRate, rateDays, daysLeft, projected: spent + dailyRate * daysLeft };
+  const left = dailyRate * daysLeft;
+  const miss = left > 0 ? usualMiss(dailyCosts(ledger, filters, today), Math.max(1, Math.round(daysLeft))) : null;
+  return {
+    month: today.slice(0, 7),
+    spent,
+    dailyRate,
+    rateDays,
+    daysLeft,
+    projected: spent + left,
+    ...(miss ? { range: { lo: spent + left / miss, hi: spent + left * miss } } : {}),
+  };
 }
 
 /** The sum of `m` under `k`, added when missing. */
@@ -152,6 +208,44 @@ function chartIds(list: readonly { id: string; cost: number; calls: number; toke
     for (const x of top) ids.add(x.id);
   }
   return ids;
+}
+
+/** The session each of the subagents `ids` was started in. */
+function parentsOf({ tb, idx }: Rows, ids: ReadonlySet<string>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (let k = 0; k < idx.length; k++) {
+    const id = tb.subagent.at(idx[k]);
+    if (id && ids.has(id) && !out.has(id)) out.set(id, tb.session.at(idx[k]));
+  }
+  return out;
+}
+
+/** How few of `values`, the costliest first, make up CORE_SHARE of their cost. */
+function coreOf(values: readonly { cost: number }[]): TrendSplit["core"] {
+  const total = values.reduce((s, x) => s + x.cost, 0);
+  let few = 0;
+  for (let sum = 0; few < values.length && sum < CORE_SHARE * total; few++) sum += values[few].cost;
+  return few ? { count: values.length, few } : undefined;
+}
+
+/** What the subagents of the rows came to, and the sessions they were started in. */
+function startedIn({ tb, idx }: Rows): TrendSplit["subagents"] {
+  const ids = new Set<string>();
+  const sessions = new Map<string, { name: string; cost: CostSum }>();
+  for (let k = 0; k < idx.length; k++) {
+    const i = idx[k];
+    const subagent = tb.subagent.at(i);
+    if (!subagent || !isUsage(tb, i)) continue;
+    ids.add(subagent);
+    const id = tb.session.at(i);
+    let s = sessions.get(id);
+    if (!s) sessions.set(id, (s = { name: DIMENSIONS.subagent.extra?.(tb, i) || "", cost: new CostSum() }));
+    costInto(s.cost, tb, i);
+  }
+  const by = [...sessions].map(([id, s]) => ({ id, name: s.name, cost: s.cost.value() }));
+  const top = by.sort((a, b) => b.cost - a.cost)[0];
+  if (!top) return undefined;
+  return { count: ids.size, cost: by.reduce((s, x) => s + x.cost, 0), sessions: by.length, top };
 }
 
 /** Days in the period, for the daily average cost; "all" counts from the ledger's first row. */
@@ -284,13 +378,13 @@ function keyDetail(ctx: ViewContext, rows: Rows, gk: GatewayKeysResult): KeyDeta
 }
 
 /**
- * The ledger spans usage() reads, end exclusive: its window, the previous period, the window of the
- * series order, and magpie's month so far.
+ * The ledger spans usage() reads, end exclusive: its window, the days that say what is usual for it, the previous
+ * period, the window of the series order, and magpie's month so far.
  */
 export function usageSpans(ui: FilterState, win: TimeWindow, clock: DayClock, now: number): TimeWindow[] {
   const prev = previousWindow(ui, win, clock, now);
   const month = { start: monthStart(clock, now), end: now + 1 };
-  return [win, ...(prev ? [prev] : []), orderWindow(now), month];
+  return [win, usualSpan(win), ...(prev ? [prev] : []), orderWindow(now), month];
 }
 
 /** `open` expands one row of the key ranking; `trend` is a filter dimension to split the trend by besides SPLITS. */
@@ -456,16 +550,21 @@ export async function usage(
     account: data.accounts,
     agent: data.agents,
   };
-  const kept: [string, Set<string>][] = SPLITS.map((dim) => [dim, chartIds(lists[dim])]);
+  const kept: [DimensionId, Set<string>][] = SPLITS.map((dim) => [dim, chartIds(lists[dim])]);
   if (by) {
     const values = group(rows, by).map((g) => ({ ...rankRow(g.id, g.name, g.stat), extra: g.extra }));
     const keep = chartIds(values);
     const left = values.filter((x) => !keep.has(x.id));
+    const parents = by === "subagent" ? parentsOf(rows, keep) : null;
     const sum = (m: "cost" | "calls" | "tokens") => left.reduce((n, x) => n + x[m], 0);
     data.trend = {
       dim: by,
-      items: values.filter((x) => keep.has(x.id)),
+      items: values
+        .filter((x) => keep.has(x.id))
+        .map((x) => (parents?.has(x.id) ? { ...x, session: parents.get(x.id) } : x)),
       rest: { count: left.length, cost: sum("cost"), calls: sum("calls"), tokens: sum("tokens") },
+      ...(by === "session" ? { core: coreOf(values.filter((x) => x.id && x.cost > 0)) } : {}),
+      ...(by === "subagent" ? { subagents: startedIn(rows) } : {}),
     };
     kept.push([by, keep]);
   }
@@ -475,6 +574,18 @@ export async function usage(
       b[dim] = Object.fromEntries(Object.entries(parts).filter(([id]) => keep.has(id)));
     }
   }
+  const usual = usualOf(select(tb, usualSpan(win), filters), {
+    ui,
+    win,
+    now,
+    clock: tb.clock,
+    bucket: s.bucket,
+    times: data.buckets.map((b) => b.time),
+    shown: kpi,
+    splits: kept.flatMap(([dim, ids]) => (EACH_NEW.includes(dim) ? [] : [[dim, ids] as const])),
+    oldest: ledger.oldest,
+  });
+  if (usual) data.usual = usual;
   if (open) {
     const ka = keysMap.get(open);
     data.open = ka ? breakdownOf(ka, s.bucket, tb.clock) : emptyBreakdown(open, s.bucket);

@@ -34,7 +34,7 @@ export function useAiSnapshot({ state, ai, queryRef, share }: AiSnapshotDeps) {
     const parts = [fmtRangeName(f)];
     for (const k of FILTERS) {
       if (!f?.[k]) continue;
-      parts.push(filterCondition(t(DIM_NAMES[k]), f[k], valueName(state.lists, k)));
+      parts.push(filterCondition(t(DIM_NAMES[k]), f[k], valueName(state, k)));
     }
     return parts.join(" · ");
   }, [state]);

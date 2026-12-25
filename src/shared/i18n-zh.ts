@@ -578,6 +578,46 @@ export const ZH: Record<string, string> = {
   Key: "Key",
   "Key × model": "Key × 模型",
   "Estimated cost": "估算费用",
+  "{value} so far, above the usual {range} by this time; {below} of the {days} days before had less.":
+    "到现在 {value}，高于平时同一时刻的 {range}；前 {days} 天里有 {below} 天比这少。",
+  "{value} so far, below the usual {range} by this time; {below} of the {days} days before had less.":
+    "到现在 {value}，低于平时同一时刻的 {range}；前 {days} 天里有 {below} 天比这少。",
+  "{value} so far, within the usual {range} by this time; {below} of the {days} days before had less.":
+    "到现在 {value}，在平时同一时刻的 {range} 之内；前 {days} 天里有 {below} 天比这少。",
+  "{value}, above the usual {range} for these hours; {below} of the {days} days before had less.":
+    "共 {value}，高于平时同一时段的 {range}；前 {days} 天里有 {below} 天比这少。",
+  "{value}, below the usual {range} for these hours; {below} of the {days} days before had less.":
+    "共 {value}，低于平时同一时段的 {range}；前 {days} 天里有 {below} 天比这少。",
+  "{value}, within the usual {range} for these hours; {below} of the {days} days before had less.":
+    "共 {value}，在平时同一时段的 {range} 之内；前 {days} 天里有 {below} 天比这少。",
+  "Most of it is {name}: {value}, usually about {usual}.": "多出来的主要是 {name}：{value}，平时约 {usual}。",
+  "Most of it is {name}: {value}, not used in the days before.": "多出来的主要是 {name}：{value}，前些天没有用过。",
+  "If the rest of the day goes as usual, it comes to {range}.": "后面照平时走的话，全天会到 {range}。",
+  "None of the {days} days came to more than usual.": "这 {days} 天都没有高于平时。",
+  "{n} of {days} days came to more than usual: {list}.": "{days} 天里有 {n} 天高于平时：{list}。",
+  "{n} of {days} days came to more than usual: {list} and {more} more.":
+    "{days} 天里有 {n} 天高于平时：{list}，另有 {more} 天。",
+  "Grey: the middle half of the {days} days before, in the same hour; dashes: their middle. A mark stands over a bar above four in five of them.":
+    "灰色：前 {days} 天的同一小时里，居中的一半落在这个范围；虚线：中间值。柱子上方的三角表示高出平时范围。",
+  "Grey: the middle half of the {days} days before each day; dashes: their middle. A mark stands over a bar above four in five of them.":
+    "灰色：每一天之前的 {days} 天里，居中的一半落在这个范围；虚线：中间值。柱子上方的三角表示高出平时范围。",
+  "middle {value}": "中间值 {value}",
+  "Usually (middle half)": "平时（居中的一半）",
+  "{n} subagents came to {cost} ({share}) in {sessions} sessions, {top} of it in “{name}”.":
+    "{n} 个子 Agent 共 {cost}（{share}），来自 {sessions} 个会话，其中 {top} 来自「{name}」。",
+  "{n} {n:subagent|subagents} came to {cost} ({share}), all in the session “{name}”.":
+    "{n} 个子 Agent 共 {cost}（{share}），都来自会话「{name}」。",
+  "{few} of the {count} sessions make up {share} of the cost.": "{count} 个会话里，{few} 个占了 {share} 的费用。",
+  Usually: "平时",
+  "above usual": "高于平时",
+  "Not used in the days before": "前些天没有用过",
+  "Usually {range} by this time": "平时同一时刻 {range}",
+  "Open the session: {name}": "打开会话：{name}",
+  "Cost against the usual": "费用与平时相比",
+  " ({range}, where half of the projections made so for as many days ahead came true)":
+    "（{range}：以往同样天数的推算有一半落在这个范围）",
+  "Half of the projections made so for as many days ahead came true within the range in brackets.":
+    "括号里的范围：以往用同样方法推算同样天数，有一半落在其中。",
   "All accounts": "全部账号",
   "Cooling down": "冷却中",
   "Avg cost per request": "单次均价",

@@ -57,6 +57,7 @@ import { answeredByOtherText, eventText, needLink, needText } from "./hubText.ts
 import { t } from "./i18n.ts";
 import { threadNeeds } from "./needs.ts";
 import type { AiThreadSummary, FilterState } from "./types.ts";
+import { splitText, usualRangeText, usualReading } from "./usualText.ts";
 import type {
   AccountsData,
   AnalysisData,
@@ -64,6 +65,7 @@ import type {
   FailuresData,
   FilterOptions,
   KeyLimitForecast,
+  MonthProjection,
   RequestsData,
   UsageData,
   ViewData,
@@ -82,6 +84,8 @@ export interface ViewportInput {
   lists?: FilterOptions;
   /** Names of magpie's accounts, which name accounts by their alias. */
   names?: AccountNames;
+  /** Names of the sessions and subagents the filters hold, by id. */
+  named?: Record<string, string>;
   data?: ViewData;
   /** How the analysis page shows its cells: values, or shares of their row or column (its page-only `share` key). */
   share?: string | null;
@@ -161,10 +165,12 @@ function headOf(state: ViewportInput) {
   for (const k of FILTERS) {
     const value = f?.[k];
     if (!value) continue;
-    const nameOf = filterValueName(state.lists, k, state.names);
-    // The AI acts on an account by a reference, which its alias alone may not give.
+    const nameOf = filterValueName(state.lists, k, state.names, state.named);
+    // The AI acts on an account by a reference, and on a session by its id, which their names alone do not give.
     const ownName = filterValueName(state.lists, k, null);
-    const condition = k === "account" ? (id: string) => accountForAi(state.names, id, ownName(id)) : nameOf;
+    let condition = nameOf;
+    if (k === "account") condition = (id) => accountForAi(state.names, id, ownName(id));
+    else if (state.named) condition = (id) => (state.named?.[id] ? `${nameOf(id)} (${id})` : nameOf(id));
     activeFilters.push(filterCondition(t(DIM_NAMES[k]), value, condition));
     if (pills.length < 5) pills.push(filterText(value, nameOf));
   }
@@ -183,7 +189,15 @@ interface ViewSnapshot {
   suggestions: ViewportSuggestion[];
 }
 
-function usageSnapshot(d: UsageData, { names }: ViewportInput): ViewSnapshot {
+/** The range the month's projection is worth, after the line that states it; "" without one. */
+const monthRangeText = ({ range }: MonthProjection): string =>
+  range
+    ? t(" ({range}, where half of the projections made so for as many days ahead came true)", {
+        range: usualRangeText("cost", range),
+      })
+    : "";
+
+function usageSnapshot(d: UsageData, { names, filter }: ViewportInput): ViewSnapshot {
   const lines: string[] = [];
   const k = d.kpi;
   const unpriced = k.unpriced ? t(", {n} unpriced {n:request|requests} not included", { n: fmtCount(k.unpriced) }) : "";
@@ -259,9 +273,14 @@ function usageSnapshot(d: UsageData, { names }: ViewportInput): ViewSnapshot {
           days: p.rateDays.toFixed(1),
           projected: fmtMoney(p.projected),
         },
-      )}`,
+      )}${monthRangeText(p)}`,
     );
   }
+  const models = d.models.map(({ id, name, cost }) => ({ id, name, value: cost }));
+  const reading = usualReading(d, filter?.range, "cost", "model", models);
+  if (reading) lines.push(`- ${t("Cost against the usual")}: ${[reading.main, ...reading.more].join(" ")}`);
+  const split = splitText(d);
+  if (split) lines.push(`- ${split}`);
   if (d.buckets.length) {
     const nonZero = d.buckets.filter((b) => (b.cost || 0) > 0 || (b.calls || 0) > 0);
     const peak = [...nonZero].sort((a, b) => (b.cost || 0) - (a.cost || 0)).slice(0, 5);
@@ -464,7 +483,7 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
         days: u.month.rateDays.toFixed(1),
         projected: fmtMoney(u.month.projected),
       },
-    )}`,
+    )}${monthRangeText(u.month)}`,
   );
   if (u.kpi.unpriced)
     lines.push(`- ${t("{n} unpriced {n:request|requests} not counted", { n: fmtCount(u.kpi.unpriced) })}`);

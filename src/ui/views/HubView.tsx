@@ -23,6 +23,7 @@ import {
 import { t } from "../../shared/i18n";
 import { needsDanger, threadNeeds } from "../../shared/needs";
 import type { AiThreadSummary, FilterState, LoadedPage, VisualChart, VisualDataPoint } from "../../shared/types";
+import { usualRangeText } from "../../shared/usualText";
 import { accountLabel, accountTip, pageNames } from "../accountNames";
 import { ChartBody, useChartHover } from "../components/ChartView";
 import { TabIcon } from "../components/Controls";
@@ -538,7 +539,7 @@ function UsagePanel({
     ),
     subtitle: t("This month {spent} · Month-end ≈ {cost}", {
       spent: fmtMoney(u.month.spent),
-      cost: fmtMoney(u.month.projected),
+      cost: u.month.range ? usualRangeText("cost", u.month.range) : fmtMoney(u.month.projected),
     }),
   };
   const { hoverIdx, setHoverIdx, note } = useChartHover(trend);

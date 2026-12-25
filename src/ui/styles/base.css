@@ -14,6 +14,7 @@
   --s8: var(--red);
   --s9: var(--amber);
   --other: var(--faint);
+  --usual: color-mix(in srgb, var(--fg) 8%, transparent);
   --seq: var(--accent);
 
   --nav-bg: var(--bg);

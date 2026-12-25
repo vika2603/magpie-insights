@@ -89,6 +89,10 @@ export type ApiDim = (typeof API_DIMS)[number];
 /** Dimensions that can split a time series. */
 export const SPLITS = API_DIMS;
 
+/** The metrics the usage trend is switched between. */
+export const TREND_METRICS = ["cost", "calls", "tokens"] as const;
+export type TrendMetric = (typeof TREND_METRICS)[number];
+
 /** Time-only dimensions available for grouping and pivots in addition to the filters. */
 export const TIME_DIMS = ["day", "week", "hour", "hourOfDay", "weekday"] as const;
 export type DimensionId = FilterKey | (typeof TIME_DIMS)[number];

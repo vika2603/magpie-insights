@@ -58,13 +58,16 @@ import { currentNames } from "./lookup.ts";
 import type { MagpieSource } from "./magpie.ts";
 import { ApiError, Magpie, TextError } from "./magpie.ts";
 import { uiBuild } from "./page.ts";
+import { RecordingIndex } from "./recordings.ts";
 import { createAskedReader } from "./sessions/asked.ts";
 import { createMagpieSessions } from "./sessions/magpie.ts";
+import { createNamer } from "./sessions/names.ts";
 import { headOf, sessionTurns } from "./sessions/turns.ts";
 import { createSessionReader, defaultSessionSources, type SessionSources } from "./sessions.ts";
 import { MAX_PANELS, panelFigures, parsePageQuery, showDashboard } from "./tools/index.ts";
 import { debugFallback, errorCode, localDate, safeErrorMessage } from "./util.ts";
 import { buildCopyPacket, dayOptions, filterOptions, filtersOf, parseFilter, viewContext } from "./views/index.ts";
+import { listedIds, shownIds } from "./views/shown.ts";
 
 /** What replaces the ledger and AI threads after the settings point to another magpie. */
 export interface UrlChangeResult {
@@ -347,7 +350,17 @@ export function createOps(options: OpsOptions): Ops {
   const sessions = createMagpieSessions({ bin: sources.bin, magpie });
   const chatTitle = (id: string): string => aiStore.titleOf(id);
   const sessionsSource = { sessions, showText, chatTitle, asked: createAskedReader() };
-  const readSession = createSessionReader({ magpie, ledger: () => ledger, sources, ...sessionsSource });
+  const index = new RecordingIndex(sources.recordings);
+  const readSession = createSessionReader({ magpie, ledger: () => ledger, sources, index, ...sessionsSource });
+  const { settingsFile } = sources;
+  const namer = createNamer({ ledger: () => ledger, magpie, sessions, showText, chatTitle, index, settingsFile });
+  /** Has the sessions and subagents of a view named; whether a name of one it shows may follow shortly. */
+  const nameShown = (view: ViewId, built: ViewState): boolean => {
+    if (view !== "usage" && view !== "analysis" && view !== "requests") return false;
+    const reading = namer.want(shownIds(view, built.filter, built.data));
+    if (built.lists) namer.want(listedIds(built.lists));
+    return reading;
+  };
 
   const viewCache = new Map<string, CachedView>();
   // A view built with other account names may order its rows by them (an analysis sorted by name).
@@ -396,6 +409,7 @@ export function createOps(options: OpsOptions): Ops {
       sessions: sessionsSource,
       seenBefore: lastSeen?.before(),
     });
+    if (nameShown(view, built)) built.partial = true;
     // An answer built before magpie answered is asked for again shortly, and has to be built again then.
     if (cacheable && read.ready && !built.partial) {
       const { filter, window: win } = built;
@@ -870,6 +884,7 @@ export function createOps(options: OpsOptions): Ops {
         if (typeof magpie.configure === "function") magpie.configure({ url: eff.url, key: eff.key });
         else magpie.clear?.();
         sessions.refresh();
+        if (!showText()) namer.forget();
         viewCache.clear();
         magpie.warm?.();
         aiModel = eff.aiModel;

@@ -41,7 +41,7 @@ export function ViewBar({
 }) {
   const f = filter;
   const own = useFilterSlots(view, f);
-  const nameOf = (name: string) => filterText(filterParam(f, name), valueName(state.lists, name));
+  const nameOf = (name: string) => filterText(filterParam(f, name), valueName(state, name));
   // Accounts show by alias; the tooltip also gives each one's own name.
   const tipOf = (name: string): string | undefined => {
     if (name !== "account") return undefined;

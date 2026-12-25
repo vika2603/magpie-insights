@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { DARK_TK, makeMockRows } from "./fixtures.ts";
 import {
@@ -12,7 +14,9 @@ import {
   pageErrors,
   pageSession,
   pluginPort,
+  routeIn,
   setViewport,
+  tmpDir,
   waitFor,
 } from "./harness.ts";
 import { darkTheme, dropPrefixed, fingers, prefixedRows, say, shot, tapOn, themes } from "./helpers.ts";
@@ -143,6 +147,83 @@ export function registerUsageTests(): void {
     assert.equal(await evalIn(`window.__ALIVE`), 1);
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
+  });
+
+  test("the trend stands over what is usual, and split by subagent names each with the session it was started in, which it opens", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const now = Date.now() - 5 * 60_000;
+    const row = (id: number, days: number, cost: number, subagent = "") => ({
+      ...makeMockRows()[0],
+      t: new Date(now - days * 86400_000 + (id % 10)).toISOString(),
+      route_id: id,
+      session: "sess-asked-01",
+      subagent,
+      cost,
+    });
+    const rows = [
+      ...Array.from({ length: 14 }, (_, k) => row(9200 + k, k + 1, 0.5)),
+      row(9220, 0, 4, "sub-net-1"),
+      row(9221, 0, 2, "sub-net-2-without-a-note"),
+    ];
+    const notes = path.join(tmpDir, "sess-asked-01", "subagents");
+    fs.mkdirSync(notes, { recursive: true });
+    const task = "Find the leak in the net and every knot around it";
+    fs.writeFileSync(path.join(notes, "agent-sub-net-1.meta.json"), JSON.stringify({ description: task }));
+    const { oldest } = ledger;
+    ledger.oldest = new Date(now - 60 * 86400_000).toISOString().slice(0, 10);
+    ledger.merge(rows);
+    const item = (id: string) => `document.querySelector('#trend-ranking [data-series="${id}"]')`;
+    try {
+      for (const [width, lang, look] of [
+        [1280, "en", themes[1][1]],
+        [390, "zh", themes[0][1]],
+      ] as const) {
+        await setViewport(width, 900, width < 500);
+        await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=24h&trend=subagent&lang=${lang}&${look}`);
+        await waitFor(() => evalIn<boolean>(`${item("sub-net-1")}?.textContent.includes(${JSON.stringify(task)})`));
+        const got = await evalIn<{ places: string[]; second: string; over: number; bands: number; wide: number }>(`({
+          places: [...document.querySelectorAll("#trend-ranking button.quota-place")].map((x) => x.textContent),
+          second: ${item("sub-net-2-without-a-note")}.querySelector(".quota-name").textContent,
+          over: document.querySelectorAll("#trend .over-usual").length,
+          bands: document.querySelectorAll("#trend .usual-band").length,
+          wide: document.documentElement.scrollWidth - innerWidth,
+        })`);
+        assert.deepEqual(got.places, ["Mend the harbour nets", "Mend the harbour nets"]);
+        assert.equal(got.second, "sub-net-");
+        assert.ok(got.over >= 1 && got.bands >= 20, JSON.stringify(got));
+        assert.ok(got.wide <= 0, `${width}: the page is ${got.wide}px too wide`);
+        const note = await evalIn<string>(`document.querySelector(".usual-note").textContent`);
+        const words =
+          lang === "en"
+            ? /above the usual .* 2 subagents came to \$6\.00 \(\d+%\), all in the session “Mend the harbour nets”\./
+            : /高于平时同一时段.*2 个子 Agent 共 \$6\.00（\d+%），都来自会话「Mend the harbour nets」。/;
+        assert.match(note, words);
+        await shot(`trend-subagents-${width}`);
+      }
+
+      await setViewport(1280, 900, false);
+      await evalIn(`${item("sub-net-1")}.querySelector("button.quota-place").click()`);
+      await waitFor(() =>
+        evalIn<boolean>(
+          `new URLSearchParams(location.search).get("sid") === "sess-asked-01" && Boolean(document.querySelector(".sp-convo"))`,
+        ),
+      );
+      await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=24h&trend=subagent&${darkTheme}`);
+      await waitFor(() => evalIn<boolean>(`Boolean(${item("sub-net-1")})`));
+      await evalIn(`${item("sub-net-1")}.click()`);
+      await waitFor(() =>
+        evalIn<boolean>(
+          `new URLSearchParams(location.search).get("subagent") === "sub-net-1" && document.querySelector(".view-bar .chip")?.textContent.includes(${JSON.stringify(task)})`,
+        ),
+      );
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      ledger.oldest = oldest;
+      ledger.drop(now - 15 * 86400_000, now + 1000, routeIn(9200, 9222));
+      fs.rmSync(path.join(tmpDir, "sess-asked-01"), { recursive: true, force: true });
+    }
   });
 
   test("a trend ranking value with a comma filters to that value alone", async () => {

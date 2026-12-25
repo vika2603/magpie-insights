@@ -2,7 +2,7 @@
 // read the same parameters. Kept current with history.replaceState where the frame allows it.
 import { SHARES, type Share } from "../shared/analysisTable";
 import { isCause } from "../shared/causes";
-import { API_DIMS, type ApiDim, FILTERS, PERIOD_NAMES } from "../shared/constants";
+import { API_DIMS, type ApiDim, FILTERS, PERIOD_NAMES, TREND_METRICS, type TrendMetric } from "../shared/constants";
 import { formatFilterValue, parseFilterValue } from "../shared/filters";
 import { APPEARANCE_PARAMS, resolveView, UI_PARAMS } from "../shared/params";
 import type { FilterState, ViewLink } from "../shared/types";
@@ -12,8 +12,7 @@ import { ACCT_STATES, RANGE_PARAMS } from "./constants";
 /** Parameters to set in the page URL; null, undefined or "" removes one. */
 export type UrlChanges = Record<string, string | number | null | undefined>;
 
-export const TREND_METRICS = ["cost", "calls", "tokens"] as const;
-export type TrendMetric = (typeof TREND_METRICS)[number];
+export { TREND_METRICS, type TrendMetric };
 
 /** Columns the gateway key table sorts by. */
 export const KEY_SORTS = ["cost", "share", "calls", "avgCost", "tokens", "hitRate", "errors"] as const;

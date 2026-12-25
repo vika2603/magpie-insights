@@ -32,7 +32,7 @@ magpie plugin add ./magpie-insights
 ## 显示内容
 
 - 总览：现在需要你处理的事、当前流量，以及用量、账号、Key、失败和会话各一个面板。“最近发生”列出触到的限额、首次用到的模型，以及由其他模型回答的请求，并标出上次打开页面以来的新内容。
-- 用量：所选时间范围内的请求、失败、中断、重试、费用和 token，含趋势与细分，以及本月花费到月底的预测。
+- 用量：所选时间范围内的请求、失败、中断、重试、费用和 token，含趋势与细分，以及本月花费到月底的预测。趋势图以之前 14 天为参照标出平时的水平：灰带是其中居中的一半，虚线是中位数，高出其中五分之四所在范围的柱子上方有三角标记。时段在一天以内时，图上方有一句话，说明与这些天的同一时段相比如何、多出来的主要来自拆分中的哪一项，以及今天剩余时间照平时走全天会到多少；更长的时段则列出高于平时的日子。时段之前有用量的日子不足七天时不作比较。月底预测使用最近 14 天的日均，并给出一个范围：以往用同样方法所作的推算有一半落在其中；以往的推算太少时不给范围。按会话或子 Agent 拆分时，排行显示名称，并附上会话的目录或子 Agent 所属的会话，点击所属会话可打开它。
 - 多维分析：自选行维度、列维度和指标的透视表，可一键互换行与列。维度包括网关 Key、模型、供应商、账号、Agent、项目目录和时间（天、小时、一天中的小时、星期）。每一行最多可再按三个维度逐层展开，各层有同样的列、变化和走势；每个展开行下显示最大的十行，其余合并为一行。不按列拆分时，所选指标旁最多可并排六个其他指标。有对比时段时，表格上方有一句话，说明指标升降了多少、主要来自哪部分请求，或哪两部分一升一降。每个部分由一到三个维度的取值确定，由服务在各种组合中找出。点击句末的按钮可展开最多五个来源及其余部分，列出各自带来的变化和前后数值。点击某个来源会加上对应的筛选，并继续说明这部分内部的变化；用页面的返回按钮退回上一层。百分位指标和显示全部行列的表格没有这句话。
 - 明细与会话：按日期列出全部会话及其标题，包括未经网关的会话，可搜索标题和对话内容。会话在列表旁打开，显示对话、折叠后的步骤和每个提问的费用，可通过按费用排列高低的提问条跳转，也可在会话内查找；读不到文本时显示逐条请求。会话的合计中列出子 Agent 的数量和费用占比，展开后逐个显示主 Agent 和各子 Agent 的任务描述（仅 Claude Code，其他 Agent 显示 ID）、请求数、Token 和费用；点击子 Agent 可查看它的请求。「提问」列出时段内所有会话里提过的问题，最贵的在前，并给出为每个提问所做工作的请求数、峰值上下文、缓存命中和耗时；点击后在列表旁打开所在会话的对应位置。请求归入它之前的最后一个提问，子 Agent 的请求归入启动它的那个提问。另有单条请求的搜索与可展开详情、实时流量（进行中的请求、每条请求的路由决策及跳过的账号），以及 Prompt token 构成（如系统、工具、技能、记忆、文件和结果）。
 - 账号与限额：各账号的状态、当前冷却倒计时、所有额度窗口、最近一小时的错误以及消耗预测。
@@ -56,7 +56,7 @@ magpie plugin add ./magpie-insights
 | `key`              | 空      | 具有管理权限的 magpie 网关 Key（管理 key）。读取网关 Key 限额和账号组（管理接口）时需要；未配置时，AI 助手改用本地 magpie CLI 修改配置。 |
 | `url`              | 空      | 另一台电脑上 magpie 的地址。留空表示本机 magpie。请求记录和 AI 对话按地址分开保存；更换地址会停止还在进行的回复。                        |
 | `aiModel`          | 空      | AI 助手的默认模型。留空时，洞察从内置优先列表中选择第一个可用模型，否则选择 magpie 提供的第一个模型。                                    |
-| `showConversation` | `true`  | 明细与会话是否显示并搜索会话的标题和对话，以及 AI 助手能否读取；为 `false` 时只能看到会话的请求。                                        |
+| `showConversation` | `true`  | 明细与会话是否显示并搜索会话的标题和对话，以及 AI 助手能否读取；为 `false` 时只能看到会话的请求，会话和子 Agent 只显示 ID。              |
 | `autoCompact`      | `true`  | AI 对话的历史接近模型窗口留给它的空间时，是否由模型把较早的轮次总结成摘要；为 `false` 时直接截掉它们。                                   |
 | `webTools`         | `false` | 是否允许 AI 助手搜索网页（通过 magpie 自带的搜索工具）和读取公开网页。                                                                   |
 | `port`             | `4311`  | 插件本地服务的端口（只能在插件选项中设置）。若 `4311` 被占用请修改此项。                                                                 |
@@ -85,7 +85,7 @@ magpie 在无法访问网络的沙箱 iframe 中运行插件页面。洞察把�
 
 洞察从 magpie 网关 API 读取 `/v1/magpie/usage/requests`、`/v1/magpie/quotas`、`/v1/magpie/quotas/history`、`/v1/magpie/accounts`、`/v1/magpie/trace` 和 `/v1/models`；AI 助手还会读取 `/v1/magpie/concurrency`、`/v1/magpie/route` 和 `/v1/magpie/route-events/snapshot`；配置了管理 key 时，还会读取 `/v1/magpie/admin/gateway-keys`、`/v1/magpie/admin/account-groups`、`/v1/magpie/admin/routing-groups` 和 `/v1/magpie/admin/providers`。
 
-明细与会话列出用量记录中的会话和本地 CLI 的 `magpie sessions` 列出的会话，标题和目录也来自该命令。只有显示该页面、打开会话或搜索（`magpie sessions search`）时才运行该命令。为显示会话的对话（选项 `showConversation`，默认开启），洞察用 `magpie sessions show` 读取。这三条命令都只涉及 magpie 获准读取的 Agent 的会话记录（`magpie sessions read`）。为计算会话中每个提问的费用，洞察从 `magpie sessions` 给出的会话文件中读取提问时间，支持 Claude Code 和 Codex 的文件。展开会话的子 Agent 费用时，洞察从该文件旁的 `subagents` 目录读取 Claude Code 为每个子 Agent 记下的任务描述和类型。显示提问列表或助手查询提问时，洞察从时段内有请求的会话的文件中读取每个提问的时间和前 200 个字符，只保存在内存中。magpie 没有某个会话的记录，且 magpie 与插件运行在同一台电脑、并开启了网关对话录制（`~/.config/magpie/settings.json` 中的 `gatewayConversations`）时，读取 `~/.config/magpie/gateway-conversations/` 下的录制。展开单条请求时，如果 magpie 开启了请求存档，从 `~/.config/magpie/request-archive/` 读取该请求的内容。magpie 在远程时以上来源都不读取。关闭该选项后，页面和 AI 助手都读不到会话的标题和对话。每次返回最多约 600 KB 的一页，每段先截断到 8,000 个字符，按需再加载其余部分（最多 60,000 个字符），形似 key 的片段会被遮盖。
+明细与会话列出用量记录中的会话和本地 CLI 的 `magpie sessions` 列出的会话，标题和目录也来自该命令。显示该页面、打开会话、搜索（`magpie sessions search`），以及用量或多维分析需要会话或子 Agent 的名称时，会运行该命令。为显示会话的对话（选项 `showConversation`，默认开启），洞察用 `magpie sessions show` 读取。这三条命令都只涉及 magpie 获准读取的 Agent 的会话记录（`magpie sessions read`）。为计算会话中每个提问的费用，洞察从 `magpie sessions` 给出的会话文件中读取提问时间，支持 Claude Code 和 Codex 的文件。子 Agent 以 Claude Code 记下的任务描述命名，描述位于该文件旁的 `subagents` 目录。用量、多维分析和明细与会话会为页面上显示的子 Agent 以及子 Agent 筛选列表中最新的 40 个读取描述；展开会话的子 Agent 费用时，读取该会话的全部描述。显示提问列表或助手查询提问时，洞察从时段内有请求的会话的文件中读取每个提问的时间和前 200 个字符，只保存在内存中。magpie 没有某个会话的记录，且 magpie 与插件运行在同一台电脑、并开启了网关对话录制（`~/.config/magpie/settings.json` 中的 `gatewayConversations`）时，读取 `~/.config/magpie/gateway-conversations/` 下的录制；会话或子 Agent 没有标题或任务描述时，用录制中 Claude Code 请求生成的标题或第一条消息作为名称。名称只保存在内存中。展开单条请求时，如果 magpie 开启了请求存档，从 `~/.config/magpie/request-archive/` 读取该请求的内容。magpie 在远程时以上来源都不读取。关闭该选项后，页面和 AI 助手都读不到会话的标题和对话。每次返回最多约 600 KB 的一页，每段先截断到 8,000 个字符，按需再加载其余部分（最多 60,000 个字符），形似 key 的片段会被遮盖。
 
 洞察只通过 magpie 管理 API 中白名单内的调用修改 magpie 配置，未配置管理 key 或管理 API 没有对应接口时才调用本地 `magpie` CLI 白名单内的子命令；除自身的设置文件 `~/.config/magpie/magpie-insights/config.json` 外，插件不会编辑 `~/.config/magpie` 下的文件。管理 API 返回的供应商信息包含其 key，提供给助手的只有供应商的 ID、名称、状态、路由方式、Fallback 和模型 ID。
 

@@ -8,7 +8,7 @@ import { monthProjection } from "../src/server/views/usage.ts";
 import { fmtMoney } from "../src/shared/format.ts";
 import { viewDataKey } from "../src/shared/params.ts";
 import { buildViewportContext } from "../src/shared/viewport.ts";
-import { HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
+import { DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 
 /** Ten effort values e0–e9; e{i} has 10 − i requests of cost 1, so e8 and e9 rank below the chart's top 8. */
 function efforts() {
@@ -83,11 +83,11 @@ test("usage rankings send only the figures the page and the AI read", async () =
   assert.deepEqual(fields(d.trend.items), [...ranked, "extra"].sort());
 });
 
-test("month-end projection: magpie's month by its day clock, the cost so far, and the last week's daily rate for the time left", () => {
+test("month-end projection: magpie's month by its day clock, the cost so far, and the last two weeks' daily rate for the time left", () => {
   // UTC+8 with days that start at 06:00: magpie's December runs from 2026-11-30T22:00Z to 2026-12-31T22:00Z.
   const at = (iso, o) => req(Date.parse(iso), o);
   const rows = [
-    at("2026-11-20T00:00:00Z", { cost: 50 }),
+    at("2026-11-19T21:00:00Z", { cost: 50 }),
     // 05:30 on 1 December by the wall clock, so still 30 November by magpie's day.
     at("2026-11-30T21:30:00Z", { cost: 100 }),
     at("2026-11-30T22:30:00Z", { cost: 10 }),
@@ -102,19 +102,19 @@ test("month-end projection: magpie's month by its day clock, the cost so far, an
     return monthProjection(l, filters, now);
   };
   const now = Date.parse("2026-12-04T04:00:00Z");
-  // The rate is over 27 November to 3 December and today until now: 7.25 days, from 2026-11-26T22:00Z.
+  // The rate is over 20 November to 3 December and today until now: 14.25 days, from 2026-11-19T22:00Z.
   const k1 = projection(now, { callerKey: "k1" });
   assert.deepEqual(k1, {
     month: "2026-12",
     spent: 14,
-    dailyRate: 114 / 7.25,
-    rateDays: 7.25,
+    dailyRate: 114 / 14.25,
+    rateDays: 14.25,
     daysLeft: 27.75,
-    projected: 14 + (114 / 7.25) * 27.75,
+    projected: 14 + (114 / 14.25) * 27.75,
   });
   const all = projection(now);
   assert.equal(all.spent, 1014);
-  assert.equal(all.dailyRate, 1114 / 7.25);
+  assert.equal(all.dailyRate, 1114 / 14.25);
   const young = projection(now, { callerKey: "k1" }, "2026-12-02");
   assert.equal(young.rateDays, 2.25, "the rate is over the days the ledger holds");
   assert.equal(young.dailyRate, 4 / 2.25);
@@ -122,6 +122,27 @@ test("month-end projection: magpie's month by its day clock, the cost so far, an
   assert.equal(lastHour.month, "2026-12", "05:00 on 1 January by the wall clock is still 31 December");
   assert.equal(lastHour.daysLeft, 1 / 24);
   assert.equal(projection(Date.parse("2026-12-31T22:00:00Z")).month, "2027-01");
+});
+
+test("month-end projection: its range is as wide as projections of the ledger's own past had been off", () => {
+  const now = Date.parse("2026-12-16T12:00:00Z");
+  const projection = (costs) => {
+    const l = new Ledger({ now: () => now, page: async () => ({ rows: [] }) });
+    l.adoptClock({ offset: 0, shift: 0 });
+    l.merge(costs.map((cost, n) => req(now - n * DAY, { cost })));
+    l.oldest = "2026-09-01";
+    return monthProjection(l, { callerKey: "k1" }, now);
+  };
+  const steady = projection(Array(60).fill(2));
+  assert.ok(Math.abs(steady.range.hi - steady.projected) < 1e-9 && Math.abs(steady.range.lo - steady.projected) < 1e-9);
+  // Two weeks at 1 a day and two at 5, over and over.
+  const { spent, projected, range } = projection(Array.from({ length: 90 }, (_, n) => (n % 28 < 14 ? 1 : 5)));
+  assert.ok(
+    spent < range.lo && range.lo < projected && projected < range.hi,
+    JSON.stringify({ spent, projected, range }),
+  );
+  assert.ok(Math.abs((projected - spent) / (range.lo - spent) - (range.hi - spent) / (projected - spent)) < 1e-9);
+  assert.equal(projection(Array(20).fill(2)).range, undefined, "too short a past to tell");
 });
 
 test("on the 31st, a row merged into the first hour of magpie's month changes the spans Usage reads", () => {

@@ -16,12 +16,14 @@ import { callOf, compact, recordsOf, same, uidOf } from "./ledger/rows.ts";
 import { dayText, SegmentStore } from "./ledger/store.ts";
 import type { DayTotals, PageFetcher, SpanTotals } from "./ledger/sync.ts";
 import { LedgerSync } from "./ledger/sync.ts";
+import type { Titles } from "./ledger/table.ts";
 import { CANCELED, FAILED, HANDED_ON, PROBE, REJECTED, RowTable } from "./ledger/table.ts";
 import type { AccountRecord, AccountsResponse, RawRequestRow, RequestsResponse, TraceRoute } from "./magpie.ts";
 import { TextError } from "./magpie.ts";
 import type { ClockEra, DayClock } from "./util.ts";
 import { dayStart, localDate, pageClock, safeErrorMessage } from "./util.ts";
 
+export type { Titles } from "./ledger/table.ts";
 export { CANCELED, FAILED, HANDED_ON, PROBE, REJECTED, RowTable, UNPRICED } from "./ledger/table.ts";
 export { dayStart } from "./util.ts";
 
@@ -152,6 +154,7 @@ export interface LedgerReader {
   readonly oldest: string;
   readonly clock: DayClock;
   readonly folders: ReadonlyMap<string, string>;
+  readonly titles: Titles;
   readonly frozen: ReadonlySet<number>;
   date(offset: number, now?: number): string;
   status(): LedgerStatus;
@@ -504,6 +507,17 @@ export class Ledger implements LedgerReader {
     this.changedAll = ++this.version;
   }
 
+  /** What sessions and subagents are called (sessions/names.ts); not saved with the copy. */
+  get titles(): Titles {
+    return this.rows.titles;
+  }
+
+  /** Takes the names of sessions and subagents, which every view that shows them then has. */
+  noteTitles(titles: Titles): void {
+    this.rows.titles = titles;
+    this.changedAll = ++this.version;
+  }
+
   /** What the index holds besides its save time. */
   metaState(): string {
     return `${this.oldest}|${[...this.pending].sort().join(",")}|${JSON.stringify(this.clock)}`;
@@ -744,6 +758,7 @@ export class Ledger implements LedgerReader {
     tb.clock = clock;
     tb.keyNames = this.rows.keyNames;
     tb.setFolders(this.folders);
+    tb.titles = this.titles;
     return tb;
   }
 

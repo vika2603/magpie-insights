@@ -93,17 +93,19 @@ export function servedName(id: string): string {
 }
 
 /**
- * Display name of one value of filter `dim`: its option's name, else the id; a session by the first 8
- * characters of its id, as the session dimension names it; an account by its alias, which `names` holds.
+ * Display name of one value of filter `dim`: its name in `named` (PageState.named), its option's, else the id; a
+ * session without a name by the first 8 characters of its id, as the session dimension names it; an account by its
+ * alias, which `names` holds.
  */
 export function filterValueName(
   lists: FilterOptions | null | undefined,
   dim: string,
   names: AccountNames | null | undefined,
+  named?: Readonly<Record<string, string>>,
 ): (id: string) => string {
-  if (dim === "session") return (id) => id.slice(0, 8);
+  if (dim === "session") return (id) => named?.[id] || id.slice(0, 8);
   if (dim === "served") return servedName;
   const list = optionsOf(lists, dim);
-  const nameOf = (id: string) => list.find((x) => x.id === id)?.name || id;
+  const nameOf = (id: string) => named?.[id] || list.find((x) => x.id === id)?.name || id;
   return dim === "account" ? (id) => accountName(names, id, nameOf(id)) : nameOf;
 }

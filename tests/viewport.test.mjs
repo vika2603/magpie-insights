@@ -194,7 +194,7 @@ test("the AI snapshot of an analysis names what its changes compare with", async
   assert.match(analysis, /Baseline for changes: Same period last week \(overall Estimated cost then: \$1/);
 });
 
-test("the AI snapshot names filters, dimensions and metrics as the page does, and a session by 8 characters of its id", async () => {
+test("the AI snapshot names filters, dimensions and metrics as the page does, a session by 8 characters of its id or by its name with the whole id", async () => {
   const session = "sess-1234567890abcdef";
   const ledger = ledgerOf([req(Date.now() - HOUR, { session })]);
   const query = new URLSearchParams("period=24h&rows=account&cols=none&metric=calls");
@@ -206,6 +206,12 @@ test("the AI snapshot names filters, dimensions and metrics as the page does, an
     return buildViewportContext({ view: "analysis", ...state }).summary;
   });
   assert.match(summary, /^Active filters: Upstream account=x@a, Session=sess-123$/m);
+  const named = await withLang("en", async () => {
+    ledger.noteTitles({ sessions: new Map([[session, "Mend the net"]]), subagents: new Map() });
+    const state = await build(stubMagpie(), ledger, "analysis", new URLSearchParams(`period=24h&session=${session}`));
+    return buildViewportContext({ view: "analysis", ...state }).summary;
+  });
+  assert.match(named, /^Active filters: Session=Mend the net \(sess-1234567890abcdef\)$/m, "with the id tools take");
   assert.match(
     summary,
     /Row dimension: Upstream account \(account\) · column dimension: None · metric: Requests \(calls\)/,

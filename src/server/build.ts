@@ -25,6 +25,7 @@ import {
   usage,
   viewContext,
 } from "./views/index.ts";
+import { filterNames } from "./views/shown.ts";
 import { usageSpans } from "./views/usage.ts";
 
 export interface ViewState {
@@ -35,6 +36,8 @@ export interface ViewState {
   window: TimeWindow;
   days: DayOption[];
   lists?: FilterOptions;
+  /** Names of the sessions and subagents the filters hold, by id (views/shown.ts filterNames). */
+  named?: Record<string, string>;
   /** Some of magpie's answers were still being read (PageState.partial). */
   partial?: true;
 }
@@ -187,6 +190,8 @@ export async function build(
     window: { start: win.start, end: win.end },
     days: dayOptions(ledger),
   };
+  const named = filterNames(ui, ledger);
+  if (Object.keys(named).length) out.named = named;
   if (!omitLists) out.lists = filterOptions(ledger);
   if (partial) out.partial = true;
   return out;

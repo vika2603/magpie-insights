@@ -62,6 +62,68 @@ body.busy .page-head::after {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* How the range compares with what is usual for it, over the trend, and the key to the band behind its bars. */
+.usual-note {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin: 0 0 10px;
+  color: var(--fg-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.usual-text {
+  flex: 1 1 320px;
+}
+.usual-note b {
+  color: var(--fg);
+  font-weight: 600;
+}
+.usual-note b.warn {
+  color: var(--amber-ink);
+}
+.usual-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: help;
+}
+.usual-key i {
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
+  background: linear-gradient(var(--muted), var(--muted)) center / 100% 1px no-repeat var(--usual);
+}
+.chart .usual-band line {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: 0.55;
+}
+.chart .over-usual {
+  fill: var(--amber);
+}
+.chart text.ahead {
+  opacity: 0.55;
+}
+.usual-mark {
+  color: var(--muted);
+  cursor: help;
+}
+.usual-mark.above {
+  color: var(--amber-ink);
+}
+.usual-mark.new {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--pill);
+  font-size: 9.5px;
+  font-weight: 500;
+}
 .ranking {
   display: grid;
   /* one column as wide as the card: an auto column takes the longest name's width and pushes the figures out */
@@ -79,6 +141,25 @@ body.busy .page-head::after {
 }
 .ranking .quota-n {
   flex: none;
+}
+/* what a value belongs to, under its name: a subagent's session, which it opens, or a session's folder */
+.ranking .quota-place {
+  display: block;
+  max-width: 100%;
+  margin: -3px 0 3px 12px;
+  padding: 0;
+  line-height: 1.4;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 400;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ranking button.quota-place:hover {
+  color: var(--accent-ink);
+  text-decoration: underline;
 }
 .ranking .quota {
   cursor: pointer;
