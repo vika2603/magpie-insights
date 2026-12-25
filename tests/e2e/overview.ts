@@ -207,6 +207,7 @@ export function registerOverviewTests(): void {
                 tab: string;
                 order: string[];
                 panels: string[];
+                cut: string[];
                 columns: number;
                 causes: boolean;
                 filters: number;
@@ -229,6 +230,7 @@ export function registerOverviewTests(): void {
                   tab: q('.ptabs [aria-selected="true"]').id,
                   order: parts.map((el) => el.className.split(" ")[0] + "@" + Math.round(top(el))),
                   panels: byColumn.map((p) => p.querySelector(".hub-head b").textContent),
+                  cut: panels.map((p) => p.querySelector(".hub-head b")).filter((b) => b.scrollWidth > b.clientWidth).map((b) => b.textContent),
                   columns: new Set(panels.map((p) => Math.round(p.getBoundingClientRect().left))).size,
                   causes: Boolean(JSON.parse(document.getElementById("state").textContent).data.causes?.list.length),
                   filters: document.querySelectorAll(".view-stage .view-bar .filter-btn, .view-stage .view-bar .chip").length,
@@ -259,7 +261,7 @@ export function registerOverviewTests(): void {
                 "Accounts",
                 "Failures & retries",
                 "Gateway keys",
-                "Where the cost went",
+                "Top costs",
                 "Recent events",
               ];
               assert.deepEqual(
@@ -267,6 +269,7 @@ export function registerOverviewTests(): void {
                 names.map((x) => say(lang, x)),
                 at,
               );
+              assert.deepEqual(page.cut, [], `${at}: panel names cut short`);
               assert.equal(page.columns, mobile ? 1 : 3, at);
               assert.equal(page.filters, 0, `${at}: filter controls`);
               assert.equal(page.copy, false, `${at}: Copy CSV`);

@@ -13,6 +13,7 @@ import {
 } from "../../shared/accountState";
 import { t } from "../../shared/i18n";
 import type { AccountRow, QuotaPace } from "../../shared/views";
+import { paceRunOut } from "../accountsCourse";
 import { shortTime } from "../accountsText";
 import { quotaLeft, runningCycle } from "../accountsWorth";
 import { fmtAbout, fmtCompact, fmtCount, fmtMoney, fmtPct, quotaWindowName } from "../format";
@@ -88,8 +89,10 @@ export function AccountTiles({
     const at = runOutAt(a, now);
     if (at !== null && (!first || at < first.at)) first = { a, at };
   }
+  const paced = first ? null : paceRunOut(on, now);
   let runsOut = "";
   if (first) runsOut = first.at <= now ? t("Runs out now") : forecastText(first.at, now);
+  else if (paced) runsOut = forecastText(paced.at, now);
   const recovery = nextRecovery(on, now);
 
   // The value of a few accounts among many would read as that of them all.
@@ -105,7 +108,14 @@ export function AccountTiles({
   const quotaTiles = (
     <>
       <Tile value={runsOut || "—"} label={t("Runs out first")} tone={first ? "danger" : ""}>
-        {first ? name(first.a) : t("None before its reset")}
+        {first && name(first.a)}
+        {paced && (
+          <>
+            {name(paced.a)}
+            <span>{t("at this cycle's pace")}</span>
+          </>
+        )}
+        {!first && !paced && t("None before its reset")}
       </Tile>
       <Tile
         value={recovery ? shortTime(recovery.w.resetsAt, now) : "—"}

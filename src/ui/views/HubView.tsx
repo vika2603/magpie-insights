@@ -220,7 +220,7 @@ export function HubView({
           ))}
         </div>
         <div className="hub-side">
-          <SpendPanel data={d} range={range} onGo={onGo} onOpenSettings={onOpenSettings} />
+          <SpendPanel data={d} onGo={onGo} onOpenSettings={onOpenSettings} />
           <EventsPanel events={d.events} go={go} onGo={onGo} />
         </div>
       </div>
@@ -949,12 +949,10 @@ let spendBy: SpendDim = "model";
 /** What the range's cost went to, by one dimension at a time. */
 function SpendPanel({
   data: d,
-  range,
   onGo,
   onOpenSettings,
 }: {
   data: HubData;
-  range: string;
   onGo: (changes: UrlChanges) => void;
   onOpenSettings: () => void;
 }) {
@@ -983,8 +981,7 @@ function SpendPanel({
   return (
     <Panel
       icon={<TabIcon id="analysis" />}
-      title={t("Where the cost went")}
-      tag={range}
+      title={t("Top costs")}
       className="hub-spend"
       action={
         <SegGroup

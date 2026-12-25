@@ -63,3 +63,17 @@ export function rowWindows(a: Pick<AccountRow, "windows">): { main: QuotaPace | 
   for (const w of stops) if (!main || later(w, main) > 0) main = w;
   return { main, other: stops.find((w) => w !== main && (w.used > 0 || w.resetsAt)) ?? null };
 }
+
+/**
+ * The account whose drawn window is full first before its reset at the pace of its cycle, which its row shades: the one
+ * to name when no window is forecast to run out.
+ */
+export function paceRunOut(list: readonly AccountRow[], now: number): { a: AccountRow; at: number } | null {
+  let first: { a: AccountRow; at: number } | null = null;
+  for (const a of list) {
+    const { main } = rowWindows(a);
+    const o = main && outlookOf(main, now);
+    if (o && !o.forecast && o.used >= 100 && o.at < o.resetsAt && (!first || o.at < first.at)) first = { a, at: o.at };
+  }
+  return first;
+}

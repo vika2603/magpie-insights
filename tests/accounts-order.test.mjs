@@ -13,6 +13,7 @@ async function pageModule() {
     stdin: {
       contents: [
         `export * from "./src/ui/accountsOrder.ts";`,
+        `export { paceRunOut } from "./src/ui/accountsCourse.ts";`,
         // The rules the page shares with the service; the page names accounts by its own accountName.
         `export { forecastHours, keyRunOutAt, nearBudget, needsAttention, resetPassed, riskOf, runOutAt, runOutWindow, RUN_OUT_SOON, windowRunOut } from "./src/shared/accountState.ts";`,
         `export { readLocalUi, localUiChanges, DEFAULT_LOCAL_UI } from "./src/ui/urlState.ts";`,
@@ -439,6 +440,34 @@ test("accounts: a run-out time passed while the window is in use is now, until t
   assert.deepEqual([runOutAt(a, NOW), needsAttention(a, NOW)], [NOW, true]);
   assert.equal(nextChangeAt([a], NOW), lapse);
   assert.deepEqual([runOutAt(a, lapse), needsAttention(a, lapse)], [null, false]);
+});
+
+test("accounts: without a forecast, the account to run out first is the one whose row shades the soonest run-out at its cycle's pace", async () => {
+  const { paceRunOut } = await pageModule();
+  // A week that started 4 days ago and resets in 3.
+  const week = (used, o = {}) =>
+    win("7 days", used, {
+      course: {
+        parts: [
+          [
+            [NOW - 4 * DAY, 0],
+            [NOW, used],
+          ],
+        ],
+        length: 7 * DAY,
+      },
+      ...o,
+    });
+  const slow = account("slow", { windows: [week(40)] });
+  const fast = account("fast", { windows: [week(80)] });
+  const faster = account("faster", { windows: [week(90)] });
+  assert.equal(paceRunOut([slow], NOW), null, "40% in 4 days is 70% by the reset");
+  const { a, at } = paceRunOut([slow, fast, faster], NOW);
+  assert.equal(a.id, "faster");
+  assert.equal(Math.round((at - NOW) / HOUR), Math.round((96 * 10) / 90));
+  const forecast = { etaAt: iso(NOW + 5 * HOUR), etaUntil: iso(NOW + 2 * HOUR) };
+  assert.equal(paceRunOut([account("told", { windows: [week(90, forecast)] })], NOW), null, "its forecast says it");
+  assert.equal(paceRunOut([account("full", { windows: [week(100)] })], NOW), null, "it is used up already");
 });
 
 test("accounts: a window read as used up runs out no more, though its forecast has not lapsed", async () => {
