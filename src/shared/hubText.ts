@@ -91,6 +91,39 @@ export function needText(
   }
 }
 
+/** What to do about an item, or why nothing has to be done; "" where the item says it all. */
+export function needAdvice(x: NeedItem, { clock = fmtClock }: HubTextOptions = {}): string {
+  const reset = x.reset ? clock(x.reset) : "";
+  if (x.spare && x.kind !== "cause")
+    return t("{n} other {n:account|accounts} of this provider can serve: nothing to do", {
+      n: x.spare,
+    });
+  switch (x.kind) {
+    case "cause":
+      // Failures shows the address to appeal to; a line here cannot.
+      if (x.cause === "blocked") return t("Switch it off or remove it; open it for how to appeal");
+      return x.cause ? t(CAUSES[x.cause].action) : "";
+    case "usedUp":
+      return t("No other account here has room: wait, or use another provider");
+    case "runsOut":
+      return reset
+        ? t("No other account here has room; once used up, it is back {reset}", { reset })
+        : t("No other account here has room");
+    case "cooling":
+      return t("It comes back by itself");
+    case "failedTries":
+      return t("Open it to see the errors");
+    case "keySpent":
+      return t("Its requests are blocked until then; raise the limit in magpie to go on sooner");
+    case "keyRunsOut":
+      return t("Raise the limit in magpie, or its requests are blocked once it is used up");
+    case "aiCards":
+      return t("Open the chat to confirm or cancel");
+    default:
+      return "";
+  }
+}
+
 /** An event in a line, without its time. */
 export function eventText(
   e: HubEvent,

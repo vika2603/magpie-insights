@@ -53,10 +53,10 @@ import {
   fmtTtft,
   fmtUntil,
 } from "./format.ts";
-import type { HubData, HubScope } from "./hub.ts";
+import type { HubData, HubScope, NeedItem } from "./hub.ts";
 import { answeredByOtherText, eventText, needLink, needText } from "./hubText.ts";
 import { t } from "./i18n.ts";
-import { threadNeeds } from "./needs.ts";
+import { asksReader, threadNeeds } from "./needs.ts";
 import { POOL_SAYS } from "./pools.ts";
 import type { AiThreadSummary, FilterState } from "./types.ts";
 import { splitText, usualRangeText, usualReading } from "./usualText.ts";
@@ -431,13 +431,18 @@ function hubSnapshot(d: HubData, { filter, names, threads }: ViewportInput): Vie
   if (health.length) lines.push(`\n${t("[Health]")} ${health.join(" · ")}`);
 
   const needs = [...d.needs, ...threadNeeds(threads)];
-  lines.push(
-    `\n${needs.length ? t("[Needs you now: {n}]", { n: needs.length }) : `[${t("Now")}] ${t("Nothing needs you right now")}`}`,
-  );
-  for (const x of needs) {
+  const asking = needs.filter(asksReader);
+  const rest = needs.filter((x) => !asksReader(x));
+  const say = (x: NeedItem) => {
     const view = String(needLink(x).view);
     lines.push(`- ${needText(x, { names, now, who })} → ${t(VIEW_NAMES[view])}`);
-  }
+  };
+  lines.push(
+    `\n${asking.length ? t("[Needs you now: {n}]", { n: asking.length }) : `[${t("Now")}] ${t("Nothing needs you right now")}`}`,
+  );
+  asking.forEach(say);
+  if (rest.length) lines.push(t("[Not urgent: {n}]", { n: rest.length }));
+  rest.forEach(say);
   if (d.needsLoad === "loading") lines.push(`- ${t("Reading account states…")}`);
 
   const n = d.now;

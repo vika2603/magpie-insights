@@ -1,20 +1,20 @@
-// What needs the reader now, at the top of Overview: a line an item, under it what the AI made of it when the
-// automatic review is on, and a foot that says how that stands and holds what was put aside.
+// What needs the reader now, at the top of Overview: each thing to do with how to do it. Whatever asks nothing of the
+// reader (worth watching, judged harmless by the AI, or marked resolved) waits behind one fold.
 import { useState } from "react";
 import { CAUSES } from "../../shared/causes";
 import type { NeedItem, PanelLoad } from "../../shared/hub";
-import { CHECKUP_PROMPT, type EventLink, hubWho, needLink, needText } from "../../shared/hubText";
+import { CHECKUP_PROMPT, type EventLink, hubWho, needAdvice, needLink, needText } from "../../shared/hubText";
 import { t } from "../../shared/i18n";
-import { needsDanger } from "../../shared/needs";
+import { asksReader } from "../../shared/needs";
 import { type Judgement, type ReviewState, signatureOf } from "../../shared/review";
 import { pageNames } from "../accountNames";
 import { AlertIcon, CheckIcon, ClockIcon, SparkleIcon } from "../components/Icons";
-import { fmtAgo, fmtCompact, fmtCount } from "../format";
+import { fmtAgo, fmtCompact } from "../format";
 import { stampOf, textOptions } from "../hubWords";
 import type { ReviewCalls } from "../reviewCalls";
 import type { LocalUi } from "../urlState";
 
-/** Items the strip shows before "n more". */
+/** Things to do shown before the fold. */
 const FIRST_NEEDS = 3;
 
 function NeedIcon({ x }: { x: NeedItem }) {
@@ -23,12 +23,16 @@ function NeedIcon({ x }: { x: NeedItem }) {
   return <AlertIcon size={13} />;
 }
 
+/** What the AI says happened, for what the page itself can only name by its kind of error or event. */
+const toldWhat = (x: NeedItem): string => (x.kind === "errors" || x.kind === "event" ? (x.ai?.what ?? "") : "");
+
 /** An item in a line: who, what and when; a Failures item says whether it is still happening. */
 function NeedText({ x }: { x: NeedItem }) {
+  const what = toldWhat(x);
   if (x.kind !== "cause")
     return (
       <>
-        {needText(x, textOptions())}
+        {what ? `${hubWho(x.scope, pageNames(), x.model)} · ${what}` : needText(x, textOptions())}
         {x.kind === "errors" && <span className="hub-when">{t("Last {ago}", { ago: fmtAgo(x.last) })}</span>}
       </>
     );
@@ -77,101 +81,69 @@ function NeedRow({
     await calls.mark(x.id, signatureOf(x), mark === "resolve");
     setBusy(false);
   };
+  // One line of advice: the AI's, which knows the error, before the item's own.
+  const told = x.spare ? "" : x.ai?.fix || (toldWhat(x) ? "" : x.ai?.what) || "";
+  const advice = told || needAdvice(x, textOptions());
   return (
-    <li className={x.ai && x.level === "danger" ? "act" : undefined}>
-      <div className="hub-need-line">
-        <button
-          type="button"
-          className={`hub-need ${x.level}`}
-          onClick={() => onOpen(x)}
-          title={needText(x, textOptions())}
-        >
-          <span className={`hub-need-icon ${x.level}`}>
-            <NeedIcon x={x} />
-          </span>
-          <span className="hub-need-text">
-            <NeedText x={x} />
-          </span>
+    <li>
+      <button
+        type="button"
+        className={`hub-need ${x.level}`}
+        onClick={() => onOpen(x)}
+        title={[needText(x, textOptions()), x.ai?.what, x.ai?.fix].filter(Boolean).join("\n")}
+      >
+        <span className={`hub-need-icon ${x.level}`}>
+          <NeedIcon x={x} />
+        </span>
+        <span className="hub-need-text">
+          <NeedText x={x} />
           {x.again && <span className="hub-again">{t("Back after you resolved it")}</span>}
-          <span className="hub-go" aria-hidden="true">
-            ›
+        </span>
+        {advice && (
+          <span className="hub-need-advice">
+            {told && <SparkleIcon size={11} />}
+            {advice}
           </span>
-        </button>
-        {mark && (
-          <button type="button" className="text hub-mark" disabled={busy} onClick={() => void press()}>
-            {mark === "resolve" ? t("Mark resolved") : t("Show again")}
-          </button>
         )}
-      </div>
-      {x.ai && <Told ai={x.ai} />}
+      </button>
+      {mark && (
+        <button type="button" className="text hub-mark" disabled={busy} onClick={() => void press()}>
+          {mark === "resolve" ? (
+            <>
+              <CheckIcon /> {t("Mark resolved")}
+            </>
+          ) : (
+            t("Show again")
+          )}
+        </button>
+      )}
     </li>
   );
 }
 
-/** How the automatic review stands, and what needs nothing or was marked resolved. */
-function ReviewFoot({ r, calls, onOpen }: { r: ReviewState; calls: ReviewCalls; onOpen: (x: NeedItem) => void }) {
-  const [shown, setShown] = useState<"" | "ignored" | "resolved">("");
+/** When the AI last looked, or why it could not, and a button to have it look again. */
+function AiStatus({ r, calls }: { r: ReviewState; calls: ReviewCalls }) {
   const [asking, setAsking] = useState(false);
   const look = async () => {
     setAsking(true);
     await calls.look();
     setAsking(false);
   };
-  let status = t("The AI has nothing new to judge");
-  if (asking) status = t("The AI is judging what is new…");
-  else if (r.error) status = t("The AI's judgement failed: {error}", { error: r.error });
-  else if (r.capped) status = t("The AI has used up today's {n} judgements", { n: r.calls });
-  else if (r.at)
-    status = t("Judged by the AI {time} · {n} {n:request|requests} today, {tokens} tokens", {
-      time: stampOf(r.at),
-      n: r.calls,
-      tokens: fmtCompact(r.tokens),
-    });
-  const list = shown ? r[shown] : [];
-  const fold = (which: "ignored" | "resolved", label: string) =>
-    r[which].length > 0 && (
-      <button
-        type="button"
-        className="text hub-fold"
-        aria-expanded={shown === which}
-        onClick={() => setShown(shown === which ? "" : which)}
-      >
-        {label} {shown === which ? "▴" : "▾"}
-      </button>
-    );
+  let status = t("The AI found nothing new to check");
+  if (asking) status = t("The AI is checking…");
+  else if (r.error) status = t("The AI's check failed: {error}", { error: r.error });
+  else if (r.capped) status = t("The AI has used up today's {n} checks", { n: r.calls });
+  else if (r.at) status = t("Checked by the AI {time}", { time: stampOf(r.at) });
+  const spent = t("{n} {n:request|requests} today, {tokens} tokens", { n: r.calls, tokens: fmtCompact(r.tokens) });
   return (
-    <div className="hub-review">
-      <div className="hub-review-line">
-        {r.on && (
-          <>
-            <span className={`hub-review-status${r.error && !asking ? " bad" : ""}`} role="status">
-              <SparkleIcon size={12} /> {status}
-            </span>
-            {!r.capped && (
-              <button type="button" className="text hub-fold" disabled={asking} onClick={() => void look()}>
-                {t("Judge now")}
-              </button>
-            )}
-          </>
-        )}
-        <span className="grow" />
-        {fold("ignored", t("Needs nothing {n}", { n: fmtCount(r.ignored.length) }))}
-        {fold("resolved", t("Resolved {n}", { n: fmtCount(r.resolved.length) }))}
-      </div>
-      {list.length > 0 && (
-        <ul className="hub-needs-items aside">
-          {list.map((x) => (
-            <NeedRow
-              key={x.id}
-              x={{ ...x, level: "warn" }}
-              mark={shown === "resolved" ? "restore" : ""}
-              onOpen={onOpen}
-              calls={calls}
-            />
-          ))}
-        </ul>
+    <span className={`hub-ai${r.error && !asking ? " bad" : ""}`} role="status" title={spent}>
+      <SparkleIcon size={12} /> {status}
+      {!r.capped && (
+        <button type="button" className="text hub-look" disabled={asking} onClick={() => void look()}>
+          {t("Check again")}
+        </button>
       )}
-    </div>
+    </span>
   );
 }
 
@@ -196,13 +168,23 @@ export function NeedsStrip({
   onFillAi: (prompt: string) => void;
   onOpenSettings: () => void;
 }) {
-  const n = items.length;
   const loading = load === "loading";
   const open = (x: NeedItem) => onOpen(x, needLink(x));
-  const foot = review && (review.on || review.resolved.length > 0) && (
-    <ReviewFoot r={review} calls={calls} onOpen={open} />
+  const todo = items.filter(asksReader);
+  const watch = items.filter((x) => !asksReader(x));
+  const { ignored = [], resolved = [] } = review ?? {};
+  const later = watch.length + ignored.length;
+  const hidden = Math.max(0, todo.length - FIRST_NEEDS);
+
+  let foldName = t("Resolved {n} ▾", { n: resolved.length });
+  if (hidden) foldName = t("{n} more ▾", { n: hidden + later });
+  else if (later) foldName = t("{n} not urgent ▾", { n: later });
+  const fold = (hidden > 0 || later > 0 || resolved.length > 0) && (
+    <button type="button" className="text hub-more" aria-expanded={all} onClick={() => onUi({ needsAll: !all })}>
+      {all ? t("Show fewer ▴") : foldName}
+    </button>
   );
-  const turnOn = review && !review.on && (
+  const turnOn = review && !review.on && !loading && (
     <button
       type="button"
       className="text hub-turn-on"
@@ -212,7 +194,33 @@ export function NeedsStrip({
       <SparkleIcon size={12} /> {t("Let the AI judge ›")}
     </button>
   );
-  if (!n && !loading)
+  // A failed check shows even while folded: the reader turned it on and would wait for it.
+  const status = review?.on && (all || !fold || review.error) && <AiStatus r={review} calls={calls} />;
+  const groups: [string, NeedItem[], "restore" | ""][] = [
+    [t("Worth watching"), watch, ""],
+    [t("Harmless, says the AI"), ignored, ""],
+    [t("You marked resolved"), resolved, "restore"],
+  ];
+  const folded = all && fold && (
+    <div className="hub-later">
+      {groups.map(
+        ([name, list, mark]) =>
+          list.length > 0 && (
+            <section key={name}>
+              <h4>{name}</h4>
+              <ul className="hub-needs-items">
+                {list.map((x) => (
+                  <NeedRow key={x.id} x={{ ...x, level: "warn" }} mark={mark} onOpen={open} calls={calls} />
+                ))}
+              </ul>
+            </section>
+          ),
+      )}
+      {todo.length > 0 && status}
+    </div>
+  );
+
+  if (!todo.length && !loading)
     return (
       <section className="hub-needs quiet" aria-label={t("Nothing needs you right now")}>
         <span className="hub-ok">
@@ -220,47 +228,44 @@ export function NeedsStrip({
         </span>
         <b>{t("Nothing needs you right now")}</b>
         {/* Without the accounts' or keys' states the page cannot say they are fine. */}
-        {load === "ok" && (
+        {load === "ok" && !later && (
           <span className="hub-quiet-sub">{t("Accounts and gateway keys are fine, and no AI change is waiting.")}</span>
         )}
+        {fold}
         <span className="grow" />
-        {turnOn}
-        <button type="button" className="text hub-link hub-ask" onClick={() => onFillAi(t(CHECKUP_PROMPT))}>
-          {t("Ask AI for a checkup ›")}
-        </button>
-        {foot}
+        {review?.on ? (
+          <AiStatus r={review} calls={calls} />
+        ) : (
+          <button type="button" className="text hub-link hub-ask" onClick={() => onFillAi(t(CHECKUP_PROMPT))}>
+            {t("Ask AI for a checkup ›")}
+          </button>
+        )}
+        {folded}
       </section>
     );
-  // What the AI judged only worth watching does not count as needing the reader.
-  const watched = items.filter((x) => x.ai?.verdict === "watch" && x.level === "warn").length;
-  const head = n > watched ? t("{n} {n:thing needs|things need} you now", { n: n - watched }) : t("Nothing to do now");
-  const shown = all ? items : items.slice(0, FIRST_NEEDS);
-  // Tinted by the most urgent item; untinted while only the accounts are awaited.
+
+  const head = t("{n} {n:thing needs|things need} you now", { n: todo.length });
+  const danger = todo.some((x) => x.level === "danger");
   let tint = "";
-  if (n) tint = needsDanger(items) ? " danger" : " warn";
+  if (todo.length) tint = danger ? " danger" : " warn";
   return (
     <section
-      className={`hub-needs${tint}${review?.on ? " sorted" : ""}${loading ? " loading" : ""}`}
-      aria-label={n ? head : t("Reading account states…")}
+      className={`hub-needs${tint}${loading ? " loading" : ""}`}
+      aria-label={todo.length ? head : t("Reading account states…")}
     >
       {/* The note on the accounts still being read sits by the count, so the items keep their room as they come. */}
       <div className="hub-needs-head">
-        {n > 0 && <b>{head}</b>}
-        {watched > 0 && <span className="hub-watched">{t("{n} to watch", { n: watched })}</span>}
-        {n > FIRST_NEEDS && (
-          <button type="button" className="text hub-more" aria-expanded={all} onClick={() => onUi({ needsAll: !all })}>
-            {all ? t("Show fewer ▴") : t("{n} more ▾", { n: n - FIRST_NEEDS })}
-          </button>
-        )}
+        {todo.length > 0 && <b>{head}</b>}
+        {fold}
         {turnOn}
         {loading && <span className="hub-needs-wait">{t("Reading account states…")}</span>}
       </div>
       <ul className="hub-needs-items">
-        {shown.map((x) => (
+        {(all ? todo : todo.slice(0, FIRST_NEEDS)).map((x) => (
           <NeedRow key={x.id} x={x} mark={x.kind === "aiCards" ? "" : "resolve"} onOpen={open} calls={calls} />
         ))}
       </ul>
-      {foot}
+      {folded || status}
     </section>
   );
 }

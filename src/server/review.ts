@@ -9,6 +9,7 @@ import path from "node:path";
 import { DAY, HOUR } from "../shared/constants.ts";
 import type { HubData, NeedItem } from "../shared/hub.ts";
 import { currentLang, type Lang, t } from "../shared/i18n.ts";
+import { asksReader } from "../shared/needs.ts";
 import { errorsId, type Judgement, signatureOf } from "../shared/review.ts";
 import type { Attention, FailuresData } from "../shared/views.ts";
 import { judge, judgeMessages } from "./ai/judge.ts";
@@ -139,7 +140,9 @@ export class Review {
       // What the reader has to fix by magpie's own answer stays, whatever the AI says.
       else if (x.kind === "cause" || !item.ai) needs.push(item);
       else if (item.ai.verdict === "ignore") ignored.push(item);
-      else needs.push(item.ai.verdict === "watch" ? { ...item, level: "warn" } : item);
+      else if (item.ai.verdict === "watch") needs.push({ ...item, level: "warn" });
+      // Another account standing in leaves nothing to do, whatever the AI says.
+      else needs.push(x.spare ? item : { ...item, level: "danger" });
     }
     for (const x of on ? incidents : []) {
       const item = this.told(x, on);
@@ -148,9 +151,9 @@ export class Review {
       else if (item.ai.verdict === "ignore") ignored.push(item);
       else needs.push(item.ai.verdict === "act" ? { ...item, rank: 4, level: "danger" } : item);
     }
-    const order = (x: NeedItem): number => x.rank + (x.level === "danger" ? 0 : 10);
+    const order = (x: NeedItem): number => x.rank + (asksReader(x) ? 0 : 10);
     const today = this.saved.day === this.today();
-    const attention = needs.filter((x) => x.scope.kind === "account" && x.ai?.verdict !== "watch").length;
+    const attention = needs.filter((x) => x.scope.kind === "account" && asksReader(x)).length;
     return {
       ...d,
       needs: needs.sort((a, b) => order(a) - order(b)),

@@ -84,7 +84,10 @@ export interface NeedItem {
    * An `errors` or `event` item is a 4 when the AI judged that the reader has to act, else a 6.
    */
   rank: 1 | 2 | 3 | 4 | 5 | 6 | 7;
-  /** "danger" for ranks 1 to 4, "warn" for the rest and for what the AI judged only worth watching. */
+  /**
+   * "danger" for ranks 1 to 4, "warn" for the rest, for a quota that other accounts stand in for (`spare`) and for what
+   * the AI judged only worth watching.
+   */
   level: "danger" | "warn";
   scope: HubScope;
   /** A Failures item's cause. */
@@ -99,6 +102,8 @@ export interface NeedItem {
   reset?: string | null;
   /** The used share in percent (nearLimit, keyNear; usedUp and keySpent are 100 or more). */
   pct?: number;
+  /** Of an account's item: how many other accounts of its provider have room to serve in its place. */
+  spare?: number;
   /** Failed tries in the last hour (failedTries), or cards waiting (aiCards). */
   n?: number;
   /** A Failures item seen within the last hour and not closed. */
@@ -233,7 +238,7 @@ export interface HubAccounts {
   off: number;
   /** Enabled accounts cooling down. */
   cooling: number;
-  /** Enabled accounts that need attention: those among the needs-you items. */
+  /** Accounts the reader has to do something about: those of the needs-you items that ask for it (asksReader). */
   attention: number;
   /** Up to 3: each enabled account's most used stopping window, the most used first. */
   bars: PanelBar[];

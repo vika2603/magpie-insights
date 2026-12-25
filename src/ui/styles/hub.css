@@ -57,7 +57,7 @@
   color: var(--red-ink);
 }
 
-/* ---- What needs the reader: its count and "n more" beside up to three items, a line each ---- */
+/* ---- What needs the reader: the count and the fold beside up to three things to do, each with its advice ---- */
 .hub-needs {
   display: grid;
   grid-template-columns: minmax(150px, max-content) minmax(0, 1fr);
@@ -111,21 +111,24 @@
 .hub-turn-on svg {
   vertical-align: -1px;
 }
-.hub-watched {
-  color: var(--fg-2);
-  font-size: 12px;
-}
 .hub-needs-items {
   margin: 0;
   padding: 0;
   list-style: none;
   min-width: 0;
 }
-.hub-need {
+.hub-needs-items > li {
   display: flex;
   align-items: center;
-  gap: 7px;
-  width: 100%;
+  gap: 12px;
+}
+.hub-need {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 14px minmax(0, 11fr) minmax(0, 12fr);
+  align-items: baseline;
+  gap: 0 7px;
+  min-width: 0;
   min-height: 24px;
   padding: 2px 0;
   border: 0;
@@ -136,7 +139,6 @@
   cursor: pointer;
 }
 .hub-need-text {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -145,9 +147,23 @@
 .hub-need:hover .hub-need-text {
   text-decoration: underline;
 }
+.hub-need-advice {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--fg-2);
+  font-size: 12px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.hub-need-advice svg {
+  margin-right: 4px;
+  vertical-align: -1px;
+  color: var(--accent);
+}
 .hub-need-icon {
   display: inline-flex;
-  flex: none;
+  align-self: center;
 }
 .hub-need-icon.danger {
   color: var(--red-ink);
@@ -156,7 +172,6 @@
   color: var(--amber-ink);
 }
 /* Outside a card magpie's --muted is too faint for text */
-.hub-needs .hub-go,
 .hub-now .hub-go {
   color: var(--fg-2);
 }
@@ -203,47 +218,39 @@
   color: var(--green-ink);
 }
 
-/* An item with its mark beside it, and under it what the AI made of it */
-.hub-need-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.hub-need-line .hub-need {
-  flex: 1;
-  min-width: 0;
-}
 .hub-mark {
+  display: inline-flex;
   flex: none;
-  padding: 1px 7px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent);
   border-radius: 6px;
   color: var(--fg-2);
   font-size: 12px;
 }
 .hub-mark:hover {
-  background: var(--pill);
+  border-color: color-mix(in srgb, var(--fg) 30%, transparent);
   color: var(--fg);
 }
-/* Once the AI sorted the items, the card is plain and only what the reader has to act on is red */
-.hub-needs.sorted {
-  border-color: var(--line);
+/* What asks nothing of the reader, by why, once unfolded: on the plain card, as only what is above it is urgent */
+.hub-later {
+  grid-column: 1 / -1;
+  flex-basis: 100%;
+  margin: 6px -12px -6px;
+  padding: 0 12px 8px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 9px 9px;
   background: var(--card);
 }
-.hub-needs.sorted .hub-needs-items > li {
-  padding: 2px 8px;
-  border-radius: 8px;
-}
-.hub-needs.sorted .hub-needs-items > li + li {
-  margin-top: 2px;
-}
-.hub-needs.sorted .hub-needs-items > li.act {
-  background: var(--red-soft);
-}
-.hub-needs.sorted .hub-more {
+.hub-later h4 {
+  margin: 8px 0 2px;
   color: var(--fg-2);
+  font-size: 12px;
+  font-weight: 600;
 }
 .hub-again {
-  flex: none;
+  margin-left: 6px;
   padding: 0 7px;
   border-radius: 999px;
   background: var(--card);
@@ -267,37 +274,20 @@
   font-weight: 500;
   color: var(--fg);
 }
-.hub-needs-items .told {
-  margin: 0 0 6px 20px;
-}
-.hub-review {
+.hub-ai {
   grid-column: 1 / -1;
-  flex-basis: 100%;
-  margin-top: 4px;
-  padding-top: 5px;
-  border-top: 1px solid color-mix(in srgb, var(--fg) 9%, transparent);
-}
-.hub-review-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 12px;
   color: var(--fg-2);
   font-size: 12px;
 }
-.hub-review-status.bad {
+.hub-ai.bad {
   color: var(--red-ink);
 }
-.hub-review-status svg,
-.hub-review .hub-fold svg {
+.hub-ai svg {
   vertical-align: -1px;
 }
-.hub-review .hub-fold {
-  padding: 0;
+.hub-look {
+  margin-left: 4px;
   font-size: 12px;
-}
-.hub-needs-items.aside {
-  margin-top: 4px;
 }
 
 /* ---- Right now: one thin line that opens the live requests ---- */
@@ -694,7 +684,7 @@ button.hub-head:hover {
   }
   .hub-more,
   .hub-turn-on,
-  .hub-review .hub-fold,
+  .hub-look,
   .hub-mark {
     min-height: 44px;
   }
@@ -703,7 +693,12 @@ button.hub-head:hover {
     order: 1;
   }
   .hub-need {
+    grid-template-columns: 14px minmax(0, 1fr);
+    align-content: center;
     min-height: 44px;
+  }
+  .hub-need-advice {
+    grid-column: 2;
   }
   .hub-need-text {
     display: -webkit-box;
@@ -712,7 +707,7 @@ button.hub-head:hover {
     -webkit-line-clamp: 2;
   }
   .hub-needs.loading .hub-needs-items {
-    min-height: calc(3 * 44px);
+    min-height: calc(3 * 62px);
   }
   .hub-now {
     align-self: stretch;

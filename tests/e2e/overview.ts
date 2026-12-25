@@ -45,7 +45,7 @@ import {
 } from "./helpers.ts";
 
 export function registerOverviewTests(): void {
-  test("the automatic review: turned on from the strip, it sorts what is there into act, watch and nothing to do; an item marked resolved goes aside and comes back", async () => {
+  test("the automatic review: turned on from the strip, what it finds to do shows with how to do it, and all else waits behind one fold, by why; an item marked resolved goes there and comes back", async () => {
     clearErrors();
     const texts = (sel: string) =>
       evalIn<string[]>(`[...document.querySelectorAll(${JSON.stringify(sel)})].map((x) => x.innerText.trim())`);
@@ -53,49 +53,47 @@ export function registerOverviewTests(): void {
       evalIn(
         `[...document.querySelectorAll(".hub-needs button")].find((b) => b.innerText.trim().startsWith(${JSON.stringify(label)})).click()`,
       );
-    const sorted = () => evalIn<boolean>(`document.querySelectorAll(".hub-needs.sorted .told").length >= 2`);
+    const todo = ".hub-needs > .hub-needs-items .hub-need-text";
+    const advised = async () => (await texts(".hub-need-advice")).some((x) => x.startsWith("Do step 1"));
+    const groups = () => texts(".hub-later h4");
     try {
       await withAccounts(async () => {
         await setViewport(1280, 800, false);
         await goto(hubUrl("view=overview&period=today&lang=en&theme=light&nm=1"));
         await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".hub-turn-on")) && ${hubShown}`));
-        assert.deepEqual(await texts(".hub-needs .told"), []);
+        assert.equal(await advised(), false);
         await press("Let the AI judge");
         await waitFor(() => evalIn<boolean>(`document.getElementById("cfg-review")?.disabled === false`));
         await evalIn(`document.getElementById("cfg-review").click()`);
         await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("cfg-review-model"))`));
         await evalIn(`document.querySelector(".cfg-btn-pri").click()`);
         await waitFor(() => evalIn<boolean>(`!document.querySelector(".cfg-modal")`));
-        await waitFor(() =>
-          evalIn<boolean>(
-            `[...document.querySelectorAll(".hub-needs button")].some((b) => b.innerText.trim() === "Judge now")`,
-          ),
-        );
-        await press("Judge now");
-        await waitFor(sorted);
-        const told = await texts(".hub-needs > .hub-needs-items .told");
-        assert.ok(
-          told.some((x) => /What happened with 1, told in a sentence\. Do step 1/.test(x)),
-          told.join("\n"),
-        );
-        assert.ok((await evalIn<number>(`document.querySelectorAll(".hub-needs-items > li.act").length`)) >= 1);
-        assert.match((await texts(".hub-needs button")).join("\n"), /^Needs nothing \d+ ▾$/m);
-        await waitFor(async () =>
-          /Judged by the AI .* · 1 request today, 2\.3K tokens/.test((await texts(".hub-review-status"))[0]),
-        );
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".hub-look"))`));
+        await press("Check again");
+        await waitFor(advised);
+        assert.ok((await groups()).includes("Harmless, says the AI"), `${await groups()}`);
+        await waitFor(async () => /Checked by the AI/.test((await texts(".hub-ai"))[0]));
+        assert.equal(await evalIn<string>(`document.querySelector(".hub-ai").title`), "1 request today, 2.3K tokens");
         await shot("overview-review-1280-light");
 
-        const first = (await texts(".hub-needs > .hub-needs-items .hub-need-text"))[0];
+        const first = (await texts(todo))[0];
         await evalIn(`document.querySelector(".hub-needs > .hub-needs-items .hub-mark").click()`);
-        await waitFor(async () => !(await texts(".hub-needs > .hub-needs-items .hub-need-text")).includes(first));
-        await press("Resolved 1");
-        await waitFor(async () => (await texts(".hub-needs-items.aside .hub-need-text")).includes(first));
-        await press("Show again");
-        await waitFor(async () => (await texts(".hub-needs > .hub-needs-items .hub-need-text")).includes(first));
+        await waitFor(async () => (await groups()).includes("You marked resolved"));
+        assert.ok(!(await texts(todo)).includes(first));
+        await evalIn(
+          `[...document.querySelectorAll(".hub-mark")].find((b) => b.innerText.trim() === "Show again").click()`,
+        );
+        await waitFor(async () => (await texts(todo)).includes(first));
+
+        // Folded, the strip holds only what there is to do.
+        await evalIn(`document.querySelector(".hub-more").click()`);
+        await waitFor(async () => !(await groups()).length);
+        assert.deepEqual(await texts(".hub-ai"), []);
+        await shot("overview-review-folded-1280-light");
 
         await setViewport(390, 844, true);
         await goto(hubUrl("view=overview&period=today&lang=en&theme=light&nm=1"));
-        await waitFor(sorted);
+        await waitFor(advised);
         const phone = await evalIn<{ over: number; marks: number[] }>(`({
         over: document.documentElement.scrollWidth - innerWidth,
         marks: [...document.querySelectorAll(".hub-mark")].map((b) => Math.round(b.getBoundingClientRect().height)),
@@ -173,9 +171,12 @@ export function registerOverviewTests(): void {
   /** The page state the hub's document was served with. */
   const servedState = <T>(): Promise<T> => evalIn<T>(`JSON.parse(document.getElementById("state").textContent)`);
   /** Page expression: the items the served hub lists, AI threads with cards waiting among them. */
-  const needCount = `(() => {
+  /** How many items ask something of the reader, and how many do not. */
+  const needCounts = `(() => {
     const s = JSON.parse(document.getElementById("state").textContent);
-    return s.data.needs.length + (s.aiMeta?.threads || []).filter((x) => x.pending > 0).length;
+    const cards = (s.aiMeta?.threads || []).filter((x) => x.pending > 0).length;
+    const todo = s.data.needs.filter((x) => x.level === "danger").length;
+    return { todo: todo + cards, later: s.data.needs.length - todo };
   })()`;
 
   test("the hub opens by default and at view=overview, at 1316 and 390px in Chinese and English, light and dark: what needs you first, right now, then its six panels; no filters, Copy CSV or breakdown; one screen at 1316px, one column on a phone with every link a finger's size; text on the tinted strip readable", async () => {
@@ -254,11 +255,15 @@ export function registerOverviewTests(): void {
               assert.equal(page.filters, 0, `${at}: filter controls`);
               assert.equal(page.copy, false, `${at}: Copy CSV`);
               assert.equal(page.breakdown, 0, `${at}: a switch, table or ranking`);
-              const n = await evalIn<number>(needCount);
-              assert.ok(n > 3, `${at}: ${n} items`);
+              const { todo: n, later } = await evalIn<{ todo: number; later: number }>(needCounts);
+              assert.ok(n > 1 && later > 1, `${at}: ${n} to do, ${later} not urgent`);
               assert.equal(page.head, lang === "zh" ? `现在需要你处理 ${n} 件` : `${n} things need you now`, at);
-              assert.equal(page.items, 3, at);
-              assert.equal(page.more, lang === "zh" ? `另有 ${n - 3} 件 ▾` : `${n - 3} more ▾`, at);
+              assert.equal(page.items, Math.min(n, 3), at);
+              const [zh, en] =
+                n > 3
+                  ? [`另有 ${n - 3 + later} 件 ▾`, `${n - 3 + later} more ▾`]
+                  : [`${later} 件不用急 ▾`, `${later} not urgent ▾`];
+              assert.equal(page.more, lang === "zh" ? zh : en, at);
               assert.match(page.tint, /\bdanger\b/, at);
               assert.ok(page.overflow <= 1, `${at}: ${page.overflow}px sideways`);
               if (!mobile) {
@@ -299,17 +304,17 @@ export function registerOverviewTests(): void {
           }
         }
 
-        // "n more" unfolds the rest in place and folds them again, and the address keeps it.
+        // The fold opens the rest in place and closes again, and the address keeps it.
         await setViewport(1316, 900, false);
         await goto(hubUrl(`view=overview&lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`));
         await waitFor(() => evalIn<boolean>(hubShown));
-        const n = await evalIn<number>(needCount);
+        const { todo, later } = await evalIn<{ todo: number; later: number }>(needCounts);
         await evalIn(`document.querySelector(".hub-more").click()`);
-        await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".hub-need").length === ${n}`));
+        await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".hub-need").length === ${todo + later}`));
         assert.equal(await evalIn<string>(`new URLSearchParams(location.search).get("nm")`), "1");
         assert.equal(await evalIn<string>(`document.querySelector(".hub-more").textContent`), "Show fewer ▴");
         await evalIn(`document.querySelector(".hub-more").click()`);
-        await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".hub-need").length === 3`));
+        await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".hub-need").length === ${Math.min(todo, 3)}`));
         assert.equal(await evalIn<string | null>(`new URLSearchParams(location.search).get("nm")`), null);
       } finally {
         dropFailures(now);

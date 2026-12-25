@@ -14,8 +14,8 @@ import { executeReadTool } from "../src/server/tools/index.ts";
 import { viewContext } from "../src/server/views/filter.ts";
 import { hub } from "../src/server/views/hub.ts";
 import { needsAttention, RUN_OUT_SOON } from "../src/shared/accountState.ts";
-import { eventLink, eventText, needLink, needText } from "../src/shared/hubText.ts";
-import { mergeNeeds } from "../src/shared/needs.ts";
+import { eventLink, eventText, needAdvice, needLink, needText } from "../src/shared/hubText.ts";
+import { asksReader, mergeNeeds } from "../src/shared/needs.ts";
 import { buildViewportContext } from "../src/shared/viewport.ts";
 import { atNoon, DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 
@@ -140,27 +140,26 @@ test("needs: one item per account, key or thread at its most urgent reason, rank
     [
       [1, "cause", "claude/held"],
       [1, "cause", "blocked"],
-      [2, "usedUp", "claude/full"],
       [2, "keySpent", "spent"],
-      [3, "runsOut", "claude/sooner"],
-      [3, "runsOut", "claude/soon"],
       [3, "keyRunsOut", "runs"],
       [4, "cause", "claude/failing"],
+      [7, "aiCards", "t1"],
+      // Nothing to do: other accounts of the provider have room, or it is only close.
+      [2, "usedUp", "claude/full"],
+      [3, "runsOut", "claude/sooner"],
+      [3, "runsOut", "claude/soon"],
       [5, "failedTries", "claude/tries"],
       [5, "cooling", "claude/cool"],
       [6, "nearLimit", "claude/higher"],
       [6, "nearLimit", "claude/high"],
       [6, "keyNear", "near"],
-      [7, "aiCards", "t1"],
     ],
   );
-  assert.deepEqual(
-    needs.map((x) => x.level),
-    needs.map((x) => (x.rank <= 4 ? "danger" : "warn")),
-  );
+  assert.deepEqual(needs.map(asksReader), [...Array(6).fill(true), ...Array(8).fill(false)]);
   // Failures items keep their ids; the others are named by kind and scope, the same at every poll.
   assert.equal(needs[0].id, "blocked|account|claude/held|");
-  assert.equal(needs[2].id, "usedUp|account|claude/full");
+  const full = needs.find((x) => x.scope.id === "claude/full");
+  assert.equal(full.id, "usedUp|account|claude/full");
   // The accounts with an item are exactly those Accounts groups as needing attention.
   assert.deepEqual(
     needs
@@ -173,10 +172,47 @@ test("needs: one item per account, key or thread at its most urgent reason, rank
       .sort(),
   );
   assert.deepEqual(needLink(needs[0]), { view: "anomalies", fi: "blocked|account|claude/held|" });
-  assert.deepEqual(needLink(needs[3]), { view: "accounts", row: "k:spent" });
-  assert.deepEqual(needLink(needs[2]), { view: "accounts", row: "a:claude/full" });
-  assert.deepEqual(needLink(needs.at(-1)), { view: "ai", thread: "t1" });
+  assert.deepEqual(needLink(needs[2]), { view: "accounts", row: "k:spent" });
+  assert.deepEqual(needLink(full), { view: "accounts", row: "a:claude/full" });
+  assert.deepEqual(needLink(needs[5]), { view: "ai", thread: "t1" });
 });
+
+test("needs: a quota used up or soon to be asks something of the reader only while no other account of the provider has room", () =>
+  withLang("en", () => {
+    const spent = account("spent", { windows: [win("5 hours", 100, { resetsAt: iso(NOW + HOUR) })] });
+    const soon = account("soon", {
+      windows: [win("5 hours", 70, { etaAt: iso(NOW + HOUR), etaUntil: iso(NOW + 2 * HOUR) })],
+    });
+    const needsOf = (...accounts) => mergeNeeds({ open: [], accounts, keys: null, now: NOW });
+    const asked = (...accounts) =>
+      needsOf(...accounts)
+        .filter(asksReader)
+        .map((x) => x.scope.id);
+
+    // Alone, and beside accounts that cannot take over: nearly full, off, cooling down, failing, another provider's.
+    const others = [
+      account("full", { windows: [win("7 days", 91)] }),
+      account("off", { state: "disabled" }),
+      account("cool", { cooldownUntil: iso(NOW + HOUR) }),
+      account("bad", { recentErrors: 9 }),
+      { ...account("else"), id: "codex/else", provider: "codex" },
+    ];
+    assert.deepEqual(asked(spent), ["claude/spent"]);
+    assert.deepEqual(asked(spent, ...others), ["claude/spent"]);
+    assert.match(needAdvice(needsOf(spent)[0]), /^No other account here has room/);
+
+    // One with room stands in, though it runs out itself soon, which then needs the reader.
+    assert.deepEqual(asked(spent, soon), ["claude/soon"]);
+    const eased = needsOf(spent, account("calm"), account("calm2"));
+    assert.deepEqual([eased[0].level, eased[0].spare], ["warn", 2]);
+    assert.equal(needAdvice(eased[0]), "2 other accounts of this provider can serve: nothing to do");
+    // A suspended account is the reader's to fix however many others there are.
+    const held = account("held", { attention: { cause: "blocked" } });
+    const open = [attention("blocked", "account", "claude/held")];
+    const [first] = mergeNeeds({ open, accounts: [held, account("calm")], keys: null, now: NOW });
+    assert.deepEqual([first.kind, asksReader(first)], ["cause", true]);
+    assert.match(needAdvice(first), /^Switch it off or remove it/);
+  }));
 
 test("needs: a run-out 23 hours away is an item, one 25 hours away is not, for accounts and keys alike", () => {
   const at = (h) => iso(NOW + h * HOUR);
@@ -407,7 +443,8 @@ test("the hub's account items are Accounts' needing-attention group for today, a
   const on = ac.accounts.filter((a) => a.state !== "disabled" && a.state !== "removed");
   assert.deepEqual(
     [h.accounts.load, h.accounts.on, h.accounts.off, h.accounts.attention],
-    ["ok", on.length, ac.accounts.length - on.length, 3],
+    // Only the suspended one asks something of the reader: the others have an account beside them with room.
+    ["ok", on.length, ac.accounts.length - on.length, 1],
   );
   assert.deepEqual(
     h.accounts.bars.map((b) => [b.id, b.window, b.used]),

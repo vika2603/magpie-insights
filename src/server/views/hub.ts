@@ -34,7 +34,7 @@ import type {
   PanelBar,
   PanelLoad,
 } from "../../shared/hub.ts";
-import { mergeNeeds } from "../../shared/needs.ts";
+import { asksReader, mergeNeeds } from "../../shared/needs.ts";
 import type { FilterState, TimeWindow } from "../../shared/types.ts";
 import type { AiDecision } from "../ai/index.ts";
 import { CostSum, costInto } from "../cost.ts";
@@ -489,7 +489,7 @@ function accountsPanel(
     on: on.length,
     off: states.accounts.length - on.length,
     cooling: on.filter((a) => isCooling(a, now)).length,
-    attention: needs.filter((x) => x.scope.kind === "account").length,
+    attention: needs.filter((x) => x.scope.kind === "account" && asksReader(x)).length,
     bars: bars.slice(0, MAX_BARS),
   };
 }
@@ -830,6 +830,7 @@ export function needForAi(x: NeedItem, names: AccountNames | null) {
     what: what[x.kind],
     ...when,
     ...(x.reset && x.kind !== "usedUp" && x.kind !== "keySpent" ? { resets: x.reset } : {}),
+    ...(x.spare ? { otherAccountsWithRoom: x.spare } : {}),
     view: AI_VIEW[x.kind],
   };
 }
