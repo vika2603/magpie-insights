@@ -218,7 +218,7 @@ export function registerAccountsTests(): void {
     }
   };
 
-  test("accounts: over the figures, each provider's verdict says whether one account fewer would do and what that rests on, beside what was used and what lapsed; other filters leave it out", async () => {
+  test("accounts: the head of a provider's accounts says whether one account fewer would do and what that rests on, beside what was used and what lapsed; other filters leave it out", async () => {
     clearErrors();
     const DAY = 86400_000;
     await withAccounts(async (fx) => {
@@ -254,38 +254,40 @@ export function registerAccountsTests(): void {
       }));
       const pools = () =>
         evalIn<{ who: string; says: string; why: string; sums: string[] }[]>(
-          `[...document.querySelectorAll(".acct-pool")].map((x) => ({
-            who: x.querySelector(".pool-who").innerText.replace(/\\s+/g, " "),
-            says: x.querySelector(".pool-says").innerText.trim(),
-            why: x.querySelector(".pool-why").innerText,
+          `[...document.querySelectorAll(".acct-group-head")].map((x) => ({
+            who: x.querySelector(".pool-name").innerText + " " + x.querySelector(".pool-count").innerText,
+            says: x.querySelector(".pool-says")?.innerText.trim() ?? "",
+            why: x.querySelector(".pool-why")?.innerText ?? "",
             sums: [...x.querySelectorAll(".pool-sums span")].map((s) => s.innerText),
           }))`,
         );
       const url = (o: string) => `http://127.0.0.1:${pluginPort}/?view=accounts&period=7d&lang=en&theme=light${o}`;
       await setViewport(1280, 800, false);
       await goto(url(""));
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".acct-pool"))`));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".pool-says"))`));
       const [claude, ...rest] = await pools();
       assert.deepEqual([claude.who, claude.says, rest.length], ["Claude 2 accounts", "One account fewer would do", 0]);
-      assert.match(claude.why, /^Least used account: ≈ \$[\d.,]+ a day\. The others leave ≈ \$[\d.,]+ a day unused\.$/);
-      assert.match(claude.sums[1], /^≈ \$[\d.,]+ a day lapsed unused \(\d+%\)$/);
-      assert.ok(await evalIn<boolean>(`Boolean(document.querySelector(".pool-note"))`));
+      assert.match(
+        claude.why,
+        /^Least used account: ≈ \$[\d.,]+ a day\. The others leave ≈ \$[\d.,]+ a day unused\. · by daily totals:/,
+      );
+      assert.match(claude.sums[1], /^Wasted ≈ \$[\d.,]+ a day \(\d+%\)$/);
       await shot("accounts-pools-1280-light");
       await setViewport(390, 844, true);
       await goto(url("&theme=dark"));
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".acct-pool"))`));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".pool-says"))`));
       assert.ok((await evalIn<number>(`document.documentElement.scrollWidth - innerWidth`)) <= 1);
       await shot("accounts-pools-390-dark");
       await setViewport(1280, 800, false);
       await goto(url("&callerKey=kf-cc"));
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".acct-tiles"))`));
-      assert.deepEqual(await pools(), []);
+      assert.ok((await pools()).every((x) => !x.says && !x.sums.length));
     });
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("accounts: a row shows at most six items and the first screen every account that needs attention; a panel opens under its row, moving only the rows below it, one at a time", async () => {
+  test("accounts: a row shows at most six items; the accounts that need attention lead their provider's, and their providers the others; a panel opens under its row, moving only the rows below it, one at a time", async () => {
     clearErrors();
     await setViewport(1316, 820, false);
     await withAccounts(async () => {
@@ -300,7 +302,7 @@ export function registerAccountsTests(): void {
       // A title only where the text is cut short; an account with a balance alone shows it in its row.
       assert.deepEqual(
         await evalIn<string[]>(
-          `[...document.querySelectorAll(".acct-list [title]")].filter((el) => el.scrollWidth <= el.clientWidth).map((el) => el.title)`,
+          `[...document.querySelectorAll(".acct-list [title]:not(.pool-use)")].filter((el) => el.scrollWidth <= el.clientWidth).map((el) => el.title)`,
         ),
         [],
       );
@@ -308,13 +310,17 @@ export function registerAccountsTests(): void {
         await evalIn<string>(`document.querySelector('[data-row="a:deepseek/ds@example.com"]').innerText`),
         /Balance\s+¥120\.50/,
       );
-      // The first screen: every account that needs attention, with its windows, time and status.
-      assert.deepEqual(
-        await evalIn<string[]>(
-          `[...document.querySelector(".acct-list .acct-group").querySelectorAll(".acct-row")].filter((r) => r.getBoundingClientRect().bottom > innerHeight).map((r) => r.dataset.row)`,
-        ),
-        [],
+      const groups = await evalIn<{ name: string; urgent: boolean[] }[]>(
+        `[...document.querySelectorAll(".acct-list .acct-group:not(.acct-fold)")].map((g) => ({
+          name: g.querySelector(".pool-name").innerText,
+          urgent: [...g.querySelectorAll(".acct-row")].map((r) => r.classList.contains("risk-danger")),
+        }))`,
       );
+      const text = JSON.stringify(groups);
+      assert.ok(groups.length > 2 && groups.at(-1)?.name === "Other providers", text);
+      const leads = groups.slice(0, -1).map((g) => g.urgent[0]);
+      assert.ok(leads[0] && !leads.some((x, k) => x && k > 0 && !leads[k - 1]), text);
+      for (const { urgent } of groups) assert.ok(!urgent.some((x, k) => x && k > 0 && !urgent[k - 1]), text);
 
       const before = await listRows();
       assert.ok(
@@ -794,30 +800,6 @@ export function registerAccountsTests(): void {
     }
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
-  });
-
-  test("accounts: by urgency the group header alone counts the accounts needing attention; by name the summary counts them", async () => {
-    clearErrors();
-    await setViewport(1316, 900, false);
-    await withAccounts(async () => {
-      const read = () =>
-        evalIn<{ summary: string[]; heads: string[] }>(`({
-          summary: [...document.querySelectorAll(".acct-summary > span")].map((el) => el.textContent),
-          heads: [...document.querySelectorAll(".acct-group-head")].map((el) => el.textContent),
-        })`);
-      await goto(accountsUrl("period=7d"));
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".acct-group-head"))`));
-      const urgent = await read();
-      const n = Number(/^Needs attention \((\d+)\)$/.exec(urgent.heads[0])?.[1]);
-      assert.ok(n > 0, JSON.stringify(urgent.heads));
-      assert.ok(!urgent.summary.some((x) => x.startsWith("Needs attention")), JSON.stringify(urgent.summary));
-      await goto(accountsUrl("period=7d&asort=name"));
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-stage .acct-row[data-row]"))`));
-      const byName = await read();
-      assert.deepEqual(byName.heads, []);
-      assert.ok(byName.summary.includes(`Needs attention ${n}`), JSON.stringify(byName.summary));
-      assert.deepEqual(pageErrors, []);
-    });
   });
 
   test("accounts: the range comes after the filters, named for the figures it sets, on one row at 1316px and whole on a phone", async () => {

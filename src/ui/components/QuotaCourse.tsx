@@ -148,7 +148,7 @@ export function CourseLegend() {
       </span>
       <span>
         <i className="cl-out" />
-        {t("Used up until the reset")}
+        {t("Used up")}
       </span>
       <span>
         <i className="cl-reset" />

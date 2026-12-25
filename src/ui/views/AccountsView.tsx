@@ -14,6 +14,8 @@ import {
   keyTabOf,
   type Layout,
   nextChangeAt,
+  OFF,
+  OTHERS,
   orderAccounts,
   orderKeys,
   twinTags,
@@ -24,8 +26,8 @@ import { Card } from "../components/Primitives";
 import { CourseAxis, CourseLegend } from "../components/QuotaCourse";
 import { ACCT_STATES } from "../constants";
 import type { LocalUi, UrlChanges } from "../urlState";
+import { AccountGroupHead } from "./AccountGroupHead";
 import { AccountItem, AccountPanel } from "./AccountPanel";
-import { AccountPools } from "./AccountPools";
 import { rowEl, rowKeyOf, rowModel, rowName } from "./AccountRows";
 import { AccountTiles } from "./AccountTiles";
 import { KeyItem, KeyPanel, keyModel } from "./KeyPanel";
@@ -92,6 +94,13 @@ function useHeldLayout(key: string, fresh: Layout): Layout {
   return layout;
 }
 
+/** What `fresh` gave when `key` last changed. */
+function useHeld<T>(key: string, fresh: () => T): T {
+  const held = useRef<{ key: string; value: T } | null>(null);
+  if (held.current?.key !== key) held.current = { key, value: fresh() };
+  return held.current.value;
+}
+
 export function AccountsView({
   state,
   acctState,
@@ -123,7 +132,8 @@ export function AccountsView({
   const shown = d.accounts.filter(matchState);
   const byId = new Map(shown.map((a) => [a.id, a]));
   const orderKey = `${JSON.stringify(state.filter)}|${acctState}|${acctSort}`;
-  const layout = useHeldLayout(orderKey, orderAccounts(shown, acctSort, now));
+  const pools = new Map(d.pools.map((p) => [p.provider, p]));
+  const layout = useHeldLayout(orderKey, orderAccounts(shown, acctSort, now, new Set(pools.keys())));
 
   const keys = (d.keys || []).filter((k) => !keyPass || keyPass(k.id));
   const idle = d.idle.filter((k) => !keyPass || keyPass(k.id));
@@ -182,10 +192,9 @@ export function AccountsView({
   };
 
   // The summary reads the live data, so it names accounts that became urgent after the order was set.
-  const enabled = shown.filter((a) => !isInactive(a));
-  const urgentNow = enabled.filter((a) => needsAttention(a, now));
-  const shownUrgent = new Set(layout.find(([g]) => g === "urgent")?.[1] || []);
-  const newlyUrgent = acctSort === "urgent" ? urgentNow.filter((a) => !shownUrgent.has(a.id)) : [];
+  const urgentNow = shown.filter((a) => needsAttention(a, now));
+  const urgentThen = useHeld(orderKey, () => new Set(urgentNow.map((a) => a.id)));
+  const newlyUrgent = acctSort === "urgent" ? urgentNow.filter((a) => !urgentThen.has(a.id)) : [];
   const nearKeys = keys.filter((k) => nearBudget(k, now)).length;
   const tags = twinTags(d.accounts);
   const nameButton = (a: AccountRow) => {
@@ -203,9 +212,6 @@ export function AccountsView({
     );
   };
   const summary: React.ReactNode[] = [];
-  // By urgency, the list's own group header counts them.
-  if (urgentNow.length && acctSort !== "urgent")
-    summary.push(<span key="n">{t("Needs attention {n}", { n: urgentNow.length })}</span>);
   if (newlyUrgent.length) {
     summary.push(
       <span key="new">
@@ -216,7 +222,7 @@ export function AccountsView({
   if (nearKeys) summary.push(<span key="keys">{t("Keys near budget {n}", { n: nearKeys })}</span>);
 
   const panelOf = (a: AccountRow) => <AccountPanel a={a} now={now} costLabel={costLabel} onGo={onGo} />;
-  const accountItems = (ids: string[]) =>
+  const accountItems = (ids: string[], grouped = false) =>
     ids.map((id) => {
       const a = byId.get(id);
       if (!a) return null;
@@ -225,7 +231,7 @@ export function AccountsView({
       return (
         <AccountItem
           key={id}
-          m={rowModel(a, now, tags.get(id) || "")}
+          m={rowModel(a, now, tags.get(id) || "", grouped)}
           open={isOpen}
           onToggle={onToggle}
           onClose={onClose}
@@ -235,8 +241,8 @@ export function AccountsView({
       );
     });
 
-  const offIds = layout.find(([g]) => g === "off")?.[1].filter((id) => byId.has(id)) || [];
-  const listGroups = layout.filter(([g, ids]) => g !== "off" && ids.some((id) => byId.has(id)));
+  const offIds = layout.find(([g]) => g === OFF)?.[1].filter((id) => byId.has(id)) || [];
+  const listGroups = layout.filter(([g, ids]) => g !== OFF && ids.some((id) => byId.has(id)));
 
   let accountsBody: React.ReactNode;
   if (!shown.length) {
@@ -258,16 +264,19 @@ export function AccountsView({
         )}
         {listGroups.map(([g, ids]) => {
           const present = ids.filter((id) => byId.has(id));
+          const { provider = "", providerName = "" } = byId.get(present[0]) ?? {};
+          const others = g === OTHERS;
           return (
             <div key={g} className="acct-group">
-              {g !== "all" && (
-                <div className="acct-group-head">
-                  {g === "urgent"
-                    ? t("Needs attention ({n})", { n: present.length })
-                    : t("Normal ({n})", { n: present.length })}
-                </div>
+              {/* Accounts that have no group of their own need no head while there is no other group. */}
+              {!(others && listGroups.length === 1) && (
+                <AccountGroupHead
+                  name={others ? t("Other providers") : providerName}
+                  count={present.length}
+                  pool={others ? undefined : pools.get(provider)}
+                />
               )}
-              {accountItems(present)}
+              {accountItems(present, !others)}
             </div>
           );
         })}
@@ -359,7 +368,6 @@ export function AccountsView({
 
   return (
     <>
-      <AccountPools pools={d.pools} />
       <AccountTiles accounts={shown} now={now} costLabel={costLabel} name={nameButton} />
       <div className="acct-summary" aria-live="polite">
         {summary.map((x, i) => (

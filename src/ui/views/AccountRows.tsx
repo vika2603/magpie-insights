@@ -1,7 +1,15 @@
 // The Accounts view's one-line rows, an account's or a key's, each opening its panel right under it, and the links
 // at a panel's foot.
 import type React from "react";
-import { isInactive, type Risk, resetPassed, riskOf, runOutWindow, windowRunOut } from "../../shared/accountState";
+import {
+  blockingWindow,
+  isInactive,
+  type Risk,
+  resetPassed,
+  riskOf,
+  runOutWindow,
+  windowRunOut,
+} from "../../shared/accountState";
 import { filterValueOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { AccountRow, QuotaCourse, QuotaPace } from "../../shared/views";
@@ -112,10 +120,11 @@ export const rowName = (a: AccountRow, tag = "", beside = true): string => {
   return tag ? `${name} · ${tag}` : name;
 };
 
-export function rowModel(a: AccountRow, now: number, tag: string): RowModel {
-  // The provider shows under the name.
+/** `grouped`: the row stands under its provider's name, which it then leaves out. */
+export function rowModel(a: AccountRow, now: number, tag: string, grouped = false): RowModel {
   const name = rowName(a, tag);
-  const sub = [a.providerName, a.plan].filter(Boolean).join(" ");
+  const whole = [a.providerName, a.plan].filter(Boolean).join(" ");
+  const sub = grouped ? a.plan : whole;
   const minute = Math.floor(now / 60000) * 60000;
   const slotOf = (w: QuotaPace | null): SlotModel | null =>
     w && {
@@ -127,9 +136,16 @@ export function rowModel(a: AccountRow, now: number, tag: string): RowModel {
     };
   const { main, other } = rowWindows(a);
   const mainSlot = slotOf(main);
+  const otherSlot = slotOf(other);
+  // A plan may name both its windows alike.
+  if (mainSlot && otherSlot && mainSlot.name === otherSlot.name) {
+    mainSlot.name = mainSlot.short = t("Longer");
+    otherSlot.name = otherSlot.short = t("Shorter");
+  }
   if (mainSlot && main?.course) Object.assign(mainSlot, { course: main.course, outlook: outlookOf(main, minute) });
   const balance = main ? "" : a.balance;
-  const runsOut = runOutWindow(a, now);
+  // An account that is used up says when it serves again, not when another window would follow.
+  const runsOut = blockingWindow(a, now) ? null : runOutWindow(a, now);
   const out = runsOut && windowRunOut(runsOut, now);
   const resets = nextResetWindow(a, now);
   const reset = resets?.resetsAt;
@@ -138,11 +154,14 @@ export function rowModel(a: AccountRow, now: number, tag: string): RowModel {
   let when = balance ? "" : "—";
   if (out !== null) when = windowRunOutText(out, now);
   else if (reset) when = t("Resets {date}", { date: shortTime(reset, now) });
+  let whenWindow = "";
+  if (timed && timed !== main)
+    whenWindow = timed === other && otherSlot ? otherSlot.short : quotaWindowShort(timed.name);
   return {
     key: rowKeyOf("a", a.id),
     name,
     sub,
-    title: [`${name} ${sub}`.trim(), name !== a.account ? a.account : ""].filter(Boolean).join(" · "),
+    title: [`${name} ${whole}`.trim(), name !== a.account ? a.account : ""].filter(Boolean).join(" · "),
     risk: riskOf(a, now),
     badge: badgeOf(a, now),
     attention: a.attention?.short || "",
@@ -150,7 +169,7 @@ export function rowModel(a: AccountRow, now: number, tag: string): RowModel {
     hits: a.limitHits.count,
     cooldownUntil: a.cooldownUntil,
     main: mainSlot,
-    other: slotOf(other),
+    other: otherSlot,
     now: minute,
     balance,
     spend:
@@ -158,7 +177,7 @@ export function rowModel(a: AccountRow, now: number, tag: string): RowModel {
         ? t("{cost} · {n} {n:request|requests} in range", { cost: fmtMoney(a.cost), n: a.calls })
         : "",
     when,
-    whenWindow: timed && timed !== main ? quotaWindowShort(timed.name) : "",
+    whenWindow,
     whenTone: out !== null ? "warn-text" : "",
     worth: left ? t("≈ {cost} left", { cost: fmtAbout(left) }) : "",
   };
@@ -177,7 +196,7 @@ export function RowBadge({ m }: { m: RowModel }) {
     case "failing":
       return <Badge kind="danger">{t("1h errors: {n}", { n: fmtCount(m.errors) })}</Badge>;
     case "hits":
-      return <Badge kind="warn">{t("{n} limit {n:hit|hits}", { n: m.hits })}</Badge>;
+      return <Badge kind="off">{t("{n} limit {n:hit|hits}", { n: m.hits })}</Badge>;
     case "stale":
       return <Badge kind="off">{t("Stale reading")}</Badge>;
     default:

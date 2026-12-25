@@ -116,8 +116,7 @@ test("accounts: the most expensive account ranks below one that runs out in 16 h
   assert.ok(soon.windows[0].etaAt, "the cheap account runs out before its reset");
   const layout = orderAccounts(d.accounts, "urgent", now);
   assert.deepEqual(layout, [
-    ["urgent", [soon.id]],
-    ["normal", [rich.id]],
+    ["others", [soon.id, rich.id]],
     ["off", []],
   ]);
 });
@@ -307,8 +306,7 @@ test("accounts: an account Failures says needs the reader is urgent and pressing
   const full = account("full", { windows: [win("5h", 90)] });
   const calm = account("calm", { windows: [win("5h", 5)] });
   assert.deepEqual(orderAccounts([calm, full, held], "urgent", now), [
-    ["urgent", ["held", "full"]],
-    ["normal", ["calm"]],
+    ["p:claude", ["held", "full", "calm"]],
     ["off", []],
   ]);
   assert.deepEqual([badgeOf(held, now), riskOf(held, now), needsAttention(held, now)], ["attention", "danger", true]);
@@ -331,11 +329,9 @@ test("accounts: ties go by name, cost never decides, and disabled accounts come 
     account("Bob", { alias: "bob", windows: [win("5 hours", 10)] }),
   ];
   assert.deepEqual(orderAccounts(list, "urgent", NOW), [
-    ["urgent", ["cool", "err", "eta", "hot"]],
-    ["normal", ["amy", "Bob", "zed"]],
+    ["p:claude", ["cool", "err", "eta", "hot", "amy", "Bob", "zed"]],
     ["off", ["gone", "off"]],
   ]);
-  // By name and by reset, every enabled account is one group; the disabled ones still come last.
   assert.deepEqual(orderAccounts(list, "name", NOW).at(-1), ["off", ["gone", "off"]]);
   assert.deepEqual(orderAccounts(list, "name", NOW)[0][1], ["amy", "Bob", "cool", "err", "eta", "hot", "zed"]);
   const sooner = account("sooner", { windows: [win("5 hours", 1, { resetsAt: iso(NOW + HOUR) })] });
@@ -361,8 +357,7 @@ test("accounts: a refresh keeps the order shown when the ranks change; new rows 
   ];
   assert.deepEqual(flat(orderAccounts(after, "urgent", NOW)), ["c", "b", "a", "e"]);
   assert.deepEqual(keepOrder(shown, orderAccounts(after, "urgent", NOW)), [
-    ["urgent", ["a"]],
-    ["normal", ["b", "c", "e"]],
+    ["p:claude", ["a", "b", "c", "e"]],
     ["off", []],
   ]);
 });
@@ -386,10 +381,41 @@ test("accounts: an account disabled after load moves to the disabled fold at the
     account("z", { windows: [win("5 hours", 1)] }),
   ];
   assert.deepEqual(keepOrder(shown, orderAccounts(after, "urgent", NOW)), [
-    ["urgent", ["a"]],
-    ["normal", ["c", "d", "z"]],
+    ["p:claude", ["a", "c", "d", "z"]],
     ["off", ["b"]],
   ]);
+});
+
+test("accounts: a provider with several accounts or a verdict has a group of its own, the most urgent first, and the rest share the last", async () => {
+  const { orderAccounts, keepOrder } = await pageModule();
+  const of = (id, provider, o = {}) =>
+    account(id, { provider, providerName: provider.toUpperCase(), windows: [win("5 hours", 10)], ...o });
+  const hot = { windows: [win("5 hours", 95)] };
+  const list = [
+    of("a1", "acme"),
+    of("a2", "acme"),
+    of("b1", "bolt"),
+    of("b2", "bolt", hot),
+    of("c1", "coil", hot),
+    of("d1", "dune"),
+    of("e1", "echo", { state: "disabled" }),
+  ];
+  assert.deepEqual(orderAccounts(list, "urgent", NOW, new Set(["dune"])), [
+    ["p:bolt", ["b2", "b1"]],
+    ["p:acme", ["a1", "a2"]],
+    ["p:dune", ["d1"]],
+    ["others", ["c1"]],
+    ["off", ["e1"]],
+  ]);
+  assert.deepEqual(
+    orderAccounts(list, "name", NOW).map(([g]) => g),
+    ["p:acme", "p:bolt", "others", "off"],
+  );
+  // A second account of a provider makes it a group, over the disabled accounts.
+  const shown = orderAccounts(list, "urgent", NOW);
+  const more = keepOrder(shown, orderAccounts([...list, of("c2", "coil")], "urgent", NOW));
+  assert.deepEqual(more.at(-2), ["p:coil", ["c1", "c2"]]);
+  assert.equal(more.at(-1)[0], "off");
 });
 
 test("accounts: the view's clock next moves at the soonest reset, run-out or cooldown end still ahead", async () => {

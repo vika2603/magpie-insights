@@ -121,57 +121,62 @@ export function badgeOf(a: AccountRow, now: number): AccountBadge {
 /** A list's groups in the order they are shown, each with its row ids in order. */
 export type Layout = [group: string, ids: string[]][];
 
+/** The group of the accounts whose provider has no group of its own. */
+export const OTHERS = "others";
+/** The group of disabled and removed accounts. */
+export const OFF = "off";
+
 /**
- * The accounts' layout for a sort. By urgency: those needing attention (named by Failures, cooling down or failing
- * first, then the soonest run-out, then the highest use), then the others by their next reset. By reset or name:
- * every enabled account in one group. Disabled and removed accounts come last, by name.
+ * The accounts' layout for a sort: a group a provider, for those with several enabled accounts or among `apart`, and
+ * one of the other accounts. By urgency those needing attention lead their group (named by Failures, cooling down or
+ * failing first, then the soonest run-out, then the highest use), the others following by their next reset, and the
+ * groups follow their first accounts; by reset or name likewise. Disabled and removed accounts come last, by name.
  */
-export function orderAccounts(list: readonly AccountRow[], sort: AccountSort, now: number): Layout {
-  const ids = (rows: AccountRow[]) => rows.map((a) => a.id);
+export function orderAccounts(
+  list: readonly AccountRow[],
+  sort: AccountSort,
+  now: number,
+  apart: ReadonlySet<string> = new Set(),
+): Layout {
   const name = (a: AccountRow, b: AccountRow) => byName(nameKey(a), nameKey(b));
   const resetOrder = (a: AccountRow, b: AccountRow) => bySoonest(nextReset(a, now), nextReset(b, now)) || name(a, b);
-  const on = list.filter((a) => !isInactive(a));
-  const off = list.filter(isInactive).sort(name);
-  if (sort !== "urgent")
-    return [
-      ["all", ids(on.sort(sort === "reset" ? resetOrder : name))],
-      ["off", ids(off)],
-    ];
   const pressing = (a: AccountRow) => (a.attention || isCooling(a, now) || isFailing(a) ? 0 : 1);
-  const urgent = on
-    .filter((a) => needsAttention(a, now))
-    .sort(
-      (a, b) =>
-        pressing(a) - pressing(b) ||
-        bySoonest(runOutAt(a, now), runOutAt(b, now)) ||
-        topUsed(b, now) - topUsed(a, now) ||
-        name(a, b),
+  const urgency = (a: AccountRow, b: AccountRow) => {
+    const urgent = needsAttention(a, now);
+    if (urgent !== needsAttention(b, now)) return urgent ? -1 : 1;
+    if (!urgent) return resetOrder(a, b);
+    return (
+      pressing(a) - pressing(b) ||
+      bySoonest(runOutAt(a, now), runOutAt(b, now)) ||
+      topUsed(b, now) - topUsed(a, now) ||
+      name(a, b)
     );
-  const normal = on.filter((a) => !needsAttention(a, now)).sort(resetOrder);
-  return [
-    ["urgent", ids(urgent)],
-    ["normal", ids(normal)],
-    ["off", ids(off)],
-  ];
+  };
+  const on = list.filter((a) => !isInactive(a)).sort({ urgent: urgency, reset: resetOrder, name }[sort]);
+  const groups = new Map<string, AccountRow[]>();
+  for (const a of on) {
+    const own = apart.has(a.provider) || on.filter((x) => x.provider === a.provider).length > 1;
+    const group = own ? `p:${a.provider}` : OTHERS;
+    groups.set(group, [...(groups.get(group) ?? []), a]);
+  }
+  const last = (group: string) => (group === OTHERS ? 1 : 0);
+  const ordered = [...groups].sort(
+    ([g, a], [h, b]) => last(g) - last(h) || (sort === "name" ? byName(a[0].providerName, b[0].providerName) : 0),
+  );
+  const off = list.filter(isInactive).sort(name);
+  return [...ordered, [OFF, off] as const].map(([group, rows]) => [group, rows.map((a) => a.id)]);
 }
 
-/** Groups that rank rows. The others, such as "off" and the key tabs, say what a row is, which new data may change. */
-const RANKED = new Set(["urgent", "normal", "all"]);
-
 /**
- * `fresh` in the order of `prev`, the layout shown before a refresh: rows still listed keep their group and place
- * while they move only between ranked groups, other rows join the end of their fresh group, and rows gone drop out.
+ * `fresh` in the order of `prev`, the layout shown before a refresh: rows still of their group keep their place, other
+ * rows join the end of their fresh group, and rows gone drop out.
  */
 export function keepOrder(prev: Layout, fresh: Layout): Layout {
   const groupOf = new Map<string, string>();
   for (const [group, ids] of fresh) for (const id of ids) groupOf.set(id, group);
-  const stays = (id: string, group: string): boolean => {
-    const next = groupOf.get(id);
-    return next === group || (next !== undefined && RANKED.has(next) && RANKED.has(group));
-  };
   const placed = new Set<string>();
   const out: Layout = prev.map(([group, ids]) => {
-    const kept = ids.filter((id) => stays(id, group) && !placed.has(id));
+    const kept = ids.filter((id) => groupOf.get(id) === group && !placed.has(id));
     for (const id of kept) placed.add(id);
     return [group, kept];
   });
@@ -183,7 +188,8 @@ export function keepOrder(prev: Layout, fresh: Layout): Layout {
     }
     for (const id of ids) if (!placed.has(id)) target[1].push(id);
   }
-  return out;
+  // The disabled accounts stay last, whatever groups came since.
+  return out.sort(([g], [h]) => Number(g === OFF) - Number(h === OFF));
 }
 
 /* ------------------------------ Gateway keys ------------------------------ */

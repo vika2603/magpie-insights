@@ -53,92 +53,6 @@ td[tabindex] {
 .acct-summary .acct-jump:hover {
   background: var(--pill);
 }
-/* The verdict on each provider's accounts, over the figures. */
-.acct-pools {
-  margin-top: 14px;
-  padding: 4px 16px;
-}
-.acct-pool {
-  display: grid;
-  grid-template-columns: minmax(130px, 0.8fr) minmax(0, 3fr) minmax(220px, 1.6fr);
-  align-items: center;
-  gap: 4px 20px;
-  padding: 9px 0;
-}
-.acct-pool + .acct-pool {
-  border-top: 1px solid var(--line-2);
-}
-.pool-who {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  min-width: 0;
-}
-.pool-who b {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pool-who span,
-.pool-why,
-.pool-note {
-  color: var(--fg-2);
-  font-size: 12px;
-}
-.pool-who span {
-  flex: none;
-}
-.pool-says {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
-}
-.pool-says svg {
-  flex: none;
-}
-.pool-says.short {
-  color: var(--red-ink);
-}
-.pool-says.fewer {
-  color: var(--accent);
-}
-.pool-says.unknown {
-  color: var(--fg-2);
-  font-weight: 500;
-}
-.pool-why {
-  margin-top: 1px;
-}
-.pool-bar {
-  display: flex;
-  gap: 2px;
-  height: 8px;
-}
-.pool-bar i {
-  min-width: 2px;
-  border-radius: 2px;
-  background: var(--accent);
-}
-.pool-bar i + i {
-  background: color-mix(in srgb, var(--fg) 16%, transparent);
-}
-.pool-sums {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 4px;
-  color: var(--fg-2);
-  font-size: 12px;
-}
-.pool-sums b {
-  color: var(--fg);
-  font-weight: 600;
-}
-.pool-note {
-  padding: 7px 0;
-  border-top: 1px solid var(--line-2);
-}
 /* The figures over the accounts. */
 .acct-tiles {
   grid-auto-flow: row;
@@ -207,14 +121,93 @@ td[tabindex] {
   padding: 4px 8px;
 }
 .acct-group + .acct-group {
-  margin-top: 4px;
+  margin-top: 10px;
+}
+.acct-group + .acct-fold {
   border-top: 1px solid var(--line-2);
 }
+/* A provider's head: its name and verdict, what that rests on, and at the right what was used and what lapsed. */
 .acct-group-head {
-  padding: 9px 6px 3px;
-  font-size: 10.5px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 310px);
+  grid-template-areas:
+    "line use"
+    "why use";
+  align-items: center;
+  gap: 1px 24px;
+  margin: 6px 0 2px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--card-2);
+}
+.pool-line {
+  grid-area: line;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 8px;
+  min-width: 0;
+}
+.pool-name {
+  overflow-wrap: anywhere;
+  font-size: 13.5px;
   font-weight: 600;
+}
+.pool-count,
+.pool-why,
+.pool-sums {
   color: var(--fg-2);
+  font-size: 12px;
+}
+.pool-says {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.pool-says svg {
+  flex: none;
+}
+.pool-says.short {
+  color: var(--red-ink);
+}
+.pool-says.fewer {
+  color: var(--accent);
+}
+.pool-says.unknown {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.pool-why {
+  grid-area: why;
+}
+.pool-why:empty {
+  display: none;
+}
+.pool-use {
+  grid-area: use;
+}
+.pool-bar {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+}
+.pool-bar i {
+  min-width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.pool-bar i + i {
+  background: color-mix(in srgb, var(--fg) 18%, transparent);
+}
+.pool-sums {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 10px;
+  margin-top: 4px;
 }
 .acct-empty {
   padding: 12px 6px;
@@ -248,8 +241,8 @@ td[tabindex] {
 .acct-head {
   display: grid;
   grid-template-columns:
-    12px 8px minmax(0, 1fr) minmax(10em, 0.55fr) minmax(17em, 1.9fr) minmax(8.5em, 0.5fr)
-    minmax(5em, 0.4fr);
+    12px 8px minmax(0, 1fr) minmax(10em, 0.6fr) minmax(17em, 2fr) minmax(12em, 0.6fr)
+    minmax(5em, 0.35fr);
   grid-template-areas: "caret dot name a b when badge";
   align-items: center;
   column-gap: 14px;
@@ -257,7 +250,7 @@ td[tabindex] {
   font-size: 13px;
 }
 .acct-head {
-  height: 22px;
+  min-height: 22px;
   margin-top: 4px;
 }
 .acct-row {
@@ -310,17 +303,20 @@ td[tabindex] {
 .acct-name {
   grid-area: name;
   min-width: 0;
+  white-space: nowrap;
+}
+.acct-name > * {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .acct-name b {
   font-weight: 600;
   color: var(--fg);
 }
 .acct-sub {
-  margin-left: 7px;
   font-size: 12px;
+  line-height: 1.35;
   color: var(--fg-2);
 }
 .acct-win {
@@ -351,6 +347,18 @@ td[tabindex] {
 }
 @container (max-width: 1000px) {
   .when-window {
+    display: none;
+  }
+  .acct-row,
+  .acct-head {
+    grid-template-columns:
+      12px 8px minmax(0, 1fr) minmax(10em, 0.6fr) minmax(17em, 2fr) minmax(9em, 0.5fr)
+      minmax(5em, 0.35fr);
+  }
+}
+/* The plots grow too narrow for a date every two days */
+@container (max-width: 1120px) {
+  .course-axis > .minor {
     display: none;
   }
 }
@@ -929,9 +937,28 @@ button.share-row:hover .share-name,
   .acct-head > .acct-win.b {
     grid-area: 2 / 3 / 3 / 6;
   }
-  /* A phone has room for the dates four days from now */
-  .course-axis > .minor {
-    display: none;
+  .acct-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .acct-name > * {
+    display: inline;
+  }
+  .acct-sub {
+    margin-left: 7px;
+  }
+  .acct-group-head {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "line"
+      "why"
+      "use";
+    gap: 4px;
+    padding: 9px 10px;
+  }
+  .pool-says {
+    flex-basis: 100%;
+    margin-left: 0;
   }
   .acct-item > .acct-panel,
   .acct-item.key > .acct-panel {
@@ -975,9 +1002,6 @@ button.share-row:hover .share-name,
   }
   .acct-tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .acct-pool {
-    grid-template-columns: minmax(0, 1fr);
   }
   .kpis .acct-tile {
     padding: 11px 12px 10px;

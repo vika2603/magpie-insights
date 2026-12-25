@@ -25,8 +25,12 @@ export const AccountItem = memo(
           <>
             <i className={`acct-dot ${m.risk}`} data-slot="dot" aria-hidden="true" />
             <span className="acct-name" data-slot="name" data-full={m.title}>
-              <b>{m.name}</b>
-              {m.sub && <span className="acct-sub">{m.sub}</span>}
+              <b data-full={m.title}>{m.name}</b>
+              {m.sub && (
+                <span className="acct-sub" data-full={m.sub}>
+                  {m.sub}
+                </span>
+              )}
             </span>
             <span className="acct-win a" data-slot="win">
               {m.balance ? (
@@ -82,7 +86,8 @@ function WindowLine({ w, now }: { w: QuotaPace; now: number }) {
   }
   if (w.runsOutAt) notes.push(t("{amount} expire {time}", { amount: w.runsOut, time: fmtClock(w.runsOutAt) }));
   if (w.aside) notes.push(t("Does not stop the account"));
-  if (!passed && w.status !== "ok" && w.note) {
+  // Beside the share of the time gone by, a note on the pace says nothing more.
+  if (!passed && w.status !== "ok" && w.note && w.elapsed === null) {
     notes.push(
       <span key="note" className="warn-text">
         {w.note}
@@ -281,6 +286,12 @@ export function AccountPanel({
             </div>
           )}
         </section>
+        {lines.length > 0 && (
+          <section className="acct-block">
+            <h4>{t("Status")}</h4>
+            {lines}
+          </section>
+        )}
         <AccountCycles a={a} now={now} />
       </div>
       <div className="acct-col">
@@ -320,12 +331,6 @@ export function AccountPanel({
             <div className="faint">{t("No requests in range")}</div>
           )}
         </section>
-        {lines.length > 0 && (
-          <section className="acct-block">
-            <h4>{t("Status")}</h4>
-            {lines}
-          </section>
-        )}
       </div>
     </div>
   );

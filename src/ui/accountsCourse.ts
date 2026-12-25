@@ -52,12 +52,14 @@ export function outlookOf(w: QuotaPace, now: number): Outlook | null {
 }
 
 /**
- * The windows a row shows: the one it draws over time, of the longest cycle, and the first of the others that stop the
- * account.
+ * The windows a row shows: the one it draws over time, of the longest cycle, or of the later reset where two cycles
+ * are alike, and the first of the others that stop the account, unless nothing of it is used and nothing resets it.
  */
 export function rowWindows(a: Pick<AccountRow, "windows">): { main: QuotaPace | null; other: QuotaPace | null } {
   const stops = a.windows.filter((w) => w.stops);
   let main: QuotaPace | null = null;
-  for (const w of stops) if (!main || (w.course?.length ?? 0) > (main.course?.length ?? 0)) main = w;
-  return { main, other: stops.find((w) => w !== main) ?? null };
+  const later = (a: QuotaPace, b: QuotaPace) =>
+    (a.course?.length ?? 0) - (b.course?.length ?? 0) || Date.parse(a.resetsAt || "") - Date.parse(b.resetsAt || "");
+  for (const w of stops) if (!main || later(w, main) > 0) main = w;
+  return { main, other: stops.find((w) => w !== main && (w.used > 0 || w.resetsAt)) ?? null };
 }
