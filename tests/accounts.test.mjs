@@ -131,16 +131,77 @@ test("accounts: each side of a refill counts its own cost once, and the whole al
       ],
     }),
   });
-  const rows = [req(now - 2 * DAY, { cost: 100 }), req(now - 2 * HOUR, { cost: 5 })];
+  // A request within each stretch between readings, so that every rise is this magpie's.
+  const rows = [req(start + 60000, { cost: 0 }), req(now - 2 * DAY, { cost: 100 }), req(now - 2 * HOUR, { cost: 5 })];
   const a = (await accountsOf(magpie, rows)).accounts.find((x) => x.account === "x@a");
   assert.deepEqual(
     a.pastCycles.map((c) => [Date.parse(c.start), Date.parse(c.end), c.peak, c.cost, c.refilled]),
     [[start, refill, 80, 100, true]],
   );
-  assert.deepEqual([Date.parse(a.cycle.start), a.cycle.refilled, a.cycle.cost], [refill, true, 5]);
-  assert.equal(Math.round(a.cycle.fullValue * 100) / 100, 25, "$5 for the 20% used since");
-  // A day into the four from the refill to the reset, $5 comes to $20, but only 75% was left to use.
-  assert.ok(Math.abs(a.cycle.atReset - 18.75) < 0.01, `${a.cycle.atReset}`);
+  assert.deepEqual([Date.parse(a.cycle.start), a.cycle.from, a.cycle.cost], [refill, 25, 5]);
+  assert.equal(a.cycle.perPoint, 0.25, "$5 for the 20% used since");
+  assert.equal(a.cycle.left, 55 * 0.25);
+  // A day into the four from the refill to the reset, 20 points come to 80, but only 75 were left to use.
+  assert.equal(a.cycle.spare, 0);
+});
+
+test("accounts: use that shows only in the quota is told apart, and leaves what a percent is worth as it is", async () => {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const start = now - 4 * DAY;
+  const reset = now + 3 * DAY;
+  const at = (t, used, from = start) => ({
+    at: iso(t),
+    left: 100 - used,
+    start: iso(from),
+    resetsAt: iso(from + 7 * DAY),
+  });
+  const points = [
+    at(start - 6 * DAY, 10, start - 7 * DAY),
+    at(start - 5 * DAY, 60, start - 7 * DAY),
+    at(now - 2 * DAY, 0),
+    at(now - DAY, 20),
+    at(now - 12 * HOUR, 50),
+    at(now - 11 * HOUR, 54),
+  ];
+  const magpieOf = (used, line) =>
+    stubMagpie({
+      quotas: async () => ({
+        data: [
+          {
+            provider: "claude",
+            kind: "subscription",
+            user: "x@a",
+            // The start magpie names may still be that of the cycle before.
+            windows: [{ name: "7 days", used, resetsAt: iso(reset), holds: { since: iso(start - 7 * DAY) } }],
+          },
+        ],
+      }),
+      quotasHistory: async () => ({
+        data: [{ provider: "claude", user: "x@a", lines: [{ name: "7 days", points: line }] }],
+      }),
+    });
+  const rows = [
+    req(start - 5.5 * DAY, { cost: 100 }),
+    // It ran on into the second day's readings; nothing ran in the next stretch until shortly before the last.
+    req(now - 1.5 * DAY, { cost: 10 }),
+    req(now - 11.5 * HOUR, { cost: 2 }),
+  ];
+  const of = async (used, line) =>
+    (await accountsOf(magpieOf(used, line), rows)).accounts.find((x) => x.account === "x@a");
+  const a = await of(54, points);
+  assert.equal(Date.parse(a.cycle.start), start);
+  assert.deepEqual([a.cycle.cost, a.cycle.outside], [12, 30]);
+  assert.equal(a.cycle.perPoint, 12 / 24);
+  assert.equal(a.cycle.left, 46 / 2);
+  // 54% in four of seven days comes to 94.5% by the reset.
+  assert.ok(Math.abs(a.cycle.spare - 5.5) < 0.1, `${a.cycle.spare}`);
+  assert.deepEqual(
+    a.pastCycles.map((c) => [c.peak, c.cost, c.outside, c.perPoint]),
+    [[60, 100, 10, 2]],
+  );
+  // A cycle too young for its own is reckoned by the one before.
+  const young = await of(1, [...points.slice(0, 3), at(now - DAY, 1)]);
+  assert.deepEqual([young.cycle.perPoint, young.cycle.reckonedBy, young.cycle.left], [null, 2, 198]);
 });
 
 test("a window started again since the last reading has no current curve", () => {
@@ -747,7 +808,8 @@ test("accounts: the headline window skips aside and unlimited windows; windows c
       ],
     }),
   });
-  const d = await accountsOf(magpie, [req(now - HOUR, { cost: 8 }), req(now - 5 * DAY, { cost: 100 })]);
+  const rows = [req(now - 3 * DAY, { cost: 6 }), req(now - 2 * HOUR, { cost: 2 }), req(now - 5 * DAY, { cost: 100 })];
+  const d = await accountsOf(magpie, rows);
   const a = d.accounts.find((x) => x.account === "x@a");
   assert.equal(a.quota.name, "7 days");
   assert.equal(Math.round(a.quota.elapsed * 7), 4);
@@ -767,10 +829,10 @@ test("accounts: the headline window skips aside and unlimited windows; windows c
   assert.equal(a.renew, "off");
   assert.ok(a.until && a.readAt);
   assert.deepEqual([a.resets.count, Date.parse(a.resets.until)], [2, Date.parse(iso(now + 2 * DAY))]);
-  // Cycle value: ledger cost since the window start ($8, not the $100 before it) ÷ 40% used.
+  // What a percent is worth: ledger cost since the window start ($8, not the $100 before it) ÷ 40% used.
   assert.equal(a.cycle.window, "7 days");
   assert.equal(a.cycle.cost, 8);
-  assert.equal(a.cycle.fullValue, 20);
+  assert.equal(a.cycle.perPoint, 0.2);
 });
 
 test("accounts: the cycle value and past cycles stay on the longest stopping window when a shorter one resets", async () => {

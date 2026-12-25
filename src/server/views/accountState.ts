@@ -31,6 +31,7 @@ import {
   mergeQuotas,
   pace,
   quotaBurn,
+  roundPct,
   stoppingWindows,
 } from "./common.ts";
 import type {
@@ -46,14 +47,19 @@ import type {
   QuotaCycle,
   QuotaPace,
   QuotaRefill,
+  QuotaRise,
   RowAttention,
 } from "./types.ts";
 
 const MAX_PAST_CYCLES = 6;
 /** Limit hits closer together than this are one episode. */
 export const HIT_GAP = 30 * 60000;
-/** Below this used share, cost ÷ used is too coarse to tell the whole allowance's value. */
+/** Below this used share, cost ÷ used is too coarse to tell what a percent is worth. */
 const VALUE_FLOOR = 5;
+/** The share of a cycle that has to pass before its pace says what is left at the reset. */
+const PACE_FLOOR = 0.05;
+/** How long after a request ends its use may still show in a later reading of the window. */
+const RISE_LAG = 10 * 60000;
 /** How far back limit hits are counted. */
 const HITS_BACK = 7 * DAY;
 
@@ -63,6 +69,7 @@ interface PacedWindow {
   past: QuotaCycle[];
   /** Its last refill within the current cycle. */
   refill: QuotaRefill | null;
+  rises: QuotaRise[];
   /** Whether its readings show use; null without a reading. */
   inUse: boolean | null;
   /** Until when it counts as in use; null without a rise. */
@@ -338,6 +345,22 @@ type UsageKeyOf = (i: number) => string;
 /** Parts whose cycle values are still to be summed, with their usage key and the window their cycle follows. */
 type Fresh = [AccountParts, string, PacedWindow | null][];
 
+/** A cycle's part of the ledger, with the rises of its window and the first of them not over yet. */
+interface CycleSpan {
+  start: number;
+  end: number;
+  cost: CostSum;
+  rises: (QuotaRise & { served: boolean })[];
+  next: number;
+}
+
+/** What a cycle's points were worth, by the cost here and the points `used` here. */
+function worthOf(span: CycleSpan, used: number): Pick<CycleValue, "cost" | "outside" | "perPoint"> {
+  const cost = span.cost.value();
+  const outside = Math.min(used, roundPct(span.rises.reduce((n, r) => n + (r.served ? 0 : r.by), 0)));
+  return { cost, outside, perPoint: cost > 0 && used - outside >= VALUE_FLOOR ? cost / (used - outside) : null };
+}
+
 /** One build of the states, kept in Ledger.memos while the data it was worked out from stays the same. */
 interface StatesMemo {
   tb: RowTable;
@@ -564,6 +587,7 @@ export class AccountStates {
         p,
         past: burn?.past || [],
         refill: burn?.refill ?? null,
+        rises: burn?.rises ?? [],
         inUse: burn?.inUse ?? null,
         inUseUntil: burn?.inUseUntil ?? null,
       };
@@ -654,10 +678,13 @@ export class AccountStates {
         ? {
             window: w.p.name,
             start,
-            ...(w.refill ? { refilled: true as const } : {}),
+            ...(w.refill?.used ? { from: w.refill.used } : {}),
             cost: 0,
-            fullValue: null,
-            atReset: null,
+            outside: 0,
+            perPoint: null,
+            reckonedBy: null,
+            left: null,
+            spare: null,
           }
         : null;
     const parts: AccountParts = {
@@ -670,7 +697,12 @@ export class AccountStates {
         limitHits: episodes(limits, this.clock),
       },
       cycle,
-      pastCycles: (w?.past ?? []).slice(-MAX_PAST_CYCLES).map((c) => ({ ...c, cost: 0 })),
+      pastCycles: (w?.past ?? []).slice(-MAX_PAST_CYCLES).map((c) => ({
+        ...c,
+        cost: 0,
+        outside: 0,
+        perPoint: null,
+      })),
       hitTimes,
       stops: qo.stops,
     };
@@ -680,49 +712,59 @@ export class AccountStates {
   }
 
   /**
-   * Cycle values of `fresh`: ledger cost of each account's rows inside its cycle spans, whatever the filters, summed
-   * in one pass. The spans are among `spans`, which the caller readied.
+   * Cycle values of `fresh`: ledger cost of each account's rows inside its cycle spans, whatever the filters, and the
+   * rises of its window while it had none, in one pass. The spans are among `spans`, which the caller readied.
    */
   private cycleValues(tb: RowTable, fresh: Fresh): void {
-    const spans: { key: string; start: number; end: number; cost: CostSum }[] = [];
+    const byKey = new Map<string, CycleSpan[]>();
     const finishers: (() => void)[] = [];
     const now = this.now;
+    let from = Number.POSITIVE_INFINITY;
     for (const [parts, key, w] of fresh) {
-      const { cycle } = parts;
-      if (cycle && w) {
-        const sum = new CostSum();
-        spans.push({ key, start: Date.parse(cycle.start), end: now + 1, cost: sum });
-        finishers.push(() => {
-          cycle.cost = sum.value();
-          const { p, refill } = w;
-          // A refill may leave some of the window used, which the cost since then did not buy.
-          const kept = refill?.used ?? 0;
-          if (p.used - kept >= VALUE_FLOOR) cycle.fullValue = cycle.cost / ((p.used - kept) / 100);
-          const since = Date.parse(cycle.start);
-          const elapsed = refill ? (now - since) / (Date.parse(p.resetsAt || "") - since) : p.elapsed;
-          if (elapsed !== null && elapsed >= 0.05) {
-            const paced = cycle.cost / elapsed;
-            cycle.atReset = cycle.fullValue !== null ? Math.min(cycle.fullValue * (1 - kept / 100), paced) : paced;
-          }
-        });
-      }
+      if (!w) continue;
+      const spans = byKey.get(key) ?? [];
+      byKey.set(key, spans);
+      const spanOf = (start: number, end: number): CycleSpan => {
+        const rises = w.rises.filter((r) => r.to > start && r.to <= end).map((r) => ({ ...r, served: false }));
+        const span: CycleSpan = { start, end, cost: new CostSum(), rises, next: 0 };
+        spans.push(span);
+        from = Math.min(from, start);
+        return span;
+      };
       for (const pc of parts.pastCycles) {
-        const sum = new CostSum();
-        spans.push({ key, start: Date.parse(pc.start), end: Date.parse(pc.end), cost: sum });
-        finishers.push(() => {
-          pc.cost = sum.value();
-        });
+        const span = spanOf(Date.parse(pc.start), Date.parse(pc.end));
+        finishers.push(() => Object.assign(pc, worthOf(span, pc.peak - (pc.from ?? 0))));
       }
+      const { cycle } = parts;
+      if (!cycle) continue;
+      const since = Date.parse(cycle.start);
+      const span = spanOf(since, now + 1);
+      finishers.push(() => {
+        const { p, refill } = w;
+        // A refill may leave some of the window used, which the cost since then did not buy.
+        const kept = refill?.used ?? 0;
+        const used = Math.max(0, p.used - kept);
+        Object.assign(cycle, worthOf(span, used));
+        cycle.reckonedBy = cycle.perPoint ?? parts.pastCycles.findLast((c) => c.perPoint !== null)?.perPoint ?? null;
+        if (cycle.reckonedBy !== null) cycle.left = Math.max(0, 100 - p.used) * cycle.reckonedBy;
+        const elapsed = refill ? (now - since) / (Date.parse(p.resetsAt || "") - since) : p.elapsed;
+        if (elapsed !== null && elapsed >= PACE_FLOOR)
+          cycle.spare = Math.max(0, 100 - kept - used / Math.min(1, elapsed));
+      });
     }
-    if (spans.length) {
+    if (byKey.size) {
       const usageKey = usageKeyOf(tb);
-      const from = Math.min(...spans.map((s) => s.start));
-      const byKey = new Map<string, typeof spans>();
-      for (const s of spans) byKey.set(s.key, [...(byKey.get(s.key) || []), s]);
       for (let i = tb.lowerBound(from); i < tb.n && tb.t[i] < now + 1; i++) {
-        if (!isUsage(tb, i) || (!tb.cost[i] && tb.entry[i] === 0)) continue;
+        if (!isUsage(tb, i)) continue;
         const t = tb.t[i];
-        for (const s of byKey.get(usageKey(i)) || []) if (t >= s.start && t < s.end) costInto(s.cost, tb, i);
+        for (const s of byKey.get(usageKey(i)) ?? []) {
+          if (t >= s.end) continue;
+          if (t >= s.start) costInto(s.cost, tb, i);
+          // Rows come by when they began, so a rise over before this one began is over for the rest too.
+          while (s.next < s.rises.length && s.rises[s.next].to <= t) s.next++;
+          const until = Math.max(tb.tEnd(i), t + tb.ms[i]) + RISE_LAG;
+          for (let k = s.next; k < s.rises.length && s.rises[k].from <= until; k++) s.rises[k].served = true;
+        }
       }
     }
     for (const f of finishers) f();

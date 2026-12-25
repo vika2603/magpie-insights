@@ -6,10 +6,11 @@ import { resetPassed, windowRunOut } from "../../shared/accountState";
 import { t } from "../../shared/i18n";
 import type { AccountRow, QuotaPace } from "../../shared/views";
 import { pageNames } from "../accountNames";
-import { cycleSpan, planTerm, shareList, windowRunOutText } from "../accountsText";
+import { planTerm, shareList, windowRunOutText } from "../accountsText";
 import { QuotaTrack } from "../components/Meters";
 import { fmtAgo, fmtClock, fmtCount, fmtMoney, fmtPct, fmtUntil, quotaWindowName } from "../format";
 import type { UrlChanges } from "../urlState";
+import { AccountCycles } from "./AccountCycles";
 import {
   CooldownLine,
   drillOf,
@@ -51,8 +52,9 @@ export const AccountItem = memo(
             <span className="acct-win b" data-slot="win">
               <Slot s={m.slots[1]} empty={m.balance ? "" : "—"} />
             </span>
-            <span className={`acct-when ${m.whenTone}`} data-slot="when">
-              {m.when}
+            <span className="acct-when" data-slot="when">
+              <span className={m.whenTone}>{m.when}</span>
+              {m.worth && <span className="acct-left">{m.worth}</span>}
             </span>
             {m.badge && (
               <span className="acct-badge" data-slot="badge">
@@ -72,9 +74,6 @@ export const AccountItem = memo(
     JSON.stringify(prev.m) === JSON.stringify(next.m) &&
     (!next.open || prev.children === next.children),
 );
-
-/** Past cycles the panel lists, the latest first. */
-const MAX_PAST_ROWS = 6;
 
 function WindowLine({ w, now }: { w: QuotaPace; now: number }) {
   const passed = resetPassed(w, now);
@@ -152,9 +151,6 @@ export function AccountPanel({
 }) {
   const drill = drillOf(a);
   const key = rowKeyOf("a", a.id);
-  const c = a.cycle;
-  const windowLabel = c ? quotaWindowName(c.window) : "";
-  const used = c ? { window: windowLabel, date: fmtClock(c.start), cost: fmtMoney(c.cost) } : undefined;
 
   const status: React.ReactNode[] = [];
   if (a.state === "disabled") status.push(t("Disabled"));
@@ -223,64 +219,22 @@ export function AccountPanel({
   return (
     <>
       <div className="acct-blocks">
-        <section className="acct-block">
-          <h4>{t("Quota")}</h4>
-          {a.windows.length ? (
-            a.windows.map((w, i) => <WindowLine key={`${w.name}\u0001${w.group}\u0001${i}`} w={w} now={now} />)
-          ) : (
-            <div className="faint">{t("No quota reading")}</div>
-          )}
-          {a.balance && (
-            <div>
-              {t("Balance")} <b>{a.balance}</b>
-            </div>
-          )}
-          {c && c.cost > 0 && (
-            <div className="acct-cycle">
-              {c.refilled
-                ? t("This cycle ({window}) since its refill on {date}: {cost} at list price", used)
-                : t("This cycle ({window}) since {date}: {cost} at list price", used)}
-              {c.atReset !== null && <> · {t("≈ {cost} by reset at this pace", { cost: fmtMoney(c.atReset) })}</>}
-              {c.fullValue !== null && <> · {t("full allowance ≈ {cost}", { cost: fmtMoney(c.fullValue) })}</>}
-            </div>
-          )}
-          {a.pastCycles.length > 0 && (
-            <table className="acct-cycles">
-              <caption>{c ? t("Past cycles ({window})", { window: windowLabel }) : t("Past cycles")}</caption>
-              <thead>
-                <tr>
-                  <th scope="col">{t("Cycle")}</th>
-                  <th scope="col" className="n">
-                    {t("Peak")}
-                  </th>
-                  <th scope="col" className="n">
-                    {t("Cost")}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {a.pastCycles
-                  .slice(-MAX_PAST_ROWS)
-                  .reverse()
-                  .map((p) => (
-                    <tr key={p.start}>
-                      <td>
-                        {cycleSpan(p.start, p.end)}
-                        {p.refilled && (
-                          <span className="faint" title={t("The window was refilled then, before its reset")}>
-                            {" "}
-                            {t("refilled early")}
-                          </span>
-                        )}
-                      </td>
-                      <td className="n">{p.from ? `${p.from}% → ${p.peak}%` : `${p.peak}%`}</td>
-                      <td className="n">{fmtMoney(p.cost)}</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          )}
-        </section>
+        <div className="acct-col">
+          <section className="acct-block">
+            <h4>{t("Quota")}</h4>
+            {a.windows.length ? (
+              a.windows.map((w, i) => <WindowLine key={`${w.name}\u0001${w.group}\u0001${i}`} w={w} now={now} />)
+            ) : (
+              <div className="faint">{t("No quota reading")}</div>
+            )}
+            {a.balance && (
+              <div>
+                {t("Balance")} <b>{a.balance}</b>
+              </div>
+            )}
+          </section>
+          <AccountCycles a={a} now={now} />
+        </div>
         <div className="acct-col">
           <section className="acct-block">
             <h4>{t("In range")}</h4>

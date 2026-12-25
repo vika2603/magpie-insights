@@ -161,6 +161,13 @@ export interface QuotaRefill {
   used: number;
 }
 
+/** A rise of a window's used share between two readings, `by` points from `from` to `to` (ms). */
+export interface QuotaRise {
+  from: number;
+  to: number;
+  by: number;
+}
+
 export interface QuotaBurn {
   /** Used % over the current cycle, at most about 24 points; empty without two readings. */
   curve: number[];
@@ -176,6 +183,8 @@ export interface QuotaBurn {
   refill: QuotaRefill | null;
   /** Finished cycles with a known start, oldest first. */
   past: QuotaCycle[];
+  /** Every rise within a cycle, oldest first. */
+  rises: QuotaRise[];
   /** Whether the window counts as in use now, by its last rises (see quotaBurn); null without a reading. */
   inUse: boolean | null;
   /** Until when the window counts as in use after its last rise; null without a rise. */
@@ -833,16 +842,22 @@ export interface CycleValue {
   /** Name of the cycle window; `pastCycles` are its cycles too. */
   window: string;
   start: string;
-  /** `start` is a refill before the reset. */
-  refilled?: true;
+  /** Used % the window began at, when `start` is a refill before the reset that left some. */
+  from?: number;
   cost: number;
-  /** Value of the whole allowance: magpie's reckoning, or cost ÷ used share once 5% is used. */
-  fullValue: number | null;
-  /** Value used by the reset if the pace so far holds, at most `fullValue`. */
-  atReset: number | null;
+  /** Points of the used share that rose while this magpie served the account nothing (see QuotaRise). */
+  outside: number;
+  /** Value of one percent: cost over the points used here, once there are 5; else null. */
+  perPoint: number | null;
+  /** `perPoint`, or that of the latest finished cycle which has one, as this one is too young for its own. */
+  reckonedBy: number | null;
+  /** Value of the share left now, by `reckonedBy`. */
+  left: number | null;
+  /** The share expected to be left at the reset if the pace so far holds, in percent; null for a cycle just begun. */
+  spare: number | null;
 }
 
-export type PastCycleValue = QuotaCycle & { cost: number };
+export type PastCycleValue = QuotaCycle & Pick<CycleValue, "cost" | "outside" | "perPoint">;
 
 export interface LimitHits {
   /**

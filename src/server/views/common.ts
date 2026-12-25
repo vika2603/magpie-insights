@@ -30,7 +30,7 @@ import {
 import type { DayClock } from "../util.ts";
 import { debugFallback, localStamp, maskKeys, safeErrorMessage } from "../util.ts";
 import { filterOptions } from "./filter.ts";
-import type { EventRow, GatewayKeysResult, QuotaBurn, QuotaCycle, QuotaPace } from "./types.ts";
+import type { EventRow, GatewayKeysResult, QuotaBurn, QuotaCycle, QuotaPace, QuotaRise } from "./types.ts";
 
 export const PAGE_SIZE = 50;
 
@@ -250,7 +250,7 @@ export function mergeQuotas(
   return quotas;
 }
 
-const roundPct = (v: number): number => Math.round(v * 10) / 10;
+export const roundPct = (v: number): number => Math.round(v * 10) / 10;
 const msOf = (iso: string | null | undefined): number | null => {
   const v = Date.parse(iso || "");
   return Number.isFinite(v) ? v : null;
@@ -262,14 +262,15 @@ const countText = (n: number, unit = ""): string =>
 
 /**
  * Progress of a quota window: ≤ 15% left is danger; ≤ 30% left, or use well ahead of elapsed time, is a
- * warning. The window start comes from magpie's reckoning (`holds.since`) or else from the quota
- * history (`start`, see quotaBurn); without one the elapsed share is unknown.
+ * warning. The window start is the later of magpie's reckoning (`holds.since`), which may still be of the cycle
+ * before, and the quota history's (`start`, see quotaBurn); without either the elapsed share is unknown.
  */
 export function pace(w: QuotaWindow, now = Date.now(), start: string | null = null): QuotaPace {
   const textOnly = Boolean(w.text);
   const used = textOnly || w.unlimited ? 0 : roundPct(Number(w.used) || 0);
   const left = roundPct(100 - used);
-  const since = w.holds?.since || start || null;
+  const held = w.holds?.since || null;
+  const since = (msOf(start) ?? -Infinity) > (msOf(held) ?? -Infinity) ? start : held;
   const startMs = msOf(since);
   const endMs = msOf(w.resetsAt);
   const elapsed =
@@ -530,6 +531,22 @@ function pastCycles(all: readonly Allowance[], running: boolean, clock: DayClock
   return out.reverse();
 }
 
+/** The rises within each allowance, the first from its start when that is known. */
+function risesOf(all: readonly Allowance[]): QuotaRise[] {
+  const out: QuotaRise[] = [];
+  for (const a of all) {
+    let at = a.refilled ? null : beginOf(a);
+    let used = 0;
+    for (const p of a.points) {
+      const by = roundPct(usedOf(p) - used);
+      if (at !== null && by > 0) out.push({ from: at, to: p.at, by });
+      at = p.at;
+      used = usedOf(p);
+    }
+  }
+  return out;
+}
+
 /**
  * The current cycle's used-% curve of a quota window from its history points, its start, the cycles before it,
  * until when it counts as in use (inUseUntil), and while it does, when it fills up at its recent pace (burnPace) if
@@ -601,6 +618,7 @@ export function quotaBurn(
     start,
     refill: running?.refilled ? { at: localStamp(first.at, clock), used: usedOf(first) } : null,
     past: pastCycles(all, running !== null, clock),
+    rises: risesOf(all),
     inUse,
     inUseUntil: until === null ? null : localStamp(until, clock),
   };

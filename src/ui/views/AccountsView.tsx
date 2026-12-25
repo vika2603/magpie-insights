@@ -17,10 +17,13 @@ import {
   orderKeys,
   twinTags,
 } from "../accountsOrder";
+import { shortTime } from "../accountsText";
+import { quotaLeft } from "../accountsWorth";
 import { SegGroup } from "../components/Controls";
 import { ArrowIcon, ExpandCaret } from "../components/Icons";
 import { Card } from "../components/Primitives";
 import { ACCT_STATES } from "../constants";
+import { fmtAbout, quotaWindowName } from "../format";
 import type { LocalUi, UrlChanges } from "../urlState";
 import { AccountItem, AccountPanel } from "./AccountPanel";
 import { rowEl, rowKeyOf, rowModel, rowName } from "./AccountRows";
@@ -46,6 +49,8 @@ export interface AccountsViewProps {
 
 /** How often the view's clock moves on while its data stays the same. */
 const CLOCK_STEP_MS = 30_000;
+/** Accounts named beside the value that goes unused. */
+const MAX_SPARE_NAMED = 2;
 
 /**
  * The time the rows' states are read at: when the data arrived, then every CLOCK_STEP_MS, and just after the next
@@ -232,6 +237,44 @@ export function AccountsView({
   }
   if (nearKeys) summary.push(<span key="keys">{t("Keys near budget {n}", { n: nearKeys })}</span>);
 
+  const quota = quotaLeft(shown, now);
+  const facts = quota.cost >= 1 && (
+    <div className="acct-facts">
+      <div className="acct-fact">
+        <span className="af-label">{t("Quota left")}</span>
+        <b>≈ {fmtAbout(quota.cost)}</b>
+        <span className="af-note">{t("{n} {n:account|accounts}, at list price", { n: quota.n })}</span>
+      </div>
+      {quota.spare.length > 0 && (
+        <div className="acct-fact">
+          <span className="af-label" title={t("At each cycle's pace so far, for resets within 2 days")}>
+            {t("Unused at the next resets")}
+          </span>
+          <b>≈ {fmtAbout(quota.spare.reduce((n, x) => n + x.cost, 0))}</b>
+          <span className="af-note">
+            {quota.spare.slice(0, MAX_SPARE_NAMED).map((x) => (
+              <span key={x.a.id}>
+                {nameButton(x.a)} {fmtAbout(x.cost)}{" "}
+                <span className="faint">
+                  {t("resets {time}", { time: shortTime(x.resetsAt, now) })}
+                  {x.blockedBy?.resetsAt &&
+                    ` · ${t("{window} at {pct}% until {time}", {
+                      window: quotaWindowName(x.blockedBy.name),
+                      pct: Math.round(x.blockedBy.used),
+                      time: shortTime(x.blockedBy.resetsAt, now),
+                    })}`}
+                </span>
+              </span>
+            ))}
+            {quota.spare.length > MAX_SPARE_NAMED && (
+              <span className="faint">{t("and {n} more", { n: quota.spare.length - MAX_SPARE_NAMED })}</span>
+            )}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+
   const panelOf = (a: AccountRow) => (
     <AccountPanel a={a} now={now} costLabel={costLabel} onGo={onGo} onFillAi={onFillAi} onClose={onClose} />
   );
@@ -366,6 +409,7 @@ export function AccountsView({
 
   return (
     <>
+      {facts}
       <div className="acct-summary" aria-live="polite">
         {summary.length
           ? summary.map((x, i) => (

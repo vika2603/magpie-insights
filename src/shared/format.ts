@@ -97,6 +97,9 @@ export function fmtMs(n: number | null | undefined): string {
   return v >= 1000 ? t("{n}s", { n: (v / 1000).toFixed(v >= 10000 ? 0 : 1) }) : t("{n} ms", { n: Math.round(v) });
 }
 
+/** An estimate in dollars: without cents from $100 on, where they would claim a precision it does not have. */
+export const fmtAbout = (v: number): string => (v >= 100 ? `$${fmtCount(Math.round(v))}` : fmtMoney(v));
+
 /** One request's time to first token, which is recorded as 0 where nobody measured it, as in agents' own files. */
 export const fmtTtft = (ms: number): string => fmtMs(ms || null);
 

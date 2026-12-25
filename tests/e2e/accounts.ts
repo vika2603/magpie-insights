@@ -388,7 +388,7 @@ export function registerAccountsTests(): void {
       const key = "a:gemini/g1@example.com";
       const texts = () =>
         evalIn<{ row: string; panel: string[]; summary: string[] }>(`(() => ({
-          row: document.querySelector('[data-row="${key}"] [data-slot="when"]')?.textContent || "",
+          row: document.querySelector('[data-row="${key}"] [data-slot="when"] > :first-child')?.textContent || "",
           panel: [...document.querySelectorAll(".acct-wline .wl-notes .warn-text")]
             .map((el) => el.textContent)
             .filter((x) => /Runs out|用尽/.test(x)),
@@ -408,6 +408,74 @@ export function registerAccountsTests(): void {
       }
       assert.deepEqual(pageErrors, []);
     });
+  });
+
+  test("accounts: the page leads with what the quota left is worth and what goes unused at the next resets, and a panel says what a percent was worth in each cycle and what did not go through magpie", async () => {
+    clearErrors();
+    const key = "a:gemini/g2@example.com";
+    try {
+      await withAccounts(async (fx) => {
+        // g2's week resets in a day at 18%: 10 points rose days ago without a request of its, 8 in the last hours.
+        const now = Date.now();
+        const reset = now + 24 * 3600_000;
+        const week = fx.quotas.find((q) => q.user === "g2@example.com")?.windows?.[1];
+        assert.ok(week);
+        Object.assign(week, { resetsAt: new Date(reset).toISOString(), holds: undefined });
+        fx.history.push({
+          provider: "gemini",
+          user: "g2@example.com",
+          lines: [
+            {
+              name: "7 days",
+              points: [
+                [now - 72 * 3600_000, 90],
+                [now - 5 * 3600_000, 90],
+                [now - 10 * 60_000, 82],
+              ].map(([at, left]) => ({
+                at: new Date(at).toISOString(),
+                left,
+                start: new Date(reset - 7 * 24 * 3600_000).toISOString(),
+                resetsAt: new Date(reset).toISOString(),
+              })),
+            },
+          ],
+        });
+        for (const [width, height] of [
+          [1316, 820],
+          [390, 844],
+        ]) {
+          await setViewport(width, height, width < 500);
+          await goto(accountsUrl("period=today"));
+          await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".acct-fact").length === 2`));
+          const facts = await evalIn<string[]>(
+            `[...document.querySelectorAll(".acct-fact")].map((x) => x.innerText.replace(/\\s+/g, " "))`,
+          );
+          assert.match(facts[0], /^Quota left ≈ \$[\d.,]+ \d+ accounts, at list price$/);
+          assert.match(facts[1], /^Unused at the next resets ≈ \$[\d.,]+ g2@example\.com \$[\d.,]+ resets /);
+          assert.ok((await evalIn<number>("document.documentElement.scrollWidth - innerWidth")) <= 1, `${width}`);
+          await evalIn(`document.querySelector(".acct-fact .acct-jump").click()`);
+          await waitFor(() => expanded(key));
+          const panel = await evalIn<{ rows: string[][]; text: string; over: number }>(`(() => ({
+            rows: [...document.querySelectorAll(".acct-cycles tbody tr")].map((r) => [...r.cells].map((c) => c.innerText.trim())),
+            text: document.querySelector(".acct-worth").innerText,
+            over: document.documentElement.scrollWidth - innerWidth,
+          }))()`);
+          assert.equal(panel.rows.length, 1);
+          const [span, used, cost, per] = panel.rows[0];
+          assert.match(span, / – now$/);
+          assert.equal(used, "18%");
+          const dollars = (x: string) => Number(x.replace(/[$,]/g, ""));
+          assert.ok(Math.abs(dollars(per) - dollars(cost) / 8) < 0.02, `${per} of ${cost} for 8 points`);
+          assert.match(panel.text, /82% left, worth ≈ \$/);
+          assert.match(panel.text, /≈ 56% of the use in these cycles did not go through magpie/);
+          assert.ok(panel.over <= 1, `${width}px: ${panel.over}px wider`);
+          await shot(`accounts-worth-${width}`);
+        }
+        assert.deepEqual(pageErrors, []);
+      });
+    } finally {
+      await setViewport(1280, 800, false);
+    }
   });
 
   test("accounts: Back from a drill-down comes back to the same scroll position, the row still open and the focus on the link used", async () => {

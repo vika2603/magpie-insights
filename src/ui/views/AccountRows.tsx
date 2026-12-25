@@ -1,16 +1,17 @@
 // The Accounts view's one-line rows, an account's or a key's, each opening its panel right under it, and the links
 // at a panel's foot.
 import type React from "react";
-import { type Risk, resetPassed, riskOf, runOutAt } from "../../shared/accountState";
+import { isInactive, type Risk, resetPassed, riskOf, runOutAt } from "../../shared/accountState";
 import { filterValueOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { AccountRow, QuotaPace } from "../../shared/views";
 import { type AccountBadge, accountName, badgeOf, nextReset, slotWindows } from "../accountsOrder";
 import { fmtLeft, shortTime, windowRunOutText } from "../accountsText";
+import { runningCycle } from "../accountsWorth";
 import { ExpandCaret } from "../components/Icons";
 import { WindowMeter } from "../components/Meters";
 import { Badge, imeKey, pressable } from "../components/Primitives";
-import { fmtClock, fmtCount, quotaWindowName, quotaWindowShort } from "../format";
+import { fmtAbout, fmtClock, fmtCount, quotaWindowName, quotaWindowShort } from "../format";
 import { useTicking } from "../ticker";
 import type { UrlChanges } from "../urlState";
 
@@ -89,6 +90,8 @@ interface RowModel {
   balance: string;
   when: string;
   whenTone: "" | "warn-text";
+  /** What the quota left is worth, under the time. */
+  worth: string;
 }
 
 /** The account's name on its row, with its twinTags tag where another row would read the same. */
@@ -112,6 +115,7 @@ export function rowModel(a: AccountRow, now: number, tag: string): RowModel {
   while (slots.length < 2) slots.push(null);
   const out = runOutAt(a, now);
   const reset = nextReset(a, now);
+  const left = isInactive(a) ? null : runningCycle(a, now)?.c.left;
   let when = balance ? "" : "—";
   if (out !== null) when = windowRunOutText(out, now);
   else if (reset !== null) when = t("Resets {date}", { date: shortTime(new Date(reset).toISOString(), now) });
@@ -130,6 +134,7 @@ export function rowModel(a: AccountRow, now: number, tag: string): RowModel {
     balance,
     when,
     whenTone: out !== null ? "warn-text" : "",
+    worth: left ? t("≈ {cost} left", { cost: fmtAbout(left) }) : "",
   };
 }
 

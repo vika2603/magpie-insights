@@ -4,6 +4,7 @@ import type { PageClock } from "../shared/days";
 import { addDays, clockDate, hourRange, pad2, wallHour } from "../shared/days";
 import { filterValueOf } from "../shared/filters";
 import {
+  fmtAbout,
   fmtChange,
   fmtClock,
   fmtCompact,
@@ -22,6 +23,7 @@ import type { FilterState, LoadedPage, Stat } from "../shared/types";
 import type { UrlChanges } from "./urlState";
 
 export {
+  fmtAbout,
   fmtChange,
   fmtClock,
   fmtCompact,
