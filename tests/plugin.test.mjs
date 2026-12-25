@@ -922,7 +922,7 @@ test("accounts view marks disabled/removed state, errors in the last hour and th
             {
               name: "7 days",
               points: [60, 52, 45, 37, 30].map((left, i) => ({
-                at: new Date(now - 2 * HOUR + i * 30 * 60000).toISOString(),
+                at: new Date(now - 4 * HOUR + i * HOUR).toISOString(),
                 left,
                 resetsAt: reset,
               })),

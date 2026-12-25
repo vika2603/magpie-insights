@@ -3,7 +3,7 @@
 // by event lists.
 
 import type { RecordKind } from "../../shared/constants.ts";
-import { HOUR, MESSAGE_CHARS, NONE_KEY } from "../../shared/constants.ts";
+import { DAY, HOUR, MESSAGE_CHARS, NONE_KEY } from "../../shared/constants.ts";
 import { localeTag, t } from "../../shared/i18n.ts";
 import type { LedgerReader, RowTable } from "../ledger.ts";
 import { buildAccountLookup } from "../lookup.ts";
@@ -450,6 +450,19 @@ function burnPace(rs: readonly Reading[], minRise: number): { perHour: number; s
   return best;
 }
 
+/** A window this long is paced over a day or a seventh of it: a few busy hours say little of the days to its reset. */
+const LONG_WINDOW = 2 * DAY;
+/** The least span a long window's pace is read over, cut short by the cycle's first reading. */
+const MIN_LONG_SPAN = 3 * HOUR;
+
+/** The pace of a window `length` long, in points an hour, over the last day or seventh of it, nights and all. */
+function longPace(rs: readonly Reading[], length: number): { perHour: number; span: number } | null {
+  const latest = rs[rs.length - 1].t;
+  const span = Math.min(Math.max(DAY, length / 7), latest - rs[0].t);
+  const rise = span >= MIN_LONG_SPAN ? riseSince(rs, latest - span) : 0;
+  return rise < BURN_RISE ? null : { perHour: (rise / span) * HOUR, span };
+}
+
 /**
  * Until when a window counts as in use by its readings `use`, which run on across its last reset: an hour after its
  * last rise, a reading above the one before it, or 1.5 times the mean gap between its last few rises when that is
@@ -552,7 +565,8 @@ function risesOf(all: readonly Allowance[]): QuotaRise[] {
 
 /**
  * The current cycle's used-% curve of a quota window from its history points, its start, the cycles before it,
- * until when it counts as in use (inUseUntil), and while it does, when it fills up at its recent pace (burnPace) if
+ * until when it counts as in use (inUseUntil), and while it does, when it fills up at its recent pace (burnPace), or
+ * for a window of LONG_WINDOW or more, by its start or else `nominalLength`, at that of the last day (longPace), if
  * that is before the reset, a time already past being now. Points are split into cycles as magpie splits them, so
  * a reset time read a few seconds differently stays one cycle.
  */
@@ -561,6 +575,7 @@ export function quotaBurn(
   resetsAt: string | null | undefined,
   now: number,
   clock: DayClock,
+  nominalLength = 0,
 ): QuotaBurn | null {
   const sorted = cyclePoints(points);
   if (!sorted.length) return null;
@@ -603,8 +618,11 @@ export function quotaBurn(
   let etaAt: string | null = null;
   let etaBasis: number | null = null;
   const latest = readings[readings.length - 1];
-  const pace =
-    latest && latest.used < 100 && inUse ? burnPace(readings, latest.used >= TOP_SHARE ? 1 : BURN_RISE) : null;
+  const length = begun !== null && resetMs !== null ? resetMs - begun : nominalLength;
+  let pace: { perHour: number; span: number } | null = null;
+  if (latest && latest.used < 100 && inUse)
+    pace =
+      length >= LONG_WINDOW ? longPace(readings, length) : burnPace(readings, latest.used >= TOP_SHARE ? 1 : BURN_RISE);
   if (pace) {
     const etaMs = latest.t + ((100 - latest.used) / pace.perHour) * HOUR;
     // A time already past while the window is in use and not full is a run-out now.

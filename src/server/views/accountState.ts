@@ -615,7 +615,8 @@ export class AccountStates {
     const windows = qt?.windows || [];
     const paced = windows.map((w): PacedWindow => {
       const points = w.name ? historyOf(w, windows, lines?.get(w.name)) : undefined;
-      const burn = w.name && !w.unlimited && !w.text ? quotaBurn(points, w.resetsAt, now, clock) : null;
+      const burn =
+        w.name && !w.unlimited && !w.text ? quotaBurn(points, w.resetsAt, now, clock, nominalLength(w.name)) : null;
       const p = pace(w, now, burn?.start ?? null);
       if (burn && (burn.curve.length || burn.etaAt)) {
         p.curve = burn.curve;

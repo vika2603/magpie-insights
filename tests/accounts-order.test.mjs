@@ -83,10 +83,10 @@ test("accounts: the most expensive account ranks below one that runs out in 16 h
   const { orderAccounts } = await pageModule();
   const now = Date.now();
   const reset = iso(now + 3 * DAY);
-  // Readings every 29 minutes from 5 hours ago to 10 minutes ago, the share left falling evenly.
+  // Readings every 143 minutes over the last day, the latest 10 minutes ago, the share left falling evenly.
   const hist = (from, left) =>
     Array.from({ length: 11 }, (_, i) => ({
-      at: iso(now - 5 * HOUR + i * 29 * 60000),
+      at: iso(now - 24 * HOUR + i * 143 * 60000),
       left: from + ((left - from) * i) / 10,
       start: iso(now - 4 * DAY),
       resetsAt: reset,
@@ -101,7 +101,7 @@ test("accounts: the most expensive account ranks below one that runs out in 16 h
     quotasHistory: async () => ({
       data: [
         { provider: "claude", user: "rich@a", lines: [{ name: "7 days", points: hist(80, 80) }] },
-        { provider: "codex", user: "soon@b", lines: [{ name: "7 days", points: hist(70, 40) }] },
+        { provider: "codex", user: "soon@b", lines: [{ name: "7 days", points: hist(100, 40) }] },
       ],
     }),
   });
@@ -128,8 +128,8 @@ test("accounts: a 7-day forecast stands only while the 5-hour window shows use; 
   const weekReset = iso(now + 6 * DAY);
   const shortStart = now - 90 * 60000;
   const shortReset = iso(shortStart + 5 * HOUR);
-  // The 7-day share rose 4 points in the last 3 hours, the last of them 20 minutes ago: at that pace a run-out in
-  // about 57 hours, before its reset in 6 days.
+  // The 7-day share rose 24 points since it began a day ago, the last of them 20 minutes ago: at that pace a run-out in
+  // 76 hours, before its reset in 6 days.
   const week = [20, 21, 22, 23, 24].map((used, i) => ({
     at: iso(now - 3 * HOUR + i * 40 * 60000),
     left: 100 - used,
@@ -198,9 +198,9 @@ test("accounts: a 7-day forecast stands only while the 5-hour window shows use; 
   assert.equal(idle.windows.find((w) => w.name === "7 days").etaAt, null);
   assert.equal(needsAttention(idle, now), false, "an account its 5-hour window shows idle is not urgent");
   const out = runOutWindow(busy, now);
-  assert.deepEqual([out?.name, out?.etaBasis], ["7 days", 3]);
-  assert.ok(Math.abs((Date.parse(out.etaAt) - now) / HOUR - 76 / 1.33) < 0.1, out.etaAt);
-  // About 57 hours ahead: its row warns of it, but it needs the reader only within 24 hours.
+  assert.deepEqual([out?.name, out?.etaBasis], ["7 days", 24]);
+  assert.ok(Math.abs((Date.parse(out.etaAt) - now) / HOUR - 76) < 0.1, out.etaAt);
+  // 76 hours ahead: its row warns of it, but it needs the reader only within 24 hours.
   assert.equal(needsAttention(busy, now), false);
   assert.equal(riskOf(busy, now), "warn");
 });
@@ -290,8 +290,8 @@ test("accounts: an observed account forecasts its week while its 5-hour window r
   };
   // While use goes on the week forecasts, though the 5-hour window runs out sooner.
   assert.deepEqual(await at("18:45:00"), { weekEta: true, runsOut: true, urgent: true });
-  // From an hour after the week last rose nothing runs out; at 20:47 the 5-hour window, at 89%, is urgent on its own.
-  assert.deepEqual(await at("20:47:00"), { weekEta: false, runsOut: false, urgent: true });
+  // From an hour after the week last rose nothing runs out; at 20:49 the 5-hour window, at 89%, is urgent on its own.
+  assert.deepEqual(await at("20:49:00"), { weekEta: false, runsOut: false, urgent: true });
   for (const hm of ["20:52:00", "21:15:00", "22:06:30"]) {
     assert.deepEqual([hm, await at(hm)], [hm, { weekEta: false, runsOut: false, urgent: false }]);
   }

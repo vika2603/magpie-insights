@@ -455,20 +455,29 @@ test("quota burn on an observed week: a jump magpie read late forecasts while us
   }
 });
 
+/** Readings of 2026-12-04 in one cycle of 36 hours, which its last hours pace. */
+const DAY_RESET = "2026-12-05T12:00:00Z";
+const dayLine = (readings) =>
+  lineOf(
+    readings.map(([hms, used]) => [Date.parse(`2026-12-04T${hms}Z`), used]),
+    Date.parse("2026-12-04T00:00:00Z"),
+    Date.parse(DAY_RESET),
+  );
+
 test("quota burn: a share flat for two hours after one jump forecasts nothing", () => {
-  const flatJumpFlat = weekLine([
+  const flatJumpFlat = dayLine([
     ["12:00:00", 2],
     ["14:00:00", 2],
     ["16:00:00", 2],
     ["17:00:00", 20],
     ["19:00:00", 20],
   ]);
-  assert.equal(quotaBurn(flatJumpFlat, WEEK_RESET, Date.parse("2026-12-04T19:00:00Z"), LOCAL_CLOCK).etaAt, null);
+  assert.equal(quotaBurn(flatJumpFlat, DAY_RESET, Date.parse("2026-12-04T19:00:00Z"), LOCAL_CLOCK).etaAt, null);
 });
 
 /** Readings every 15 minutes from 09:00 to 12:00, the share rising a point each: 40% to 52%. */
 const steadyMorning = () =>
-  weekLine(
+  dayLine(
     Array.from({ length: 13 }, (_, i) => [
       `${String(9 + Math.floor(i / 4)).padStart(2, "0")}:${String((i % 4) * 15).padStart(2, "0")}:00`,
       40 + i,
@@ -476,7 +485,7 @@ const steadyMorning = () =>
   );
 
 test("quota burn: a steady burn forecasts at the pace of the last 3 hours and says so", () => {
-  const burn = quotaBurn(steadyMorning(), WEEK_RESET, Date.parse("2026-12-04T12:00:00Z"), LOCAL_CLOCK);
+  const burn = quotaBurn(steadyMorning(), DAY_RESET, Date.parse("2026-12-04T12:00:00Z"), LOCAL_CLOCK);
   assert.equal(burn.etaBasis, 3);
   // 4 points an hour leave 48 points for 12 hours.
   assert.equal(hoursLeft(burn, Date.parse("2026-12-04T12:00:00Z")), 12);
@@ -497,7 +506,7 @@ const burnAt = (reads, now, start, reset) =>
 
 test("quota burn: a burn whose readings stop with its use forecasts nothing from an hour after its last rise", () => {
   // Read every 15 minutes to 12:00, a point each: the forecast lasts to 13:00.
-  const morningAt = (hms) => quotaBurn(steadyMorning(), WEEK_RESET, Date.parse(`2026-12-04T${hms}Z`), LOCAL_CLOCK);
+  const morningAt = (hms) => quotaBurn(steadyMorning(), DAY_RESET, Date.parse(`2026-12-04T${hms}Z`), LOCAL_CLOCK);
   assert.ok(morningAt("12:59:00").etaAt);
   for (const hms of ["13:01:00", "13:29:00", "13:31:00", "15:00:00"]) {
     assert.deepEqual([hms, morningAt(hms).etaAt, morningAt(hms).inUse], [hms, null, false]);
@@ -506,14 +515,14 @@ test("quota burn: a burn whose readings stop with its use forecasts nothing from
   const t0 = Date.parse("2026-12-04T08:00:00Z");
   const stop = t0 + 3 * HOUR;
   const reads = readEvery(t0 - HOUR, stop, 5 * MIN, (t) => 30 + (4 * (Math.max(t, t0) - t0)) / HOUR);
-  assert.ok(burnAt(reads, stop, t0 - 2 * DAY, t0 + 5 * DAY).etaAt);
+  assert.ok(burnAt(reads, stop, t0 - 10 * HOUR, t0 + 30 * HOUR).etaAt);
   for (let m = 60; m <= 240; m += 5) {
-    assert.deepEqual([m, burnAt(reads, stop + m * MIN, t0 - 2 * DAY, t0 + 5 * DAY).etaAt], [m, null]);
+    assert.deepEqual([m, burnAt(reads, stop + m * MIN, t0 - 10 * HOUR, t0 + 30 * HOUR).etaAt], [m, null]);
   }
 });
 
 test("quota burn: a burst that stopped forecasts nothing from an hour after the share last rose", () => {
-  // A 7-day window alone at 40%, read every 5 minutes, rising `b` points over `d` minutes, then flat.
+  // A 40-hour window alone at 40%, read every 5 minutes, rising `b` points over `d` minutes, then flat.
   const t0 = Date.parse("2026-12-04T08:00:00Z");
   for (const [b, d] of [
     [3, 30],
@@ -529,14 +538,14 @@ test("quota burn: a burst that stopped forecasts nothing from an hour after the 
     );
     const lastRise = reads.findLast(([, used], k) => k > 0 && used > reads[k - 1][1])[0];
     for (let m = 60; m <= 240; m += 5) {
-      const burn = burnAt(reads, lastRise + m * MIN, t0 - 2 * DAY, t0 + 4 * DAY);
+      const burn = burnAt(reads, lastRise + m * MIN, t0 - 10 * HOUR, t0 + 30 * HOUR);
       assert.equal(burn.etaAt, null, `${b} points in ${d} minutes, ${m} minutes after the last rise`);
     }
   }
 });
 
 test("quota burn: a burst in slow use forecasts while it lasts, and nothing from an hour after it began", () => {
-  // A 7-day window read every 5 minutes to 0.1 point, rising 0.3 points an hour, then 3 points over 30 minutes from
+  // A 40-hour window read every 5 minutes to 0.1 point, rising 0.3 points an hour, then 3 points over 30 minutes from
   // t0, then 0.3 an hour again: at that pace it would run out days after its reset.
   const t0 = Date.parse("2026-12-04T08:00:00Z");
   const from = t0 - 4 * HOUR;
@@ -546,9 +555,9 @@ test("quota burn: a burst in slow use forecasts while it lasts, and nothing from
       const burst = (3 * Math.min(Math.max(t - t0, 0), 30 * MIN)) / (30 * MIN);
       reads.push([t, Math.round((first + (0.3 * (t - from)) / HOUR + burst) * 10) / 10]);
     }
-    assert.ok(burnAt(reads, t0 + 30 * MIN, t0 - 4 * DAY, t0 + 3 * DAY).etaAt, `${first}%: the burst forecasts`);
+    assert.ok(burnAt(reads, t0 + 30 * MIN, t0 - 10 * HOUR, t0 + 30 * HOUR).etaAt, `${first}%: the burst forecasts`);
     for (let m = 60; m <= 300; m += 5) {
-      const burn = burnAt(reads, t0 + m * MIN, t0 - 4 * DAY, t0 + 3 * DAY);
+      const burn = burnAt(reads, t0 + m * MIN, t0 - 10 * HOUR, t0 + 30 * HOUR);
       assert.equal(burn.etaAt, null, `${first}%, ${m} minutes after the burst began`);
     }
   }
@@ -568,13 +577,13 @@ test("quota burn: a run-out time passed while the window is in use and not full 
 });
 
 test("quota burn: from 95% a rise of one point counts, so a slow burn near the top forecasts until it is full", () => {
-  // A 7-day window read every 5 minutes, a point every 150 minutes: 98% from t0 + 75 minutes, full at t0 + 375.
+  // A 40-hour window read every 5 minutes, a point every 150 minutes: 98% from t0 + 75 minutes, full at t0 + 375.
   const t0 = Date.parse("2026-12-04T08:00:00Z");
   const reads = readEvery(t0 - 3 * HOUR, t0 + 375 * MIN, 5 * MIN, (t) => 97 + (t - t0) / (150 * MIN));
   for (let m = 75; m < 375; m += 5) {
     const now = t0 + m * MIN;
     assert.ok(
-      burnAt(reads, now, t0 - 5 * DAY, t0 + 2 * DAY).etaAt,
+      burnAt(reads, now, t0 - 10 * HOUR, t0 + 30 * HOUR).etaAt,
       `${m} minutes on, at ${reads.findLast(([t]) => t <= now)[1]}%`,
     );
   }
@@ -588,11 +597,11 @@ test("quota burn: heavy use that began lately forecasts within 30 minutes, withi
     ...readEvery(fiveStart + 10 * MIN, t0 - MIN, 15 * MIN, () => 5),
     ...readEvery(t0, t0 + 190 * MIN, 5 * MIN, (t) => 5 + (30 * (t - t0)) / HOUR),
   ];
-  // A 7-day window alone at 30%, read every 5 minutes, then 4% an hour: it runs out 17.5 hours in.
-  const week = readEvery(t0 - 3 * HOUR, t0 + 3 * HOUR, 5 * MIN, (t) => (t < t0 ? 30 : 30 + (4 * (t - t0)) / HOUR));
+  // A 40-hour window alone at 30%, read every 5 minutes, then 4% an hour: it runs out 17.5 hours in.
+  const long = readEvery(t0 - 3 * HOUR, t0 + 3 * HOUR, 5 * MIN, (t) => (t < t0 ? 30 : 30 + (4 * (t - t0)) / HOUR));
   for (const [line, start, reset, out] of [
     [five, fiveStart, fiveStart + 5 * HOUR, 190],
-    [week, t0 - 2 * DAY, t0 + 5 * DAY, 17.5 * 60],
+    [long, t0 - 10 * HOUR, t0 + 30 * HOUR, 17.5 * 60],
   ]) {
     for (const m of [30, 45, 60, 90, 120]) {
       const now = t0 + m * MIN;
@@ -639,21 +648,21 @@ test("quota burn: a burn from a fixed window's start forecasts within 30 minutes
 });
 
 test("quota burn: readings 50 to 70 minutes apart in steady use forecast at every minute, within 30% of the truth", () => {
-  // A 7-day window alone burning 1.5% an hour from 40%: it runs out 40 hours after `from`.
+  // A 40-hour window alone burning 3% an hour from 40%: it runs out 20 hours after `from`.
   const t0 = Date.parse("2026-12-04T08:00:00Z");
   const from = t0 - 6 * HOUR;
   const gaps = [50, 70, 60, 55, 65];
   const reads = [];
   for (let t = from, k = 0; t <= t0 + 6 * HOUR; t += gaps[k++ % gaps.length] * MIN)
-    reads.push([t, Math.round(40 + (1.5 * (t - from)) / HOUR)]);
-  const reset = t0 + 4 * DAY;
+    reads.push([t, Math.round(40 + (3 * (t - from)) / HOUR)]);
+  const reset = t0 + 30 * HOUR;
   for (let m = 0; m <= 360; m += 10) {
     const now = t0 + m * MIN;
     const got = hoursLeft(
       quotaBurn(
         lineOf(
           reads.filter(([t]) => t <= now),
-          t0 - 3 * DAY,
+          t0 - 10 * HOUR,
           reset,
         ),
         iso(reset),
@@ -662,13 +671,13 @@ test("quota burn: readings 50 to 70 minutes apart in steady use forecast at ever
       ),
       now,
     );
-    const truth = (from + 40 * HOUR - now) / HOUR;
+    const truth = (from + 20 * HOUR - now) / HOUR;
     assert.ok(near(got, truth, 0.3), `${m} minutes on: ${got} h, not ${truth} h`);
   }
 });
 
 test("quota burn: a window alone, read on a timer, forecasts nothing from 45 minutes after its use stops", () => {
-  // A 7-day window read every 5 minutes, 4% an hour for 3 hours, then flat.
+  // A 40-hour window read every 5 minutes, 4% an hour for 3 hours, then flat.
   const t0 = Date.parse("2026-12-04T08:00:00Z");
   const stop = t0 + 3 * HOUR;
   const reads = readEvery(
@@ -677,13 +686,13 @@ test("quota burn: a window alone, read on a timer, forecasts nothing from 45 min
     5 * MIN,
     (t) => 30 + (4 * (Math.min(Math.max(t, t0), stop) - t0)) / HOUR,
   );
-  const reset = t0 + 5 * DAY;
+  const reset = t0 + 30 * HOUR;
   const at = (m) => {
     const now = stop + m * MIN;
     return quotaBurn(
       lineOf(
         reads.filter(([t]) => t <= now),
-        t0 - 2 * DAY,
+        t0 - 10 * HOUR,
         reset,
       ),
       iso(reset),
@@ -693,6 +702,32 @@ test("quota burn: a window alone, read on a timer, forecasts nothing from 45 min
   };
   assert.ok(at(0).etaAt);
   for (const m of [45, 60, 120, 240]) assert.deepEqual([m, at(m).etaAt], [m, null]);
+});
+
+test("quota burn: a week is paced over a day, so a busy half hour forecasts nothing and steady use its run-out", () => {
+  const now = Date.parse("2026-12-04T12:00:00Z");
+  // 25% over two and a half days, then 3 points in the last half hour: at that rate it would be full in 12 hours.
+  const start = now - 2.5 * DAY;
+  const reset = now + 4.5 * DAY;
+  const calm = readEvery(start + HOUR, now - 30 * MIN, HOUR / 2, (t) => (25 * (t - start)) / (now - start));
+  const busy = burnAt([...calm, [now - 15 * MIN, 26], [now, 28]], now, start, reset);
+  assert.deepEqual([busy.etaAt, busy.inUse], [null, true]);
+  // 3% an hour for 12 hours a day, none for 12: the last day's 36 points say 1.5 an hour.
+  const day = readEvery(
+    now - 1.5 * DAY,
+    now,
+    HOUR / 2,
+    (t) =>
+      3 * Math.min(12, Math.max(0, (t - (now - 1.5 * DAY)) / HOUR)) + 3 * Math.max(0, (t - (now - 12 * HOUR)) / HOUR),
+  );
+  const steady = burnAt(day, now, now - 1.5 * DAY, now + 5.5 * DAY);
+  assert.equal(steady.etaBasis, 24);
+  assert.ok(near(hoursLeft(steady, now), 28 / 1.5, 0.05), `${hoursLeft(steady, now)}`);
+  // An hour after the last rise it lapses, as any forecast.
+  assert.equal(burnAt(day, now + 61 * MIN, now - 1.5 * DAY, now + 5.5 * DAY).etaAt, null);
+  // A month is paced over a seventh of it.
+  const month = readEvery(now - 10 * DAY, now, 6 * HOUR, (t) => 6 * ((t - (now - 10 * DAY)) / DAY));
+  assert.ok(near(burnAt([...month, [now + 1, 61]], now + 1, now - 10 * DAY, now + 18 * DAY).etaBasis, 4 * 24, 0.01));
 });
 
 test("quota burn: a rise of 2 points read as 1.3% then 3.3% counts as 2, whatever float error says", () => {
@@ -810,11 +845,11 @@ const fullByNow = (now) => {
   return { points, resetsAt: iso(reset) };
 };
 
-/** A 7-day window's line read every 30 minutes, rising a point each to 26% 5 minutes ago. */
+/** A 7-day window's line read every 30 minutes, rising from 0% a day ago to 26% 5 minutes ago. */
 const risingWeek = (now) => {
   const reset = now + 3 * DAY;
   const last = now - 5 * MIN;
-  const points = readEvery(last - 3 * HOUR, last, 30 * MIN, (t) => 26 - (2 * (last - t)) / HOUR).map(([t, used]) => ({
+  const points = readEvery(last - DAY, last, 30 * MIN, (t) => 26 - (26 * (last - t)) / DAY).map(([t, used]) => ({
     at: iso(t),
     left: 100 - used,
     start: iso(reset - 7 * DAY),
