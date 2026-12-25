@@ -135,9 +135,9 @@ magpie 加载 `dist/index.mjs`，后者启动 `dist/server.mjs`；修改 `src/` 
 
 界面文案以英文原文作为键传入 `src/shared/i18n.ts` 的 `t()`，中文翻译存放在 `src/shared/i18n-zh.ts`。当字符串缺少中文翻译、词典存在未使用的条目，或 `src/` 中词典以外出现中文时，`tests/i18n.test.mjs` 会失败。
 
-每次推送到 `main` 和每个 pull request 时，CI 在 Linux 上使用 Bun 1.4.5 运行 `pnpm run check`（时间预算放宽一倍），并运行端到端测试套件，失败的用例会再运行一次。另有一个工作流每天一次、也可手动触发，在 macOS（magpie 桌面窗口绘制页面的系统）上以同样方式运行该套件；由于 GitHub 的 macOS 运行器可能长时间无法分配，其他任务都不等待它。
+每次推送到 `main` 和每个 pull request 时，CI 在 Linux 上使用 Bun 1.4.5 运行 `pnpm run check`（时间预算放宽一倍），并运行端到端测试套件，失败的用例会再运行一次。另有一个只能手动触发的工作流，在 macOS（magpie 桌面窗口绘制页面的系统）上以同样方式运行该套件；由于 GitHub 的 macOS 运行器可能长时间无法分配，其他任务都不等待它。
 
-创建发布版本时，推送与 `package.json` 中版本号一致的 `vX.Y.Z` 标签。CI 会运行检查，将打包好的 tarball 附加到 GitHub Release，并通过 trusted publishing 发布到 npm，不保存任何 npm token；npmjs.com 上需要把本仓库和 `ci-release.yml` 设为该包的 trusted publisher。
+创建发布版本时，在 `main` 上 CI 已通过的提交上，推送与 `package.json` 中版本号一致的 `vX.Y.Z` 标签。CI 会确认这两点，不再重复运行检查，然后将打包好的 tarball 附加到 GitHub Release，并通过 trusted publishing 发布到 npm，不保存任何 npm token；npmjs.com 上需要把本仓库和 `ci-release.yml` 设为该包的 trusted publisher。
 
 ## 限制
 
