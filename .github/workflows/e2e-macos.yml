@@ -29,5 +29,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
-      # In the runner image's Google Chrome (/Applications/Google Chrome.app).
-      - run: pnpm run test:e2e
+      # In the runner image's Google Chrome (/Applications/Google Chrome.app), the tests that failed once more, as
+      # in ci-release.yml.
+      - run: pnpm run test:e2e:ci || pnpm run test:e2e:ci

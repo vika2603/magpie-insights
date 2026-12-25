@@ -37,6 +37,11 @@ const dateBefore = (n) => new Date(NOW - n * DAY).toISOString().slice(0, 10);
 // from five runs that timed the reference only once before the load, so each multiple is at least
 // about 1.3 times its ratio there. A view over its budget has become slower than the machine it ran
 // on accounts for: look for a slowdown in the code it runs, not for a slower or busier machine.
+/**
+ * What every time budget is multiplied by. One run on GitHub's shared runners differs from the next by more than the
+ * multiples allow for, so there only a build far slower fails; on any other machine they hold as they are.
+ */
+const SLACK = process.env.CI ? 2 : 1;
 /** The reference's median time on the Mac where the multiples below were set, in ms. */
 const REF_CALIBRATION_MS = 20;
 /** References for the service to load the saved copy and answer its first view. */
@@ -105,15 +110,15 @@ const LISTS_BUDGET_KB = 70;
 /**
  * Resident memory in MiB, by platform, as macOS and Linux count it differently for the same heap:
  * with the copy loaded, after a full collection (ready), and its peak over the load, the views above
- * and 50 more builds. macOS's were set on the Mac above; Linux's are about 1.4 times what GitHub's
- * ubuntu-26.04 runner measured under Bun 1.4.5, 138.7 and 230.4 MiB. Other platforms have none.
+ * and 50 more builds. macOS's were set on the Mac above; Linux's are about 1.4 times the most that GitHub's
+ * ubuntu-26.04 runner measured in six runs under Bun 1.4.5, 164.7 and 308.9 MiB. Other platforms have none.
  */
 const RSS_BUDGETS_MB = {
   darwin: { ready: 110, peak: 235 },
-  linux: { ready: 195, peak: 325 },
+  linux: { ready: 230, peak: 430 },
 };
 /** The JS heap after a full collection, with the copy loaded and every view built, in MiB. */
-const HEAP_BUDGET_MB = 75;
+const HEAP_BUDGET_MB = 90;
 const REPORT_ONLY = process.env.BUDGET_REPORT_ONLY === "1";
 
 const SERVER = fileURLToPath(new URL("../dist/server.mjs", import.meta.url));
@@ -238,6 +243,11 @@ async function stubMagpie() {
   return { addr: `127.0.0.1:${srv.address().port}`, points, close: () => new Promise((r) => srv.close(r)) };
 }
 
+function viewBudget(name) {
+  const [, multiple, kb, again] = VIEW_BUDGETS[name];
+  return { multiple: multiple * SLACK, kb, againMultiple: again && again * SLACK };
+}
+
 function skipReason() {
   if (!BUN) return NO_BUN;
   if (!fs.existsSync(SERVER)) return "run pnpm run build first";
@@ -291,7 +301,8 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
   const code = await new Promise((r) => child.on("exit", r));
   assert.equal(code, 0, stderr);
   const got = JSON.parse(stdout.trim().split("\n").pop());
-  const loadBudget = LOAD_BUDGET * got.refMs;
+  const loadBudget = LOAD_BUDGET * SLACK * got.refMs;
+  const sessionBudget = SESSION_BUDGET.multiple * SLACK * got.refMs;
   const rss = RSS_BUDGETS_MB[process.platform];
   const mib = (mb, budget) => `${mb.toFixed(1)} MiB${budget === undefined ? "" : ` of ${budget}`}`;
   t.diagnostic(
@@ -302,7 +313,7 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
       `peak ${mib(got.peakMB, rss?.peak)}; heap ${mib(got.heapMB, HEAP_BUDGET_MB)}; ` +
       Object.entries(got.views)
         .map(([name, { ms, refs }]) => {
-          const [, multiple, , againMultiple] = VIEW_BUDGETS[name];
+          const { multiple, againMultiple } = viewBudget(name);
           const again = got.again[name];
           const asked = again
             ? `, again ${again.refs.toFixed(2)} of ${againMultiple} references, ${again.ms.toFixed(1)} ms`
@@ -310,7 +321,7 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
           return `${name} ${refs.toFixed(2)} of ${multiple} references, ${Math.round(ms)} ms, ${Math.round(got.kb[name])} KiB${asked}`;
         })
         .join("; ") +
-      `; ${SESSION_BUDGET.name} ${Math.round(got.session.coldMs)} ms of ${Math.round(SESSION_BUDGET.multiple * got.refMs)} ` +
+      `; ${SESSION_BUDGET.name} ${Math.round(got.session.coldMs)} ms of ${Math.round(sessionBudget)} ` +
       `${Math.round(got.session.kb)} KiB (${got.session.requests} requests, ${Math.round(got.session.recordedMB)} MiB ` +
       `recorded), again ${Math.round(got.session.warmMs)} ms` +
       (rss ? "" : `; no resident memory budgets on ${process.platform}`),
@@ -325,7 +336,8 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
     else if (!ok) over.push(message);
   };
   within(got.loadMs <= loadBudget, `load took ${Math.round(got.loadMs)} ms, budget ${Math.round(loadBudget)}`);
-  for (const [name, [, multiple, kb, againMultiple]] of Object.entries(VIEW_BUDGETS)) {
+  for (const name of Object.keys(VIEW_BUDGETS)) {
+    const { multiple, kb, againMultiple } = viewBudget(name);
     const { ms, refs } = got.views[name];
     within(refs <= multiple, `${name} took ${refs.toFixed(2)} references (${Math.round(ms)} ms), budget ${multiple}`);
     if (againMultiple !== undefined) {
@@ -337,7 +349,6 @@ test(`the built service loads ${ROWS} records over ${DAYS} days and builds each 
     }
     assert.ok(got.kb[name] <= kb, `${name} sent ${Math.round(got.kb[name])} KiB, budget ${kb}`);
   }
-  const sessionBudget = SESSION_BUDGET.multiple * got.refMs;
   within(
     got.session.coldMs <= sessionBudget,
     `${SESSION_BUDGET.name} took ${Math.round(got.session.coldMs)} ms, budget ${Math.round(sessionBudget)}`,

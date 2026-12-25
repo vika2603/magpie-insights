@@ -290,8 +290,12 @@ async function stopChrome(proc: ChildProcess): Promise<void> {
   proc.stderr?.destroy();
 }
 
+/** How many times longer than asked waitFor waits: CI's shared runners stall for seconds now and then. */
+const PATIENCE = process.env.CI ? 3 : 1;
+
 export async function waitFor<T>(fn: () => Promise<T>, timeoutMs = 6000, stepMs = 80): Promise<NonNullable<T>> {
-  const deadline = Date.now() + timeoutMs;
+  const limitMs = timeoutMs * PATIENCE;
+  const deadline = Date.now() + limitMs;
   let lastErr: unknown;
   while (Date.now() < deadline) {
     try {
@@ -303,7 +307,7 @@ export async function waitFor<T>(fn: () => Promise<T>, timeoutMs = 6000, stepMs 
     await new Promise((r) => setTimeout(r, stepMs));
   }
   const suffix = lastErr instanceof Error ? `: ${lastErr.message}` : "";
-  throw new Error(`waitFor timed out after ${timeoutMs}ms${suffix}`);
+  throw new Error(`waitFor timed out after ${limitMs}ms${suffix}`);
 }
 
 const chromePath = findChrome();

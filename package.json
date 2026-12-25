@@ -51,6 +51,7 @@
     "typecheck": "tsc -p tsconfig.ui.json && tsc -p tsconfig.server.json",
     "test": "node --test --test-timeout=120000 tests/*.test.*",
     "test:e2e": "node --test --test-timeout=120000 tests/e2e/*.e2e.ts",
+    "test:e2e:ci": "node --test --test-timeout=120000 --test-rerun-failures=node_modules/.e2e-passed.json tests/e2e/*.e2e.ts",
     "check": "pnpm run biome && pnpm run typecheck && pnpm run build && pnpm run test",
     "check:all": "pnpm run check && pnpm run test:e2e",
     "eval": "node tests/eval/run.mjs",

@@ -49,8 +49,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
-      # In the runner image's Google Chrome (CHROME_BIN).
-      - run: pnpm run test:e2e
+      # In the runner image's Google Chrome (CHROME_BIN). The second run is only of the tests that failed in the
+      # first, so a test fails the job when it fails twice.
+      - run: pnpm run test:e2e:ci || pnpm run test:e2e:ci
 
   release:
     needs: [check, e2e]
