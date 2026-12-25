@@ -68,6 +68,9 @@ function adviceOf(c: CauseLoss, hour: CacheLoss["hour"]): string {
 /** Under this share of the range's cost the loss is no reason to change anything; nor is a cause under it of the loss. */
 const SMALL = 0.01;
 
+/** The figures last read, shown at once on coming back to Usage, so the page has its height for its scroll position. */
+let lastFound: { scope: string; cost: number; loss: CacheLoss } | null = null;
+
 interface CardProps {
   /** Changes when the page's figures do. */
   version: unknown;
@@ -80,7 +83,7 @@ interface CardProps {
 export function CacheLossCard({ version, filter, cost, onGo }: CardProps) {
   const fetches = useFetchMode();
   // With the range's own cost: another range's figures stay, dimmed, until its own arrive.
-  const [found, setFound] = useState<{ scope: string; cost: number; loss: CacheLoss } | null>(null);
+  const [found, setFound] = useState(lastFound);
   const [failed, setFailed] = useState("");
   const [open, setOpen] = useState<LossCause | "">("");
   const scope = String(filterParams(filter));
@@ -89,7 +92,8 @@ export function CacheLossCard({ version, filter, cost, onGo }: CardProps) {
     const ac = new AbortController();
     call<CacheLoss>("cache-loss", new URLSearchParams(scope), { signal: ac.signal }).then(
       (loss) => {
-        setFound({ scope, cost, loss });
+        lastFound = { scope, cost, loss };
+        setFound(lastFound);
         setFailed("");
       },
       () => {
