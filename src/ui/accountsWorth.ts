@@ -1,5 +1,5 @@
 // What the accounts' quota left is worth, and how much of it goes unused, for the summary, the rows and the panel.
-import { isInactive, liveStops, resetPassed, windowRunOut } from "../shared/accountState";
+import { isInactive, resetPassed, windowRunOut } from "../shared/accountState";
 import { DAY } from "../shared/constants";
 import type { AccountRow, CycleValue, QuotaPace } from "../shared/views";
 
@@ -8,8 +8,6 @@ const SPARE_WITHIN = 2 * DAY;
 /** The least share and value left at a reset that is worth naming. */
 const SPARE_PCT = 10;
 const SPARE_COST = 1;
-/** From this share on another window of the account is what stops it now. */
-const BLOCKED_PCT = 90;
 
 /** The window an account's cycle value follows, with the value, while that is of the cycle now running. */
 export function runningCycle(a: AccountRow, now: number): { c: CycleValue; w: QuotaPace } | null {
@@ -24,10 +22,7 @@ export const spareOf = ({ c, w }: { c: CycleValue; w: QuotaPace }, now: number):
 
 export interface SpareQuota {
   a: AccountRow;
-  resetsAt: string;
   cost: number;
-  /** A shorter window that has to reset before the account can be used much. */
-  blockedBy: QuotaPace | null;
 }
 
 /** The value of the quota left on the enabled accounts, and the accounts whose reset comes before it is used. */
@@ -45,8 +40,7 @@ export function quotaLeft(list: readonly AccountRow[], now: number): { cost: num
     const unused = share * run.c.reckonedBy;
     if (!resetsAt || Date.parse(resetsAt) - now > SPARE_WITHIN) continue;
     if (share < SPARE_PCT || unused < SPARE_COST) continue;
-    const blockedBy = liveStops(a, now).find((w) => w !== run.w && w.used >= BLOCKED_PCT) ?? null;
-    spare.push({ a, resetsAt, cost: unused, blockedBy });
+    spare.push({ a, cost: unused });
   }
   return { cost, n, spare: spare.sort((x, y) => y.cost - x.cost) };
 }

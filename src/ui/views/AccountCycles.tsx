@@ -1,7 +1,7 @@
 // The cycles of an account's quota in its panel: how much of each was used, what that came to at list price and what
 // one percent was worth, with the current one first.
-import { t } from "../../shared/i18n";
-import type { AccountRow } from "../../shared/views";
+import { msg, t } from "../../shared/i18n";
+import type { AccountRow, ResetWhy } from "../../shared/views";
 import { cycleSpan } from "../accountsText";
 import { runningCycle, spareOf } from "../accountsWorth";
 import { fmtAbout, fmtClock, fmtMoney, quotaWindowName } from "../format";
@@ -11,10 +11,29 @@ const MAX_PAST_ROWS = 6;
 /** The least share of the use without a request of the account that is named. */
 const OUTSIDE_PCT = 5;
 
+/** What an early end is called, and what is known of it. */
+const EARLY: Record<ResetWhy | "vendor" | "unknown", readonly [string, string]> = {
+  hand: [msg("reset used"), msg("A usage reset was used by hand, by magpie's record")],
+  week: [msg("reset used by magpie"), msg("magpie used a usage reset by itself, as the week was used up")],
+  expiring: [
+    msg("reset used by magpie"),
+    msg("magpie used a usage reset by itself, as the reset was about to expire unused"),
+  ],
+  vendor: [
+    msg("reset by the vendor"),
+    msg("At least three accounts of this provider reset within an hour, as when the vendor resets everyone"),
+  ],
+  unknown: [
+    msg("early reset"),
+    msg("The window started again before its time, most likely by a usage reset; magpie has no record of one"),
+  ],
+};
+
 interface CycleRow {
   key: string;
   span: string;
-  refilled: boolean;
+  /** The label and title of an early end; null for a cycle that ran to its reset. */
+  early: readonly [string, string] | null;
   from: number;
   to: number;
   cost: number;
@@ -28,7 +47,7 @@ function cycleRows(a: AccountRow, now: number): CycleRow[] {
   const rows = past.map((p) => ({
     key: p.start,
     span: cycleSpan(p.start, p.end),
-    refilled: Boolean(p.refilled),
+    early: p.early ? EARLY[p.by ?? "unknown"] : null,
     from: p.from ?? 0,
     to: p.peak,
     cost: p.cost,
@@ -40,7 +59,7 @@ function cycleRows(a: AccountRow, now: number): CycleRow[] {
   const current = {
     key: "now",
     span: t("{date} – now", { date: fmtClock(c.start) }),
-    refilled: false,
+    early: null,
     from: c.from ?? 0,
     to: w.used,
     cost: c.cost,
@@ -100,14 +119,16 @@ export function AccountCycles({ a, now }: { a: AccountRow; now: number }) {
             <tr key={r.key}>
               <td>
                 {r.span}
-                {r.refilled && (
-                  <span className="faint" title={t("The window was refilled then, before its reset")}>
-                    {" "}
-                    {t("refilled early")}
+                {r.early && (
+                  <span className="acct-early" title={t(r.early[1])}>
+                    {t(r.early[0])}
                   </span>
                 )}
               </td>
-              <td className="n">{r.from ? `${r.from}% → ${r.to}%` : `${r.to}%`}</td>
+              <td className="n acct-use">
+                <i style={{ ["--from" as string]: r.from, ["--to" as string]: r.to }} />
+                <span>{r.from ? `${r.from}% → ${r.to}%` : `${r.to}%`}</span>
+              </td>
               <td className="n">{fmtMoney(r.cost)}</td>
               <td className="n acct-per">
                 {r.perPoint !== null && top > 0 && <i style={{ width: `${(100 * r.perPoint) / top}%` }} />}

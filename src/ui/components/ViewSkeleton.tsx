@@ -190,8 +190,14 @@ function ListRows({ n }: { n: number }) {
 function Accounts() {
   return (
     <>
-      <div className="acct-summary">
-        <Bar w={320} h={11} />
+      <div className="kpis acct-tiles">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="subscription-card acct-tile">
+            <Bar w="40%" h={18} />
+            <Bar w="55%" h={10} />
+            <Bar w="75%" h={11} />
+          </div>
+        ))}
       </div>
       <div className="section">
         <Bar w={90} h={12} />

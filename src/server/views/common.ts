@@ -30,7 +30,7 @@ import {
 import type { DayClock } from "../util.ts";
 import { debugFallback, localStamp, maskKeys, safeErrorMessage } from "../util.ts";
 import { filterOptions } from "./filter.ts";
-import type { EventRow, GatewayKeysResult, QuotaBurn, QuotaCycle, QuotaPace, QuotaRise } from "./types.ts";
+import type { EventRow, GatewayKeysResult, QuotaBurn, QuotaCourse, QuotaCycle, QuotaPace, QuotaRise } from "./types.ts";
 
 export const PAGE_SIZE = 50;
 
@@ -513,11 +513,14 @@ function pastCycles(all: readonly Allowance[], running: boolean, clock: DayClock
     const { points, refilled } = all[k];
     const start = beginOf(all[k]);
     if (start === null) continue;
+    const peak = Math.max(...points.map(usedOf));
+    // Between two cycles a vendor may name the calendar month, which began within the cycle before.
+    if (!peak && k > 0 && start < lastPoint(all[k - 1]).at) continue;
     const last = lastPoint(all[k]);
     const reset = last.resetsAt ?? last.at;
-    const end = Math.min(reset, next);
+    // A window that starts at its first use has reset by the reading before that.
+    const end = Math.min(reset, next, all[k + 1]?.points[0].at ?? Number.POSITIVE_INFINITY);
     next = start;
-    const peak = Math.max(...points.map(usedOf));
     if ((running && k === all.length - 1) || (!peak && end < reset - CYCLE_SLACK)) continue;
     const from = refilled ? usedOf(points[0]) : 0;
     out.push({
@@ -525,7 +528,7 @@ function pastCycles(all: readonly Allowance[], running: boolean, clock: DayClock
       end: localStamp(end, clock),
       peak,
       ...(from ? { from } : {}),
-      ...(all[k + 1]?.refilled ? { refilled: true as const } : {}),
+      ...(all[k + 1]?.refilled || end < reset - CYCLE_SLACK ? { early: true as const } : {}),
     });
   }
   return out.reverse();
@@ -621,6 +624,60 @@ export function quotaBurn(
     rises: risesOf(all),
     inUse,
     inUseUntil: until === null ? null : localStamp(until, clock),
+  };
+}
+
+/** Readings a window's course keeps, enough for a line across a wide screen. */
+const COURSE_POINTS = 72;
+
+/**
+ * A window's used share from `since` to now, by its history and its reading `w`. A finished allowance keeps its last
+ * share until the next begins or it resets, as magpie reads an account when it serves it. Null for a window that
+ * neither has a history nor says when its cycle began.
+ */
+export function quotaCourse(
+  points: QuotaHistoryPoint[] | null | undefined,
+  w: Pick<QuotaPace, "used" | "start" | "resetsAt">,
+  length: number,
+  since: number,
+  now: number,
+): QuotaCourse | null {
+  const sorted = cyclePoints(points);
+  const all = sorted.length ? allowancesOf(sorted) : [];
+  const resetsAt = msOf(w.resetsAt);
+  const live: CyclePoint = { at: now, left: 100 - w.used, start: msOf(w.start), resetsAt };
+  const running = all.length > 0 && !newCycle(sorted[sorted.length - 1], live);
+  const parts: QuotaCourse["parts"] = [];
+  all.forEach((a, k) => {
+    const begin = a.refilled ? null : beginOf(a);
+    const part: QuotaCourse["parts"][number] = a.points.map((p) => [p.at, usedOf(p)]);
+    if (begin !== null && begin < part[0][0]) part.unshift([begin, 0]);
+    const last = lastPoint(a);
+    if (running && k === all.length - 1) part.push([now, w.used]);
+    else {
+      const next = all[k + 1] ? beginOf(all[k + 1]) : live.start;
+      const end = Math.min(last.resetsAt ?? last.at, next ?? now, now);
+      if (end > last.at) part.push([end, usedOf(last)]);
+    }
+    // The reading before `since` stays, so that a line comes in from the edge.
+    const from = part.findLastIndex(([at]) => at <= since);
+    const kept = part.slice(Math.max(0, from));
+    if (kept[kept.length - 1][0] > since) parts.push(kept);
+  });
+  if (!running) {
+    const start = live.start ?? (resetsAt !== null && length ? resetsAt - length : null);
+    if (start !== null && start < now)
+      parts.push([
+        [start, 0],
+        [now, w.used],
+      ]);
+  }
+  if (!parts.length) return null;
+  const step = Math.ceil(parts.reduce((n, p) => n + p.length, 0) / COURSE_POINTS);
+  return {
+    length,
+    parts: parts.map((p) => p.filter((_, i) => i % step === 0 || i === p.length - 1)),
+    ...(all.length ? {} : { sparse: true as const }),
   };
 }
 

@@ -20,7 +20,7 @@ async function pageModule() {
   return import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`);
 }
 
-const { cycleSpan, fmtLeft, limitTone, setLangSource, shareList, shortTime, windowRunOutText } = await pageModule();
+const { cycleSpan, fmtLeft, limitTone, setLangSource, shortTime, windowRunOutText } = await pageModule();
 setLangSource(() => "en");
 /** A time on the reader's clock, which the texts write. */
 const local = (month, day, hour, minute = 0) => new Date(2026, month - 1, day, hour, minute);
@@ -43,13 +43,6 @@ test("a time later today shows its clock, and a time on another day its date", (
 test("a cycle within a day names its day once and both clocks, and a longer one its two dates", () => {
   assert.equal(cycleSpan(local(12, 4, 8).toISOString(), local(12, 4, 13).toISOString()), "12-04 08:00–13:00");
   assert.equal(cycleSpan(local(11, 25, 0).toISOString(), local(12, 2, 0).toISOString()), "11-25–12-02");
-});
-
-test("a key's shares list the first three and count the rest with those the list leaves out", () => {
-  const shares = [0.5, 0.25, 0.15, 0.1].map((share, i) => ({ name: `k${i}`, share }));
-  assert.equal(shareList(shares), "k0 50% · k1 25% · k2 15% · 1 more");
-  assert.equal(shareList(shares.slice(0, 2), 2), "k0 50% · k1 25% · 2 more");
-  assert.equal(shareList(shares.slice(0, 3)), "k0 50% · k1 25% · k2 15%");
 });
 
 test("a key limit is coloured as a quota window: warn from 70%, danger from 85%", () => {

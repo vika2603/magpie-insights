@@ -162,6 +162,8 @@ export interface QuotaEntry {
   renew?: string;
   /** Rate-limit reset credits the account holds, each with its expiry. */
   resets?: { count?: number; until?: string; each?: { until?: string }[] } | null;
+  /** The last few resets magpie used on a Codex account: `why` is "hand", "week" or "expiring". */
+  resetsUsed?: { at?: string; why?: string }[] | null;
   /** Name of the remote magpie the account belongs to; empty for this computer's own. */
   from?: string;
   lastServedAt?: string;

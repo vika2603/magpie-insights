@@ -5,7 +5,7 @@ import { REJECTED } from "../src/server/ledger.ts";
 import { LOCAL_CLOCK } from "../src/server/util.ts";
 import { accountStates, rowNow } from "../src/server/views/accountState.ts";
 import { viewContext } from "../src/server/views/filter.ts";
-import { pace, quotaBurn } from "../src/server/views/index.ts";
+import { pace, quotaBurn, quotaCourse } from "../src/server/views/index.ts";
 import { buildCopyPacket } from "../src/server/views/packet.ts";
 import { t } from "../src/shared/i18n.ts";
 import { atNoon, DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
@@ -53,8 +53,8 @@ test("a window refilled before its reset has a cycle on each side of the refill,
   const at = (t) => iso(Date.parse(t));
   assert.deepEqual(spans, [
     { start: at("2026-11-24T00:00:00Z"), end: at(start), peak: 95 },
-    { start: at(start), end: at("2026-12-03T00:01:00Z"), peak: 76, refilled: true },
-    { start: at("2026-12-03T00:01:00Z"), end: at("2026-12-04T00:02:00Z"), peak: 94, from: 27, refilled: true },
+    { start: at(start), end: at("2026-12-03T00:01:00Z"), peak: 76, early: true },
+    { start: at("2026-12-03T00:01:00Z"), end: at("2026-12-04T00:02:00Z"), peak: 94, from: 27, early: true },
   ]);
   assert.deepEqual(burn.curve, [0, 30]);
   assert.equal(Date.parse(burn.start), Date.parse(start), "the window still resets when it did");
@@ -135,7 +135,7 @@ test("accounts: each side of a refill counts its own cost once, and the whole al
   const rows = [req(start + 60000, { cost: 0 }), req(now - 2 * DAY, { cost: 100 }), req(now - 2 * HOUR, { cost: 5 })];
   const a = (await accountsOf(magpie, rows)).accounts.find((x) => x.account === "x@a");
   assert.deepEqual(
-    a.pastCycles.map((c) => [Date.parse(c.start), Date.parse(c.end), c.peak, c.cost, c.refilled]),
+    a.pastCycles.map((c) => [Date.parse(c.start), Date.parse(c.end), c.peak, c.cost, c.early]),
     [[start, refill, 80, 100, true]],
   );
   assert.deepEqual([Date.parse(a.cycle.start), a.cycle.from, a.cycle.cost], [refill, 25, 5]);
@@ -143,6 +143,106 @@ test("accounts: each side of a refill counts its own cost once, and the whole al
   assert.equal(a.cycle.left, 55 * 0.25);
   // A day into the four from the refill to the reset, 20 points come to 80, but only 75 were left to use.
   assert.equal(a.cycle.spare, 0);
+});
+
+test("accounts: a week that started again before its reset ended early, by the reset magpie used where it recorded one", async () => {
+  const now = Math.floor(Date.now() / 60000) * 60000;
+  const first = now - 9 * DAY;
+  const second = now - 6 * DAY;
+  const third = now - 2 * DAY;
+  const at = (t, used, from) => ({ at: iso(t), left: 100 - used, start: iso(from), resetsAt: iso(from + 7 * DAY) });
+  const magpie = stubMagpie({
+    quotas: async () => ({
+      data: [
+        {
+          provider: "codex",
+          kind: "subscription",
+          user: "x@a",
+          windows: [{ name: "7 days", used: 10, resetsAt: iso(third + HOUR + 7 * DAY) }],
+          resetsUsed: [{ user: "x@a", at: iso(second - 60000), why: "week", windows: 1 }],
+        },
+      ],
+    }),
+    quotasHistory: async () => ({
+      data: [
+        {
+          provider: "codex",
+          user: "x@a",
+          lines: [
+            {
+              name: "7 days",
+              points: [
+                at(first + HOUR, 5, first),
+                at(second - 120000, 100, first),
+                at(second, 0, second),
+                at(second + DAY, 40, second),
+                // The new week starts at its first use, an hour after the reset.
+                at(third, 0, third),
+                at(third + 2 * HOUR, 10, third + HOUR),
+              ],
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  const a = (await accountsOf(magpie, [req(now - DAY, { cost: 1 })])).accounts.find((x) => x.provider === "codex");
+  assert.deepEqual(
+    a.pastCycles.map((c) => [Date.parse(c.start), Date.parse(c.end), c.peak, c.early, c.by]),
+    [
+      [first, second, 100, true, "week"],
+      [second, third, 40, true, undefined],
+    ],
+  );
+});
+
+test("accounts: weeks of three accounts of a provider that start again within an hour were reset by the vendor", async () => {
+  const now = Math.floor(Date.now() / 60000) * 60000;
+  const first = now - 6 * DAY;
+  const second = now - 3 * DAY;
+  const at = (t, used, from) => ({ at: iso(t), left: 100 - used, start: iso(from), resetsAt: iso(from + 7 * DAY) });
+  const byOf = async (minutes) => {
+    const users = minutes.map((late, i) => ({ user: `u${i}@a`, from: second + late * 60000 }));
+    const magpie = stubMagpie({
+      quotas: async () => ({
+        data: users.map(({ user, from }) => ({
+          provider: "codex",
+          kind: "subscription",
+          user,
+          windows: [{ name: "7 days", used: 10, resetsAt: iso(from + 7 * DAY) }],
+        })),
+      }),
+      quotasHistory: async () => ({
+        data: users.map(({ user, from }) => ({
+          provider: "codex",
+          user,
+          lines: [
+            { name: "7 days", points: [at(first + HOUR, 30, first), at(from, 0, from), at(from + DAY, 10, from)] },
+          ],
+        })),
+      }),
+    });
+    const { accounts } = await accountsOf(magpie, []);
+    return accounts.filter((x) => x.provider === "codex").map((x) => x.pastCycles.map((c) => c.by));
+  };
+  assert.deepEqual(await byOf([0, 1, 37]), [["vendor"], ["vendor"], ["vendor"]]);
+  assert.deepEqual(await byOf([0, 1, 90]), [[undefined], [undefined], [undefined]]);
+});
+
+test("a month named between two cycles, begun within the one before, neither counts nor ends that one early", () => {
+  const at = (t, used, start, resetsAt) => ({ at: t, left: 100 - used, start, resetsAt });
+  const points = [
+    at("2026-11-24T00:00:00Z", 2, "2026-11-23T08:23:11Z", "2026-12-23T08:23:10Z"),
+    at("2026-12-23T08:22:15Z", 9, "2026-11-23T08:23:11Z", "2026-12-23T08:23:10Z"),
+    at("2026-12-23T08:23:18Z", 0, "2026-11-30T16:00:00Z", "2026-12-31T15:59:59Z"),
+    at("2026-12-23T08:26:51Z", 0, "2026-12-23T08:23:11Z", "2027-01-23T08:23:10Z"),
+    at("2026-12-24T08:00:00Z", 1, "2026-12-23T08:23:11Z", "2027-01-23T08:23:10Z"),
+  ];
+  const { past } = quotaBurn(points, "2027-01-23T08:23:10Z", Date.parse("2026-12-24T09:00:00Z"), LOCAL_CLOCK);
+  assert.deepEqual(
+    past.map((c) => [Date.parse(c.start), Date.parse(c.end), c.peak, c.early]),
+    [[Date.parse("2026-11-23T08:23:11Z"), Date.parse("2026-12-23T08:23:10Z"), 9, undefined]],
+  );
 });
 
 test("accounts: use that shows only in the quota is told apart, and leaves what a percent is worth as it is", async () => {
@@ -202,6 +302,60 @@ test("accounts: use that shows only in the quota is told apart, and leaves what 
   // A cycle too young for its own is reckoned by the one before.
   const young = await of(1, [...points.slice(0, 3), at(now - DAY, 1)]);
   assert.deepEqual([young.cycle.perPoint, young.cycle.reckonedBy, young.cycle.left], [null, 2, 198]);
+});
+
+test("a window's course has each allowance's readings up to now, a finished one held until the next, and says when only its ends are known", () => {
+  const now = Date.parse("2026-12-20T00:00:00Z");
+  const start = now - 2 * DAY;
+  const reset = now + 5 * DAY;
+  const at = (t, used, from) => ({ at: iso(t), left: 100 - used, start: iso(from), resetsAt: iso(from + 7 * DAY) });
+  const points = [
+    at(start - 6 * DAY, 5, start - 7 * DAY),
+    at(start - 3 * DAY, 40, start - 7 * DAY),
+    at(start - 2 * DAY, 60, start - 7 * DAY),
+    at(now - DAY, 20, start),
+  ];
+  const w = { used: 30, start: iso(start), resetsAt: iso(reset) };
+  const course = quotaCourse(points, w, 7 * DAY, now - 4 * DAY, now);
+  // The first line comes in from the reading before the four days, and stays at 60% until the cycle ends.
+  assert.deepEqual(course, {
+    length: 7 * DAY,
+    parts: [
+      [
+        [start - 2 * DAY, 60],
+        [start, 60],
+      ],
+      [
+        [start, 0],
+        [now - DAY, 20],
+        [now, 30],
+      ],
+    ],
+  });
+  const ends = [
+    [
+      [start, 0],
+      [now, 30],
+    ],
+  ];
+  assert.deepEqual(quotaCourse(undefined, w, 7 * DAY, now - 4 * DAY, now), {
+    length: 7 * DAY,
+    parts: ends,
+    sparse: true,
+  });
+  // Without a start, the reset tells it.
+  assert.deepEqual(quotaCourse([], { ...w, start: null }, 7 * DAY, now - 4 * DAY, now).parts, ends);
+  assert.equal(quotaCourse([], { ...w, start: null, resetsAt: null }, 0, now - 4 * DAY, now), null);
+  const many = Array.from({ length: 2000 }, (_, i) => at(start + i * 60000, i / 40, start));
+  const thin = quotaCourse(many, { ...w, used: 50 }, 7 * DAY, now - 4 * DAY, now).parts;
+  assert.ok(thin.length === 1 && thin[0].length <= 74, `${thin[0].length} readings`);
+  assert.deepEqual(
+    [thin[0][0], thin[0].at(-1)],
+    [
+      [start, 0],
+      [now, 50],
+    ],
+  );
 });
 
 test("a window started again since the last reading has no current curve", () => {

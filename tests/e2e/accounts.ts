@@ -132,7 +132,9 @@ export function registerAccountsTests(): void {
     try {
       const clickRow = async (sel: string) => {
         const at = await evalIn<{ x: number; y: number }>(`(() => {
-          const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
+          const el = document.querySelector(${JSON.stringify(sel)});
+          el.scrollIntoView({ block: "center" });
+          const r = el.getBoundingClientRect();
           return { x: r.right - 4, y: r.top + r.height / 2 };
         })()`);
         assert.ok(cdp);
@@ -216,7 +218,7 @@ export function registerAccountsTests(): void {
     }
   };
 
-  test("accounts: a row shows at most six items and the first screen every enabled account; a panel opens under its row, moving only the rows below it, one at a time", async () => {
+  test("accounts: a row shows at most six items and the first screen every account that needs attention; a panel opens under its row, moving only the rows below it, one at a time", async () => {
     clearErrors();
     await setViewport(1316, 820, false);
     await withAccounts(async () => {
@@ -239,10 +241,10 @@ export function registerAccountsTests(): void {
         await evalIn<string>(`document.querySelector('[data-row="a:deepseek/ds@example.com"]').innerText`),
         /Balance\s+¥120\.50/,
       );
-      // The first screen: every enabled account with its windows, time and status.
+      // The first screen: every account that needs attention, with its windows, time and status.
       assert.deepEqual(
         await evalIn<string[]>(
-          `[...document.querySelectorAll(".acct-row[data-row^='a:']")].filter((r) => r.getBoundingClientRect().bottom > innerHeight).map((r) => r.dataset.row)`,
+          `[...document.querySelector(".acct-list .acct-group").querySelectorAll(".acct-row")].filter((r) => r.getBoundingClientRect().bottom > innerHeight).map((r) => r.dataset.row)`,
         ),
         [],
       );
@@ -387,16 +389,21 @@ export function registerAccountsTests(): void {
       });
       const key = "a:gemini/g1@example.com";
       const texts = () =>
-        evalIn<{ row: string; panel: string[]; summary: string[] }>(`(() => ({
-          row: document.querySelector('[data-row="${key}"] [data-slot="when"] > :first-child')?.textContent || "",
+        evalIn<{ row: string; panel: string[]; tiles: string[] }>(`(() => ({
+          row: document.querySelector('[data-row="${key}"] [data-slot="when"] > :first-child')?.lastChild.textContent || "",
           panel: [...document.querySelectorAll(".acct-wline .wl-notes .warn-text")]
             .map((el) => el.textContent)
             .filter((x) => /Runs out|用尽/.test(x)),
-          summary: [...document.querySelectorAll(".acct-summary > span")].map((el) => el.textContent),
+          tiles: [...document.querySelectorAll(".acct-tile")].map((el) => el.innerText.replace(/\\s+/g, " ")),
         }))()`);
-      for (const [lang, row, panel, summary] of [
-        ["en", "Runs out now", /^Runs out now at the pace of the last \d+m$/, "Runs out now g1@example.com"],
-        ["zh", "即将用尽", /^按最近 \d+ 分钟的速度，即将用尽$/, "即将用尽 g1@example.com"],
+      for (const [lang, row, panel, tile] of [
+        [
+          "en",
+          "Runs out now",
+          /^Runs out now at the pace of the last \d+m$/,
+          "Runs out now Runs out first g1@example.com",
+        ],
+        ["zh", "即将用尽", /^按最近 \d+ 分钟的速度，即将用尽$/, "即将用尽 最先用尽 g1@example.com"],
       ] as const) {
         await goto(accountsUrl(`period=today&row=${encodeURIComponent(key)}`).replace("lang=en", `lang=${lang}`));
         await waitFor(() => expanded(key));
@@ -404,7 +411,7 @@ export function registerAccountsTests(): void {
         assert.equal(got.row, row, lang);
         assert.equal(got.panel.length, 1, `${lang}: ${JSON.stringify(got.panel)}`);
         assert.match(got.panel[0], panel);
-        assert.ok(got.summary.includes(summary), `${lang}: ${JSON.stringify(got.summary)}`);
+        assert.ok(got.tiles.includes(tile), `${lang}: ${JSON.stringify(got.tiles)}`);
       }
       assert.deepEqual(pageErrors, []);
     });
@@ -446,14 +453,39 @@ export function registerAccountsTests(): void {
         ]) {
           await setViewport(width, height, width < 500);
           await goto(accountsUrl("period=today"));
-          await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".acct-fact").length === 2`));
-          const facts = await evalIn<string[]>(
-            `[...document.querySelectorAll(".acct-fact")].map((x) => x.innerText.replace(/\\s+/g, " "))`,
+          await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".acct-tile").length === 5`));
+          const tiles = await evalIn<string[]>(
+            `[...document.querySelectorAll(".acct-tile")].map((x) => x.innerText.replace(/\\s+/g, " "))`,
           );
-          assert.match(facts[0], /^Quota left ≈ \$[\d.,]+ \d+ accounts, at list price$/);
-          assert.match(facts[1], /^Unused at the next resets ≈ \$[\d.,]+ g2@example\.com \$[\d.,]+ resets /);
+          assert.match(tiles[0], /^\d+ \/ 12 Accounts ready \d+ need attention$/);
+          assert.match(tiles[3], /^≈ \$[\d.,]+ Quota left ≈ \$[\d.,]+ unused at the next resets$/);
+          assert.match(tiles[4], /^\$[\d.,]+ Cost .+ \d+%$/);
+          // Every window that resets is drawn on one axis, its mark now in the middle of the plot.
+          const plots = await evalIn<{ left: number; width: number; now: number; label: string }[]>(
+            `[...document.querySelectorAll(".acct-row .course")].map((x) => {
+              const r = x.getBoundingClientRect();
+              const at = x.querySelector(".course-at").getBoundingClientRect();
+              return { left: r.left, width: r.width, now: (at.left + at.width / 2 - r.left) / r.width, label: x.getAttribute("aria-label") };
+            })`,
+          );
+          assert.ok(plots.length >= 8, `${plots.length} plots`);
+          for (const x of plots) {
+            assert.ok(
+              Math.abs(x.left - plots[0].left) < 1 && Math.abs(x.width - plots[0].width) < 1,
+              `${width}: ${x.label}`,
+            );
+            assert.ok(Math.abs(x.now - 0.5) < 0.01, `${width}: now at ${x.now}`);
+          }
+          assert.ok(
+            plots.some((x) => /^7 days: 18% used, ≈ \d+% used by the reset$/.test(x.label)),
+            JSON.stringify(plots.map((x) => x.label)),
+          );
+          const axis = await evalIn<number[][]>(
+            `[...document.querySelectorAll(".course-axis > *")].filter((x) => x.getClientRects().length).map((x) => { const r = x.getBoundingClientRect(); return [r.left, r.right]; }).sort((a, b) => a[0] - b[0])`,
+          );
+          assert.ok(axis.length >= 3 && axis.every((x, i) => !i || x[0] > axis[i - 1][1]), `${width}: dates overlap`);
           assert.ok((await evalIn<number>("document.documentElement.scrollWidth - innerWidth")) <= 1, `${width}`);
-          await evalIn(`document.querySelector(".acct-fact .acct-jump").click()`);
+          await clickListRow(key);
           await waitFor(() => expanded(key));
           const panel = await evalIn<{ rows: string[][]; text: string; over: number }>(`(() => ({
             rows: [...document.querySelectorAll(".acct-cycles tbody tr")].map((r) => [...r.cells].map((c) => c.innerText.trim())),

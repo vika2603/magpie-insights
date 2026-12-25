@@ -1,11 +1,12 @@
 // Accounts & limits: the upstream accounts and the gateway keys as lists of one-line rows. A row opens its details in
 // a panel right under it; one panel is open on the page at a time, and which one is kept in the URL.
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { forecastText, isInactive, nearBudget, needsAttention, runOutAt } from "../../shared/accountState";
+import { isInactive, nearBudget, needsAttention } from "../../shared/accountState";
 import { filterMatcher, onlyFilterValue } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { LoadedPage } from "../../shared/types";
 import type { AccountRow } from "../../shared/views";
+import { rowWindows } from "../accountsCourse";
 import {
   type AccountSort,
   type KeyTab,
@@ -17,16 +18,15 @@ import {
   orderKeys,
   twinTags,
 } from "../accountsOrder";
-import { shortTime } from "../accountsText";
-import { quotaLeft } from "../accountsWorth";
 import { SegGroup } from "../components/Controls";
 import { ArrowIcon, ExpandCaret } from "../components/Icons";
 import { Card } from "../components/Primitives";
+import { CourseAxis, CourseLegend } from "../components/QuotaCourse";
 import { ACCT_STATES } from "../constants";
-import { fmtAbout, quotaWindowName } from "../format";
 import type { LocalUi, UrlChanges } from "../urlState";
 import { AccountItem, AccountPanel } from "./AccountPanel";
 import { rowEl, rowKeyOf, rowModel, rowName } from "./AccountRows";
+import { AccountTiles } from "./AccountTiles";
 import { KeyItem, KeyPanel, keyModel } from "./KeyPanel";
 
 export interface AccountsViewProps {
@@ -49,8 +49,6 @@ export interface AccountsViewProps {
 
 /** How often the view's clock moves on while its data stays the same. */
 const CLOCK_STEP_MS = 30_000;
-/** Accounts named beside the value that goes unused. */
-const MAX_SPARE_NAMED = 2;
 
 /**
  * The time the rows' states are read at: when the data arrived, then every CLOCK_STEP_MS, and just after the next
@@ -70,7 +68,7 @@ function useViewClock(accounts: readonly AccountRow[]): number {
 
 /** Gives a list text cut short by its ellipsis its whole (`data-full`) as a title, and none to a text shown whole. */
 function markCut(): void {
-  for (const el of document.querySelectorAll<HTMLElement>(".acct-list [data-full]")) {
+  for (const el of document.querySelectorAll<HTMLElement>(".acct-list [data-full], .acct-tiles [data-full]")) {
     if (el.scrollWidth > el.clientWidth) el.title = el.dataset.full || "";
     else el.removeAttribute("title");
   }
@@ -190,11 +188,6 @@ export function AccountsView({
   const urgentNow = enabled.filter((a) => needsAttention(a, now));
   const shownUrgent = new Set(layout.find(([g]) => g === "urgent")?.[1] || []);
   const newlyUrgent = acctSort === "urgent" ? urgentNow.filter((a) => !shownUrgent.has(a.id)) : [];
-  let first: { a: AccountRow; at: number } | null = null;
-  for (const a of enabled) {
-    const at = runOutAt(a, now);
-    if (at !== null && (!first || at < first.at)) first = { a, at };
-  }
   const nearKeys = keys.filter((k) => nearBudget(k, now)).length;
   const tags = twinTags(d.accounts);
   const nameButton = (a: AccountRow) => {
@@ -204,7 +197,7 @@ export function AccountsView({
         key={a.id}
         type="button"
         className="text acct-jump"
-        title={a.account && name !== a.account ? `${name} · ${a.account}` : undefined}
+        data-full={a.account && name !== a.account ? `${name} · ${a.account}` : name}
         onClick={() => reveal(rowKeyOf("a", a.id))}
       >
         {name}
@@ -222,58 +215,7 @@ export function AccountsView({
       </span>,
     );
   }
-  if (first) {
-    summary.push(
-      first.at <= now ? (
-        <span key="first">
-          {t("Runs out now")} {nameButton(first.a)}
-        </span>
-      ) : (
-        <span key="first">
-          {t("Runs out first")} {nameButton(first.a)} {forecastText(first.at, now)}
-        </span>
-      ),
-    );
-  }
   if (nearKeys) summary.push(<span key="keys">{t("Keys near budget {n}", { n: nearKeys })}</span>);
-
-  const quota = quotaLeft(shown, now);
-  const facts = quota.cost >= 1 && (
-    <div className="acct-facts">
-      <div className="acct-fact">
-        <span className="af-label">{t("Quota left")}</span>
-        <b>≈ {fmtAbout(quota.cost)}</b>
-        <span className="af-note">{t("{n} {n:account|accounts}, at list price", { n: quota.n })}</span>
-      </div>
-      {quota.spare.length > 0 && (
-        <div className="acct-fact">
-          <span className="af-label" title={t("At each cycle's pace so far, for resets within 2 days")}>
-            {t("Unused at the next resets")}
-          </span>
-          <b>≈ {fmtAbout(quota.spare.reduce((n, x) => n + x.cost, 0))}</b>
-          <span className="af-note">
-            {quota.spare.slice(0, MAX_SPARE_NAMED).map((x) => (
-              <span key={x.a.id}>
-                {nameButton(x.a)} {fmtAbout(x.cost)}{" "}
-                <span className="faint">
-                  {t("resets {time}", { time: shortTime(x.resetsAt, now) })}
-                  {x.blockedBy?.resetsAt &&
-                    ` · ${t("{window} at {pct}% until {time}", {
-                      window: quotaWindowName(x.blockedBy.name),
-                      pct: Math.round(x.blockedBy.used),
-                      time: shortTime(x.blockedBy.resetsAt, now),
-                    })}`}
-                </span>
-              </span>
-            ))}
-            {quota.spare.length > MAX_SPARE_NAMED && (
-              <span className="faint">{t("and {n} more", { n: quota.spare.length - MAX_SPARE_NAMED })}</span>
-            )}
-          </span>
-        </div>
-      )}
-    </div>
-  );
 
   const panelOf = (a: AccountRow) => (
     <AccountPanel a={a} now={now} costLabel={costLabel} onGo={onGo} onFillAi={onFillAi} onClose={onClose} />
@@ -306,6 +248,18 @@ export function AccountsView({
   } else {
     accountsBody = (
       <>
+        {shown.some((a) => !isInactive(a) && rowWindows(a).main?.course) && (
+          <div className="acct-head" aria-hidden="true">
+            <CourseLegend />
+            <span className="acct-win b">
+              <span className="win-meter course-meter">
+                <span className="wm-name" />
+                <CourseAxis now={now} />
+                <span className="wm-n" />
+              </span>
+            </span>
+          </div>
+        )}
         {listGroups.map(([g, ids]) => {
           const present = ids.filter((id) => byId.has(id));
           return (
@@ -409,16 +363,14 @@ export function AccountsView({
 
   return (
     <>
-      {facts}
+      <AccountTiles accounts={shown} now={now} costLabel={costLabel} name={nameButton} />
       <div className="acct-summary" aria-live="polite">
-        {summary.length
-          ? summary.map((x, i) => (
-              <React.Fragment key={i}>
-                {i > 0 && <span className="sep">·</span>}
-                {x}
-              </React.Fragment>
-            ))
-          : !urgentNow.length && <span className="faint">{t("No account needs attention")}</span>}
+        {summary.map((x, i) => (
+          <React.Fragment key={i}>
+            {i > 0 && <span className="sep">·</span>}
+            {x}
+          </React.Fragment>
+        ))}
       </div>
       <div className="section">
         <span className="label">{t("Upstream accounts")}</span>

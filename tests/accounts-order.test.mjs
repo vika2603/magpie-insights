@@ -477,7 +477,7 @@ test("accounts: forecasts of 24 hours or more round to the half day, shorter one
 });
 
 test("accounts: a window whose reset has passed is waiting for its next reading, and no longer counts as urgent", async () => {
-  const { resetPassed, needsAttention, riskOf, slotWindows } = await pageModule();
+  const { resetPassed, needsAttention, riskOf } = await pageModule();
   const stale = win("5 hours", 92, { resetsAt: iso(NOW - 10 * 60000), etaAt: iso(NOW - HOUR) });
   const week = win("7 days", 7, { resetsAt: iso(NOW + 3 * DAY) });
   assert.equal(resetPassed(stale, NOW), true);
@@ -485,10 +485,6 @@ test("accounts: a window whose reset has passed is waiting for its next reading,
   const a = account("x", { windows: [stale, week, win("Extra", 50, { stops: false })] });
   assert.equal(needsAttention(a, NOW), false);
   assert.equal(riskOf(a, NOW), "ok");
-  assert.deepEqual(
-    slotWindows(a).map((w) => w.name),
-    ["5 hours", "7 days"],
-  );
 });
 
 test("accounts: the open row, sort, key tab and disabled fold round-trip through the URL, and defaults leave it", async () => {

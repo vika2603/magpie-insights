@@ -31,6 +31,7 @@ import {
   mergeQuotas,
   pace,
   quotaBurn,
+  quotaCourse,
   roundPct,
   stoppingWindows,
 } from "./common.ts";
@@ -48,12 +49,15 @@ import type {
   QuotaPace,
   QuotaRefill,
   QuotaRise,
+  ResetWhy,
   RowAttention,
 } from "./types.ts";
 
 const MAX_PAST_CYCLES = 6;
 /** Limit hits closer together than this are one episode. */
 export const HIT_GAP = 30 * 60000;
+/** How far back the course of a window longer than a day goes; a shorter one's goes back a day. */
+const COURSE_BACK = 7 * DAY;
 /** Below this used share, cost ÷ used is too coarse to tell what a percent is worth. */
 const VALUE_FLOOR = 5;
 /** The share of a cycle that has to pass before its pace says what is left at the reset. */
@@ -74,6 +78,38 @@ interface PacedWindow {
   inUse: boolean | null;
   /** Until when it counts as in use; null without a rise. */
   inUseUntil: string | null;
+}
+
+/** A reset magpie used ended the cycle that was read as over this close to it. */
+const RESET_LAG = 10 * 60_000;
+const RESET_WHYS: readonly string[] = ["hand", "week", "expiring"] satisfies ResetWhy[];
+
+/** How the reset that ended `c` early came to be used, by magpie's record of the account's. */
+function resetUseOf(c: QuotaCycle, qt: QuotaEntry | undefined): { by?: ResetWhy } {
+  if (!c.early) return {};
+  const end = Date.parse(c.end);
+  const why = qt?.resetsUsed?.find((r) => Math.abs(Date.parse(r.at || "") - end) <= RESET_LAG)?.why;
+  return why && RESET_WHYS.includes(why) ? { by: why as ResetWhy } : {};
+}
+
+/** This many accounts of one provider that reset early within SHARED_SPAN were reset by the vendor. */
+const SHARED_RESETS = 3;
+const SHARED_SPAN = HOUR;
+
+function markVendorResets(accounts: readonly Pick<AccountRow, "id" | "provider" | "pastCycles">[]): void {
+  const byProvider = new Map<string, { id: string; end: number; cycle: AccountRow["pastCycles"][number] }[]>();
+  for (const { id, provider, pastCycles } of accounts) {
+    const ends = byProvider.get(provider) ?? [];
+    byProvider.set(provider, ends);
+    for (const cycle of pastCycles)
+      if (cycle.early && (!cycle.by || cycle.by === "vendor")) ends.push({ id, end: Date.parse(cycle.end), cycle });
+  }
+  for (const ends of byProvider.values()) {
+    for (const x of ends) {
+      const together = new Set(ends.filter((y) => Math.abs(y.end - x.end) <= SHARED_SPAN).map((y) => y.id));
+      if (together.size >= SHARED_RESETS) x.cycle.by = "vendor";
+    }
+  }
 }
 
 const limitText = (err: string): boolean => /rate.?limit|usage limit|quota exceeded/i.test(err);
@@ -558,6 +594,7 @@ export class AccountStates {
       accounts.push(state);
     }
     this.cycleValues(tb, fresh);
+    markVendorResets(accounts);
     this.quotaListed = quotaListed;
     this.itemListed = itemListed;
     this.accounts = accounts;
@@ -594,7 +631,15 @@ export class AccountStates {
     });
     gateByShortWindow(paced);
     const heads = stoppingWindows(paced, (x) => x.p);
-    for (const x of paced) x.p.stops = heads.includes(x);
+    paced.forEach((x, i) => {
+      x.p.stops = heads.includes(x);
+      if (!x.p.stops || x.p.unlimited || x.p.textOnly) return;
+      const length = cycleLength(x);
+      const w = windows[i];
+      const points = w.name ? historyOf(w, windows, lines?.get(w.name)) : undefined;
+      const course = quotaCourse(points, x.p, length, now - (length > DAY ? COURSE_BACK : DAY), now);
+      if (course) x.p.course = course;
+    });
     this.pacings.set(k, { qt, paced });
     return paced;
   }
@@ -699,6 +744,7 @@ export class AccountStates {
       cycle,
       pastCycles: (w?.past ?? []).slice(-MAX_PAST_CYCLES).map((c) => ({
         ...c,
+        ...resetUseOf(c, qt),
         cost: 0,
         outside: 0,
         perPoint: null,

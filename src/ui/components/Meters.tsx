@@ -62,6 +62,7 @@ export function WindowMeter({
   text,
   short,
   figure,
+  plot,
 }: {
   name: string;
   /** The name as a phone's row shows it. */
@@ -72,9 +73,11 @@ export function WindowMeter({
   text?: string;
   short?: string;
   figure?: string;
+  /** Drawn in place of the bar. */
+  plot?: React.ReactNode;
 }) {
   return (
-    <span className="win-meter">
+    <span className={`win-meter${plot ? " course-meter" : ""}`}>
       <span className="wm-name" data-full={name}>
         {shortName && shortName !== name ? (
           <>
@@ -85,7 +88,7 @@ export function WindowMeter({
           name
         )}
       </span>
-      <QuotaTrack used={used} full={used >= 100} />
+      {plot ?? <QuotaTrack used={used} full={used >= 100} />}
       <span className={`wm-n${text ? " wm-text" : ""}${tone !== "ok" ? ` ${tone}` : ""}`} data-full={text}>
         {short ? (
           <>

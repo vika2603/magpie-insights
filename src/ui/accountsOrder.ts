@@ -64,20 +64,22 @@ export function twinTags(list: readonly AccountRow[]): Map<string, string> {
   return out;
 }
 
-/** The row's two window slots: the first two windows that stop the account, in magpie's order. */
-export const slotWindows = (a: AccountRow): QuotaPace[] => a.windows.filter((w) => w.stops).slice(0, 2);
-
 /**
  * When the account's row says it resets: for a used-up account, when it serves again (blockingWindow, as the hub
  * says); otherwise the next reset of a window that stops it.
  */
 export function nextReset(a: AccountRow, now: number): number | null {
+  return msOf(nextResetWindow(a, now)?.resetsAt);
+}
+
+/** The window whose reset nextReset gives. */
+export function nextResetWindow(a: AccountRow, now: number): QuotaPace | null {
   const blocked = blockingWindow(a, now);
-  if (blocked) return msOf(blocked.resetsAt);
-  let soonest: number | null = null;
+  if (blocked) return blocked;
+  let soonest: QuotaPace | null = null;
   for (const w of a.windows) {
     const at = w.stops ? msOf(w.resetsAt) : null;
-    if (at !== null && at > now && (soonest === null || at < soonest)) soonest = at;
+    if (at !== null && at > now && at < (msOf(soonest?.resetsAt) ?? Infinity)) soonest = w;
   }
   return soonest;
 }

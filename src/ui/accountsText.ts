@@ -2,8 +2,8 @@
 import { forecastText } from "../shared/accountState";
 import { pad2 } from "../shared/days";
 import { t } from "../shared/i18n";
-import type { AccountKeyShare, AccountRow, KeyLimitForecast, QuotaPace } from "../shared/views";
-import { fmtClock, fmtPct, fmtUntil } from "./format";
+import type { AccountRow, KeyLimitForecast, QuotaPace } from "../shared/views";
+import { fmtClock, fmtUntil } from "./format";
 
 const msOf = (iso: string | null | undefined): number | null => {
   const v = Date.parse(iso || "");
@@ -47,13 +47,6 @@ export function planTerm(a: AccountRow): string {
   if (a.renew === "auto") return t("Renews {date}", { date });
   if (a.renew === "off") return t("Expires {date}", { date });
   return t("Plan until {date}", { date });
-}
-
-export function shareList(list: AccountKeyShare[], more = 0): string {
-  const shown = list.slice(0, 3).map((x) => `${x.name} ${fmtPct(x.share, 0)}`);
-  const rest = list.length - shown.length + more;
-  if (rest > 0) shown.push(t("{n} more", { n: rest }));
-  return shown.join(" · ");
 }
 
 /** "11-25–12-02", or "12-04 08:00–13:00" for a cycle within a day. */

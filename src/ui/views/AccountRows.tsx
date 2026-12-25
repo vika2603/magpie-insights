@@ -1,17 +1,19 @@
 // The Accounts view's one-line rows, an account's or a key's, each opening its panel right under it, and the links
 // at a panel's foot.
 import type React from "react";
-import { isInactive, type Risk, resetPassed, riskOf, runOutAt } from "../../shared/accountState";
+import { isInactive, type Risk, resetPassed, riskOf, runOutWindow, windowRunOut } from "../../shared/accountState";
 import { filterValueOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
-import type { AccountRow, QuotaPace } from "../../shared/views";
-import { type AccountBadge, accountName, badgeOf, nextReset, slotWindows } from "../accountsOrder";
+import type { AccountRow, QuotaCourse, QuotaPace } from "../../shared/views";
+import { type Outlook, outlookOf, rowWindows } from "../accountsCourse";
+import { type AccountBadge, accountName, badgeOf, nextResetWindow } from "../accountsOrder";
 import { fmtLeft, shortTime, windowRunOutText } from "../accountsText";
 import { runningCycle } from "../accountsWorth";
 import { ExpandCaret } from "../components/Icons";
 import { WindowMeter } from "../components/Meters";
 import { Badge, imeKey, pressable } from "../components/Primitives";
-import { fmtAbout, fmtClock, fmtCount, quotaWindowName, quotaWindowShort } from "../format";
+import { QuotaCoursePlot } from "../components/QuotaCourse";
+import { fmtAbout, fmtClock, fmtCount, fmtMoney, quotaWindowName, quotaWindowShort } from "../format";
 import { useTicking } from "../ticker";
 import type { UrlChanges } from "../urlState";
 
@@ -70,6 +72,9 @@ interface SlotModel {
   status: QuotaPace["status"];
   /** The window reset since it was read: its share is from the cycle before. */
   passed: boolean;
+  /** How the share went and goes on, for the window drawn over time. */
+  course?: QuotaCourse;
+  outlook?: Outlook | null;
 }
 
 /** What an account's collapsed row shows; rows draw again only when it changes. */
@@ -85,10 +90,17 @@ interface RowModel {
   errors: number;
   hits: number;
   cooldownUntil: string | null;
-  slots: (SlotModel | null)[];
-  /** An account with no window but a balance shows the balance in their place. */
+  /** The window drawn over time, and another that stops the account. */
+  main: SlotModel | null;
+  other: SlotModel | null;
+  /** The minute the row is drawn at. */
+  now: number;
+  /** An account with no window but a balance shows the balance in their place, and what it cost in the range. */
   balance: string;
+  spend: string;
   when: string;
+  /** The window `when` is about, where it is not the one drawn over time. */
+  whenWindow: string;
   whenTone: "" | "warn-text";
   /** What the quota left is worth, under the time. */
   worth: string;
@@ -104,21 +116,28 @@ export function rowModel(a: AccountRow, now: number, tag: string): RowModel {
   // The provider shows under the name.
   const name = rowName(a, tag);
   const sub = [a.providerName, a.plan].filter(Boolean).join(" ");
-  const slots: (SlotModel | null)[] = slotWindows(a).map((w) => ({
-    name: quotaWindowName(w.name),
-    short: quotaWindowShort(w.name),
-    used: w.used,
-    status: w.status,
-    passed: resetPassed(w, now),
-  }));
-  const balance = slots.length ? "" : a.balance;
-  while (slots.length < 2) slots.push(null);
-  const out = runOutAt(a, now);
-  const reset = nextReset(a, now);
+  const minute = Math.floor(now / 60000) * 60000;
+  const slotOf = (w: QuotaPace | null): SlotModel | null =>
+    w && {
+      name: quotaWindowName(w.name),
+      short: quotaWindowShort(w.name),
+      used: w.used,
+      status: w.status,
+      passed: resetPassed(w, now),
+    };
+  const { main, other } = rowWindows(a);
+  const mainSlot = slotOf(main);
+  if (mainSlot && main?.course) Object.assign(mainSlot, { course: main.course, outlook: outlookOf(main, minute) });
+  const balance = main ? "" : a.balance;
+  const runsOut = runOutWindow(a, now);
+  const out = runsOut && windowRunOut(runsOut, now);
+  const resets = nextResetWindow(a, now);
+  const reset = resets?.resetsAt;
+  const timed = runsOut ?? resets;
   const left = isInactive(a) ? null : runningCycle(a, now)?.c.left;
   let when = balance ? "" : "—";
   if (out !== null) when = windowRunOutText(out, now);
-  else if (reset !== null) when = t("Resets {date}", { date: shortTime(new Date(reset).toISOString(), now) });
+  else if (reset) when = t("Resets {date}", { date: shortTime(reset, now) });
   return {
     key: rowKeyOf("a", a.id),
     name,
@@ -130,9 +149,16 @@ export function rowModel(a: AccountRow, now: number, tag: string): RowModel {
     errors: a.recentErrors,
     hits: a.limitHits.count,
     cooldownUntil: a.cooldownUntil,
-    slots,
+    main: mainSlot,
+    other: slotOf(other),
+    now: minute,
     balance,
+    spend:
+      !main && a.calls > 0
+        ? t("{cost} · {n} {n:request|requests} in range", { cost: fmtMoney(a.cost), n: a.calls })
+        : "",
     when,
+    whenWindow: timed && timed !== main ? quotaWindowShort(timed.name) : "",
     whenTone: out !== null ? "warn-text" : "",
     worth: left ? t("≈ {cost} left", { cost: fmtAbout(left) }) : "",
   };
@@ -159,8 +185,8 @@ export function RowBadge({ m }: { m: RowModel }) {
   }
 }
 
-export function Slot({ s, empty = "—" }: { s: SlotModel | null; empty?: string }) {
-  if (!s) return <span className="faint">{empty}</span>;
+export function Slot({ s, now }: { s: SlotModel | null; now: number }) {
+  if (!s) return null;
   // A phone's row has room for the short words only; the panel says it waits for a reading.
   if (s.passed)
     return (
@@ -172,7 +198,17 @@ export function Slot({ s, empty = "—" }: { s: SlotModel | null; empty?: string
         short={t("Has reset")}
       />
     );
-  return <WindowMeter name={s.name} shortName={s.short} used={s.used} tone={s.status} />;
+  const plot = s.course && (
+    <QuotaCoursePlot
+      name={s.name}
+      used={s.used}
+      course={s.course}
+      outlook={s.outlook ?? null}
+      status={s.status}
+      now={now}
+    />
+  );
+  return <WindowMeter name={s.name} shortName={s.short} used={s.used} tone={s.status} plot={plot} />;
 }
 
 export interface ItemProps {

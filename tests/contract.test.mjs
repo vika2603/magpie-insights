@@ -57,6 +57,8 @@ const QUOTA_WINDOW = names(
 );
 const WINDOW_HOLDS = names("tokens cost baseCost priced used calls cacheRead cacheWrite routed since prevAt");
 const RESET_CREDITS = names("count until each id");
+// provider.ResetUse (internal/provider/codex_resets_used.go)
+const RESET_USE = names("user at why windows");
 // GET /v1/magpie/quotas/history, as the live magpie names it
 const QUOTA_HISTORY = names("provider user lines");
 const QUOTA_HISTORY_LINE = names("name points");
@@ -96,7 +98,7 @@ test("every field the plugin reads from magpie's answers is one magpie's Go stru
     ["SeriesPoint", SERIES_POINT],
     ["RequestsResponse", REQUESTS_PAGE],
     ["QuotaWindow", QUOTA_WINDOW, { holds: WINDOW_HOLDS }],
-    ["QuotaEntry", QUOTA, { resets: RESET_CREDITS }],
+    ["QuotaEntry", QUOTA, { resets: RESET_CREDITS, resetsUsed: RESET_USE }],
     ["QuotasResponse", ["data"]],
     ["QuotaHistoryPoint", QUOTA_HISTORY_POINT],
     ["QuotaHistoryEntry", QUOTA_HISTORY, { lines: [...QUOTA_HISTORY_LINE] }],

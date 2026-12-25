@@ -4,9 +4,9 @@ import React, { memo } from "react";
 import { accountForAi } from "../../shared/accountNames";
 import { resetPassed, windowRunOut } from "../../shared/accountState";
 import { t } from "../../shared/i18n";
-import type { AccountRow, QuotaPace } from "../../shared/views";
+import type { AccountKeyShare, AccountRow, QuotaPace } from "../../shared/views";
 import { pageNames } from "../accountNames";
-import { planTerm, shareList, windowRunOutText } from "../accountsText";
+import { planTerm, windowRunOutText } from "../accountsText";
 import { QuotaTrack } from "../components/Meters";
 import { fmtAgo, fmtClock, fmtCount, fmtMoney, fmtPct, fmtUntil, quotaWindowName } from "../format";
 import type { UrlChanges } from "../urlState";
@@ -46,14 +46,17 @@ export const AccountItem = memo(
                   <b className="wm-n">{m.balance}</b>
                 </span>
               ) : (
-                <Slot s={m.slots[0]} />
+                <Slot s={m.other} now={m.now} />
               )}
             </span>
             <span className="acct-win b" data-slot="win">
-              <Slot s={m.slots[1]} empty={m.balance ? "" : "—"} />
+              {m.spend ? <span className="acct-spend">{m.spend}</span> : <Slot s={m.main} now={m.now} />}
             </span>
             <span className="acct-when" data-slot="when">
-              <span className={m.whenTone}>{m.when}</span>
+              <span className={m.whenTone}>
+                {m.whenWindow && <span className="when-window">{m.whenWindow} · </span>}
+                {m.when}
+              </span>
               {m.worth && <span className="acct-left">{m.worth}</span>}
             </span>
             {m.badge && (
@@ -130,6 +133,42 @@ function WindowLine({ w, now }: { w: QuotaPace; now: number }) {
           ))}
         </span>
       )}
+    </div>
+  );
+}
+
+function Figure({ name, value }: { name: string; value: string }) {
+  return (
+    <div>
+      <dt>{name}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
+
+/** Shares a breakdown in the panel lists before the rest is only counted. */
+const MAX_SHARES = 4;
+
+/** What an account's cost in the range went to, the largest first. */
+function ShareBars({ title, list, more = 0 }: { title: string; list: AccountKeyShare[]; more?: number }) {
+  if (!list.length) return null;
+  const rest = Math.max(0, list.length - MAX_SHARES) + more;
+  return (
+    <div className="share-bars">
+      <h5>{title}</h5>
+      {list.slice(0, MAX_SHARES).map((x) => (
+        <div key={x.id} className="share-row">
+          <span className="share-name" data-full={x.name}>
+            {x.name}
+          </span>
+          <i>
+            <b style={{ width: `${100 * x.share}%` }} />
+          </i>
+          <span className="share-n">{fmtPct(x.share, 0)}</span>
+          <span className="share-cost">{fmtMoney(x.cost)}</span>
+        </div>
+      ))}
+      {rest > 0 && <div className="faint">{t("{n} more", { n: rest })}</div>}
     </div>
   );
 }
@@ -240,26 +279,18 @@ export function AccountPanel({
             <h4>{t("In range")}</h4>
             {a.calls > 0 || a.cost > 0 ? (
               <>
-                <div>
-                  {costLabel} <b>{fmtMoney(a.cost)}</b>
-                  {change && <span className="faint"> · {change}</span>} · {t("Requests")} {fmtCount(a.calls)} ·{" "}
-                  {t("Failed")} {fmtCount(a.errors)} · {t("Cache hit")} {fmtPct(a.hitRate)}
+                <dl className="acct-stats">
+                  <Figure name={costLabel} value={fmtMoney(a.cost)} />
+                  <Figure name={t("Requests")} value={fmtCount(a.calls)} />
+                  <Figure name={t("Failed")} value={fmtCount(a.errors)} />
+                  <Figure name={t("Cache hit")} value={fmtPct(a.hitRate)} />
+                </dl>
+                {change && <div className="faint">{change}</div>}
+                <div className="acct-shares">
+                  <ShareBars title={t("Model")} list={a.byModel} />
+                  <ShareBars title={t("Agent")} list={a.byAgent} />
+                  <ShareBars title={t("Key")} list={a.byKey} more={a.moreKeys} />
                 </div>
-                {a.byKey.length > 0 && (
-                  <div>
-                    <span className="acct-k">{t("Key")}</span> {shareList(a.byKey, a.moreKeys)}
-                  </div>
-                )}
-                {a.byAgent.length > 0 && (
-                  <div>
-                    <span className="acct-k">{t("Agent")}</span> {shareList(a.byAgent)}
-                  </div>
-                )}
-                {a.byModel.length > 0 && (
-                  <div>
-                    <span className="acct-k">{t("Model")}</span> {shareList(a.byModel)}
-                  </div>
-                )}
               </>
             ) : (
               <div className="faint">{t("No requests in range")}</div>

@@ -139,6 +139,18 @@ export interface QuotaPace {
   etaBasis?: number | null;
   /** When `etaAt` lapses unless the window rises again: it counts as in use until then (see quotaBurn). */
   etaUntil?: string | null;
+  /** How the used share went lately; of the windows that stop the account. */
+  course?: QuotaCourse;
+}
+
+/** A window's used share over its last days, up to now. */
+export interface QuotaCourse {
+  /** How long a cycle of the window is, in ms. */
+  length: number;
+  /** The readings of each allowance, oldest first, as [ms, used %]; the last is the one running now. */
+  parts: [at: number, used: number][][];
+  /** Only the running cycle's start and its share now are known: magpie keeps no history of the window. */
+  sparse?: true;
 }
 
 /**
@@ -152,9 +164,12 @@ export interface QuotaCycle {
   peak: number;
   /** Used % it began at, when a refill left some. */
   from?: number;
-  /** It ended with a refill before its reset. */
-  refilled?: true;
+  /** It ended before its reset: the window was refilled, or started again. */
+  early?: true;
 }
+
+/** How magpie came to use a Codex reset: by hand, as the week was used up, or as the reset was about to expire. */
+export type ResetWhy = "hand" | "week" | "expiring";
 
 export interface QuotaRefill {
   at: string;
@@ -857,7 +872,11 @@ export interface CycleValue {
   spare: number | null;
 }
 
-export type PastCycleValue = QuotaCycle & Pick<CycleValue, "cost" | "outside" | "perPoint">;
+export type PastCycleValue = QuotaCycle &
+  Pick<CycleValue, "cost" | "outside" | "perPoint"> & {
+    /** The reset that ended it early: one magpie recorded using, or the vendor's of several accounts at once. */
+    by?: ResetWhy | "vendor";
+  };
 
 export interface LimitHits {
   /**
