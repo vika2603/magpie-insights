@@ -1,7 +1,7 @@
 // Why the metric changed against the baseline: one line over the analysis table that names the slices behind it, and
 // the list of them folded under it. A click on a slice filters the view to it, where its own change is explained.
 import { Fragment, useId } from "react";
-import { fmtCausePart } from "../../shared/analysisTable";
+import { fmtCausePart, isAdditive } from "../../shared/analysisTable";
 import { t } from "../../shared/i18n";
 import type { AnalysisCause, AnalysisCauses, AnalysisData } from "../../shared/views";
 import { dimName, dimTip } from "../accountNames";
@@ -21,11 +21,16 @@ interface CauseLineProps {
   onGo: (changes: UrlChanges) => void;
 }
 
-/** `text` with each `{slot}` replaced by its node, for a sentence whose parts are not all text. */
+/**
+ * `text` with each `{slot}` replaced by its node, for a sentence whose parts are not all text. A slot's node is kept,
+ * and the focus on it, when the sentence around it changes.
+ */
 function withNodes(text: string, nodes: Record<string, React.ReactNode>): React.ReactNode {
   return text
     .split(/(\{\w+\})/)
-    .map((x, i) => <Fragment key={i}>{x.startsWith("{") ? nodes[x.slice(1, -1)] : x}</Fragment>);
+    .map((x, i) =>
+      x.startsWith("{") ? <Fragment key={x}>{nodes[x.slice(1, -1)]}</Fragment> : <Fragment key={i}>{x}</Fragment>,
+    );
 }
 
 /** A cause's values, each after the name of its dimension. */
@@ -50,6 +55,27 @@ export function CauseLine({ d, causes, open, phone, onOpen, onGo }: CauseLinePro
   const move = moveText(d, causes);
   const own = (v: number | null) => (phone ? fmtShort(m, v) : fmtMetric(m, v));
   const signed = (part: number) => fmtCausePart(m, causes, part);
+  const size = (part: number) => signed(Math.abs(part)).replace(/^\+/, "");
+  // A slice of an average moves it by its own value and by its share of the whole, so it did not itself rise by its part.
+  const adds = isAdditive(m);
+  const moved = (slice: string, part: number) => {
+    if (adds)
+      return part > 0
+        ? t("{slice} rose {size}", { slice, size: size(part) })
+        : t("{slice} fell {size}", { slice, size: size(part) });
+    return part > 0
+      ? t("{slice} raised it by {size}", { slice, size: size(part) })
+      : t("{slice} lowered it by {size}", { slice, size: size(part) });
+  };
+  const restMoved = (part: number) => {
+    if (adds)
+      return part > 0
+        ? t("the rest rose {size}", { size: size(part) })
+        : t("the rest fell {size}", { size: size(part) });
+    return part > 0
+      ? t("the rest raised it by {size}", { size: size(part) })
+      : t("the rest lowered it by {size}", { size: size(part) });
+  };
 
   const drill = (cause: AnalysisCause) =>
     onGo({ ...Object.assign({}, ...cause.parts.map((p) => filterOf(p.dim, p.id))), cell: null });
@@ -65,29 +91,18 @@ export function CauseLine({ d, causes, open, phone, onOpen, onGo }: CauseLinePro
       >
         <SliceName d={d} cause={cause} />
       </span>
-      {cause.overlaps && t(" (apart from the other causes)")}
       <span className="faint">{ownText(m, cause)}</span>
     </>
   );
 
-  let where: React.ReactNode = null;
+  let where = "";
   if (named?.within) {
-    where = withNodes(t(": {size} of it in {slice}"), {
-      size: signed(Math.abs(named.top.change)).replace(/^\+/, ""),
-      slice: link(named.top),
-    });
-  } else if (named?.counter) {
-    where = withNodes(t(": {size} in {slice}, {otherSize} in {otherSlice}"), {
-      size: signed(named.top.change),
-      slice: link(named.top),
-      otherSize: signed(named.counter.change),
-      otherSlice: link(named.counter),
-    });
+    where = t(": {size} of it in {slice}", { size: size(named.top.change), slice: "{top}" });
   } else if (named) {
-    where = withNodes(t(": {size} in {slice}, {otherSize} elsewhere"), {
-      size: signed(named.top.change),
-      slice: link(named.top),
-      otherSize: signed(named.elsewhere),
+    const { top, counter, elsewhere } = named;
+    where = t(": {one}, {other}", {
+      one: moved("{top}", top.change),
+      other: counter ? moved("{counter}", counter.change) : restMoved(elsewhere),
     });
   } else if (!roundsToNothing(m, causes, causes.change)) {
     where = t(", with no slice that stands out");
@@ -107,7 +122,10 @@ export function CauseLine({ d, causes, open, phone, onOpen, onGo }: CauseLinePro
     <div className="aa-why">
       <div className={`aa-why-line${named ? "" : " quiet"}`}>
         {move}
-        {where}{" "}
+        {withNodes(where, {
+          top: named && link(named.top),
+          counter: named?.counter && link(named.counter),
+        })}{" "}
         {named && (
           <button
             type="button"
@@ -117,10 +135,18 @@ export function CauseLine({ d, causes, open, phone, onOpen, onGo }: CauseLinePro
             onClick={() => onOpen(!open)}
           >
             <ExpandCaret open={open} />
-            {t("{n} {n:cause|causes}", { n: list.length })}
+            {t("See why")}
           </button>
         )}
       </div>
+      {open && named && (
+        <div className="aa-why-row aa-why-heads" aria-hidden="true">
+          <span className="aa-why-name">{t("Which requests")}</span>
+          <span />
+          <span className="aa-why-part">{t("Change")}</span>
+          <span className="aa-why-own">{t("Before → now")}</span>
+        </div>
+      )}
       {open && named && (
         <ul id={listId} className="aa-why-list" aria-label={t("What made up the change")}>
           {list.map((x, i) => (

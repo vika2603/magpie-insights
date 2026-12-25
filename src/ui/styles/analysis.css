@@ -1,31 +1,61 @@
-/* Analysis: one card with a sentence of pickers, the pivot with its pinned columns and fold, and a row's
+/* Analysis: one card with its choices, the pivot with its pinned columns and fold, and a row's
    or cell's details in a row under it. Controls are at least 32px (36px on a phone). */
 
-/* ---- The card's head: metric, rows, columns and baseline as one sentence ---- */
-.aa-sentence {
+/* ---- The card's head: each choice that makes the table, named, and the card's menu ---- */
+.aa-head {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.aa-fields {
   display: flex;
   flex: 1 1 auto;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 4px;
+  gap: 6px 8px;
   min-width: 0;
-  font-size: 12px;
-  color: var(--ctl-fg);
 }
-.aa-clause {
+.aa-field {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  max-width: 100%;
+  padding-left: 10px;
+  border-radius: 8px;
+  background: var(--pill);
+  font-size: 12px;
+  color: var(--ctl-fg);
   white-space: nowrap;
+  cursor: pointer;
 }
-/* a drawn dot before each part of the sentence after the first, inside that part, so a line never ends on one */
-.aa-dot {
-  flex: none;
-  width: 3px;
-  height: 3px;
-  margin: 0 5px 0 3px;
-  border-radius: 50%;
-  background: var(--faint);
+.aa-field.bare {
+  padding-left: 2px;
+}
+.aa-field:hover {
+  background: var(--pill-hover);
+}
+.aa-field > .aa-pick:is(:hover, [aria-expanded="true"]) {
+  background: none;
+}
+.aa-level-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: -2px;
+  color: var(--ctl-fg);
+}
+/* how to read the table, by one of its cells */
+.aa-reading {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ctl-fg);
+  overflow-wrap: anywhere;
+}
+/* a Chinese full stop brings its own space */
+.aa-reading:lang(en) > span + span {
+  margin-left: 0.35em;
 }
 .aa-pick {
   display: inline-flex;
@@ -42,10 +72,6 @@
   color: var(--fg);
   white-space: nowrap;
   cursor: pointer;
-}
-/* the metric's text lines up with the table's left edge; its hover fill reaches past it */
-.aa-sentence > .aa-pick:first-child {
-  margin-left: -7px;
 }
 .aa-pick:hover,
 .aa-pick[aria-expanded="true"] {
@@ -74,7 +100,7 @@
   background: var(--pill);
 }
 .aa-card .subscription-head {
-  margin-bottom: 4px;
+  margin-bottom: 8px;
 }
 
 /* ---- Why the metric changed: one line, and the causes folded under it ---- */
@@ -94,10 +120,12 @@
 /* text, not a box, so that a long slice wraps within the sentence */
 .aa-why-link {
   border-radius: 3px;
+  cursor: pointer;
+}
+.aa-why-link b {
   text-decoration: underline;
   text-decoration-color: var(--faint);
   text-underline-offset: 3px;
-  cursor: pointer;
 }
 /* a finger's 24px, by padding that inline text lays out without */
 @media (hover: none), (pointer: coarse) {
@@ -105,7 +133,7 @@
     padding-block: 5px;
   }
 }
-.aa-why-link:hover {
+.aa-why-link:hover b {
   text-decoration-color: currentColor;
 }
 .aa-why .aa-why-link:focus-visible {
@@ -162,6 +190,22 @@ button.aa-why-row {
 }
 button.aa-why-row:hover {
   background: var(--pill);
+}
+.aa-why-heads {
+  max-width: 932px;
+  min-height: 24px;
+  margin-top: 4px;
+  font-size: 11.5px;
+}
+.aa-why-heads,
+.aa-why-heads > .aa-why-own {
+  color: var(--ctl-fg);
+}
+.aa-why-heads > .aa-why-part {
+  font-weight: 400;
+}
+.aa-why-heads + .aa-why-list {
+  margin-top: 0;
 }
 .aa-why-row.rest {
   color: var(--ctl-fg);
@@ -282,12 +326,6 @@ button.aa-why-row:hover {
 }
 .aa-under-row td.aa-total b {
   font-weight: 400;
-}
-.aa-then {
-  color: var(--muted);
-}
-.aa-add {
-  font-size: 15px;
 }
 td.aa-total[role="button"] {
   cursor: pointer;
@@ -654,6 +692,9 @@ td.aa-cell {
   .aa-why-more {
     height: 36px;
     margin: -8px 0;
+  }
+  .aa-why-heads {
+    display: none;
   }
   /* the slice takes a line of its own over its bar and figures */
   .aa-why-row {

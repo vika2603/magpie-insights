@@ -21,12 +21,20 @@ import {
 } from "./harness.ts";
 import { analysisRows, frameWhere, shot, tabOn } from "./helpers.ts";
 
+/** Picks `item` in the ⋯ menu of the analysis card. */
+const cardMenu = async (item: string): Promise<void> => {
+  await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-menu=card]"))`));
+  await evalIn(`document.querySelector("[data-menu=card]").click()`);
+  await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".menu-pop"))`));
+  await evalIn(`[...document.querySelectorAll(".menu-pop button")].find((b) => b.textContent === "${item}").click()`);
+};
+
 export function registerAnalysisTests(): void {
-  test("the analysis swaps its rows and columns in one click, and a sort by a column that is gone goes back to the ranking", async () => {
+  test("the analysis swaps its rows and columns from its menu, and a sort by a column that is gone goes back to the ranking", async () => {
     clearErrors();
     await setViewport(1280, 800, false);
     await goto(`http://127.0.0.1:${pluginPort}/?view=analysis&period=7d&lang=en&theme=light&rows=model&cols=agent`);
-    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-swap"))`));
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody td.aa-cell"))`));
     const title = () =>
       evalIn<string>(
         `["rows", "cols"].map((k) => document.querySelector("[data-pick=" + k + "]")?.textContent || "").join(" × ")`,
@@ -38,7 +46,7 @@ export function registerAnalysisTests(): void {
       th?.click();
     })()`);
     await waitFor(async () => /sort=-?col%3A|sort=-?col:/.test(await evalIn<string>(`location.search`)));
-    await evalIn(`document.querySelector(".aa-swap").click()`);
+    await cardMenu("Swap rows and columns");
     await waitFor(async () => {
       const q = new URLSearchParams(await evalIn<string>(`location.search`));
       return q.get("rows") === "agent" && q.get("cols") === "model";
@@ -84,8 +92,8 @@ export function registerAnalysisTests(): void {
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody td.aa-cell"))`));
       assert.deepEqual(await look(), {
         cards: 1,
-        presets: ["Key × model", "Model × date", "Agent × model", "Hour × weekday", "Provider › account › model"],
-        lit: "Key × model",
+        presets: ["Each key's models", "Each model by day", "Each agent's models", "Busiest hours", "Cost by account"],
+        lit: "Each key's models",
         rows: 2,
         captions: 1,
       });
@@ -103,7 +111,7 @@ export function registerAnalysisTests(): void {
     }
   });
 
-  test("levels: a preset opens provider, account and model inside each other beside their figures; a level is added and removed in the sentence, a cell under a row leads to the requests of both, and every row opens and closes from the menu; on a phone too", async () => {
+  test("levels: a preset opens provider, account and model inside each other beside their figures; a level is added from the menu and removed at its own button, a cell under a row leads to the requests of both, and every row opens and closes from the menu; on a phone too", async () => {
     assert.ok(ledger);
     clearErrors();
     const now = Date.now();
@@ -163,33 +171,26 @@ export function registerAnalysisTests(): void {
 
       // One level more, and that one away again.
       await goto(analysisUrl("rows=agent&cols=model"));
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-add"))`));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody td.aa-cell"))`));
       assert.equal((await tree()).length, 0);
-      const pick = async (button: string, name: string) => {
-        await evalIn(`document.querySelector('${button}').click()`);
+      const pick = async (open: () => Promise<unknown>, name: string) => {
+        await open();
         await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".pop li"))`));
         const items = await evalIn<string[]>(`[...document.querySelectorAll(".pop li")].map((x) => x.textContent)`);
         await evalIn(`[...document.querySelectorAll(".pop li")].find((x) => x.textContent === "${name}").click()`);
         return items;
       };
-      const offered = await pick(".aa-add", "Upstream account");
+      const offered = await pick(() => cardMenu("Break each row down further…"), "Upstream account");
       for (const taken of ["Agent", "Model", "Date", "Hour", "Remove this level"])
         assert.ok(!offered.includes(taken), taken);
       await waitFor(async () => (await param("levels")) === "account" && (await tree()).length > 0);
-      const menu = async (item: string) => {
-        await evalIn(`document.querySelector("[data-menu=card]").click()`);
-        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".menu-pop"))`));
-        await evalIn(
-          `[...document.querySelectorAll(".menu-pop button")].find((b) => b.textContent === "${item}").click()`,
-        );
-      };
-      await menu("Open every row");
+      await cardMenu("Open every row");
       await waitFor(async () => (await tree()).some((x) => x.startsWith("1 ")));
       await settled();
-      await menu("Close every row");
+      await cardMenu("Close every row");
       await waitFor(async () => !(await tree()).some((x) => x.startsWith("1 ")));
       await settled();
-      await pick('[data-pick="level:0"]', "Remove this level");
+      await pick(() => evalIn(`document.querySelector('[data-pick="level:0"]').click()`), "Remove this level");
       await waitFor(async () => (await param("levels")) === null && (await tree()).length === 0);
 
       await setViewport(390, 844, true);
@@ -230,9 +231,9 @@ export function registerAnalysisTests(): void {
       ] as const) {
         await setViewport(width, height, width < 500);
         await goto(analysisUrl("rows=model&cols=none"));
-        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-menu=metrics]"))`));
+        await waitFor(async () => (await heads()) !== "");
         const before = await heads();
-        await evalIn(`document.querySelector("[data-menu=metrics]").click()`);
+        await cardMenu("Choose the figures…");
         await waitFor(() => evalIn<boolean>(`Boolean(${item("Failure rate")})`));
         await tick("Failure rate");
         await waitFor(async () => (await heads()).includes("Failure rate"));
@@ -252,14 +253,15 @@ export function registerAnalysisTests(): void {
       }
       await setViewport(1000, 900, false);
       await goto(analysisUrl("rows=model&cols=none&also=calls,failureRate&sort=-eff:failureRate"));
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-menu=metrics]"))`));
-      await evalIn(`document.querySelector("[data-menu=metrics]").click()`);
+      await cardMenu("Choose the figures…");
       await waitFor(() => evalIn<boolean>(`Boolean(${item("Failure rate")})`));
       await tick("Failure rate");
       await waitFor(async () => (await param("also")) === "calls" && (await param("sort")) === null);
       await goto(analysisUrl("rows=model&cols=agent"));
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-table tbody td.aa-cell"))`));
-      assert.equal(await evalIn<boolean>(`Boolean(document.querySelector("[data-menu=metrics]"))`), false);
+      await evalIn(`document.querySelector("[data-menu=card]").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(${item("Swap rows and columns")})`));
+      assert.equal(await evalIn<boolean>(`Boolean(${item("Choose the figures…")})`), false);
       assert.deepEqual([...pageErrors, ...consoleErrors], []);
     } finally {
       ledger.drop(now - 24 * 3600_000, now, routeIn(66000, 66288));
@@ -695,7 +697,7 @@ export function registerAnalysisTests(): void {
       await goto(analysisUrl(""));
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-presets button"))`));
       await evalIn(
-        `[...document.querySelectorAll(".aa-presets button")].find((b) => b.textContent === "Hour × weekday").click()`,
+        `[...document.querySelectorAll(".aa-presets button")].find((b) => b.textContent === "Busiest hours").click()`,
       );
       await waitFor(() =>
         evalIn<boolean>(
@@ -717,14 +719,14 @@ export function registerAnalysisTests(): void {
         Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`),
       );
       assert.ok(rows.bottom <= 1000, `the last hour ends at ${rows.bottom}`);
-      assert.equal(rows.lit, "Hour × weekday");
+      assert.equal(rows.lit, "Busiest hours");
       assert.deepEqual(pageErrors, []);
     } finally {
       ledger.drop(start - 1, start + 24 * 3600_000, routeIn(35000, 35024));
     }
   });
 
-  test("the metric picker is in the sentence with or without a split, by group, with values or shares only under a split", async () => {
+  test("the metric picker is in the card's head with or without a split, by group, with values or shares only under a split", async () => {
     clearErrors();
     await setViewport(1280, 800, false);
     const picker = async (q: string) => {
@@ -980,22 +982,20 @@ export function registerAnalysisTests(): void {
     }
   });
 
-  test("the presets and the card's sentence show their words whole, and it never ends a line on a dot, at a phone's width and at 600px, in Chinese and English", async () => {
+  test("the card's choices show their words whole, each beside its name, and the line under them reads out a cell of the table, at a phone's width and at 600px, in Chinese and English", async () => {
     assert.ok(ledger);
     clearErrors();
     const now = Date.now();
     ledger.merge(analysisRows(39000, now));
-    const dotsEndingLines = () =>
-      evalIn<string[]>(`[...document.querySelectorAll(".aa-sentence .aa-dot")].flatMap((dot) => {
-        const after = dot.nextElementSibling;
-        const pick = after?.classList.contains("aa-pick") ? after : after?.querySelector(".aa-pick");
-        if (!pick) return ["a dot without a pick after it"];
-        const d = dot.getBoundingClientRect();
-        const p = pick.getBoundingClientRect();
-        return Math.abs(d.top + d.height / 2 - (p.top + p.height / 2)) < p.height / 2 ? [] : [pick.textContent];
+    const names = () =>
+      evalIn<string[]>(`[...document.querySelectorAll(".aa-field")].map((f) => {
+        const [name, pick] = [...f.children].map((x) => x.getBoundingClientRect());
+        return name.right <= pick.left && Math.abs(name.top + name.height / 2 - pick.top - pick.height / 2) < 4
+          ? f.firstElementChild.textContent
+          : "apart: " + f.textContent;
       })`);
     const cut = () =>
-      evalIn<string[]>(`[...document.querySelectorAll(".aa-preset, .aa-pick")]
+      evalIn<string[]>(`[...document.querySelectorAll(".aa-field")]
         .filter((b) => {
           const words = document.createRange();
           words.selectNodeContents(b);
@@ -1011,8 +1011,18 @@ export function registerAnalysisTests(): void {
         await setViewport(w, 844, w < 500);
         for (const q of ["rows=model&cols=callerKey", "rows=agent&cols=none"]) {
           await goto(analysisUrl(q).replace("lang=en", `lang=${lang}`));
-          await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-sentence .aa-dot"))`));
-          assert.deepEqual(await dotsEndingLines(), [], `${w} ${lang} ${q}`);
+          await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".aa-reading"))`));
+          const split = !q.endsWith("none");
+          const said = {
+            en: ["Figure", "A row for each", split ? "A column for each" : "Columns", "Compare with"],
+            zh: ["看什么", "每行一个", split ? "每列一个" : "每列", "对比"],
+          };
+          assert.deepEqual(await names(), said[lang], `${w} ${lang} ${q}`);
+          const { reading, cell } = await evalIn<{ reading: string; cell: string }>(`({
+            reading: document.querySelector(".aa-reading").textContent,
+            cell: document.querySelector(".aa-table > .scroll tbody td.aa-cell")?.textContent ?? "",
+          })`);
+          assert.ok(reading.includes(cell) && Boolean(cell) === split, `${reading} / ${cell}`);
           assert.deepEqual(await cut(), [], `${w} ${lang} ${q}: a button narrower than its words`);
         }
       }
@@ -1189,7 +1199,7 @@ export function registerAnalysisTests(): void {
     }
   });
 
-  test("analysis compares with the baseline the reader picks, the same period last week or days from the calendar, and names it in its sentence and change column", async () => {
+  test("analysis compares with the baseline the reader picks, the same period last week or days from the calendar, and names it in its head and change column", async () => {
     await setViewport(1280, 800, false);
     clearErrors();
     await goto(
@@ -1447,7 +1457,11 @@ export function registerAnalysisTests(): void {
         let sid = await waitFor(() => frameWhere(filterIs("")), 8000);
         await evalIn("window.__SAME_DOC = 1", sid);
         const top = await why(sid);
-        assert.match(top.line, /^Estimated cost rose \$27\d\.\d\d \(\+44%\) vs Previous 7d: \+\$550\.00 in /, how);
+        assert.match(
+          top.line,
+          /^Estimated cost rose \$27\d\.\d\d \(\+44%\) vs Previous 7d: Model e2e-why-a .* rose \$550\.00, /,
+          how,
+        );
         const slice = "Model e2e-why-a · Upstream account Ann desk Anthropic";
         assert.deepEqual(top.links, [slice, "Model e2e-why-old"], how);
         assert.deepEqual([top.open, top.rows], [false, []], `folded by default, ${how}`);
@@ -1528,7 +1542,7 @@ export function registerAnalysisTests(): void {
               const { line } = await why();
               assert.match(
                 line,
-                /^估算费用比前 7 天上升 \$27\d\.\d\d（\+44%）：模型 e2e-why-a · 上游账号 Ann desk Anthropic \+\$550\.00，模型 e2e-why-old −\$320\.00$/,
+                /^估算费用比前 7 天上升 \$27\d\.\d\d（\+44%）：模型 e2e-why-a · 上游账号 Ann desk Anthropic 增加 \$550\.00，模型 e2e-why-old 减少 \$320\.00$/,
               );
             }
             await shot(`why-folded-${lang}-${theme}-${name}`);

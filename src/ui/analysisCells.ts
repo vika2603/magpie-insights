@@ -39,11 +39,35 @@ export function rowFilter(d: AnalysisData, row: string): UrlChanges | null {
   return filters.every((f) => f !== null) ? Object.assign({}, ...filters) : null;
 }
 
-/** Text around a picker, from a sentence such as "rows by {dim}". */
-export const around = (text: string, slot: string): [string, string] => {
-  const at = text.indexOf(slot);
-  return at < 0 ? [text, ""] : [text.slice(0, at), text.slice(at + slot.length)];
-};
+/** What a table's cells say, by one of them, `at`, and what a click opens: one sentence each. */
+export function howToRead(
+  d: AnalysisData,
+  mode: Share,
+  at: { row: string; col: string; value: string } | null,
+  shades: "high" | "low" | null,
+): string[] {
+  const metric = t(METRIC_NAMES[d.metric]);
+  const out: string[] = [];
+  if (at && mode === "value")
+    out.push(t("How to read it: where row “{row}” meets column “{col}”, {metric} is {value}.", { ...at, metric }));
+  else if (at && mode === "row")
+    out.push(
+      t("How to read it: where row “{row}” meets column “{col}” is {value} of the row's {metric}.", { ...at, metric }),
+    );
+  else if (at)
+    out.push(
+      t("How to read it: where row “{row}” meets column “{col}” is {value} of the column's {metric}.", {
+        ...at,
+        metric,
+      }),
+    );
+  if (!d.colDim)
+    out.push(t("How to read it: each row is one {dim}, with its figures beside it.", { dim: d.dims[d.rowDim] }));
+  if (shades) out.push(shades === "high" ? t("The darker, the higher.") : t("The darker, the lower."));
+  if (d.levels.length) out.push(t("Click a name to open it by {dim}.", { dim: d.dims[d.levels[0]] }));
+  out.push(d.colDim ? t("Click a cell for its details.") : t("Click a row for its trend and what it is made of."));
+  return out;
+}
 
 /** Shading: five steps by rank among cells of 10 requests or more, and of 1% of the largest unless low is notable. */
 export function heatSteps(d: AnalysisData, rows: AnalysisRow[], mode: Share, lowNotable: boolean): Map<string, number> {

@@ -29,6 +29,7 @@ import {
   cardNotes,
   cellKey,
   heatSteps,
+  howToRead,
   isOther,
   LOW_IS_NOTABLE,
   num,
@@ -44,7 +45,7 @@ import { EmptyRow, SortTh, TableScroll } from "../components/Table";
 import { MONO_DIMS } from "../constants";
 import { fmtCount, fmtMetric, fmtPct, fmtShort, warns } from "../format";
 import type { LocalUi, UrlChanges } from "../urlState";
-import { AnalysisSentence, InfoIcon } from "./AnalysisMenus";
+import { AnalysisControls, InfoIcon, MAX_LEVELS } from "./AnalysisMenus";
 import { CauseLine } from "./CauseLine";
 import { CellDetail } from "./CellDetail";
 import { CellTip } from "./CellTip";
@@ -280,10 +281,28 @@ export function AnalysisView({
   /* ---- The notes behind ⋯ and ⓘ ---- */
   const notes = cardNotes(d, totalCost);
   const truncated = d.rows.some((r) => r.id === OTHER) || d.columns.some((c) => c.id === OTHER);
-  const darker = lowNotable
-    ? t("Darker: lower {metric}", { metric: mName })
-    : t("Darker: higher {metric}", { metric: mName });
   const infoLines = readingNotes(d);
+  // The first cell with requests stands for the others.
+  const example = split
+    ? shown
+        .filter((r) => !isOther(r))
+        .flatMap((r) => d.columns.map((c) => ({ r, c })))
+        .find(({ r, c }) => c.id !== OTHER && r.cells[c.id]?.calls)
+    : undefined;
+  let shades: "high" | "low" | null = null;
+  if (heat.size) shades = lowNotable ? "low" : "high";
+  const reading = howToRead(
+    d,
+    mode,
+    example
+      ? {
+          row: rowPathText(d, example.r),
+          col: dimName(d.colDim, example.c),
+          value: fmtShown(shownValue(example.r, example.c)),
+        }
+      : null,
+    shades,
+  );
 
   /* ---- Table ---- */
   const deltaCol = Boolean(cmp) && !phone;
@@ -557,16 +576,22 @@ export function AnalysisView({
       <Card
         className="aa-card"
         head={
-          <AnalysisSentence
+          <AnalysisControls
             d={d}
             mName={mName}
-            menu={menu?.name}
+            menuOpen={menu?.name === "card" || menu?.name === "metrics"}
             onOpenPicker={onOpenPicker}
-            onSwap={swap}
-            onOpenMenu={openMenu}
+            onOpenMenu={openMenu("card")}
           />
         }
       >
+        {d.rows.length > 0 && (
+          <p className="aa-reading">
+            {reading.map((x) => (
+              <span key={x}>{x}</span>
+            ))}
+          </p>
+        )}
         {d.causes && (
           <CauseLine
             d={d}
@@ -610,7 +635,6 @@ export function AnalysisView({
         <div className="aa-caption">
           <span>
             {rowsCounted.caption}
-            {split && ` · ${darker}`}
             {d.colFrom && (
               <>
                 {" · "}
@@ -640,14 +664,30 @@ export function AnalysisView({
 
       {menu?.name === "card" && (
         <MenuPop anchor={menu.anchor} label={t("More actions")} onClose={() => setMenu(null)}>
-          <MenuItem
-            onClick={() => {
-              setMenu(null);
-              onCopyTable(menu.anchor);
-            }}
-          >
-            {t("Copy CSV")}
-          </MenuItem>
+          {split ? (
+            <MenuItem
+              onClick={() => {
+                setMenu(null);
+                swap();
+              }}
+            >
+              {t("Swap rows and columns")}
+            </MenuItem>
+          ) : (
+            <MenuItem onClick={() => setMenu({ name: "metrics", anchor: menu.anchor })}>
+              {t("Choose the figures…")}
+            </MenuItem>
+          )}
+          {levels.length < MAX_LEVELS && (
+            <MenuItem
+              onClick={() => {
+                setMenu(null);
+                onOpenPicker(`level:${levels.length}`, menu.anchor);
+              }}
+            >
+              {t("Break each row down further…")}
+            </MenuItem>
+          )}
           {levels.length > 0 && (
             <MenuItem
               onClick={() => {
@@ -668,6 +708,14 @@ export function AnalysisView({
               {d.all ? t("Show top rows only") : t("Show all rows and columns")}
             </MenuItem>
           )}
+          <MenuItem
+            onClick={() => {
+              setMenu(null);
+              onCopyTable(menu.anchor);
+            }}
+          >
+            {t("Copy CSV")}
+          </MenuItem>
           {notes.map((n) => (
             <p key={n} className="menu-note">
               {n}

@@ -113,16 +113,42 @@ test("a change that rounds to nothing is no change: and one without causes says 
 test("a cause of an average says what its own figure did where that is not what its part of the change says", () => {
   const cause = (before, now) => lineOf("en", "hitRate", 0.96, 0.95, [{ change: -0.01, before, now }]);
   const said = "Cache hit rate fell 1.0 pp vs Previous 7d: 1.0 pp of it in Model m0";
-  assert.equal(cause(0.94, 0.9), `${said} 1 cause`);
-  assert.equal(cause(0.94, 0.975), `${said} (itself 94.0% → 97.5%: its share of the whole changed) 1 cause`);
-  assert.equal(cause(null, 0.4), `${said} (none before, now 40.0%) 1 cause`);
-  assert.equal(cause(0.99, null), `${said} (99.0% before, none now) 1 cause`);
+  assert.equal(cause(0.94, 0.9), `${said} See why`);
+  assert.equal(cause(0.94, 0.975), `${said} (itself 94.0% → 97.5%: its share of the whole changed) See why`);
+  assert.equal(cause(null, 0.4), `${said} (none before, now 40.0%) See why`);
+  assert.equal(cause(0.99, null), `${said} (99.0% before, none now) See why`);
   assert.equal(
     lineOf("zh", "hitRate", 0.96, 0.95, [{ change: -0.01, before: 0.94, now: 0.975 }]),
-    "缓存命中率比Previous 7d下降 1.0 百分点，其中 1.0 百分点 来自Model m0（自身 94.0% → 97.5%，变化来自它在总体中的占比） 1 个来源",
+    "缓存命中率比Previous 7d下降 1.0 百分点，其中 1.0 百分点 来自Model m0（自身 94.0% → 97.5%，变化来自它在总体中的占比） 看原因",
   );
   assert.equal(
     lineOf("en", "cost", 10, 20, [{ change: 10, before: 0, now: 10 }]),
-    "Estimated cost rose $10.00 (+100%) vs Previous 7d: $10.00 of it in Model m0 1 cause",
+    "Estimated cost rose $10.00 (+100%) vs Previous 7d: $10.00 of it in Model m0 See why",
+  );
+});
+
+test("two that moved against each other are said in words: what rose and what fell, or raised and lowered an average", () => {
+  const own = { before: 10, now: 10 };
+  const line = (lang, metric, before, now, parts) =>
+    lineOf(
+      lang,
+      metric,
+      before,
+      now,
+      parts.map((x) => ({ change: x, ...own })),
+    );
+  assert.equal(
+    line("en", "cost", 600, 527.15, [-428.04, 360.14]),
+    "Estimated cost fell $72.85 (−12%) vs Previous 7d: Model m0 fell $428.04, Model m1 rose $360.14 See why",
+  );
+  assert.equal(
+    line("zh", "cost", 600, 527.15, [-428.04, 360.14]),
+    "估算费用比Previous 7d下降 $72.85（−12%）：Model m0 减少 $428.04，Model m1 增加 $360.14 看原因",
+  );
+  assert.match(line("en", "cost", 100, 200, [300, 10]), /: Model m0 rose \$300\.00, the rest fell \$200\.00 /);
+  assert.match(line("zh", "cost", 100, 200, [300, 10]), /：Model m0 增加 \$300\.00，其余减少 \$200\.00 /);
+  assert.match(
+    line("en", "failureRate", 0.1, 0.12, [0.05, -0.04]),
+    /: Model m0.* raised it by 5\.0 pp, Model m1.* lowered it by 4\.0 pp /,
   );
 });

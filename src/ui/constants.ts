@@ -112,11 +112,11 @@ export const PRESETS: readonly {
   metric: Metric;
   name: string;
 }[] = [
-  { rows: "callerKey", cols: "model", metric: "cost", name: msg("Key × model") },
-  { rows: "model", cols: "day", metric: "cost", name: msg("Model × date") },
-  { rows: "agent", cols: "model", metric: "cost", name: msg("Agent × model") },
-  { rows: "hourOfDay", cols: "weekday", metric: "calls", name: msg("Hour × weekday") },
-  { rows: "provider", levels: ["account", "model"], metric: "cost", name: msg("Provider › account › model") },
+  { rows: "callerKey", cols: "model", metric: "cost", name: msg("Each key's models") },
+  { rows: "model", cols: "day", metric: "cost", name: msg("Each model by day") },
+  { rows: "agent", cols: "model", metric: "cost", name: msg("Each agent's models") },
+  { rows: "hourOfDay", cols: "weekday", metric: "calls", name: msg("Busiest hours") },
+  { rows: "provider", levels: ["account", "model"], metric: "cost", name: msg("Cost by account") },
 ];
 
 /** The analysis of the range's requests another model answered: each model by the one that answered. */

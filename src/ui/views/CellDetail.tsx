@@ -221,10 +221,7 @@ export function CellDetail({
         <MenuPop anchor={menu} label={t("More actions")} onClose={() => setMenu(null)}>
           {pivotable && partDim && (
             <MenuItem
-              title={t("Filter to this cell and pivot it by {row} × {col}", {
-                row: d.dims[partDim],
-                col: t("No split"),
-              })}
+              title={t("Show only this cell's requests, a row for each {dim}", { dim: d.dims[partDim] })}
               onClick={() => {
                 setMenu(null);
                 onGo({
@@ -241,7 +238,7 @@ export function CellDetail({
                 });
               }}
             >
-              {t("Pivot this cell")}
+              {t("Look into this cell alone")}
             </MenuItem>
           )}
           <MenuItem

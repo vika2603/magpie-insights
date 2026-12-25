@@ -214,7 +214,7 @@ function ListPickerPop({
       const items: PickerItem[] = Object.entries(analysis?.dims || {})
         .filter(([id]) => id !== other && id !== "session")
         .map(([id, label]) => ({ value: id, name: String(label) }));
-      if (name === "cols") items.unshift({ value: "none", name: t("No split") });
+      if (name === "cols") items.unshift({ value: "none", name: t("Several figures") });
       return {
         placeholder: t("Search dimensions"),
         current: cur || "",

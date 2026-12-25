@@ -1,16 +1,14 @@
-// Analysis' presets, over its filters, and its card's head: a sentence of pickers, and the button of its menu.
+// Analysis' presets, over its filters, and its card's head: the choices that make the table, and its menu's button.
 
-import { Fragment } from "react";
 import { t } from "../../shared/i18n";
 import type { AnalysisData } from "../../shared/views";
-import { around } from "../analysisCells";
 import { SegGroup } from "../components/Controls";
 import { ChevronIcon, MoreIcon } from "../components/Icons";
 import { PRESETS } from "../constants";
 import type { UrlChanges } from "../urlState";
 
 /** Levels under the rows at most, as the service reads them (views/analysisLevels.ts). */
-const MAX_LEVELS = 3;
+export const MAX_LEVELS = 3;
 
 export function InfoIcon() {
   return (
@@ -57,150 +55,79 @@ export function AnalysisPresets({ data: d, onGo }: { data: AnalysisData; onGo: (
   );
 }
 
-/** A picker in the card's sentence: its value and a chevron, opening the searchable list `name`. */
-export function SentencePick({
+/** One choice of the card: what it decides, and the value picked, which opens the searchable list `name`. */
+function Field({
   name,
-  value,
-  onOpenPicker,
   label,
+  value,
+  bare,
+  onOpenPicker,
 }: {
   name: string;
-  value: string;
   label: string;
+  value: string;
+  /** The label is only read out. */
+  bare?: boolean;
   onOpenPicker: (name: string, btn: HTMLElement) => void;
 }) {
   return (
-    <button
-      type="button"
-      className="aa-pick"
-      data-pick={name}
-      aria-haspopup="dialog"
-      aria-label={`${label}: ${value}`}
-      onMouseDown={(e) => e.stopPropagation()}
-      onClick={(e) => onOpenPicker(name, e.currentTarget)}
-    >
-      {value}
-      <ChevronIcon />
-    </button>
+    <label className={`aa-field${bare ? " bare" : ""}`} onMouseDown={(e) => e.stopPropagation()}>
+      {!bare && <span>{label}</span>}
+      <button
+        type="button"
+        className="aa-pick"
+        data-pick={name}
+        aria-haspopup="dialog"
+        aria-label={`${label}: ${value}`}
+        onClick={(e) => onOpenPicker(name, e.currentTarget)}
+      >
+        {value}
+        <ChevronIcon />
+      </button>
+    </label>
   );
 }
 
-interface AnalysisSentenceProps {
+interface AnalysisControlsProps {
   d: AnalysisData;
   mName: string;
-  /** The menu that shows: the card's ⋯ or the metrics side by side. */
-  menu: string | undefined;
+  /** The card's ⋯ menu, or one opened from it, shows. */
+  menuOpen: boolean;
   onOpenPicker: (name: string, btn: HTMLElement) => void;
-  onSwap(): void;
-  onOpenMenu(name: "card" | "metrics"): (e: React.MouseEvent<HTMLElement>) => void;
+  onOpenMenu(e: React.MouseEvent<HTMLElement>): void;
 }
 
-/** The card's head: one sentence of pickers, and the card's ⋯ menu. */
-export function AnalysisSentence({ d, mName, menu, onOpenPicker, onSwap, onOpenMenu }: AnalysisSentenceProps) {
-  const split = Boolean(d.colDim);
-  const cmp = d.compare;
-  const [rowsBefore, rowsAfter] = around(t("rows by {dim}"), "{dim}");
-  const [colsBefore, colsAfter] = around(t("columns by {dim}"), "{dim}");
-  const [vsBefore, vsAfter] = around(t("vs {period}"), "{period}");
+/** The card's head: what the table shows, by one labelled choice each, and the card's ⋯ menu. */
+export function AnalysisControls({ d, mName, menuOpen, onOpenPicker, onOpenMenu }: AnalysisControlsProps) {
+  const field = { onOpenPicker };
   return (
-    <div className="aa-sentence">
-      <SentencePick name="metric" label={t("Metric")} value={mName} onOpenPicker={onOpenPicker} />
-      {!split && (
-        <button
-          type="button"
-          className="aa-icon aa-add"
-          title={t("Metrics side by side")}
-          aria-label={t("Metrics side by side")}
-          aria-haspopup="menu"
-          aria-expanded={menu === "metrics"}
-          data-menu="metrics"
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={onOpenMenu("metrics")}
-        >
-          +
-        </button>
-      )}
-      <span className="aa-clause">
-        <span className="aa-dot" aria-hidden="true" />
-        {rowsBefore}
-        <SentencePick name="rows" label={t("Row")} value={d.dims[d.rowDim]} onOpenPicker={onOpenPicker} />
+    <div className="aa-head">
+      <div className="aa-fields">
+        <Field name="metric" label={t("Figure")} value={mName} {...field} />
+        <Field name="rows" label={t("A row for each")} value={d.dims[d.rowDim]} {...field} />
         {d.levels.map((dim, i) => (
-          <Fragment key={dim}>
-            <span className="aa-then" aria-hidden="true">
-              ›
-            </span>
-            <SentencePick name={`level:${i}`} label={t("Then by")} value={d.dims[dim]} onOpenPicker={onOpenPicker} />
-          </Fragment>
+          <span key={dim} className="aa-level-field">
+            <span aria-hidden="true">›</span>
+            <Field name={`level:${i}`} label={t("Opening to")} value={d.dims[dim]} bare {...field} />
+          </span>
         ))}
-        {d.levels.length < MAX_LEVELS && (
-          <button
-            type="button"
-            className="aa-icon aa-add"
-            title={t("Open rows further by another dimension")}
-            aria-label={t("Open rows further by another dimension")}
-            data-pick={`level:${d.levels.length}`}
-            aria-haspopup="dialog"
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => onOpenPicker(`level:${d.levels.length}`, e.currentTarget)}
-          >
-            +
-          </button>
+        {d.colDim ? (
+          <Field name="cols" label={t("A column for each")} value={d.dims[d.colDim]} {...field} />
+        ) : (
+          <Field name="cols" label={t("Columns")} value={t("Several figures")} {...field} />
         )}
-        {rowsAfter}
-      </span>
-      <span className="aa-clause">
-        <span className="aa-dot" aria-hidden="true" />
-        {split && colsBefore}
-        <SentencePick
-          name="cols"
-          label={t("Column")}
-          value={d.colDim ? d.dims[d.colDim] : t("No split")}
-          onOpenPicker={onOpenPicker}
-        />
-        {split && colsAfter}
-        {split && (
-          <button
-            type="button"
-            className="aa-icon aa-swap"
-            title={t("Swap rows and columns")}
-            aria-label={t("Swap rows and columns")}
-            onClick={onSwap}
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-              <path
-                d="M2.5 5.5h10M10 3l2.5 2.5L10 8M13.5 10.5h-10M6 8l-2.5 2.5L6 13"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
-        )}
-      </span>
-      <span className="aa-clause">
-        <span className="aa-dot" aria-hidden="true" />
-        {vsBefore}
-        <SentencePick
-          name="vs"
-          label={t("Compare with")}
-          value={cmp ? cmp.label : t("None")}
-          onOpenPicker={onOpenPicker}
-        />
-        {vsAfter}
-      </span>
-      <span className="grow" />
+        <Field name="vs" label={t("Compare with")} value={d.compare ? d.compare.label : t("None")} {...field} />
+      </div>
       <button
         type="button"
         className="aa-icon"
         aria-label={t("More actions")}
         title={t("More actions")}
         aria-haspopup="menu"
-        aria-expanded={menu === "card"}
+        aria-expanded={menuOpen}
         data-menu="card"
         onMouseDown={(e) => e.stopPropagation()}
-        onClick={onOpenMenu("card")}
+        onClick={onOpenMenu}
       >
         <MoreIcon />
       </button>
