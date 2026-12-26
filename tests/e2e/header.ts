@@ -91,11 +91,12 @@ export function registerHeaderTests(): void {
     }
   });
 
-  test("above a phone's width the view switch tightens in magpie's header steps, each only as far as the header needs, the last two with the short names, so every tab shows without scrolling down to 721px, in English and Chinese; the analysis view's icon is magpie's bar chart and Usage's a rising line", async () => {
+  test("above a phone's width the view switch tightens in magpie's header steps, the report card's button giving up its name first, each only as far as the header needs, the last two with the short names, so every tab shows without scrolling down to 721px, in English and Chinese; the analysis view's icon is magpie's bar chart and Usage's a rising line", async () => {
     clearErrors();
     // Whether every tab shows its label, whether the switch fits without scrolling and shows no scroll bar, the room
     // left over in the header, the step the switch is drawn at, how a tab not open is drawn, the width the switch
-    // would gain a step looser with that step's names, and whether any tab shows a name shorter than its label.
+    // would gain a step looser with that step's names, whether any tab shows a name shorter than its label, whether the
+    // report card's button shows its name, and the width that name takes.
     const tabs = `new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
       const nav = document.querySelector(".ptabs");
       const buttons = [...nav.querySelectorAll(":scope > button")];
@@ -115,7 +116,18 @@ export function registerHeaderTests(): void {
         labels.forEach((x, i) => { x.firstChild.nodeValue = texts[i]; });
       }
       const ls = getComputedStyle(labelled);
+      const head = document.querySelector(".page-head");
+      const actions = document.querySelector(".head-actions");
+      const named = document.querySelector(".head-card span").getClientRects().length > 0;
+      const headWas = head.className;
+      head.className = "page-head snug";
+      const bare = actions.getBoundingClientRect().width;
+      head.className = "page-head";
+      const nameWidth = actions.getBoundingClientRect().width - bare;
+      head.className = headWas;
       done({
+        named,
+        nameWidth,
         labels: labels.every((x) => x.getClientRects().length > 0),
         shortNames: buttons.some((b, i) => labels[i].textContent !== b.getAttribute("aria-label")),
         fits: nav.scrollWidth <= nav.clientWidth + 1,
@@ -128,6 +140,8 @@ export function registerHeaderTests(): void {
       });
     })))`;
     type Tabs = {
+      named: boolean;
+      nameWidth: number;
       labels: boolean;
       shortNames: boolean;
       fits: boolean;
@@ -155,8 +169,11 @@ export function registerHeaderTests(): void {
       await goto(
         `http://127.0.0.1:${pluginPort}/?view=${view}&period=7d&lang=${lang}&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
       );
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ptabs > .on"))`));
+      await waitFor(() =>
+        evalIn<boolean>(`Boolean(document.querySelector(".ptabs > .on") && document.querySelector(".head-card"))`),
+      );
       let stepBefore = 0;
+      let namedBefore = true;
       const stepsSeen = new Set<number>();
       for (const width of [...Array.from({ length: 34 }, (_, i) => 1400 - 20 * i), 721]) {
         await setViewport(width, 800, false);
@@ -168,6 +185,9 @@ export function registerHeaderTests(): void {
         assert.ok(got.titled, at);
         assert.ok(got.step >= stepBefore, at);
         if (got.step > 0) assert.ok(got.left < got.looser, at);
+        if (got.named) assert.ok(got.step === 0 && namedBefore, at);
+        else if (got.step === 0) assert.ok(got.left < got.nameWidth, at);
+        namedBefore = got.named;
         assert.equal(got.looks, stepLooks[got.step], at);
         if (lang === "en") assert.equal(got.shortNames, got.step >= 4, at);
         else assert.equal(got.shortNames, false, at);

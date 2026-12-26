@@ -257,8 +257,15 @@ export function NavTabs({
     if (!nav || !box || !head) return;
     const names = items.map(([, name, short]) => [name, short] as const);
     const fit = () => {
-      const phone = window.matchMedia?.(PHONE_WIDTHS).matches;
-      setStep(tabsFit(nav, box, head, phone ? PHONE_TAB_STEPS : TAB_STEPS, names));
+      const steps = window.matchMedia?.(PHONE_WIDTHS).matches ? PHONE_TAB_STEPS : TAB_STEPS;
+      // A button's name beside its icon gives way before any tab tightens.
+      head.classList.remove("snug");
+      let next = tabsFit(nav, box, head, steps, names);
+      if (next) {
+        head.classList.add("snug");
+        next = tabsFit(nav, box, head, steps, names);
+      }
+      setStep(next);
       markEdges();
     };
     fit();

@@ -49,6 +49,15 @@ header.bar {
   padding: 0 7px;
   font-size: 12px;
 }
+/* NavTabs says by measure when its name has no room */
+.page-head.snug .head-card {
+  width: 26px;
+  margin-right: 0;
+  padding: 0;
+}
+.page-head.snug .head-card span {
+  display: none;
+}
 .head-global .text:hover,
 .head-global .text.on {
   color: var(--fg);
@@ -169,17 +178,6 @@ header.bar {
 }
 .ptabs button svg {
   flex: none;
-}
-
-@media (max-width: 1000px) {
-  .head-global .head-card {
-    width: 26px;
-    margin-right: 0;
-    padding: 0;
-  }
-  .head-card span {
-    display: none;
-  }
 }
 
 /* A phone's header: the tabs keep their text, at 44px square or wider for a finger, and the switch scrolls sideways
