@@ -1,7 +1,13 @@
 // What stands out in the records of a time, for the pictures a reader shares (shared/reportCard.ts).
 import { DAY } from "../shared/constants.ts";
 import { addDays, localStamp, weekdayOf } from "../shared/days.ts";
-import type { CardPeriod, CardShare, ReportCard } from "../shared/reportCard.ts";
+import {
+  type CardFavourite,
+  type CardPeriod,
+  type CardShare,
+  HOME_NAME,
+  type ReportCard,
+} from "../shared/reportCard.ts";
 import type { TimeWindow } from "../shared/types.ts";
 import { CostSum, costInto } from "./cost.ts";
 import type { LedgerReader } from "./ledger.ts";
@@ -9,6 +15,8 @@ import { add, DIMENSIONS, eachRow, emptyAcc, type Filters, finish, isRequest, is
 import { HIT_GAP, isLimitHit } from "./views/accountState.ts";
 
 const TOP = 5;
+/** Projects and sessions to rank, whose pictures hold other things besides. */
+const FAVOURITES = 4;
 /** The hours of the night, from midnight on. */
 const NIGHT_ENDS = 5;
 /** weekdayOf() of Saturday; Sunday follows. */
@@ -18,6 +26,60 @@ class Sum {
   cost = new CostSum();
   calls = 0;
 }
+
+/** A project or a session. */
+class Kept extends Sum {
+  days = new Set<string>();
+  first = "";
+  nightCalls = 0;
+  subagents = new Set<string>();
+  agent = "";
+
+  /** Adds all of another. */
+  take(s: Kept): void {
+    this.cost.add(s.cost.value());
+    this.calls += s.calls;
+    this.nightCalls += s.nightCalls;
+    for (const day of s.days) this.days.add(day);
+    if (s.first && (!this.first || s.first < this.first)) this.first = s.first;
+  }
+}
+
+/** The last name of a folder's path, and the one before it. */
+const namesIn = (folder: string): [name: string, above: string] => {
+  const at = folder.lastIndexOf("/");
+  return [folder.slice(at + 1), folder.slice(folder.lastIndexOf("/", at - 1) + 1, Math.max(at, 0))];
+};
+
+/**
+ * Projects by name, from what was done in each folder, of which only the last two names of its path are known. Folders
+ * of one name are copies of one project. A folder within a project's is a worktree of it, and counts there; one whose
+ * folders are busier than itself, as the one that holds all of someone's projects, is no project of theirs.
+ */
+function projectsOf(folders: ReadonlyMap<string, Kept>, home: string): Map<string, Kept> {
+  const named = new Map<string, Kept>();
+  const above = new Map<string, Set<string>>();
+  for (const [folder, s] of folders) {
+    const [name, parent] = folder === home ? [HOME_NAME, ""] : namesIn(folder);
+    keptIn(named, name).take(s);
+    if (parent && parent !== name) above.set(name, (above.get(name) ?? new Set()).add(parent));
+  }
+  const holders = new Set<string>();
+  for (const [name, parents] of above)
+    for (const p of parents) if ((named.get(name)?.calls ?? 0) > (named.get(p)?.calls ?? 0)) holders.add(p);
+  const projects = new Map<string, Kept>();
+  for (const [name, s] of named) {
+    const parent = [...(above.get(name) ?? [])].find((p) => named.has(p) && !holders.has(p));
+    keptIn(projects, parent ?? name).take(s);
+  }
+  return projects;
+}
+
+const keptIn = (into: Map<string, Kept>, key: string): Kept => {
+  let s = into.get(key);
+  if (!s) into.set(key, (s = new Kept()));
+  return s;
+};
 
 const sumIn = <K>(into: Map<K, Sum>, key: K): Sum => {
   let s = into.get(key);
@@ -41,20 +103,31 @@ function longestStreak(days: readonly string[]): number {
   return best;
 }
 
-/** Of the rows in `win` that pass `filters`; `cacheLost`: dollars the cache could have saved on them (cacheLoss.ts). */
+export interface CardSource {
+  /** Dollars the cache could have saved on the card's requests (cacheLoss.ts). */
+  cacheLost: number;
+  /** The reader's home folder, as folders are named (views/sessions.ts). */
+  home: string;
+  /** What sessions are called, by id, those that have a title to show. */
+  titlesOf(ids: readonly string[]): Promise<ReadonlyMap<string, string>>;
+}
+
+/** Of the rows in `win` that pass `filters`. */
 export async function reportCard(
   ledger: LedgerReader,
   period: CardPeriod,
   win: TimeWindow,
   filters: Filters,
-  cacheLost: number,
+  { cacheLost, home, titlesOf }: CardSource,
 ): Promise<ReportCard> {
   const acc = emptyAcc();
   const to = [acc];
   const hours = new Array<number>(24).fill(0);
   const days = new Map<string, Sum>();
   const models = new Map<string, Sum>();
-  const sessions = new Map<string, Sum & { subagents: Set<string>; agent: string }>();
+  const agents = new Map<string, Sum>();
+  const sessions = new Map<string, Kept>();
+  const folders = new Map<string, Kept>();
   const hits = new Map<string, number[]>();
   const hoursOfDay = new Map<string, Set<number>>();
   const modelNames = new Set<string>();
@@ -69,24 +142,22 @@ export async function reportCard(
       if (!isUsage(tb, i)) return;
       add(to, tb, i);
       const day = tb.day.at(i);
-      const sums = [sumIn(days, day), sumIn(models, bareName(DIMENSIONS.model.name(tb, i)))];
+      const agent = DIMENSIONS.agent.name(tb, i);
+      const kept: Kept[] = [];
+      const sums = [sumIn(days, day), sumIn(models, bareName(DIMENSIONS.model.name(tb, i))), sumIn(agents, agent)];
       const model = tb.model.at(i);
       if (model) modelNames.add(bareName(model));
       const id = tb.session.at(i);
       if (id) {
-        let s = sessions.get(id);
-        if (!s)
-          sessions.set(
-            id,
-            (s = Object.assign(new Sum(), {
-              subagents: new Set<string>(),
-              agent: DIMENSIONS.agent.name(tb, i),
-            })),
-          );
+        const s = keptIn(sessions, id);
+        s.agent ||= agent;
         const subagent = tb.subagent.at(i);
         if (subagent) s.subagents.add(subagent);
-        sums.push(s);
+        kept.push(s);
       }
+      const folder = tb.folder(i);
+      if (folder) kept.push(keptIn(folders, folder));
+      sums.push(...kept);
       const ends = isRequest(tb, i);
       for (const s of sums) {
         costInto(s.cost, tb, i);
@@ -94,6 +165,11 @@ export async function reportCard(
       }
       if (ends) {
         hours[tb.hour[i]]++;
+        for (const s of kept) {
+          s.days.add(day);
+          if (!s.first || day < s.first) s.first = day;
+          if (tb.hour[i] < NIGHT_ENDS) s.nightCalls++;
+        }
         if (tb.hour[i] < NIGHT_ENDS) {
           const stamp = localStamp(tb.t[i], ledger.clock);
           const date = stamp.slice(0, 10);
@@ -126,6 +202,21 @@ export async function reportCard(
       .filter((x) => x.share > 0)
       .sort((x, y) => y.share - x.share)
       .slice(0, TOP);
+  const favourites = (from: Map<string, Kept>, by: "calls" | "nightCalls" = "calls"): [string, Kept][] =>
+    [...from]
+      .filter(([, s]) => s[by] > 0)
+      .sort(([, x], [, y]) => y[by] - x[by])
+      .slice(0, FAVOURITES);
+  const favourite = (name: string, s: Kept): CardFavourite => ({
+    name,
+    calls: s.calls,
+    cost: s.cost.value(),
+    days: s.days.size,
+    first: s.first,
+  });
+  const projects = projectsOf(folders, home);
+  const repeats = favourites(sessions);
+  const titles = await titlesOf(repeats.map(([id]) => id));
   const active = [...days].filter(([, s]) => s.calls > 0).sort(([x], [y]) => (x < y ? -1 : 1));
   const most = <T extends Sum>(list: Iterable<T>): T | null => {
     let best: T | null = null;
@@ -178,6 +269,11 @@ export async function reportCard(
     models: largest(models),
     days: active.map(([day, s]) => ({ day, calls: s.calls })),
     modelCount: modelNames.size,
+    projects: favourites(projects).map(([name, s]) => favourite(name, s)),
+    nightProject: favourites(projects, "nightCalls")[0]?.[0] ?? "",
+    repeats: repeats.map(([id, s]) => favourite(titles.get(id) ?? "", s)),
+    agents: largest(agents),
+    agentCount: agents.size,
     limits,
   };
 }

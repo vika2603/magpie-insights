@@ -1,8 +1,11 @@
 // A pen to write and paint the report card's pictures with, and what all of them hold: the ground, the head and the foot.
 import icon from "../../assets/icon.svg";
+import type { CardIcon } from "../shared/cardIcons";
 import { t } from "../shared/i18n";
 import type { ReportCard } from "../shared/reportCard";
+import { drawIcon } from "./cardIcons";
 import { CARD_H, CARD_W, paintGround, type Skin } from "./cardSkins";
+import type { Spot } from "./cardSpots";
 import { CARD_LINK, headText, type Owner } from "./reportCardText";
 
 export const PAD = 72;
@@ -13,24 +16,27 @@ const GROUND_MS = 2800;
 const INK = "#fff";
 export const SOFT = "rgba(255,255,255,0.76)";
 const PANEL = "rgba(255,255,255,0.1)";
-const EMOJI = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"';
 
 /** The plugin's icon once it is loaded; null leaves the pictures without it. */
 let iconImage: HTMLImageElement | null = null;
 let loading: Promise<void> | null = null;
+let settled = false;
 /** Settled once the pictures can be drawn whole. */
 export function penReady(): Promise<void> {
   loading ??= new Promise((resolve) => {
     const img = new Image();
-    img.onload = () => {
-      iconImage = img;
+    const done = (found: HTMLImageElement | null) => {
+      iconImage = found;
+      settled = true;
       resolve();
     };
-    img.onerror = () => resolve();
+    img.onload = () => done(img);
+    img.onerror = () => done(null);
     img.src = icon;
   });
   return loading;
 }
+export const penIsReady = (): boolean => settled;
 
 /** `text` with its first number at `p` (0–1) of the way up from nothing, written as it will be. */
 export function rolled(text: string, p: number): string {
@@ -64,6 +70,8 @@ export class Pen {
   readonly accent: string;
   /** Milliseconds since the picture began to come in; Infinity for the whole picture. */
   readonly time: number;
+  /** What of the whole picture answers to a pointer. */
+  readonly spots: Spot[] = [];
   private readonly family: string;
 
   constructor(ctx: CanvasRenderingContext2D, accent: string, time: number) {
@@ -134,12 +142,34 @@ export class Pen {
     return width;
   }
 
-  /** Writes `s` over at most two lines, the last of them on `bottom`, smaller where it needs more. */
-  lines(s: string, x: number, bottom: number, size: number, max: number): void {
+  /** Notes a part that answers to a pointer, which it does once all of the picture is in. */
+  spot(s: Spot): void {
+    if (this.time === Number.POSITIVE_INFINITY) this.spots.push(s);
+  }
+
+  /** `s` as far as it fits in `max` at its full size, for names, which may be of any length. */
+  cut(s: string, size: number, weight: number, max: number): string {
+    const { ctx } = this;
+    ctx.font = `${weight} ${size}px ${this.family}`;
+    if (ctx.measureText(s).width <= max) return s;
+    const signs = [...s];
+    while (signs.length > 1 && ctx.measureText(`${signs.join("")}…`).width > max) signs.pop();
+    return `${signs.join("").trimEnd()}…`;
+  }
+
+  /** Writes `s` over at most two lines, the last of them on `bottom`, smaller where it needs more; the room it took. */
+  lines(
+    s: string,
+    x: number,
+    bottom: number,
+    size: number,
+    max: number,
+    { weight = 400, color = INK }: { weight?: number; color?: string } = {},
+  ): { width: number; height: number } {
     const { ctx } = this;
     const pieces = s.match(PIECES) ?? [];
     for (let px = size; ; px--) {
-      ctx.font = `400 ${px}px ${this.family}`;
+      ctx.font = `${weight} ${px}px ${this.family}`;
       const out = [""];
       for (const piece of pieces) {
         const last = out.length - 1;
@@ -147,12 +177,12 @@ export class Pen {
         else out.push(piece.trimStart());
       }
       if (out.length > 2 && px > 16) continue;
-      ctx.fillStyle = INK;
+      ctx.fillStyle = color;
       ctx.textAlign = "left";
       out.forEach((text, i) => {
         ctx.fillText(text, x, bottom - (out.length - 1 - i) * px * 1.3);
       });
-      return;
+      return { width: Math.max(...out.map((text) => ctx.measureText(text).width)), height: out.length * px * 1.3 };
     }
   }
 
@@ -171,11 +201,8 @@ export class Pen {
     this.write(value, x + 32, y + 112, 48, { weight: 700, max: w - 64 });
   }
 
-  badge(s: string, x: number, y: number, size: number, align: CanvasTextAlign = "left"): void {
-    this.ctx.font = `${size}px ${EMOJI}`;
-    this.ctx.fillStyle = INK;
-    this.ctx.textAlign = align;
-    this.ctx.fillText(s, x, y);
+  badge(icon: CardIcon, x: number, y: number, size: number, color = this.accent): void {
+    drawIcon(this.ctx, icon, x, y, size, color);
   }
 }
 

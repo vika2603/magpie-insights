@@ -75,11 +75,19 @@ const row = (day, hour, o = {}) => ({
 const many = (n, day, hour, o) => Array.from({ length: n }, () => row(day, hour, o));
 
 const EVERY = { start: Number.NEGATIVE_INFINITY, end: Number.POSITIVE_INFINITY };
-const cardOf = async (rows, { lost = 0, period = "all", win = EVERY, filters = {} } = {}) => {
+const cardOf = async (
+  rows,
+  { lost = 0, period = "all", win = EVERY, filters = {}, folders = {}, titles = {} } = {},
+) => {
   const ledger = new Ledger({ now: () => NOW, page: async () => ({ rows: [] }) });
   ledger.merge(rows);
   ledger.ready = true;
-  return reportCard(ledger, period, win, filters, lost);
+  ledger.noteFolders(Object.entries(folders).map(([session, folder]) => ({ session, folder })));
+  return reportCard(ledger, period, win, filters, {
+    cacheLost: lost,
+    home: "Users/someone",
+    titlesOf: async () => new Map(Object.entries(titles)),
+  });
 };
 const earnedIn = (card, money = true) =>
   achievementsOf(card, money)
@@ -130,6 +138,50 @@ test("report card: totals, the longest run of days, the costliest session with i
     card.calls,
   );
   assert.equal(card.hours[card.peakHour], Math.max(...card.hours));
+});
+
+test("report card: projects and sessions by their requests, copies and worktrees of a project as one, the home folder without its name, and nothing of them told to a model", async () => {
+  const worked = { copy: "other/hidden-client", tree: "hidden-client/fix-1", main: "code/hidden-client" };
+  const folders = { ...worked, tool: "code/tool", code: "someone/code", home: "Users/someone" };
+  const card = await cardOf(
+    [
+      ...many(5, 9, 12, { session: "main" }),
+      ...many(4, 7, 12, { session: "tree", cost: 2 }),
+      ...many(2, 6, 12, { session: "copy" }),
+      ...many(3, 5, 2, { session: "tool", agent: "codex", agentName: "Codex" }),
+      // A folder that holds projects busier than itself, and the home folder, take none of them in.
+      ...many(2, 5, 12, { session: "code" }),
+      row(5, 12, { session: "home" }),
+      row(3, 12, { session: "" }),
+    ],
+    { folders, titles: { main: "Hidden title" } },
+  );
+  assert.deepEqual(
+    card.projects.map((p) => [p.name, p.calls, p.cost, p.days, p.first]),
+    [
+      ["hidden-client", 11, 15, 3, "2026-12-01"],
+      ["tool", 3, 3, 1, "2026-12-05"],
+      ["code", 2, 2, 1, "2026-12-05"],
+      ["~", 1, 1, 1, "2026-12-05"],
+    ],
+  );
+  assert.equal(card.nightProject, "tool");
+  assert.deepEqual(
+    card.repeats.map((s) => [s.name, s.calls]),
+    [
+      ["Hidden title", 5],
+      ["", 4],
+      ["", 3],
+      ["", 2],
+    ],
+  );
+  assert.deepEqual([card.agentCount, card.agents[0].name], [2, "Claude Code"]);
+  const pages = pagesOf(card);
+  assert.ok(pages.includes("project") && pages.includes("partner"));
+  assert.ok(!pages.includes("repeat"), "five requests are no session on repeat");
+  assert.doesNotMatch(cardFacts(card, true), /hidden/i);
+  const lines = [0, 1, 2].map((turn) => wordsOf(card, { money: true, picked: "", turn }).lines.project);
+  assert.doesNotMatch(lines.join(), /hidden/i);
 });
 
 test("report card: the latest night is the one that went on the longest after midnight, and 5 a.m. is morning", async () => {
@@ -212,7 +264,7 @@ test("achievements: a title that was not earned cannot be picked", async () => {
 const PAGES = ["night", "day"];
 const FACTS =
   "Requests: 228,961; tokens: 38.8B; from midnight to 5 a.m.: 17%\nLatest night: 2026-12-05, requests until 04:37";
-const reply = (o) => JSON.stringify({ name: "Night Shift Boss", why: "Fine work", badge: "🦉", ...o });
+const reply = (o) => JSON.stringify({ name: "Night Shift Boss", why: "Fine work", badge: "owl", ...o });
 const parse = (o) => parseWords(reply(o), FACTS, PAGES, "en");
 
 test("the AI's words: figures it was told pass, and any other figure, unit or amount is refused", () => {
@@ -238,7 +290,7 @@ test("the AI's words: a picture's line that does not fit is left out, a title th
   const got = parse({ lines: { night: "Still going at 04:37", day: "512 requests before lunch", wall: "x" } });
   assert.deepEqual(got.lines, { night: "Still going at 04:37" });
   assert.equal(parse({ name: "A title that goes on for far too long" }), null);
-  assert.equal(parse({ badge: "<b>" }).badge, "🏅");
+  assert.equal(parse({ badge: "<b>" }).badge, "trophy");
   assert.equal(parseWords("no JSON here", FACTS, PAGES, "en"), null);
 });
 
@@ -285,7 +337,7 @@ test("the pictures' words: the AI's where it gave them, this page's own for the 
   const card = await cardOf([row(2, 3), row(1, 10)]);
   const ai = {
     name: "Moon Boss",
-    badge: "🌙",
+    badge: "moon",
     why: "Fine work",
     lines: { night: "Moonlight" },
     style: "roast",

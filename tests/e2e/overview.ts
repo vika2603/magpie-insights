@@ -727,7 +727,7 @@ export function registerOverviewTests(): void {
     await click("Ink wash");
     await click("Paint");
     await waitFor(async () => (await said()) === "Painted by fixture/image-1");
-    assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".rcard-sky"))`, sid), true);
+    assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".rcard-sky.on"))`, sid), true);
     assert.match(magpieStub.lastPainted, /ink wash landscape/);
     assert.doesNotMatch(magpieStub.lastPainted, /\d{2}/);
 
@@ -765,7 +765,7 @@ export function registerOverviewTests(): void {
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 
-  test("the report card's dialog: it holds the focus and the page's shortcuts wait, the arrow keys turn it, its controls go while the reader rests, Escape closes a panel first and gives the focus back, and it fits a phone", async () => {
+  test("the report card's dialog: it holds the focus and the page's shortcuts wait, the arrow keys turn it, its neighbours stay behind it, its parts answer to a pointer, its controls go while the reader rests, Escape closes a panel first and gives the focus back, and it fits a phone", async () => {
     assert.ok(cdp);
     clearErrors();
     const link = `[...document.querySelectorAll(".hub-now-row .hub-link")].find((b) => b.innerText.includes("Your report card"))`;
@@ -788,6 +788,44 @@ export function registerOverviewTests(): void {
     await waitFor(async () => (await label()).startsWith("Achievements: "));
     await press("ArrowRight");
     await waitFor(async () => (await label()).startsWith("Cover: "));
+    const front = await evalIn<string[]>(`(() => {
+      const deck = document.querySelector(".rcard-deck");
+      deck.style.animation = "none";
+      deck.offsetWidth;
+      deck.style.animation = "";
+      const [entrance] = deck.getAnimations();
+      entrance.pause();
+      entrance.currentTime = 80;
+      const r = document.querySelector(".rcard-slide.on").getBoundingClientRect();
+      const at = (x) => document.elementFromPoint(x, r.top + r.height / 2).closest(".rcard-slide").dataset.offset;
+      const seen = [at(r.left + 8), at(r.right - 8)];
+      entrance.finish();
+      return seen;
+    })()`);
+    assert.deepEqual(front, ["0", "0"], "a neighbour covers the shown picture as the deck comes in");
+
+    /** Has a mouse point at, or click, a place of the shown picture in the picture's own pixels. */
+    const mouse = (type: "pointermove" | "click", x: number, y: number) =>
+      evalIn(`(() => {
+        const r = ${card}.getBoundingClientRect();
+        const at = { clientX: r.left + (${x} / 1080) * r.width, clientY: r.top + (${y} / 1440) * r.height };
+        const Kind = ${JSON.stringify(type)} === "click" ? MouseEvent : PointerEvent;
+        ${card}.dispatchEvent(new Kind(${JSON.stringify(type)}, { ...at, bubbles: true, pointerType: "mouse" }));
+      })()`);
+    const tip = () => evalIn<string>(`document.querySelector(".rcard-tip")?.innerText ?? ""`);
+    const pointed = (x: number, y: number) =>
+      waitFor(async () => {
+        await mouse("pointermove", x, y);
+        return tip();
+      }, 8000);
+    assert.match(await pointed(540, 1200), /^\d{4}\.\d\d\.\d\d\n/, "a bar of the cover tells its day");
+    await evalIn(`document.querySelector('.rcard-mark[aria-label="Hardest day"]').click()`);
+    await waitFor(async () => (await label()).startsWith("Hardest day: ") && !(await tip()));
+    const before = await label();
+    assert.equal(await pointed(100, 440), "Click for another line");
+    await mouse("click", 100, 440);
+    await waitFor(async () => (await label()) !== before);
+    assert.match(await label(), /^Hardest day: /, "a click on a line turns no page");
     const quiet = () => evalIn<boolean>(`document.querySelector(".rcard").classList.contains("quiet")`);
     assert.equal(await quiet(), false);
     await waitFor(quiet);

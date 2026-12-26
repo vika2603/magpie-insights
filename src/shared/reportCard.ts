@@ -1,5 +1,8 @@
 // The report card (format=report-card): what stands out in the records of a time, as figures a reader can share. It
-// names no account, provider, project, gateway key or session, as the pictures made of it go to other people.
+// names no account, provider or gateway key, as the pictures made of it go to other people. Projects and sessions are
+// named for the two pictures that rank them, where the reader can leave the names out; no model is told them.
+
+import type { CardIcon } from "./cardIcons.ts";
 
 /** The times a card covers, as the views' `period` names them. */
 export const CARD_PERIODS = ["7d", "30d", "all"] as const;
@@ -10,6 +13,20 @@ export interface CardShare {
   /** 0–1 of the cost, or of the requests where nothing has a price. */
   share: number;
 }
+
+/** A project or a session of the most, by its name; "" for a session that has none or whose title is not to show. */
+export interface CardFavourite {
+  name: string;
+  calls: number;
+  /** Dollars at list prices. */
+  cost: number;
+  /** Days with requests, and the first of them. */
+  days: number;
+  first: string;
+}
+
+/** The name of a project that is the home folder itself, whose own would be the reader's. */
+export const HOME_NAME = "~";
 
 export interface ReportCard {
   period: CardPeriod;
@@ -53,17 +70,31 @@ export interface ReportCard {
   /** Requests of each day that had any, the oldest first. */
   days: { day: string; calls: number }[];
   modelCount: number;
+  /**
+   * Projects, those with the most requests first, and the one with the most after midnight. Only sessions whose folder
+   * is known count, which not all old ones' are, so no share of the whole and no number of projects is told.
+   */
+  projects: CardFavourite[];
+  nightProject: string;
+  /** Sessions, those with the most requests first. */
+  repeats: CardFavourite[];
+  agents: CardShare[];
+  agentCount: number;
   /** Times an account hit its limit. */
   limits: number;
 }
 
 /** The pictures of a card that carry a line of their own under their figure. */
-export const LINE_PAGES = ["night", "models", "day", "calendar", "words"] as const;
+export const LINE_PAGES = ["project", "repeat", "night", "models", "partner", "day", "calendar", "words"] as const;
 export type LinePage = (typeof LINE_PAGES)[number];
 
 /** Those the card has the records for. */
 export function linePagesOf(c: ReportCard): LinePage[] {
   const has: Record<LinePage, boolean> = {
+    project: c.projects.length > 0,
+    // A session of a few requests was not gone back to.
+    repeat: (c.repeats[0]?.calls ?? 0) >= 20,
+    partner: c.agents.length > 1,
     night: c.latest !== null,
     models: c.models.length > 0,
     day: c.busiest !== null,
@@ -84,7 +115,7 @@ export type WordStyle = (typeof WORD_STYLES)[number];
 /** The words the AI gave a card: a title with a line under it, and a line for each picture whose line passed. */
 export interface AiWords {
   name: string;
-  badge: string;
+  badge: CardIcon;
   why: string;
   lines: Partial<Record<LinePage, string>>;
   style: WordStyle;

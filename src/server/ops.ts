@@ -1,6 +1,8 @@
 // What the service can do, as plain functions. The fetch adapter (JSON and SSE) and the navigation
 // adapter (303 redirects) in server.ts both run these, so both transports behave the same.
+
 import { createHash } from "node:crypto";
+import os from "node:os";
 import type { AccountNames } from "../shared/accountNames.ts";
 import type { CacheLoss } from "../shared/cacheLoss.ts";
 import type { ViewId } from "../shared/constants.ts";
@@ -80,6 +82,7 @@ import { MAX_PANELS, panelFigures, parsePageQuery, showDashboard } from "./tools
 import { debugFallback, errorCode, localDate, safeErrorMessage } from "./util.ts";
 import { within } from "./views/hub.ts";
 import { buildCopyPacket, dayOptions, filterOptions, filtersOf, parseFilter, viewContext } from "./views/index.ts";
+import { folderName, listSessions } from "./views/sessions.ts";
 import { listedIds, shownIds } from "./views/shown.ts";
 
 /** What replaces the ledger and AI threads after the settings point to another magpie. */
@@ -607,6 +610,8 @@ export function createOps(options: OpsOptions): Ops {
     return found;
   };
 
+  /** How long a card waits for the titles of its sessions, which may have to be read from recordings. */
+  const TITLES_WAIT_MS = 5000;
   const cardCache = new Map<string, { ledger: Ledger; at: number; found: Promise<ReportCard> }>();
   /** The card of the time an operation names (`period`), and of one gateway key's requests where it names one (`key`). */
   const cardOf = (input: OpInput): Promise<ReportCard> => {
@@ -618,7 +623,19 @@ export function createOps(options: OpsOptions): Ops {
     if (hit?.ledger === ledger && now - hit.at < LOSS_TTL_MS) return hit.found;
     const { ui, win } = viewContext(magpie, ledger, range, now);
     const from = ledger;
-    const found = losses(range).then(({ lost }) => reportCard(from, period, win, filtersOf(ui), lost));
+    const found = losses(range).then(async ({ lost }) => {
+      // Has the ledger take the folders of sessions magpie's trace no longer names.
+      await listSessions(from, sessionsSource);
+      return reportCard(from, period, win, filtersOf(ui), {
+        cacheLost: lost,
+        home: folderName(os.homedir()),
+        titlesOf: async (sessions) => {
+          if (namer.want({ sessions, subagents: [] }))
+            await Promise.race([namer.idle(), new Promise((done) => setTimeout(done, TITLES_WAIT_MS).unref())]);
+          return showText() ? from.titles.sessions : new Map();
+        },
+      });
+    });
     cardCache.delete(id);
     cardCache.set(id, { ledger, at: now, found });
     if (cardCache.size > LOSS_CACHE_MAX) cardCache.delete(cardCache.keys().next().value as string);

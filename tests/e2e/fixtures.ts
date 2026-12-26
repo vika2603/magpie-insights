@@ -716,7 +716,7 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
       if (String(messages?.[0]?.content || "").startsWith("You write the words")) {
         const lines = { night: "Moonlight on tap.", day: "Ahead of 99% of users.", words: "Shelves are filling up." };
         return {
-          text: JSON.stringify({ name: "Queue Whisperer", why: "The queue listens.", badge: "🎩", lines }),
+          text: JSON.stringify({ name: "Queue Whisperer", why: "The queue listens.", badge: "rocket", lines }),
           toolCalls: [],
           usage: { prompt_tokens: 800, completion_tokens: 120 },
         };

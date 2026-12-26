@@ -1,11 +1,13 @@
 // The report card's pictures, drawn on a canvas: the card itself, one for each thing that stands out, and the wall of
 // achievements.
+import type { CardIcon } from "../shared/cardIcons";
 import { addDays, pad2, weekdayOf } from "../shared/days";
 import { t } from "../shared/i18n";
-import { novelsOf, type ReportCard } from "../shared/reportCard";
+import { HOME_NAME, type LinePage, novelsOf, type ReportCard } from "../shared/reportCard";
 import { achievementsOf } from "./achievements";
 import { GAP, INNER, type Moment, PAD, type Pen, rolled, SOFT, startPicture } from "./cardPen";
 import { CARD_H, CARD_W, type Skin } from "./cardSkins";
+import { boxSpot, hourSpot, ringPart, type Spot } from "./cardSpots";
 import type { PageId, Words } from "./cardWords";
 import { fmtAbout, fmtCount, fmtLarge, fmtPct } from "./format";
 import { cardText, dateText, type Owner, timeText } from "./reportCardText";
@@ -15,6 +17,8 @@ export interface Look {
   money: boolean;
   skin: Skin;
   owner: Owner;
+  /** Whether projects and sessions go by their names. */
+  names: boolean;
 }
 
 /** By then every part of every picture is in. */
@@ -29,6 +33,33 @@ type Draw = (pen: Pen, c: ReportCard, words: Words, look: Look) => void;
 
 export const coverLine = (c: ReportCard): string =>
   t("{n} {n:day|days} of work, {r} {r:request|requests}", { n: fmtCount(c.activeDays), r: fmtCount(c.calls) });
+
+const requestsText = (n: number): string => t("{n} {n:request|requests}", { n: fmtCount(n) });
+
+/** What a day's bar or square says. */
+const dayTold = (day: string, n: number, most: number) => ({
+  title: dateText(day),
+  text: n ? requestsText(n) : t("A day off"),
+  level: n / most,
+});
+
+const hourTold = (c: ReportCard, h: number) => ({
+  title: `${pad2(h)}:00 – ${pad2(h + 1)}:00`,
+  text: `${requestsText(c.hours[h])} · ${fmtPct(c.hours[h] / c.calls)}`,
+  level: c.hours[h] / Math.max(1, ...c.hours),
+});
+
+/** Writes a picture's line; a click has this page say another, where the line is its own. */
+function spoken(pen: Pen, line: string, bottom: number, size: number, max: number, own: boolean): void {
+  const { width, height } = pen.lines(line, PAD, bottom, size, max);
+  if (own)
+    pen.spot(
+      boxSpot([PAD - 16, bottom - height, width + 32, height + size * 0.45], 14, {
+        hint: t("Click for another line"),
+        act: { to: "line" },
+      }),
+    );
+}
 
 const cover: Draw = (pen, c) => {
   const { ctx, accent } = pen;
@@ -54,10 +85,19 @@ const cover: Draw = (pen, c) => {
     const n = calls.get(date);
     const height = (n ? 14 + Math.sqrt(n / most) * (reach - 14) : 4) * pen.at(700 + (i / dates.length) * 1100, 700);
     if (height < 1) return;
+    const x = i * step + (step - width) / 2;
     ctx.fillStyle = light;
     ctx.beginPath();
-    ctx.roundRect(i * step + (step - width) / 2, ground - height, width, height, [width / 5, width / 5, 0, 0]);
+    ctx.roundRect(x, ground - height, width, height, [width / 5, width / 5, 0, 0]);
     ctx.fill();
+    pen.spot(
+      boxSpot([x, ground - height, width, height], width / 5, dayTold(date, n ?? 0, most), [
+        i * step,
+        ground - reach,
+        step,
+        reach,
+      ]),
+    );
   });
   pen.panel(0, ground, CARD_W, 3, "rgba(255,255,255,0.35)", 0);
 };
@@ -65,7 +105,8 @@ const cover: Draw = (pen, c) => {
 const summary: Draw = (pen, c, words, { money }) => {
   const { accent } = pen;
   const text = cardText(c, money);
-  pen.enter(150, () => pen.badge(words.badge, CARD_W - PAD, 288, 140, "right"), {
+  const own = !words.byAi.includes("card");
+  pen.enter(150, () => pen.badge(words.badge, CARD_W - PAD - 140, 168, 140), {
     ms: 700,
     from: 0.1,
     rise: 0,
@@ -74,14 +115,21 @@ const summary: Draw = (pen, c, words, { money }) => {
     spring: true,
   });
   // The title lands from above the paper, as a stamp does.
-  pen.enter(500, () => pen.write(words.name, PAD, 262, 118, { weight: 800, color: accent, max: INNER - 190 }), {
-    ms: 420,
-    from: 1.7,
-    rise: 0,
-    x: PAD + 200,
-    y: 230,
-  });
-  pen.enter(950, () => pen.lines(words.why, PAD, 350, 34, INNER - 180));
+  pen.enter(
+    500,
+    () => {
+      const width = pen.write(words.name, PAD, 262, 118, { weight: 800, color: accent, max: INNER - 190 });
+      if (own)
+        pen.spot(
+          boxSpot([PAD - 16, 148, width + 32, 146], 18, {
+            hint: t("Click to pick another from the achievements"),
+            act: { to: "wall" },
+          }),
+        );
+    },
+    { ms: 420, from: 1.7, rise: 0, x: PAD + 200, y: 230 },
+  );
+  pen.enter(950, () => spoken(pen, words.why, 350, 34, INNER - 180, own));
 
   const beside = 372;
   pen.enter(1150, () => {
@@ -117,6 +165,7 @@ const summary: Draw = (pen, c, words, { money }) => {
       const height = Math.max(4, (n / most) * 112 * pen.at(1450 + h * 22, 500));
       const x = PAD + 36 + h * step + 4;
       pen.panel(x, top + 188 - height, step - 8, height, h === c.peakHour ? accent : FAINT, 5);
+      pen.spot(boxSpot([x, top + 188 - height, step - 8, height], 5, hourTold(c, h), [x - 4, top + 66, step, 160]));
       if (h % 6 === 0) pen.write(String(h), x, top + 217, 20, { color: SOFT });
     });
   });
@@ -145,16 +194,31 @@ function headline(
   pen: Pen,
   what: string,
   figure: string,
-  line: string,
-  badge: string,
-  { from = 0, counting = (p) => rolled(figure, p) }: { from?: number; counting?: (p: number) => string } = {},
+  words: Words,
+  page: LinePage,
+  badge: CardIcon,
+  {
+    from = 0,
+    counting = (p) => rolled(figure, p),
+    title,
+  }: {
+    from?: number;
+    counting?: (p: number) => string;
+    /** The figure is a title of any length, for two lines of smaller type. */
+    title?: true;
+  } = {},
 ): void {
   pen.enter(0, () => pen.write(what, PAD, 212, 34, { color: SOFT, max: INNER - 200 }));
   pen.enter(from + 200, () => {
+    if (title) {
+      const cut = pen.cut(figure, 58, 800, 2 * (INNER - 190) - 60);
+      pen.lines(cut, PAD, 356, 58, INNER - 190, { weight: 800, color: pen.accent });
+      return;
+    }
     const said = counting(pen.at(from + 200, 1100));
     pen.write(said, PAD, 350, 132, { weight: 800, color: pen.accent, max: INNER - 190, like: figure });
   });
-  pen.enter(from + 350, () => pen.badge(badge, CARD_W - PAD, 336, 140, "right"), {
+  pen.enter(from + 350, () => pen.badge(badge, CARD_W - PAD - 140, 220, 140), {
     ms: 700,
     from: 0.1,
     rise: 0,
@@ -162,7 +226,7 @@ function headline(
     y: 290,
     spring: true,
   });
-  pen.enter(from + 750, () => pen.lines(line, PAD, 452, 38, INNER));
+  pen.enter(from + 750, () => spoken(pen, words.lines[page], 452, 38, INNER, !words.byAi.includes(page)));
 }
 
 /** A tile that comes in at `delay` with its figure counting up. */
@@ -187,8 +251,9 @@ const night: Draw = (pen, c, words) => {
     pen,
     t("The latest night: {date}", { date: dateText(c.latest.day) }),
     c.latest.time,
-    words.lines.night,
-    "🌙",
+    words,
+    "night",
+    "moon",
     { counting: (p) => clockAt(c.latest?.time ?? "", p) },
   );
 
@@ -203,13 +268,10 @@ const night: Draw = (pen, c, words) => {
     const to = ((h + 0.88) / 24) * 2 * Math.PI - Math.PI / 2;
     const p = pen.at(500 + h * 45, 600);
     if (p === 0) return;
-    const r = inner + (8 + (n / most) * reach) * p;
+    const shape = ringPart(cx, cy, inner, inner + (8 + (n / most) * reach) * p, from, to);
     ctx.fillStyle = h < 5 ? accent : "rgba(255,255,255,0.32)";
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, from, to);
-    ctx.arc(cx, cy, inner, to, from, true);
-    ctx.closePath();
-    ctx.fill();
+    ctx.fill(new Path2D(shape));
+    pen.spot(hourSpot(cx, cy, inner, inner + reach + 8, h, shape, hourTold(c, h)));
   });
   pen.enter(400, () => {
     for (const [h, x, y] of [
@@ -226,36 +288,131 @@ const night: Draw = (pen, c, words) => {
   tile(pen, 1700, t("Requests from 0:00 to 5:00"), fmtPct(asleep / c.calls, 0), RIGHT, 1136);
 };
 
-const models: Draw = (pen, c, words) => {
-  // Counted down from the last, so that the first is told last.
-  const turn = (i: number) => 150 + (c.models.length - 1 - i) * 230;
-  headline(pen, t("Go-to model"), c.models[0].name, words.lines.models, "👑", {
-    from: turn(0) + 100,
-    counting: asIs(c.models[0].name),
-  });
-  const top = c.models[0].share;
-  const height = 134;
-  c.models.forEach((m, i) => {
-    const y = 530 + i * (height + 16);
-    pen.enter(turn(i), () => {
+interface Ranked {
+  name: string;
+  /** What it is ranked by, as its bar shows it. */
+  amount: number;
+  value: string;
+  /** What it says when pointed at. */
+  told: string;
+}
+const RANK_TOP = 530;
+const RANK_STEP = 150;
+
+/** When place `i` of a ranking comes in: counted down from the last, so that the first is told last. */
+const rankTurn = (rows: readonly Ranked[], i: number): number => 150 + (rows.length - 1 - i) * 230;
+
+/** Draws a ranking; the y it ends at. */
+function ranking(pen: Pen, rows: readonly Ranked[]): number {
+  const height = RANK_STEP - 16;
+  rows.forEach((row, i) => {
+    const y = RANK_TOP + i * RANK_STEP;
+    const turn = rankTurn(rows, i);
+    pen.enter(turn, () => {
       pen.panel(PAD, y, INNER, height);
       pen.write(String(i + 1), PAD + 62, y + 84, 50, { weight: 800, color: i ? SOFT : pen.accent, align: "center" });
-      pen.write(m.name, PAD + 124, y + 58, 34, { weight: 600, max: 600 });
-      const p = pen.at(turn(i) + 100, 900);
-      const share = m.share < 0.01 ? "<1%" : rolled(fmtPct(m.share, 0), p);
-      pen.write(share, CARD_W - PAD - 36, y + 58, 34, { weight: 700, align: "right" });
+      const p = pen.at(turn + 100, 900);
       const room = INNER - 160;
+      const value = pen.write(rolled(row.value, p), CARD_W - PAD - 36, y + 58, 34, {
+        weight: 700,
+        align: "right",
+        like: row.value,
+      });
+      pen.write(pen.cut(row.name, 34, 600, room - value - 28), PAD + 124, y + 58, 34, { weight: 600 });
       pen.panel(PAD + 124, y + 84, room, 14, "rgba(255,255,255,0.14)", 7);
-      pen.panel(PAD + 124, y + 84, Math.max(14, (m.share / top) * room * p), 14, i ? FAINT : pen.accent, 7);
+      const reached = row.amount / rows[0].amount;
+      pen.panel(PAD + 124, y + 84, Math.max(14, reached * room * p), 14, i ? FAINT : pen.accent, 7);
+      pen.spot(boxSpot([PAD, y, INNER, height], 28, { title: row.name, text: row.told, level: reached }));
     });
   });
+  return RANK_TOP + rows.length * RANK_STEP;
+}
+
+const shareText = (share: number): string => (share < 0.01 ? "<1%" : fmtPct(share, 0));
+/** A share, with what it is worth where costs may show. */
+const worthText = (c: ReportCard, share: number, money: boolean): string =>
+  money && c.cost > 0 ? `${fmtAbout(share * c.cost)} · ${fmtPct(share)}` : fmtPct(share);
+const daysText = (n: number): string => t("{n} {n:day|days}", { n: fmtCount(n) });
+
+const models: Draw = (pen, c, words, { money }) => {
+  const rows = c.models.map((m) => ({
+    name: m.name,
+    amount: m.share,
+    value: shareText(m.share),
+    told: worthText(c, m.share, money),
+  }));
+  const from = rankTurn(rows, 0) + 100;
+  headline(pen, t("Go-to model"), c.models[0].name, words, "models", "crown", {
+    from,
+    counting: asIs(c.models[0].name),
+  });
+  const end = ranking(pen, rows);
   const by = c.cost > 0 ? t("By share of the cost at list prices") : t("By share of the requests");
-  pen.enter(turn(0) + 400, () => pen.write(by, PAD, 530 + c.models.length * (height + 16) + 24, 23, { color: SOFT }));
+  pen.enter(from + 300, () => pen.write(by, PAD, end + 24, 23, { color: SOFT }));
+};
+
+const partner: Draw = (pen, c, words, { money }) => {
+  const rows = c.agents.slice(0, 4).map((a) => ({
+    name: a.name,
+    amount: a.share,
+    value: shareText(a.share),
+    told: worthText(c, a.share, money),
+  }));
+  const from = rankTurn(rows, 0) + 100;
+  headline(pen, t("Go-to agent"), c.agents[0].name, words, "partner", "robot", {
+    from,
+    counting: asIs(c.agents[0].name),
+  });
+  const end = ranking(pen, rows) + 18;
+  tile(pen, from + 400, t("Agents used"), fmtCount(c.agentCount), PAD, end);
+  tile(pen, from + 500, t("Subagents sent out"), fmtCount(c.subagents), RIGHT, end);
+};
+
+const projectName = (name: string, i: number, names: boolean): string => {
+  if (!names) return t("Project {n}", { n: i + 1 });
+  return name === HOME_NAME ? t("Home folder") : name;
+};
+
+const project: Draw = (pen, c, words, { money, names }) => {
+  const rows = c.projects.map((x, i) => ({
+    name: projectName(x.name, i, names),
+    amount: x.calls,
+    value: requestsText(x.calls),
+    told: daysText(x.days) + (money && x.cost > 0 ? ` · ${fmtAbout(x.cost)}` : ""),
+  }));
+  const from = rankTurn(rows, 0) + 100;
+  headline(pen, t("Main project"), rows[0].name, words, "project", "folder", { from, counting: asIs(rows[0].name) });
+  const end = ranking(pen, rows) + 18;
+  tile(pen, from + 400, t("First on record"), dateText(c.projects[0].first), PAD, end);
+  if (names && c.nightProject)
+    tile(pen, from + 500, t("Open the most after midnight"), projectName(c.nightProject, 0, true), RIGHT, end);
+  else tile(pen, from + 500, t("Days on it"), daysText(c.projects[0].days), RIGHT, end);
+};
+
+const repeat: Draw = (pen, c, words, { names }) => {
+  const rows = c.repeats.map((s, i) => ({
+    name: (names && s.name) || t("Session {n}", { n: i + 1 }),
+    amount: s.calls,
+    value: requestsText(s.calls),
+    told: t("{n} {n:day|days}, the first on {date}", { n: fmtCount(s.days), date: dateText(s.first) }),
+  }));
+  const from = rankTurn(rows, 0) + 100;
+  headline(pen, t("On repeat"), rows[0].name, words, "repeat", "disc", { from, title: true });
+  const end = ranking(pen, rows) + 18;
+  tile(
+    pen,
+    from + 400,
+    t("Requests a day in it"),
+    fmtCount(Math.round(c.repeats[0].calls / c.repeats[0].days)),
+    PAD,
+    end,
+  );
+  tile(pen, from + 500, t("Sessions in all"), fmtCount(c.sessions), RIGHT, end);
 };
 
 const day: Draw = (pen, c, words, { money }) => {
   if (!c.busiest) return;
-  headline(pen, t("The hardest day"), dateText(c.busiest.day.slice(5)), words.lines.day, "🔥", {
+  headline(pen, t("The hardest day"), dateText(c.busiest.day.slice(5)), words, "day", "flame", {
     from: 900,
     counting: asIs(dateText(c.busiest.day.slice(5))),
   });
@@ -272,6 +429,14 @@ const day: Draw = (pen, c, words, { money }) => {
     const height = Math.max(6, (d.calls / most) * 236 * pen.at(200 + i * 50, 600));
     const x = PAD + 36 + i * step + (step - width) / 2;
     pen.panel(x, 850 - height, width, height, d.day === c.busiest?.day ? pen.accent : FAINT, 7);
+    pen.spot(
+      boxSpot([x, 850 - height, width, height], 7, dayTold(d.day, d.calls, most), [
+        PAD + 36 + i * step,
+        600,
+        step,
+        262,
+      ]),
+    );
   });
   pen.write(dateText(near[0].day.slice(5)), PAD + 36, 890, 22, { color: SOFT });
   pen.write(dateText(near[near.length - 1].day.slice(5)), CARD_W - PAD - 36, 890, 22, { color: SOFT, align: "right" });
@@ -294,8 +459,16 @@ const day: Draw = (pen, c, words, { money }) => {
 };
 
 const calendar: Draw = (pen, c, words) => {
-  headline(pen, t("Work calendar"), t("{n} {n:day|days}", { n: fmtCount(c.activeDays) }), words.lines.calendar, "💪");
+  headline(
+    pen,
+    t("Work calendar"),
+    t("{n} {n:day|days}", { n: fmtCount(c.activeDays) }),
+    words,
+    "calendar",
+    "calendar",
+  );
   const calls = new Map(c.days.map((d) => [d.day, d.calls]));
+  const busiest = Math.max(1, ...calls.values());
   const last = addDays(c.to, -weekdayOf(c.to));
   const mondays = [last];
   while (mondays[0] > c.from && mondays.length < WEEKS) mondays.unshift(addDays(mondays[0], -7));
@@ -327,6 +500,7 @@ const calendar: Draw = (pen, c, words) => {
       const over = y + d * cell + 2;
       const size = cell - 4;
       pen.panel(left, over, size, size, "rgba(255,255,255,0.1)", cell / 6);
+      pen.spot(boxSpot([left, over, size, size], cell / 6, dayTold(date, n, busiest), [x, y + d * cell, cell, cell]));
       if (!n) continue;
       // The days light up in the order they were worked.
       const lit = () => pen.panel(left, over, size, size, pen.accent, cell / 6);
@@ -346,7 +520,7 @@ const calendar: Draw = (pen, c, words) => {
 
 const written: Draw = (pen, c, words) => {
   const figure = t("{n} tokens", { n: fmtLarge(c.output) });
-  headline(pen, t("The AI wrote for you"), figure, words.lines.words, "✍️");
+  headline(pen, t("The AI wrote for you"), figure, words, "words", "quill");
   // A shelf of the novels it would fill.
   const novels = novelsOf(c.output);
   const SHELVES = 3;
@@ -383,9 +557,10 @@ const written: Draw = (pen, c, words) => {
 
 const COLS = 3;
 
-const wall: Draw = (pen, c, _words, { money }) => {
+const wall: Draw = (pen, c, words, { money }) => {
   const { ctx, accent } = pen;
   const all = achievementsOf(c, money);
+  const own = !words.byAi.includes("card");
   const earned = all.filter((a) => a.earned);
 
   const turn = (i: number) => 400 + i * 150;
@@ -416,7 +591,7 @@ const wall: Draw = (pen, c, _words, { money }) => {
         ctx.lineWidth = 2.5;
         ctx.stroke();
       }
-      pen.faded(a.earned ? 1 : 0.35, () => pen.badge(a.badge, x + 22, y + 82, 60));
+      pen.faded(a.earned ? 1 : 0.4, () => pen.badge(a.badge, x + 20, y + 22, 68, a.earned ? accent : "#fff"));
       pen.faded(a.earned ? 1 : 0.7, () => {
         pen.write(a.name, x + 24, y + 136, 32, { weight: 700, max: room });
         pen.write(a.note, x + 24, y + 176, 24, { color: a.earned ? accent : SOFT, max: room });
@@ -425,14 +600,41 @@ const wall: Draw = (pen, c, _words, { money }) => {
       pen.panel(x + 24, y + 194, room, 6, "rgba(255,255,255,0.16)", 3);
       if (a.progress > 0) pen.panel(x + 24, y + 194, room * a.progress, 6, "rgba(255,255,255,0.6)", 3);
     };
+    const worn = own && a.name === words.name;
+    const wearable = own && a.earned && !worn;
+    let hint: string | undefined;
+    if (wearable) hint = t("Click to make it your title");
+    else if (worn) hint = t("Your title now");
+    if (a.progress > 0)
+      pen.spot(
+        boxSpot([x, y, width, height], 28, {
+          title: a.name,
+          text: a.why[0],
+          hint,
+          act: wearable ? { to: "title", id: a.id } : undefined,
+          level: a.earned ? 1 : a.progress * 0.6,
+        }),
+      );
     if (a.earned) pen.enter(turn(i), face, { ms: 420, rise: 0, from: 1.25, x: x + width / 2, y: y + height / 2 });
     else face();
   });
 };
 
-const DRAW: Record<PageId, Draw> = { cover, card: summary, night, models, day, calendar, words: written, wall };
+const DRAW: Record<PageId, Draw> = {
+  cover,
+  project,
+  repeat,
+  night,
+  models,
+  partner,
+  day,
+  calendar,
+  words: written,
+  card: summary,
+  wall,
+};
 
-/** Draws a picture, by default as it leaves the page: whole and signed. It needs penReady(). */
+/** Draws a picture, by default as it leaves the page: whole and signed; what of it answers. It needs penReady(). */
 export function drawPage(
   canvas: HTMLCanvasElement,
   page: PageId,
@@ -440,9 +642,11 @@ export function drawPage(
   words: Words,
   look: Look,
   moment: Moment = { time: Number.POSITIVE_INFINITY, signed: true },
-): void {
+): Spot[] {
   const pen = startPicture(canvas, card, look.skin, look.owner, words.byAi.includes(page), moment);
-  if (pen) DRAW[page](pen, card, words, look);
+  if (!pen) return [];
+  DRAW[page](pen, card, words, look);
+  return pen.spots;
 }
 
 /** The pictures under one another as a single one. */

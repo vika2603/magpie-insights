@@ -11,6 +11,8 @@ const TICK_MS = 120;
 const VOLUME = 0.75;
 const FADE_IN = 2.5;
 const FADE_OUT = 0.6;
+/** Seconds between the notes of parts pointed at. */
+const POINT_GAP = 0.07;
 /** An hour with less than this share of the busiest one's requests is a rest. */
 const REST = 0.1;
 
@@ -145,10 +147,12 @@ export function playStep(room: Room, tune: readonly (Note | null)[], n: number, 
   else if (beat % 2 === 0 && beat) brush(room, at, 0.018, 6500, 0.07);
 }
 
-export type Cue = "turn" | "title" | "wall" | "copy";
+export type Cue = "turn" | "title" | "wall" | "copy" | "point";
 
-export function playCue(room: Room, cue: Cue, at: number, count = 0): void {
+/** `amount`: the achievements earned for "wall", 0–1 of the most for what is pointed at. */
+export function playCue(room: Room, cue: Cue, at: number, amount = 0): void {
   if (cue === "turn") brush(room, at, 0.035, 1100, 0.3);
+  else if (cue === "point") pluck(room, SCALE[Math.round(amount * (SCALE.length - 1))], at, 0.55);
   else if (cue === "copy") {
     brush(room, at, 0.12, 3200, 0.045);
     brush(room, at + 0.09, 0.09, 2300, 0.05);
@@ -158,7 +162,7 @@ export function playCue(room: Room, cue: Cue, at: number, count = 0): void {
       pluck(room, p, at + i * 0.055, 1);
     });
   } else
-    for (let i = 0; i < count; i++)
+    for (let i = 0; i < amount; i++)
       pluck(room, SCALE[i % SCALE.length] + 12 * Math.floor(i / SCALE.length), at + 0.4 + i * 0.15, 0.9);
 }
 
@@ -171,7 +175,7 @@ export function openRoom(ctx: BaseAudioContext, card: ReportCard): { room: Room;
 }
 
 export interface Music {
-  cue(cue: Cue, count?: number): void;
+  cue(cue: Cue, amount?: number): void;
   /** How far the deck has gone, 0–1. */
   fill(full: number): void;
   /** Starts a piece the browser held back until a click; called at each. */
@@ -188,6 +192,7 @@ export function playMusic(card: ReportCard): Music | null {
   volume.gain.setValueAtTime(0.0001, ctx.currentTime);
   volume.gain.exponentialRampToValueAtTime(VOLUME, ctx.currentTime + FADE_IN);
   let full = 0;
+  let pointed = 0;
   let n = 0;
   let next = ctx.currentTime + 0.1;
   const timer = setInterval(() => {
@@ -200,7 +205,13 @@ export function playMusic(card: ReportCard): Music | null {
     wake: () => {
       if (ctx.state === "suspended" && !document.hidden) void ctx.resume();
     },
-    cue: (cue, count) => playCue(room, cue, ctx.currentTime + 0.01, count),
+    cue: (cue, amount) => {
+      const now = ctx.currentTime;
+      // Held back by the browser, all of them would sound at once later; and a sweep over many bars is no cluster.
+      if (ctx.state !== "running" || (cue === "point" && now - pointed < POINT_GAP)) return;
+      if (cue === "point") pointed = now;
+      playCue(room, cue, now + 0.01, amount);
+    },
     fill: (x) => {
       full = x;
     },

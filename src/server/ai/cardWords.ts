@@ -1,6 +1,7 @@
 // One request that has the model write the words of a report card: a title, a line under it and a line for each of its
 // pictures. It is told the card's own figures and nothing else. The pictures go to other people, so words that name a
 // figure the model was not told are refused; the page has lines of its own for those.
+import { CARD_ICONS, type CardIcon } from "../../shared/cardIcons.ts";
 import { CARD_CHAT } from "../../shared/constants.ts";
 import { fmtCount, fmtLarge, fmtPct } from "../../shared/format.ts";
 import { currentLang, type Lang, msg, t } from "../../shared/i18n.ts";
@@ -26,10 +27,7 @@ const LINE_CHARS: Record<Lang, number> = { zh: 44, en: 100 };
 /** Titles given before that the next one has to differ from. */
 const MAX_AVOID = 8;
 
-/** What a picture can draw everywhere as one glyph. */
-const BADGES =
-  "🦉 🌅 👷 🤖 💥 🏃 🔥 💎 🌋 🧩 ⚡ 👑 🧙 🐉 🥷 🚀 🎩 🧨 🦾 🐝 🦖 🎰 🧠 🍵 🎻 📈 🏆 🐺 🦥 🎪 🧯 🌙 🚂 🐳 🍜".split(" ");
-const DEFAULT_BADGE = "🏅";
+const DEFAULT_BADGE: CardIcon = "trophy";
 
 const LANGUAGES: Record<Lang, string> = { zh: "Simplified Chinese", en: "English" };
 
@@ -43,6 +41,9 @@ const STYLES: Record<WordStyle, string> = {
 };
 
 const ABOUT: Record<LinePage, string> = {
+  project: "the project worked on the most",
+  repeat: "the session gone back to the most, like a song on repeat",
+  partner: "the agent used the most",
   night: "the latest night with requests",
   models: "the model used the most",
   day: "the busiest day",
@@ -59,7 +60,7 @@ ${STYLES[style]}
 Answer with JSON only: {"name":"…","why":"…","badge":"…","lines":{${pages.map((p) => `"${p}":"…"`).join(",")}}}
 - name: a title for them, at most ${lang === "zh" ? "8 Chinese characters" : "3 words"}. Fresh and specific to these figures; not a plain word such as "expert" or "master".
 - why: one line under the title that makes a reader smile and want a card of their own, at most ${long}.
-- badge: one of ${BADGES.join(" ")}
+- badge: the icon that suits the title best, one of: ${CARD_ICONS.join(", ")}
 - lines: one line for each picture, at most ${long}, each with a joke of its own: ${pages.map((p) => `${p}, ${ABOUT[p]}`).join("; ")}. The picture shows its figure in large type already, so say something about it and do not repeat it.
 
 How to sound, whatever the style:
@@ -72,6 +73,7 @@ Limits, whatever the style:
 - Copy a figure exactly as it is written below, with its unit, or leave it out. Never work out, round or invent one, and never spell one out in words.
 - Agents may run on their own, so never say that the person was awake, tired, or worked at that hour.
 - Compare them with no other user: there are no figures of others.
+- The names of projects and sessions are kept from you: do not make one up or guess what the work is about.
 - Joke about the way of working only. Nothing about their body, health, sleep, income, sex, age, nationality, family, job or skill, nothing sexual, romantic, political or religious, and nothing against a company, a model or a group of people.
 - A model is a tool or a colleague: joke about work, craft or sport, never about love, marriage, favourites at a court or loyalty.
 - Do not urge them to spend or work more.
@@ -92,6 +94,7 @@ export function cardFacts(c: ReportCard, money: boolean): string {
     );
   const worth = (v: number) => (money && v > 0 ? `, worth $${fmtCount(v)} at API list prices` : "");
   const novels = novelsOf(c.output);
+  const [project, repeat, agent] = [c.projects[0], c.repeats[0], c.agents[0]];
   const lines = [
     `Time covered: ${COVERS[c.period]}, ${c.from} to ${c.to}`,
     `Days with work: ${fmtCount(c.activeDays)}; longest run of days in a row: ${fmtCount(c.streak)}`,
@@ -110,6 +113,11 @@ export function cardFacts(c: ReportCard, money: boolean): string {
     `Times an account ran into its limit: ${fmtCount(c.limits)}`,
     `Different models used: ${fmtCount(c.modelCount)}`,
     c.models[0] && `Model used the most: ${c.models[0].name}`,
+    project &&
+      `The project worked on the most: ${fmtCount(project.calls)} requests on ${fmtCount(project.days)} days, the first on record ${project.first}`,
+    repeat && `Session with the most requests: ${fmtCount(repeat.calls)} on ${fmtCount(repeat.days)} days`,
+    agent &&
+      `Agents used: ${fmtCount(c.agentCount)}; the one used the most: ${agent.name}, ${fmtPct(agent.share, 0)} of all`,
   ];
   return lines.filter(Boolean).join("\n");
 }
@@ -161,8 +169,8 @@ export function parseWords(
     const s = line(given[p]);
     if (fits(s, LINE_CHARS[lang])) lines[p] = s;
   }
-  const badge = line(raw.badge);
-  return { name, why, badge: BADGES.includes(badge) ? badge : DEFAULT_BADGE, lines };
+  const badge = CARD_ICONS.find((icon) => icon === raw.badge) ?? DEFAULT_BADGE;
+  return { name, why, badge, lines };
 }
 
 export async function cardWords(

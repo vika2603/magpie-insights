@@ -1,5 +1,6 @@
 // What a reader can earn on the report card: each achievement is a title to show, and all of them make a wall.
 
+import type { CardIcon } from "../shared/cardIcons";
 import { msg, t } from "../shared/i18n";
 import type { CardPeriod, ReportCard } from "../shared/reportCard";
 import { fmtCount, fmtLarge, fmtPct } from "./format";
@@ -22,7 +23,7 @@ interface Rule {
   id: AchievementId;
   /** Marked with msg(); pass through t() where shown. */
   name: string;
-  badge: string;
+  badge: CardIcon;
   value(c: ReportCard): number;
   /** What `value` has to reach, by the time the card covers: a habit's share stays, a count grows with the time. */
   goals: Record<CardPeriod, number>;
@@ -52,7 +53,7 @@ const RULES: readonly Rule[] = [
     id: "night",
     habit: true,
     name: msg("Night owl"),
-    badge: "🦉",
+    badge: "owl",
     value: (c) => during(c, 0, 5),
     goals: same(0.2),
     why: (c) => [
@@ -65,7 +66,7 @@ const RULES: readonly Rule[] = [
     id: "early",
     habit: true,
     name: msg("Early bird"),
-    badge: "🌅",
+    badge: "sunrise",
     value: (c) => during(c, 5, 9),
     goals: same(0.2),
     why: (c) => [
@@ -77,7 +78,7 @@ const RULES: readonly Rule[] = [
   {
     id: "foreman",
     name: msg("The foreman"),
-    badge: "👷",
+    badge: "helmet",
     value: (c) => c.subagents,
     goals: { "7d": 30, "30d": 100, all: 300 },
     why: (c) => [
@@ -90,7 +91,7 @@ const RULES: readonly Rule[] = [
   {
     id: "sleepless",
     name: msg("Never sleeps"),
-    badge: "🤖",
+    badge: "loop",
     value: (c) => c.longestDay,
     goals: same(20),
     why: (c) => [
@@ -104,7 +105,7 @@ const RULES: readonly Rule[] = [
     id: "weekend",
     habit: true,
     name: msg("Weekend warrior"),
-    badge: "🏖️",
+    badge: "umbrella",
     value: (c) => share(c, c.weekendCalls),
     goals: same(0.35),
     why: (c) => [
@@ -116,7 +117,7 @@ const RULES: readonly Rule[] = [
   {
     id: "limits",
     name: msg("Limit regular"),
-    badge: "💥",
+    badge: "gauge",
     value: (c) => c.limits,
     goals: { "7d": 3, "30d": 8, all: 15 },
     why: (c) => [
@@ -129,7 +130,7 @@ const RULES: readonly Rule[] = [
   {
     id: "marathon",
     name: msg("Chatterbox"),
-    badge: "🏃",
+    badge: "chat",
     value: (c) => c.longestSession,
     goals: { "7d": 500, "30d": 1000, all: 3000 },
     why: (c) => [
@@ -142,7 +143,7 @@ const RULES: readonly Rule[] = [
   {
     id: "streak",
     name: msg("Perfect attendance"),
-    badge: "🔥",
+    badge: "medal",
     value: (c) => c.streak,
     goals: { "7d": 7, "30d": 21, all: 30 },
     why: (c) => [
@@ -155,7 +156,7 @@ const RULES: readonly Rule[] = [
   {
     id: "whale",
     name: msg("Big spender"),
-    badge: "💎",
+    badge: "diamond",
     value: (c) => c.cost,
     goals: { "7d": 200, "30d": 1000, all: 5000 },
     why: (c) => [
@@ -168,7 +169,7 @@ const RULES: readonly Rule[] = [
   {
     id: "tokens",
     name: msg("Token shredder"),
-    badge: "🌋",
+    badge: "shredder",
     value: (c) => c.tokens,
     goals: { "7d": 5e8, "30d": 2e9, all: 1e10 },
     why: (c) => [
@@ -180,7 +181,7 @@ const RULES: readonly Rule[] = [
   {
     id: "models",
     name: msg("Model collector"),
-    badge: "🧩",
+    badge: "stamp",
     value: (c) => c.modelCount,
     goals: { "7d": 6, "30d": 12, all: 20 },
     why: (c) => [
@@ -194,7 +195,7 @@ const RULES: readonly Rule[] = [
     id: "cache",
     habit: true,
     name: msg("Penny pincher"),
-    badge: "⚡",
+    badge: "piggy",
     value: (c) => c.cacheHit ?? 0,
     goals: same(0.9),
     why: (c) => [
@@ -208,7 +209,7 @@ const RULES: readonly Rule[] = [
 export interface Achievement {
   id: AchievementId;
   name: string;
-  badge: string;
+  badge: CardIcon;
   earned: boolean;
   /** 0–1 of the way to the goal. */
   progress: number;
@@ -261,7 +262,7 @@ export function titleOf(
     earned.find((a) => a.id === picked) ??
     earned[0] ?? {
       name: t("Slow and steady"),
-      badge: "🌱",
+      badge: "sprout",
       why: [
         t("{n} {n:day|days} of work, {r} {r:request|requests}", {
           n: fmtCount(c.activeDays),

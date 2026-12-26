@@ -31,8 +31,11 @@ import { imeKey } from "./Primitives";
 /** Marked with msg(); pass through t() where shown. */
 const PAGE_NAMES: Record<PageId, string> = {
   cover: msg("Cover"),
+  project: msg("Main project"),
+  repeat: msg("On repeat"),
   night: msg("Latest night"),
   models: msg("Models"),
+  partner: msg("Go-to agent"),
   day: msg("Hardest day"),
   calendar: msg("Calendar"),
   words: msg("Written"),
@@ -103,6 +106,24 @@ type Panel = "" | "scope" | "ground" | "words" | "save";
 
 const fileName = (page: PageId | "all"): string => `magpie-insights-${page}`;
 
+/** The picture behind the words, out of focus over the whole room. Two sheets take turns, so that one fades into the next. */
+function Sky({ url }: { url: string }) {
+  const [sheets, setSheets] = useState({ urls: ["", ""], top: 0 });
+  if ((sheets.urls[sheets.top] || "") !== url) {
+    const top = 1 - sheets.top;
+    const urls = [...sheets.urls];
+    urls[top] = url;
+    setSheets({ urls, top });
+  }
+  return sheets.urls.map((u, i) => (
+    <div
+      key={i}
+      className={`rcard-sky${i === sheets.top && u ? " on" : ""}`}
+      style={u ? { background: `center / cover url("${u}")` } : undefined}
+    />
+  ));
+}
+
 /** Words to choose from, the chosen one underlined. */
 function Choices<T extends string>({
   label,
@@ -145,6 +166,7 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
   const [wish, setWish] = useState("");
   const [painting, setPainting] = useState(false);
   const [money, setMoney] = useState(true);
+  const [names, setNames] = useState(true);
   const [picked, setPicked] = useState<AchievementId | "">("");
   const [turn, setTurn] = useState(0);
   const [writer, setWriter] = useState<Writer>("here");
@@ -156,7 +178,9 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
   const [panel, setPanel] = useState<Panel>("");
   const [sound, setSound] = useState(() => !wasSilent());
   const music = useRef<Music | null>(null);
+  const hiddenRef = useRef(false);
   const [quiet, setQuiet] = useState(true);
+  const [held, setHeld] = useState(false);
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
   const given = useRef<string[]>([]);
   const asked = useRef<AbortController | null>(null);
@@ -186,7 +210,7 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
   const keyName = keys.find((k) => k.id === keyId)?.name ?? "";
   let owner: Owner = null;
   if (keyId) owner = named ? keyName.slice(0, 24) : "";
-  const look = { money, skin, owner };
+  const look = { money, skin, owner, names };
 
   const card = answer?.card.calls ? answer.card : null;
   const pages = card ? pagesOf(card) : [];
@@ -205,6 +229,8 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
       music.current = null;
     };
   }, [card, sound]);
+  /** Whether there are pictures that name projects or sessions. */
+  const naming = pages.includes("project") || pages.includes("repeat");
   const gone = pages.length ? pages.indexOf(shown) / (pages.length - 1) : 0;
   useEffect(() => music.current?.fill(gone), [gone, card, sound]);
 
@@ -226,7 +252,8 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
     setPlaying(true);
   };
 
-  const running = playing && Boolean(card) && !writing && !painting;
+  // What the reader points at stays, until the mouse has rested for a while.
+  const running = playing && Boolean(card) && !writing && !painting && !(held && !quiet);
   const stepRef = useRef(step);
   stepRef.current = step;
   useEffect(() => {
@@ -280,9 +307,22 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
+  // A touch while the controls are gone brings them back and does nothing else; a mouse has moved before it clicks.
+  const woke = useRef(false);
+  const onAnyPress = (e: React.PointerEvent) => {
+    woke.current = hiddenRef.current && e.pointerType !== "mouse";
+  };
+
   /** What a click anywhere does first: the deck stops playing, and a panel closes by a click outside it. */
   const onAnyClick = (e: React.MouseEvent) => {
     music.current?.wake();
+    if (woke.current) {
+      woke.current = false;
+      e.stopPropagation();
+      e.preventDefault();
+      setPlaying(false);
+      return;
+    }
     const at = e.target as Element;
     if (!at.closest(".rcard-play, .rcard-sound")) setPlaying(false);
     if (!at.closest(".rcard-panel, [aria-expanded]")) setPanel("");
@@ -419,7 +459,8 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
   ];
   const timeName = times.find(([id]) => id === period)?.[1];
   // Without a mouse to move, a tap brings the controls back, which stops the deck: they stay while it rests.
-  const hidden = quiet && !panel && !note && Boolean(card) && (playing || matchMedia("(hover: hover)").matches);
+  const hidden = quiet && !panel && Boolean(card) && (playing || matchMedia("(hover: hover)").matches);
+  hiddenRef.current = hidden;
 
   return (
     <div
@@ -430,11 +471,12 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
       aria-label={t("Your report card")}
       tabIndex={-1}
       style={{ "--rcard-a": skin.from, "--rcard-b": skin.to } as React.CSSProperties}
+      onPointerDownCapture={onAnyPress}
       onClickCapture={onAnyClick}
       onPointerMove={wake}
       onPointerDown={wake}
     >
-      {skin.thumb && <div className="rcard-sky" style={{ background: groundOf(skin) }} />}
+      <Sky url={skin.thumb ?? ""} />
 
       <header className="rcard-top">
         <div className="rcard-marks">
@@ -527,6 +569,15 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
               else if (p === "wall") music.current?.cue("wall", earned.length);
               else if (p !== "cover") music.current?.cue("turn");
             }}
+            onPoint={(spot) => {
+              setHeld(Boolean(spot));
+              if (spot?.level !== undefined) music.current?.cue("point", spot.level);
+            }}
+            onAct={(act) => {
+              if (act.to === "line") return setTurn(turn + 1);
+              if (act.to === "title") setPicked(act.id);
+              setPage(act.to === "title" ? "card" : "wall");
+            }}
             onStep={turnBy}
           />
           <button type="button" className="rcard-turn" onClick={() => turnBy(1)} aria-label={t("Next picture")}>
@@ -550,18 +601,25 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
             </button>
             {panel === "ground" && (
               <div className="rcard-panel">
-                <div className="rcard-skins" role="group" aria-label={t("Background")}>
-                  {[...pictures, ...SKINS].map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      aria-pressed={s.id === skin.id}
-                      aria-label={t(s.name)}
-                      title={t(s.name)}
-                      style={{ background: groundOf(s) }}
-                      onClick={() => setSkin(s)}
-                    />
-                  ))}
+                <div role="group" aria-label={t("Background")}>
+                  {[pictures, SKINS].map(
+                    (row) =>
+                      row.length > 0 && (
+                        <div key={row[0].id} className="rcard-skins">
+                          {row.map((s) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              aria-pressed={s.id === skin.id}
+                              aria-label={t(s.name)}
+                              title={t(s.name)}
+                              style={{ background: groundOf(s) }}
+                              onClick={() => setSkin(s)}
+                            />
+                          ))}
+                        </div>
+                      ),
+                  )}
                 </div>
                 <input
                   type="range"
@@ -693,6 +751,16 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
           <button type="button" aria-pressed={money} onClick={() => setMoney(!money)}>
             {t("Costs")}
           </button>
+          {naming && (
+            <button
+              type="button"
+              aria-pressed={names}
+              title={t("Names of projects and sessions")}
+              onClick={() => setNames(!names)}
+            >
+              {t("Names")}
+            </button>
+          )}
           <button type="button" onClick={() => void share("copy")} disabled={!card || sharing}>
             {t("Copy image")}
           </button>
@@ -714,10 +782,11 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
                   onSelect={(how: Sharing) => void share(how)}
                 />
                 <p>
-                  {named && keyId
-                    ? t("The pictures name this key, but no account, project or session.")
-                    : t("The pictures name no account, project, key or session.")}
+                  {naming && names
+                    ? t("The pictures of projects and sessions carry their names. Names leaves them out.")
+                    : t("The pictures name no account, project or session.")}
                 </p>
+                {named && keyId && <p>{t("They carry the name of this key.")}</p>}
               </div>
             )}
           </div>
