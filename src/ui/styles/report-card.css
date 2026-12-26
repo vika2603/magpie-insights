@@ -598,7 +598,9 @@
     max-height: calc(100dvh - 24px);
   }
   .rcard-panel-down {
+    left: 0;
     max-height: calc(100dvh - 80px);
+    translate: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
