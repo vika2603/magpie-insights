@@ -197,6 +197,17 @@
   color: var(--muted);
   line-height: 1.45;
 }
+.cfg-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.cfg-link:hover {
+  text-decoration: underline;
+}
 
 .cfg-key-meta {
   display: flex;

@@ -10,6 +10,8 @@
 
 需要 magpie 0.1.2836 或更高版本。
 
+**[在 magpie 中打开洞察](https://usemagpie.ai/p/magpie-insights)**，点击「安装」；也可以运行命令：
+
 ```sh
 magpie plugin add magpie-insights
 ```

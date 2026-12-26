@@ -23,6 +23,28 @@ function SourceLabel({ src }: { src: ConfigSource | undefined }) {
   );
 }
 
+/** This plugin's npm name, by which magpie opens its sheet. */
+const PACKAGE = "magpie-insights";
+
+/** Opens the plugin's sheet in magpie, where its like button is. Only magpie's window can open it. */
+function LikeRow() {
+  const [failed, setFailed] = useState(false);
+  if (window.parent === window) return null;
+  const openSheet = () => {
+    setFailed(false);
+    callMagpie("plugin.open", { name: PACKAGE }, { secret: false }).catch(() => setFailed(true));
+  };
+  return (
+    <p className="cfg-help">
+      {t("If Insights is useful to you, a like in magpie helps others find it.")}{" "}
+      <button type="button" className="cfg-link" onClick={openSheet}>
+        {t("Open its page in magpie")}
+      </button>
+      {failed && <span role="status"> {t("magpie didn't open it. Look for Insights on magpie's Plugins page.")}</span>}
+    </p>
+  );
+}
+
 /** The service restarted with another token, and the transport loads the page again for the new one. */
 const tokenExpired = (e: unknown): boolean => e instanceof HttpError && e.code === "token_expired";
 
@@ -700,6 +722,8 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             )}
           </p>
         )}
+
+        <LikeRow />
 
         <div className="cfg-foot">
           {viaMagpie ? (

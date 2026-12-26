@@ -1012,6 +1012,11 @@ export const ZH: Record<string, string> = {
   "magpie's window did not answer": "magpie 窗口没有响应",
   "Settings cannot be saved from this page here; change the plugin's options on magpie's Plugins page.":
     "这里无法从本页保存设置，请在 magpie 的插件页修改本插件的选项。",
+  "If Insights is useful to you, a like in magpie helps others find it.":
+    "如果洞察对你有用，欢迎在 magpie 里点个赞，方便更多人找到它。",
+  "Open its page in magpie": "在 magpie 中打开插件详情",
+  "magpie didn't open it. Look for Insights on magpie's Plugins page.":
+    "magpie 未能打开，请在 magpie 的插件页中查找洞察。",
   "Saved. magpie starts the plugin again with these settings…": "已保存，magpie 正在用新设置重启插件…",
   "In this browser the page reaches the plugin only by loading again, so the settings are saved through magpie as the plugin's options; magpie starts the plugin again to apply them, which briefly restarts its other plugins too.":
     "在这个浏览器里，页面只能通过重新加载访问插件服务，所以设置会经 magpie 保存为插件选项；magpie 会重启插件使其生效，期间其他插件也会短暂重启。",

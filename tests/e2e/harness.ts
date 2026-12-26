@@ -625,7 +625,8 @@ const setUp = async (): Promise<void> => {
       const ext = hostPage.searchParams.get("ext") === "1" ? "&ext=1" : "";
       // `bridge=1`: magpie names its origin in the page's address (as `_o`, magpie web only) and answers the
       // page's options.get and options.set, as pluginpages.js does, keeping what was set in window.__sets, and
-      // image.copy and image.save, keeping each picture's size and its centre pixel in window.__images.
+      // image.copy and image.save, keeping each picture's size and its centre pixel in window.__images. It answers
+      // plugin.open too, keeping the names in window.__opened, or refuses it as an older magpie does (__refuseOpen).
       const bridge = hostPage.searchParams.get("bridge") === "1";
       const origin = bridge ? `&_o=${encodeURIComponent(`http://127.0.0.1:${proxyPort}`)}` : "";
       // `view`, `period`, `rows`, `cols`, `mode` and `thread` pass on to the page.
@@ -658,6 +659,12 @@ const setUp = async (): Promise<void> => {
                     corner: [...c.getImageData(2, 2, 1, 1).data] });
                   const result = m.method === "image.save" ? { path: "/Users/someone/Downloads/" + m.params.name + ".png" } : { ok: true };
                   e.source.postMessage({ magpie: 1, id: m.id, result }, "*");
+                  return;
+                }
+                if (m.method === "plugin.open") {
+                  window.__opened = (window.__opened || []).concat([m.params.name]);
+                  const answer = window.__refuseOpen ? { error: "no such call" } : { result: { ok: true } };
+                  e.source.postMessage({ magpie: 1, id: m.id, ...answer }, "*");
                   return;
                 }
                 if (m.method === "options.set") {

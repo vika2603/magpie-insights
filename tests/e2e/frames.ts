@@ -726,6 +726,35 @@ export function registerFramesTests(): void {
     assert.deepEqual(consoleErrors, []);
   });
 
+  test("settings in magpie's window open the plugin's sheet there, and say so when magpie does not open it; outside magpie there is no such link", async () => {
+    harness.blockCrossOriginFetch = false;
+    clearErrors();
+    await setViewport(1280, 900, false);
+    const openSettings = async (sid?: string) => {
+      await evalIn(`document.querySelector("[data-open-settings]").click()`, sid);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".cfg-modal"))`, sid));
+    };
+    await goto(`http://127.0.0.1:${proxyPort}/desktop?bridge=1&view=usage`);
+    const sid = await waitFor(() => frameWhere(`Boolean(document.querySelector("[data-open-settings]"))`), 8000);
+    await openSettings(sid);
+    const said = () => evalIn<string>(`document.querySelector(".cfg-link").parentElement.textContent`, sid);
+
+    await evalIn(`document.querySelector(".cfg-link").click()`, sid);
+    await waitFor(() => evalIn<boolean>(`(window.__opened || []).length === 1`));
+    assert.deepEqual(await evalIn<string[]>(`window.__opened`), ["magpie-insights"]);
+    assert.doesNotMatch(await said(), /didn't open it/);
+
+    await evalIn(`window.__refuseOpen = true`);
+    await evalIn(`document.querySelector(".cfg-link").click()`, sid);
+    await waitFor(async () => /didn't open it/.test(await said()));
+
+    await goto(`http://127.0.0.1:${pluginPort}/?view=usage&lang=en`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-open-settings]"))`));
+    await openSettings();
+    assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".cfg-link"))`), false);
+    assert.deepEqual(pageErrors, []);
+  });
+
   test("a trend whose keys spill into Other is copied as an image too, though Other's id holds a character XML cannot", async () => {
     assert.ok(ledger && cdp);
     harness.blockCrossOriginFetch = false;
