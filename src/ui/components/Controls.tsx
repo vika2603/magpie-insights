@@ -266,6 +266,8 @@ export function NavTabs({
         next = tabsFit(nav, box, head, steps, names);
       }
       setStep(next);
+      // At the same step the effect below does not run, though the tabs may have moved.
+      centreOpenTab(nav);
       markEdges();
     };
     fit();
