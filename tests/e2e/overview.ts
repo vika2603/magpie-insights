@@ -656,8 +656,8 @@ export function registerOverviewTests(): void {
     }
   });
 
-  test("the report card: opened from Overview, it draws all of the records as a picture, leaves the costs out when asked, goes to magpie as an image, and gives the focus back", async () => {
-    assert.ok(cdp);
+  test("the report card: a set of pictures that leaves the costs out when asked, takes its words from this page or from the AI, and goes to magpie one by one, all or as one long picture", async () => {
+    assert.ok(cdp && magpieStub);
     clearErrors();
     await setViewport(1316, 900, false);
     await goto(`http://127.0.0.1:${proxyPort}/desktop?bridge=1&view=overview`);
@@ -665,9 +665,14 @@ export function registerOverviewTests(): void {
     const sid = await waitFor(() => frameWhere(`Boolean(${link})`), 8000);
     const card = `document.querySelector("canvas.report-card-picture")`;
     const label = () => evalIn<string>(`${card}.getAttribute("aria-label")`, sid);
-    await evalIn(`${link}.focus(); ${link}.click()`, sid);
+    const button = (name: string) =>
+      `[...document.querySelectorAll(".report-card button")].find((b) => b.innerText.trim() === ${JSON.stringify(name)})`;
+    const click = (name: string) => evalIn(`${button(name)}.click()`, sid);
+    const next = () => evalIn(`document.querySelector('.report-card [aria-label="Next picture"]').click()`, sid);
+    const said = () => evalIn<string>(`document.querySelector(".report-card-note").innerText`, sid);
+    await evalIn(`${link}.click()`, sid);
     await waitFor(() => evalIn<boolean>(`Boolean(${card})`, sid), 8000);
-    assert.match(await label(), /Worth at API list prices: \$/);
+    assert.match(await label(), /^Report card: .*Worth at API list prices: \$/);
     const inked = `(() => {
       const c = ${card};
       const at = (x, y) => [...c.getContext("2d").getImageData(x, y, 1, 1).data].join();
@@ -675,34 +680,99 @@ export function registerOverviewTests(): void {
     })()`;
     await waitFor(() => evalIn<boolean>(inked, sid));
     await shot("report-card");
-
     await evalIn(`document.querySelector(".report-card input[type=checkbox]").click()`, sid);
     await waitFor(async () => /Tokens: /.test(await label()));
     assert.doesNotMatch(await label(), /\$/);
 
-    await evalIn(`document.querySelector(".report-card .cfg-btn-pri").click()`, sid);
-    await waitFor(() => evalIn<boolean>(`window.__images.length === 1`));
-    const [image] = await evalIn<{ method: string; type: string; w: number; h: number }[]>(`window.__images`);
-    assert.deepEqual([image.method, image.type, image.w, image.h], ["image.copy", "image/png", 1080, 1440]);
-    await waitFor(() =>
-      evalIn<boolean>(`document.querySelector(".report-card [role=status]").innerText === "Copied as an image"`, sid),
-    );
+    // Each picture has words of its own, and going on from the last one comes back to the first.
+    const seen: string[] = [];
+    do {
+      seen.push(await label());
+      await next();
+      await waitFor(async () => (await label()) !== seen.at(-1));
+    } while ((await label()) !== seen[0] && seen.length < 12);
+    assert.ok(seen.length >= 6, seen.join("\n"));
+    assert.match(seen.at(-1) ?? "", /^Achievements: /);
+    assert.doesNotMatch(seen.join("\n"), /\$/);
 
-    // On a page of its own, where a script may move the focus: the page's shortcuts wait while the card is open.
-    await goto(hubUrl("view=overview&lang=en"));
-    await waitFor(() => evalIn<boolean>(`Boolean(${link})`));
-    await evalIn(`${link}.focus(); ${link}.click()`);
-    await waitFor(() => evalIn<boolean>(`Boolean(${card})`), 8000);
+    // Nothing goes to a model before the reader asks; a line with a figure it was not told is this page's own.
+    const calls = magpieStub.chatCalls;
+    await click("By AI");
+    await waitFor(() => evalIn<boolean>(`Boolean(${button("Have the AI write")})`, sid));
+    assert.equal(magpieStub.chatCalls, calls);
+    await click("Have the AI write");
+    await waitFor(async () => (await label()).includes("Queue Whisperer"));
+    assert.equal(magpieStub.chatCalls, calls + 1);
+    const written: string[] = [];
+    for (const _ of seen) {
+      written.push(await label());
+      await next();
+      await waitFor(async () => (await label()) !== written.at(-1));
+    }
+    assert.ok(written.includes("Written: Shelves are filling up."), written.join("\n"));
+    assert.doesNotMatch(written.join("\n"), /99%/);
+    await click("Offline");
+    await waitFor(async () => !(await label()).includes("Queue Whisperer"));
+
+    type Sent = { method: string; type: string; w: number; h: number };
+    const sent = async (n: number): Promise<Sent[]> => {
+      await waitFor(() => evalIn<boolean>(`window.__images.length >= ${n}`), 15_000);
+      return evalIn<Sent[]>(`window.__images`);
+    };
+    await click("Copy image");
+    const [copied] = await sent(1);
+    assert.deepEqual([copied.method, copied.type, copied.w, copied.h], ["image.copy", "image/png", 1080, 1440]);
+    await waitFor(async () => (await said()) === "Copied as an image");
+    await click(`Save all ${seen.length}`);
+    await sent(1 + seen.length);
+    await waitFor(async () => (await said()) === `Saved ${seen.length} pictures`);
+    await click("Save as one long picture");
+    const long = (await sent(2 + seen.length)).at(-1);
+    assert.deepEqual([long?.method, long?.w, long?.h], ["image.save", 1080, 1440 * seen.length]);
+    assert.deepEqual([...pageErrors, ...consoleErrors], []);
+  });
+
+  test("the report card's dialog: it holds the focus and the page's shortcuts wait, the arrow keys turn its pictures, Escape gives the focus back, and it fits a phone", async () => {
+    assert.ok(cdp);
+    clearErrors();
+    const link = `[...document.querySelectorAll(".hub-now-row .hub-link")].find((b) => b.innerText.includes("Your report card"))`;
+    const card = `document.querySelector("canvas.report-card-picture")`;
+    const open = async () => {
+      await goto(hubUrl("view=overview&lang=en"));
+      await waitFor(() => evalIn<boolean>(`Boolean(${link})`));
+      await evalIn(`${link}.focus(); ${link}.click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(${card})`), 8000);
+    };
+    await setViewport(1316, 900, false);
+    await open();
     assert.equal(await evalIn<boolean>(`Boolean(document.activeElement.closest(".report-card"))`), true);
     const press = (key: string) =>
       evalIn(
         `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, bubbles: true }))`,
       );
+    const label = () => evalIn<string>(`${card}.getAttribute("aria-label")`);
+    await press("ArrowLeft");
+    await waitFor(async () => (await label()).startsWith("Achievements: "));
+    await press("ArrowRight");
+    await waitFor(async () => (await label()).startsWith("Report card: "));
     await press("2");
     await press("Escape");
     await waitFor(() => evalIn<boolean>(`!document.querySelector(".report-card")`));
     await waitFor(() => evalIn<boolean>(`document.activeElement === ${link}`));
     assert.equal(await evalIn<boolean>(hubShown), true, "a shortcut left Overview behind the card");
+
+    await setViewport(390, 844, true);
+    await open();
+    const over = await evalIn<number[]>(`(() => {
+      const m = document.querySelector(".report-card");
+      return [document.documentElement.scrollWidth - innerWidth, m.scrollWidth - m.clientWidth];
+    })()`);
+    assert.deepEqual(
+      over.map((n) => n > 0),
+      [false, false],
+    );
+    await shot("report-card-phone");
+    await setViewport(1316, 900, false);
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 }

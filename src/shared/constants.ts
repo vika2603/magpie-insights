@@ -51,10 +51,13 @@ export const WRITE_FORMATS: readonly string[] = [
   "resolve",
   "review",
   "analysis-tab",
+  "card-words",
 ];
 
 /** The chat the automatic review's requests are of (chatSession), which has no thread. */
 export const REVIEW_CHAT = "review";
+/** The chat of the requests for a report card's words. */
+export const CARD_CHAT = "report-card";
 
 /** How long the page offers Undo for a deleted AI chat. */
 export const AI_UNDO_DELETE_MS = 6000;

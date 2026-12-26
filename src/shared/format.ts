@@ -26,6 +26,15 @@ export function fmtCompact(n: number | null | undefined): string {
   return String(Math.round(v));
 }
 
+/** A large count in the units of the reader's language: thousands, or ten thousands in Chinese. */
+export function fmtLarge(n: number): string {
+  if (currentLang() !== "zh") return fmtCompact(n);
+  const short = (v: number) => (v >= 100 ? fmtCount(v) : String(Math.round(v * 10) / 10));
+  if (n >= 1e8) return t("{n} hundred million", { n: short(n / 1e8) });
+  if (n >= 1e4) return t("{n} ten thousand", { n: short(n / 1e4) });
+  return fmtCount(n);
+}
+
 /**
  * A count of tokens as models' windows are named: 200K, 128K for 131,072, 1M for 1,000,000 or 1,048,576, 1.05M. A
  * power of two counts in binary thousands, as windows of 2^n tokens are named.

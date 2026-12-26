@@ -4,11 +4,12 @@ import { createHash } from "node:crypto";
 import type { AccountNames } from "../shared/accountNames.ts";
 import type { CacheLoss } from "../shared/cacheLoss.ts";
 import type { ViewId } from "../shared/constants.ts";
-import { FILTERS, REVIEW_CHAT, VIEW_IDS } from "../shared/constants.ts";
+import { CARD_CHAT, FILTERS, REVIEW_CHAT, VIEW_IDS } from "../shared/constants.ts";
 import { fmtRangeName } from "../shared/format.ts";
 import type { HubData } from "../shared/hub.ts";
-import { currentLang, localeTag, t } from "../shared/i18n.ts";
+import { currentLang, localeTag, msg, t } from "../shared/i18n.ts";
 import { resolveView, viewDataKey } from "../shared/params.ts";
+import { CARD_PERIODS, type CardAnswer, type CardPeriod, type ReportCard, WORD_STYLES } from "../shared/reportCard.ts";
 import type { RequestContent } from "../shared/requestContent.ts";
 import { chatSession } from "../shared/session.ts";
 import type {
@@ -30,6 +31,7 @@ import type {
 } from "../shared/types.ts";
 import { buildViewportContext } from "../shared/viewport.ts";
 import type { DayOption, FailuresData } from "../shared/views.ts";
+import { cardWords } from "./ai/cardWords.ts";
 import { factsOf, modelEntries } from "./ai/context.ts";
 import type { AiThread, IncomingImage } from "./ai/index.ts";
 import {
@@ -141,6 +143,7 @@ export type OpName =
   | "agents"
   | "losses"
   | "card"
+  | "words"
   | "dashboard"
   | "settings"
   | "test-settings"
@@ -377,7 +380,10 @@ export function createOps(options: OpsOptions): Ops {
   const showText = (): boolean => configStore?.effective().conversation !== "off";
   const sources = { ...defaultSessionSources(magpieBin), ...options.sessions };
   const sessions = createMagpieSessions({ bin: sources.bin, magpie });
-  const chatTitle = (id: string): string => (id === REVIEW_CHAT ? t("Automatic review") : aiStore.titleOf(id));
+  const chatTitle = (id: string): string => {
+    if (id === REVIEW_CHAT) return t("Automatic review");
+    return id === CARD_CHAT ? t("Report card") : aiStore.titleOf(id);
+  };
   const sessionsSource = { sessions, showText, chatTitle, asked: createAskedReader() };
   const index = new RecordingIndex(sources.recordings);
   const readSession = createSessionReader({ magpie, ledger: () => ledger, sources, index, ...sessionsSource });
@@ -597,6 +603,22 @@ export function createOps(options: OpsOptions): Ops {
     found.catch(() => lossCache.delete(key));
     return found;
   };
+
+  const cardCache = new Map<CardPeriod, { ledger: Ledger; at: number; found: Promise<ReportCard> }>();
+  const cardOf = (period: CardPeriod): Promise<ReportCard> => {
+    const now = Date.now();
+    const hit = cardCache.get(period);
+    if (hit?.ledger === ledger && now - hit.at < LOSS_TTL_MS) return hit.found;
+    const range = new URLSearchParams({ period });
+    const { win } = viewContext(magpie, ledger, range, now);
+    const from = ledger;
+    const found = losses(range).then(({ lost }) => reportCard(from, period, win, lost));
+    cardCache.set(period, { ledger, at: now, found });
+    found.catch(() => cardCache.delete(period));
+    return found;
+  };
+  const periodOf = (input: OpInput): CardPeriod => CARD_PERIODS.find((p) => p === arg(input, "period")) ?? "all";
+  const unread = (): string => t("The records are still being read from magpie. Try again in a moment.");
 
   const table: Record<OpName, Operation> = {
     // A sync asks for everything afresh, whatever the page holds.
@@ -871,10 +893,29 @@ export function createOps(options: OpsOptions): Ops {
     // What the range's sessions paid to send again what a cache had held.
     losses: async ({ q }) => ok(await losses(q)),
 
-    card: async () => {
-      if (!ledger.ready)
-        return ok({ error: t("The records are still being read from magpie. Try again in a moment.") }, 409);
-      return ok(await reportCard(ledger, (await losses(new URLSearchParams("period=all"))).lost));
+    card: async (input) => {
+      if (!ledger.ready) return ok({ error: unread() }, 409);
+      const [card, models] = await Promise.all([cardOf(periodOf(input)), magpie.models().catch(() => [])]);
+      return ok({ card, model: models.length ? pickDefaultModel(models, aiModel) : "" } satisfies CardAnswer);
+    },
+
+    // Has the AI write the words of a card: a request the reader asked for, of the card's figures only.
+    words: async (input) => {
+      if (!ledger.ready) return ok({ error: unread() }, 409);
+      const style = WORD_STYLES.find((s) => s === arg(input, "style")) ?? "praise";
+      const avoid = Array.isArray(input.body?.avoid) ? input.body.avoid.map(str) : [];
+      try {
+        const models = await magpie.models();
+        if (!models.length)
+          throw new TextError(
+            msg("No models are available in magpie. Enable at least one provider or model in magpie first."),
+          );
+        const card = await cardOf(periodOf(input));
+        const money = arg(input, "money") === "1";
+        return ok(await cardWords(magpie, pickDefaultModel(models, aiModel), card, { style, money, avoid }));
+      } catch (e) {
+        return ok({ error: safeErrorMessage(e) }, 502);
+      }
     },
 
     // The figures of a dashboard's query-bound panels, read again with the range and filters the reader set: `panels`

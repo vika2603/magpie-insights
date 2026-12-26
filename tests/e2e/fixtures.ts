@@ -702,6 +702,15 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
           usage: { prompt_tokens: 2000, completion_tokens: 300 },
         };
       }
+      // The words of a report card, one of them with a figure it was not told.
+      if (String(messages?.[0]?.content || "").startsWith("You write the words")) {
+        const lines = { night: "Moonlight on tap.", day: "Ahead of 99% of users.", words: "Shelves are filling up." };
+        return {
+          text: JSON.stringify({ name: "Queue Whisperer", why: "The queue listens.", badge: "🎩", lines }),
+          toolCalls: [],
+          usage: { prompt_tokens: 800, completion_tokens: 120 },
+        };
+      }
       stub.lastMessages = messages || [];
       const last = messages?.at(-1);
       if (last?.role === "user" && Array.isArray(last.content)) {

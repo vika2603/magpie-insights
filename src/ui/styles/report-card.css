@@ -1,15 +1,43 @@
 /* The report card's dialog, on the settings dialog's parts, and its link on Overview */
 .report-card {
-  display: flex;
-  flex-direction: column;
   width: auto;
+  max-width: 764px;
+}
+.report-card-body {
+  display: flex;
+  gap: 20px;
+}
+.report-card-stage {
+  flex: none;
 }
 .report-card-picture {
   display: block;
   aspect-ratio: 3 / 4;
-  width: min(400px, calc(100vw - 80px), (100vh - 250px) * 0.75);
-  margin: 0 auto;
+  width: min(430px, (100vh - 190px) * 0.75);
   border-radius: 14px;
+}
+.report-card-pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  color: var(--fg-2);
+  font-size: 12.5px;
+}
+.report-card-pages button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--pill);
+  color: var(--fg);
+  cursor: pointer;
+}
+.report-card-pages button:hover {
+  background: var(--pill-hover);
 }
 .report-card-wait {
   display: grid;
@@ -20,21 +48,105 @@
   font-size: 12.5px;
   text-align: center;
 }
+.report-card-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  width: 250px;
+}
+.report-card-words {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.report-card-words h3 {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+.report-card-words p {
+  margin: 0;
+}
+.report-card-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.report-card-chip {
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.report-card-chip:hover {
+  background: var(--pill-hover);
+}
+.report-card-chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-ink);
+}
+.report-card-skins {
+  display: flex;
+  gap: 10px;
+}
+.report-card-skins button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 2px solid var(--card);
+  border-radius: 50%;
+  outline: 1.5px solid transparent;
+  cursor: pointer;
+}
+.report-card-skins button[aria-pressed="true"] {
+  outline-color: var(--accent);
+}
+.report-card-skins button:focus-visible {
+  outline: 2px solid var(--fg);
+}
 .report-card-note {
-  min-height: 17px;
-  max-width: 400px;
+  margin: 0;
   overflow-wrap: anywhere;
 }
 .report-card-note.bad {
   color: var(--red-ink);
 }
-.report-card .cfg-foot {
-  margin-top: 6px;
+.report-card-share {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
-.report-card .cfg-foot button {
+.report-card-share button,
+.report-card-words .cfg-btn-sec {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+@media (max-width: 720px) {
+  .report-card-body {
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
+  .report-card-picture {
+    width: min(310px, 100%);
+    margin: 0 auto;
+  }
+  .report-card-side {
+    width: 100%;
+    gap: 12px;
+  }
 }
 .hub-now-row {
   display: flex;

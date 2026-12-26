@@ -1,23 +1,18 @@
-// What stands out in all of the records, for the picture a reader shares (shared/reportCard.ts).
+// What stands out in the records of a time, for the pictures a reader shares (shared/reportCard.ts).
 import { DAY } from "../shared/constants.ts";
-import { addDays } from "../shared/days.ts";
-import type { CardShare, Persona, ReportCard } from "../shared/reportCard.ts";
+import { addDays, localStamp, weekdayOf } from "../shared/days.ts";
+import type { CardPeriod, CardShare, ReportCard } from "../shared/reportCard.ts";
+import type { TimeWindow } from "../shared/types.ts";
 import { CostSum, costInto } from "./cost.ts";
 import type { LedgerReader } from "./ledger.ts";
 import { add, DIMENSIONS, eachRow, emptyAcc, finish, isRequest, isUsage } from "./stats.ts";
 import { HIT_GAP, isLimitHit } from "./views/accountState.ts";
 
-const TOP = 3;
-/** Hours that count as the night, and as the early morning, by their start. */
-const NIGHT = [0, 1, 2, 3, 4];
-const EARLY = [5, 6, 7, 8];
-/** From these on a habit names the reader. */
-const NIGHT_SHARE = 0.2;
-const EARLY_SHARE = 0.25;
-const SUBAGENT_SHARE = 0.4;
-const LIMITS_A_WEEK = 3;
-const STREAK_DAYS = 30;
-const CACHE_HIT = 0.9;
+const TOP = 5;
+/** The hours of the night, from midnight on. */
+const NIGHT_ENDS = 5;
+/** weekdayOf() of Saturday; Sunday follows. */
+const SATURDAY = 5;
 
 class Sum {
   cost = new CostSum();
@@ -29,6 +24,9 @@ const sumIn = <K>(into: Map<K, Sum>, key: K): Sum => {
   if (!s) into.set(key, (s = new Sum()));
   return s;
 };
+
+/** A model by its own name: through whichever provider or group it was asked for, it is the same one. */
+const bareName = (model: string): string => model.slice(model.lastIndexOf("/") + 1);
 
 /** Most of a row of days in a row. */
 function longestStreak(days: readonly string[]): number {
@@ -43,43 +41,47 @@ function longestStreak(days: readonly string[]): number {
   return best;
 }
 
-function personaOf(c: Omit<ReportCard, "persona">, subagentCalls: number): Persona {
-  const calls = c.calls || 1;
-  const during = (hours: readonly number[]) => hours.reduce((sum, h) => sum + c.hours[h], 0) / calls;
-  if (during(NIGHT) >= NIGHT_SHARE) return "night";
-  if (during(EARLY) >= EARLY_SHARE) return "early";
-  if (subagentCalls / calls >= SUBAGENT_SHARE) return "foreman";
-  if (c.activeDays && (c.limits / c.activeDays) * 7 >= LIMITS_A_WEEK) return "limits";
-  if (c.streak >= STREAK_DAYS) return "streak";
-  if ((c.cacheHit ?? 0) >= CACHE_HIT) return "cache";
-  return "steady";
-}
-
-/** `cacheLost`: dollars the cache could have saved over all of the records (cacheLoss.ts). */
-export async function reportCard(ledger: LedgerReader, cacheLost: number): Promise<ReportCard> {
+/** `cacheLost`: dollars the cache could have saved in `win` (cacheLoss.ts). */
+export async function reportCard(
+  ledger: LedgerReader,
+  period: CardPeriod,
+  win: TimeWindow,
+  cacheLost: number,
+): Promise<ReportCard> {
   const acc = emptyAcc();
   const to = [acc];
   const hours = new Array<number>(24).fill(0);
   const days = new Map<string, Sum>();
   const models = new Map<string, Sum>();
-  const agents = new Map<string, Sum>();
   const sessions = new Map<string, Sum & { subagents: Set<string>; agent: string }>();
   const hits = new Map<string, number[]>();
-  let subagentCalls = 0;
+  const hoursOfDay = new Map<string, Set<number>>();
+  const modelNames = new Set<string>();
+  let weekendCalls = 0;
+  const nights = new Map<string, string>();
 
   const table = ledger.rowsFor([]);
-  const first = table.n ? Math.floor(table.t[0] / DAY) : 0;
-  const end = table.n ? table.t[table.n - 1] + 1 : 0;
-  for (let d = first; d * DAY < end; d++) {
-    eachRow(ledger, { start: d * DAY, end: (d + 1) * DAY }, {}, (tb, i) => {
+  const start = table.n ? Math.max(win.start, table.t[0]) : 0;
+  const end = table.n ? Math.min(win.end, table.t[table.n - 1] + 1) : 0;
+  for (let d = Math.floor(start / DAY); d * DAY < end; d++) {
+    eachRow(ledger, { start: Math.max(start, d * DAY), end: Math.min(end, (d + 1) * DAY) }, {}, (tb, i) => {
       if (!isUsage(tb, i)) return;
       add(to, tb, i);
-      const agent = DIMENSIONS.agent.name(tb, i);
-      const sums = [sumIn(days, tb.day.at(i)), sumIn(models, DIMENSIONS.model.name(tb, i)), sumIn(agents, agent)];
+      const day = tb.day.at(i);
+      const sums = [sumIn(days, day), sumIn(models, bareName(DIMENSIONS.model.name(tb, i)))];
+      const model = tb.model.at(i);
+      if (model) modelNames.add(bareName(model));
       const id = tb.session.at(i);
       if (id) {
         let s = sessions.get(id);
-        if (!s) sessions.set(id, (s = Object.assign(new Sum(), { subagents: new Set<string>(), agent })));
+        if (!s)
+          sessions.set(
+            id,
+            (s = Object.assign(new Sum(), {
+              subagents: new Set<string>(),
+              agent: DIMENSIONS.agent.name(tb, i),
+            })),
+          );
         const subagent = tb.subagent.at(i);
         if (subagent) s.subagents.add(subagent);
         sums.push(s);
@@ -91,7 +93,16 @@ export async function reportCard(ledger: LedgerReader, cacheLost: number): Promi
       }
       if (ends) {
         hours[tb.hour[i]]++;
-        if (tb.subagent.at(i)) subagentCalls++;
+        if (tb.hour[i] < NIGHT_ENDS) {
+          const stamp = localStamp(tb.t[i], ledger.clock);
+          const date = stamp.slice(0, 10);
+          const time = stamp.slice(11, 16);
+          if (time > (nights.get(date) ?? "")) nights.set(date, time);
+        }
+        if (weekdayOf(day) >= SATURDAY) weekendCalls++;
+        const seen = hoursOfDay.get(day);
+        if (seen) seen.add(tb.hour[i]);
+        else hoursOfDay.set(day, new Set([tb.hour[i]]));
       }
       if (isLimitHit(tb, i)) {
         const account = DIMENSIONS.account.id(tb, i);
@@ -128,13 +139,15 @@ export async function reportCard(ledger: LedgerReader, cacheLost: number): Promi
     limits += times.filter((t, i) => i === 0 || t - times[i - 1] > HIT_GAP).length;
   }
 
-  const card = {
+  return {
+    period,
     from: active[0]?.[0] ?? "",
     to: active.at(-1)?.[0] ?? "",
     activeDays: active.length,
     streak: longestStreak(active.map(([day]) => day)),
     calls: total.calls,
     tokens: total.tokens,
+    output: total.output,
     cost: total.cost,
     sessions: sessions.size,
     subagents: [...sessions.values()].reduce((n, s) => n + s.subagents.size, 0),
@@ -142,6 +155,13 @@ export async function reportCard(ledger: LedgerReader, cacheLost: number): Promi
     cacheLost,
     hours,
     peakHour: hours.indexOf(Math.max(...hours)),
+    nights: nights.size,
+    latest: [...nights].reduce<ReportCard["latest"]>(
+      (late, [day, time]) => (late && late.time >= time ? late : { day, time }),
+      null,
+    ),
+    weekendCalls,
+    longestDay: Math.max(0, ...[...hoursOfDay.values()].map((x) => x.size)),
     busiest: busiest && {
       day: active.find(([, s]) => s === busiest)?.[0] ?? "",
       cost: busiest.cost.value(),
@@ -153,9 +173,10 @@ export async function reportCard(ledger: LedgerReader, cacheLost: number): Promi
       subagents: costliest.subagents.size,
       agent: costliest.agent,
     },
+    longestSession: [...sessions.values()].reduce((n, s) => Math.max(n, s.calls), 0),
     models: largest(models),
-    agents: largest(agents),
+    days: active.map(([day, s]) => ({ day, calls: s.calls })),
+    modelCount: modelNames.size,
     limits,
   };
-  return { ...card, persona: personaOf(card, subagentCalls) };
 }

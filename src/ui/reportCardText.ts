@@ -1,9 +1,9 @@
 // What the report card says (reportCardImage.ts draws it).
-import { currentLang, msg, t } from "../shared/i18n";
-import type { Persona, ReportCard } from "../shared/reportCard";
-import { fmtAbout, fmtCompact, fmtCount, fmtPct } from "./format";
+import { t } from "../shared/i18n";
+import type { ReportCard } from "../shared/reportCard";
+import { fmtAbout, fmtCount, fmtLarge, fmtPct } from "./format";
 
-/** Where the plugin is installed from, as the picture prints it. */
+/** Where the plugin is installed from, as the pictures print it. */
 export const CARD_LINK = "usemagpie.ai/p/magpie-insights";
 
 export interface CardFigure {
@@ -15,63 +15,23 @@ export interface CardFigure {
 export interface CardText {
   title: string;
   dates: string;
-  persona: string;
-  /** Why the card calls its reader that. */
-  why: string;
   main: CardFigure;
   beside: CardFigure[];
   hours: { title: string; peak: string };
   tiles: CardFigure[];
-  foot: string;
-}
-
-/** Marked with msg(); pass through t() where shown. */
-const PERSONAS: Record<Persona, string> = {
-  night: msg("Night owl"),
-  early: msg("Early bird"),
-  foreman: msg("The foreman"),
-  limits: msg("Limit breaker"),
-  streak: msg("Never skips a day"),
-  cache: msg("Cache master"),
-  steady: msg("Steady hand"),
-};
-
-/** A large count in the units of the reader's language: thousands, or ten thousands in Chinese. */
-export function fmtLarge(n: number): string {
-  if (currentLang() !== "zh") return fmtCompact(n);
-  const short = (v: number) => (v >= 100 ? fmtCount(v) : String(Math.round(v * 10) / 10));
-  if (n >= 1e8) return t("{n} hundred million", { n: short(n / 1e8) });
-  if (n >= 1e4) return t("{n} ten thousand", { n: short(n / 1e4) });
-  return fmtCount(n);
 }
 
 const hourText = (h: number): string => `${String(h).padStart(2, "0")}:00`;
-const dateText = (day: string): string => day.replaceAll("-", ".");
-/** A model by its own name, without the provider or group a routing puts before it. */
-const modelText = (name: string): string => name.slice(name.lastIndexOf("/") + 1);
+export const dateText = (day: string): string => day.replaceAll("-", ".");
 
-function whyText(c: ReportCard): string {
-  const during = (from: number, to: number) =>
-    fmtPct(c.hours.slice(from, to).reduce((sum, n) => sum + n, 0) / (c.calls || 1), 0);
-  switch (c.persona) {
-    case "night":
-      return t("{share} of the requests went out between midnight and 5 a.m.", { share: during(0, 5) });
-    case "early":
-      return t("{share} of the requests went out between 5 and 9 a.m.", { share: during(5, 9) });
-    case "foreman":
-      return t("Too much for one, so {n} subagents pitched in", { n: fmtCount(c.subagents) });
-    case "limits":
-      return t("Hit the limit {n} {n:time|times}, and went on", { n: fmtCount(c.limits) });
-    case "streak":
-      return t("{n} days in a row without a break", { n: fmtCount(c.streak) });
-    case "cache":
-      return t("{share} of the context came from the cache", { share: fmtPct(c.cacheHit) });
-    default:
-      return t("{n} {n:day|days} at work, {r} {r:request|requests}", {
-        n: fmtCount(c.activeDays),
-        r: fmtCount(c.calls),
-      });
-  }
+/** What the card is a card of. */
+export function headText(c: ReportCard): { title: string; dates: string } {
+  const year = c.from.slice(0, 4);
+  let title = t("My time with AI agents");
+  if (c.period === "7d") title = t("My 7 days with AI agents");
+  else if (c.period === "30d") title = t("My 30 days with AI agents");
+  else if (year === c.to.slice(0, 4)) title = t("My {year} with AI agents", { year });
+  return { title, dates: `${dateText(c.from)} – ${dateText(c.to)}` };
 }
 
 /** `money`: whether the picture may show costs. */
@@ -105,7 +65,7 @@ export function cardText(c: ReportCard, money: boolean): CardText {
   if (c.models[0])
     tiles.push({
       label: t("Go-to model"),
-      value: modelText(c.models[0].name),
+      value: c.models[0].name,
       note: c.cost > 0 ? t("{share} of the cost", { share: fmtPct(c.models[0].share, 0) }) : "",
     });
   if (c.cacheHit !== null)
@@ -119,16 +79,11 @@ export function cardText(c: ReportCard, money: boolean): CardText {
     value: t("{n} {n:time|times}", { n: fmtCount(c.limits) }),
     note: c.limits ? t("and went on") : t("plenty left"),
   });
-  const year = c.from.slice(0, 4);
   return {
-    title: year === c.to.slice(0, 4) ? t("My {year} with AI agents", { year }) : t("My time with AI agents"),
-    dates: `${dateText(c.from)} – ${dateText(c.to)}`,
-    persona: t(PERSONAS[c.persona]),
-    why: whyText(c),
+    ...headText(c),
     main: priced ? { label: t("Worth at API list prices"), value: `$${fmtCount(c.cost)}`, note: "" } : tokens,
     beside: priced ? [tokens, calls] : [calls, { label: t("Sessions"), value: fmtCount(c.sessions), note: "" }],
     hours: { title: t("When the work gets done"), peak: t("Busiest at {hour}", { hour: hourText(c.peakHour) }) },
     tiles,
-    foot: t("Made with Insights for magpie"),
   };
 }

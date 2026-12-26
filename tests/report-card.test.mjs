@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
+import { cardFacts, cardWords, parseWords } from "../src/server/ai/cardWords.ts";
 import { Ledger } from "../src/server/ledger.ts";
 import { reportCard } from "../src/server/reportCard.ts";
+import * as serverText from "../src/shared/i18n.ts";
 
 // Days and hours are read by the local clock.
 process.env.TZ = "UTC";
@@ -13,7 +15,10 @@ const DAY = 86_400_000;
 const out = await esbuild.build({
   stdin: {
     contents: `
-      export { cardText, fmtLarge } from "./src/ui/reportCardText.ts";
+      export { cardText } from "./src/ui/reportCardText.ts";
+      export { achievementsOf, titleOf } from "./src/ui/achievements.ts";
+      export { pagesOf, wordsOf } from "./src/ui/cardWords.ts";
+      export { fmtLarge } from "./src/ui/format.ts";
       export { setLangSource, t } from "./src/shared/i18n.ts";`,
     resolveDir: fileURLToPath(new URL("..", import.meta.url)),
     loader: "ts",
@@ -23,16 +28,17 @@ const out = await esbuild.build({
   write: false,
   logLevel: "silent",
 });
-const { cardText, fmtLarge, setLangSource, t } = await import(
+const { achievementsOf, cardText, fmtLarge, pagesOf, setLangSource, t, titleOf, wordsOf } = await import(
   `data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`
 );
 setLangSource(() => "en");
+serverText.setLangSource(() => "en");
 
 let routeId = 0;
 /** A request on day `day` before today's, at `hour` UTC. */
 const row = (day, hour, o = {}) => ({
   route_id: ++routeId,
-  t: new Date(Date.parse("2026-12-10T00:00:00Z") - day * DAY + hour * 3_600_000 + routeId * 1000).toISOString(),
+  t: new Date(Date.parse("2026-12-10T00:00:00Z") - day * DAY + hour * 3_600_000 + (routeId % 600) * 1000).toISOString(),
   provider: "claude",
   providerName: "Secret Relay",
   providerAccount: "someone@example.com",
@@ -51,78 +57,213 @@ const row = (day, hour, o = {}) => ({
   ms: 2000,
   ...o,
 });
+const many = (n, day, hour, o) => Array.from({ length: n }, () => row(day, hour, o));
 
-const cardOf = async (rows, lost = 0) => {
+const EVERY = { start: Number.NEGATIVE_INFINITY, end: Number.POSITIVE_INFINITY };
+const cardOf = async (rows, { lost = 0, period = "all", win = EVERY } = {}) => {
   const ledger = new Ledger({ now: () => NOW, page: async () => ({ rows: [] }) });
   ledger.merge(rows);
   ledger.ready = true;
-  return reportCard(ledger, lost);
+  return reportCard(ledger, period, win, lost);
 };
+const earnedIn = (card, money = true) =>
+  achievementsOf(card, money)
+    .filter((a) => a.earned)
+    .map((a) => a.id);
 
 test("report card: totals, the longest run of days, the costliest session with its subagents, and limits by episode", async () => {
   const limited = { status: 429, err: "rate limit reached", cost: 0, in: 0, out: 0, cache_read: 0, session: "" };
   const card = await cardOf(
     [
       row(9, 10),
-      // Three days in a row, the second the costliest.
+      // Four days in a row, the second the costliest.
       row(5, 10),
       row(4, 10, { session: "big", cost: 20, subagent: "a" }),
       row(4, 10, { session: "big", cost: 20, subagent: "b" }),
       row(4, 11, { session: "big", cost: 2 }),
       row(3, 10, { model: "group/haiku" }),
+      row(3, 10, { model: "other/haiku", cost: 0 }),
       // Two failures within half an hour are one time at the limit; one hours later is another.
-      row(3, 12, limited),
-      row(3, 12, limited),
-      row(3, 18, limited),
+      row(2, 12, limited),
+      row(2, 12, limited),
+      row(2, 18, limited),
     ],
-    7,
+    { lost: 7 },
   );
-  assert.deepEqual([card.activeDays, card.streak, card.sessions, card.subagents], [4, 3, 2, 2]);
+  assert.deepEqual([card.activeDays, card.streak, card.sessions, card.subagents], [5, 4, 2, 2]);
   assert.equal(card.cost, 45);
   assert.deepEqual(card.costliest, { cost: 42, calls: 3, subagents: 2, agent: "Claude Code" });
   assert.deepEqual([card.busiest.cost, card.busiest.calls], [42, 3]);
   assert.equal(card.limits, 2);
   assert.equal(card.cacheLost, 7);
+  assert.equal(card.output, 350);
+  // A model asked for through two groups is one.
+  assert.equal(card.modelCount, 2);
+  assert.deepEqual(
+    card.models.map((m) => [m.name, Math.round(m.share * 45)]),
+    [
+      ["opus", 44],
+      ["haiku", 1],
+    ],
+  );
   assert.equal(
     card.hours.reduce((sum, n) => sum + n, 0),
     card.calls,
   );
+  assert.equal(
+    card.days.reduce((sum, d) => sum + d.calls, 0),
+    card.calls,
+  );
   assert.equal(card.hours[card.peakHour], Math.max(...card.hours));
-  assert.deepEqual([card.models[0].name, Math.round(card.models[0].share * 45)], ["group/opus", 44]);
 });
 
-test("report card: it names no account, provider, key or session, and without costs no amount", async () => {
-  const card = await cardOf([row(2, 10), row(1, 10, { cost: 12 })], 5);
+test("report card: the latest night is the one that went on the longest after midnight, and 5 a.m. is morning", async () => {
+  const card = await cardOf([row(5, 1), row(4, 4), row(4, 2), row(3, 5), row(2, 23)]);
+  assert.equal(card.nights, 2);
+  assert.equal(card.latest.day, "2026-12-06");
+  assert.match(card.latest.time, /^04:/);
+  assert.equal((await cardOf([row(3, 5), row(2, 23)])).latest, null);
+});
+
+test("report card: a card of some days holds those days only", async () => {
+  const rows = [row(20, 10, { cost: 500 }), row(3, 10), row(1, 10)];
+  const card = await cardOf(rows, { period: "7d", win: { start: NOW - 7 * DAY, end: NOW } });
+  assert.deepEqual([card.period, card.calls, card.cost, card.from], ["7d", 2, 2, "2026-12-07"]);
+});
+
+test("report card: it names no account, provider, key or session, and without costs neither an amount nor a sign of one", async () => {
+  const rich = [row(2, 10, { cost: 9000 }), row(1, 10, { cost: 12 })];
+  const card = await cardOf(rich, { lost: 5 });
   const secrets = /secret|someone|relay/i;
   assert.doesNotMatch(JSON.stringify(card), secrets);
-  const shown = JSON.stringify(cardText(card, true));
-  assert.doesNotMatch(shown, secrets);
-  assert.match(shown, /\$13/);
-  assert.match(shown, /"opus"/);
-  assert.doesNotMatch(JSON.stringify(cardText(card, false)), /\$/);
+  assert.doesNotMatch(cardFacts(card, true), secrets);
+  const shown = (money) =>
+    JSON.stringify([
+      cardText(card, money),
+      achievementsOf(card, money),
+      wordsOf(card, { money, picked: "whale", turn: 0 }),
+      cardFacts(card, money),
+    ]);
+  assert.match(shown(true), /\$9,012/);
+  assert.doesNotMatch(shown(false), /\$|spender/i);
 });
 
-test("report card: records without a price or without requests still make a card", async () => {
+test("report card: records without a price or without requests still make a card, with the pictures they have figures for", async () => {
   const free = await cardOf([row(1, 10, { cost: 0, priced: false }), row(1, 11, { cost: 0, priced: false })]);
   assert.equal(free.models[0].share, 1);
   const text = cardText(free, true);
   assert.equal(text.main.label, "Tokens");
-  assert.doesNotMatch(JSON.stringify(text), /\$|NaN|undefined/);
+  const words = wordsOf(free, { money: true, picked: "", turn: 1 });
+  assert.doesNotMatch(JSON.stringify([text, words, achievementsOf(free, true)]), /\$0|NaN|undefined|Infinity/);
+  assert.deepEqual(pagesOf(free), ["card", "models", "day", "calendar", "words", "wall"]);
   const none = await cardOf([]);
-  assert.deepEqual([none.calls, none.from, none.costliest, none.busiest], [0, "", null, null]);
+  assert.deepEqual([none.calls, none.from, none.latest, none.costliest, none.busiest], [0, "", null, null, null]);
 });
 
-test("report card: what stands out most names the reader", async () => {
-  const at = (n, hour, o) => Array.from({ length: n }, (_, i) => row(i, hour, { session: `s${i}`, ...o }));
-  const personaOf = async (rows) => (await cardOf(rows)).persona;
-  // A day apart, so that no run of days is long.
-  const noon = Array.from({ length: 6 }, (_, i) => row(2 * i, 12, { cache_read: 0 }));
-  assert.equal(await personaOf(noon), "steady");
-  assert.equal(await personaOf([...noon, ...at(3, 2)]), "night");
-  assert.equal(await personaOf([...noon, ...at(3, 6)]), "early");
-  assert.equal(await personaOf(at(40, 12, { cache_read: 0 })), "streak");
-  assert.equal(await personaOf([...noon, ...at(6, 12, { subagent: "x", cache_read: 0 })]), "foreman");
-  assert.equal(await personaOf(at(5, 12, { cache_read: 9900 })), "cache");
+test("achievements: a habit takes some requests and days to show, and a goal grows with the time", async () => {
+  assert.equal(earnedIn(await cardOf(many(3, 1, 2))).includes("night"), false, "three requests are no habit");
+  const nights = [1, 3, 5].flatMap((d) => many(20, d, 2));
+  assert.equal(earnedIn(await cardOf(nights)).includes("night"), true);
+  assert.equal(earnedIn(await cardOf(nights.slice(0, 40))).includes("night"), false, "two days are no habit");
+
+  const team = Array.from({ length: 40 }, (_, i) => row(1, 12, { subagent: `s${i}` }));
+  const week = await cardOf(team, { period: "7d", win: { start: NOW - 7 * DAY, end: NOW } });
+  assert.equal(earnedIn(week).includes("foreman"), true);
+  assert.equal(earnedIn(await cardOf(team)).includes("foreman"), false);
+});
+
+test("achievements: a title that was not earned cannot be picked", async () => {
+  const card = await cardOf([1, 3, 5].flatMap((d) => many(20, d, 2)));
+  assert.equal(titleOf(card, true, "cache").name, "Night owl");
+  assert.equal(titleOf(card, true, "foreman").name, "Night owl");
+  assert.equal(titleOf(await cardOf([row(1, 12)]), true, "night").name, "Steady hand");
+});
+
+const PAGES = ["night", "day"];
+const FACTS =
+  "Requests: 228,961; tokens: 38.8B; from midnight to 5 a.m.: 17%\nLatest night: 2026-12-05, requests until 04:37";
+const reply = (o) => JSON.stringify({ name: "Night Shift Boss", why: "Fine work", badge: "🦉", ...o });
+const parse = (o) => parseWords(reply(o), FACTS, PAGES, "en");
+
+test("the AI's words: figures it was told pass, and any other figure, unit or amount is refused", () => {
+  for (const why of [
+    "228,961 requests, no regrets",
+    "38.8B tokens gone",
+    "17% of it by moonlight",
+    "Until 4:37, one job",
+  ])
+    assert.equal(parse({ why })?.why, why);
+  for (const why of [
+    "229,000 requests, no regrets",
+    "38.8M tokens gone",
+    "Ahead of 99% of users",
+    "Thirty-eight billion tokens",
+    "$38 well spent",
+    "17 requests by moonlight",
+  ])
+    assert.equal(parse({ why }), null, why);
+});
+
+test("the AI's words: a picture's line that does not fit is left out, a title that does not fit refuses all", () => {
+  const got = parse({ lines: { night: "Still going at 04:37", day: "512 requests before lunch", wall: "x" } });
+  assert.deepEqual(got.lines, { night: "Still going at 04:37" });
+  assert.equal(parse({ name: "A title that goes on for far too long" }), null);
+  assert.equal(parse({ badge: "<b>" }).badge, "🏅");
+  assert.equal(parseWords("no JSON here", FACTS, PAGES, "en"), null);
+});
+
+test("the AI's words: in Chinese a figure keeps its unit", () => {
+  serverText.setLangSource(() => "zh");
+  const large = serverText.t("{n} hundred million", { n: "388" });
+  const small = serverText.t("{n} ten thousand", { n: "388" });
+  const read = (why) => parseWords(reply({ name: "X", why }), `tokens: ${large}`, [], "zh");
+  assert.ok(read(`${large} token`));
+  assert.equal(read(`${small} token`), null);
+  serverText.setLangSource(() => "en");
+});
+
+test("the AI's words: a refused reply is asked for once more, then given up", async () => {
+  const card = await cardOf([row(2, 3), row(1, 10)]);
+  const magpie = (...replies) => ({
+    asked: [],
+    modelInfo: async () => [],
+    async chatStream(o) {
+      this.asked.push(o);
+      return { text: replies[this.asked.length - 1], toolCalls: [], usage: null };
+    },
+  });
+  const options = { style: "roast", money: false, avoid: ["Old Title"] };
+  const second = magpie(reply({ why: "Beats 99% of users" }), reply({}));
+  const words = await cardWords(second, "m", card, options);
+  assert.deepEqual(
+    [words.name, words.style, words.money, second.asked.length],
+    ["Night Shift Boss", "roast", false, 2],
+  );
+  assert.match(second.asked[0].messages[1].content, /Old Title/);
+  assert.doesNotMatch(second.asked[0].messages[1].content, /\$/);
+  const never = magpie("", "", "");
+  await assert.rejects(cardWords(never, "m", card, options), /nothing that fits/);
+  assert.equal(never.asked.length, 2);
+});
+
+test("the pictures' words: the AI's where it gave them, this page's own for the rest, and none told the costs once those are off", async () => {
+  const card = await cardOf([row(2, 3), row(1, 10)]);
+  const ai = {
+    name: "Moon Boss",
+    badge: "🌙",
+    why: "Fine work",
+    lines: { night: "Moonlight" },
+    style: "roast",
+    period: "all",
+    money: true,
+  };
+  const words = wordsOf(card, { money: true, picked: "", turn: 0, ai });
+  assert.deepEqual([words.name, words.lines.night, words.byAi], ["Moon Boss", "Moonlight", ["card", "night"]]);
+  assert.notEqual(words.lines.day, "");
+  assert.deepEqual(wordsOf(card, { money: false, picked: "", turn: 0, ai }).byAi, []);
+  assert.deepEqual(wordsOf({ ...card, period: "7d" }, { money: true, picked: "", turn: 0, ai }).byAi, []);
+  const own = [0, 1, 2].map((turn) => wordsOf(card, { money: true, picked: "", turn }).lines.night);
+  assert.equal(new Set(own).size, 3, "asking for other lines gives others");
 });
 
 test("report card: large counts read in the units of the reader's language", () => {
