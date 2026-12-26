@@ -1,110 +1,297 @@
-// The report card: what stands out in the records of a time as a set of pictures to copy or save and share. The reader
-// picks the time, the colours, whether costs show and the words, which are made here from the figures unless the
-// reader has the AI write them.
+// The report card: what stands out in the records of a time, of the reader's own or of one gateway key, as a deck of
+// pictures that plays over the whole page and can be copied or saved. The words on them are made here from the figures
+// unless the reader has the AI write them.
+import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { msg, t } from "../../shared/i18n";
-import type { AiWords, CardAnswer, CardPeriod, WordStyle } from "../../shared/reportCard";
+import {
+  type AiWords,
+  ART_THEMES,
+  type ArtTheme,
+  type CardAnswer,
+  type CardArt,
+  type CardPeriod,
+  WISH_CHARS,
+  type WordStyle,
+} from "../../shared/reportCard";
 import { type AchievementId, achievementsOf } from "../achievements";
-import { CARD_H, CARD_W, SKINS, type SkinId } from "../cardPen";
-import { aiWordsFor, type PageId, pagesOf, type Words, wordsOf } from "../cardWords";
+import { type Music, playMusic } from "../cardMusic";
+import { penReady } from "../cardPen";
+import { hueSkin, pictureSkin, SKINS, type Skin } from "../cardSkins";
+import { aiWordsFor, type PageId, pagesOf, wordsOf } from "../cardWords";
 import { shareChart } from "../chartImage";
-import { cardPng, drawLong, drawPage } from "../reportCardImage";
-import { cardText } from "../reportCardText";
+import { cardPng, coverLine, drawLong, drawPage } from "../reportCardImage";
+import { cardText, type Owner } from "../reportCardText";
 import { call, failureMessage } from "../transport";
-import { SegGroup } from "./Controls";
-import { ArrowLeftIcon, ArrowRightIcon, CopyIcon, DownloadIcon, RefreshIcon, SparkleIcon } from "./Icons";
+import { CardDeck, motionReduced } from "./CardDeck";
+import { ArrowLeftIcon, ArrowRightIcon } from "./Icons";
 import { keepTabInside } from "./Popovers";
 import { imeKey } from "./Primitives";
 
 /** Marked with msg(); pass through t() where shown. */
 const PAGE_NAMES: Record<PageId, string> = {
-  card: msg("Report card"),
+  cover: msg("Cover"),
   night: msg("Latest night"),
   models: msg("Models"),
   day: msg("Hardest day"),
   calendar: msg("Calendar"),
   words: msg("Written"),
+  card: msg("Report card"),
   wall: msg("Achievements"),
 };
 
+const STYLE_NAMES: Record<WordStyle, string> = {
+  praise: msg("Praise"),
+  roast: msg("Roast"),
+  wuxia: msg("Wuxia"),
+  review: msg("Performance review"),
+};
+
+const THEME_NAMES: Record<ArtTheme, string> = {
+  neon: msg("Neon city"),
+  ink: msg("Ink wash"),
+  space: msg("Deep space"),
+  sea: msg("Under the sea"),
+  forest: msg("Forest"),
+  pixel: msg("Pixel art"),
+};
+
+/** What the AI made and the pictures the reader brought, kept while the page is open: they took a request or a search. */
+const kept: { pictures: Skin[]; words: Record<string, AiWords> } = { pictures: [], words: {} };
+const MAX_PICTURES = 6;
+
+const SILENT_KEY = "insights-card-silent";
+/** Whether the reader turned the sound off before; magpie's frames may keep no storage, and then it is on. */
+function wasSilent(): boolean {
+  try {
+    return window.localStorage.getItem(SILENT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+function keepSilent(silent: boolean): void {
+  try {
+    if (silent) window.localStorage.setItem(SILENT_KEY, "1");
+    else window.localStorage.removeItem(SILENT_KEY);
+  } catch {
+    /* it holds until the page is loaded again */
+  }
+}
+
+/** Loads a data URL, which the page's policy allows where it allows no other. */
+function imageOf(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(t("This file is no picture the page can show")));
+    img.src = url;
+  });
+}
+
+const groundOf = (s: Skin): string =>
+  s.thumb ? `center / cover url("${s.thumb}")` : `linear-gradient(150deg, ${s.from}, ${s.to})`;
+
+/** How long a picture stays while the deck plays; the bar at the top fills in this time (report-card.css). */
+const HOLD_MS = 5200;
+const NOTE_MS = 5000;
+/** The controls go this long after the reader last moved, so that only the picture is left to look at. */
+const QUIET_MS = 2400;
+
 type Writer = "here" | "ai";
 type Sharing = "copy" | "save" | "each" | "long";
+type Panel = "" | "scope" | "ground" | "words" | "save";
 
-/** The picture's file name; the page's own in the set. */
 const fileName = (page: PageId | "all"): string => `magpie-insights-${page}`;
+
+/** Words to choose from, the chosen one underlined. */
+function Choices<T extends string>({
+  label,
+  items,
+  current,
+  onSelect,
+  column,
+}: {
+  label: string;
+  items: readonly (readonly [T, string])[];
+  current: string;
+  onSelect: (id: T) => void;
+  /** Under one another rather than in a row. */
+  column?: boolean;
+}) {
+  return (
+    <div className={`rcard-choices${column ? " column" : ""}`} role="group" aria-label={label}>
+      {items.map(([id, name]) => (
+        <button key={id} type="button" aria-pressed={id === current} onClick={() => onSelect(id)}>
+          <span>{name}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export function ReportCardModal({ onClose }: { onClose: () => void }) {
   const [period, setPeriod] = useState<CardPeriod>("all");
-  const [answers, setAnswers] = useState<Partial<Record<CardPeriod, CardAnswer>>>({});
+  const [keyId, setKeyId] = useState("");
+  const [named, setNamed] = useState(false);
+  const [answers, setAnswers] = useState<Record<string, CardAnswer>>({});
   const [failed, setFailed] = useState("");
-  const [page, setPage] = useState<PageId>("card");
-  const [skin, setSkin] = useState<SkinId>("night");
+  const [page, setPage] = useState<PageId>("cover");
+  const [playing, setPlaying] = useState(() => !motionReduced());
+  const [run, setRun] = useState(0);
+  const [skin, setSkin] = useState<Skin>(SKINS[0]);
+  const [hue, setHue] = useState(265);
+  const [pictures, setPictures] = useState(kept.pictures);
+  const [theme, setTheme] = useState<ArtTheme>("neon");
+  const [wish, setWish] = useState("");
+  const [painting, setPainting] = useState(false);
   const [money, setMoney] = useState(true);
   const [picked, setPicked] = useState<AchievementId | "">("");
   const [turn, setTurn] = useState(0);
   const [writer, setWriter] = useState<Writer>("here");
   const [style, setStyle] = useState<WordStyle>("praise");
-  const [written, setWritten] = useState<AiWords | null>(null);
+  const [written, setWritten] = useState(kept.words);
   const [writing, setWriting] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [copied, setCopied] = useState(0);
+  const [panel, setPanel] = useState<Panel>("");
+  const [sound, setSound] = useState(() => !wasSilent());
+  const music = useRef<Music | null>(null);
+  const [quiet, setQuiet] = useState(true);
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
   const given = useRef<string[]>([]);
   const asked = useRef<AbortController | null>(null);
-  const backdrop = useRef<HTMLDivElement | null>(null);
-  const box = useRef<HTMLDivElement | null>(null);
-  const canvas = useRef<HTMLCanvasElement | null>(null);
+  const painted = useRef<AbortController | null>(null);
+  const file = useRef<HTMLInputElement | null>(null);
+  const stage = useRef<HTMLDivElement | null>(null);
+  const still = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const answer = answers[period];
+  const scope = `${period}|${keyId}`;
+  const answer = answers[scope];
   const known = Boolean(answer);
   useEffect(() => {
     if (known) return;
     setFailed("");
     const ac = new AbortController();
-    call<CardAnswer>("report-card", { period }, { signal: ac.signal }).then(
-      (a) => setAnswers((prev) => ({ ...prev, [period]: a })),
+    call<CardAnswer>("report-card", { period, key: keyId }, { signal: ac.signal }).then(
+      (a) => setAnswers((prev) => ({ ...prev, [`${period}|${keyId}`]: a })),
       (e) => {
         if (!ac.signal.aborted) setFailed(failureMessage(e));
       },
     );
     return () => ac.abort();
-  }, [period, known]);
+  }, [period, keyId, known]);
+
+  // The keys stay to pick from while another card is being added up.
+  const keys = (answer ?? Object.values(answers)[0])?.keys ?? [];
+  const keyName = keys.find((k) => k.id === keyId)?.name ?? "";
+  let owner: Owner = null;
+  if (keyId) owner = named ? keyName.slice(0, 24) : "";
+  const look = { money, skin, owner };
 
   const card = answer?.card.calls ? answer.card : null;
   const pages = card ? pagesOf(card) : [];
-  const shown: PageId = pages.includes(page) ? page : "card";
-  const ai = card && writer === "ai" ? aiWordsFor(card, money, written) : null;
+  const shown: PageId = pages.includes(page) ? page : "cover";
+  const last = shown === pages.at(-1);
+  const ai = card && writer === "ai" ? aiWordsFor(card, money, written[scope]) : null;
   const words = card && wordsOf(card, { money, picked, turn, ai });
-  // The words by their text, as wordsOf() makes a new object at each render.
-  const said = JSON.stringify(words);
-  useEffect(() => {
-    if (!card || !canvas.current) return;
-    void drawPage(canvas.current, shown, card, JSON.parse(said) as Words, { money, skin });
-    setNote(null);
-  }, [card, shown, said, money, skin]);
 
-  const step = (by: -1 | 1) => {
+  // The piece is of the card's own hours, so another card starts another.
+  useEffect(() => {
+    if (!card || !sound) return;
+    const playing = playMusic(card);
+    music.current = playing;
+    return () => {
+      playing?.stop();
+      music.current = null;
+    };
+  }, [card, sound]);
+  const gone = pages.length ? pages.indexOf(shown) / (pages.length - 1) : 0;
+  useEffect(() => music.current?.fill(gone), [gone, card, sound]);
+
+  const step = (by: number) => {
     if (pages.length) setPage(pages[(pages.indexOf(shown) + by + pages.length) % pages.length]);
   };
-  const keys = useRef({ onClose, step });
-  keys.current = { onClose, step };
+  /** The reader turned the deck, which then stays where they are. */
+  const turnBy = (by: number) => {
+    setPlaying(false);
+    step(by);
+  };
+  const play = () => {
+    if (playing) return setPlaying(false);
+    if (last) {
+      setPage("cover");
+      setRun(run + 1);
+    }
+    setPanel("");
+    setPlaying(true);
+  };
 
+  const running = playing && Boolean(card) && !writing && !painting;
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  useEffect(() => {
+    if (!running) return;
+    const timer = setTimeout(() => (last ? setPlaying(false) : stepRef.current(1)), HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [running, shown, last]);
+
+  useEffect(() => {
+    if (!note || note.bad) return;
+    const timer = setTimeout(() => setNote(null), NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [note]);
+
+  /** The reader is there: the controls show, until they rest again. */
+  const wake = () => {
+    setQuiet(false);
+    clearTimeout(still.current);
+    still.current = setTimeout(() => setQuiet(true), QUIET_MS);
+  };
+  const live = useRef({ onClose, turnBy, wake, panel });
+  live.current = { onClose, turnBy, wake, panel };
   // A modal dialog, as the settings are: it holds the focus while open and gives it back.
   useEffect(() => {
     const back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    box.current?.focus({ preventScroll: true });
+    stage.current?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !imeKey(e)) keys.current.onClose();
-      else if (e.key === "ArrowLeft") keys.current.step(-1);
-      else if (e.key === "ArrowRight") keys.current.step(1);
-      else if (backdrop.current) keepTabInside(backdrop.current, e);
+      const now = live.current;
+      now.wake();
+      // A field takes the arrow keys itself.
+      const typing = e.target instanceof HTMLInputElement && e.target.type !== "checkbox";
+      if (e.key === "Escape" && !imeKey(e)) {
+        if (now.panel) setPanel("");
+        else now.onClose();
+      } else if (e.key === "ArrowLeft" && !typing) now.turnBy(-1);
+      else if (e.key === "ArrowRight" && !typing) now.turnBy(1);
+      else if (stage.current) keepTabInside(stage.current, e);
+    };
+    const onHide = () => {
+      if (document.hidden) setPlaying(false);
     };
     document.addEventListener("keydown", onKey);
+    document.addEventListener("visibilitychange", onHide);
     return () => {
       document.removeEventListener("keydown", onKey);
+      document.removeEventListener("visibilitychange", onHide);
+      clearTimeout(still.current);
       asked.current?.abort();
+      painted.current?.abort();
       if (back?.isConnected) back.focus({ preventScroll: true });
     };
   }, []);
+
+  /** What a click anywhere does first: the deck stops playing, and a panel closes by a click outside it. */
+  const onAnyClick = (e: React.MouseEvent) => {
+    music.current?.wake();
+    const at = e.target as Element;
+    if (!at.closest(".rcard-play, .rcard-sound")) setPlaying(false);
+    if (!at.closest(".rcard-panel, [aria-expanded]")) setPanel("");
+  };
+
+  /** Shows the picture the new words are on. */
+  const showWords = () => {
+    if (shown === "cover" || shown === "wall") setPage("card");
+  };
 
   const write = async () => {
     const ac = new AbortController();
@@ -112,10 +299,13 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
     setWriting(true);
     setNote(null);
     try {
-      const body = { period, style, money: money ? "1" : "0", avoid: given.current };
+      const body = { period, key: keyId, style, money: money ? "1" : "0", avoid: given.current };
       const w = await call<AiWords>("card-words", {}, { body, signal: ac.signal });
       given.current.push(w.name);
-      setWritten(w);
+      kept.words = { ...kept.words, [scope]: w };
+      setWritten(kept.words);
+      setPanel("");
+      setPage("card");
     } catch (e) {
       if (!ac.signal.aborted) setNote({ text: failureMessage(e), bad: true });
     } finally {
@@ -123,30 +313,71 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
     }
   };
 
+  /** Puts a picture behind the words and keeps it to choose again. */
+  const addPicture = async (url: string, name: string) => {
+    const img = await imageOf(url);
+    const made = pictureSkin(`picture-${Date.now()}`, name, img, img.naturalWidth, img.naturalHeight);
+    if (!made) throw new Error(t("This file is no picture the page can show"));
+    kept.pictures = [made, ...kept.pictures].slice(0, MAX_PICTURES);
+    setPictures(kept.pictures);
+    setSkin(made);
+  };
+  const paint = async () => {
+    const ac = new AbortController();
+    painted.current = ac;
+    setPainting(true);
+    setNote(null);
+    setPanel("");
+    try {
+      const art = await call<CardArt>("card-art", {}, { body: { theme, wish }, signal: ac.signal });
+      if (ac.signal.aborted) return;
+      await addPicture(art.image, msg("Painted by AI"));
+      setNote({ text: art.model ? t("Painted by {model}", { model: art.model }) : t("Painted by AI"), bad: false });
+    } catch (e) {
+      if (!ac.signal.aborted) setNote({ text: failureMessage(e), bad: true });
+    } finally {
+      if (!ac.signal.aborted) setPainting(false);
+    }
+  };
+  const bring = (chosen: File | undefined) => {
+    if (!chosen) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      addPicture(String(reader.result), msg("Your picture")).catch((e: Error) =>
+        setNote({ text: e.message, bad: true }),
+      );
+    };
+    reader.readAsDataURL(chosen);
+  };
+
   const share = async (how: Sharing) => {
-    if (!canvas.current || !card || !words) return;
-    const look = { money, skin };
+    if (!card || !words) return;
     const png = async (from: HTMLCanvasElement) => {
       const blob = await cardPng(from);
       if (!blob) throw new Error(t("The chart could not be drawn as an image"));
       return blob;
     };
     setSharing(true);
+    setPanel("");
     setNote(null);
     try {
+      await penReady();
+      const one = document.createElement("canvas");
       let text = t("Copied as an image");
       if (how === "each") {
-        const one = document.createElement("canvas");
         for (const p of pages) {
-          await drawPage(one, p, card, words, look);
+          drawPage(one, p, card, words, look);
           await shareChart(await png(one), true, fileName(p));
         }
         text = t("Saved {n} pictures", { n: pages.length });
       } else {
-        const from = how === "long" ? await drawLong(pages, card, words, look) : canvas.current;
-        const path = await shareChart(await png(from), how !== "copy", fileName(how === "long" ? "all" : shown));
+        const long = how === "long" && drawLong(pages, card, words, look);
+        if (!long) drawPage(one, shown, card, words, look);
+        const path = await shareChart(await png(long || one), how !== "copy", fileName(long ? "all" : shown));
         if (how !== "copy") text = path ? t("Saved to {path}", { path }) : t("Saved as an image");
       }
+      setCopied((n) => n + 1);
+      music.current?.cue("copy");
       setNote({ text, bad: false });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
@@ -162,204 +393,336 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const earned = card ? achievementsOf(card, money).filter((a) => a.earned) : [];
+  const labelOf = (p: PageId): string => {
+    if (!card || !words) return "";
+    let told = "";
+    if (p === "cover") told = coverLine(card);
+    else if (p === "wall") told = earned.map((a) => a.name).join(", ");
+    else if (p === "card") {
+      const { main } = cardText(card, money);
+      told = `${words.name}. ${words.why}. ${main.label}: ${main.value}`;
+    } else told = words.lines[p];
+    return `${t(PAGE_NAMES[p])}: ${told}`;
+  };
+
+  const toggle = (which: Panel) => () => setPanel(panel === which ? "" : which);
   let writeText = ai ? t("Write again") : t("Have the AI write");
   if (writing) writeText = t("Writing…");
-  const all = card ? achievementsOf(card, money) : [];
-  const earned = all.filter((a) => a.earned);
-  let label = "";
-  if (card && words) {
-    label = `${t(PAGE_NAMES[shown])}: `;
-    if (shown === "card") {
-      const { main } = cardText(card, money);
-      label += `${words.name}. ${words.why}. ${main.label}: ${main.value}`;
-    } else if (shown === "wall") label += earned.map((a) => a.name).join(", ");
-    else label += words.lines[shown];
-  }
+  let playText = last ? t("Play again") : t("Play");
+  if (playing) playText = t("Pause");
+
+  const times: [CardPeriod, string][] = [
+    ["7d", t("7 days")],
+    ["30d", t("30 days")],
+    ["all", t("All the time")],
+  ];
+  const timeName = times.find(([id]) => id === period)?.[1];
+  // Without a mouse to move, a tap brings the controls back, which stops the deck: they stay while it rests.
+  const hidden = quiet && !panel && !note && Boolean(card) && (playing || matchMedia("(hover: hover)").matches);
 
   return (
     <div
-      ref={backdrop}
-      className="cfg-backdrop"
+      ref={stage}
+      className={`rcard${hidden ? " quiet" : ""}`}
       role="dialog"
       aria-modal="true"
-      aria-labelledby="report-card-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      aria-label={t("Your report card")}
+      tabIndex={-1}
+      style={{ "--rcard-a": skin.from, "--rcard-b": skin.to } as React.CSSProperties}
+      onClickCapture={onAnyClick}
+      onPointerMove={wake}
+      onPointerDown={wake}
     >
-      <div ref={box} className="cfg-modal report-card" tabIndex={-1}>
-        <div className="cfg-head">
-          <div>
-            <h2 className="cfg-title" id="report-card-title">
-              {t("Your report card")}
-            </h2>
-            <p className="cfg-sub">{t("From your own records. It names no account, project, key or session.")}</p>
-          </div>
-          <button type="button" className="cfg-close" onClick={onClose} aria-label={t("Close")}>
-            ×
-          </button>
+      {skin.thumb && <div className="rcard-sky" style={{ background: groundOf(skin) }} />}
+
+      <header className="rcard-top">
+        <div className="rcard-marks">
+          {pages.map((p, i) => (
+            <button
+              key={p}
+              type="button"
+              className={`rcard-mark${i < pages.indexOf(shown) ? " past" : ""}`}
+              aria-label={t(PAGE_NAMES[p])}
+              aria-current={p === shown ? "step" : undefined}
+              title={t(PAGE_NAMES[p])}
+              onClick={() => setPage(p)}
+            >
+              <i className={p === shown && running ? "running" : undefined} />
+            </button>
+          ))}
         </div>
-        <div className="report-card-body">
-          <div className="report-card-stage">
-            {card ? (
-              <canvas
-                ref={canvas}
-                className="report-card-picture"
-                width={CARD_W}
-                height={CARD_H}
-                role="img"
-                aria-label={label}
-              />
-            ) : (
-              <div className="report-card-picture report-card-wait" aria-busy={!answer && !failed} role="status">
-                {answer ? t("No requests in this time") : failed || t("Adding up your records…")}
+        <div className="rcard-head">
+          <button type="button" className="rcard-play" onClick={play} disabled={!card}>
+            {playText}
+          </button>
+          <div className="rcard-hold">
+            <button type="button" aria-expanded={panel === "scope"} onClick={toggle("scope")}>
+              {keyId ? `${timeName} · ${keyName}` : timeName}
+            </button>
+            {panel === "scope" && (
+              <div className="rcard-panel rcard-panel-down">
+                <Choices label={t("Time")} items={times} current={period} onSelect={setPeriod} />
+                {keys.length > 0 && (
+                  <>
+                    <h3>{t("Whose requests")}</h3>
+                    <Choices
+                      column
+                      label={t("Whose requests")}
+                      items={[["", t("All keys")], ...keys.map((k) => [k.id, k.name] as const)]}
+                      current={keyId}
+                      onSelect={(id) => {
+                        setKeyId(id);
+                        setPage("cover");
+                      }}
+                    />
+                    {keyId && (
+                      <label className="rcard-check">
+                        <input type="checkbox" checked={named} onChange={(e) => setNamed(e.target.checked)} />
+                        {t("Show its name on the pictures")}
+                      </label>
+                    )}
+                  </>
+                )}
               </div>
             )}
-            <div className="report-card-pages">
-              <button type="button" onClick={() => step(-1)} disabled={!card} aria-label={t("Previous picture")}>
-                <ArrowLeftIcon />
-              </button>
-              <span aria-live="polite">
-                {card && `${t(PAGE_NAMES[shown])} · ${pages.indexOf(shown) + 1} / ${pages.length}`}
-              </span>
-              <button type="button" onClick={() => step(1)} disabled={!card} aria-label={t("Next picture")}>
-                <ArrowRightIcon />
-              </button>
-            </div>
           </div>
-          <div className="report-card-side">
-            <SegGroup<CardPeriod>
-              label={t("Time")}
-              items={[
-                ["7d", t("7 days")],
-                ["30d", t("30 days")],
-                ["all", t("All")],
-              ]}
-              current={period}
-              onSelect={setPeriod}
-            />
-            <div className="report-card-skins" role="group" aria-label={t("Colours")}>
-              {(Object.keys(SKINS) as SkinId[]).map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={id === skin}
-                  aria-label={t(SKINS[id].name)}
-                  title={t(SKINS[id].name)}
-                  style={{ background: `linear-gradient(160deg, ${SKINS[id].from}, ${SKINS[id].to})` }}
-                  onClick={() => setSkin(id)}
-                />
-              ))}
-            </div>
-            <label className="cfg-label cfg-check">
-              <input type="checkbox" checked={money} onChange={(e) => setMoney(e.target.checked)} />
-              {t("Show costs")}
-            </label>
-            <div className="report-card-words">
-              <h3>{t("Title and lines")}</h3>
-              <SegGroup<Writer>
-                label={t("Title and lines")}
-                items={[
-                  ["here", t("Offline")],
-                  ["ai", t("By AI")],
-                ]}
-                current={writer}
-                onSelect={setWriter}
-              />
-              {writer === "here" ? (
-                <>
-                  <div className="report-card-chips" role="group" aria-label={t("Your title")}>
-                    {earned.map((a) => (
-                      <button
-                        key={a.id}
-                        type="button"
-                        className="report-card-chip"
-                        aria-pressed={a.name === words?.name}
-                        title={a.why[0]}
-                        onClick={() => setPicked(a.id)}
-                      >
-                        {a.badge} {a.name}
-                      </button>
-                    ))}
-                  </div>
-                  <button type="button" className="cfg-btn-sec" onClick={() => setTurn(turn + 1)} disabled={!card}>
-                    <RefreshIcon /> {t("Other lines")}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <div className="report-card-chips" role="group" aria-label={t("Style")}>
-                    {(
-                      [
-                        ["praise", t("Praise")],
-                        ["roast", t("Roast")],
-                        ["wuxia", t("Wuxia")],
-                        ["review", t("Performance review")],
-                      ] as const
-                    ).map(([id, name]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        className="report-card-chip"
-                        aria-pressed={id === style}
-                        onClick={() => setStyle(id)}
-                      >
-                        {name}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    className="cfg-btn-sec"
-                    onClick={() => void write()}
-                    disabled={!card || !answer?.model || writing}
-                  >
-                    <SparkleIcon /> {writeText}
-                  </button>
-                  <p className="cfg-help">
-                    {answer && !answer.model
-                      ? t("No models are available in magpie. Enable at least one provider or model in magpie first.")
-                      : t(
-                          "{model} gets the totals on these pictures and nothing else. One or two requests each time.",
-                          {
-                            model: answer?.model ?? "",
-                          },
-                        )}
-                  </p>
-                </>
-              )}
-            </div>
-            <span className="grow" />
-            <p className={`cfg-help report-card-note${note?.bad ? " bad" : ""}`} role="status">
-              {note?.text}
-            </p>
-            <div className="report-card-share">
-              <button
-                type="button"
-                className="cfg-btn-pri"
-                onClick={() => void share("copy")}
-                disabled={!card || sharing}
-              >
-                <CopyIcon /> {t("Copy image")}
-              </button>
-              <button
-                type="button"
-                className="cfg-btn-sec"
-                onClick={() => void share("save")}
-                disabled={!card || sharing}
-              >
-                <DownloadIcon /> {t("Save")}
-              </button>
-              <button type="button" className="text" onClick={() => void share("each")} disabled={!card || sharing}>
-                {t("Save all {n}", { n: pages.length })}
-              </button>
-              <button type="button" className="text" onClick={() => void share("long")} disabled={!card || sharing}>
-                {t("Save as one long picture")}
-              </button>
-            </div>
+          <div className="rcard-end">
+            <button
+              type="button"
+              className="rcard-sound"
+              aria-pressed={sound}
+              onClick={() => {
+                keepSilent(sound);
+                setSound(!sound);
+              }}
+            >
+              {t("Sound")}
+            </button>
+            <button type="button" onClick={onClose}>
+              {t("Close")}
+            </button>
           </div>
         </div>
-      </div>
+      </header>
+
+      {card && words ? (
+        <div className="rcard-middle">
+          <button type="button" className="rcard-turn" onClick={() => turnBy(-1)} aria-label={t("Previous picture")}>
+            <ArrowLeftIcon />
+          </button>
+          <CardDeck
+            pages={pages}
+            shown={shown}
+            card={card}
+            words={words}
+            look={look}
+            scope={scope}
+            run={run}
+            busy={writing || painting}
+            copied={copied}
+            labelOf={labelOf}
+            onMoment={(p, moment) => {
+              if (moment === "land") music.current?.cue("title");
+              else if (p === "wall") music.current?.cue("wall", earned.length);
+              else if (p !== "cover") music.current?.cue("turn");
+            }}
+            onStep={turnBy}
+          />
+          <button type="button" className="rcard-turn" onClick={() => turnBy(1)} aria-label={t("Next picture")}>
+            <ArrowRightIcon />
+          </button>
+        </div>
+      ) : (
+        <p className="rcard-wait" aria-busy={!answer && !failed} role="status">
+          {answer ? t("Nothing in this time. Try a longer one.") : failed || t("Going through your records…")}
+        </p>
+      )}
+
+      <footer className="rcard-foot">
+        <p className={`rcard-note${note?.bad ? " bad" : ""}`} role="status">
+          {note?.text ?? (painting && t("Painting. You can look around meanwhile."))}
+        </p>
+        <div className="rcard-bar">
+          <div className="rcard-hold">
+            <button type="button" aria-expanded={panel === "ground"} onClick={toggle("ground")}>
+              {t("Background")}
+            </button>
+            {panel === "ground" && (
+              <div className="rcard-panel">
+                <div className="rcard-skins" role="group" aria-label={t("Background")}>
+                  {[...pictures, ...SKINS].map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      aria-pressed={s.id === skin.id}
+                      aria-label={t(s.name)}
+                      title={t(s.name)}
+                      style={{ background: groundOf(s) }}
+                      onClick={() => setSkin(s)}
+                    />
+                  ))}
+                </div>
+                <input
+                  type="range"
+                  className="rcard-hue"
+                  min={0}
+                  max={359}
+                  value={hue}
+                  aria-label={t("Your colour")}
+                  title={t("Your colour")}
+                  onChange={(e) => {
+                    setHue(Number(e.target.value));
+                    setSkin(hueSkin(Number(e.target.value)));
+                  }}
+                />
+                <button type="button" className="rcard-do" onClick={() => file.current?.click()}>
+                  {t("Use a picture of yours")}
+                </button>
+                <input
+                  ref={file}
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={(e) => {
+                    bring(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+                {answer?.draws && (
+                  <>
+                    <h3>{t("Have the AI paint one")}</h3>
+                    <Choices
+                      label={t("Scene")}
+                      items={ART_THEMES.map((id) => [id, t(THEME_NAMES[id])] as const)}
+                      current={wish.trim() ? "" : theme}
+                      onSelect={(id) => {
+                        setTheme(id);
+                        setWish("");
+                      }}
+                    />
+                    <input
+                      type="text"
+                      className="rcard-wish"
+                      maxLength={WISH_CHARS}
+                      value={wish}
+                      placeholder={t("Or say what to paint")}
+                      aria-label={t("Or say what to paint")}
+                      onChange={(e) => setWish(e.target.value)}
+                    />
+                    <button type="button" className="rcard-do" onClick={() => void paint()} disabled={painting}>
+                      {painting ? t("Painting…") : t("Paint")}
+                    </button>
+                    <p>{t("Only the scene is sent, none of your figures. It may take a minute or so.")}</p>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="rcard-hold">
+            <button type="button" aria-expanded={panel === "words"} onClick={toggle("words")} disabled={!card}>
+              {t("Words")}
+            </button>
+            {panel === "words" && (
+              <div className="rcard-panel">
+                <Choices
+                  label={t("Words")}
+                  items={[
+                    ["here", t("Offline")],
+                    ["ai", t("By AI")],
+                  ]}
+                  current={writer}
+                  onSelect={setWriter}
+                />
+                {writer === "here" ? (
+                  <>
+                    {earned.length > 0 && (
+                      <>
+                        <h3>{t("Your title")}</h3>
+                        <Choices
+                          label={t("Your title")}
+                          items={earned.map((a) => [a.id, a.name] as const)}
+                          current={earned.find((a) => a.name === words?.name)?.id ?? ""}
+                          onSelect={(id) => {
+                            setPicked(id);
+                            setPage("card");
+                          }}
+                        />
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="rcard-do"
+                      onClick={() => {
+                        setTurn(turn + 1);
+                        showWords();
+                      }}
+                    >
+                      {t("Other lines")}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <h3>{t("Style")}</h3>
+                    <Choices
+                      label={t("Style")}
+                      items={(Object.keys(STYLE_NAMES) as WordStyle[]).map((id) => [id, t(STYLE_NAMES[id])] as const)}
+                      current={style}
+                      onSelect={setStyle}
+                    />
+                    <button
+                      type="button"
+                      className="rcard-do"
+                      onClick={() => void write()}
+                      disabled={!answer?.model || writing}
+                    >
+                      {writeText}
+                    </button>
+                    <p>
+                      {answer && !answer.model
+                        ? t("No models are available in magpie. Enable at least one provider or model in magpie first.")
+                        : t("{model} gets these totals and nothing else. Each go takes a request or two.", {
+                            model: answer?.model ?? "",
+                          })}
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+          <button type="button" aria-pressed={money} onClick={() => setMoney(!money)}>
+            {t("Costs")}
+          </button>
+          <button type="button" onClick={() => void share("copy")} disabled={!card || sharing}>
+            {t("Copy image")}
+          </button>
+          <div className="rcard-hold">
+            <button type="button" aria-expanded={panel === "save"} onClick={toggle("save")} disabled={!card || sharing}>
+              {t("Save")}
+            </button>
+            {panel === "save" && (
+              <div className="rcard-panel rcard-panel-end">
+                <Choices
+                  column
+                  label={t("Save")}
+                  items={[
+                    ["save", t("Save this picture")],
+                    ["each", t("Save all {n}", { n: pages.length })],
+                    ["long", t("Save as one long picture")],
+                  ]}
+                  current=""
+                  onSelect={(how: Sharing) => void share(how)}
+                />
+                <p>
+                  {named && keyId
+                    ? t("The pictures name this key, but no account, project or session.")
+                    : t("The pictures name no account, project, key or session.")}
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

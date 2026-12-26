@@ -339,6 +339,7 @@ export type MagpieStub = {
   fixture: AccountsFixture | null;
   accountList: AccountRecord[] | null;
   chatCalls: number;
+  lastPainted: string;
   summaries: number;
   lastEffort: string;
   lifted: Record<string, string>;

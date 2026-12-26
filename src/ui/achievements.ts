@@ -56,8 +56,8 @@ const RULES: readonly Rule[] = [
     value: (c) => during(c, 0, 5),
     goals: same(0.2),
     why: (c) => [
-      t("{share} of the requests went out between midnight and 5 a.m.", { share: pct(during(c, 0, 5)) }),
-      t("The best ideas clock in after midnight"),
+      t("{share} of the work happened after midnight", { share: pct(during(c, 0, 5)) }),
+      t("Midnight strikes, work begins"),
     ],
     show: pct,
   },
@@ -69,8 +69,8 @@ const RULES: readonly Rule[] = [
     value: (c) => during(c, 5, 9),
     goals: same(0.2),
     why: (c) => [
-      t("{share} of the requests went out between 5 and 9 a.m.", { share: pct(during(c, 5, 9)) }),
-      t("The agents were up before the coffee"),
+      t("{share} of the work was handed out before 9 a.m.", { share: pct(during(c, 5, 9)) }),
+      t("The coffee was still brewing and the work was out already"),
     ],
     show: pct,
   },
@@ -81,8 +81,8 @@ const RULES: readonly Rule[] = [
     value: (c) => c.subagents,
     goals: { "7d": 30, "30d": 100, all: 300 },
     why: (c) => [
-      t("Too much for one, so {n} subagents pitched in", { n: fmtCount(c.subagents) }),
-      t("{n} subagents, one boss", { n: fmtCount(c.subagents) }),
+      t("Too busy alone, so {n} subagents came to lend a hand", { n: fmtCount(c.subagents) }),
+      t("{n} subagents, and not one on the payroll", { n: fmtCount(c.subagents) }),
     ],
     show: fmtCount,
     unit: (v) => t("{n} {n:subagent|subagents}", { n: fmtCount(v) }),
@@ -94,11 +94,11 @@ const RULES: readonly Rule[] = [
     value: (c) => c.longestDay,
     goals: same(20),
     why: (c) => [
-      t("Requests in {n} of a day's 24 hours", { n: fmtCount(c.longestDay) }),
-      t("Day shift, night shift, same shift"),
+      t("On the wildest day, something ran in {n} of the 24 hours", { n: fmtCount(c.longestDay) }),
+      t("Three shifts a day, all of them the same crew"),
     ],
     show: fmtCount,
-    unit: (v) => t("{n} {n:hour|hours} in a day", { n: fmtCount(v) }),
+    unit: (v) => t("{n} {n:hour|hours}", { n: fmtCount(v) }),
   },
   {
     id: "weekend",
@@ -108,46 +108,46 @@ const RULES: readonly Rule[] = [
     value: (c) => share(c, c.weekendCalls),
     goals: same(0.35),
     why: (c) => [
-      t("{share} of the requests went out on weekends", { share: pct(share(c, c.weekendCalls)) }),
-      t("A weekend is just a quieter Monday"),
+      t("{share} of the work got done on weekends", { share: pct(share(c, c.weekendCalls)) }),
+      t("Weekends are work too, only nobody is asking"),
     ],
     show: pct,
   },
   {
     id: "limits",
-    name: msg("Limit breaker"),
+    name: msg("Limit regular"),
     badge: "💥",
     value: (c) => c.limits,
     goals: { "7d": 3, "30d": 8, all: 15 },
     why: (c) => [
-      t("Hit the limit {n} {n:time|times}, and went on", { n: fmtCount(c.limits) }),
-      t("A limit is only a suggestion"),
+      t("Hit the limit {n} {n:time|times}, took a breather, came back", { n: fmtCount(c.limits) }),
+      t("The limit said stop. It was not much heard"),
     ],
     show: fmtCount,
     unit: (v) => t("{n} {n:time|times}", { n: fmtCount(v) }),
   },
   {
     id: "marathon",
-    name: msg("Marathon runner"),
+    name: msg("Chatterbox"),
     badge: "🏃",
     value: (c) => c.longestSession,
     goals: { "7d": 500, "30d": 1000, all: 3000 },
     why: (c) => [
-      t("One session, {n} {n:request|requests}", { n: fmtCount(c.longestSession) }),
-      t("Why open a new session when this one still works"),
+      t("{n} {n:request|requests} in one session, and still no new one", { n: fmtCount(c.longestSession) }),
+      t("That context has a patina by now"),
     ],
     show: fmtCount,
     unit: (v) => t("{n} {n:request|requests}", { n: fmtCount(v) }),
   },
   {
     id: "streak",
-    name: msg("Never skips a day"),
+    name: msg("Perfect attendance"),
     badge: "🔥",
     value: (c) => c.streak,
     goals: { "7d": 7, "30d": 21, all: 30 },
     why: (c) => [
-      t("{n} days in a row without a break", { n: fmtCount(c.streak) }),
-      t("Rain or shine, {n} days on end", { n: fmtCount(c.streak) }),
+      t("{n} days on the trot, the punch clock is impressed", { n: fmtCount(c.streak) }),
+      t("{n} days on end, more punctual than the office", { n: fmtCount(c.streak) }),
     ],
     show: fmtCount,
     unit: (v) => t("{n} {n:day|days}", { n: fmtCount(v) }),
@@ -159,19 +159,22 @@ const RULES: readonly Rule[] = [
     value: (c) => c.cost,
     goals: { "7d": 200, "30d": 1000, all: 5000 },
     why: (c) => [
-      t("Use worth {cost} at API list prices", { cost: `$${fmtCount(c.cost)}` }),
-      t("At list prices, best not read aloud"),
+      t("That is {cost} at API list prices", { cost: `$${fmtCount(c.cost)}` }),
+      t("List prices, mind you. Nobody would show off having paid that"),
     ],
     show: (v) => `$${fmtCount(v)}`,
     money: true,
   },
   {
     id: "tokens",
-    name: msg("Token furnace"),
+    name: msg("Token shredder"),
     badge: "🌋",
     value: (c) => c.tokens,
     goals: { "7d": 5e8, "30d": 2e9, all: 1e10 },
-    why: (c) => [t("{n} tokens burnt", { n: fmtLarge(c.tokens) }), t("The furnace never asks why")],
+    why: (c) => [
+      t("{n} tokens went through the shredder", { n: fmtLarge(c.tokens) }),
+      t("Some data centre's cooling bill has this name on it"),
+    ],
     show: fmtLarge,
   },
   {
@@ -180,20 +183,23 @@ const RULES: readonly Rule[] = [
     badge: "🧩",
     value: (c) => c.modelCount,
     goals: { "7d": 6, "30d": 12, all: 20 },
-    why: (c) => [t("Tried {n} {n:model|models}", { n: fmtCount(c.modelCount) }), t("Every model gets an audition")],
+    why: (c) => [
+      t("{n} {n:model|models} tried so far", { n: fmtCount(c.modelCount) }),
+      t("A new one comes out, it has to be poked"),
+    ],
     show: fmtCount,
     unit: (v) => t("{n} {n:model|models}", { n: fmtCount(v) }),
   },
   {
     id: "cache",
     habit: true,
-    name: msg("Cache master"),
+    name: msg("Penny pincher"),
     badge: "⚡",
     value: (c) => c.cacheHit ?? 0,
     goals: same(0.9),
     why: (c) => [
-      t("{share} of the context came from the cache", { share: fmtPct(c.cacheHit) }),
-      t("Rarely pays full price to say it again"),
+      t("{share} of the context came out of the cache, that is money saved", { share: fmtPct(c.cacheHit) }),
+      t("Good with money: if it can be cached, it is"),
     ],
     show: pct,
   },
@@ -231,7 +237,7 @@ export function achievementsOf(c: ReportCard, money: boolean): Achievement[] {
     const reached = r.habit ? Math.min(value, goal - 0.01) : value;
     let note = `${r.show(reached)} / ${full(goal)}`;
     if (earned) note = full(value);
-    else if (known < 1) note = t("After {n} requests on {d} days", { n: HABIT_CALLS, d: HABIT_DAYS });
+    else if (known < 1) note = t("Needs {n} requests on {d} days first", { n: HABIT_CALLS, d: HABIT_DAYS });
     return {
       id: r.id,
       name: t(r.name),
@@ -254,10 +260,10 @@ export function titleOf(
   return (
     earned.find((a) => a.id === picked) ??
     earned[0] ?? {
-      name: t("Steady hand"),
+      name: t("Slow and steady"),
       badge: "🌱",
       why: [
-        t("{n} {n:day|days} at work, {r} {r:request|requests}", {
+        t("{n} {n:day|days} of work, {r} {r:request|requests}", {
           n: fmtCount(c.activeDays),
           r: fmtCount(c.calls),
         }),

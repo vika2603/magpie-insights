@@ -656,23 +656,40 @@ export function registerOverviewTests(): void {
     }
   });
 
-  test("the report card: a set of pictures that leaves the costs out when asked, takes its words from this page or from the AI, and goes to magpie one by one, all or as one long picture", async () => {
+  test("the report card: a deck of pictures that leaves the costs out when asked, takes its words and its ground from this page or from the AI, can be of one key, and goes to magpie one by one, all or as one long picture", async () => {
     assert.ok(cdp && magpieStub);
     clearErrors();
     await setViewport(1316, 900, false);
     await goto(`http://127.0.0.1:${proxyPort}/desktop?bridge=1&view=overview`);
     const link = `[...document.querySelectorAll(".hub-now-row .hub-link")].find((b) => b.innerText.includes("Your report card"))`;
     const sid = await waitFor(() => frameWhere(`Boolean(${link})`), 8000);
-    const card = `document.querySelector("canvas.report-card-picture")`;
+    const card = `document.querySelector(".rcard-slide.on canvas")`;
     const label = () => evalIn<string>(`${card}.getAttribute("aria-label")`, sid);
     const button = (name: string) =>
-      `[...document.querySelectorAll(".report-card button")].find((b) => b.innerText.trim() === ${JSON.stringify(name)})`;
-    const click = (name: string) => evalIn(`${button(name)}.click()`, sid);
-    const next = () => evalIn(`document.querySelector('.report-card [aria-label="Next picture"]').click()`, sid);
-    const said = () => evalIn<string>(`document.querySelector(".report-card-note").innerText`, sid);
+      `[...document.querySelectorAll(".rcard button")].find((b) => b.innerText.trim() === ${JSON.stringify(name)})`;
+    const click = async (name: string) => {
+      await waitFor(() => evalIn<boolean>(`Boolean(${button(name)}) && !${button(name)}.disabled`, sid));
+      await evalIn(`${button(name)}.click()`, sid);
+    };
+    const mark = (name: string) => evalIn(`document.querySelector('.rcard-mark[aria-label="${name}"]').click()`, sid);
+    const next = () => evalIn(`document.querySelector('.rcard [aria-label="Next picture"]').click()`, sid);
+    const said = () => evalIn<string>(`document.querySelector(".rcard-note").innerText`, sid);
+    /** The words of every picture, from the shown one on until it comes round again. */
+    const round = async (): Promise<string[]> => {
+      const all: string[] = [];
+      do {
+        all.push(await label());
+        await next();
+        await waitFor(async () => (await label()) !== all.at(-1));
+      } while ((await label()) !== all[0] && all.length < 12);
+      return all;
+    };
     await evalIn(`${link}.click()`, sid);
     await waitFor(() => evalIn<boolean>(`Boolean(${card})`, sid), 8000);
-    assert.match(await label(), /^Report card: .*Worth at API list prices: \$/);
+    assert.match(await label(), /^Cover: /);
+    await click("Pause");
+    await mark("Report card");
+    await waitFor(async () => /^Report card: .*Worth at API list prices: \$/.test(await label()));
     const inked = `(() => {
       const c = ${card};
       const at = (x, y) => [...c.getContext("2d").getImageData(x, y, 1, 1).data].join();
@@ -680,39 +697,39 @@ export function registerOverviewTests(): void {
     })()`;
     await waitFor(() => evalIn<boolean>(inked, sid));
     await shot("report-card");
-    await evalIn(`document.querySelector(".report-card input[type=checkbox]").click()`, sid);
+    await click("Costs");
     await waitFor(async () => /Tokens: /.test(await label()));
-    assert.doesNotMatch(await label(), /\$/);
-
-    // Each picture has words of its own, and going on from the last one comes back to the first.
-    const seen: string[] = [];
-    do {
-      seen.push(await label());
-      await next();
-      await waitFor(async () => (await label()) !== seen.at(-1));
-    } while ((await label()) !== seen[0] && seen.length < 12);
-    assert.ok(seen.length >= 6, seen.join("\n"));
+    await mark("Cover");
+    await waitFor(async () => (await label()).startsWith("Cover: "));
+    const seen = await round();
+    assert.ok(seen.length >= 7, seen.join("\n"));
     assert.match(seen.at(-1) ?? "", /^Achievements: /);
     assert.doesNotMatch(seen.join("\n"), /\$/);
 
     // Nothing goes to a model before the reader asks; a line with a figure it was not told is this page's own.
     const calls = magpieStub.chatCalls;
+    await click("Words");
     await click("By AI");
     await waitFor(() => evalIn<boolean>(`Boolean(${button("Have the AI write")})`, sid));
     assert.equal(magpieStub.chatCalls, calls);
     await click("Have the AI write");
     await waitFor(async () => (await label()).includes("Queue Whisperer"));
     assert.equal(magpieStub.chatCalls, calls + 1);
-    const written: string[] = [];
-    for (const _ of seen) {
-      written.push(await label());
-      await next();
-      await waitFor(async () => (await label()) !== written.at(-1));
-    }
+    const written = await round();
     assert.ok(written.includes("Written: Shelves are filling up."), written.join("\n"));
     assert.doesNotMatch(written.join("\n"), /99%/);
+    await click("Words");
     await click("Offline");
     await waitFor(async () => !(await label()).includes("Queue Whisperer"));
+
+    // The AI paints from the scene alone.
+    await click("Background");
+    await click("Ink wash");
+    await click("Paint");
+    await waitFor(async () => (await said()) === "Painted by fixture/image-1");
+    assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".rcard-sky"))`, sid), true);
+    assert.match(magpieStub.lastPainted, /ink wash landscape/);
+    assert.doesNotMatch(magpieStub.lastPainted, /\d{2}/);
 
     type Sent = { method: string; type: string; w: number; h: number };
     const sent = async (n: number): Promise<Sent[]> => {
@@ -723,20 +740,36 @@ export function registerOverviewTests(): void {
     const [copied] = await sent(1);
     assert.deepEqual([copied.method, copied.type, copied.w, copied.h], ["image.copy", "image/png", 1080, 1440]);
     await waitFor(async () => (await said()) === "Copied as an image");
+    await click("Save");
     await click(`Save all ${seen.length}`);
     await sent(1 + seen.length);
     await waitFor(async () => (await said()) === `Saved ${seen.length} pictures`);
+    await click("Save");
     await click("Save as one long picture");
     const long = (await sent(2 + seen.length)).at(-1);
     assert.deepEqual([long?.method, long?.w, long?.h], ["image.save", 1080, 1440 * seen.length]);
+
+    // One key's card, whose name is on it only when asked.
+    await click("All the time");
+    const names = await evalIn<string[]>(
+      `[...document.querySelectorAll(".rcard-choices.column button")].map((b) => b.innerText.trim())`,
+      sid,
+    );
+    assert.equal(names[0], "All keys");
+    assert.ok(names.length > 1, "no key to pick");
+    await click(names[1]);
+    await waitFor(async () => (await label()).startsWith("Cover: "));
+    const named = `document.querySelector(".rcard-check input")`;
+    await waitFor(() => evalIn<boolean>(`Boolean(${named})`, sid));
+    assert.equal(await evalIn<boolean>(`${named}.checked`, sid), false);
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 
-  test("the report card's dialog: it holds the focus and the page's shortcuts wait, the arrow keys turn its pictures, Escape gives the focus back, and it fits a phone", async () => {
+  test("the report card's dialog: it holds the focus and the page's shortcuts wait, the arrow keys turn it, its controls go while the reader rests, Escape closes a panel first and gives the focus back, and it fits a phone", async () => {
     assert.ok(cdp);
     clearErrors();
     const link = `[...document.querySelectorAll(".hub-now-row .hub-link")].find((b) => b.innerText.includes("Your report card"))`;
-    const card = `document.querySelector("canvas.report-card-picture")`;
+    const card = `document.querySelector(".rcard-slide.on canvas")`;
     const open = async () => {
       await goto(hubUrl("view=overview&lang=en"));
       await waitFor(() => evalIn<boolean>(`Boolean(${link})`));
@@ -745,7 +778,7 @@ export function registerOverviewTests(): void {
     };
     await setViewport(1316, 900, false);
     await open();
-    assert.equal(await evalIn<boolean>(`Boolean(document.activeElement.closest(".report-card"))`), true);
+    assert.equal(await evalIn<boolean>(`Boolean(document.activeElement.closest(".rcard"))`), true);
     const press = (key: string) =>
       evalIn(
         `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, bubbles: true }))`,
@@ -754,23 +787,37 @@ export function registerOverviewTests(): void {
     await press("ArrowLeft");
     await waitFor(async () => (await label()).startsWith("Achievements: "));
     await press("ArrowRight");
-    await waitFor(async () => (await label()).startsWith("Report card: "));
+    await waitFor(async () => (await label()).startsWith("Cover: "));
+    const quiet = () => evalIn<boolean>(`document.querySelector(".rcard").classList.contains("quiet")`);
+    assert.equal(await quiet(), false);
+    await waitFor(quiet);
     await press("2");
+    assert.equal(await quiet(), false, "a key brings the controls back");
+    const sound = `document.querySelector(".rcard-sound")`;
+    const heard = () => evalIn<string>(`${sound}.getAttribute("aria-pressed")`);
+    assert.equal(await heard(), "true");
+    await evalIn(`${sound}.click()`);
+    await waitFor(async () => (await heard()) === "false");
+    const panel = () => evalIn<boolean>(`Boolean(document.querySelector(".rcard-panel"))`);
+    await evalIn(`document.querySelector(".rcard-bar button").click()`);
+    await waitFor(panel);
     await press("Escape");
-    await waitFor(() => evalIn<boolean>(`!document.querySelector(".report-card")`));
+    await waitFor(async () => !(await panel()));
+    await press("Escape");
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".rcard")`));
     await waitFor(() => evalIn<boolean>(`document.activeElement === ${link}`));
     assert.equal(await evalIn<boolean>(hubShown), true, "a shortcut left Overview behind the card");
 
     await setViewport(390, 844, true);
     await open();
-    const over = await evalIn<number[]>(`(() => {
-      const m = document.querySelector(".report-card");
-      return [document.documentElement.scrollWidth - innerWidth, m.scrollWidth - m.clientWidth];
-    })()`);
-    assert.deepEqual(
-      over.map((n) => n > 0),
-      [false, false],
-    );
+    assert.equal(await heard(), "false", "the sound stays off once it was turned off");
+    await evalIn(`${sound}.click()`);
+    await evalIn(`document.querySelector(".rcard-bar button").click()`);
+    await waitFor(panel);
+    const out = await evalIn<string[]>(`[...document.querySelectorAll(".rcard-head, .rcard-bar, .rcard-panel")]
+      .filter((e) => { const r = e.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth || r.bottom > innerHeight; })
+      .map((e) => e.className)`);
+    assert.deepEqual(out, []);
     await shot("report-card-phone");
     await setViewport(1316, 900, false);
     assert.deepEqual([...pageErrors, ...consoleErrors], []);

@@ -13,8 +13,6 @@ export interface CardFigure {
 }
 
 export interface CardText {
-  title: string;
-  dates: string;
   main: CardFigure;
   beside: CardFigure[];
   hours: { title: string; peak: string };
@@ -24,13 +22,22 @@ export interface CardText {
 const hourText = (h: number): string => `${String(h).padStart(2, "0")}:00`;
 export const dateText = (day: string): string => day.replaceAll("-", ".");
 
+/** The time a card covers, as its title has it: the year where it is one. */
+export function timeText(c: ReportCard): string {
+  if (c.period !== "all") return c.period === "7d" ? t("7 days") : t("30 days");
+  const [from, to] = [c.from.slice(0, 4), c.to.slice(0, 4)];
+  return from === to ? from : `${from}–${to.slice(2)}`;
+}
+
+/** Whose card it is: the reader's own (null), or a gateway key's by the name to show, "" to show none. */
+export type Owner = string | null;
+
 /** What the card is a card of. */
-export function headText(c: ReportCard): { title: string; dates: string } {
-  const year = c.from.slice(0, 4);
-  let title = t("My time with AI agents");
-  if (c.period === "7d") title = t("My 7 days with AI agents");
-  else if (c.period === "30d") title = t("My 30 days with AI agents");
-  else if (year === c.to.slice(0, 4)) title = t("My {year} with AI agents", { year });
+export function headText(c: ReportCard, owner: Owner): { title: string; dates: string } {
+  const time = timeText(c);
+  let title = t("My {time} with AI agents", { time });
+  if (owner !== null)
+    title = owner ? t("{name}'s {time} with AI agents", { name: owner, time }) : t("{time} with AI agents", { time });
   return { title, dates: `${dateText(c.from)} – ${dateText(c.to)}` };
 }
 
@@ -60,7 +67,7 @@ export function cardText(c: ReportCard, money: boolean): CardText {
   tiles.push({
     label: t("Longest streak"),
     value: t("{n} {n:day|days}", { n: fmtCount(c.streak) }),
-    note: t("{n} {n:day|days} at work in all", { n: fmtCount(c.activeDays) }),
+    note: t("{n} {n:day|days} in all", { n: fmtCount(c.activeDays) }),
   });
   if (c.models[0])
     tiles.push({
@@ -77,13 +84,12 @@ export function cardText(c: ReportCard, money: boolean): CardText {
   tiles.push({
     label: t("Hit the limit"),
     value: t("{n} {n:time|times}", { n: fmtCount(c.limits) }),
-    note: c.limits ? t("and went on") : t("plenty left"),
+    note: c.limits ? t("came back anyway") : t("not even once"),
   });
   return {
-    ...headText(c),
     main: priced ? { label: t("Worth at API list prices"), value: `$${fmtCount(c.cost)}`, note: "" } : tokens,
     beside: priced ? [tokens, calls] : [calls, { label: t("Sessions"), value: fmtCount(c.sessions), note: "" }],
-    hours: { title: t("When the work gets done"), peak: t("Busiest at {hour}", { hour: hourText(c.peakHour) }) },
+    hours: { title: t("Busiest time of day"), peak: t("Busiest at {hour}", { hour: hourText(c.peakHour) }) },
     tiles,
   };
 }

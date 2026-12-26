@@ -62,6 +62,12 @@ Answer with JSON only: {"name":"…","why":"…","badge":"…","lines":{${pages.
 - badge: one of ${BADGES.join(" ")}
 - lines: one line for each picture, at most ${long}, each with a joke of its own: ${pages.map((p) => `${p}, ${ABOUT[p]}`).join("; ")}. The picture shows its figure in large type already, so say something about it and do not repeat it.
 
+How to sound, whatever the style:
+- Like someone who types a joke to a friend: everyday spoken words, one small and concrete thing from real life in each line, said once and left there.
+- No slogans and no balanced pairs: no two halves that mirror each other, no "others do this, you do that", no "not this but that", no "this is not X, this is Y".
+- No stock figures of speech, such as a server that wants to rest, a moon that watches or Tolstoy reading along, and none twice.
+- Do not explain the joke and do not praise the figure for being large.
+
 Limits, whatever the style:
 - Copy a figure exactly as it is written below, with its unit, or leave it out. Never work out, round or invent one, and never spell one out in words.
 - Agents may run on their own, so never say that the person was awake, tired, or worked at that hour.
@@ -69,7 +75,7 @@ Limits, whatever the style:
 - Joke about the way of working only. Nothing about their body, health, sleep, income, sex, age, nationality, family, job or skill, nothing sexual, romantic, political or religious, and nothing against a company, a model or a group of people.
 - A model is a tool or a colleague: joke about work, craft or sport, never about love, marriage, favourites at a court or loyalty.
 - Do not urge them to spend or work more.
-- At most one exclamation mark in all.
+- No exclamation marks and no dashes.
 Write in ${LANGUAGES[lang]}${lang === "zh" ? ", but leave the words Agent and token in English" : ""}.`;
 };
 

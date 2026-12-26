@@ -5,7 +5,7 @@ import type { CardPeriod, CardShare, ReportCard } from "../shared/reportCard.ts"
 import type { TimeWindow } from "../shared/types.ts";
 import { CostSum, costInto } from "./cost.ts";
 import type { LedgerReader } from "./ledger.ts";
-import { add, DIMENSIONS, eachRow, emptyAcc, finish, isRequest, isUsage } from "./stats.ts";
+import { add, DIMENSIONS, eachRow, emptyAcc, type Filters, finish, isRequest, isUsage } from "./stats.ts";
 import { HIT_GAP, isLimitHit } from "./views/accountState.ts";
 
 const TOP = 5;
@@ -41,11 +41,12 @@ function longestStreak(days: readonly string[]): number {
   return best;
 }
 
-/** `cacheLost`: dollars the cache could have saved in `win` (cacheLoss.ts). */
+/** Of the rows in `win` that pass `filters`; `cacheLost`: dollars the cache could have saved on them (cacheLoss.ts). */
 export async function reportCard(
   ledger: LedgerReader,
   period: CardPeriod,
   win: TimeWindow,
+  filters: Filters,
   cacheLost: number,
 ): Promise<ReportCard> {
   const acc = emptyAcc();
@@ -64,7 +65,7 @@ export async function reportCard(
   const start = table.n ? Math.max(win.start, table.t[0]) : 0;
   const end = table.n ? Math.min(win.end, table.t[table.n - 1] + 1) : 0;
   for (let d = Math.floor(start / DAY); d * DAY < end; d++) {
-    eachRow(ledger, { start: Math.max(start, d * DAY), end: Math.min(end, (d + 1) * DAY) }, {}, (tb, i) => {
+    eachRow(ledger, { start: Math.max(start, d * DAY), end: Math.min(end, (d + 1) * DAY) }, filters, (tb, i) => {
       if (!isUsage(tb, i)) return;
       add(to, tb, i);
       const day = tb.day.at(i);

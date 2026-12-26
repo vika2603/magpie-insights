@@ -5,11 +5,12 @@ import type { AccountNames } from "../shared/accountNames.ts";
 import type { CacheLoss } from "../shared/cacheLoss.ts";
 import type { ViewId } from "../shared/constants.ts";
 import { CARD_CHAT, FILTERS, REVIEW_CHAT, VIEW_IDS } from "../shared/constants.ts";
+import { filterValueOf } from "../shared/filters.ts";
 import { fmtRangeName } from "../shared/format.ts";
 import type { HubData } from "../shared/hub.ts";
 import { currentLang, localeTag, msg, t } from "../shared/i18n.ts";
 import { resolveView, viewDataKey } from "../shared/params.ts";
-import { CARD_PERIODS, type CardAnswer, type CardPeriod, type ReportCard, WORD_STYLES } from "../shared/reportCard.ts";
+import { ART_THEMES, CARD_PERIODS, type CardAnswer, type ReportCard, WORD_STYLES } from "../shared/reportCard.ts";
 import type { RequestContent } from "../shared/requestContent.ts";
 import { chatSession } from "../shared/session.ts";
 import type {
@@ -31,6 +32,7 @@ import type {
 } from "../shared/types.ts";
 import { buildViewportContext } from "../shared/viewport.ts";
 import type { DayOption, FailuresData } from "../shared/views.ts";
+import { cardArt } from "./ai/cardArt.ts";
 import { cardWords } from "./ai/cardWords.ts";
 import { factsOf, modelEntries } from "./ai/context.ts";
 import type { AiThread, IncomingImage } from "./ai/index.ts";
@@ -144,6 +146,7 @@ export type OpName =
   | "losses"
   | "card"
   | "words"
+  | "art"
   | "dashboard"
   | "settings"
   | "test-settings"
@@ -604,20 +607,24 @@ export function createOps(options: OpsOptions): Ops {
     return found;
   };
 
-  const cardCache = new Map<CardPeriod, { ledger: Ledger; at: number; found: Promise<ReportCard> }>();
-  const cardOf = (period: CardPeriod): Promise<ReportCard> => {
+  const cardCache = new Map<string, { ledger: Ledger; at: number; found: Promise<ReportCard> }>();
+  /** The card of the time an operation names (`period`), and of one gateway key's requests where it names one (`key`). */
+  const cardOf = (input: OpInput): Promise<ReportCard> => {
     const now = Date.now();
-    const hit = cardCache.get(period);
+    const period = CARD_PERIODS.find((p) => p === arg(input, "period")) ?? "all";
+    const range = new URLSearchParams({ period, callerKey: filterValueOf(arg(input, "key")) });
+    const id = range.toString();
+    const hit = cardCache.get(id);
     if (hit?.ledger === ledger && now - hit.at < LOSS_TTL_MS) return hit.found;
-    const range = new URLSearchParams({ period });
-    const { win } = viewContext(magpie, ledger, range, now);
+    const { ui, win } = viewContext(magpie, ledger, range, now);
     const from = ledger;
-    const found = losses(range).then(({ lost }) => reportCard(from, period, win, lost));
-    cardCache.set(period, { ledger, at: now, found });
-    found.catch(() => cardCache.delete(period));
+    const found = losses(range).then(({ lost }) => reportCard(from, period, win, filtersOf(ui), lost));
+    cardCache.delete(id);
+    cardCache.set(id, { ledger, at: now, found });
+    if (cardCache.size > LOSS_CACHE_MAX) cardCache.delete(cardCache.keys().next().value as string);
+    found.catch(() => cardCache.delete(id));
     return found;
   };
-  const periodOf = (input: OpInput): CardPeriod => CARD_PERIODS.find((p) => p === arg(input, "period")) ?? "all";
   const unread = (): string => t("The records are still being read from magpie. Try again in a moment.");
 
   const table: Record<OpName, Operation> = {
@@ -895,8 +902,25 @@ export function createOps(options: OpsOptions): Ops {
 
     card: async (input) => {
       if (!ledger.ready) return ok({ error: unread() }, 409);
-      const [card, models] = await Promise.all([cardOf(periodOf(input)), magpie.models().catch(() => [])]);
-      return ok({ card, model: models.length ? pickDefaultModel(models, aiModel) : "" } satisfies CardAnswer);
+      const none = (): string[] => [];
+      const [card, models, drawers] = await Promise.all([
+        cardOf(input),
+        magpie.models().catch(none),
+        magpie.drawers().catch(none),
+      ]);
+      const keys = filterOptions(ledger).callerKey.map(({ id, name }) => ({ id, name }));
+      const model = models.length ? pickDefaultModel(models, aiModel) : "";
+      return ok({ card, model, keys, draws: drawers.length > 0 } satisfies CardAnswer);
+    },
+
+    // Has a model paint the ground of the card's pictures: a request the reader asked for, of their wish only.
+    art: async (input) => {
+      const theme = ART_THEMES.find((x) => x === arg(input, "theme")) ?? "space";
+      try {
+        return ok(await cardArt(magpie, theme, arg(input, "wish")));
+      } catch (e) {
+        return ok({ error: safeErrorMessage(e) }, 502);
+      }
     },
 
     // Has the AI write the words of a card: a request the reader asked for, of the card's figures only.
@@ -910,7 +934,7 @@ export function createOps(options: OpsOptions): Ops {
           throw new TextError(
             msg("No models are available in magpie. Enable at least one provider or model in magpie first."),
           );
-        const card = await cardOf(periodOf(input));
+        const card = await cardOf(input);
         const money = arg(input, "money") === "1";
         return ok(await cardWords(magpie, pickDefaultModel(models, aiModel), card, { style, money, avoid }));
       } catch (e) {

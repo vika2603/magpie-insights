@@ -413,6 +413,8 @@ export interface RouteEventsSnapshot {
 
 /* ------------------------------ Models ------------------------------ */
 
+const DRAW_TIMEOUT_MS = 300_000;
+
 /** A model of /v1/models as the assistant uses it. */
 export interface ModelEntry {
   id: string;
@@ -1016,6 +1018,44 @@ export class Magpie {
   /** The offered models that read images, by readsImages. */
   async imageModels(): Promise<string[]> {
     return (await this.modelList()).filter((m) => m.images).map((m) => m.id);
+  }
+
+  /** The offered models that draw; none from a magpie whose listing does not tell them apart. */
+  drawers(): Promise<string[]> {
+    return this.cached("__v1_models_image__", 300000, async () => {
+      const headers = { Accept: "application/json", ...this.authHeader(false) };
+      const { status, text } = await this.httpGet(`${this.base}/v1/models?kind=image`, headers, 15000);
+      const body = answerOf<{ data?: unknown }>(status, text, "/v1/models");
+      const list = (Array.isArray(body.data) ? body.data : []) as { id?: unknown; kind?: unknown }[];
+      return list.flatMap((m) => (m?.kind === "image" && typeof m.id === "string" ? [m.id] : []));
+    });
+  }
+
+  /**
+   * Draws one portrait picture of `prompt` with the model magpie's settings pick for images, as a data URL. magpie
+   * answers once it is drawn, which takes from seconds to minutes.
+   */
+  async draw(prompt: string, session: string): Promise<{ image: string; model: string }> {
+    const path = "/v1/images/generations";
+    const headers = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "X-Magpie-Session": session,
+      ...this.authHeader(false),
+    };
+    const body = { prompt, n: 1, size: "1024x1536", quality: "medium", response_format: "b64_json" };
+    const { status, text } = await this.httpPost(`${this.base}${path}`, headers, JSON.stringify(body), DRAW_TIMEOUT_MS);
+    const answer = answerOf<{ model?: unknown; data?: { b64_json?: unknown; mime_type?: unknown }[] }>(
+      status,
+      text,
+      path,
+    );
+    const picture = answer.data?.[0];
+    if (typeof picture?.b64_json !== "string" || !picture.b64_json)
+      throw new TextError(msg("The model sent no picture"));
+    const type = String(picture.mime_type ?? "image/png");
+    if (!/^image\/(?:png|jpeg|webp)$/.test(type)) throw new TextError(msg("The model sent no picture"));
+    return { image: `data:${type};base64,${picture.b64_json}`, model: String(answer.model ?? "") };
   }
 
   /** Pre-populates frequently read upstream caches in the background so first view switches never block. */

@@ -1,48 +1,59 @@
-// What the report card's pictures share: their size, their colours, which are the same in a light and a dark theme, and
-// a pen to write and paint with.
+// A pen to write and paint the report card's pictures with, and what all of them hold: the ground, the head and the foot.
 import icon from "../../assets/icon.svg";
-import { msg, t } from "../shared/i18n";
+import { t } from "../shared/i18n";
 import type { ReportCard } from "../shared/reportCard";
-import { CARD_LINK, headText } from "./reportCardText";
+import { CARD_H, CARD_W, paintGround, type Skin } from "./cardSkins";
+import { CARD_LINK, headText, type Owner } from "./reportCardText";
 
-export const CARD_W = 1080;
-export const CARD_H = 1440;
 export const PAD = 72;
 export const INNER = CARD_W - 2 * PAD;
 export const GAP = 20;
+/** A picture behind the words comes to rest in this time. */
+const GROUND_MS = 2800;
 const INK = "#fff";
 export const SOFT = "rgba(255,255,255,0.76)";
 const PANEL = "rgba(255,255,255,0.1)";
 const EMOJI = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"';
 
-export type SkinId = "night" | "sunset" | "aurora" | "ink";
-
-interface Skin {
-  /** Marked with msg(); pass through t() where shown. */
-  name: string;
-  from: string;
-  to: string;
-  glow: string;
-  accent: string;
-}
-
-export const SKINS: Record<SkinId, Skin> = {
-  night: { name: msg("Starry night"), from: "#5b5cf0", to: "#241f73", glow: "165,180,252,0.5", accent: "#fde68a" },
-  sunset: { name: msg("Sunset"), from: "#d9482f", to: "#5b1a63", glow: "255,206,150,0.4", accent: "#ffe9a3" },
-  aurora: { name: msg("Aurora"), from: "#0a7d7a", to: "#0a2350", glow: "134,239,172,0.35", accent: "#d9f99d" },
-  ink: { name: msg("Black gold"), from: "#2c2c35", to: "#0a0a0d", glow: "245,196,81,0.2", accent: "#f5c451" },
-};
-
-let iconImage: Promise<HTMLImageElement | null> | null = null;
-/** The plugin's icon; null when it cannot be drawn, which leaves the picture without it. */
-function loadIcon(): Promise<HTMLImageElement | null> {
-  iconImage ??= new Promise((resolve) => {
+/** The plugin's icon once it is loaded; null leaves the pictures without it. */
+let iconImage: HTMLImageElement | null = null;
+let loading: Promise<void> | null = null;
+/** Settled once the pictures can be drawn whole. */
+export function penReady(): Promise<void> {
+  loading ??= new Promise((resolve) => {
     const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
+    img.onload = () => {
+      iconImage = img;
+      resolve();
+    };
+    img.onerror = () => resolve();
     img.src = icon;
   });
-  return iconImage;
+  return loading;
+}
+
+/** `text` with its first number at `p` (0–1) of the way up from nothing, written as it will be. */
+export function rolled(text: string, p: number): string {
+  if (p >= 1) return text;
+  return text.replace(/\d[\d,]*(?:\.\d+)?/, (n) => {
+    const digits = n.split(".")[1]?.length ?? 0;
+    return (Number(n.replaceAll(",", "")) * p).toLocaleString("en-US", {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+      useGrouping: n.includes(","),
+    });
+  });
+}
+
+/** How a part comes in: from a size, around a point, and from below. */
+interface Entrance {
+  ms?: number;
+  rise?: number;
+  from?: number;
+  x?: number;
+  y?: number;
+  /** Goes a little past its size and back. */
+  spring?: boolean;
 }
 
 /** Text in pieces a line may break between: words of Latin letters or figures, else single characters. */
@@ -51,15 +62,52 @@ const PIECES = /[\p{Script=Latin}\p{N}.,:%$'’-]+\p{P}*|\s+|\P{Z}\p{P}*/gu;
 export class Pen {
   readonly ctx: CanvasRenderingContext2D;
   readonly accent: string;
+  /** Milliseconds since the picture began to come in; Infinity for the whole picture. */
+  readonly time: number;
   private readonly family: string;
 
-  constructor(ctx: CanvasRenderingContext2D, accent: string) {
+  constructor(ctx: CanvasRenderingContext2D, accent: string, time: number) {
     this.ctx = ctx;
     this.accent = accent;
+    this.time = time;
     this.family = getComputedStyle(document.body).fontFamily;
   }
 
-  /** Writes `s` in one line, smaller where it is wider than `max`; its width. */
+  /** 0–1: how far a part that starts at `delay` has come, fast at first. */
+  at(delay: number, ms = 600): number {
+    const p = Math.min(1, Math.max(0, (this.time - delay) / ms));
+    return 1 - (1 - p) ** 3;
+  }
+
+  /** Draws a part that comes in at `delay`. */
+  enter(delay: number, draw: () => void, { ms = 600, rise = 36, from = 1, x = 0, y = 0, spring }: Entrance = {}): void {
+    const p = this.at(delay, ms);
+    if (p === 0) return;
+    if (p === 1) {
+      draw();
+      return;
+    }
+    const { ctx } = this;
+    const size = from + (1 - from) * (spring ? 1 + 2.7 * (p - 1) ** 3 + 1.7 * (p - 1) ** 2 : p);
+    ctx.save();
+    ctx.globalAlpha *= p;
+    ctx.translate(x, y + (1 - p) * rise);
+    ctx.scale(size, size);
+    ctx.translate(-x, -y);
+    draw();
+    ctx.restore();
+  }
+
+  /** Draws at `alpha` of what is around it. */
+  faded(alpha: number, draw: () => void): void {
+    const { ctx } = this;
+    const before = ctx.globalAlpha;
+    ctx.globalAlpha = before * alpha;
+    draw();
+    ctx.globalAlpha = before;
+  }
+
+  /** Writes `s` in one line, smaller where it, or `like` in its place, is wider than `max`; its width. */
   write(
     s: string,
     x: number,
@@ -70,11 +118,12 @@ export class Pen {
       color = INK,
       max = INNER,
       align = "left",
-    }: { weight?: number; color?: string; max?: number; align?: CanvasTextAlign } = {},
+      like = s,
+    }: { weight?: number; color?: string; max?: number; align?: CanvasTextAlign; like?: string } = {},
   ): number {
     const { ctx } = this;
     ctx.font = `${weight} ${size}px ${this.family}`;
-    let { width } = ctx.measureText(s);
+    let { width } = ctx.measureText(like);
     if (width > max) {
       ctx.font = `${weight} ${Math.floor((size * max) / width)}px ${this.family}`;
       width = max;
@@ -130,38 +179,41 @@ export class Pen {
   }
 }
 
+/** What of a picture to draw. */
+export interface Moment {
+  /** As Pen has it. */
+  time: number;
+  /** Whether it says what made it, which a picture that leaves the page does. */
+  signed: boolean;
+}
+
 /** The ground of a picture with its head and foot; null when the canvas cannot be drawn on. */
-export async function startPicture(
+export function startPicture(
   canvas: HTMLCanvasElement,
   card: ReportCard,
-  skinId: SkinId,
+  skin: Skin,
+  owner: Owner,
   byAi: boolean,
-): Promise<Pen | null> {
-  const img = await loadIcon();
+  { time, signed }: Moment,
+): Pen | null {
+  const img = iconImage;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
-  canvas.width = CARD_W;
-  canvas.height = CARD_H;
-  const skin = SKINS[skinId];
-  const pen = new Pen(ctx, skin.accent);
+  // A new size gives a canvas new memory, which a picture that comes in would ask for at every frame.
+  if (canvas.width !== CARD_W) canvas.width = CARD_W;
+  if (canvas.height !== CARD_H) canvas.height = CARD_H;
+  const pen = new Pen(ctx, skin.accent, time);
 
-  const sky = ctx.createLinearGradient(0, 0, CARD_W * 0.5, CARD_H);
-  sky.addColorStop(0, skin.from);
-  sky.addColorStop(1, skin.to);
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, CARD_W, CARD_H);
-  const glow = ctx.createRadialGradient(CARD_W * 0.86, 130, 0, CARD_W * 0.86, 130, 760);
-  glow.addColorStop(0, `rgba(${skin.glow})`);
-  glow.addColorStop(1, `rgba(${skin.glow.replace(/[\d.]+$/, "0")})`);
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, CARD_W, CARD_H);
+  paintGround(ctx, skin, pen.at(0, GROUND_MS));
 
-  const head = headText(card);
+  const head = headText(card, owner);
   pen.write(head.title, PAD, 116, 38, { weight: 600, max: 540 });
   pen.write(head.dates, CARD_W - PAD, 114, 27, { color: SOFT, align: "right", max: 380 });
-  if (img) ctx.drawImage(img, PAD, 1334, 60, 60);
+  if (!signed) return pen;
+  // Who made it, small and faint: the picture is the reader's.
+  if (img) pen.faded(0.75, () => ctx.drawImage(img, PAD, 1351, 34, 34));
   const made = byAi ? t("Made with Insights for magpie, words by AI") : t("Made with Insights for magpie");
-  pen.write(made, img ? PAD + 78 : PAD, 1373, 27, { weight: 600, max: 420 });
-  pen.write(CARD_LINK, CARD_W - PAD, 1373, 27, { color: SOFT, align: "right", max: 400 });
+  pen.write(made, img ? PAD + 46 : PAD, 1375, 20, { color: "rgba(255,255,255,0.55)", max: 460 });
+  pen.write(CARD_LINK, CARD_W - PAD, 1375, 20, { color: "rgba(255,255,255,0.38)", align: "right", max: 400 });
   return pen;
 }

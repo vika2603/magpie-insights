@@ -52,6 +52,7 @@ export const WRITE_FORMATS: readonly string[] = [
   "review",
   "analysis-tab",
   "card-words",
+  "card-art",
 ];
 
 /** The chat the automatic review's requests are of (chatSession), which has no thread. */

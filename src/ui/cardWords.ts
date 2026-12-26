@@ -6,9 +6,10 @@ import { type AiWords, type LinePage, linePagesOf, novelsOf, type ReportCard } f
 import { type AchievementId, titleOf } from "./achievements";
 import { fmtCount, fmtLarge, fmtPct } from "./format";
 
-export type PageId = "card" | LinePage | "wall";
+export type PageId = "cover" | LinePage | "card" | "wall";
 
-export const pagesOf = (c: ReportCard): PageId[] => ["card", ...linePagesOf(c), "wall"];
+/** The title comes late, once the figures have led up to it. */
+export const pagesOf = (c: ReportCard): PageId[] => ["cover", ...linePagesOf(c), "card", "wall"];
 
 export interface Words {
   name: string;
@@ -22,38 +23,40 @@ export interface Words {
 /** What each picture may say. Agents run unattended too, so no line says that the reader was at work at an hour. */
 const LINES: Record<LinePage, (c: ReportCard) => (string | false)[]> = {
   night: (c) => [
-    t("At {time} the work was still going", { time: c.latest?.time ?? "" }),
-    t("{n} {n:night|nights} kept running past midnight", { n: fmtCount(c.nights) }),
-    t("The city slept, the agents did not"),
+    t("{time} and the agents had not clocked off", { time: c.latest?.time ?? "" }),
+    t("{n} {n:night|nights} that would not settle down by midnight", { n: fmtCount(c.nights) }),
+    t("The kebab shop had closed and it was still running"),
   ],
   models: (c) => [
-    c.modelCount > 1 && t("The favourite among {n} models", { n: fmtCount(c.modelCount) }),
-    t("The one that does the heavy lifting"),
-    c.cost > 0 && t("{share} of the cost carries its name", { share: fmtPct(c.models[0]?.share ?? 0, 0) }),
+    c.modelCount > 1 && t("{n} models to choose from, and it is this one again", { n: fmtCount(c.modelCount) }),
+    t("Says it will try them all, picks this one anyway"),
+    c.cost > 0 && t("At list prices, {share} went to this one", { share: fmtPct(c.models[0]?.share ?? 0, 0) }),
   ],
   day: (c) => {
     const usual = (c.busiest?.calls ?? 0) / (c.calls / c.activeDays);
     return [
-      t("{n} {n:request|requests} in a single day", { n: fmtCount(c.busiest?.calls ?? 0) }),
-      usual >= 2 && t("As many requests as {n} average days", { n: fmtCount(Math.floor(usual)) }),
-      t("The keyboard asked for mercy"),
+      t("{n} {n:request|requests} in one day. What was the rush?", { n: fmtCount(c.busiest?.calls ?? 0) }),
+      usual >= 2 && t("{n} days' worth of work, done in one", { n: fmtCount(Math.floor(usual)) }),
+      t("The keyboard would like to file a claim"),
     ];
   },
   calendar: (c) => {
     let all = 1;
     for (let day = c.from; day < c.to; day = addDays(day, 1)) all++;
     return [
-      t("At work on {n} of {all} days", { n: fmtCount(c.activeDays), all: fmtCount(all) }),
-      c.streak >= 3 && t("{n} days in a row without a break", { n: fmtCount(c.streak) }),
-      t("Every lit square got something done"),
+      t("Busy on {n} of {all} days", { n: fmtCount(c.activeDays), all: fmtCount(all) }),
+      c.streak >= 3 && t("{n} days on the trot, the punch clock is impressed", { n: fmtCount(c.streak) }),
+      t("One more square, one more day of it"),
     ];
   },
   words: (c) => {
     const novels = novelsOf(c.output);
     return [
-      novels > 1 && t("About as long as {n} copies of War and Peace", { n: fmtCount(novels) }),
-      t("Some {n} tokens for each day at work", { n: fmtLarge(Math.round(c.output / Math.max(1, c.activeDays))) }),
-      t("Nobody is expected to read all of it"),
+      novels > 1 && t("Enough to fill {n} copies of War and Peace", { n: fmtCount(novels) }),
+      t("About {n} tokens a day, and never a complaint", {
+        n: fmtLarge(Math.round(c.output / Math.max(1, c.activeDays))),
+      }),
+      t("Relax, nobody will ask whether you read it all"),
     ];
   },
 };

@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
+import { artPrompt } from "../src/server/ai/cardArt.ts";
 import { cardFacts, cardWords, parseWords } from "../src/server/ai/cardWords.ts";
 import { Ledger } from "../src/server/ledger.ts";
+import { Magpie } from "../src/server/magpie.ts";
 import { reportCard } from "../src/server/reportCard.ts";
 import * as serverText from "../src/shared/i18n.ts";
 
@@ -15,7 +17,9 @@ const DAY = 86_400_000;
 const out = await esbuild.build({
   stdin: {
     contents: `
-      export { cardText } from "./src/ui/reportCardText.ts";
+      export { cardText, headText } from "./src/ui/reportCardText.ts";
+      export { tuneOf } from "./src/ui/cardMusic.ts";
+      export { hueSkin, SKINS } from "./src/ui/cardSkins.ts";
       export { achievementsOf, titleOf } from "./src/ui/achievements.ts";
       export { pagesOf, wordsOf } from "./src/ui/cardWords.ts";
       export { fmtLarge } from "./src/ui/format.ts";
@@ -28,9 +32,20 @@ const out = await esbuild.build({
   write: false,
   logLevel: "silent",
 });
-const { achievementsOf, cardText, fmtLarge, pagesOf, setLangSource, t, titleOf, wordsOf } = await import(
-  `data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`
-);
+const {
+  achievementsOf,
+  cardText,
+  fmtLarge,
+  headText,
+  hueSkin,
+  pagesOf,
+  setLangSource,
+  SKINS,
+  t,
+  titleOf,
+  tuneOf,
+  wordsOf,
+} = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`);
 setLangSource(() => "en");
 serverText.setLangSource(() => "en");
 
@@ -60,11 +75,11 @@ const row = (day, hour, o = {}) => ({
 const many = (n, day, hour, o) => Array.from({ length: n }, () => row(day, hour, o));
 
 const EVERY = { start: Number.NEGATIVE_INFINITY, end: Number.POSITIVE_INFINITY };
-const cardOf = async (rows, { lost = 0, period = "all", win = EVERY } = {}) => {
+const cardOf = async (rows, { lost = 0, period = "all", win = EVERY, filters = {} } = {}) => {
   const ledger = new Ledger({ now: () => NOW, page: async () => ({ rows: [] }) });
   ledger.merge(rows);
   ledger.ready = true;
-  return reportCard(ledger, period, win, lost);
+  return reportCard(ledger, period, win, filters, lost);
 };
 const earnedIn = (card, money = true) =>
   achievementsOf(card, money)
@@ -131,6 +146,21 @@ test("report card: a card of some days holds those days only", async () => {
   assert.deepEqual([card.period, card.calls, card.cost, card.from], ["7d", 2, 2, "2026-12-07"]);
 });
 
+test("report card: one key's card holds its requests only, and is not called the reader's own", async () => {
+  const rows = [
+    row(2, 10, { callerKeyId: "k1" }),
+    row(1, 10, { callerKeyId: "k1" }),
+    row(1, 11, { callerKeyId: "k2", cost: 50 }),
+  ];
+  const card = await cardOf(rows, { filters: { callerKey: "k1" } });
+  assert.deepEqual([card.calls, card.cost], [2, 2]);
+  const title = (owner) => headText(card, owner).title;
+  assert.deepEqual(
+    [title(null), title(""), title("Ann")],
+    ["My 2026 with AI agents", "2026 with AI agents", "Ann's 2026 with AI agents"],
+  );
+});
+
 test("report card: it names no account, provider, key or session, and without costs neither an amount nor a sign of one", async () => {
   const rich = [row(2, 10, { cost: 9000 }), row(1, 10, { cost: 12 })];
   const card = await cardOf(rich, { lost: 5 });
@@ -155,7 +185,7 @@ test("report card: records without a price or without requests still make a card
   assert.equal(text.main.label, "Tokens");
   const words = wordsOf(free, { money: true, picked: "", turn: 1 });
   assert.doesNotMatch(JSON.stringify([text, words, achievementsOf(free, true)]), /\$0|NaN|undefined|Infinity/);
-  assert.deepEqual(pagesOf(free), ["card", "models", "day", "calendar", "words", "wall"]);
+  assert.deepEqual(pagesOf(free), ["cover", "models", "day", "calendar", "words", "card", "wall"]);
   const none = await cardOf([]);
   assert.deepEqual([none.calls, none.from, none.latest, none.costliest, none.busiest], [0, "", null, null, null]);
 });
@@ -176,7 +206,7 @@ test("achievements: a title that was not earned cannot be picked", async () => {
   const card = await cardOf([1, 3, 5].flatMap((d) => many(20, d, 2)));
   assert.equal(titleOf(card, true, "cache").name, "Night owl");
   assert.equal(titleOf(card, true, "foreman").name, "Night owl");
-  assert.equal(titleOf(await cardOf([row(1, 12)]), true, "night").name, "Steady hand");
+  assert.equal(titleOf(await cardOf([row(1, 12)]), true, "night").name, "Slow and steady");
 });
 
 const PAGES = ["night", "day"];
@@ -269,6 +299,65 @@ test("the pictures' words: the AI's where it gave them, this page's own for the 
   assert.deepEqual(wordsOf({ ...card, period: "7d" }, { money: true, picked: "", turn: 0, ai }).byAi, []);
   const own = [0, 1, 2].map((turn) => wordsOf(card, { money: true, picked: "", turn }).lines.night);
   assert.equal(new Set(own).size, 3, "asking for other lines gives others");
+});
+
+test("the ground the AI paints: it is told the scene, the reader's own when they gave one, and nothing of the records", () => {
+  assert.match(artPrompt("ink", ""), /ink wash landscape/);
+  const own = artPrompt("ink", `  a lighthouse\n in fog ${"x".repeat(400)}`);
+  assert.match(own, /The scene: a lighthouse in fog x+\./);
+  assert.doesNotMatch(own, /ink wash|x{200}/);
+});
+
+test("magpie's drawing models: only those its listing marks as such, and a reply without a picture is an error", async () => {
+  const listed = { data: [{ id: "a/chat" }, { id: "b/draw", kind: "image" }] };
+  let answer = { model: "b/draw", data: [{ b64_json: "QUJD", mime_type: "image/webp" }] };
+  let status = 200;
+  const asked = [];
+  const magpie = new Magpie({
+    get: async (url) => {
+      asked.push(url);
+      return { status: 200, text: JSON.stringify(listed) };
+    },
+    post: async (url, _headers, body) => {
+      asked.push(url, JSON.parse(body).prompt);
+      return { status, text: JSON.stringify(answer) };
+    },
+  });
+  assert.deepEqual(await magpie.drawers(), ["b/draw"]);
+  assert.match(asked[0], /\/v1\/models\?kind=image$/);
+  assert.deepEqual(await magpie.draw("a hill", "s"), { image: "data:image/webp;base64,QUJD", model: "b/draw" });
+  assert.equal(asked.at(-1), "a hill");
+  for (const data of [[], [{ b64_json: "" }], [{ b64_json: "QUJD", mime_type: "image/svg+xml" }]]) {
+    answer = { data };
+    await assert.rejects(magpie.draw("a hill", "s"), /no picture/);
+  }
+  status = 400;
+  answer = { error: { message: "no model to draw with" } };
+  await assert.rejects(magpie.draw("a hill", "s"), /no model to draw with/);
+});
+
+test("the music: a busy hour is a high and loud note, an idle one a rest", () => {
+  const hours = new Array(24).fill(0);
+  Object.assign(hours, { 9: 50, 14: 100, 20: 5 });
+  const tune = tuneOf(hours);
+  assert.equal(tune.length, 24);
+  assert.deepEqual([tune[0], tune[20]], [null, null]);
+  assert.ok(tune[14].pitch > tune[9].pitch && tune[14].loud > tune[9].loud && tune[14].loud <= 1);
+  assert.deepEqual(new Set(tuneOf(new Array(24).fill(0))), new Set([null]));
+});
+
+test("the grounds of the pictures: white words can be read on any hue", () => {
+  const linear = (v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+  const contrast = (color) => {
+    const [r, g, b] = color.match(/\d+/g).map((v) => linear(Number(v)));
+    return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05);
+  };
+  for (let hue = 0; hue < 360; hue += 5) {
+    const { from, to } = hueSkin(hue);
+    assert.ok(contrast(from) >= 4.5, `hue ${hue}: ${contrast(from)}`);
+    assert.ok(contrast(to) >= 4.5, `hue ${hue}, below`);
+  }
+  assert.equal(new Set(SKINS.map((s) => s.id)).size, SKINS.length);
 });
 
 test("report card: large counts read in the units of the reader's language", () => {

@@ -526,6 +526,8 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     accountList: null as AccountRecord[] | null,
     /** Requests sent to the AI model so far, and of them the summaries a compaction asked for. */
     chatCalls: 0,
+    /** What the last picture was asked for with. */
+    lastPainted: "",
     summaries: 0,
     /** The reasoning effort the last chat request asked for; "" for the model's default. */
     lastEffort: "",
@@ -667,6 +669,14 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
         },
         { id: "claude-opus-5-5", images: false, window: 200_000, maxOutput: 32_000, reasoning: false, levels: [] },
       ];
+    },
+    async drawers() {
+      return ["fixture/image-1"];
+    },
+    async draw(prompt: string) {
+      stub.lastPainted = prompt;
+      const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+      return { image: `data:image/png;base64,${pixel}`, model: "fixture/image-1" };
     },
     async chatStream({
       messages,

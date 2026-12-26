@@ -98,4 +98,20 @@ export interface CardAnswer {
   card: ReportCard;
   /** The model that would write the words; "" without one. */
   model: string;
+  /** Whether magpie offers a model that draws (format=card-art). */
+  draws: boolean;
+  /** The gateway keys a card can be of, for the reader to pick from; no card names one. */
+  keys: { id: string; name: string }[];
+}
+
+/** What the AI can be asked to paint behind the pictures without a wish of the reader's own (format=card-art). */
+export const ART_THEMES = ["neon", "ink", "space", "sea", "forest", "pixel"] as const;
+export type ArtTheme = (typeof ART_THEMES)[number];
+/** The longest wish taken, in characters. */
+export const WISH_CHARS = 200;
+
+export interface CardArt {
+  /** A data URL. */
+  image: string;
+  model: string;
 }
