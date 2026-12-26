@@ -10,6 +10,7 @@ import { CopyText } from "./components/MarkdownView";
 import { PAGE_MENU, PageFooter, PageHeader, PageMenu } from "./components/PageChrome";
 import { CopyFallbackPop, PickerPop } from "./components/Popovers";
 import { ToastLayer } from "./components/Primitives";
+import { ReportCardModal } from "./components/ReportCardModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { RANGE_PARAMS } from "./constants";
 import { hourFilter } from "./format";
@@ -85,6 +86,9 @@ export function App() {
     go,
     onNewAddress: useCallback(() => aiRef.current?.clearThread(), []),
   });
+
+  const [cardOpen, setCardOpen] = useState(false);
+  const onOpenCard = useCallback(() => setCardOpen(true), []);
 
   const { copyText, copyAiPacket, copyChat, copyTable } = useCopyActions({
     stateRef,
@@ -174,7 +178,7 @@ export function App() {
   useShortcuts({
     view: () => stateRef.current.view,
     query: () => queryRef.current,
-    modal: settingsOpen,
+    modal: settingsOpen || cardOpen,
     popOpen: Boolean(popAnchor || copyFallback),
     closePops: () => {
       if (popAnchor) closePop();
@@ -270,6 +274,7 @@ export function App() {
           onFillAi,
           copyText,
           onOpenSettings,
+          onOpenCard,
           onRefresh,
           refreshShown,
           onNotice: showToast,
@@ -383,6 +388,8 @@ export function App() {
         onSaved={handleSettingsSaved}
         onClose={() => setSettingsOpen(false)}
       />
+
+      {cardOpen && <ReportCardModal onClose={() => setCardOpen(false)} />}
 
       <TooltipHost />
       <ToastLayer text={toast.text} action={toast.action} />

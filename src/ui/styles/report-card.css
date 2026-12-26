@@ -1,0 +1,50 @@
+/* The report card's dialog, on the settings dialog's parts, and its link on Overview */
+.report-card {
+  display: flex;
+  flex-direction: column;
+  width: auto;
+}
+.report-card-picture {
+  display: block;
+  aspect-ratio: 3 / 4;
+  width: min(400px, calc(100vw - 80px), (100vh - 250px) * 0.75);
+  margin: 0 auto;
+  border-radius: 14px;
+}
+.report-card-wait {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--pill);
+  color: var(--fg-2);
+  font-size: 12.5px;
+  text-align: center;
+}
+.report-card-note {
+  min-height: 17px;
+  max-width: 400px;
+  overflow-wrap: anywhere;
+}
+.report-card-note.bad {
+  color: var(--red-ink);
+}
+.report-card .cfg-foot {
+  margin-top: 6px;
+}
+.report-card .cfg-foot button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.hub-now-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+.hub-now-row .hub-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

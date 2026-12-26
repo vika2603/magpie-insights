@@ -64,6 +64,7 @@ import type { MagpieSource } from "./magpie.ts";
 import { ApiError, Magpie, TextError } from "./magpie.ts";
 import { uiBuild } from "./page.ts";
 import { RecordingIndex } from "./recordings.ts";
+import { reportCard } from "./reportCard.ts";
 import { requestRoute } from "./requestRoute.ts";
 import { Review } from "./review.ts";
 import { createAskedReader } from "./sessions/asked.ts";
@@ -139,6 +140,7 @@ export type OpName =
   | "questions"
   | "agents"
   | "losses"
+  | "card"
   | "dashboard"
   | "settings"
   | "test-settings"
@@ -868,6 +870,12 @@ export function createOps(options: OpsOptions): Ops {
     agents: async ({ q }) => readSession.agents(q),
     // What the range's sessions paid to send again what a cache had held.
     losses: async ({ q }) => ok(await losses(q)),
+
+    card: async () => {
+      if (!ledger.ready)
+        return ok({ error: t("The records are still being read from magpie. Try again in a moment.") }, 409);
+      return ok(await reportCard(ledger, (await losses(new URLSearchParams("period=all"))).lost));
+    },
 
     // The figures of a dashboard's query-bound panels, read again with the range and filters the reader set: `panels`
     // is a JSON list of each panel's kind and query. A query that cannot be read answers its own error.

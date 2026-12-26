@@ -87,6 +87,7 @@ const options = {
   minify: !watch,
   sourcemap: false,
   jsx: "automatic",
+  loader: { ".svg": "dataurl" },
   define: {
     "process.env.NODE_ENV": watch ? '"development"' : '"production"',
     __UI_BUILD__: JSON.stringify(BUILD_PLACEHOLDER),

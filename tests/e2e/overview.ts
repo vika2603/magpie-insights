@@ -23,6 +23,7 @@ import {
   magpieStub,
   pageErrors,
   pluginPort,
+  proxyPort,
   routeIn,
   setViewport,
   startPlugin,
@@ -33,6 +34,7 @@ import {
   analysisRows,
   dropFailures,
   failureRows,
+  frameWhere,
   HELD,
   hubShown,
   hubUrl,
@@ -652,5 +654,55 @@ export function registerOverviewTests(): void {
     } finally {
       ledger.drop(now - 60_000, now, routeIn(base, base + 5));
     }
+  });
+
+  test("the report card: opened from Overview, it draws all of the records as a picture, leaves the costs out when asked, goes to magpie as an image, and gives the focus back", async () => {
+    assert.ok(cdp);
+    clearErrors();
+    await setViewport(1316, 900, false);
+    await goto(`http://127.0.0.1:${proxyPort}/desktop?bridge=1&view=overview`);
+    const link = `[...document.querySelectorAll(".hub-now-row .hub-link")].find((b) => b.innerText.includes("Your report card"))`;
+    const sid = await waitFor(() => frameWhere(`Boolean(${link})`), 8000);
+    const card = `document.querySelector("canvas.report-card-picture")`;
+    const label = () => evalIn<string>(`${card}.getAttribute("aria-label")`, sid);
+    await evalIn(`${link}.focus(); ${link}.click()`, sid);
+    await waitFor(() => evalIn<boolean>(`Boolean(${card})`, sid), 8000);
+    assert.match(await label(), /Worth at API list prices: \$/);
+    const inked = `(() => {
+      const c = ${card};
+      const at = (x, y) => [...c.getContext("2d").getImageData(x, y, 1, 1).data].join();
+      return c.width === 1080 && at(4, 4) !== at(4, 1430) && at(4, 4) !== "0,0,0,0";
+    })()`;
+    await waitFor(() => evalIn<boolean>(inked, sid));
+    await shot("report-card");
+
+    await evalIn(`document.querySelector(".report-card input[type=checkbox]").click()`, sid);
+    await waitFor(async () => /Tokens: /.test(await label()));
+    assert.doesNotMatch(await label(), /\$/);
+
+    await evalIn(`document.querySelector(".report-card .cfg-btn-pri").click()`, sid);
+    await waitFor(() => evalIn<boolean>(`window.__images.length === 1`));
+    const [image] = await evalIn<{ method: string; type: string; w: number; h: number }[]>(`window.__images`);
+    assert.deepEqual([image.method, image.type, image.w, image.h], ["image.copy", "image/png", 1080, 1440]);
+    await waitFor(() =>
+      evalIn<boolean>(`document.querySelector(".report-card [role=status]").innerText === "Copied as an image"`, sid),
+    );
+
+    // On a page of its own, where a script may move the focus: the page's shortcuts wait while the card is open.
+    await goto(hubUrl("view=overview&lang=en"));
+    await waitFor(() => evalIn<boolean>(`Boolean(${link})`));
+    await evalIn(`${link}.focus(); ${link}.click()`);
+    await waitFor(() => evalIn<boolean>(`Boolean(${card})`), 8000);
+    assert.equal(await evalIn<boolean>(`Boolean(document.activeElement.closest(".report-card"))`), true);
+    const press = (key: string) =>
+      evalIn(
+        `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, bubbles: true }))`,
+      );
+    await press("2");
+    await press("Escape");
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".report-card")`));
+    await waitFor(() => evalIn<boolean>(`document.activeElement === ${link}`));
+    assert.equal(await evalIn<boolean>(hubShown), true, "a shortcut left Overview behind the card");
+    assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 }
