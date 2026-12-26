@@ -370,7 +370,7 @@
   gap: 12px;
   width: 292px;
   max-height: calc(100dvh - 120px);
-  overflow-y: auto;
+  overflow: hidden auto;
   box-sizing: border-box;
   padding: 16px 18px;
   border-radius: 6px;
@@ -457,10 +457,16 @@
   outline: 1px solid #fff;
   outline-offset: 2px;
 }
-.rcard-hue {
+/* magpie styles the inputs of its frames too */
+.rcard .rcard-hue {
+  box-sizing: border-box;
   width: 100%;
-  height: 4px;
+  min-height: 0;
   margin: 8px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  height: 4px;
   background: linear-gradient(90deg, #b44, #a83, #4a5, #3aa, #45b, #a4a, #b44);
   appearance: none;
   cursor: pointer;
@@ -472,8 +478,9 @@
   background: #fff;
   appearance: none;
 }
-.rcard-wish {
+.rcard .rcard-wish {
   width: 100%;
+  min-height: 0;
   box-sizing: border-box;
   padding: 6px 0;
   border: 0;
@@ -497,7 +504,6 @@
   gap: 8px;
 }
 
-/* beside the picture where there is room, so that a change of its ground or words shows */
 /* room beside the picture: the words stand there, on its lower edge, and it has the height to itself */
 @media (min-width: 1300px) and (min-height: 521px) {
   .rcard {
@@ -562,7 +568,7 @@
     max-height: 62dvh;
     overflow-y: auto;
   }
-  .rcard-wish {
+  .rcard .rcard-wish {
     font-size: 16px;
   }
 }
