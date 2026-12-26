@@ -27,7 +27,7 @@ const LINES: Record<LinePage, (c: ReportCard) => (string | false)[]> = {
   project: (c) => {
     const { calls, days, first } = c.projects[0];
     return [
-      days > 1 && t("{n} days on it, longer than some colleagues last", { n: fmtCount(days) }),
+      days >= 7 && t("{n} days on it, longer than some colleagues last", { n: fmtCount(days) }),
       t("{n} requests spent on this one alone", { n: fmtCount(calls) }),
       t("Was already at it on {date}", { date: dateText(first) }),
     ];

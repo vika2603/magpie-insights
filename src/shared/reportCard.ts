@@ -25,7 +25,7 @@ export interface CardFavourite {
   first: string;
 }
 
-/** The name of a project that is the home folder itself, whose own would be the reader's. */
+/** The name of a project that is someone's home folder itself, whose own would be theirs. */
 export const HOME_NAME = "~";
 
 export interface ReportCard {

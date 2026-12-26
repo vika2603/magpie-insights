@@ -140,18 +140,19 @@ test("report card: totals, the longest run of days, the costliest session with i
   assert.equal(card.hours[card.peakHour], Math.max(...card.hours));
 });
 
-test("report card: projects and sessions by their requests, copies and worktrees of a project as one, the home folder without its name, and nothing of them told to a model", async () => {
+test("report card: projects and sessions by their requests, copies and worktrees of a project as one, home folders without their names, and nothing of them told to a model", async () => {
   const worked = { copy: "other/hidden-client", tree: "hidden-client/fix-1", main: "code/hidden-client" };
-  const folders = { ...worked, tool: "code/tool", code: "someone/code", home: "Users/someone" };
+  const folders = { ...worked, tool: "code/tool", code: "someone/code", home: "Users/someone", away: "home/visitor" };
   const card = await cardOf(
     [
       ...many(5, 9, 12, { session: "main" }),
       ...many(4, 7, 12, { session: "tree", cost: 2 }),
       ...many(2, 6, 12, { session: "copy" }),
       ...many(3, 5, 2, { session: "tool", agent: "codex", agentName: "Codex" }),
-      // A folder that holds projects busier than itself, and the home folder, take none of them in.
+      // A folder that holds projects busier than itself, and a home folder, take none of them in.
       ...many(2, 5, 12, { session: "code" }),
       row(5, 12, { session: "home" }),
+      row(5, 12, { session: "away" }),
       row(3, 12, { session: "" }),
     ],
     { folders, titles: { main: "Hidden title" } },
@@ -162,7 +163,7 @@ test("report card: projects and sessions by their requests, copies and worktrees
       ["hidden-client", 11, 15, 3, "2026-12-01"],
       ["tool", 3, 3, 1, "2026-12-05"],
       ["code", 2, 2, 1, "2026-12-05"],
-      ["~", 1, 1, 1, "2026-12-05"],
+      ["~", 2, 2, 1, "2026-12-05"],
     ],
   );
   assert.equal(card.nightProject, "tool");

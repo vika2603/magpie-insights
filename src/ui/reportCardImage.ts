@@ -205,7 +205,7 @@ function headline(
     from?: number;
     counting?: (p: number) => string;
     /** The figure is a title of any length, for two lines of smaller type. */
-    title?: true;
+    title?: boolean;
   } = {},
 ): void {
   pen.enter(0, () => pen.write(what, PAD, 212, 34, { color: SOFT, max: INNER - 200 }));
@@ -397,7 +397,9 @@ const repeat: Draw = (pen, c, words, { names }) => {
     told: t("{n} {n:day|days}, the first on {date}", { n: fmtCount(s.days), date: dateText(s.first) }),
   }));
   const from = rankTurn(rows, 0) + 100;
-  headline(pen, t("On repeat"), rows[0].name, words, "repeat", "disc", { from, title: true });
+  // A session without a title goes by its requests: its place in the ranking says nothing.
+  const title = names && c.repeats[0].name;
+  headline(pen, t("On repeat"), title || rows[0].value, words, "repeat", "disc", { from, title: Boolean(title) });
   const end = ranking(pen, rows) + 18;
   tile(
     pen,

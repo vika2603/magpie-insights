@@ -45,6 +45,9 @@ class Kept extends Sum {
   }
 }
 
+/** A home folder on a computer this magpie serves, named after whoever uses it. */
+const HOMES = /^(?:Users|home)\/[^/]+$/;
+
 /** The last name of a folder's path, and the one before it. */
 const namesIn = (folder: string): [name: string, above: string] => {
   const at = folder.lastIndexOf("/");
@@ -60,7 +63,7 @@ function projectsOf(folders: ReadonlyMap<string, Kept>, home: string): Map<strin
   const named = new Map<string, Kept>();
   const above = new Map<string, Set<string>>();
   for (const [folder, s] of folders) {
-    const [name, parent] = folder === home ? [HOME_NAME, ""] : namesIn(folder);
+    const [name, parent] = folder === home || HOMES.test(folder) ? [HOME_NAME, ""] : namesIn(folder);
     keptIn(named, name).take(s);
     if (parent && parent !== name) above.set(name, (above.get(name) ?? new Set()).add(parent));
   }
