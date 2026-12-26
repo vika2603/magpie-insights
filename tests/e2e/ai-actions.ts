@@ -1069,6 +1069,115 @@ export function registerAiActionsTests(): void {
     }
   });
 
+  const PENDING = ".ai-stream .ai-action.pending";
+  const plan = (tool: string, args: Record<string, unknown>) =>
+    planChange(`plan ${tool} ${JSON.stringify({ ...args, reason: "Asked for in the chat" })}`);
+  const confirmCard = () => evalIn(`document.querySelector("${PENDING} .btn-primary").click()`);
+  const replied = () =>
+    waitFor(() => evalIn<boolean>(`document.querySelector(".ai-stream").textContent.includes("All set.")`));
+  /** Whether anything of the card lies outside it at the page's width now. */
+  const cardFits = () =>
+    evalIn<boolean>(`(() => {
+        const card = document.querySelector(".ai-stream .ac");
+        const { left, right } = card.getBoundingClientRect();
+        return card.scrollWidth <= card.clientWidth + 1 && [...card.querySelectorAll("*")].every((x) => {
+          const r = x.getBoundingClientRect();
+          return !r.width || (r.left >= left - 1 && r.right <= right + 1);
+        });
+      })()`);
+
+  test("a card makes a new key with its models, accounts and limit, and says what the key may do before it exists", async () => {
+    const KEY = `sk-magpie-${"e2e1".repeat(6)}`;
+    const keys = adminKeys();
+    const calls: [string, Record<string, unknown>][] = [];
+    const restore = withAdmin([], 0, { keys });
+    const stub = magpieStub as unknown as Record<string, unknown>;
+    stub.admin = async (call: string, body: Record<string, unknown>) => {
+      calls.push([call, body]);
+      if (call !== "gateway-keys/add-key") return {};
+      keys.push({ id: "k-new", name: body.name });
+      return { keys, secret: KEY };
+    };
+    try {
+      clearErrors();
+      const models = "group/claude-fable-latest,group/claude-opus-latest,group/claude-haiku-latest";
+      await plan("manage_gateway_key", { action: "create", name: "laptop", models, period: "week", cost: 500 });
+      const text = await evalIn<string>(`document.querySelector("${PENDING}").textContent`);
+      assert.match(text, /Create key laptop, limited to \$500 per week/);
+      assert.match(text, /The AI never sees it/);
+      await shot("create-key-1280-dark-en");
+      await confirmCard();
+      await replied();
+      assert.deepEqual(
+        calls.map(([call]) => call),
+        ["gateway-keys/add-key", "gateway-keys/models-key", "gateway-keys/limit-key"],
+      );
+      const button = `document.querySelector(".ai-stream .ac.done .ac-line-undo")`;
+      assert.equal(await evalIn(`${button}.textContent`), "Copy the key");
+      assert.ok(!(await evalIn<string>(`document.documentElement.outerHTML`)).includes(KEY));
+      assert.deepEqual([...pageErrors, ...consoleErrors], []);
+    } finally {
+      restore();
+    }
+  });
+
+  test("a command that needs a key asks for it on its card, unseen unless shown, and the page forgets it once sent", async () => {
+    const TYPED = `pk-${"e2e2".repeat(7)}`;
+    clearErrors();
+    await plan("change_magpie", { command: ["provider", "key", "relay", "-"] });
+    const input = `document.querySelector("${PENDING} .ac-asks .cfg-input")`;
+    const state = () =>
+      evalIn(`[${input}.type, ${input}.value.length, document.querySelector("${PENDING} .btn-primary").disabled]`);
+    assert.deepEqual(await state(), ["password", 0, true], "nothing to confirm before the key is there");
+    await evalIn(`(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(${input}, ${JSON.stringify(` ${TYPED} `)});
+      ${input}.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    assert.deepEqual(await state(), ["password", TYPED.length + 2, false]);
+    await evalIn(`document.querySelector("${PENDING} .ac-seen input").click()`);
+    assert.deepEqual(await state(), ["text", TYPED.length + 2, false]);
+    await evalIn(`document.querySelector("${PENDING} .ac-seen input").click()`);
+    await shot("asks-key-1280-dark-en");
+    await setViewport(390, 844, true);
+    assert.ok(await cardFits());
+    await evalIn(`document.querySelector("${PENDING} .ac-asks").scrollIntoView({ block: "center" })`);
+    await shot("asks-key-390-dark-en");
+    await confirmCard();
+    await replied();
+    assert.equal(fs.readFileSync(path.join(tmpDir, "typed-key"), "utf8"), `${TYPED}\n`);
+    const kept = await evalIn<string>(
+      `document.documentElement.outerHTML + [...document.querySelectorAll("input")].map((x) => x.value).join() + location.href`,
+    );
+    assert.ok(!kept.includes(TYPED));
+    await new Promise((r) => setTimeout(r, 500));
+    assert.ok(!fs.readFileSync(path.join(tmpDir, "ai-threads.json"), "utf8").includes(TYPED));
+    assert.deepEqual([...pageErrors, ...consoleErrors], []);
+  });
+
+  test("while a sign-in waits for the user, its card shows the page to open and the code to confirm there", async () => {
+    clearErrors();
+    await plan("change_magpie", { command: ["accounts", "add", "codex"] });
+    await confirmCard();
+    const link = `document.querySelector(".ai-stream .ac.running .ac-out a")`;
+    await waitFor(() => evalIn<boolean>(`Boolean(${link})`));
+    assert.deepEqual(await evalIn(`[${link}.href, ${link}.target]`), [
+      "https://auth.example.com/codex/device?state=a1b2c3d4e5f6a7b8c9d0",
+      "_blank",
+    ]);
+    assert.match(
+      await evalIn<string>(`document.querySelector(".ai-stream .ac.running .ac-out").textContent`),
+      /confirm the code WXYZ-1234/,
+    );
+    await shot("sign-in-1280-dark-en");
+    await setViewport(390, 844, true);
+    assert.ok(await cardFits());
+    await shot("sign-in-390-dark-en");
+    fs.writeFileSync(path.join(tmpDir, "signed"), "");
+    await replied();
+    assert.equal(await evalIn(`document.querySelectorAll(".ai-stream .ac.done").length`), 1);
+    assert.deepEqual([...pageErrors, ...consoleErrors], []);
+  });
+
   test("a done card, opened later, shows its traffic since the change beside the same hours before, on a wide page and a phone, also with large figures", async () => {
     clearErrors();
     const at = Date.now() - 6 * 3_600_000;

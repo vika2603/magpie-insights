@@ -78,7 +78,11 @@ function settleCutOff(actions: Map<string, AiAction>, items: AiItem[], messages:
   for (const action of actions.values()) {
     if (action.status !== "running" && action.status !== "queued") continue;
     action.status = action.status === "running" ? "interrupted" : "pending";
-    for (const x of items) if (x.role === "action" && x.actionId === action.actionId) x.status = action.status;
+    for (const x of items)
+      if (x.role === "action" && x.actionId === action.actionId) {
+        x.status = action.status;
+        delete x.live;
+      }
     if (action.status === "pending") continue;
     const result = messages.findLast(
       (m) => m.role === "tool" && m.tool_call_id && m.tool_call_id === action.toolCallId,

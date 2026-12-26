@@ -4,7 +4,7 @@ import { msg, t } from "../../shared/i18n.ts";
 import { maskKeys } from "../util.ts";
 import { fmtCmd, runMagpieCli } from "./cli.ts";
 import { helpIndex, helpOn, unpadded } from "./cliHelp.ts";
-import { mayPlan, onlyReads, plannedBy } from "./commands.ts";
+import { KEY_PLACES, neverEnds, onlyReads, plannedBy } from "./commands.ts";
 import type { ReadToolSpec, ToolContext, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
 
@@ -15,9 +15,12 @@ const OUTPUT_CHARS = 10_000;
 
 export const NO_CLI =
   "The magpie command line cannot run here: magpie is on another computer, or not installed on this one. Give the user the command to run there.";
-/** For a command on neither list of commands.ts. */
-export const LEFT_TO_USER =
-  "Insights does not run this command: it may print a key, run code, wait for a terminal, never end, or reach past magpie's settings, or this version of Insights does not know it. If the user needs it, write the command in your answer for them to run in a terminal.";
+/** For a command that nobody could end or answer here (neverEnds in commands.ts). */
+export const NEVER_ENDS =
+  "This command runs until it is stopped, or starts an agent in a terminal, so it cannot run from here. Write it in your answer for the user to run in a terminal.";
+
+/** A word that stands for a secret the user types: what follows a secret's name otherwise looks like one. */
+const STANDS_FOR_SECRET = /^(-|key=-|(password|secret|token|passphrase)=)$/;
 
 /**
  * The words of a command as the model gives them: strings on one line each, none that looks like a secret. `--json` is
@@ -28,9 +31,10 @@ export function commandWords(v: unknown, field: string): string[] {
   if (words[0] === "magpie") words.shift();
   if (!words.length || words.length > MAX_WORDS || words.some((w) => !w || /[\0\r\n]/.test(w)))
     throw new Error(`${field} must be the words after "magpie", one item each, such as ["provider", "rpm", "codex"]`);
-  if (maskKeys(words.join(" ")) !== words.join(" "))
+  const said = words.filter((w) => !STANDS_FOR_SECRET.test(w)).join(" ");
+  if (maskKeys(said) !== said)
     throw new Error(
-      "The command holds what looks like a key. Keys are typed by the user, in magpie's app or a terminal.",
+      `The command holds what looks like a key. Write - in its place, and the user types it on the card: ${KEY_PLACES}.`,
     );
   return words;
 }
@@ -75,7 +79,7 @@ interface CommandRun {
 /** The help of a command: of one form as much as fits, and of a whole command its forms alone where it is too long. */
 async function readHelp(words: readonly string[], bin: string): Promise<CommandRun | ToolError> {
   // `magpie <agent> run --help` starts the agent: what follows `run` is the agent's own.
-  if (words.includes("run") || words.some((w) => w.startsWith("-"))) return { error: LEFT_TO_USER };
+  if (words.includes("run") || words.some((w) => w.startsWith("-"))) return { error: NEVER_ENDS };
   const command = fmtCmd([...words, "--help"]);
   const help = unpadded(await helpFor(words, bin));
   if (!help) return { error: `${command} printed nothing. ["--help"] lists every command.` };
@@ -101,16 +105,16 @@ async function execute(
   const about = helpWanted(words);
   if (about) return readHelp(about, bin);
   if (!onlyReads(words)) {
+    if (neverEnds(words)) return { error: NEVER_ENDS };
     const tool = plannedBy(words);
     if (tool) return { error: `This command changes magpie, so it did not run. ${tool} plans that change as a card.` };
-    if (mayPlan(words))
-      return {
-        error: "This command changes magpie, so it did not run. Plan it with change_magpie, which shows a card.",
-      };
     const bare = words.filter((w) => !w.startsWith("-"));
     if (bare.length < words.length && onlyReads(bare))
       return { error: `Options are not taken here. Run ${fmtCmd(bare)} instead.` };
-    return { error: LEFT_TO_USER };
+    return {
+      error:
+        "This command is not one that is known to only read, so it did not run. Plan it with change_magpie: it runs once the user confirms its card.",
+    };
   }
   const r = await runMagpieCli(words, { bin });
   if (!r.ok) return { error: `${fmtCmd(words)} failed: ${cutMiddle(r.stderr || r.stdout, 2000)}` };

@@ -50,7 +50,7 @@ One API key of a provider, not a gateway key. `id` is the provider, `ref` the ke
 
 - use puts the key first. off with hours 0 lasts until it is turned on. The last key in use cannot be turned off or removed.
 - weight counts only while the provider's routing is weight. protocol "" uses the key for every kind of request.
-- A new key's value is typed by the user in magpie's app.
+- A new key of a provider is added by the command `provider keys <id> add -`: the user types it on the card.
 
 ## login/
 

@@ -7,6 +7,7 @@ import { DAY } from "../../shared/constants";
 import { fmtCount, fmtMoney } from "../../shared/format";
 import { msg, t } from "../../shared/i18n";
 import type {
+  ActionAsk,
   ActionChange,
   ActionNote,
   ActionRisk,
@@ -32,7 +33,7 @@ export interface ActionCardProps {
   disabled: boolean;
   /** The status of the card planned to undo this one, if any. */
   undoStatus?: AiActionStatus;
-  onConfirm: () => void;
+  onConfirm: (typed?: string) => void;
   onCancel: () => void;
   onUndo: () => void;
   onCopyKey: (btn: HTMLElement) => void;
@@ -305,23 +306,82 @@ function Since({ item, loadTraffic }: Pick<ActionCardProps, "item" | "loadTraffi
   );
 }
 
+const ASKS: Record<ActionAsk, string> = {
+  key: msg("Key"),
+  password: msg("Password or secret"),
+  passphrase: msg("Passphrase"),
+};
+
+/** The secrets a card asks for, typed unseen unless the user wants to check them. */
+function Asked({
+  asks,
+  typed,
+  busy,
+  onType,
+}: {
+  asks: readonly ActionAsk[];
+  typed: Partial<Record<ActionAsk, string>>;
+  busy: boolean;
+  onType: (typed: Partial<Record<ActionAsk, string>>) => void;
+}) {
+  const [seen, setSeen] = useState(false);
+  return (
+    <div className="ac-asks">
+      {asks.map((ask) => (
+        <label key={ask}>
+          <span>{t(ASKS[ask])}</span>
+          <input
+            className="cfg-input mono"
+            type={seen ? "text" : "password"}
+            autoComplete="new-password"
+            spellCheck={false}
+            disabled={busy}
+            value={typed[ask] ?? ""}
+            onChange={(e) => onType({ ...typed, [ask]: e.target.value })}
+          />
+        </label>
+      ))}
+      <label className="ac-seen">
+        <input type="checkbox" checked={seen} onChange={(e) => setSeen(e.target.checked)} />
+        {t("Show what I type")}
+      </label>
+      <small>
+        {t("It goes to magpie alone: the AI doesn't see it and the chat doesn't keep it.")}
+        {asks.includes("passphrase") && ` ${t("Nothing sealed with the passphrase opens without it, so keep it.")}`}
+      </small>
+    </div>
+  );
+}
+
 function Buttons(props: ActionCardProps) {
   const { item, running, busy, disabled, undoStatus } = props;
+  const [typed, setTyped] = useState<Partial<Record<ActionAsk, string>>>({});
+  const asks = item.change?.asks ?? [];
+  // A key is pasted, often with a space or a line end; a passphrase is what was typed.
+  const secrets = asks.map((ask) => (ask === "key" ? (typed.key ?? "").trim() : (typed[ask] ?? "")));
   if (item.status === "pending") {
     let confirm = t("Confirm");
     if (busy) confirm = t("Executing…");
     else if (item.stale) confirm = t("Confirm with current values");
     return (
-      <div className="ai-action-btns ac-btns">
-        {!item.change?.blocked && (
-          <button type="button" className="btn-primary" disabled={busy || disabled} onClick={props.onConfirm}>
-            {confirm}
+      <>
+        {asks.length > 0 && <Asked asks={asks} typed={typed} busy={busy} onType={setTyped} />}
+        <div className="ai-action-btns ac-btns">
+          {!item.change?.blocked && (
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={busy || disabled || secrets.some((x) => !x)}
+              onClick={() => props.onConfirm(secrets.join("\n"))}
+            >
+              {confirm}
+            </button>
+          )}
+          <button type="button" className="text action" disabled={busy || disabled} onClick={props.onCancel}>
+            {t("Cancel")}
           </button>
-        )}
-        <button type="button" className="text action" disabled={busy || disabled} onClick={props.onCancel}>
-          {t("Cancel")}
-        </button>
-      </div>
+        </div>
+      </>
     );
   }
   if (item.status === "interrupted")
@@ -349,14 +409,14 @@ function Buttons(props: ActionCardProps) {
   );
 }
 
-/** Copies the key the card issued, while the service holds it; on the card's one line, folded or not. */
+/** Copies the key the card made or printed, while the service holds it; on the card's one line, folded or not. */
 function CopyKey({ item, onCopyKey }: Pick<ActionCardProps, "item" | "onCopyKey">) {
   const { keyUntil = 0 } = item;
   const held = useTicking((now) => now < keyUntil);
   if (!held) return null;
   return (
     <button type="button" className="text action ac-line-undo" onClick={(e) => onCopyKey(e.currentTarget)}>
-      {t("Copy the key")}
+      {item.tool === "change_magpie" ? t("Copy what it printed") : t("Copy the key")}
     </button>
   );
 }
@@ -369,7 +429,25 @@ function UndoneNote({ status }: { status: AiActionStatus | undefined }) {
   return <p className="ac-undone">{t("An undo card is open below.")}</p>;
 }
 
+/** What a command that waits for the user prints: the address to open or the code to confirm there. */
+function Live({ text }: { text: string }) {
+  return (
+    <div className="ac-out ac-live">
+      {text.split(/(https?:\/\/\S+)/).map((part, i) =>
+        i % 2 ? (
+          <a key={i} href={part} target="_blank" rel="noreferrer">
+            {part}
+          </a>
+        ) : (
+          part
+        ),
+      )}
+    </div>
+  );
+}
+
 function Output({ item }: { item: AiActionItem }) {
+  if (item.status === "running" && item.live) return <Live text={item.live.trim()} />;
   if (item.status === "interrupted")
     return (
       <div className="ac-out">

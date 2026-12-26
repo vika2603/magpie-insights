@@ -365,6 +365,24 @@ let onFetchPaused: (requestId: string, sid?: string) => void = (requestId, sid) 
 };
 /** magpie's CLI as the session panel reads it: a script over made-up transcripts (tests/session-fixture.ts). */
 export let sessionCli: { bin: string; calls: () => string[][] } | null = null;
+/**
+ * magpie's CLI as the assistant runs it, never the installed one: it takes a provider's key on stdin, and signs in to an
+ * account once the file `signed` is beside it. It knows no other command.
+ */
+const MAGPIE_SCRIPT = `#!/bin/sh
+D=$(dirname "$0")
+case "$*" in
+  "provider key relay -") cat > "$D/typed-key"; echo "Relay's key is set" ;;
+  "accounts add codex")
+    echo "Finish signing in in your browser. If it didn't open, go to:"
+    echo "https://auth.example.com/codex/device?state=a1b2c3d4e5f6a7b8c9d0"
+    echo "and confirm the code WXYZ-1234"
+    while [ ! -f "$D/signed" ]; do sleep 0.1; done
+    echo "added me@example.com" ;;
+  *) echo "magpie: no fixture for: $*" >&2; exit 1 ;;
+esac
+`;
+const magpieBin = (): string => path.join(tmpDir, "magpie");
 /** When each question of the session sess-asked-01 was asked, ms. */
 export let askedAt: number[] = [];
 export const consoleErrors: string[] = [];
@@ -544,6 +562,7 @@ const setUp = async (): Promise<void> => {
     },
   });
   sessionCli = cli;
+  fs.writeFileSync(magpieBin(), MAGPIE_SCRIPT, { mode: 0o755 });
 
   const probe = http.createServer();
   await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
@@ -576,6 +595,7 @@ const setUp = async (): Promise<void> => {
         },
       }),
       apiToken,
+      magpieBin: magpieBin(),
       // magpie's recordings, turned on by a test that writes the settings file.
       sessions: {
         bin: cli.bin,

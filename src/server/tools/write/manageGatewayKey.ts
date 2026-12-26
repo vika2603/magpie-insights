@@ -1,13 +1,29 @@
-// The manage_gateway_key tool: a gateway key's read-only access, quota visibility and memory permission, and
-// short-lived keys.
+// The manage_gateway_key tool: a new gateway key with its models, accounts and limit, lasting or short-lived, and a
+// key's read-only access, quota visibility and memory permission.
 import { msg, t } from "../../../shared/i18n.ts";
 import type { ActionChangeRow, ActionRisk } from "../../../shared/types.ts";
-import { joinNames, onOff, rowIf, usd } from "../change.ts";
+import { loadLookup } from "../../lookup.ts";
+import {
+  accountsText,
+  freshGroups,
+  joinNames,
+  limitPhrase,
+  limitRows,
+  modelsText,
+  onOff,
+  readKeys,
+  rowIf,
+  type StoredLimit,
+  usd,
+} from "../change.ts";
 import { assertPositional } from "../cli.ts";
 import { shownSwitch } from "../cliKey.ts";
-import type { ChangeDraft, WriteToolSpec } from "../types.ts";
+import { type ActionStep, NEW_KEY } from "../steps.ts";
+import type { ChangeDraft, PlannedSteps, ToolArgs, WritePlanContext, WriteToolSpec } from "../types.ts";
 import { toolSchema } from "../types.ts";
-import { keyCall, keyCli, keyOf, keySubject, listOf, single } from "./common.ts";
+import { keyCall, keyCli, keyOf, keySubject, listOf, positionalList, single } from "./common.ts";
+import { writeRoute } from "./route.ts";
+import { cliCapArgs, cliLimitArgs, limitPeriod } from "./setKeyLimit.ts";
 
 /** A short-lived key's life in seconds, from 1m to 30 days as magpie allows. */
 function ttlSeconds(ttl: string): number {
@@ -17,25 +33,113 @@ function ttlSeconds(ttl: string): number {
   return secs;
 }
 
+/** A lasting key: made and set up by one card, so it never works without the limits the card shows. */
+async function planCreate(args: ToolArgs, ctx: WritePlanContext): Promise<PlannedSteps> {
+  const name = assertPositional(args.name, "name").replace(/\s+/g, " ");
+  if ([...name].length > 120) throw new Error("name has at most 120 characters");
+  const [keys, lookup, groups] = await Promise.all([readKeys(ctx), loadLookup(ctx.magpie), freshGroups(ctx)]);
+  const there = keys?.find((k) => k.name.toLowerCase() === name.toLowerCase());
+  if (there)
+    throw new Error(`There is already a gateway key named ${there.name}: change that one, or use another name.`);
+
+  const given = (v: unknown, label: string) => positionalList(listOf(v), label).filter((x) => x !== "all");
+  const models = given(args.models, "models");
+  const accounts = given(args.accounts, "accounts");
+  const none = models.includes("none");
+  const cost = Math.max(0, Number(args.cost) || 0);
+  const tokens = Math.max(0, Math.round(Number(args.tokens) || 0));
+  const period = String(args.period ?? "").trim();
+  if (Boolean(period) !== Boolean(cost || tokens))
+    throw new Error("A limit takes a period (day, week, month, 7d, 24h) together with cost or tokens");
+  const limit: StoredLimit | null = period
+    ? { ...limitPeriod(period), ...(cost ? { cost } : {}), ...(tokens ? { tokens } : {}) }
+    : null;
+  const readOnly = Boolean(args.readOnly);
+
+  const route = writeRoute(ctx);
+  const cli = route === "cli";
+  const steps: ActionStep[] = [{ newKey: { name, ...(readOnly ? { readOnly } : {}), route } }];
+  if (models.length)
+    steps.push(
+      cli
+        ? keyCli("models", NEW_KEY, ...models)
+        : keyCall("models-key", { key: NEW_KEY, models: none ? ["-"] : models }),
+    );
+  if (accounts.length)
+    steps.push(cli ? keyCli("accounts", NEW_KEY, ...accounts) : keyCall("accounts-key", { key: NEW_KEY, accounts }));
+  if (limit)
+    steps.push(
+      cli
+        ? keyCli("limit", NEW_KEY, "add", ...cliLimitArgs(limit), ...cliCapArgs(limit))
+        : keyCall("limit-key", { key: NEW_KEY, limit: { ...limit } }),
+    );
+
+  const groupNames = groups && new Map(groups.map((g) => [g.id, g.name]));
+  const row = (label: string, after: string): ActionChangeRow => ({ label, before: "", after });
+  return {
+    title: limit
+      ? t("Create key {name}, limited to {limit}", { name, limit: limitPhrase(limit) })
+      : t("Create key {name}", { name }),
+    steps,
+    change: {
+      subject: { kind: "key", name },
+      rows: [
+        row(t("Allowed models"), modelsText(none ? ["-"] : models)),
+        row(t("Allowed accounts"), accountsText(accounts, lookup, groupNames)),
+        ...(limit ? limitRows([], [limit]).map((x) => ({ ...x, before: "" })) : []),
+        ...(readOnly ? [row(t("Access"), t("Read-only"))] : []),
+      ],
+      effect: t("magpie makes a new key that works until it is turned off or deleted."),
+      risk: "medium",
+      noUndo: t("The card can't take the key back; ask the assistant to delete it."),
+      notes: [
+        ...(limit || readOnly || none
+          ? []
+          : [{ text: t("The key has no spend limit: whoever holds it can spend without end.") }]),
+        {
+          text: t(
+            "Once it is made, copy the key from this card within 10 minutes, or later from magpie's app. The AI never sees it.",
+          ),
+        },
+      ],
+    },
+  };
+}
+
 export const manageGatewayKey: WriteToolSpec = {
   name: "manage_gateway_key",
   kind: "write",
-  label: msg("Manage gateway key permissions / temporary keys"),
+  label: msg("Create a gateway key or change its permissions"),
   schema: toolSchema(
     "manage_gateway_key",
-    "Change an existing gateway key's read-only permission (access), quota visibility (quotas) or memory permission (memory), or issue a short-lived temporary key with an expiry time (issue), which the user copies from the card and you never see. After submission, it waits for the user to confirm before running.",
+    "Create a gateway key that lasts (create), with its models, accounts and a limit on the same card, or one that expires by itself (issue); or change an existing key's read-only permission (access), quota visibility (quotas) or memory permission (memory). The user copies a new key from the card; you never see it. After submission, it waits for the user to confirm before running.",
     {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["access", "quotas", "memory", "issue"], description: "Action type" },
+        action: { type: "string", enum: ["create", "issue", "access", "quotas", "memory"], description: "Action type" },
         keyId: { type: "string", description: "Existing gateway key ID or name (required for access/quotas/memory)" },
         value: { type: "string", description: "For access: read-only|full; for quotas/memory: on|off" },
         ttl: { type: "string", description: "Validity period for action=issue (e.g. 1h, 24h, 7d)" },
-        name: { type: "string", description: "Name for action=issue (optional)" },
-        models: { type: "string", description: "Comma-separated model scope for action=issue (optional)" },
-        accounts: { type: "string", description: "Comma-separated account scope for action=issue (optional)" },
-        cost: { type: "number", description: "Budget cap in USD for action=issue (optional)" },
-        readOnly: { type: "boolean", description: "Whether the issued key is read-only, for action=issue (optional)" },
+        name: { type: "string", description: "Name of the new key: required for create, optional for issue" },
+        models: {
+          type: "string",
+          description:
+            "For create/issue: the models it may use, comma-separated, such as group/claude-opus-latest,claude/*; left out, every model",
+        },
+        accounts: {
+          type: "string",
+          description: "For create/issue: the accounts or @groups it may use, comma-separated; left out, every account",
+        },
+        period: {
+          type: "string",
+          description: "For create, with cost or tokens: how often its limit starts over: day, week, month, 7d or 24h",
+        },
+        cost: {
+          type: "number",
+          description: "Cap in USD: for create, in each period; for issue, over the key's whole life (optional)",
+        },
+        tokens: { type: "integer", description: "For create: token cap in each period (optional)" },
+        readOnly: { type: "boolean", description: "For create/issue: the key only reads quotas and usage (optional)" },
         reason: { type: "string", description: "Reason for the action" },
       },
       required: ["action", "reason"],
@@ -43,6 +147,7 @@ export const manageGatewayKey: WriteToolSpec = {
   ),
   async plan(args, ctx) {
     const act = args.action;
+    if (act === "create") return planCreate(args, ctx);
     // A local magpie issues a short-lived key without an admin key, so this step takes either route.
     if (act === "issue") {
       const ttl = String(args.ttl || "").trim();

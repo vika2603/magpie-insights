@@ -1574,7 +1574,7 @@ test("account alias mapping, the render_chart tool and front-end bundle assembly
 
   // 2. list_magpie_config translates pins in accountGroups to { cliRef, alias, email, pin }, and gatewayKeys translates accounts and group names
   const today = localDate();
-  const l = ledgerOf([req(at(today, 10, 0), { providerAccount: "a5@example.com", cost: 12 })]);
+  const l = ledgerOf([req(at(today, 0, 0), { providerAccount: "a5@example.com", cost: 12 })]);
   const cfgStub = stubMagpie({
     hasAdmin: true,
     // the management API's provider holds its key, which never reaches the model

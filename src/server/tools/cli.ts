@@ -131,7 +131,7 @@ function fieldOf(e: unknown, key: "stdout" | "stderr" | "message"): unknown {
 const cleanOutput = (v: unknown): string => maskKeys(v).trim();
 
 /**
- * Runs one magpie command through execFile (no shell, nothing on stdin) with the executable the service was given; its
+ * Runs one magpie command through execFile (no shell) with the executable the service was given; its
  * output is trimmed and masked. With `json`, output that is JSON comes as `data`, parsed and then masked string by
  * string, and `stdout` is empty; without `mask` it comes as magpie gave it, for a caller that masks what it takes.
  * Never throws.
@@ -144,6 +144,10 @@ export async function runMagpieCli(
     maxBuffer = 1024 * 1024,
     json = false,
     mask = true,
+    raw = false,
+    input = "",
+    cwd,
+    onOutput,
     signal,
   }: {
     bin: string;
@@ -151,6 +155,14 @@ export async function runMagpieCli(
     maxBuffer?: number;
     json?: boolean;
     mask?: boolean;
+    /** Leaves stdout unmasked, for a caller that gives it to the user alone. */
+    raw?: boolean;
+    /** What the command reads on stdin. */
+    input?: string;
+    /** Where the command runs; the service's own folder by default. */
+    cwd?: string;
+    /** Takes all of stdout so far, unmasked, whenever the command prints more. */
+    onOutput?: (soFar: string) => void;
     /** Ends the command when it aborts. */
     signal?: AbortSignal;
   },
@@ -158,9 +170,13 @@ export async function runMagpieCli(
   if (!bin)
     return { ok: false, stdout: "", stderr: t("Local magpie executable not found ({path})", { path: APP_BIN }) };
   try {
-    const run = execFileAsync(bin, args, { timeout: timeoutMs, env: cleanEnv(), maxBuffer, signal });
-    // A command that asks something gets no answer here, rather than waiting for one until the time limit.
-    run.child.stdin?.end();
+    const run = execFileAsync(bin, args, { timeout: timeoutMs, env: cleanEnv(), maxBuffer, cwd, signal });
+    // A command that asks something more gets no answer here, rather than waiting for one until the time limit. One that
+    // ends without reading its input closes the pipe, which is no failure.
+    let soFar = "";
+    if (onOutput) run.child.stdout?.on("data", (part) => onOutput((soFar += part)));
+    run.child.stdin?.on("error", () => {});
+    run.child.stdin?.end(input);
     const { stdout, stderr } = await run;
     if (json) {
       try {
@@ -170,8 +186,15 @@ export async function runMagpieCli(
         // Not JSON: masked as text.
       }
     }
-    return { ok: true, stdout: cleanOutput(stdout), stderr: cleanOutput(stderr) };
+    return { ok: true, stdout: raw ? stdout.trim() : cleanOutput(stdout), stderr: cleanOutput(stderr) };
   } catch (e) {
+    const { killed, code } = e as { killed?: boolean; code?: unknown };
+    if (killed && code === null && !signal?.aborted)
+      return {
+        ok: false,
+        stdout: cleanOutput(fieldOf(e, "stdout")),
+        stderr: t("Stopped, as it had not ended after {n} seconds", { n: Math.round(timeoutMs / 1000) }),
+      };
     return {
       ok: false,
       stdout: cleanOutput(fieldOf(e, "stdout")),

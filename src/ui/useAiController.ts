@@ -464,10 +464,16 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
   );
 
   const resolveAction = useCallback(
-    async (actionId: string, approve: boolean) => {
+    async (actionId: string, approve: boolean, typed = "") => {
       const { id } = chatRef.current;
       if (!id || !actionId) return;
       if ((await mode()) === "navigate") {
+        if (typed) {
+          hostRef.current.toast(
+            t("A key can't be sent from here: this page reaches the Insights service by page loads only"),
+          );
+          return;
+        }
         hostRef.current.navigate(navOp({ doAction: actionId, approve: approve ? 1 : 0, thread: id }));
         return;
       }
@@ -476,7 +482,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
         const out = await call<{ thread?: AiThreadView; threads?: AiThreadSummary[]; item?: AiActionItem }>(
           "ai-action",
           {},
-          { body: { thread: id, actionId, approve: approve ? "1" : "0" } },
+          { body: { thread: id, actionId, approve: approve ? "1" : "0", ...(typed ? { typed } : {}) } },
         );
         applyResult(out, out.item ? [out.item] : []);
         // The card's state as the service has it, which another tab or the page's batch may have set first.
@@ -797,7 +803,7 @@ export function useAiController(initial: PageState, initialQuery: URLSearchParam
       switchModel: (m) => pickModel(m),
       stop: () => void stop(),
       resume: () => void resume(),
-      approveAction: (id, approve) => void resolveAction(id, approve),
+      approveAction: (id, approve, typed) => void resolveAction(id, approve, typed),
       batchAction: (approve) => void resolveBatch(approve),
       undoAction: (id) => void undo(id),
       actionTraffic,

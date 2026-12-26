@@ -108,27 +108,28 @@ export const CHANGES = Object.entries({
   `,
 }).flatMap(([tool, text]) => list(text).map((command) => ({ tool, command })));
 
-/**
- * Those left to the user: they print a key or an address that may hold one, run code or another program, wait for a
- * terminal or never end, sign in, or reach past magpie's settings; or they are written wrongly.
- */
-export const LEFT = list(`
-  claude run --help; licenses x; healthcheck --addr=example.com:80; autostart on; ls codex; agents uninstall codex;
-  claude launcher add; claude run; claude-desktop launcher add; claude-code install; claude-code run;
-  data move --home; data cancel; status --addr=example.com:80; lan on; mtls issue phone; https; log; log -f;
-  log -n 200 -f; log --follow; update check --proxy=http://example.com; update --force;
+/** Those that run until they are stopped, open a window, or talk to a program over stdin. */
+export const ENDLESS = list(`
+  claude run --help; claude run; claude-code run; x1 run; log -f; log -n 200 -f; log --follow; app; gui; panel; tray;
+  -Embedding; tui; web; serve; mcp; mcp browser; fast-tools mcp; claude-mcp-helper; claude-tui-helper; codex-relay;
+  tui-helper; mcp-helper; run-code-helper
+`);
+
+/** The rest: each runs as it is written, once the user confirms its card; some are written wrongly, as magpie says then. */
+export const OTHERS = list(`
+  licenses x; healthcheck --addr=example.com:80; autostart on; ls codex; agents uninstall codex; claude launcher add;
+  claude-desktop launcher add; claude-code install; data move --home; data cancel; status --addr=example.com:80;
+  lan on; mtls issue phone; https; log; update check --proxy=http://example.com; update --force;
   accounts access-only codex me@example.com on; tool web_search hello; tools web_search hello; providers add x;
   provider keys openai; models codex gpt-5; model names x; model prices x; model wires x; model aliases x;
-  model disabled x; model specs x; model ids x; group show coding x; gateway-key add x; gateway-key rotate abc;
-  gateway-key admin abc any; gateway-key issuer abc on; gateway-key oidc remove r1; gateway-key oidc add --key abc;
-  quota; quota refresh codex; plugin registry https://example.com; app; tray; -Embedding; panel; tui; web; serve;
-  agent config x1; agents uninstall x1; x1 x1; x1 env; x1 run; claude launcher remove;
+  model disabled x; model specs x; model ids x; group show coding x; gateway-key rotate abc; gateway-key admin abc any;
+  gateway-key issuer abc on; gateway-key oidc remove r1; gateway-key oidc add --key abc; quota; quota refresh codex;
+  plugin registry https://example.com; agent config x1; agents uninstall x1; x1 x1; x1 env; claude launcher remove;
   claude-desktop launcher remove; claude-code remove; backup; restore x1; uninstall; uninstall --data-after x1;
   uninstall --window; data move x1; daemon; daemon web; daemon install; daemon uninstall; daemon start; daemon stop;
   daemon restart; https on; https trust; https import x1; https remove; https ca; mtls on; mtls issue x1;
-  mtls revoke x1; heap; cpu; goroutines; update mirror; mcp; mcp browser; fast-tools mcp; claude-mcp-helper;
-  claude-tui-helper; codex-relay; tui-helper; mcp-helper; run-code-helper; agent-disconnect-dry-run x1; magpie://;
-  ccswitch://; import x1; tool x1; provider x1; provider keys x1; group share x1; group import x1; search; settings;
+  mtls revoke x1; heap; cpu; goroutines; update mirror; agent-disconnect-dry-run x1; magpie://; ccswitch://; import x1;
+  tool x1; provider x1; provider keys x1; group share x1; group import x1; search; settings;
   accounts signin workbuddy switch x1; accounts access-only codex x1 on; accounts add x1; accounts forget x1 x1;
   accounts import x1 x1; accounts export x1; quota wait x1; sessions relocate-claude; artifacts; artifacts open x1;
   artifacts open-shared x1; artifacts share x1; library; library mcp show x1; library native; library rtk install;
@@ -138,6 +139,6 @@ export const LEFT = list(`
   webdav restore; webdav undo; webdav undo-sync; webdav upload; webdav dismiss; webdav off; s3; s3 on; s3 set x1;
   s3 now; s3 auto x1; s3 follow on; s3 restore; s3 undo; s3 undo-sync; s3 upload; s3 dismiss; s3 off; github;
   github on; github set x1; github now; github auto x1; github follow on; github restore; github undo;
-  github undo-sync; github upload; github dismiss; github off; azure; azure on; azure set x1; azure now;
-  azure auto x1; azure follow on; azure restore; azure undo; azure undo-sync; azure upload; azure dismiss; azure off
+  github undo-sync; github upload; github dismiss; github off; azure; azure on; azure set x1; azure now; azure auto x1;
+  azure follow on; azure restore; azure undo; azure undo-sync; azure upload; azure dismiss; azure off
 `);

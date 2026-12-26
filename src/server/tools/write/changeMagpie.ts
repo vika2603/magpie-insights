@@ -1,17 +1,27 @@
-// The change_magpie tool: a change no other tool plans, as one magpie command or one call of its management API that
-// runs exactly as written. Insights knows only that it is on its lists (commands.ts, adminCalls.ts), not what it does to
-// traffic, so the card shows the command itself, what magpie has now and magpie's own help on it, and is always high
-// risk: "Confirm all" leaves it out.
+// The change_magpie tool: what no other tool does, as any magpie command or one call of its management API that runs
+// exactly as written once the user confirms it. Insights can't say what it does to traffic, so the card shows the command
+// itself, what magpie has now and magpie's own help on it, and is always high risk: "Confirm all" leaves it out.
 import { msg, t } from "../../../shared/i18n.ts";
-import type { ActionChange, ActionSubjectKind } from "../../../shared/types.ts";
+import type { ActionAsk, ActionChange, ActionSubjectKind } from "../../../shared/types.ts";
 import { checkCall, objectOf, rowsOf } from "../adminCalls.ts";
 import { readKeys } from "../change.ts";
 import { fmtCmd, runMagpieCli } from "../cli.ts";
-import { mayPlan, onlyReads, plannedBy } from "../commands.ts";
-import { commandWords, cutMiddle, helpFor, LEFT_TO_USER, NO_CLI } from "../readCli.ts";
+import {
+  asksFor,
+  KEY_PLACES,
+  mayRestart,
+  neverEnds,
+  onlyReads,
+  plannedBy,
+  printsSecret,
+  riskySignIn,
+  waitsForSignIn,
+} from "../commands.ts";
+import { commandWords, cutMiddle, helpFor, NEVER_ENDS, NO_CLI } from "../readCli.ts";
 import { stepPreview } from "../steps.ts";
 import type { ChangeDraft, PlannedSteps, ToolArgs, WritePlanContext, WriteToolSpec } from "../types.ts";
 import { toolSchema } from "../types.ts";
+import { listOf } from "./common.ts";
 
 const CALL_NEEDS_ADMIN_KEY =
   "A call goes through magpie's management API, which needs an admin key: ask the user to set one in Insights' settings. If a magpie command makes the same change, plan that command instead.";
@@ -19,6 +29,8 @@ const CALL_NEEDS_ADMIN_KEY =
 /** Characters of magpie's output and help a card carries. */
 const NOW_CHARS = 1500;
 const HELP_CHARS = 4000;
+/** Long enough to sign in to an account in the browser the command opens, or to install a plugin. */
+const COMMAND_MS = 5 * 60_000;
 
 /** What every such card says beside the command. */
 const unknownEffect = (): Pick<ChangeDraft, "effect" | "risk" | "noUndo"> => ({
@@ -38,6 +50,7 @@ const ABOUT: readonly (readonly [start: string, kind: ActionSubjectKind, at: num
   ["model api", "model", 2],
   ["model tier", "model", 2],
   ["accounts project", "account", 3],
+  ["accounts add", "account", 2],
   ["settings", "setting", 2],
   ["plugin autoupdate", "plugin", 2],
   ["plugin use", "plugin", 2],
@@ -54,16 +67,35 @@ async function subjectOf(words: readonly string[], ctx: WritePlanContext): Promi
   return { kind, name: key?.name ?? words[at] };
 }
 
+const ASKS: readonly ActionAsk[] = ["key", "password", "passphrase"];
+
+/** The secrets the model says a command asks for, one commands.ts doesn't know of. */
+function askedFor(v: unknown): ReturnType<typeof asksFor> {
+  const fields = listOf(v);
+  if (!fields.length) return null;
+  if (new Set(fields).size !== fields.length || !fields.every((x) => (ASKS as readonly string[]).includes(x)))
+    throw new Error(`asks lists each of ${ASKS.join(", ")} at most once`);
+  return { fields: fields as ActionAsk[], as: "stdin" };
+}
+
 async function planCommand(args: ToolArgs, ctx: WritePlanContext): Promise<PlannedSteps> {
   const { cli, bin = "" } = ctx;
   if (!cli) throw new Error(NO_CLI);
   const words = commandWords(args.command, "command");
   const command = fmtCmd(words);
   if (onlyReads(words)) throw new Error(`${command} only reads: run it with run_magpie.`);
+  if (neverEnds(words)) throw new Error(NEVER_ENDS);
   const tool = plannedBy(words);
-  if (tool)
-    throw new Error(`${tool} plans this change, with the values before and after on its card. Call it instead.`);
-  if (!mayPlan(words)) throw new Error(LEFT_TO_USER);
+  if (tool && args.anyway !== true)
+    throw new Error(
+      `${tool} plans this change, with the values before and after on its card. Call it instead; if it cannot make this change, call change_magpie again with anyway: true.`,
+    );
+
+  const asks = asksFor(words) ?? askedFor(args.asks);
+  if (!asks && words.some((w) => w === "-" || w === "key=-"))
+    throw new Error(`- stands for a key only in these commands: ${KEY_PLACES}.`);
+
+  const vendor = riskySignIn(words);
 
   const check = args.check === undefined ? null : commandWords(args.check, "check");
   if (check && !onlyReads(check)) throw new Error(`check must be a command that only reads; ${fmtCmd(check)} is not.`);
@@ -75,11 +107,35 @@ async function planCommand(args: ToolArgs, ctx: WritePlanContext): Promise<Plann
   if (check && !now?.ok) throw new Error(`${fmtCmd(check)} failed, so nothing was planned: ${now?.stderr}`);
   return {
     title: t("Run {command}", { command }),
-    steps: [{ cli: words }, ...(check ? [{ cli: check }] : [])],
+    steps: [
+      {
+        cli: words,
+        timeoutMs: COMMAND_MS,
+        ...(asks ? { asks: asks.as } : {}),
+        ...(vendor ? { answer: "y" } : {}),
+        ...(waitsForSignIn(words) ? { live: true } : {}),
+        ...(printsSecret(words) ? { secret: true } : {}),
+      },
+      ...(check ? [{ cli: check }] : []),
+    ],
     change: {
       subject,
       rows: [],
       ...unknownEffect(),
+      ...(asks ? { asks: asks.fields } : {}),
+      ...(vendor
+        ? {
+            notes: [
+              {
+                text: t(
+                  "{vendor} may suspend an account it sees used from another agent. Confirming accepts that, so use one you can afford to lose.",
+                  { vendor },
+                ),
+              },
+            ],
+          }
+        : {}),
+      ...(mayRestart(words) ? { endsTurn: {} } : {}),
       raw: {
         command,
         ...(check && now ? { now: { command: fmtCmd(check), output: cutMiddle(now.stdout, NOW_CHARS) } } : {}),
@@ -111,10 +167,10 @@ async function planCall(args: ToolArgs, { magpie }: WritePlanContext): Promise<P
 export const changeMagpie: WriteToolSpec = {
   name: "change_magpie",
   kind: "write",
-  label: msg("Change magpie with a command of its own"),
+  label: msg("Run a magpie command"),
   schema: toolSchema(
     "change_magpie",
-    "Change something in magpie that no other tool changes, such as a gateway key's name, model aliases, MCP servers or service tier, turning a key off, a provider's queue, budget, stickiness or one of its keys, a group's rules or classifier, which models an agent is shown, profiles, web search services, library switches or an operational setting: one magpie command (command) or one call of its management API (call and body). Use the tool made for the change when there is one: its card says in plain words what changes. Before a command, read its help with run_magpie; before a call, read_guide management-api. The user sees the command itself on a high-risk card and confirms each one by itself, so say in reason what it changes, from what to what. After submission, it waits for the user to confirm before running.",
+    `Do anything else magpie can: any magpie command (command), or one call of its management API (call and body), for what no other tool does. Adding a provider or a subscription account, a key's name, aliases or deletion, a provider's queue, budget or keys, a group's rules, profiles, web search services, the library, plugins, any setting, backup, LAN sharing, the daemon: every command runs but those that never end. Use the tool made for the change when there is one: its card says in plain words what changes. Before a command, read its help with run_magpie; before a call, read_guide management-api. Where a command takes a key, write - in its place (${KEY_PLACES}); for it, and for the password and passphrase of backup, restore, webdav, s3, github and azure, the card asks the user. A command that prints a key shows it to the user alone, to copy from the card. The user sees the command itself on a high-risk card and confirms each one by itself, so say in reason what it changes, from what to what. After submission, it waits for the user to confirm before running.`,
     {
       type: "object",
       properties: {
@@ -129,6 +185,16 @@ export const changeMagpie: WriteToolSpec = {
           items: { type: "string" },
           description:
             'With command: the command that only reads and shows what it changes, such as ["provider", "queue", "codex"]. The card shows its output, and it runs again after the change. Leave it out only when there is none.',
+        },
+        asks: {
+          type: "array",
+          items: { type: "string", enum: [...ASKS] },
+          description:
+            "With command: the secrets its help says it asks for, in that order, when no - or empty password=/passphrase= stands for them; the user types them on the card",
+        },
+        anyway: {
+          type: "boolean",
+          description: "With command: true when the tool made for this change cannot make it as the user wants",
         },
         call: {
           type: "string",

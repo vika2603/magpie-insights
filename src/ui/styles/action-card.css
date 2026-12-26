@@ -370,6 +370,29 @@
   margin-top: 10px;
 }
 
+.ac-asks,
+.ac-asks > label {
+  display: grid;
+  gap: 4px;
+}
+.ac-asks {
+  gap: 8px;
+  max-width: 420px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.ac-asks > .ac-seen {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  min-height: 24px;
+}
+.ac-asks small {
+  font-size: 11.5px;
+  color: var(--fg-2);
+}
+
 .ac-out {
   margin-top: 8px;
   padding: 6px 10px;
@@ -383,6 +406,11 @@
 .ac.interrupted .ac-out {
   background: var(--red-soft);
   color: var(--red-ink);
+}
+
+.ac-out.ac-live {
+  background: var(--card-2);
+  color: var(--fg);
 }
 
 .ai-batch-high {

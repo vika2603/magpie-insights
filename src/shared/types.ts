@@ -440,6 +440,9 @@ export type ActionRisk = "low" | "medium" | "high";
 
 export type ActionTone = "ok" | "warn" | "danger";
 
+/** A secret a card asks the user for. */
+export type ActionAsk = "key" | "password" | "passphrase";
+
 /** What a change acts on. */
 export type ActionSubjectKind =
   | "key"
@@ -490,6 +493,8 @@ export interface ActionChange {
    * printed about it when the card was planned and magpie's help on it.
    */
   raw?: { command: string; now?: { command: string; output: string }; help?: string };
+  /** What the user types on the card before confirming, a line each; it goes to magpie alone and is kept nowhere. */
+  asks?: ActionAsk[];
   /** Why the change cannot run as planned: the card offers no Confirm, only Cancel. */
   blocked?: string;
   /** Through magpie's management API, or the local magpie CLI. */
@@ -540,7 +545,9 @@ export interface AiActionItem {
   status: AiActionStatus;
   output?: string;
   error?: string;
-  /** For a card that issued a key: until when the service holds it for the user to copy, ms. */
+  /** What a command that waits for the user has printed so far; only while it runs. */
+  live?: string;
+  /** For a card that made a key or printed one: until when the service holds it for the user to copy, ms. */
   keyUntil?: number;
   /** Absent on actions planned before cards described their change. */
   change?: ActionChange;

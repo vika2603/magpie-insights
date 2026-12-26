@@ -55,7 +55,8 @@ export interface AiBridgeActions {
   stop: () => void;
   /** Goes on where a stop or a failure ended the last turn. */
   resume: () => void;
-  approveAction: (actionId: string, approve: boolean) => void;
+  /** `typed`: the secrets the user typed on a card that asks for them, a line each. */
+  approveAction: (actionId: string, approve: boolean, typed?: string) => void;
   batchAction: (approve: boolean) => void;
   /** Plans the inverse of a done action as a new card to confirm. */
   undoAction: (actionId: string) => void;

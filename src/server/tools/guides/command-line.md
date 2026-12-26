@@ -51,6 +51,16 @@ No command turns a gateway key on or off, renames one, pauses or removes one key
 | model wire, id, api                   | the word `reset`; model tier: `usual`                                                                                                                                                                     |
 | settings                              | `settings reset <key>`                                                                                                                                                                                    |
 
+## Commands that wait or ask
+
+- `accounts add <agent>` opens the vendor's sign-in page in the browser of magpie's own computer and waits up to 5 minutes for the user to finish there: say so in `reason`.
+- A question gets no answer, so give the option that answers it: `uninstall --yes`, `agents uninstall <agent> --yes`, `accounts import … --yes`.
+- `-` stands for a key the user types on the card: `provider add <preset> -`, `provider add <name> url=… key=-`, `provider key <id> -`, `provider keys <id> add -`, `gateway-key add|rotate <name> --key -`, `search add <api> -`.
+- `backup <file>` and `restore <file>` ask the user for the passphrase on the card. The file is on magpie's own computer; a name without a folder is in the home folder.
+- Turning sync on: `webdav on <address> user=… password= passphrase=`, with nothing after those two, has the card ask for both. s3 and azure have `secret=` and github `token=` in place of `password=`; drive, in newer versions, takes `passphrase=` alone and opens Google's sign-in page. Leave one out where magpie already has it.
+- Another command whose help says it asks for a key, a password or a passphrase: name them in `asks`, as for `plugin login <provider> <method>` with a method that takes an API key. Give the method, as a question of which one gets no answer.
+- `daemon restart`, `update`, `restore`, `lan on` and adding or removing a plugin can restart magpie, which ends the reply: do the rest first.
+
 ## Units
 
 - A bare number is minutes in a provider's quota-rest and rest-cap, and seconds in first-token, a queue's wait and patience (at most 4 minutes).

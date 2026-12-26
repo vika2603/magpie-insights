@@ -38,7 +38,8 @@ const NO_UNDO_UNKNOWN_LIMIT = msg("This limit has settings the card doesn't know
 const UNDO_LIMIT_ACTIONS = new Set(["drop", "put", "restore"]);
 
 /** A limit's period as magpie stores it: day, week or month, or a number of days or hours. */
-function limitPeriod(period: string): Record<string, unknown> {
+export function limitPeriod(period: string): Record<string, unknown> {
+  if (!/^(day|week|month|\d+[dh])$/.test(period)) throw new Error(`Unsupported limit period: ${period}`);
   const n = /^(\d+)([dh])$/.exec(period);
   if (!n) return { period };
   return n[2] === "d" ? { period: "days", days: Number(n[1]) } : { period: "hours", hours: Number(n[1]) };
@@ -52,7 +53,7 @@ function limitArg(v: unknown): StoredLimit {
 }
 
 /** A limit's caps, cache reads and models as `magpie gateway-key limit add` takes them. */
-function cliCapArgs(l: StoredLimit): string[] {
+export function cliCapArgs(l: StoredLimit): string[] {
   return [
     ...(l.cost ? ["--cost", String(l.cost)] : []),
     ...(l.tokens ? ["--tokens", String(l.tokens)] : []),
@@ -369,9 +370,8 @@ export const setKeyLimit: WriteToolSpec = {
     }
     if (act === "add") {
       const period = String(args.period || "").trim();
-      if (!/^(day|week|month|\d+[dh])$/.test(period)) throw new Error(`Unsupported limit period: ${period}`);
-      if (!caps.cost && !caps.tokens) throw new Error("At least one of cost or tokens must be a positive number");
       const limit: StoredLimit = { ...limitPeriod(period), ...caps, ...models };
+      if (!caps.cost && !caps.tokens) throw new Error("At least one of cost or tokens must be a positive number");
       const phrase = t("{amount} {per}", { amount: amountText(caps.cost, caps.tokens), per: perPeriod(period) });
       return setLimit(
         limit,
@@ -504,7 +504,7 @@ export const setKeyLimit: WriteToolSpec = {
 };
 
 /** The period of a limit, and an account window's options, as `magpie gateway-key limit add` takes them. */
-function cliLimitArgs(l: StoredLimit): string[] {
+export function cliLimitArgs(l: StoredLimit): string[] {
   if (l.period !== "account") return [periodName(l)];
   return [
     "account",

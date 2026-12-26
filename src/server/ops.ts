@@ -748,6 +748,8 @@ export function createOps(options: OpsOptions): Ops {
           threadId,
           actionId: arg(input, "actionId"),
           approve: arg(input, "approve") === "1",
+          // From the body alone: an address is kept in the browser's history.
+          typed: typeof input.body?.typed === "string" ? input.body.typed : "",
           bin: magpieBin,
         });
         return ok({ ...result, ...continued(noted, threadId), threads: aiStore.list() });

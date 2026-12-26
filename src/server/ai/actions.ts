@@ -24,6 +24,8 @@ export interface ResolveActionOptions {
   threadId: string;
   actionId: string;
   approve: boolean;
+  /** What the user typed on a card that asks for secrets, a line each; never kept, nor given to the model. */
+  typed?: string;
   /** magpie CLI executable; empty when magpie is not installed on this machine. */
   bin: string;
 }
@@ -58,7 +60,7 @@ function settle(thread: AiThread, actionId: string, outcome: ActionOutcome): boo
   return true;
 }
 
-/** How long the user can copy a key that a card issued. */
+/** How long the user can copy a key that a card made or printed. */
 const KEY_HELD_MS = 10 * 60_000;
 /** The keys cards issued lately, whole. They are kept here alone: never in the chat or its file, nor for the model. */
 const issuedKeys = new WeakMap<AiAction, string>();
@@ -100,6 +102,7 @@ function show(
   const item = itemOf(thread, action.actionId);
   if (!item) return;
   if (status === "done" || status === "failed" || status === "canceled") delete item.stale;
+  if (status !== "running") delete item.live;
   Object.assign(item, { status, ...more });
   store.emit(thread, "action", item);
 }
@@ -200,6 +203,7 @@ export async function resolveAction({
   threadId,
   actionId,
   approve,
+  typed = "",
   bin,
 }: ResolveActionOptions): Promise<ResolveActionResult> {
   const thread = store.get(threadId);
@@ -209,6 +213,10 @@ export async function resolveAction({
   const item = itemOf(thread, actionId);
   if (action.status !== "pending") return { thread: store.serialize(thread), item, noted: false };
   if (approve && action.change?.blocked) throw new Error(action.change.blocked);
+  const { asks } = action.change ?? {};
+  const lines = typed.split("\n");
+  if (approve && asks && (lines.length !== asks.length || lines.some((x) => !x)))
+    throw new Error(t("Type it on the card first."));
 
   if (!approve) {
     markCanceled(store, thread, action);
@@ -219,7 +227,7 @@ export async function resolveAction({
     return { thread: store.serialize(thread), item, noted };
   }
 
-  const noted = await execute({ magpie, ledger, store, bin }, thread, action);
+  const noted = await execute({ magpie, ledger, store, bin, typed }, thread, action);
   return { thread: store.serialize(thread), item, noted };
 }
 
@@ -238,7 +246,7 @@ function recordNote(thread: AiThread, note: string): void {
  * runs: the card is pending again with the values read now, and `stale` on its item.
  */
 async function execute(
-  { magpie, ledger, store, bin }: Pick<ResolveActionOptions, "magpie" | "ledger" | "store" | "bin">,
+  { magpie, ledger, store, bin, typed }: Pick<ResolveActionOptions, "magpie" | "ledger" | "store" | "bin" | "typed">,
   thread: AiThread,
   action: AiAction,
 ): Promise<boolean> {
@@ -276,7 +284,14 @@ async function execute(
   const res =
     check.kind === "gone"
       ? { ok: false, output: "", error: t("Not run: {error}", { error: check.error }) }
-      : await executePendingAction(action, { magpie, bin, onKey: (key) => holdKey(action, key) });
+      : await executePendingAction(action, {
+          magpie,
+          bin,
+          typed,
+          onKey: (key) => holdKey(action, key),
+          onLive: (live) => show(store, thread, action, "running", { live }),
+          signal: thread.ac?.signal,
+        });
   const status = res.ok ? "done" : "failed";
   action.decidedAt = Date.now();
   configHistory().noteDecision({

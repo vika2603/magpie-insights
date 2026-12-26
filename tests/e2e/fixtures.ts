@@ -741,6 +741,15 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
         onDelta?.(text);
         return { text, toolCalls: [], usage: { prompt_tokens: 30, completion_tokens: 7 } };
       }
+      if (last?.role === "tool" && last.tool_call_id === "tc-plan") {
+        onDelta?.("All set.");
+        return { text: "All set.", toolCalls: [], usage: { prompt_tokens: 30, completion_tokens: 3 } };
+      }
+      const planned = /^plan (\w+) (\{.*\})$/.exec(String(last?.role === "user" ? last.content : ""));
+      if (planned) {
+        const call = { name: planned[1], arguments: planned[2] };
+        return { text: "", toolCalls: [{ id: "tc-plan", type: "function", function: call }] };
+      }
       if (String(last?.content || "").includes("issue a key for ci")) {
         const args = { action: "issue", name: "ci", ttl: "1h", cost: 5, reason: "e2e" };
         const call = { name: "manage_gateway_key", arguments: JSON.stringify(args) };

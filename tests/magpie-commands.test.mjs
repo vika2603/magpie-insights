@@ -1,14 +1,23 @@
-// The assistant's use of magpie beyond its own tools: which commands it may run, plan or only tell the user of, what
-// the model gets of a command's output and help, the card of a change only magpie can explain, and the guides.
+// The assistant's use of magpie beyond its own tools: which commands it runs at once, plans or cannot run, what the
+// model gets of a command's output and help, the card of a change only magpie can explain, what such a command asks the
+// user for or prints for the user alone, and the guides.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { withLang } from "../src/server/lang.ts";
 import { ADMIN_CALLS } from "../src/server/tools/adminCalls.ts";
-import { mayPlan, onlyReads, plannedBy } from "../src/server/tools/commands.ts";
+import {
+  asksFor,
+  mayPlan,
+  mayRestart,
+  neverEnds,
+  onlyReads,
+  plannedBy,
+  printsSecret,
+} from "../src/server/tools/commands.ts";
 import { executePendingAction, executeReadTool, planWriteAction, WRITE_TOOLS } from "../src/server/tools/index.ts";
 import { ledgerOf, stubMagpie } from "./fixtures.mjs";
 import { fakeMagpieCli, RAW_KEY } from "./magpie-cli-fixture.mjs";
-import { CHANGES, LEFT, READS } from "./magpie-commands.mjs";
+import { CHANGES, ENDLESS, OTHERS, READS } from "./magpie-commands.mjs";
 
 const wordsOf = (command) => [...command.matchAll(/"([^"]*)"|\S+/g)].map((m) => m[1] ?? m[0]);
 const read = (name, args, bin = "", magpie = {}) =>
@@ -23,7 +32,7 @@ const plan = (args, { bin = "", ...magpie } = {}) =>
     ),
   );
 
-test("commands: each of magpie's is read, planned by the tool that makes its change, or left to the user", () => {
+test("commands: each of magpie's is read, planned by the tool that makes its change, planned as it is, or never ends", () => {
   const ruled = (command) => {
     const words = wordsOf(command);
     return { command, reads: onlyReads(words), plans: mayPlan(words), by: plannedBy(words) };
@@ -34,7 +43,77 @@ test("commands: each of magpie's is read, planned by the tool that makes its cha
     assert.deepEqual(ruled(command), { command, reads: false, plans: own, by: own ? "" : tool });
     assert.ok(WRITE_TOOLS.has(tool), tool);
   }
-  for (const command of LEFT) assert.deepEqual(ruled(command), { command, reads: false, plans: false, by: "" });
+  for (const command of OTHERS) assert.deepEqual(ruled(command), { command, reads: false, plans: true, by: "" });
+  for (const command of ENDLESS) {
+    assert.deepEqual(ruled(command), { command, reads: false, plans: false, by: "" });
+    assert.ok(neverEnds(wordsOf(command)), command);
+  }
+  assert.ok(mayPlan(["a-later-version", "adds-this"]), "a command the lists don't know");
+});
+
+test("commands: what prints a secret, asks the user for one or may restart magpie is known by its form", () => {
+  const all = [...READS, ...CHANGES.map((c) => c.command), ...OTHERS];
+  const those = (is) => all.filter((command) => is(wordsOf(command)));
+  assert.deepEqual(
+    those((w) => printsSecret(w) && onlyReads(w)),
+    [],
+    "what only reads runs at once, so it prints none",
+  );
+  for (const command of [
+    "gateway-key rotate abc",
+    "gateway-key add x --read-only",
+    "gateway-key issue ci --ttl 1h",
+    "provider keys openai",
+    "settings",
+    "settings get proxy",
+    "settings get",
+    "daemon web",
+    "accounts export codex",
+    "claude env",
+    "webdav",
+  ])
+    assert.ok(printsSecret(wordsOf(command)), command);
+  for (const command of ["provider keys openai add -", "webdav now", "settings set usageAlert on", "gateway-key rm x"])
+    assert.ok(!printsSecret(wordsOf(command)), command);
+
+  const asked = (command) => {
+    const asks = asksFor(wordsOf(command));
+    return asks && `${asks.fields.join("+")} ${asks.as}`;
+  };
+  for (const [command, says] of [
+    ["provider add deepseek -", "key stdin"],
+    ["provider add Relay url=https://relay.example.com/v1 key=-", "key word"],
+    ["provider key openai -", "key stdin"],
+    ["provider keys openai add -", "key stdin"],
+    ["gateway-key rotate abc --key -", "key stdin"],
+    ["search add brave -", "key word"],
+    ["backup", "passphrase stdin"],
+    ["restore magpie.backup", "passphrase stdin"],
+    ["webdav on https://dav.example.com user=me password= passphrase=", "password+passphrase stdin"],
+    ["github on github://me/setup passphrase= token=", "password+passphrase stdin"],
+    ["s3 set secret=", "password stdin"],
+    ["drive on passphrase=", "passphrase stdin"],
+    // magpie may or may not ask for these, by what it has saved: a line too many would become the passphrase
+    ["webdav on https://dav.example.com user=me", null],
+    ["webdav on", null],
+    ["provider add deepseek", null],
+    ["provider queue openai -", null],
+  ])
+    assert.equal(asked(command), says, command);
+
+  for (const command of [
+    "update --force",
+    "restore x1",
+    "lan on",
+    "daemon restart",
+    "plugin add x1",
+    "uninstall --yes",
+  ])
+    assert.ok(mayRestart(wordsOf(command)), command);
+  assert.deepEqual(
+    those((w) => mayRestart(w) && onlyReads(w)),
+    [],
+  );
 });
 
 test("commands: a value cannot be an option, name a setting that may hold a secret, or ask for a log without end", () => {
@@ -54,9 +133,6 @@ test("commands: a value cannot be an option, name a setting that may hold a secr
     "provider rpm openai --json",
   ])
     assert.equal(reads(command), false, command);
-  assert.equal(mayPlan(wordsOf("settings set proxy http://example.com")), false);
-  assert.equal(mayPlan(wordsOf("provider set openai key=x")), false, "a key is typed by the user");
-  assert.equal(mayPlan(wordsOf("provider set openai search=yes key=x")), false, "whatever comes before it");
 });
 
 test("run_magpie runs what only reads, masks keys, keeps both ends of a long output, and says what magpie said of a failure", async (t) => {
@@ -86,15 +162,16 @@ test("run_magpie runs what only reads, masks keys, keeps both ends of a long out
   assert.deepEqual(calls(), ["provider queue codex", "models", "profiles", "data", "provider rpm nope"]);
 });
 
-test("run_magpie runs nothing else: it names the tool that plans a change, the command without its options, or leaves it to the user", async (t) => {
+test("run_magpie runs nothing else: it names the tool that plans it, the command without its options, or says that it never ends", async (t) => {
   const { bin, calls } = fakeMagpieCli(t, {});
   for (const [command, says] of [
     ["gateway-key limit abc off", /changes magpie, so it did not run\. set_key_limit plans that change/],
-    ["provider queue codex 10", /changes magpie, so it did not run\. Plan it with change_magpie/],
+    ["provider queue codex 10", /not one that is known to only read, so it did not run\. Plan it with change_magpie/],
     ["update check --proxy=x", /Options are not taken here\. Run magpie update check instead/],
-    ["gateway-key add x", /Insights does not run this command.*write the command in your answer/],
-    ["claude run --help", /Insights does not run this command/],
-    [`provider rpm ${RAW_KEY}`, /holds what looks like a key/],
+    ["gateway-key add x", /did not run\. manage_gateway_key plans that change/],
+    ["gateway-key rotate x", /did not run\. Plan it with change_magpie/],
+    ["claude run --help", /runs until it is stopped.*Write it in your answer/],
+    [`provider rpm ${RAW_KEY}`, /holds what looks like a key\. Write - in its place/],
     ["", /must be the words after "magpie"/],
   ])
     assert.match((await run(bin, command)).error, says, command);
@@ -193,10 +270,11 @@ test("change_magpie plans a command as it is: the card has the command, what mag
   assert.deepEqual([named.change.route, named.change.raw], ["cli", { command: "magpie gateway-key aliases k1 none" }]);
 });
 
-test("change_magpie plans no command that only reads, that another tool plans, that is the user's to run, or whose check changes something", async (t) => {
+test("change_magpie plans no command that only reads, that another tool plans, that never ends, or whose check changes something", async (t) => {
   const { bin, calls } = fakeMagpieCli(t, {
     "provider queue --help": "",
     "provider queue nope": { err: "no provider nope" },
+    "gateway-key limit --help": "",
   });
   const queue = wordsOf("provider queue codex 20");
   for (const [args, says] of [
@@ -204,7 +282,10 @@ test("change_magpie plans no command that only reads, that another tool plans, t
     [{ command: queue, call: "gateway-keys/off-key", body: { key: "k1" } }, /either command or call/],
     [{ command: wordsOf("provider queue codex") }, /only reads: run it with run_magpie/],
     [{ command: wordsOf("gateway-key limit abc off") }, /set_key_limit plans this change/],
-    [{ command: wordsOf("gateway-key rotate abc") }, /Insights does not run this command/],
+    [{ command: wordsOf("claude run") }, /runs until it is stopped/],
+    [{ command: wordsOf("provider queue codex -") }, /- stands for a key only in these commands: provider add/],
+    [{ command: ["provider", "key", "openai", RAW_KEY] }, /holds what looks like a key\. Write - in its place/],
+    [{ command: queue, asks: ["pin"] }, /asks lists each of key, password, passphrase at most once/],
     [{ command: queue, check: wordsOf("provider queue codex 10") }, /check must be a command that only reads/],
     [{ command: queue, check: wordsOf("provider queue nope") }, /failed, so nothing was planned: .*no provider nope/],
   ])

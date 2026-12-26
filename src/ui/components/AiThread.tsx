@@ -306,7 +306,7 @@ const Messages = memo(function Messages({
           busy={busyActionId === id || (busyActionId === BATCH && item.status === "pending")}
           disabled={Boolean(busyActionId) && busyActionId !== id}
           undoStatus={item.undoneBy ? statusOf.get(item.undoneBy) : undefined}
-          onConfirm={() => actions.approveAction(id, true)}
+          onConfirm={(typed) => actions.approveAction(id, true, typed)}
           onCancel={() => actions.approveAction(id, false)}
           onUndo={() => actions.undoAction(id)}
           onCopyKey={(btn) => actions.copyKey(id, btn)}

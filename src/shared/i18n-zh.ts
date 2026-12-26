@@ -199,7 +199,7 @@ export const ZH: Record<string, string> = {
   "Run WorkBuddy account check-in": "执行 WorkBuddy 账号签到",
   "Manage subscription accounts": "操作订阅账号",
   "Clear alias for account {email}": "清除账号 {email} 的别名",
-  "Manage gateway key permissions / temporary keys": "管理网关 Key 权限 / 临时 Key",
+  "Create a gateway key or change its permissions": "创建网关 Key 或修改其权限",
   "Manage account groups": "管理账号组",
   "Manage routing groups": "管理路由组",
   "Set gateway key budget limits": "设置网关 Key 预算限额",
@@ -2845,7 +2845,36 @@ export const ZH: Record<string, string> = {
   "Guide {name}": "指南 {name}",
   "Run {command}": "运行 {command}",
   "{n} {n:line|lines}": "{n} 行",
-  "Change magpie with a command of its own": "用 magpie 自己的命令修改",
+  "Run a magpie command": "执行 magpie 命令",
+  "Create key {name}, limited to {limit}": "创建 Key {name}，限额 {limit}",
+  "Create key {name}": "创建 Key {name}",
+  "magpie makes a new key that works until it is turned off or deleted.":
+    "magpie 会新建一个长期有效的 Key，直到被停用或删除。",
+  "The card can't take the key back; ask the assistant to delete it.": "这张卡片不能收回 Key；需要时让助手删除它。",
+  "The key has no spend limit: whoever holds it can spend without end.":
+    "这个 Key 没有费用限额：拿到它的人可以一直用下去。",
+  "Once it is made, copy the key from this card within 10 minutes, or later from magpie's app. The AI never sees it.":
+    "创建后 10 分钟内可在这张卡片上复制密钥，之后可到 magpie 应用里复制。AI 看不到密钥。",
+  "magpie made key {name}, but Insights can't tell it from the others, so it has no limits yet.":
+    "magpie 已创建 Key {name}，但洞察没能认出是哪一个，所以还没有设置限制。",
+  "The new key was deleted again, so nothing changed.": "新建的 Key 已删除，magpie 没有变化。",
+  "The new key {name} is still there, without the settings on this card: delete it in magpie.":
+    "新建的 Key {name} 还在，但没有这张卡片上的限制：请到 magpie 里删除它。",
+  "Type it on the card first.": "请先在卡片上输入。",
+  "What it printed is for you alone: copy it from this card within 10 minutes.":
+    "输出的内容只给你看：10 分钟内可在这张卡片上复制。",
+  "Stopped, as it had not ended after {n} seconds": "超过 {n} 秒还没有结束，已停止",
+  Passphrase: "口令",
+  "Password or secret": "密码或密钥",
+  "Show what I type": "显示输入的内容",
+  "{vendor} may suspend an account it sees used from another agent. Confirming accepts that, so use one you can afford to lose.":
+    "{vendor} 可能会停用被其他 Agent 使用的账号。确认即表示接受这个风险，请只用停用了也没关系的账号。",
+  "It goes to magpie alone: the AI doesn't see it and the chat doesn't keep it.":
+    "只交给 magpie：AI 看不到，对话里也不保存。",
+  "Nothing sealed with the passphrase opens without it, so keep it.": "没有口令就打不开用它加密的内容，请保存好。",
+  "Copy what it printed": "复制输出内容",
+  "A key can't be sent from here: this page reaches the Insights service by page loads only":
+    "这里不能提交密钥：这个页面只能通过整页加载访问洞察服务",
   "Call {call} on {name}": "对 {name} 调用 {call}",
   "Insights runs this as it is and can't say what it does to your traffic. Read it before you confirm.":
     "洞察会原样执行，无法说明它对流量的影响，确认前请先看清内容。",
