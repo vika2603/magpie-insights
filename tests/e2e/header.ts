@@ -548,7 +548,7 @@ export function registerHeaderTests(): void {
     }
   });
 
-  test("on a phone Back, Forward, Refresh, Copy CSV and Settings, with its dot, are in the header's menu, which opens on a tap with its first item that can act focused, does its actions, gives way to another pop-up, and closes on Escape or a tap outside, giving the focus back to its button", async () => {
+  test("on a phone Back, Forward, Refresh, Copy CSV, the report card and Settings, with its dot, are in the header's menu, which opens on a tap with its first item that can act focused, does its actions, gives way to another pop-up, and closes on Escape or a tap outside, giving the focus back to its button", async () => {
     assert.ok(cdp);
     clearErrors();
     await setViewport(390, 844, true);
@@ -583,7 +583,7 @@ export function registerHeaderTests(): void {
       await openMenu();
       assert.deepEqual(await evalIn(menu), {
         role: "menu",
-        items: ["Back (off)", "Forward (off)", "Refresh", "Copy CSV", "Settings"],
+        items: ["Back (off)", "Forward (off)", "Refresh", "Copy CSV", "Your report card", "Settings"],
         rows: [true],
         focused: "Refresh",
         onScreen: true,
@@ -656,6 +656,7 @@ export function registerHeaderTests(): void {
         "Forward (off)",
         "Refresh",
         "Copy CSV",
+        "Your report card",
         "Settings",
       ]);
       await pick("Back");
@@ -664,17 +665,22 @@ export function registerHeaderTests(): void {
       await pick("Forward");
       await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("view") === "analysis"`));
 
-      // The AI view has nothing to refresh or copy; its menu keeps Back, Forward and Settings
+      // The AI view has nothing to refresh or copy; its menu keeps Back, Forward, the report card and Settings
       await swipeTabs();
       await tabsSettled();
       await tapOn("#tab-ai");
       await waitFor(() => evalIn<boolean>(`Boolean(document.getElementById("ai-input"))`));
       await openMenu();
-      assert.deepEqual((await evalIn<{ items: string[] }>(menu)).items, ["Back", "Forward (off)", "Settings"]);
+      assert.deepEqual((await evalIn<{ items: string[] }>(menu)).items, [
+        "Back",
+        "Forward (off)",
+        "Your report card",
+        "Settings",
+      ]);
       await evalIn(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
       await waitFor(() => evalIn<boolean>(`!document.querySelector(".page-menu")`));
 
-      // Opened afresh, the AI view has no step either way; Settings is the menu's one item that acts. Without an admin
+      // Opened afresh, the AI view has no step either way; the report card is the menu's first item that acts. Without an admin
       // key, the menu's button and its Settings item carry the settings dot. The dialog it opens gives the focus back
       // to the menu's button.
       await goto(`http://127.0.0.1:${pluginPort}/?view=ai&lang=en&theme=light`);
@@ -690,7 +696,10 @@ export function registerHeaderTests(): void {
       );
       await openMenu();
       const ai = await evalIn<{ items: string[]; focused: string }>(menu);
-      assert.deepEqual([ai.items, ai.focused], [["Back (off)", "Forward (off)", "Settings"], "Settings"]);
+      assert.deepEqual(
+        [ai.items, ai.focused],
+        [["Back (off)", "Forward (off)", "Your report card", "Settings"], "Your report card"],
+      );
       assert.deepEqual(await evalIn(dots), [noAdmin, noAdmin]);
       await pick("Settings");
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".cfg-modal"))`));
@@ -706,7 +715,7 @@ export function registerHeaderTests(): void {
     }
   });
 
-  test("at 1280px the header is drawn as before, in English and Chinese: every tab with its icon and full name at magpie's header sizes, Back, Forward and the actions as 26px icons, and no menu button; at 740px in English the tabs take their short names, the full ones as labels, and a switch that does not fit even then scrolls with its labels and a fade, never dropping to icons", async () => {
+  test("at 1280px the header is drawn as before, in English and Chinese: every tab with its icon and full name at magpie's header sizes, Back, Forward and the actions as 26px icons, the report card's with its name, and no menu button; at 740px in English the tabs take their short names, the full ones as labels, and a switch that does not fit even then scrolls with its labels and a fade, never dropping to icons", async () => {
     clearErrors();
     const header = `(() => {
       const nav = document.querySelector(".ptabs");
@@ -746,15 +755,23 @@ export function registerHeaderTests(): void {
         `http://127.0.0.1:${pluginPort}/?view=usage&period=7d&lang=${lang}&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
       );
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".kpi-card"))`));
-      assert.deepEqual(await evalIn<Header>(header), {
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".head-card"))`));
+      const { buttons, ...drawn } = await evalIn<Header>(header);
+      assert.deepEqual(drawn, {
         step: "ptabs",
         box: "ptabs-box",
         scrolls: false,
         bar: 0,
         head: 44,
         tabs: PHONE_FULL_NAMES.map((x) => `icon ${tr(x)} | 12px 5px 12.5px 24`),
-        buttons: ["Back", "Forward", "Refresh", "Copy CSV", "Settings"].map((x) => `${tr(x)} 26x26`),
       });
+      const [cardButton] = buttons.splice(2, 1);
+      assert.ok(cardButton.startsWith(`${tr("Your report card")} `) && cardButton.endsWith("x26"), cardButton);
+      assert.equal(await evalIn<string>(`document.querySelector(".head-card").innerText`), tr("Report card"));
+      assert.deepEqual(
+        buttons,
+        ["Back", "Forward", "Refresh", "Copy CSV", "Settings"].map((x) => `${tr(x)} 26x26`),
+      );
     }
 
     await setViewport(740, 800, false);

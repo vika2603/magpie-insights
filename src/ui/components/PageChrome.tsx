@@ -5,10 +5,9 @@ import { localeTag, msg, t } from "../../shared/i18n";
 import type { FilterState, LedgerStatus } from "../../shared/types";
 import { firstDay, fmtCount, lastDay } from "../format";
 import type { StepAvailability } from "../navHistory";
-import { useFetchMode } from "../useFetchMode";
 import { ledgerLoading } from "../usePageNav";
 import { NavTabs } from "./Controls";
-import { ArrowIcon, CompactIcon, CopyIcon, MoreIcon, RefreshIcon, SettingsIcon } from "./Icons";
+import { ArrowIcon, CompactIcon, CopyIcon, MedalIcon, MoreIcon, RefreshIcon, SettingsIcon } from "./Icons";
 import { keepTabInside, type PopAnchor, popStyle } from "./Popovers";
 
 export const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -32,7 +31,7 @@ const SHORT_VIEW_NAMES: Record<ViewId, string> = {
 };
 
 /** The page's sticky header: Back and Forward, the view tabs, and the page's actions. On a phone, Back, Forward,
- * Refresh, Copy CSV and Settings move into the header's menu (header.css), which takes the settings dot. */
+ * Refresh, Copy CSV, the report card and Settings move into the header's menu (header.css), which takes the settings dot. */
 export const PageHeader = memo(function PageHeader({
   steps,
   current,
@@ -46,6 +45,7 @@ export const PageHeader = memo(function PageHeader({
   onCopyTable,
   onOpenMenu,
   onOpenSettings,
+  onOpenCard,
   newBuild,
   onReload,
 }: {
@@ -62,6 +62,8 @@ export const PageHeader = memo(function PageHeader({
   onCopyTable: (btn: HTMLElement) => void;
   onOpenMenu: (btn: HTMLElement) => void;
   onOpenSettings: () => void;
+  /** Opens the report card, where its figures can be read. */
+  onOpenCard?: () => void;
   /** The service serves another build of the page than this one, which a reload brings (uiBuild.ts). */
   newBuild: boolean;
   onReload: () => void;
@@ -100,6 +102,19 @@ export const PageHeader = memo(function PageHeader({
         />
         <span className="grow" />
         <div className="head-global head-actions">
+          {onOpenCard && (
+            <button
+              type="button"
+              className="text head-card in-menu"
+              title={t("Your report card")}
+              aria-label={t("Your report card")}
+              aria-haspopup="dialog"
+              onClick={onOpenCard}
+            >
+              <MedalIcon />
+              <span>{t("Report card")}</span>
+            </button>
+          )}
           {!isAi && (
             <button
               type="button"
@@ -164,7 +179,7 @@ export const PageHeader = memo(function PageHeader({
   );
 });
 
-/** The header's menu on a phone: Back, Forward, Refresh, Copy CSV and Settings. Its first item that can act takes the
+/** The header's menu on a phone: Back, Forward, Refresh, Copy CSV, the report card and Settings. Its first item that can act takes the
  * focus; App closes the menu on Escape or a tap outside, and the focus then goes back to the menu's button. */
 export function PageMenu({
   anchor,
@@ -176,6 +191,7 @@ export function PageMenu({
   onRefresh,
   onCopyTable,
   onOpenSettings,
+  onOpenCard,
   onCompact,
   canCompact = false,
   onClose,
@@ -190,6 +206,7 @@ export function PageMenu({
   onRefresh: () => void;
   onCopyTable: (btn: HTMLElement) => void;
   onOpenSettings: () => void;
+  onOpenCard?: () => void;
   /** Compacts the AI chat shown; the menu offers it on the AI page only. */
   onCompact?: () => void;
   /** The chat shown has an earlier conversation to compact and no reply running. */
@@ -260,6 +277,11 @@ export function PageMenu({
           const btn = opener();
           if (btn) onCopyTable(btn);
         })}
+      {onOpenCard &&
+        item(t("Your report card"), <MedalIcon />, () => {
+          opener()?.focus({ preventScroll: true });
+          onOpenCard();
+        })}
       {item(
         t("Settings"),
         <SettingsIcon />,
@@ -275,18 +297,8 @@ export function PageMenu({
   );
 }
 
-/** The page's foot: where its figures come from, what the service stores, and on Overview the card made of it. */
-export function PageFooter({
-  source,
-  ledger,
-  onOpenCard,
-}: {
-  source: string;
-  ledger?: LedgerStatus;
-  onOpenCard?: () => void;
-}) {
-  // The card's figures come by fetch only.
-  const fetches = useFetchMode();
+/** The page's foot: where its figures come from and what the service stores. */
+export function PageFooter({ source, ledger }: { source: string; ledger?: LedgerStatus }) {
   const syncedTime = ledger?.syncedAt
     ? new Date(ledger.syncedAt).toLocaleTimeString(localeTag(), { hour12: false })
     : "";
@@ -307,14 +319,6 @@ export function PageFooter({
         </>
       )}
       {` · ${t("Costs are estimated by magpie based on its pricing table")}`}
-      {onOpenCard && fetches && (
-        <>
-          {" · "}
-          <button type="button" className="foot-link" aria-haspopup="dialog" onClick={onOpenCard}>
-            {t("Your report card")}
-          </button>
-        </>
-      )}
     </p>
   );
 }

@@ -1,5 +1,5 @@
 /* The report card: a dark room for its pictures, the same in a light and a dark theme. Its controls are plain words, dim
-   until pointed at, and gone while the reader only looks. And its link at the foot of Overview. */
+   until pointed at, and gone while the reader only looks. */
 .rcard {
   --rcard-w: min((100dvh - 150px) * 0.75, 100vw - 64px, 640px);
   --rcard-dimmed: rgba(255, 255, 255, 0.58);
@@ -658,20 +658,4 @@
     animation: none !important;
     transition: none !important;
   }
-}
-
-/* a word of the page's foot, for whoever looks for it */
-.foot-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-.foot-link:hover {
-  text-decoration-color: currentColor;
 }

@@ -20,6 +20,7 @@ import { useAiController } from "./useAiController";
 import { useAiSide } from "./useAiSide";
 import { useAiSnapshot } from "./useAiSnapshot";
 import { useCopyActions, useExportedTable } from "./useCopyActions";
+import { useFetchMode } from "./useFetchMode";
 import { useHostEvents } from "./useHostEvents";
 import { useLocalUiActions } from "./useLocalUiActions";
 import { useMagpieSlow } from "./useMagpieSlow";
@@ -88,7 +89,9 @@ export function App() {
   });
 
   const [cardOpen, setCardOpen] = useState(false);
-  const onOpenCard = useCallback(() => setCardOpen(true), []);
+  const openCard = useCallback(() => setCardOpen(true), []);
+  // The card's figures come by fetch only.
+  const onOpenCard = useFetchMode() ? openCard : undefined;
 
   const { copyText, copyAiPacket, copyChat, copyTable } = useCopyActions({
     stateRef,
@@ -241,6 +244,7 @@ export function App() {
         onCopyTable={onCopyTable}
         onOpenMenu={onOpenMenu}
         onOpenSettings={onOpenSettings}
+        onOpenCard={onOpenCard}
         newBuild={newBuild}
         onReload={reloadNewBuild}
       />
@@ -287,11 +291,7 @@ export function App() {
 
       {!isAi && (
         <>
-          <PageFooter
-            source={state.source}
-            ledger={state.ledger}
-            onOpenCard={state.view === "overview" ? onOpenCard : undefined}
-          />
+          <PageFooter source={state.source} ledger={state.ledger} />
           <FloatingAiDock
             open={ai.dockOpen}
             hasUnread={ai.unreadDone}
@@ -339,6 +339,7 @@ export function App() {
           onRefresh={onRefresh}
           onCopyTable={onCopyTable}
           onOpenSettings={onOpenSettings}
+          onOpenCard={onOpenCard}
           onCompact={ai.thread?.id ? ai.actions.compact : undefined}
           canCompact={canCompact}
           onClose={closePop}

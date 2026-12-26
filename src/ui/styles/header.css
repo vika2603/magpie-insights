@@ -41,6 +41,14 @@ header.bar {
     color 0.12s,
     background-color 0.12s;
 }
+/* the only one with its name beside it: an icon alone says nothing of what it opens */
+.head-global .head-card {
+  gap: 5px;
+  width: auto;
+  margin-right: 4px;
+  padding: 0 7px;
+  font-size: 12px;
+}
 .head-global .text:hover,
 .head-global .text.on {
   color: var(--fg);
@@ -161,6 +169,17 @@ header.bar {
 }
 .ptabs button svg {
   flex: none;
+}
+
+@media (max-width: 1000px) {
+  .head-global .head-card {
+    width: 26px;
+    margin-right: 0;
+    padding: 0;
+  }
+  .head-card span {
+    display: none;
+  }
 }
 
 /* A phone's header: the tabs keep their text, at 44px square or wider for a finger, and the switch scrolls sideways

@@ -662,7 +662,7 @@ export function registerOverviewTests(): void {
     clearErrors();
     await setViewport(1316, 900, false);
     await goto(`http://127.0.0.1:${proxyPort}/desktop?bridge=1&view=overview`);
-    const link = `document.querySelector(".foot-link")`;
+    const link = `document.querySelector(".head-card")`;
     const sid = await waitFor(() => frameWhere(`Boolean(${link})`), 8000);
     const card = `document.querySelector(".rcard-slide.on canvas")`;
     const label = () => evalIn<string>(`${card}.getAttribute("aria-label")`, sid);
@@ -769,7 +769,7 @@ export function registerOverviewTests(): void {
   test("the report card's dialog: it holds the focus and the page's shortcuts wait, the arrow keys turn it, its neighbours stay behind it, its parts answer to a pointer, its controls go while the reader rests, Escape closes a panel first and gives the focus back, and it fits a phone", async () => {
     assert.ok(cdp);
     clearErrors();
-    const link = `document.querySelector(".foot-link")`;
+    const link = `document.querySelector(".head-card")`;
     const card = `document.querySelector(".rcard-slide.on canvas")`;
     const open = async () => {
       await goto(hubUrl("view=overview&lang=en"));
@@ -873,8 +873,16 @@ export function registerOverviewTests(): void {
     await waitFor(() => evalIn<boolean>(`document.activeElement === ${link}`));
     assert.equal(await evalIn<boolean>(hubShown), true, "a shortcut left Overview behind the card");
 
+    // On a phone it is in the header's menu.
     await setViewport(390, 844, true);
-    await open();
+    await goto(hubUrl("view=overview&lang=en"));
+    await waitFor(() => evalIn<boolean>(`Boolean(${link})`));
+    assert.equal(await evalIn<number>(`${link}.getClientRects().length`), 0);
+    await evalIn(`document.querySelector(".head-more").click()`);
+    const entry = `[...document.querySelectorAll(".page-menu button")].find((b) => b.textContent === "Your report card")`;
+    await waitFor(() => evalIn<boolean>(`Boolean(${entry})`));
+    await evalIn(`${entry}.click()`);
+    await waitFor(() => evalIn<boolean>(`Boolean(${card})`), 8000);
     assert.equal(await heard(), "false", "the sound stays off once it was turned off");
     await evalIn(`${sound}.click()`);
     await evalIn(`document.querySelector(".rcard-bar button").click()`);

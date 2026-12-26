@@ -145,6 +145,17 @@ export function CopyIcon() {
   );
 }
 
+export function MedalIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <g fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="8" cy="10.2" r="4" />
+        <path d="M6.3 6.4 4.2 1.8h7.6L9.7 6.4M8 8.7v3" />
+      </g>
+    </svg>
+  );
+}
+
 export function DownloadIcon() {
   return (
     <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
