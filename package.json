@@ -1,6 +1,6 @@
 {
   "name": "magpie-insights",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "type": "module",
   "description": "Know where your money goes, which account runs dry first and why requests fail. Open any session request by request, or just ask the AI: it changes configuration only after you confirm. Keeps up to 366 days of usage in a local copy; runs a local service on 127.0.0.1.",
   "keywords": [
