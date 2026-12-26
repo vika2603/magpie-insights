@@ -166,6 +166,7 @@ async function startChrome(
 ): Promise<LaunchedChrome & { took: string }> {
   const args = [
     "--headless=new",
+    "--mute-audio",
     "--disable-gpu",
     "--no-first-run",
     "--no-default-browser-check",
