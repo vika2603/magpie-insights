@@ -51,7 +51,6 @@ import {
 import { stampOf, textOptions } from "../hubWords";
 import { reviewCalls } from "../reviewCalls";
 import type { LocalUi, UrlChanges } from "../urlState";
-import { useFetchMode } from "../useFetchMode";
 import { NeedsStrip } from "./NeedsStrip";
 
 /** Requests without a session ID are named in the Sessions panel past this share of the range's cost. */
@@ -78,7 +77,6 @@ export interface HubViewProps {
   /** Puts a prompt in the AI dock without sending it. */
   onFillAi: (prompt: string) => void;
   onOpenSettings: () => void;
-  onOpenCard: () => void;
   onRefresh: () => void;
   /** Fetches the shown view again in place. */
   refreshShown: () => Promise<void> | void;
@@ -141,7 +139,6 @@ export function HubView({
   onGo,
   onFillAi,
   onOpenSettings,
-  onOpenCard,
   onRefresh,
   refreshShown,
   onNotice,
@@ -212,10 +209,7 @@ export function HubView({
         onFillAi={onFillAi}
         onOpenSettings={onOpenSettings}
       />
-      <div className="hub-now-row">
-        <NowLine now={d.now} onGo={onGo} />
-        <ReportCardLink onOpen={onOpenCard} />
-      </div>
+      <NowLine now={d.now} onGo={onGo} />
       {d.away && <AwayLine away={d.away} onGo={onGo} onFillAi={onFillAi} />}
       <div className="hub-grid">
         <div className="hub-main">
@@ -277,17 +271,6 @@ function NowLine({ now: n, onGo }: { now: HubNow; onGo: (changes: UrlChanges) =>
       <span className="hub-go" aria-hidden="true">
         ›
       </span>
-    </button>
-  );
-}
-
-/** Opens the report card, whose figures come by fetch only. */
-function ReportCardLink({ onOpen }: { onOpen: () => void }) {
-  if (!useFetchMode()) return null;
-  return (
-    <button type="button" className="text hub-link" aria-haspopup="dialog" onClick={onOpen}>
-      <SparkleIcon size={12} />
-      {t("Your report card")}
     </button>
   );
 }

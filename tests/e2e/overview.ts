@@ -22,6 +22,7 @@ import {
   ledger,
   magpieStub,
   pageErrors,
+  pageSession,
   pluginPort,
   proxyPort,
   routeIn,
@@ -661,7 +662,7 @@ export function registerOverviewTests(): void {
     clearErrors();
     await setViewport(1316, 900, false);
     await goto(`http://127.0.0.1:${proxyPort}/desktop?bridge=1&view=overview`);
-    const link = `[...document.querySelectorAll(".hub-now-row .hub-link")].find((b) => b.innerText.includes("Your report card"))`;
+    const link = `document.querySelector(".foot-link")`;
     const sid = await waitFor(() => frameWhere(`Boolean(${link})`), 8000);
     const card = `document.querySelector(".rcard-slide.on canvas")`;
     const label = () => evalIn<string>(`${card}.getAttribute("aria-label")`, sid);
@@ -768,7 +769,7 @@ export function registerOverviewTests(): void {
   test("the report card's dialog: it holds the focus and the page's shortcuts wait, the arrow keys turn it, its neighbours stay behind it, its parts answer to a pointer, its controls go while the reader rests, Escape closes a panel first and gives the focus back, and it fits a phone", async () => {
     assert.ok(cdp);
     clearErrors();
-    const link = `[...document.querySelectorAll(".hub-now-row .hub-link")].find((b) => b.innerText.includes("Your report card"))`;
+    const link = `document.querySelector(".foot-link")`;
     const card = `document.querySelector(".rcard-slide.on canvas")`;
     const open = async () => {
       await goto(hubUrl("view=overview&lang=en"));
@@ -826,6 +827,32 @@ export function registerOverviewTests(): void {
     await mouse("click", 100, 440);
     await waitFor(async () => (await label()) !== before);
     assert.match(await label(), /^Hardest day: /, "a click on a line turns no page");
+    const after = await label();
+    await mouse("click", 100, 440);
+    await waitFor(async () => (await label()) !== after);
+
+    /** Clicks a place of the page as a mouse does, on whatever is there. */
+    const clickAt = async (x: number, y: number) => {
+      for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
+        await cdp?.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, pageSession);
+    };
+    const shownAt = () =>
+      evalIn<number>(`[...document.querySelectorAll(".rcard-mark")].findIndex((m) => m.hasAttribute("aria-current"))`);
+    await evalIn(`document.querySelector('.rcard-mark[aria-label="Cover"]').click()`);
+    await waitFor(async () => (await shownAt()) === 0);
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".rcard-slide.on").getAnimations().length`));
+    const box = await evalIn<{ left: number; right: number; bottom: number; middle: number }>(`(() => {
+      const r = ${card}.getBoundingClientRect();
+      return { left: r.left, right: r.right, bottom: r.bottom, middle: r.left + r.width / 2 };
+    })()`);
+    for (let i = 0; i < 3; i++) await clickAt(box.middle, box.bottom - 12);
+    await waitFor(async () => (await shownAt()) === 3);
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".rcard-slide.on").getAnimations().length`));
+    await clickAt(box.left - 60, 450);
+    await waitFor(async () => (await shownAt()) === 2);
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".rcard-slide.on").getAnimations().length`));
+    await clickAt(box.right + 60, 450);
+    await waitFor(async () => (await shownAt()) === 3);
     const quiet = () => evalIn<boolean>(`document.querySelector(".rcard").classList.contains("quiet")`);
     assert.equal(await quiet(), false);
     await waitFor(quiet);

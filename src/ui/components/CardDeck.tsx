@@ -225,6 +225,8 @@ export function CardDeck({
   const begun = useRef(new Map<string, number>());
   const drag = useRef<{ x: number; y: number; at: number; width: number; moved: boolean } | null>(null);
   const dragged = useRef(false);
+  /** Whether the last press was no mouse's: it cannot point without pressing. */
+  const finger = useRef(false);
   /** Places the deck is dragged by; anything may have it render meanwhile. */
   const pulled = useRef(0);
   const spots = useRef(new Map<PageId, Spot[]>());
@@ -268,14 +270,26 @@ export function CardDeck({
   const tellPoint = useRef(onPoint);
   tellPoint.current = onPoint;
   useEffect(() => tellPoint.current(pointed), [pointed]);
-  useEffect(() => setPointed(null), [shown, card, said, look.money, look.names, run]);
+  /** Where the pointer last was, in the shown picture's own pixels. */
+  const lastAt = useRef<{ x: number; y: number } | null>(null);
+  const spotOn = (at: { x: number; y: number } | null): Spot | null =>
+    (at && spots.current.get(shown)?.find((s) => s.hit(at.x, at.y))) ?? null;
+  const spotOnRef = useRef(spotOn);
+  spotOnRef.current = spotOn;
+  useEffect(() => {
+    lastAt.current = null;
+    setPointed(null);
+  }, [shown, card, run]);
+  // The words under a mouse that rests change with a click, which the next click then is for.
+  useEffect(() => setPointed((spot) => spot && spotOnRef.current(lastAt.current)), [said, look.money, look.names]);
   const spotAt = (e: React.MouseEvent): Spot | null => {
     const canvas = e.target;
     if (!(canvas instanceof HTMLCanvasElement) || !slides.current.get(shown)?.contains(canvas)) return null;
     // An offset within the canvas holds however the picture leans.
     const scale = CARD_W / canvas.clientWidth;
     const { offsetX, offsetY } = e.nativeEvent;
-    return spots.current.get(shown)?.find((s) => s.hit(offsetX * scale, offsetY * scale)) ?? null;
+    lastAt.current = { x: offsetX * scale, y: offsetY * scale };
+    return spotOn(lastAt.current);
   };
   const point = (spot: Spot | null) => {
     if (spot?.shape !== pointed?.shape) setPointed(spot);
@@ -298,6 +312,7 @@ export function CardDeck({
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
+    finger.current = e.pointerType !== "mouse";
     if (e.button || !e.isPrimary) return;
     const width = slides.current.get(shown)?.offsetWidth || 1;
     drag.current = { x: e.clientX, y: e.clientY, at: e.timeStamp, width, moved: false };
@@ -339,15 +354,19 @@ export function CardDeck({
       dragged.current = false;
       return;
     }
+    // By where it was and not by what it hit: while the deck turns, the picture that leaves is still in the middle, and
+    // both are smaller than the one at rest.
+    const box = e.currentTarget.getBoundingClientRect();
+    const [dx, dy] = [e.clientX - (box.left + box.width / 2), e.clientY - (box.top + box.height / 2)];
+    const { offsetWidth: w = 0, offsetHeight: h = 0 } = slides.current.get(shown) ?? {};
+    const middle = Math.abs(dx) <= w / 2 && Math.abs(dy) <= h / 2;
+    if (!middle && !(e.target as Element).closest(".rcard-slide")) return;
     const spot = spotAt(e);
-    if (spot) {
-      // A finger points with its first tap; a mouse did so before it clicked.
-      if (spot.act && spot.shape === pointed?.shape) onAct(spot.act);
-      else point(spot);
-      return;
-    }
-    const slide = (e.target as Element).closest<HTMLElement>("[data-offset]");
-    if (slide) onStep(Number(slide.dataset.offset) || 1);
+    const known = spot && spot.shape === pointed?.shape;
+    if (known && spot.act) return onAct(spot.act);
+    // A finger points with its first tap, and puts the note away with the next.
+    if (spot && finger.current) return point(known ? null : spot);
+    onStep(middle ? 1 : Math.sign(dx));
   };
   const onWheel = (e: React.WheelEvent) => {
     if (Math.abs(e.deltaX) < 24 || Math.abs(e.deltaX) < Math.abs(e.deltaY)) return;
@@ -360,7 +379,7 @@ export function CardDeck({
     <div
       ref={deck}
       className="rcard-deck"
-      data-pointed={pointed ? (pointed.act && "acts") || "tells" : undefined}
+      data-pointed={pointed?.act ? "acts" : undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerEnd}
@@ -372,48 +391,50 @@ export function CardDeck({
       onClick={onClick}
       onWheel={onWheel}
     >
-      {pages.map((page) => {
-        const offset = offsetOf(page);
-        // One more at each side than shows, so that none appears or goes at once.
-        if (Math.abs(offset) > 2) return null;
-        return (
-          <div
-            key={page}
-            className={`rcard-slide${offset === 0 ? " on" : ""}`}
-            data-offset={offset}
-            style={styleAt(offset)}
-            ref={(el) => {
-              if (el) slides.current.set(page, el);
-              else slides.current.delete(page);
-            }}
-          >
-            <div className="rcard-lean">
-              <Picture
-                page={page}
-                offset={offset}
-                card={card}
-                said={said}
-                look={look}
-                tale={taleOf(page)}
-                told={told(page)}
-                spots={spots.current}
-                begun={begun.current}
-                label={labelOf(page)}
-                onMoment={(moment) => {
-                  onMoment(page, moment);
-                  if (moment === "start") return;
-                  stopBurst.current();
-                  if (confetti.current) stopBurst.current = burst(confetti.current, look.skin.accent);
-                }}
-              />
-              {offset === 0 && busy && <i className="rcard-sweep" />}
-              <i className="rcard-dim" />
-              {offset === 0 && pointed && <SpotNote spot={pointed} />}
-              <i className="rcard-flash" />
+      <div className="rcard-ring">
+        {pages.map((page) => {
+          const offset = offsetOf(page);
+          // One more at each side than shows, so that none appears or goes at once.
+          if (Math.abs(offset) > 2) return null;
+          return (
+            <div
+              key={page}
+              className={`rcard-slide${offset === 0 ? " on" : ""}`}
+              data-offset={offset}
+              style={styleAt(offset)}
+              ref={(el) => {
+                if (el) slides.current.set(page, el);
+                else slides.current.delete(page);
+              }}
+            >
+              <div className="rcard-lean">
+                <Picture
+                  page={page}
+                  offset={offset}
+                  card={card}
+                  said={said}
+                  look={look}
+                  tale={taleOf(page)}
+                  told={told(page)}
+                  spots={spots.current}
+                  begun={begun.current}
+                  label={labelOf(page)}
+                  onMoment={(moment) => {
+                    onMoment(page, moment);
+                    if (moment === "start") return;
+                    stopBurst.current();
+                    if (confetti.current) stopBurst.current = burst(confetti.current, look.skin.accent);
+                  }}
+                />
+                {offset === 0 && busy && <i className="rcard-sweep" />}
+                <i className="rcard-dim" />
+                {offset === 0 && pointed && <SpotNote spot={pointed} />}
+                <i className="rcard-flash" />
+              </div>
             </div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
       <canvas ref={confetti} className="rcard-confetti" />
     </div>
   );

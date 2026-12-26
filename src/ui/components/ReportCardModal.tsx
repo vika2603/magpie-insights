@@ -131,6 +131,7 @@ function Choices<T extends string>({
   current,
   onSelect,
   column,
+  even,
 }: {
   label: string;
   items: readonly (readonly [T, string])[];
@@ -138,9 +139,11 @@ function Choices<T extends string>({
   onSelect: (id: T) => void;
   /** Under one another rather than in a row. */
   column?: boolean;
+  /** In three columns, for words of about the same length. */
+  even?: boolean;
 }) {
   return (
-    <div className={`rcard-choices${column ? " column" : ""}`} role="group" aria-label={label}>
+    <div className={`rcard-choices${column ? " column" : ""}${even ? " even" : ""}`} role="group" aria-label={label}>
       {items.map(([id, name]) => (
         <button key={id} type="button" aria-pressed={id === current} onClick={() => onSelect(id)}>
           <span>{name}</span>
@@ -651,6 +654,7 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
                   <>
                     <h3>{t("Have the AI paint one")}</h3>
                     <Choices
+                      even
                       label={t("Scene")}
                       items={ART_THEMES.map((id) => [id, t(THEME_NAMES[id])] as const)}
                       current={wish.trim() ? "" : theme}
@@ -769,7 +773,7 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
               {t("Save")}
             </button>
             {panel === "save" && (
-              <div className="rcard-panel rcard-panel-end">
+              <div className="rcard-panel">
                 <Choices
                   column
                   label={t("Save")}

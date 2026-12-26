@@ -5,6 +5,7 @@ import { localeTag, msg, t } from "../../shared/i18n";
 import type { FilterState, LedgerStatus } from "../../shared/types";
 import { firstDay, fmtCount, lastDay } from "../format";
 import type { StepAvailability } from "../navHistory";
+import { useFetchMode } from "../useFetchMode";
 import { ledgerLoading } from "../usePageNav";
 import { NavTabs } from "./Controls";
 import { ArrowIcon, CompactIcon, CopyIcon, MoreIcon, RefreshIcon, SettingsIcon } from "./Icons";
@@ -274,8 +275,18 @@ export function PageMenu({
   );
 }
 
-/** The page's foot: where its figures come from and what the service stores. */
-export function PageFooter({ source, ledger }: { source: string; ledger?: LedgerStatus }) {
+/** The page's foot: where its figures come from, what the service stores, and on Overview the card made of it. */
+export function PageFooter({
+  source,
+  ledger,
+  onOpenCard,
+}: {
+  source: string;
+  ledger?: LedgerStatus;
+  onOpenCard?: () => void;
+}) {
+  // The card's figures come by fetch only.
+  const fetches = useFetchMode();
   const syncedTime = ledger?.syncedAt
     ? new Date(ledger.syncedAt).toLocaleTimeString(localeTag(), { hour12: false })
     : "";
@@ -296,6 +307,14 @@ export function PageFooter({ source, ledger }: { source: string; ledger?: Ledger
         </>
       )}
       {` · ${t("Costs are estimated by magpie based on its pricing table")}`}
+      {onOpenCard && fetches && (
+        <>
+          {" · "}
+          <button type="button" className="foot-link" aria-haspopup="dialog" onClick={onOpenCard}>
+            {t("Your report card")}
+          </button>
+        </>
+      )}
     </p>
   );
 }

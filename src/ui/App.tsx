@@ -274,7 +274,6 @@ export function App() {
           onFillAi,
           copyText,
           onOpenSettings,
-          onOpenCard,
           onRefresh,
           refreshShown,
           onNotice: showToast,
@@ -288,7 +287,11 @@ export function App() {
 
       {!isAi && (
         <>
-          <PageFooter source={state.source} ledger={state.ledger} />
+          <PageFooter
+            source={state.source}
+            ledger={state.ledger}
+            onOpenCard={state.view === "overview" ? onOpenCard : undefined}
+          />
           <FloatingAiDock
             open={ai.dockOpen}
             hasUnread={ai.unreadDone}

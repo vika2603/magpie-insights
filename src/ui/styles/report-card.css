@@ -1,5 +1,5 @@
 /* The report card: a dark room for its pictures, the same in a light and a dark theme. Its controls are plain words, dim
-   until pointed at, and gone while the reader only looks. And its link on Overview. */
+   until pointed at, and gone while the reader only looks. And its link at the foot of Overview. */
 .rcard {
   --rcard-w: min((100dvh - 150px) * 0.75, 100vw - 64px, 640px);
   --rcard-dimmed: rgba(255, 255, 255, 0.58);
@@ -168,7 +168,6 @@
   position: relative;
   align-self: stretch;
   perspective: 1500px;
-  transform-style: preserve-3d;
   cursor: grab;
   touch-action: pan-y;
   animation: rcard-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1);
@@ -176,22 +175,27 @@
 .rcard-deck[data-pointed="acts"] {
   cursor: pointer;
 }
-.rcard-deck[data-pointed="tells"] {
-  cursor: default;
-}
 .rcard-deck.dragging {
   cursor: grabbing;
 }
 .quiet .rcard-deck {
   cursor: inherit;
 }
-/* no opacity here: it would flatten the deck, and pictures at its sides would cover the shown one */
 @keyframes rcard-rise {
   from {
     transform: translateY(60px) scale(0.92);
   }
 }
+/* No opacity, filter or overflow here: each would flatten the pictures, and those at the sides would cover the shown one.
+   They lie behind its plane, which must take no click meant for them. */
+.rcard-ring {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  pointer-events: none;
+}
 .rcard-slide {
+  pointer-events: auto;
   position: absolute;
   top: 50%;
   left: 50%;
@@ -300,7 +304,6 @@
   width: 100%;
   height: 100%;
   pointer-events: none;
-  transform: translateZ(1px);
 }
 .rcard-wait {
   z-index: 1;
@@ -318,10 +321,24 @@
   gap: 2px;
   padding: 0 14px calc(12px + env(safe-area-inset-bottom, 0px));
 }
+/* what the words open has their edges, and its own words begin and end where they do */
 .rcard-bar {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 26px;
+  justify-content: space-between;
+  gap: 24px;
+  box-sizing: border-box;
+  min-width: 292px;
+  padding: 0 18px;
+}
+.rcard-bar .rcard-hold {
+  position: static;
+}
+.rcard-bar .rcard-panel {
+  right: 0;
+  left: 0;
+  width: auto;
 }
 .rcard-end {
   display: flex;
@@ -367,11 +384,6 @@
   left: 50%;
   translate: -50% 0;
 }
-.rcard-panel-end {
-  right: -18px;
-  left: auto;
-  width: 220px;
-}
 .rcard-panel h3,
 .rcard-panel p {
   margin: 0;
@@ -389,6 +401,11 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0 18px;
+}
+.rcard-choices.even {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  justify-content: space-between;
 }
 .rcard-choices.column {
   flex-flow: column nowrap;
@@ -481,12 +498,37 @@
 }
 
 /* beside the picture where there is room, so that a change of its ground or words shows */
-@media (min-width: 1300px) {
-  .rcard-foot .rcard-panel {
-    position: fixed;
-    right: auto;
-    bottom: 56px;
-    left: calc(50% + var(--rcard-w) / 2 + 20px);
+/* room beside the picture: the words stand there, on its lower edge, and it has the height to itself */
+@media (min-width: 1300px) and (min-height: 521px) {
+  .rcard {
+    --rcard-w: min((100dvh - 118px) * 0.75, 640px);
+    grid-template-rows: auto 1fr;
+    padding-bottom: 24px;
+  }
+  .rcard-middle,
+  .rcard-wait,
+  .rcard-foot {
+    grid-area: 2 / 1;
+  }
+  .rcard-foot {
+    align-self: center;
+    align-items: flex-start;
+    justify-content: flex-end;
+    width: max-content;
+    height: calc(var(--rcard-w) * 4 / 3);
+    margin-left: calc(50% + var(--rcard-w) / 2 + 18px);
+    padding: 0;
+    pointer-events: none;
+  }
+  .rcard-bar {
+    gap: 16px;
+    pointer-events: auto;
+  }
+  .rcard-note {
+    max-width: 292px;
+    padding: 0 18px;
+    box-sizing: border-box;
+    text-align: left;
   }
 }
 @media (max-width: 720px) {
@@ -501,16 +543,16 @@
     display: none;
   }
   .rcard-bar {
+    position: static;
     justify-content: center;
     gap: 4px;
+    min-width: 0;
+    padding: 0;
     white-space: nowrap;
   }
   .rcard-bar > button,
   .rcard-bar > .rcard-hold > button {
     padding: 10px 0;
-  }
-  .rcard-foot .rcard-hold {
-    position: static;
   }
   .rcard-foot .rcard-panel {
     right: 16px;
@@ -574,9 +616,12 @@
     text-align: right;
   }
   .rcard-bar {
+    position: static;
     flex-direction: column;
     align-items: flex-end;
     gap: 0;
+    min-width: 0;
+    padding: 0;
   }
   .rcard .rcard-bar button {
     min-height: 36px;
@@ -587,9 +632,6 @@
   .rcard-middle {
     grid-template-columns: 1fr;
     padding-top: 24px;
-  }
-  .rcard-foot .rcard-hold {
-    position: static;
   }
   .rcard-foot .rcard-panel {
     position: fixed;
@@ -612,15 +654,18 @@
   }
 }
 
-.hub-now-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 2px 12px;
+/* a word of the page's foot, for whoever looks for it */
+.foot-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
-.hub-now-row .hub-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.foot-link:hover {
+  text-decoration-color: currentColor;
 }

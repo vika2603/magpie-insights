@@ -44,7 +44,6 @@ export interface ViewCallbacks {
   onFillAi(prompt: string): void;
   copyText(text: string, btn: HTMLElement | null, what: string): void;
   onOpenSettings(): void;
-  onOpenCard(): void;
   onRefresh(): void;
   refreshShown: Nav["refreshShown"];
   onNotice: ShowToast;
@@ -93,7 +92,6 @@ export function ViewStage({
     onFillAi,
     copyText,
     onOpenSettings,
-    onOpenCard,
     onRefresh,
     refreshShown,
     onNotice,
@@ -292,7 +290,6 @@ export function ViewStage({
           onGo={onGo}
           onFillAi={onFillAi}
           onOpenSettings={onOpenSettings}
-          onOpenCard={onOpenCard}
           onRefresh={onRefresh}
           refreshShown={refreshShown}
           onNotice={onNotice}
