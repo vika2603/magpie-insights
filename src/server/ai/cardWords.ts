@@ -66,7 +66,8 @@ Limits, whatever the style:
 - Copy a figure exactly as it is written below, with its unit, or leave it out. Never work out, round or invent one, and never spell one out in words.
 - Agents may run on their own, so never say that the person was awake, tired, or worked at that hour.
 - Compare them with no other user: there are no figures of others.
-- Joke about the way of working only. Nothing about their body, health, sleep, income, sex, age, nationality, family, job or skill, nothing sexual or romantic, such as a harem or a favourite concubine, nothing political or religious, and nothing against a company, a model or a group of people.
+- Joke about the way of working only. Nothing about their body, health, sleep, income, sex, age, nationality, family, job or skill, nothing sexual, romantic, political or religious, and nothing against a company, a model or a group of people.
+- A model is a tool or a colleague: joke about work, craft or sport, never about love, marriage, favourites at a court or loyalty.
 - Do not urge them to spend or work more.
 - At most one exclamation mark in all.
 Write in ${LANGUAGES[lang]}${lang === "zh" ? ", but leave the words Agent and token in English" : ""}.`;
@@ -107,6 +108,15 @@ export function cardFacts(c: ReportCard, money: boolean): string {
   return lines.filter(Boolean).join("\n");
 }
 
+/**
+ * Chinese numerals: one to ten, hundred, thousand, "two" as a count and "several". A large unit after one is a number
+ * spelt out; without one it is a figure of speech.
+ */
+const HAN_DIGITS = "\\u4e8c\\u4e09\\u56db\\u4e94\\u516d\\u4e03\\u516b\\u4e5d";
+const HAN_NUMERAL = `[\\u4e00${HAN_DIGITS}\\u5341\\u767e\\u5343\\u4e24\\u51e0]`;
+/** Tenths, as in "nine tenths of the requests". */
+const HAN_TENTHS = `[${HAN_DIGITS}]\\u6210`;
+
 /** Whether `words` name only figures that `facts` hold, each with its unit. */
 function trueTo(facts: string, words: string): boolean {
   const units = [t("{n} ten thousand", { n: "" }).trim(), t("{n} hundred million", { n: "" }).trim()];
@@ -116,9 +126,8 @@ function trueTo(facts: string, words: string): boolean {
   const told = new Set([...figuresOf(facts), "1"]);
   if (figuresOf(words).some((n) => !told.has(n))) return false;
   if (/[$¥€£]/.test(words) && !facts.includes("$")) return false;
-  // What is left of a number once the figures are gone was spelt out.
-  const rest = words.replace(figure, " ");
-  return !/\b(?:hundred|thousand|million|billion|dozen)s?\b/i.test(rest) && !units.some((u) => rest.includes(u));
+  const speltOut = new RegExp(`${HAN_NUMERAL}\\s*(?:${units.join("|")})|${HAN_TENTHS}`);
+  return !/\b(?:hundred|thousand|million|billion|dozen)s?\b/i.test(words) && !speltOut.test(words);
 }
 
 const line = (v: unknown): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "");

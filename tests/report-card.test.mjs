@@ -219,6 +219,11 @@ test("the AI's words: in Chinese a figure keeps its unit", () => {
   const read = (why) => parseWords(reply({ name: "X", why }), `tokens: ${large}`, [], "zh");
   assert.ok(read(`${large} token`));
   assert.equal(read(`${small} token`), null);
+  // "Three ten-thousands" and "nine tenths" are numbers; the unit in a figure of speech is none.
+  const unit = serverText.t("{n} ten thousand", { n: "" }).trim();
+  assert.equal(read(`\u4e09${unit} token`), null);
+  assert.equal(read("\u4e5d\u6210 token"), null);
+  assert.ok(read(`${unit}\u5251\u5f52\u5b97`));
   serverText.setLangSource(() => "en");
 });
 
