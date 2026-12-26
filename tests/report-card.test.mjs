@@ -18,7 +18,6 @@ const out = await esbuild.build({
   stdin: {
     contents: `
       export { cardText, headText } from "./src/ui/reportCardText.ts";
-      export { tuneOf } from "./src/ui/cardMusic.ts";
       export { hueSkin, SKINS } from "./src/ui/cardSkins.ts";
       export { achievementsOf, titleOf } from "./src/ui/achievements.ts";
       export { pagesOf, wordsOf } from "./src/ui/cardWords.ts";
@@ -32,20 +31,8 @@ const out = await esbuild.build({
   write: false,
   logLevel: "silent",
 });
-const {
-  achievementsOf,
-  cardText,
-  fmtLarge,
-  headText,
-  hueSkin,
-  pagesOf,
-  setLangSource,
-  SKINS,
-  t,
-  titleOf,
-  tuneOf,
-  wordsOf,
-} = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`);
+const { achievementsOf, cardText, fmtLarge, headText, hueSkin, pagesOf, setLangSource, SKINS, t, titleOf, wordsOf } =
+  await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`);
 setLangSource(() => "en");
 serverText.setLangSource(() => "en");
 
@@ -387,16 +374,6 @@ test("magpie's drawing models: only those its listing marks as such, and a reply
   status = 400;
   answer = { error: { message: "no model to draw with" } };
   await assert.rejects(magpie.draw("a hill", "s"), /no model to draw with/);
-});
-
-test("the music: a busy hour is a high and loud note, an idle one a rest", () => {
-  const hours = new Array(24).fill(0);
-  Object.assign(hours, { 9: 50, 14: 100, 20: 5 });
-  const tune = tuneOf(hours);
-  assert.equal(tune.length, 24);
-  assert.deepEqual([tune[0], tune[20]], [null, null]);
-  assert.ok(tune[14].pitch > tune[9].pitch && tune[14].loud > tune[9].loud && tune[14].loud <= 1);
-  assert.deepEqual(new Set(tuneOf(new Array(24).fill(0))), new Set([null]));
 });
 
 test("the grounds of the pictures: white words can be read on any hue", () => {

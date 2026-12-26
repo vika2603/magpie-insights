@@ -74,6 +74,20 @@ test("a page loaded with ext=1 asks for its bundle by content, which the service
   });
 });
 
+test("the report card's music is served as it was built, for a year, to the page in magpie's frame", async () => {
+  await withService(async (get) => {
+    const piece = await get("/first-light-particles.mp3", "br, gzip", { Origin: "null" });
+    assert.equal(piece.status, 200);
+    assert.equal(piece.headers["content-type"], "audio/mpeg");
+    assert.equal(piece.headers["cache-control"], "public, max-age=31536000, immutable");
+    assert.equal(piece.headers["access-control-allow-origin"], "null");
+    assert.equal(piece.headers["access-control-allow-credentials"], "true");
+    assert.equal(piece.headers["content-encoding"], undefined);
+    assert.deepEqual(piece.body, fs.readFileSync(new URL("../assets/first-light-particles.mp3", import.meta.url)));
+    assert.equal((await get("/icon.svg")).status, 404, "nothing else of the package is served");
+  });
+});
+
 test("the page document, a view's answer and the version answer name the build the service serves: the id the bundle carries and its file is named by", async () => {
   const id = BUNDLE.match(/insights-build:([0-9a-f]{16})/)?.[1];
   assert.ok(id, "the bundle carries no build id");

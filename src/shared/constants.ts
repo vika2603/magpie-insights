@@ -380,6 +380,9 @@ export const QUERY_KINDS: readonly PanelKind[] = ["bar", "donut", "trend", "stac
 export const NOTE_TONES = ["info", "warning", "good"] as const;
 export type NoteTone = (typeof NOTE_TONES)[number];
 
+/** The report card's music, a file named after its piece, so that a browser may keep it. */
+export const CARD_MUSIC = "first-light-particles.mp3";
+
 /** Gateway-key id used for requests made without a gateway key. */
 export const NONE_KEY = "none";
 

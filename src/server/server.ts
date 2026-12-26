@@ -14,7 +14,7 @@ import type http from "node:http";
 import { createServer as createHttpServer } from "node:http";
 import zlib from "node:zlib";
 import { AI_IMAGE_MAX_BYTES, AI_IMAGE_MAX_COUNT } from "../shared/aiImages.ts";
-import { TOKEN_FIELD, WRITE_FORMATS } from "../shared/constants.ts";
+import { CARD_MUSIC, TOKEN_FIELD, WRITE_FORMATS } from "../shared/constants.ts";
 import { localeTag, t } from "../shared/i18n.ts";
 import { resolveView } from "../shared/params.ts";
 import type { ConfigValues } from "../shared/types.ts";
@@ -29,7 +29,7 @@ import type { Magpie } from "./magpie.ts";
 import type { OpName, Ops, UrlChangeResult } from "./ops.ts";
 import { createOps } from "./ops.ts";
 import type { Encoding } from "./page.ts";
-import { pageScript, pageScriptBytes, policyFor, renderPageFor } from "./page.ts";
+import { builtFile, pageScript, pageScriptBytes, policyFor, renderPageFor } from "./page.ts";
 import type { Review } from "./review.ts";
 import type { SessionSources } from "./sessions.ts";
 import { findMagpieBin } from "./tools/index.ts";
@@ -491,6 +491,18 @@ export function createServer({
         if (enc) headers["Content-Encoding"] = enc;
         headers["Content-Length"] = bytes.length;
         res.writeHead(200, headers);
+        res.end(req.method === "HEAD" ? undefined : bytes);
+        return;
+      }
+      if (url.pathname === `/${CARD_MUSIC}` && (req.method === "GET" || req.method === "HEAD")) {
+        const bytes = await builtFile(CARD_MUSIC);
+        res.writeHead(200, {
+          ...cors,
+          "Content-Type": "audio/mpeg",
+          "Cache-Control": "public, max-age=31536000, immutable",
+          "Content-Length": bytes.length,
+          "X-Content-Type-Options": "nosniff",
+        });
         res.end(req.method === "HEAD" ? undefined : bytes);
         return;
       }

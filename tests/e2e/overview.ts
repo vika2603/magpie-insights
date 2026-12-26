@@ -884,7 +884,14 @@ export function registerOverviewTests(): void {
     await evalIn(`${entry}.click()`);
     await waitFor(() => evalIn<boolean>(`Boolean(${card})`), 8000);
     assert.equal(await heard(), "false", "the sound stays off once it was turned off");
+    const loaded = () =>
+      evalIn<number[]>(
+        `performance.getEntriesByType("resource").filter((e) => e.name.endsWith(".mp3")).map((e) => e.responseStatus)`,
+      );
+    assert.deepEqual(await loaded(), [], "music is loaded with the sound off");
     await evalIn(`${sound}.click()`);
+    await waitFor(async () => (await loaded()).length > 0);
+    assert.deepEqual(await loaded(), [200]);
     await evalIn(`document.querySelector(".rcard-bar button").click()`);
     await waitFor(panel);
     const out = await evalIn<string[]>(`[...document.querySelectorAll(".rcard-head, .rcard-bar, .rcard-panel")]

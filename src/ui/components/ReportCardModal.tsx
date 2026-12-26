@@ -222,20 +222,19 @@ export function ReportCardModal({ onClose }: { onClose: () => void }) {
   const ai = card && writer === "ai" ? aiWordsFor(card, money, written[scope]) : null;
   const words = card && wordsOf(card, { money, picked, turn, ai });
 
-  // The piece is of the card's own hours, so another card starts another.
+  // It plays on while another card is being added up.
+  const begun = Object.values(answers).some((a) => a.card.calls > 0);
   useEffect(() => {
-    if (!card || !sound) return;
-    const playing = playMusic(card);
+    if (!begun || !sound) return;
+    const playing = playMusic();
     music.current = playing;
     return () => {
       playing?.stop();
       music.current = null;
     };
-  }, [card, sound]);
+  }, [begun, sound]);
   /** Whether there are pictures that name projects or sessions. */
   const naming = pages.includes("project") || pages.includes("repeat");
-  const gone = pages.length ? pages.indexOf(shown) / (pages.length - 1) : 0;
-  useEffect(() => music.current?.fill(gone), [gone, card, sound]);
 
   const step = (by: number) => {
     if (pages.length) setPage(pages[(pages.indexOf(shown) + by + pages.length) % pages.length]);

@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
+import { CARD_MUSIC } from "../src/shared/constants.ts";
 
 const ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const SRC_UI = path.join(ROOT, "src", "ui");
@@ -38,6 +39,7 @@ function writeOutputs(result) {
   fs.mkdirSync(DIST_DIR, { recursive: true });
   fs.copyFileSync(path.join(SRC_UI, "index.html"), path.join(DIST_DIR, "index.html"));
   fs.copyFileSync(path.join(SRC_UI, "styles", "magpie.css"), path.join(DIST_DIR, "magpie.css"));
+  fs.copyFileSync(path.join(ROOT, "assets", CARD_MUSIC), path.join(DIST_DIR, CARD_MUSIC));
   fs.cpSync(path.join(ROOT, "src", "server", "tools", "guides"), path.join(DIST_DIR, "guides"), { recursive: true });
 
   const css = cssFile ? cssFile.text : "";

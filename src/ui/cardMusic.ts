@@ -1,46 +1,20 @@
-// The music of the report card, made on the spot with the browser's own synthesiser. Its tune is the reader's day: 24
-// hours are the 24 steps of four bars, a busy hour a high and loud note and an idle one a rest. It starts as chords
-// alone and fills up as the deck goes on.
-import type { ReportCard } from "../shared/reportCard";
+// The sound of the report card: a recorded piece under it, and short sounds made here with the browser's own
+// synthesiser as the deck turns and is pointed at. "First Light Particles" is by Yoiyami, CC0 1.0:
+// https://opengameart.org/content/first-light-particles-%E2%80%93-cc0-atmospheric-pianoambient-track
+import { CARD_MUSIC } from "../shared/constants";
+import { readFile } from "./transport";
 
-/** Seconds of a step; six make a bar. */
-const STEP = 0.36;
-const BAR = 6;
-const AHEAD = 0.5;
-const TICK_MS = 120;
-const VOLUME = 0.75;
-const FADE_IN = 2.5;
+const PIECE_VOLUME = 1.1;
+const CUE_VOLUME = 0.75;
+const FADE_IN = 1.5;
 const FADE_OUT = 0.6;
 /** Seconds between the notes of parts pointed at. */
 const POINT_GAP = 0.07;
-/** An hour with less than this share of the busiest one's requests is a rest. */
-const REST = 0.1;
 
-/** Semitones over C: a pentatonic scale, any notes of which go together, and a chord for each bar. */
+/** Semitones over C: a pentatonic scale, any notes of which go together. */
 const SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19];
-const CHORDS = [
-  [-7, 0, 4, 9],
-  [-8, -1, 2, 7],
-  [-10, -3, 0, 5],
-  [-12, -5, 4, 11],
-];
-
-export interface Note {
-  /** Semitones over C. */
-  pitch: number;
-  /** 0–1. */
-  loud: number;
-}
-
-/** The tune of a day: a note for each hour, null for a rest. */
-export function tuneOf(hours: readonly number[]): (Note | null)[] {
-  const most = Math.max(1, ...hours);
-  return hours.map((n) => {
-    const share = n / most;
-    if (share < REST) return null;
-    return { pitch: SCALE[Math.round(share * (SCALE.length - 1))], loud: 0.35 + 0.65 * share };
-  });
-}
+/** Semitones from C to the piece's key, D, which the sounds over it keep to. */
+const KEY = 2;
 
 const hertz = (semitones: number): number => 261.63 * 2 ** (semitones / 12);
 
@@ -50,11 +24,9 @@ interface Room {
   /** Sound sent here echoes. */
   echo: AudioNode;
   noise: AudioBuffer;
-  /** Semitones the whole piece is moved by, so that two readers' differ in key too. */
-  shift: number;
 }
 
-function makeRoom(ctx: BaseAudioContext, out: AudioNode, shift: number): Room {
+function makeRoom(ctx: BaseAudioContext, out: AudioNode): Room {
   const second = ctx.sampleRate;
   const noise = ctx.createBuffer(1, second, second);
   const dust = noise.getChannelData(0);
@@ -69,7 +41,7 @@ function makeRoom(ctx: BaseAudioContext, out: AudioNode, shift: number): Room {
   const wet = ctx.createGain();
   wet.gain.value = 0.5;
   echo.connect(wet).connect(out);
-  return { ctx, out, echo, noise, shift };
+  return { ctx, out, echo, noise };
 }
 
 /** A sound that rises to `peak` in `attack` seconds and is gone `length` seconds after `at`. */
@@ -85,26 +57,13 @@ function swell(room: Room, at: number, peak: number, attack: number, length: num
   return gain;
 }
 
-function tone(room: Room, type: OscillatorType, pitch: number, at: number, length: number, to: AudioNode, cents = 0) {
+function tone(room: Room, type: OscillatorType, pitch: number, at: number, length: number, to: AudioNode) {
   const osc = room.ctx.createOscillator();
   osc.type = type;
-  osc.frequency.value = hertz(pitch + room.shift);
-  osc.detune.value = cents;
+  osc.frequency.value = hertz(pitch + KEY);
   osc.connect(to);
   osc.start(at);
   osc.stop(at + length);
-}
-
-function chord(room: Room, pitches: readonly number[], at: number): void {
-  const length = STEP * BAR * 1.5;
-  const soft = room.ctx.createBiquadFilter();
-  soft.type = "lowpass";
-  soft.frequency.setValueAtTime(420, at);
-  soft.frequency.linearRampToValueAtTime(900, at + length / 2);
-  soft.frequency.linearRampToValueAtTime(380, at + length);
-  soft.connect(swell(room, at, 0.05, 0.9, length, 0.7));
-  for (const p of pitches) for (const cents of [-7, 6]) tone(room, "sawtooth", p, at, length, soft, cents);
-  tone(room, "sine", pitches[0] - 12, at, length, swell(room, at, 0.16, 0.08, length, 0.1));
 }
 
 /** A note as of a music box. */
@@ -134,19 +93,6 @@ function thump(room: Room, at: number, peak: number): void {
   osc.stop(at + 0.4);
 }
 
-/** Step `n` of the piece at `at`; `full` (0–1): how far the deck has gone, which brings in the tune and then the drums. */
-export function playStep(room: Room, tune: readonly (Note | null)[], n: number, at: number, full: number): void {
-  const step = n % tune.length;
-  const beat = step % BAR;
-  if (beat === 0) chord(room, CHORDS[Math.floor(step / BAR) % CHORDS.length], at);
-  const note = tune[step];
-  if (note && full > 0) pluck(room, note.pitch, at + Math.random() * 0.012, note.loud * (0.6 + 0.4 * full));
-  if (full < 0.4) return;
-  if (beat === 0) thump(room, at, 0.2);
-  if (beat === 3) brush(room, at, 0.05, 1900, 0.16);
-  else if (beat % 2 === 0 && beat) brush(room, at, 0.018, 6500, 0.07);
-}
-
 export type Cue = "turn" | "title" | "wall" | "copy" | "point";
 
 /** `amount`: the achievements earned for "wall", 0–1 of the most for what is pointed at. */
@@ -166,38 +112,62 @@ export function playCue(room: Room, cue: Cue, at: number, amount = 0): void {
       pluck(room, SCALE[i % SCALE.length] + 12 * Math.floor(i / SCALE.length), at + 0.4 + i * 0.15, 0.9);
 }
 
-/** Builds the room and the volume that all of the piece goes through. */
-export function openRoom(ctx: BaseAudioContext, card: ReportCard): { room: Room; volume: GainNode } {
+/** The volume that all of the sound goes through, and the room of the cues, whose limiter the piece stays out of: it
+ * would flatten the piece. */
+export function openRoom(ctx: BaseAudioContext): { room: Room; volume: GainNode } {
   const volume = ctx.createGain();
-  const limit = ctx.createDynamicsCompressor();
-  volume.connect(limit).connect(ctx.destination);
-  return { room: makeRoom(ctx, volume, (card.peakHour % 5) - 2), volume };
+  volume.connect(ctx.destination);
+  const cues = ctx.createGain();
+  cues.gain.value = CUE_VOLUME;
+  cues.connect(ctx.createDynamicsCompressor()).connect(volume);
+  return { room: makeRoom(ctx, cues), volume };
+}
+
+/** Starts the piece over and over, faded in. */
+export function startPiece(ctx: BaseAudioContext, sound: AudioBuffer, to: AudioNode): void {
+  const source = ctx.createBufferSource();
+  source.buffer = sound;
+  source.loop = true;
+  const level = ctx.createGain();
+  level.gain.setValueAtTime(0.0001, ctx.currentTime);
+  level.gain.exponentialRampToValueAtTime(PIECE_VOLUME, ctx.currentTime + FADE_IN);
+  source.connect(level).connect(to);
+  source.start();
+}
+
+/** The piece as read, for the next time the card opens: a browser caches nothing that a sandboxed frame loads. */
+let piece: Promise<ArrayBuffer> | null = null;
+
+function readPiece(): Promise<ArrayBuffer> {
+  piece ??= readFile(CARD_MUSIC).catch((e) => {
+    piece = null;
+    throw e;
+  });
+  // Decoding takes the bytes away, so each time gets its own.
+  return piece.then((bytes) => bytes.slice(0));
 }
 
 export interface Music {
   cue(cue: Cue, amount?: number): void;
-  /** How far the deck has gone, 0–1. */
-  fill(full: number): void;
   /** Starts a piece the browser held back until a click; called at each. */
   wake(): void;
   stop(): void;
 }
 
 /** Plays until stopped; null where the browser has no sound. */
-export function playMusic(card: ReportCard): Music | null {
+export function playMusic(): Music | null {
   if (typeof AudioContext === "undefined") return null;
   const ctx = new AudioContext();
-  const { room, volume } = openRoom(ctx, card);
-  const tune = tuneOf(card.hours);
-  volume.gain.setValueAtTime(0.0001, ctx.currentTime);
-  volume.gain.exponentialRampToValueAtTime(VOLUME, ctx.currentTime + FADE_IN);
-  let full = 0;
+  const { room, volume } = openRoom(ctx);
   let pointed = 0;
-  let n = 0;
-  let next = ctx.currentTime + 0.1;
-  const timer = setInterval(() => {
-    for (; next < ctx.currentTime + AHEAD; next += STEP) playStep(room, tune, n++, next, full);
-  }, TICK_MS);
+  let stopped = false;
+  readPiece()
+    .then((bytes) => ctx.decodeAudioData(bytes))
+    .then((sound) => {
+      if (!stopped) startPiece(ctx, sound, volume);
+    })
+    // A card without its piece still has its other sounds.
+    .catch(() => {});
   const onHide = () => void (document.hidden ? ctx.suspend() : ctx.resume());
   document.addEventListener("visibilitychange", onHide);
   void ctx.resume();
@@ -212,11 +182,8 @@ export function playMusic(card: ReportCard): Music | null {
       if (cue === "point") pointed = now;
       playCue(room, cue, now + 0.01, amount);
     },
-    fill: (x) => {
-      full = x;
-    },
     stop: () => {
-      clearInterval(timer);
+      stopped = true;
       document.removeEventListener("visibilitychange", onHide);
       volume.gain.cancelScheduledValues(ctx.currentTime);
       volume.gain.setTargetAtTime(0, ctx.currentTime, FADE_OUT / 4);

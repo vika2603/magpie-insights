@@ -154,6 +154,13 @@ export async function call<T = unknown>(
   }
 }
 
+/** A file the service has beside the page. */
+export async function readFile(name: string): Promise<ArrayBuffer> {
+  const res = await fetch(name, { credentials: "include" });
+  if (!res.ok) throw new HttpError(res.status, "");
+  return res.arrayBuffer();
+}
+
 const isViewState = (body: unknown): boolean =>
   Boolean(body) &&
   typeof body === "object" &&

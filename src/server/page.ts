@@ -132,6 +132,9 @@ export function pageScriptBytes(enc: Encoding): Buffer {
   return bytes;
 }
 
+/** A file of the build as it is, without a cache of its own: a page asks for it once. */
+export const builtFile = (name: string): Promise<Buffer> => fs.promises.readFile(path.join(DIST_DIR, name));
+
 /**
  * The page's script element when it loads the bundle from the service. A request that fails, or is
  * answered with something other than the bundle (a sign-in page), loads the page once more without
