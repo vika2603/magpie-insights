@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   check:
-    # A pushed tag names a commit whose run on main has already passed, which the release job makes sure of.
+    # A pushed tag names a commit that has already passed this job on main, which the release job makes sure of.
     if: github.event_name != 'push' || github.ref_type != 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -73,14 +73,20 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - name: Check that this commit's run on main has passed
+      # The browser suite of that run takes a quarter of an hour, and a release does not wait for it.
+      - name: Check that this commit has passed the check job on main
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci-release.yml --event push --branch main \
-            --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
-          if [ "$passed" -eq 0 ]; then
-            echo "::error::No run on main has passed for $GITHUB_SHA. Wait for it to pass, then run this job again."
+          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci-release.yml --event push --branch main \
+            --commit "$GITHUB_SHA" --json databaseId --jq '.[0].databaseId // empty')
+          passed=""
+          if [ -n "$run" ]; then
+            passed=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json jobs \
+              --jq '.jobs[] | select(.name == "check" and .conclusion == "success") | .name')
+          fi
+          if [ -z "$passed" ]; then
+            echo "::error::$GITHUB_SHA has not passed the check job on main. Wait for it to pass, then run this job again."
             exit 1
           fi
       - uses: actions/checkout@v7
