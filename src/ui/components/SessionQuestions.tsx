@@ -149,8 +149,15 @@ export function QuestionStrip({ asked, here, going, dated, onGo }: QuestionStrip
   const placedRef = useRef(false);
   useLayoutEffect(() => {
     if (!box || !scrolls) return;
-    follow(box, now, placedRef.current);
-    placedRef.current = true;
+    if (!placedRef.current) {
+      follow(box, now, false);
+      placedRef.current = true;
+      return;
+    }
+    // As the page of a question gone to lands, `now` is the question left for one render. Smooth scrolls there and back
+    // within a frame can stop part way, so only the place that holds by the next frame is scrolled to.
+    const frame = requestAnimationFrame(() => follow(box, now, true));
+    return () => cancelAnimationFrame(frame);
   }, [box, scrolls, now]);
 
   // The bars are of one width, so the one at a place is told from the place alone.
