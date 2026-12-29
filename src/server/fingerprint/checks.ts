@@ -198,7 +198,8 @@ export class FingerprintChecks {
           known: {},
           uses: uses.get(model) ?? 0,
         };
-        if (fast && !entry.asked[a.pin]) entry.fast.push(a.pin);
+        // Claude Code is not asked for a tier, so a Claude model would be told of as fast without it.
+        if (fast && clientOf(model) !== "claude" && !entry.asked[a.pin]) entry.fast.push(a.pin);
         entry.asked[a.pin] ??= `${a.asks}/${id}`;
         if (levels.length > entry.efforts.length) entry.efforts = levels;
         models.set(model, entry);

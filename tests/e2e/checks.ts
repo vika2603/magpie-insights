@@ -103,10 +103,15 @@ export function registerChecksTests(): void {
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 
-  test("model checks: a model with a fast mode can be checked both ways, one without has no speed to pick", async () => {
+  test("model checks: a model with a fast mode can be checked both ways, a Claude model has no speed to pick", async () => {
     clearErrors();
     await open();
     const speed = `document.querySelector('.ck-set[aria-label="Speed"]')`;
+    const chip = (model: string) => evalIn(`document.querySelector('.ck-models [data-model="${model}"]').click()`);
+    assert.equal(await evalIn(speed), null);
+    await chip("gpt-6-luna");
+    await chip("claude-opus-5.5");
+    await waitFor(() => evalIn<boolean>(`${speed} !== null`));
     await evalIn(`[...${speed}.querySelectorAll("button")].find((x) => x.textContent === "Fast").click()`);
     await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-tile").length === 2`));
     assert.deepEqual(
@@ -114,9 +119,6 @@ export function registerChecksTests(): void {
         .filter((x) => x === "Default" || x === "Fast")`),
       ["Default", "Fast"],
     );
-    await evalIn(`document.querySelectorAll(".ck-models .ck-chip:not(.on)")[0].click()`);
-    await evalIn(`document.querySelector(".ck-models .ck-chip.on").click()`);
-    await waitFor(() => evalIn<boolean>(`${speed} === null`));
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 

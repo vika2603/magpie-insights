@@ -164,22 +164,29 @@ test("each reasoning effort is a check of its own, one the model does not take i
   assert.equal(magpie.asked.filter((x) => x.effort === "low").length, 6);
 });
 
-test("fast mode is asked for where the account offers the model in it", async () => {
+test("fast mode is asked for where the account offers the model in it, and never of a Claude model", async () => {
   const magpie = stubMagpie(() => "right");
-  const [own, relay] = ACCOUNTS;
-  magpie.accountModels = async () => [{ ...own, models: own.models.map((m) => ({ ...m, fast: true })) }, relay];
-  const checks = new FingerprintChecks({ magpie, detectors: [detector()] });
-  await checks.start(on({ accounts: ["claude/1", "relay/k"], speeds: [false, true], rounds: 1 }));
+  const listed = (ids, fast) => ids.map((id) => ({ id, levels: [], ...(fast ? { fast } : {}) }));
+  magpie.accountModels = async () => [
+    { ...ACCOUNTS[0], models: listed(["gpt-6-luna", "claude-opus-5-5"], true) },
+    { ...ACCOUNTS[1], models: listed(["gpt-6-luna"]) },
+  ];
+  const checks = new FingerprintChecks({ magpie, detectors: [detector({ knownAs: async (m) => m })] });
+  const targets = [
+    { model: "gpt-6-luna", accounts: ["claude/1", "relay/k"] },
+    { model: MODEL, accounts: ["claude/1"] },
+  ];
+  await checks.start({ detector: "stub", targets, speeds: [false, true], rounds: 1 });
   const answer = await ended(checks);
   assert.deepEqual(
-    answer.checks.map((c) => [c.account, c.fast]),
+    answer.checks.map((c) => [c.model, c.account, c.fast]),
     [
-      ["claude/1", undefined],
-      ["claude/1", true],
-      ["relay/k", undefined],
+      ["gpt-6-luna", "claude/1", undefined],
+      ["gpt-6-luna", "claude/1", true],
+      ["gpt-6-luna", "relay/k", undefined],
+      [MODEL, "claude/1", undefined],
     ],
   );
-  assert.deepEqual(answer.models.find((m) => m.model === MODEL).fast, ["claude/1"]);
   assert.equal(magpie.asked.filter((x) => x.tier === "priority").length, 3);
 });
 

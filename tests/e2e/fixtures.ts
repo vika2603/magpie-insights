@@ -610,7 +610,7 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
           models: ["claude/claude-opus-5-5", ...RELAYED].map((id) => ({
             id,
             levels: ["low", "high"],
-            fast: id.startsWith("claude/"),
+            fast: id.includes("gpt"),
           })),
         },
         {
