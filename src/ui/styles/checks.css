@@ -134,6 +134,10 @@
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 4%, var(--card));
 }
+.ck-tile.away:not(.on) .ck-ring,
+.ck-tile.away:not(.on) .ck-who b {
+  opacity: 0.6;
+}
 .ck-tile.trusted {
   border-style: dashed;
   border-color: var(--green);

@@ -588,8 +588,21 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
       return { data: stub.fixture?.history || [] };
     },
     async accountModels() {
-      const relay = { provider: "Relay", asks: "relay", account: "relay/1f2e3d4c", name: "main", on: true };
-      const own = { provider: "Claude", asks: "claude", account: "claude/acct-alpha@example.com", on: false };
+      const relay = {
+        provider: "Relay",
+        asks: "relay",
+        account: "relay/1f2e3d4c",
+        name: "main",
+        on: true,
+        served: true,
+      };
+      const own = {
+        provider: "Claude",
+        asks: "claude",
+        account: "claude/acct-alpha@example.com",
+        on: false,
+        served: true,
+      };
       return [
         { ...relay, pin: "relay/1f2e3d4c", models: ["claude/claude-opus-5-5", ...RELAYED] },
         { ...own, name: "acct-alpha@example.com", pin: "claude/alpha", models: ["claude-opus-5-5"] },

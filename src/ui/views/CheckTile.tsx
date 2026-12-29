@@ -95,6 +95,12 @@ function Hearing({ check: c }: { check: Check }) {
   );
 }
 
+/** Why magpie does not send to it by itself; "" where it does. */
+function notReached(a: AccountToCheck): string {
+  if (!a.served) return t("not served by magpie");
+  return a.on ? "" : t("off in magpie");
+}
+
 export function CheckTile({
   account: a,
   check: c,
@@ -117,9 +123,12 @@ export function CheckTile({
   onTrust?: () => void;
 }) {
   const name = accountLabel(a.account, a.name, true);
+  const tip = [`${a.provider} · ${accountTip(a.account, a.name, true)}`];
+  if (!a.served)
+    tip.push(t("Its provider is off in magpie, or kept to its own agent's sign-in. magpie refuses a check of it."));
   return (
-    <div className={`ck-tile${picked ? " on" : ""}${trusted ? " trusted" : ""}`}>
-      <label title={`${a.provider} · ${accountTip(a.account, a.name, true)}`}>
+    <div className={`ck-tile${picked ? " on" : ""}${trusted ? " trusted" : ""}${a.served ? "" : " away"}`}>
+      <label title={tip.join("\n")}>
         <input
           type="checkbox"
           checked={picked}
@@ -129,10 +138,7 @@ export function CheckTile({
         <Ring check={c} />
         <span className="ck-who">
           <b>{name}</b>
-          <span className="ck-note">
-            {a.provider}
-            {!a.on && ` · ${t("off in magpie")}`}
-          </span>
+          <span className="ck-note">{[a.provider, notReached(a)].filter(Boolean).join(" · ")}</span>
         </span>
         <span className="ck-says">
           {c && (

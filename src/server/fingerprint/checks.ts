@@ -86,6 +86,7 @@ export class FingerprintChecks {
     const listed = await this.magpie.accountModels();
     const models = new Map<string, ModelToCheck>();
     const uses = this.uses();
+    const reached = new Set<string>();
     for (const a of listed) {
       for (const id of a.models) {
         const model = spelled(id);
@@ -93,6 +94,7 @@ export class FingerprintChecks {
         // The first id wins where an account lists a model with and without its release date.
         entry.asked[a.pin] ??= `${a.asks}/${id}`;
         models.set(model, entry);
+        if (a.served) reached.add(model);
       }
     }
     for (const entry of models.values()) {
@@ -110,7 +112,12 @@ export class FingerprintChecks {
         })),
       ),
       accounts: listed.map(({ models: _, ...account }) => account),
-      models: [...models.values()].sort((a, b) => b.uses - a.uses || a.model.localeCompare(b.model)),
+      models: [...models.values()].sort(
+        (a, b) =>
+          Number(reached.has(b.model)) - Number(reached.has(a.model)) ||
+          b.uses - a.uses ||
+          a.model.localeCompare(b.model),
+      ),
       checks: this.kept.checks,
       running: this.stopper !== null,
     };

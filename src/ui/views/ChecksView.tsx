@@ -36,6 +36,9 @@ const EXPLAINED: Record<string, string> = {
 
 type Act = { act: "start" | "stop" | "download"; by?: string; model?: string; accounts?: string[]; reference?: string };
 
+/** Those magpie serves first, and of these the ones it routes to. */
+const rank = (a: AccountToCheck): number => (a.served ? 2 : 0) + (a.on ? 1 : 0);
+
 const libraryDay = (iso: string): string => iso.slice(0, 10);
 
 /** An account by its provider and name; one magpie no longer has by its pin. */
@@ -162,10 +165,12 @@ export function ChecksView({
     [models, by, noLibrary, compares],
   );
   const chosen = offered.find((m) => m.model === model) ?? offered[0];
-  const having = chosen ? accounts.filter((a) => chosen.asked[a.pin]).sort((a, b) => Number(b.on) - Number(a.on)) : [];
+  const having = chosen ? accounts.filter((a) => chosen.asked[a.pin]).sort((a, b) => rank(b) - rank(a)) : [];
   const trusted = compares ? having.find((a) => a.pin === reference) : undefined;
   const requestsEach = detector?.requests ?? 0;
-  const preset = having.filter((a) => a.on && a !== trusted).slice(0, requestsEach > MANY_REQUESTS ? 1 : undefined);
+  const preset = having
+    .filter((a) => a.on && a.served && a !== trusted)
+    .slice(0, requestsEach > MANY_REQUESTS ? 1 : undefined);
   const asking = picks ? having.filter((a) => picks.includes(a.pin) && a !== trusted) : preset;
   const requests = requestsEach * (asking.length + (trusted ? 1 : 0));
   const latest = (pin: string) =>

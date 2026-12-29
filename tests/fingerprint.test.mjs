@@ -2,6 +2,7 @@
 // reaches a model or downloads a library.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -9,6 +10,7 @@ import { FingerprintChecks } from "../src/server/fingerprint/checks.ts";
 import { verdictOf } from "../src/server/fingerprint/dubias.ts";
 import { divergence, OneWord } from "../src/server/fingerprint/oneWord.ts";
 import { modelUses } from "../src/server/fingerprint/uses.ts";
+import { Magpie } from "../src/server/magpie.ts";
 import { spelled } from "../src/shared/fingerprint.ts";
 import { DAY, HOUR, ledgerOf, req } from "./fixtures.mjs";
 
@@ -20,6 +22,7 @@ const ACCOUNTS = [
     name: "a",
     asks: "claude",
     on: true,
+    served: true,
     models: ["claude-opus-5-5"],
   },
   {
@@ -29,6 +32,7 @@ const ACCOUNTS = [
     name: "k",
     asks: "relay",
     on: true,
+    served: true,
     models: ["claude/claude-opus-5.5", "x/other"],
   },
 ];
@@ -189,7 +193,7 @@ test("the first check downloads the library it needs, and later ones do not", as
   assert.deepEqual([downloads, answer.checks.length, answer.checks[0].libraryAt], [1, 2, builtAt]);
 });
 
-test("models are listed by their use in the last 30 days, whatever each account calls them", async () => {
+test("models are listed by their use in the last 30 days, whatever each account calls them, after them those magpie serves no account of", async () => {
   const now = Date.now();
   const rows = [
     ...Array.from({ length: 3 }, (_, k) => req(now - HOUR + k, { model: "other" })),
@@ -208,6 +212,15 @@ test("models are listed by their use in the last 30 days, whatever each account 
       ["other", 3],
       ["claude-opus-5.5", 1],
     ],
+  );
+  const away = {
+    ...stubMagpie(() => ""),
+    accountModels: async () => [{ ...ACCOUNTS[0] }, { ...ACCOUNTS[1], served: false }],
+  };
+  const kept = new FingerprintChecks({ magpie: away, detectors: [detector()], uses: () => modelUses(ledger) });
+  assert.deepEqual(
+    (await kept.answer()).models.map((m) => m.model),
+    ["claude-opus-5.5", "other"],
   );
 });
 
@@ -260,4 +273,37 @@ test("the distance of two distributions", () => {
   assert.equal(divergence(counts({ a: 3 }), counts({ b: 5 })), 1);
   const half = divergence(counts({ a: 1, b: 1 }), counts({ a: 1 }));
   assert.ok(Math.abs(half - 0.3113) < 1e-4);
+});
+
+test("an account is served when magpie's list of models has any of its provider's", async (t) => {
+  const answers = {
+    "/v1/magpie/accounts?models=1": [
+      { provider: "relay", kind: "key", id: "k", pin: "relay/k", on: true, models: ["claude/claude-opus-5-5"] },
+      {
+        provider: "claude",
+        kind: "account",
+        id: "1",
+        pin: "claude/1",
+        user: "a",
+        on: true,
+        models: ["claude-opus-5-5"],
+      },
+    ],
+    "/v1/models": [{ id: "relay/claude/claude-opus-5-5" }],
+  };
+  const server = http.createServer((rq, res) => {
+    const data = answers[rq.url];
+    res.writeHead(data ? 200 : 404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ data }));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const accounts = await new Magpie({ url: `http://127.0.0.1:${server.address().port}` }).accountModels();
+  assert.deepEqual(
+    accounts.map((a) => [a.pin, a.on, a.served]),
+    [
+      ["relay/k", true, true],
+      ["claude/1", true, false],
+    ],
+  );
 });

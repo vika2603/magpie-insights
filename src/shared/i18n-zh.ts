@@ -3141,4 +3141,7 @@ export const ZH: Record<string, string> = {
   "{n} real requests, which count towards the quota": "会发 {n} 个真实请求，计入额度",
   "downloads the library of known models first, about 8 MB": "先下载已知型号的参考库，约 8 MB",
   "Past checks": "检测记录",
+  "not served by magpie": "magpie 未提供",
+  "Its provider is off in magpie, or kept to its own agent's sign-in. magpie refuses a check of it.":
+    "它的供应商在 magpie 中已关闭，或只用于切换 Agent 自己的登录，magpie 会拒绝检测请求。",
 };

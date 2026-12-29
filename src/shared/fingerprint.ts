@@ -56,8 +56,10 @@ export interface AccountToCheck {
   account: string;
   /** Its own name: a user, or an upstream key's label. */
   name: string;
-  /** Whether magpie routes to it; a check reaches it either way. */
+  /** Whether magpie routes to it; a check reaches one that is off all the same, where its provider is served. */
   on: boolean;
+  /** Whether magpie serves its provider: one that is off, or kept to its own agent's sign-in, it refuses. */
+  served: boolean;
 }
 
 export interface ModelToCheck {
@@ -101,7 +103,7 @@ export interface Check {
 export interface ChecksAnswer {
   detectors: DetectorInfo[];
   accounts: AccountToCheck[];
-  /** The most used first. */
+  /** Those of an account magpie serves first, and of these the most used. */
   models: ModelToCheck[];
   /** Newest first. */
   checks: Check[];

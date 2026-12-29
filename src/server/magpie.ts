@@ -957,16 +957,22 @@ export class Magpie {
 
   /** The accounts and upstream keys with every model each can be asked for, offered to agents or not. */
   async accountModels(): Promise<(AccountToCheck & { models: string[] })[]> {
-    const { data } = await this.get<{ data?: (AccountRecord & { models?: string[] | null })[] | null }>(
-      "accounts?models=1",
-      SOURCES.accounts,
-    );
+    const [{ data }, offered] = await Promise.all([
+      this.get<{ data?: (AccountRecord & { models?: string[] | null })[] | null }>(
+        "accounts?models=1",
+        SOURCES.accounts,
+      ),
+      this.models().catch(() => null),
+    ]);
+    // The accounts' list names no provider magpie refuses to serve; its models' list leaves them out.
+    const served = (provider: string) => !offered || offered.some((id) => id.startsWith(`${provider}/`));
     return (data ?? []).flatMap(({ pin, provider, providerName, kind, id, user, label, on, models }) => {
       if (!pin || !provider || !models?.length) return [];
       const own = (kind === "key" ? id : user) || id || "";
       const name = (kind === "key" && label) || own;
       const account = `${provider}/${own}`;
-      return [{ pin, provider: providerName || provider, account, name, on: on !== false, asks: provider, models }];
+      const shown = { pin, provider: providerName || provider, account, name, asks: provider };
+      return [{ ...shown, on: on !== false, served: served(provider), models }];
     });
   }
 
