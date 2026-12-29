@@ -11,6 +11,7 @@ import { ConfigHistory, configHistory, setConfigHistory } from "./configHistory.
 import { FingerprintChecks } from "./fingerprint/checks.ts";
 import { Dubias } from "./fingerprint/dubias.ts";
 import { OneWord } from "./fingerprint/oneWord.ts";
+import { modelUses } from "./fingerprint/uses.ts";
 import { LastSeen } from "./lastSeen.ts";
 import { Ledger } from "./ledger.ts";
 import { Magpie } from "./magpie.ts";
@@ -106,7 +107,12 @@ function main(): void {
   let review = makeReview(eff.url);
   const detectors = [new Dubias(path.join(cacheDir(), "dubias.bin")), new OneWord()];
   const makeChecks = (targetUrl: string): FingerprintChecks =>
-    new FingerprintChecks({ file: `${cachePath(targetUrl, "model-checks")}.json`, magpie, detectors });
+    new FingerprintChecks({
+      file: `${cachePath(targetUrl, "model-checks")}.json`,
+      magpie,
+      detectors,
+      uses: () => modelUses(ledger),
+    });
   let checks = makeChecks(eff.url);
   const server = createServer({
     magpie,

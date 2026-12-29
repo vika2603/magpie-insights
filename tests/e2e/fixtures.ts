@@ -504,6 +504,18 @@ const E2E_TABLES = [
 const E2E_SUMMARY =
   "1. Asked: the costs.\n2. Found: **key k-1** spent $12.30.\n3. Decided or changed: nothing.\n4. Open: the cap.";
 
+/** More models of the account a relay serves, so that the model checks list more than have a chip. */
+const RELAYED = [
+  "glm-5.3",
+  "glm-5.4",
+  "gpt-6-luna",
+  "gpt-6.2-sol",
+  "grok-4.7",
+  "kimi-k3.1-pro",
+  "minimax-m4",
+  "qwen4-max",
+];
+
 export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
   let tracing = 0;
   const stub = {
@@ -579,7 +591,7 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
       const relay = { provider: "Relay", asks: "relay", account: "relay/1f2e3d4c", name: "main", on: true };
       const own = { provider: "Claude", asks: "claude", account: "claude/acct-alpha@example.com", on: false };
       return [
-        { ...relay, pin: "relay/1f2e3d4c", models: ["claude/claude-opus-5-5"] },
+        { ...relay, pin: "relay/1f2e3d4c", models: ["claude/claude-opus-5-5", ...RELAYED] },
         { ...own, name: "acct-alpha@example.com", pin: "claude/alpha", models: ["claude-opus-5-5"] },
       ];
     },
@@ -699,6 +711,14 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     }) {
       stub.chatCalls++;
       stub.lastEffort = effort;
+      // A model check's question (DETECTOR in harness.ts): numbers that come a few at a time.
+      if (messages?.[0]?.content === "Name some numbers") {
+        for (const said of ["12, 47, ", "203, ", "88"]) {
+          onDelta?.(said);
+          await new Promise((r) => setTimeout(r, 500));
+        }
+        return { text: "12, 47, 203, 88", toolCalls: [], usage: { prompt_tokens: 20, completion_tokens: 10 } };
+      }
       // A compaction asks for a summary of the earlier conversation; it is not the thread's next step.
       if (String(messages?.[0]?.content || "").startsWith("You summarise")) {
         stub.summaries++;

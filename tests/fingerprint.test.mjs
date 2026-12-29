@@ -8,7 +8,9 @@ import { test } from "node:test";
 import { FingerprintChecks } from "../src/server/fingerprint/checks.ts";
 import { verdictOf } from "../src/server/fingerprint/dubias.ts";
 import { divergence, OneWord } from "../src/server/fingerprint/oneWord.ts";
+import { modelUses } from "../src/server/fingerprint/uses.ts";
 import { spelled } from "../src/shared/fingerprint.ts";
+import { DAY, HOUR, ledgerOf, req } from "./fixtures.mjs";
 
 const ACCOUNTS = [
   {
@@ -136,6 +138,77 @@ test("a check runs alone, can be stopped, and is stopped rather than running aft
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("while a check runs it tells the end of what the model has said, and no more once it ended", async () => {
+  const held = [];
+  const magpie = {
+    accountModels: async () => ACCOUNTS,
+    chatStream: ({ onDelta, messages }) =>
+      new Promise((resolve) => {
+        const n = messages[0].content.slice(-1);
+        onDelta(`${n}00, `);
+        held.push(() => {
+          onDelta(`${n}01`);
+          resolve({ text: "right", usage: null });
+        });
+      }),
+  };
+  const checks = new FingerprintChecks({ magpie, detectors: [detector()] });
+  await checks.start({ detector: "stub", model: "claude-opus-5.5", accounts: ["claude/1"] });
+  const heard = async () => (await checks.answer()).checks[0].heard;
+  while (held.length < 3) await new Promise((r) => setTimeout(r, 1));
+  // One answer is followed at a time, though three come at once.
+  assert.equal(await heard(), "100,");
+  held[0]();
+  assert.equal(await heard(), "100, 101");
+  held[1]();
+  held[2]();
+  const [check] = (await ended(checks)).checks;
+  assert.deepEqual([check.state, "heard" in check], ["done", false]);
+});
+
+test("the first check downloads the library it needs, and later ones do not", async () => {
+  let builtAt = null;
+  let downloads = 0;
+  const lacking = detector({
+    library: async () => builtAt && { builtAt, models: [] },
+    download: async () => {
+      downloads += 1;
+      builtAt = "2026-12-01T00:00:00Z";
+    },
+    knownAs: async (model) => (builtAt ? model : null),
+  });
+  const checks = new FingerprintChecks({ magpie: stubMagpie(() => "right"), detectors: [lacking] });
+  assert.equal((await checks.answer()).detectors[0].libraryAt, null);
+  for (let i = 0; i < 2; i++) {
+    await checks.start({ detector: "stub", model: "claude-opus-5.5", accounts: ["claude/1"] });
+    await ended(checks);
+  }
+  const answer = await checks.answer();
+  assert.deepEqual([downloads, answer.checks.length, answer.checks[0].libraryAt], [1, 2, builtAt]);
+});
+
+test("models are listed by their use in the last 30 days, whatever each account calls them", async () => {
+  const now = Date.now();
+  const rows = [
+    ...Array.from({ length: 3 }, (_, k) => req(now - HOUR + k, { model: "other" })),
+    req(now - HOUR, { model: "claude-opus-5-5" }),
+    req(now - 40 * DAY, { model: "claude-opus-5-5" }),
+  ];
+  const ledger = ledgerOf(rows);
+  const checks = new FingerprintChecks({
+    magpie: stubMagpie(() => ""),
+    detectors: [detector()],
+    uses: () => modelUses(ledger),
+  });
+  assert.deepEqual(
+    (await checks.answer()).models.map((m) => [m.model, m.uses]),
+    [
+      ["other", 3],
+      ["claude-opus-5.5", 1],
+    ],
+  );
 });
 
 test("a trusted account's answers are asked for once and compared with again", async () => {

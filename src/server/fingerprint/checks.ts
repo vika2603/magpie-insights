@@ -19,6 +19,8 @@ const REQUEST_MINUTES = 4;
 const MAX_FAILURES = 5;
 /** Vendors update models, so a trusted account's answers are asked for again after this long. */
 const REFERENCE_MS = 7 * 86_400_000;
+/** Characters kept of what a model is saying. */
+const HEARD_CHARS = 120;
 
 /** A trusted account's answers, kept to compare others with. */
 interface Reference {
@@ -47,20 +49,32 @@ export class FingerprintChecks {
   private readonly file: string;
   private readonly magpie: Magpie;
   private readonly detectors: readonly Detector[];
+  private readonly uses: () => ReadonlyMap<string, number>;
   private kept: Kept = { checks: [], references: [] };
   private stopper: AbortController | null = null;
 
-  /** `file` keeps the results; "" keeps them in memory only. */
-  constructor({ file = "", magpie, detectors }: { file?: string; magpie: Magpie; detectors: readonly Detector[] }) {
+  /** `file` keeps the results; "" keeps them in memory only. `uses` tells how much each model was used lately. */
+  constructor({
+    file = "",
+    magpie,
+    detectors,
+    uses = () => new Map(),
+  }: {
+    file?: string;
+    magpie: Magpie;
+    detectors: readonly Detector[];
+    uses?: () => ReadonlyMap<string, number>;
+  }) {
     this.file = file;
     this.magpie = magpie;
     this.detectors = detectors;
+    this.uses = uses;
     if (!file) return;
     try {
       const { checks, references } = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Kept>;
       this.kept = {
         // A check the service ended with never got its answers.
-        checks: (checks ?? []).map((c) => (c.state === "running" ? { ...c, state: "stopped" } : c)),
+        checks: (checks ?? []).map((c) => (c.state === "running" ? { ...c, state: "stopped", heard: undefined } : c)),
         references: references ?? [],
       };
     } catch {
@@ -71,10 +85,11 @@ export class FingerprintChecks {
   async answer(): Promise<ChecksAnswer> {
     const listed = await this.magpie.accountModels();
     const models = new Map<string, ModelToCheck>();
+    const uses = this.uses();
     for (const a of listed) {
       for (const id of a.models) {
         const model = spelled(id);
-        const entry = models.get(model) ?? { model, asked: {}, detectors: [] };
+        const entry = models.get(model) ?? { model, asked: {}, detectors: [], uses: uses.get(model) ?? 0 };
         // The first id wins where an account lists a model with and without its release date.
         entry.asked[a.pin] ??= `${a.asks}/${id}`;
         models.set(model, entry);
@@ -95,7 +110,7 @@ export class FingerprintChecks {
         })),
       ),
       accounts: listed.map(({ models: _, ...account }) => account),
-      models: [...models.values()].sort((a, b) => a.model.localeCompare(b.model)),
+      models: [...models.values()].sort((a, b) => b.uses - a.uses || a.model.localeCompare(b.model)),
       checks: this.kept.checks,
       running: this.stopper !== null,
     };
@@ -115,13 +130,17 @@ export class FingerprintChecks {
     this.stopper?.abort();
   }
 
-  /** Starts a check of each account, and returns once they are listed as running. */
+  /**
+   * Starts a check of each account, and returns once they are listed as running. A library the detector needs and this
+   * computer lacks is downloaded first.
+   */
   async start({ detector: id, model, accounts, reference = "" }: ToCheck): Promise<void> {
     const detector = this.detector(id);
     if (this.stopper) throw new TextError(msg("A check is already running"), {}, 409);
     const stopper = new AbortController();
     this.stopper = stopper;
     try {
+      if (!detector.needsReference && !(await detector.library())) await detector.download();
       const { models } = await this.answer();
       const entry = models.find((m) => m.model === spelled(model));
       if (!entry?.detectors.includes(id)) throw new TextError(msg("This detector does not know the model"), {}, 400);
@@ -167,16 +186,14 @@ export class FingerprintChecks {
       try {
         // The first check asks the trusted account, and the others wait for its answers.
         if (check.reference) await (trusted ??= this.referenceOf(detector, check, referenceAsked, signal));
-        const answers = await this.ask(detector, check.asked, check.account, signal, (tokens) => {
-          check.ended += 1;
-          check.tokens += tokens;
-        });
+        const answers = await this.ask(detector, check, check.asked, check.account, signal);
         check.reading = await detector.read(check.model, answers, await trusted);
         check.state = "done";
       } catch (e) {
         check.state = signal.aborted ? "stopped" : "failed";
         if (!signal.aborted) check.error = safeErrorMessage(e);
       }
+      delete check.heard;
       this.save();
     };
     const waiting = [...checks];
@@ -193,33 +210,44 @@ export class FingerprintChecks {
     if (had && Date.now() - Date.parse(had.at) < REFERENCE_MS) return had.answers;
     // The check that needs them counts their requests as its own.
     check.requests += detector.requests;
-    const answers = await this.ask(detector, asked, account, signal, (tokens) => {
-      check.ended += 1;
-      check.tokens += tokens;
-    });
+    const answers = await this.ask(detector, check, asked, account, signal);
     const taken = { detector: detector.id, model, account, at: new Date().toISOString(), answers };
     this.kept.references = [taken, ...this.kept.references.filter((r) => !same(r))];
     return answers;
   }
 
-  /** The account's answers to a detector's questions; throws when it gave none, or once the check is stopped. */
+  /**
+   * The account's answers to a detector's questions, `check` following how far they are; throws when it gave none, or
+   * once the check is stopped.
+   */
   private async ask(
     detector: Detector,
+    check: Check,
     model: string,
     account: string,
     signal: AbortSignal,
-    onEnd: (tokens: number) => void,
   ): Promise<Answer[]> {
     const questions = detector.questions();
     const answers: Answer[] = [];
     let next = 0;
     let failures = 0;
     let failure: unknown = null;
+    // Of the answers that come at once, one is followed until it ends, so that they do not mix.
+    let said = "";
+    let followed = "";
+    const hear = (text: string) => {
+      check.heard = `${said} ${text}`.replace(/\s+/g, " ").trim().slice(-HEARD_CHARS);
+    };
+    const onEnd = (tokens: number) => {
+      check.ended += 1;
+      check.tokens += tokens;
+    };
     const worker = async (): Promise<void> => {
       while (next < questions.length && failures < MAX_FAILURES && !signal.aborted) {
         const question = questions[next++];
         const { system, prompt, maxTokens, temperature } = question;
         const late = AbortSignal.timeout(REQUEST_MINUTES * 60_000);
+        let soFar = "";
         try {
           const { text, usage } = await this.magpie.chatStream({
             model,
@@ -227,6 +255,11 @@ export class FingerprintChecks {
             maxTokens,
             temperature,
             signal: AbortSignal.any([signal, late]),
+            onDelta: (delta) => {
+              soFar += delta;
+              followed ||= question.id;
+              if (followed === question.id) hear(soFar);
+            },
             messages: [
               ...(system ? [{ role: "system" as const, content: system }] : []),
               { role: "user", content: prompt },
@@ -239,6 +272,10 @@ export class FingerprintChecks {
           failure = late.aborted ? new TextError(msg("No answer within {n} minutes"), { n: REQUEST_MINUTES }) : e;
           failures += 1;
           onEnd(0);
+        }
+        if (followed === question.id) {
+          said = check.heard ?? "";
+          followed = "";
         }
       }
     };

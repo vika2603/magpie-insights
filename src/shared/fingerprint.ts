@@ -67,6 +67,8 @@ export interface ModelToCheck {
   asked: Record<string, string>;
   /** The detectors that can check it. */
   detectors: string[];
+  /** Its requests of the last 30 days. */
+  uses: number;
 }
 
 export type CheckState = "running" | "done" | "failed" | "stopped";
@@ -90,6 +92,8 @@ export interface Check {
   ended: number;
   requests: number;
   tokens: number;
+  /** The end of what the model has said so far, while it runs. */
+  heard?: string;
   reading?: Reading;
   error?: string;
 }
@@ -97,6 +101,7 @@ export interface Check {
 export interface ChecksAnswer {
   detectors: DetectorInfo[];
   accounts: AccountToCheck[];
+  /** The most used first. */
   models: ModelToCheck[];
   /** Newest first. */
   checks: Check[];
