@@ -299,10 +299,10 @@ export function registerAccountsTests(): void {
       })()`);
       assert.ok(Math.max(...items.accounts) <= 6, `account row items ${items.accounts}`);
       assert.ok(items.keys.length > 0 && Math.max(...items.keys) <= 5, `key row items ${items.keys}`);
-      // A title only where the text is cut short; an account with a balance alone shows it in its row.
+      // A title only where the text is cut short or, on a provider's line, says more than it; an account with a balance alone shows it in its row.
       assert.deepEqual(
         await evalIn<string[]>(
-          `[...document.querySelectorAll(".acct-list [title]:not(.pool-use)")].filter((el) => el.scrollWidth <= el.clientWidth).map((el) => el.title)`,
+          `[...document.querySelectorAll(".acct-list [title]:not(.pool-use, .ph-line)")].filter((el) => el.scrollWidth <= el.clientWidth).map((el) => el.title)`,
         ),
         [],
       );
