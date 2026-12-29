@@ -200,6 +200,9 @@ importers:
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
+      lmfpd-sdk:
+        specifier: 0.4.0
+        version: 0.4.0
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -576,6 +579,10 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
+  lmfpd-sdk@0.4.0:
+    resolution: {integrity: sha512-52/YwtjEc48XfZEOMHjRPtSFiAxvi8D5IFXFuWLrw6haxM0RmEMmd23vDMMyz4J86ej2O4au2EQ6RLVpoiscuA==}
+    engines: {bun: '>=1.4.4', node: '>=22'}
+
   react-dom@19.3.1:
     resolution: {integrity: sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==}
     peerDependencies:
@@ -821,6 +828,8 @@ snapshots:
       '@esbuild/win32-arm64': 0.28.2
       '@esbuild/win32-ia32': 0.28.2
       '@esbuild/win32-x64': 0.28.2
+
+  lmfpd-sdk@0.4.0: {}
 
   react-dom@19.3.1(react@19.3.1):
     dependencies:

@@ -14,6 +14,7 @@ import type {
   TrendMetric,
   ViewId,
 } from "./constants.ts";
+import type { ChecksAnswer } from "./fingerprint.ts";
 import type { HubData } from "./hub.ts";
 import type { Judgement } from "./review.ts";
 import type { NoTextReason } from "./session.ts";
@@ -1158,6 +1159,7 @@ export interface ViewDataMap {
   requests: RequestsData;
   accounts: AccountsData;
   anomalies: FailuresData;
+  checks: ChecksAnswer;
   ai: AiViewData;
   overview: HubData;
 }

@@ -21,6 +21,7 @@ import type { ConfigValues } from "../shared/types.ts";
 import { AiStore, MAX_THREADS } from "./ai/index.ts";
 import type { AnalysisTabStore } from "./analysisTabs.ts";
 import type { ConfigStore } from "./config.ts";
+import type { FingerprintChecks } from "./fingerprint/checks.ts";
 import { followTurn, scriptWriter, sseWriter } from "./follow.ts";
 import { requestLang, withLang } from "./lang.ts";
 import type { LastSeen } from "./lastSeen.ts";
@@ -133,6 +134,8 @@ const FETCH_OPS: Record<string, OpName> = {
   resolve: "resolve",
   review: "review",
   "analysis-tab": "tab",
+  "model-checks": "checks",
+  "model-check": "check",
   ping: "ping",
   version: "version",
 };
@@ -248,6 +251,14 @@ const NAV_OPS: NavOp[] = [
   },
   {
     ai: false,
+    params: ["checkAct", "checkBy", "checkModel", "checkAccount", "checkRef"],
+    when: (q) => q.has("checkAct"),
+    run: async (ops, q) => {
+      await ops.table.check({ q });
+    },
+  },
+  {
+    ai: false,
     harmless: true,
     params: ["sync"],
     when: (q) => q.has("sync"),
@@ -290,10 +301,12 @@ export interface ServerOptions {
   lastSeen?: LastSeen;
   tabs?: AnalysisTabStore;
   review?: Review;
+  checks?: FingerprintChecks;
 }
 
 export function createServer({
   review,
+  checks,
   magpie,
   ledger,
   port,
@@ -332,6 +345,7 @@ export function createServer({
     lastSeen,
     tabs,
     review,
+    checks,
   });
 
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {

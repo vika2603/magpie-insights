@@ -42,6 +42,7 @@ import {
   type ViewId,
 } from "./constants.ts";
 import { filterCondition, filterText, filterValueName } from "./filters.ts";
+import { type ChecksAnswer, VERDICT_NAMES } from "./fingerprint.ts";
 import {
   fmtChange,
   fmtClock,
@@ -1298,6 +1299,21 @@ function anomaliesSnapshot(d: FailuresData, { filter, names }: ViewportInput): V
   return { lines, suggestions };
 }
 
+/** The newest checks, an account a line. */
+function checksSnapshot(d: ChecksAnswer, { names }: ViewportInput): ViewSnapshot {
+  const lines = d.checks.slice(0, 20).map((c) => {
+    const a = d.accounts.find((x) => x.pin === c.account);
+    const account = a ? `${a.provider} · ${accountForAi(names, a.account, a.name)}` : c.account;
+    const told = (c.reading?.candidates ?? [])
+      .slice(0, 3)
+      .map((x) => `${x.name} ${fmtPct(x.confidence, 0)}`)
+      .join(", ");
+    const outcome = c.reading ? t(VERDICT_NAMES[c.reading.verdict]) : c.error || c.state;
+    return `- ${fmtClock(c.at)} · ${c.model} · ${account} · ${c.detector}: ${outcome}${told ? ` (${told})` : ""}`;
+  });
+  return { lines: [`[${t("Model checks")}]`, ...(lines.length ? lines : [`- ${t("None")}`])], suggestions: [] };
+}
+
 /** The prompts offered on a view without data of its own, such as the AI view. */
 function defaultSuggestions(): ViewportSuggestion[] {
   return [
@@ -1324,6 +1340,7 @@ const SNAPSHOTS: { [V in Exclude<ViewId, "ai">]: (d: ViewDataMap[V], input: View
   requests: requestsSnapshot,
   accounts: accountsSnapshot,
   anomalies: anomaliesSnapshot,
+  checks: checksSnapshot,
 };
 
 /** The body of the view the input shows; null without its data or a writer for it. */

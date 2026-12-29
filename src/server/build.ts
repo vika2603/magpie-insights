@@ -8,6 +8,7 @@ import { hubLoading } from "../shared/hub.ts";
 import type { FilterState, LedgerStatus, TimeWindow } from "../shared/types.ts";
 import type { AiStore } from "./ai/index.ts";
 import { aiView } from "./ai/index.ts";
+import type { FingerprintChecks } from "./fingerprint/checks.ts";
 import type { Ledger } from "./ledger.ts";
 import type { Magpie } from "./magpie.ts";
 import type { DayClock } from "./util.ts";
@@ -57,6 +58,8 @@ export interface BuildOptions {
   sessions?: SessionsSource | null;
   /** When the page was last open, a while ago; 0 when it was not away. */
   seenBefore?: number;
+  /** The checks of which model an account answers with. */
+  checks?: FingerprintChecks | null;
 }
 
 /**
@@ -106,6 +109,7 @@ export async function build(
     names = null,
     sessions = null,
     seenBefore = 0,
+    checks = null,
   }: BuildOptions = {},
 ): Promise<ViewState> {
   const ctx: ViewContext = viewContext(magpie, ledger, q);
@@ -167,6 +171,9 @@ export async function build(
         cause: q.get("cause") || "",
         msg: q.get("msg") || "",
       });
+      break;
+    case "checks":
+      data = checks ? await checks.answer() : { detectors: [], accounts: [], models: [], checks: [], running: false };
       break;
     case "ai":
       data = await aiView(ctx, aiStore, {

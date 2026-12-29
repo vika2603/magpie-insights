@@ -11,10 +11,9 @@ import { t } from "./i18n.ts";
 import type { ViewDataMap } from "./views.ts";
 
 /** A view with a table, and its data. */
-export type TableView = { [V in Exclude<ViewId, "ai" | "overview">]: { view: V; data: ViewDataMap[V] } }[Exclude<
-  ViewId,
-  "ai" | "overview"
->];
+export type TableView = {
+  [V in Exclude<ViewId, "ai" | "overview" | "checks">]: { view: V; data: ViewDataMap[V] };
+}[Exclude<ViewId, "ai" | "overview" | "checks">];
 
 // Numbers are written plainly (cost in dollars, shares as fractions, times in ms) and times as full
 // stamps, so spreadsheets can compute with them.

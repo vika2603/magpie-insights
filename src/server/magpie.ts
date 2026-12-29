@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { MAGPIE_LOCAL_ADDR } from "../shared/constants.ts";
+import type { AccountToCheck } from "../shared/fingerprint.ts";
 import { msg, t } from "../shared/i18n.ts";
 import { debugFallback } from "./util.ts";
 
@@ -513,6 +514,10 @@ export interface ChatStreamOptions {
   effort?: string;
   /** The conversation the request is of: magpie records it, and keeps to one account for it, whose cache it can use. */
   session?: string;
+  /** The one account or upstream key to send it to, as its `<provider>/<id>` pin; magpie then tries no other. */
+  account?: string;
+  /** Left to the model's default when absent. */
+  temperature?: number;
   signal?: AbortSignal | null;
   onDelta?: (text: string) => void;
   /** Hears what the model thinks, where its provider shows that; the reply's text does not hold it. */
@@ -950,6 +955,21 @@ export class Magpie {
     return this.get("accounts", SOURCES.accounts);
   }
 
+  /** The accounts and upstream keys with every model each can be asked for, offered to agents or not. */
+  async accountModels(): Promise<(AccountToCheck & { models: string[] })[]> {
+    const { data } = await this.get<{ data?: (AccountRecord & { models?: string[] | null })[] | null }>(
+      "accounts?models=1",
+      SOURCES.accounts,
+    );
+    return (data ?? []).flatMap(({ pin, provider, providerName, kind, id, user, label, on, models }) => {
+      if (!pin || !provider || !models?.length) return [];
+      const own = (kind === "key" ? id : user) || id || "";
+      const name = (kind === "key" && label) || own;
+      const account = `${provider}/${own}`;
+      return [{ pin, provider: providerName || provider, account, name, on: on !== false, asks: provider, models }];
+    });
+  }
+
   trace(): Promise<TraceResponse> {
     return this.get("trace", SOURCES.trace);
   }
@@ -1085,6 +1105,8 @@ export class Magpie {
     maxTokens = 4096,
     effort = "",
     session = "",
+    account = "",
+    temperature,
     signal = null,
     onDelta = () => {},
     onThinking = () => {},
@@ -1103,6 +1125,7 @@ export class Magpie {
       };
       if (tools?.length) reqBody.tools = tools;
       if (effort) reqBody.reasoning_effort = effort;
+      if (temperature !== undefined) reqBody.temperature = temperature;
       const payload = JSON.stringify(reqBody);
       const headers: Record<string, string | number> = {
         "Content-Type": "application/json",
@@ -1110,6 +1133,7 @@ export class Magpie {
         Accept: "text/event-stream",
         "User-Agent": "magpie-insights",
         ...(session ? { "X-Magpie-Session": session } : {}),
+        ...(account ? { "X-Magpie-Account": encodeURIComponent(account) } : {}),
         ...this.authHeader(false),
       };
       const target = `${this.base}/v1/chat/completions`;

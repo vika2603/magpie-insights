@@ -72,13 +72,13 @@ export function registerShellTests(): void {
     }
   });
 
-  test("English interface: the 7 views on desktop and mobile show no Chinese interface text, horizontal overflow or errors", async () => {
+  test("English interface: the 8 views on desktop and mobile show no Chinese interface text, horizontal overflow or errors", async () => {
     for (const [width, height, mobile] of [
       [1280, 800, false],
       [390, 844, true],
     ] as const) {
       await setViewport(width, height, mobile);
-      for (const view of ["overview", "usage", "analysis", "requests", "accounts", "anomalies", "ai"]) {
+      for (const view of ["overview", "usage", "analysis", "requests", "accounts", "anomalies", "checks", "ai"]) {
         clearErrors();
         await goto(`http://127.0.0.1:${pluginPort}/?view=${view}&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`);
         await waitFor(() =>

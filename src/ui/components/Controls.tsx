@@ -133,6 +133,9 @@ const TAB_GLYPHS: Record<string, React.ReactNode> = {
   anomalies: (
     <path d="M8.7 3.8a1.5 1.5 0 0 1 2.6 0l5.8 10.1a1.5 1.5 0 0 1-1.3 2.3H4.2a1.5 1.5 0 0 1-1.3-2.3zM10 8v3.2M10 13.6h.01" />
   ),
+  checks: (
+    <path d="M5 8.2a5.2 5.2 0 0 1 10 0v2.3M5 11.5v2M7.6 15.5V9a2.4 2.4 0 0 1 4.8 0v3.5M10 9.2v7M12.4 15.2v.8M15 13.3v.9" />
+  ),
   ai: <path d="M4 4.5h12v8H9l-4 3v-3H4z" />,
 };
 
@@ -147,9 +150,9 @@ export function TabIcon({ id }: { id: string }) {
   );
 }
 
-/** The classes that tighten the view switch, one step at a time, as magpie's header does to its .seg; the last two
- * write the short names, which keep every tab on a narrow desktop header. */
-const TAB_STEPS = ["", "cramped", "crowded", "packed", "cramped short", "packed short"];
+/** The classes that tighten the view switch, one step at a time, as magpie's header does to its .seg; the last three
+ * write the short names, the last without icons, which keeps every tab on a narrow desktop header. */
+const TAB_STEPS = ["", "cramped", "crowded", "packed", "cramped short", "packed short", "packed short plain"];
 /** On a phone every tab keeps its text, at a size for a finger: full names with icons, full names alone, short
  * names with icons, then short names alone. */
 const PHONE_TAB_STEPS = ["", "plain", "short", "short plain"];

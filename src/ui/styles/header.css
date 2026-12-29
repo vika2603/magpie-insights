@@ -179,6 +179,9 @@ header.bar {
 .ptabs button svg {
   flex: none;
 }
+.ptabs.plain button svg {
+  display: none;
+}
 
 /* A phone's header: the tabs keep their text, at 44px square or wider for a finger, and the switch scrolls sideways
    when they do not fit. NavTabs picks by measure whether they show their full or short names and their icons. */
@@ -226,9 +229,6 @@ header.bar {
     /* a two-character Chinese name and this padding come to the least width, 44px */
     padding: 0 9px;
     font-size: 13px;
-  }
-  .ptabs.plain button svg {
-    display: none;
   }
 }
 

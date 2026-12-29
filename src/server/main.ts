@@ -8,6 +8,9 @@ import { AiStore, MAX_THREADS } from "./ai/index.ts";
 import { AnalysisTabStore } from "./analysisTabs.ts";
 import { ConfigStore } from "./config.ts";
 import { ConfigHistory, configHistory, setConfigHistory } from "./configHistory.ts";
+import { FingerprintChecks } from "./fingerprint/checks.ts";
+import { Dubias } from "./fingerprint/dubias.ts";
+import { OneWord } from "./fingerprint/oneWord.ts";
 import { LastSeen } from "./lastSeen.ts";
 import { Ledger } from "./ledger.ts";
 import { Magpie } from "./magpie.ts";
@@ -101,6 +104,10 @@ function main(): void {
     return made;
   };
   let review = makeReview(eff.url);
+  const detectors = [new Dubias(path.join(cacheDir(), "dubias.bin")), new OneWord()];
+  const makeChecks = (targetUrl: string): FingerprintChecks =>
+    new FingerprintChecks({ file: `${cachePath(targetUrl, "model-checks")}.json`, magpie, detectors });
+  let checks = makeChecks(eff.url);
   const server = createServer({
     magpie,
     ledger,
@@ -110,6 +117,7 @@ function main(): void {
     aiStore,
     configStore,
     review,
+    checks,
     tabs: new AnalysisTabStore(path.join(path.dirname(configStore.file), "analysis-tabs.json")),
     lastSeen: new LastSeen(path.join(cacheDir(), "last-seen.json")),
     // Kept across restarts; replaced at start once 7 days old or readable by other users (token.ts).
@@ -123,7 +131,9 @@ function main(): void {
       keepHistoryOf(next.url);
       review.stop();
       review = makeReview(next.url);
-      return { ledger, aiStore, review };
+      checks.stop();
+      checks = makeChecks(next.url);
+      return { ledger, aiStore, review, checks };
     },
   });
 

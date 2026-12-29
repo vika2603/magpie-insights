@@ -53,6 +53,7 @@ export const WRITE_FORMATS: readonly string[] = [
   "analysis-tab",
   "card-words",
   "card-art",
+  "model-check",
 ];
 
 /** The chat the automatic review's requests are of (chatSession), which has no thread. */
@@ -171,6 +172,7 @@ export const VIEWS = [
   ["requests", msg("Requests & sessions")],
   ["accounts", msg("Accounts & limits")],
   ["anomalies", msg("Failures & retries")],
+  ["checks", msg("Model checks")],
   ["ai", msg("AI assistant")],
 ] as const satisfies readonly (readonly [string, string])[];
 /** Names of the views by id; marked with msg(). */

@@ -38,7 +38,8 @@
     "dist/",
     "page/",
     "README.md",
-    "README.zh-CN.md"
+    "README.zh-CN.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -64,6 +65,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
+    "lmfpd-sdk": "0.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2"

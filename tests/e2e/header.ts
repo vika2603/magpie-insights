@@ -66,8 +66,8 @@ export function registerHeaderTests(): void {
     assert.deepEqual(icons, { gear: "0 0 16 16 1.5", sort: true, arrows: [] });
 
     // Every tab names the one panel; the panel is labelled by the tab of the view it shows.
-    const VIEW_ORDER = ["overview", "usage", "analysis", "requests", "accounts", "anomalies", "ai"];
-    for (const view of ["analysis", "requests", "accounts", "anomalies", "ai", "overview"]) {
+    const VIEW_ORDER = ["overview", "usage", "analysis", "requests", "accounts", "anomalies", "checks", "ai"];
+    for (const view of ["analysis", "requests", "accounts", "anomalies", "checks", "ai", "overview"]) {
       await evalIn(`document.querySelectorAll(".ptabs button")[${VIEW_ORDER.indexOf(view)}].click()`);
       await waitFor(() =>
         evalIn<boolean>(
@@ -159,6 +159,7 @@ export function registerHeaderTests(): void {
       "24,3px,11.5px",
       "24,8px,12.5px",
       "24,3px,11.5px",
+      "24,3px,11.5px",
     ];
     for (const [lang, view] of [
       ["en", "usage"],
@@ -189,14 +190,13 @@ export function registerHeaderTests(): void {
         else if (got.step === 0) assert.ok(got.left < got.nameWidth, at);
         namedBefore = got.named;
         assert.equal(got.looks, stepLooks[got.step], at);
-        if (lang === "en") assert.equal(got.shortNames, got.step >= 4, at);
-        else assert.equal(got.shortNames, false, at);
+        assert.equal(got.shortNames, got.step >= 4, at);
         stepsSeen.add(got.step);
         stepBefore = got.step;
       }
-      // English tightens through each step in turn down to a short one; Chinese keeps its full names.
+      // English tightens through each step in turn down to a short one; Chinese needs none before 800px.
       const most = Math.max(...stepsSeen);
-      assert.ok(lang === "zh" ? most < 4 : most >= 4, `${lang} ${view}: ${[...stepsSeen]}`);
+      assert.ok(lang === "zh" ? most <= 4 : most >= 4, `${lang} ${view}: ${[...stepsSeen]}`);
       for (let i = 0; i <= most; i++) assert.ok(stepsSeen.has(i), `${lang} ${view}: ${[...stepsSeen]}`);
     }
     assert.deepEqual(
@@ -381,6 +381,7 @@ export function registerHeaderTests(): void {
     "Requests & sessions",
     "Accounts & limits",
     "Failures & retries",
+    "Model checks",
     "AI assistant",
   ];
   const PHONE_SHORT_KEYS = [
@@ -390,10 +391,11 @@ export function registerHeaderTests(): void {
     "Requests@@short view name",
     "Accounts@@short view name",
     "Failures@@short view name",
+    "Checks@@short view name",
     "AI@@short view name",
   ];
 
-  test("on a phone, at 360, 390 and 430px in English and Chinese, every view tab shows its name, the short one when the full names do not fit and its icon only when there is room, in a box at least 44px wide and 40px tall, with the full name as its label and title; Chinese fits without scrolling from 390px; the header's only button is the 40px menu button, which carries the settings dot", async () => {
+  test("on a phone, at 360, 390 and 430px in English and Chinese, every view tab shows its name, the short one when the full names do not fit and its icon only when there is room, in a box at least 44px wide and 40px tall, with the full name as its label and title; Chinese fits without scrolling from 430px; the header's only button is the 40px menu button, which carries the settings dot", async () => {
     assert.ok(cdp);
     clearErrors();
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, pageSession);
@@ -488,7 +490,7 @@ export function registerHeaderTests(): void {
             `${at}: the header's buttons`,
           );
           assert.ok(tabs.dotInside, `${at}: the menu button carries the settings dot`);
-          if (lang === "zh" && width >= 390) assert.equal(tabs.scrolls, false, `${at}: the tabs scroll`);
+          if (lang === "zh" && width >= 430) assert.equal(tabs.scrolls, false, `${at}: the tabs scroll`);
         }
       }
       assert.deepEqual(pageErrors, []);
@@ -801,12 +803,13 @@ export function registerHeaderTests(): void {
     const short = PHONE_SHORT_KEYS.map((k) => k.split("@@")[0]);
     const named = `[...document.querySelectorAll(".ptabs > button")].map((b) => b.getAttribute("aria-label"))`;
     const narrow = await evalIn<Header>(header);
-    assert.ok(/^ptabs (cramped|packed) short$/.test(narrow.step), JSON.stringify(narrow));
+    assert.ok(/^ptabs (cramped short|packed short( plain)?)$/.test(narrow.step), JSON.stringify(narrow));
     assert.equal(narrow.scrolls, false, JSON.stringify(narrow));
     const pad = narrow.step.includes("cramped") ? "8px 5px 12.5px" : "3px 5px 11.5px";
+    const icon = narrow.step.endsWith("plain") ? "" : "icon ";
     assert.deepEqual(
       narrow.tabs,
-      short.map((x) => `icon ${x} | ${pad} 24`),
+      short.map((x) => `${icon}${x} | ${pad} 24`),
     );
     assert.deepEqual(await evalIn(named), PHONE_FULL_NAMES);
 
@@ -814,7 +817,7 @@ export function registerHeaderTests(): void {
     await evalIn(
       `document.head.insertAdjacentHTML("beforeend", "<style id=wide-tabs>.ptabs button > span { letter-spacing: 6px }</style>")`,
     );
-    await waitFor(() => evalIn<boolean>(`document.querySelector(".ptabs").className === "ptabs packed short"`));
+    await waitFor(() => evalIn<boolean>(`document.querySelector(".ptabs").className === "ptabs packed short plain"`));
     await tabsSettled();
     const wide = await evalIn<Header>(header);
     const s = await evalIn<Strip>(stripNow);
@@ -822,7 +825,7 @@ export function registerHeaderTests(): void {
     assert.equal(wide.bar, 0, "the strip shows a scroll bar");
     assert.deepEqual(
       wide.tabs,
-      short.map((x) => `icon ${x} | 3px 5px 11.5px 24`),
+      short.map((x) => `${x} | 3px 5px 11.5px 24`),
     );
     assert.ok(s.on.left >= s.left - 0.5 && s.on.right <= s.right + 0.5, JSON.stringify(s));
     assert.ok(s.fades.length > 0, JSON.stringify(s));
@@ -936,7 +939,7 @@ export function registerHeaderTests(): void {
     }
   });
 
-  test("seven view tabs: full names at 1316 and 1000px in both languages and at 820px in Chinese, short names at 820 and 721px in English with the full name as each label, none scrolling", async () => {
+  test("eight view tabs: full names at 1316 and 1000px in both languages and at 820px in Chinese, short names at 820 and 721px in English with the full name as each label, none scrolling", async () => {
     clearErrors();
     const full = (lang: string) => PHONE_FULL_NAMES.map((x) => say(lang, x));
     const short = (lang: string) => PHONE_SHORT_KEYS.map((k) => (lang === "zh" ? ZH[k] : k.split("@@")[0]));

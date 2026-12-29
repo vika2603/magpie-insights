@@ -203,6 +203,7 @@ const VIEWS = [
   "view=requests&mode=live",
   "view=accounts&period=7d",
   "view=anomalies&period=7d",
+  "view=checks",
   "view=ai",
 ];
 

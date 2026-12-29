@@ -1,5 +1,5 @@
 // Real headless-Chrome CDP end-to-end regression suite for magpie-insights.
-// Covers: Desktop & Mobile viewports, Dark & Light themes, all 7 views, popovers,
+// Covers: Desktop & Mobile viewports, Dark & Light themes, all 8 views, popovers,
 // Floating AI dock streaming, Settings modal, and Remote Sandboxed Iframe (Origin: null)
 // in both CORS-allowed (Cloudflare Access SameSite=None) and CORS-blocked fallback modes.
 import { describe } from "node:test";

@@ -63,6 +63,7 @@ import { cacheLoss } from "./cacheLoss.ts";
 import type { ConfigStore } from "./config.ts";
 import { normalizeUrl } from "./config.ts";
 import { exportTable } from "./export.ts";
+import { FingerprintChecks } from "./fingerprint/checks.ts";
 import type { LastSeen } from "./lastSeen.ts";
 import type { Ledger } from "./ledger.ts";
 import { currentNames, loadLookup } from "./lookup.ts";
@@ -90,6 +91,7 @@ export interface UrlChangeResult {
   ledger?: Ledger;
   aiStore?: AiStore;
   review?: Review;
+  checks?: FingerprintChecks;
 }
 
 export interface OpsOptions {
@@ -112,6 +114,8 @@ export interface OpsOptions {
   tabs?: AnalysisTabStore;
   /** The automatic review and the marks; without it, marks are kept in memory and nothing is judged. */
   review?: Review;
+  /** The checks of which model an account answers with; without it, none can be started. */
+  checks?: FingerprintChecks;
 }
 
 /** Query parameters plus, for POST, the JSON body; a body field wins over the parameter of the same name. */
@@ -157,6 +161,8 @@ export type OpName =
   | "resolve"
   | "review"
   | "tab"
+  | "checks"
+  | "check"
   | "ping"
   | "version";
 
@@ -277,6 +283,7 @@ export const MAGPIE_SOURCES: Record<ViewId, readonly MagpieSource[]> = {
   requests: ["trace", "accounts"],
   accounts: ["quotas", "quotas/history", "trace", ...KEY_SOURCES],
   anomalies: ["quotas", "accounts"],
+  checks: [],
   ai: [],
 };
 
@@ -337,6 +344,7 @@ export function createOps(options: OpsOptions): Ops {
   const { magpie, magpieBin, configStore, onUrlChanged, lastSeen, tabs = new AnalysisTabStore() } = options;
   let ledger = options.ledger;
   let aiStore = options.aiStore;
+  let checks = options.checks ?? new FingerprintChecks({ magpie, detectors: [] });
   // Threads are sent with their dashboards' query-bound panels read from the current ledger.
   const showOn = (store: AiStore): void => {
     store.showDashboard = (item) => showDashboard(item, { magpie, ledger });
@@ -449,6 +457,7 @@ export function createOps(options: OpsOptions): Ops {
       names,
       sessions: sessionsSource,
       seenBefore: lastSeen?.before(),
+      checks,
     });
     if (nameShown(view, built)) built.partial = true;
     // An answer built before magpie answered is asked for again shortly, and has to be built again then.
@@ -1073,6 +1082,7 @@ export function createOps(options: OpsOptions): Ops {
               showOn(aiStore);
             }
             if (swapped?.review) review = swapped.review;
+            if (swapped?.checks) checks = swapped.checks;
           } else {
             ledger.poll().catch(debugFallback("poll magpie's records"));
           }
@@ -1117,6 +1127,28 @@ export function createOps(options: OpsOptions): Ops {
         );
       } catch (e) {
         return ok({ error: safeErrorMessage(e) }, (e instanceof TextError && e.status) || 500);
+      }
+    },
+
+    // The checks of which model an account answers with; their view asks again while one runs.
+    checks: async () => ok(await checks.answer()),
+
+    // Starts or stops a check, or downloads a detector's library: requests the reader asked for.
+    check: async (input) => {
+      const act = arg(input, "checkAct");
+      try {
+        if (act === "stop") checks.stop();
+        else if (act === "download") await checks.download(arg(input, "checkBy"));
+        else
+          await checks.start({
+            detector: arg(input, "checkBy"),
+            model: arg(input, "checkModel"),
+            accounts: arg(input, "checkAccount").split("\n").filter(Boolean),
+            reference: arg(input, "checkRef"),
+          });
+        return ok(await checks.answer());
+      } catch (e) {
+        return ok({ error: safeErrorMessage(e) }, (e instanceof TextError && e.status) || 502);
       }
     },
 

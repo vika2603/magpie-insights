@@ -18,7 +18,10 @@ import { msg } from "../shared/i18n";
  * Each view's filter buttons (`pick`) and the dimensions under "More". In a narrow window only the first
  * `narrow` buttons stay; the rest join "More" while unset.
  */
-export const VIEW_FILTERS: Record<Exclude<ViewId, "ai">, { pick: FilterKey[]; more: FilterKey[]; narrow?: number }> = {
+export const VIEW_FILTERS: Record<
+  Exclude<ViewId, "ai" | "checks">,
+  { pick: FilterKey[]; more: FilterKey[]; narrow?: number }
+> = {
   // The hub has a range and no filters: a view of everything has nothing to narrow.
   overview: { pick: [], more: [] },
   usage: {

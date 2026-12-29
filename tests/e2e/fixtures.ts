@@ -575,6 +575,14 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     async quotasHistory() {
       return { data: stub.fixture?.history || [] };
     },
+    async accountModels() {
+      const relay = { provider: "Relay", asks: "relay", account: "relay/1f2e3d4c", name: "main", on: true };
+      const own = { provider: "Claude", asks: "claude", account: "claude/acct-alpha@example.com", on: false };
+      return [
+        { ...relay, pin: "relay/1f2e3d4c", models: ["claude/claude-opus-5-5"] },
+        { ...own, name: "acct-alpha@example.com", pin: "claude/alpha", models: ["claude-opus-5-5"] },
+      ];
+    },
     async accounts() {
       if (stub.fixture) return { data: stub.fixture.accounts };
       if (stub.accountList) return { data: stub.accountList };
@@ -1002,4 +1010,12 @@ export const LOW_CONTRAST_TEXT = `(() => {
 })()`;
 
 /** The view switch's steps above a phone's width, loosest first (Controls.tsx TAB_STEPS). */
-export const DESK_TAB_STEPS = ["", "cramped", "crowded", "packed", "cramped short", "packed short"];
+export const DESK_TAB_STEPS = [
+  "",
+  "cramped",
+  "crowded",
+  "packed",
+  "cramped short",
+  "packed short",
+  "packed short plain",
+];

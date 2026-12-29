@@ -16,8 +16,8 @@ export const VIEW_PANEL_ID = "view-panel";
 /** The popover name of the header's menu, which holds the actions a phone has no room for. */
 export const PAGE_MENU = "pageMenu";
 
-/** Whether a view has a table that Copy CSV copies: the AI page and the hub have none. */
-const copiesTable = (view: string): boolean => view !== "ai" && view !== "overview";
+/** Whether a view has a table that Copy CSV copies: the AI page, the hub and the model checks have none. */
+const copiesTable = (view: string): boolean => view !== "ai" && view !== "overview" && view !== "checks";
 
 /** The names a phone's view tabs show when the full names do not fit. */
 const SHORT_VIEW_NAMES: Record<ViewId, string> = {
@@ -27,6 +27,7 @@ const SHORT_VIEW_NAMES: Record<ViewId, string> = {
   requests: msg("Requests@@short view name"),
   accounts: msg("Accounts@@short view name"),
   anomalies: msg("Failures@@short view name"),
+  checks: msg("Checks@@short view name"),
   ai: msg("AI@@short view name"),
 };
 

@@ -15,6 +15,7 @@ import { AccountsView } from "./views/AccountsView";
 import { AnalysisTabs } from "./views/AnalysisTabs";
 import { AnalysisView } from "./views/AnalysisView";
 import { AnomaliesView } from "./views/AnomaliesView";
+import { ChecksView } from "./views/ChecksView";
 import { HubView } from "./views/HubView";
 import { RequestsSearch, RequestsTabs } from "./views/RequestsBar";
 import { RequestsView } from "./views/RequestsView";
@@ -26,6 +27,7 @@ const RequestsPane = memo(RequestsView);
 const AccountsPane = memo(AccountsView);
 const AnomaliesPane = memo(AnomaliesView);
 const UsagePane = memo(UsageView);
+const ChecksPane = memo(ChecksView);
 const HubPane = memo(HubView);
 
 const ViewBarPane = memo(ViewBar);
@@ -155,7 +157,7 @@ export function ViewStage({
         key={`loading-${next}`}
       >
         <TabsSkeleton view={next} />
-        {next !== "ai" && <div inert>{viewBar(next)}</div>}
+        {next !== "ai" && next !== "checks" && <div inert>{viewBar(next)}</div>}
         <ViewSkeleton view={next} />
       </div>
     );
@@ -272,6 +274,14 @@ export function ViewStage({
           onShowTip={showTip}
           onHideTip={hideTip}
         />
+      </div>
+    );
+  }
+
+  if (isLoaded(state, "checks")) {
+    return (
+      <div {...stageProps()} key="checks">
+        <ChecksPane state={state} onGo={onGo} onNotice={onNotice} />
       </div>
     );
   }

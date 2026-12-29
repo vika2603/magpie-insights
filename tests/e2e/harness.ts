@@ -8,6 +8,8 @@ import path from "node:path";
 import { after, before } from "node:test";
 import { AnalysisTabStore } from "../../src/server/analysisTabs.ts";
 import { ConfigStore } from "../../src/server/config.ts";
+import { FingerprintChecks } from "../../src/server/fingerprint/checks.ts";
+import type { Detector } from "../../src/server/fingerprint/detector.ts";
 import { LastSeen } from "../../src/server/lastSeen.ts";
 import { Ledger } from "../../src/server/ledger.ts";
 import type { AccountRecord, RawRequestRow } from "../../src/server/magpie.ts";
@@ -26,6 +28,25 @@ const CHROME_CANDIDATES = [
   "/usr/bin/google-chrome",
   "/usr/bin/chromium",
 ].filter((p): p is string => Boolean(p));
+
+/** A detector with a library, which takes every answer for the model's. */
+const DETECTOR: Detector = {
+  id: "dubias",
+  name: "Dubias",
+  url: "",
+  needsReference: false,
+  requests: 3,
+  library: async () => ({ builtAt: "2026-12-01T00:00:00Z", models: [] }),
+  download: async () => {},
+  knownAs: async (model) => model,
+  questions: () => ["1", "2", "3"].map((id) => ({ id, prompt: "Name some numbers", maxTokens: 100 })),
+  read: async (model, answers) => ({
+    verdict: "match",
+    candidates: [{ model, name: model, confidence: 0.9 }],
+    distance: null,
+    used: answers.length,
+  }),
+};
 
 function findChrome(): string {
   for (const p of CHROME_CANDIDATES) {
@@ -587,6 +608,7 @@ const setUp = async (): Promise<void> => {
       aiFile: path.join(tmpDir, "ai-threads.json"),
       lastSeen: new LastSeen(path.join(tmpDir, "last-seen.json")),
       tabs,
+      checks: new FingerprintChecks({ magpie, detectors: [DETECTOR] }),
       review: new Review({
         file: "",
         magpie,
