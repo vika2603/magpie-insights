@@ -44,6 +44,11 @@ test("a message is read without what the agent put in it, and what the agent sen
   ])
     assert.equal(askedText(alone), "", alone);
   assert.equal(askedText("The quota page is slow"), "The quota page is slow");
+  assert.equal(
+    askedText("# Files mentioned by the user:\n\n## net.png: /tmp/net.png\n\n## My request for Codex:\nMend the net"),
+    "Mend the net",
+  );
+  assert.equal(askedText("&lt;task-notification&gt;done&lt;/task-notification&gt;"), "");
 });
 
 test("a name is the first line that says something, without its marks and cut to length", () => {
@@ -214,6 +219,31 @@ test("where magpie has none of the agents' files, names come from its recordings
   const off = namerOver(dir, rows);
   await off.read(["s2"], ["a1"]);
   assert.deepEqual(off.named(), { sessions: {}, subagents: {} }, "with recording off, what was kept is left alone");
+});
+
+test("a session is not called by what its subagent was asked, but by a recap where its user is not heard", async (t) => {
+  const dir = tempDir(t);
+  const at = Date.now() - 2 * HOUR;
+  const small = "claude/m-small";
+  const recap = "The user stepped away and is coming back. Recap in one sentence.";
+  writeRecordings(dir, [
+    ["s3", at, ["Find the leak in the net"], ["Found"], small],
+    ["s3", at + MIN, ["<transcript>", '{"user":"Mend it"}'], ["no"]],
+    ...Array.from({ length: 10 }, (_, k) => ["s3", at + (k + 2) * MIN, [], ["Working"]]),
+    ["s3", at + 20 * MIN, [recap], ["Mending the nets; the sails are next."]],
+  ]);
+  const own = { agent: "claude", session: "s3", req: "claude/m1" };
+  const rows = [
+    req(at + 2, { ...own, req: small, model: "m-small", subagent: "a3" }),
+    ...Array.from({ length: 11 }, (_, k) => req(at + (k + 1) * MIN + 2, own)),
+    req(at + 20 * MIN + 2, own),
+  ];
+  const n = namerOver(dir, rows);
+  await n.read(["s3"], ["a3"]);
+  assert.deepEqual(n.named(), {
+    sessions: { s3: "Mending the nets; the sails are next." },
+    subagents: { a3: "Find the leak in the net" },
+  });
 });
 
 test("with conversations hidden no name is read or kept, one being read included, and they come back once shown", async (t) => {

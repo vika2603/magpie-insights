@@ -1198,6 +1198,12 @@ export function registerSessionsTests(): void {
         assert.equal(await evalIn<boolean>(`${list}.getClientRects().length === 0`), true);
         await evalIn(`${button}.click()`);
         await filled();
+        // Those nothing tells the task of are one line until asked for.
+        assert.equal(await evalIn<number>(`${list}.querySelectorAll("button.sp-agent").length`), 2);
+        await waitFor(async () =>
+          (await evalIn<string>(`${list}.innerText`)).includes("20 without a recorded conversation ($2.00)"),
+        );
+        await evalIn(`${named(".sp-agents", "Show")}.click()`);
         await waitFor(() => evalIn<boolean>(`document.getAnimations().every((x) => x.playState !== "running")`));
         const got = await evalIn<{ rows: string[][]; fits: boolean; scrolls: boolean; low: string[] }>(`(() => {
           const list = ${list}.parentElement;
@@ -1253,7 +1259,7 @@ export function registerSessionsTests(): void {
       );
       await evalIn(`document.querySelector('.head-steps [aria-label="Back"]').click()`);
       await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".sp-sub .sp-turn").length === 2`));
-      await evalIn(`${named(".sp-sub-top", "Back")}.click()`);
+      await evalIn(`${named(".sp-sub-top", "Back to the session")}.click()`);
       await filled();
       assert.equal(await evalIn<boolean>(`${list}.getClientRects().length === 1`), true);
     } finally {
@@ -1511,7 +1517,7 @@ export function registerSessionsTests(): void {
         result: "fixture file body",
       });
       await shot("session-subagent");
-      await evalIn(`${named(".sp-sub-top", "Back")}.click()`);
+      await evalIn(`${named(".sp-sub-top", "Back to the session")}.click()`);
       await waitFor(() => evalIn<boolean>(`document.querySelector(".sp-sub") === null`));
 
       // The main agent's next request, read as the end is near: its Task call gets its result, and the request's parts

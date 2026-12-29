@@ -7,12 +7,14 @@ import { type RecordingIndex, recordingOn } from "../recordings.ts";
 import { debugLog } from "../util.ts";
 import { type Start, saidIn, startsOf, taskFiles } from "./names.ts";
 import { LineReader, readFirst } from "./recording.ts";
+import { sessionTurns } from "./turns.ts";
 
 /** How long before a session began its launch is looked for, and how much its clock may be ahead. */
 const BEFORE_MS = 10 * 60_000;
 const AHEAD_MS = 5000;
 /** How long after its first request what a session was asked first is looked for. */
 const FIRST_MS = 10 * 60_000;
+const FIRST_READS = 8;
 /** A session this young may not have its first question recorded yet, and is looked at again. */
 const YOUNG_MS = 10 * 60_000;
 const RETRY_MS = 60_000;
@@ -53,10 +55,16 @@ export function createLaunches(o: LaunchesOptions): Launches {
     if (!start) return [];
     const lines = (await o.index.linesOf(id, [start.t], INDEX_AGE_MS)).filter((x) => x.time < start.t + FIRST_MS);
     let text = "";
-    await readFirst(lines, [], "", (rec) => {
-      text ||= saidIn(rec).text;
-      return text !== "";
-    });
+    await readFirst(
+      lines,
+      sessionTurns(o.ledger(), id, { start: start.t, end: start.t + FIRST_MS }),
+      "",
+      FIRST_READS,
+      (rec) => {
+        text ||= saidIn(rec).text;
+        return text !== "";
+      },
+    );
     const named = taskFiles(text);
     if (text) files.set(id, named);
     return named;

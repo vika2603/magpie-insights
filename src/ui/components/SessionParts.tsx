@@ -475,6 +475,7 @@ function TurnDetail({ x }: { x: SessionTurn }) {
 }
 
 export const TurnRow = memo(function TurnRow({ x }: { x: SessionTurn }) {
+  const { nested } = useContext(PanelCtx);
   const [open, toggle] = useKeptOpen(`turn:${x.at}`);
   // The model asked for, the one it was sent to and the one that answered, each where it differs from the one before.
   const model = [x.requested, x.model, x.served].filter((m, i, all) => m && m !== all[i - 1]).join(" → ");
@@ -486,9 +487,8 @@ export const TurnRow = memo(function TurnRow({ x }: { x: SessionTurn }) {
           tools: fmtCompact(x.upTools),
         })
       : "";
-  const rest = [x.stop, x.subagent ? t("subagent {id}", { id: x.subagent.slice(0, 12) }) : "", up]
-    .filter(Boolean)
-    .join(" · ");
+  const by = x.subagent && !nested ? t("subagent {id}", { id: x.subagent.slice(0, 12) }) : "";
+  const rest = [x.stop, by, up].filter(Boolean).join(" · ");
   return (
     <li>
       <div className={`sp-turn ${x.kind}`} aria-expanded={open} {...pressable(toggle)}>

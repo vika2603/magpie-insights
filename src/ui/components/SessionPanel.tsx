@@ -341,7 +341,7 @@ function SubagentPane({ id, subagent, agent, dated, paneRef, onBack, onRecords }
       <div className="sp-sub-top">
         <button type="button" className="text" title={t("Back to the session (Esc)")} onClick={onBack}>
           <ArrowLeftIcon />
-          {t("Back")}
+          {t("Back to the session")}
         </button>
         <b title={name}>{name}</b>
         {agent && (

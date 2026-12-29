@@ -33,6 +33,9 @@ const RETRY_MS = 10 * 60_000;
 const INDEX_AGE_MS = 5000;
 /** How long before and after an agent's first request its recording is looked for among the session's. */
 const NEAR_MS = 60_000;
+/** Requests of a session read for its title, and for any words of its user's where the first have none. */
+const TITLE_READS = 8;
+const WORDS_READS = 60;
 
 /** The blocks agents put in the user's place, by their tags' names; one cut short runs to the text's end. */
 const BLOCKS = /<([a-z]+(?:[-_][a-z]+)+)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/g;
@@ -46,20 +49,28 @@ const SENT_ALONE = new RegExp(
     "^# AGENTS\\.md",
     "^The user stepped away and is coming back",
     "^CRITICAL: Respond with TEXT ONLY",
-    "^The following is the user's CLAUDE\\.md",
-    "^<transcript>",
-    "^Err on the side of blocking",
+    "^Describe your most recent action in 3-5 words",
+    "^Perform a web search for the query:",
+    "^Web page content:",
+    "^\\[Image: ",
   ].join("|"),
   "i",
 );
-/** The line Claude Code's workflow tool puts before a task. */
-const HARNESS = /^\[Workflow harness\b[^\n]*\n/;
+/** Claude Code's request for a line on where a session stands, for a user who was away. */
+const RECAP_ASK = /^The user stepped away and is coming back/;
+/** The transcript Claude Code has a command judged by. */
+const TRANSCRIPT = /^\s*<transcript>/;
+/** What stands before the words asked: a line of Claude Code's, or the files Codex's app lists. */
+const HARNESS =
+  /^(?:\[Workflow harness\b[^\n]*\n|The coordinator sent a message[^\n]*\n|# Files mentioned by the user:[\s\S]*?\n## My request for Codex:)\s*/;
 /** Claude Code's own request for a title of the session, around what the user said. */
 const TITLE_ASK = /^<session>([\s\S]*?)<\/session>/;
 
 /** What a message says without what the agent put in it, keys masked; "" when all of it is the agent's. */
 export function askedText(said: string): string {
-  const own = ownWords(said).replace(BLOCKS, "").trim().replace(HARNESS, "").trim();
+  // A message handed on by another agent may come with its tags escaped.
+  const plain = /^\s*&lt;/.test(said) ? said.replaceAll("&lt;", "<").replaceAll("&gt;", ">") : said;
+  const own = ownWords(plain).replace(BLOCKS, "").trim().replace(HARNESS, "").trim();
   return !own || SENT_ALONE.test(own) ? "" : maskKeys(own.slice(0, 2 * TASK_CHARS)).slice(0, TASK_CHARS);
 }
 
@@ -102,8 +113,16 @@ function titleIn(rec: RawRecord): string {
   }
 }
 
+/** The model's words in a request's answer. */
+const answerIn = (rec: RawRecord): string => rec.parts.find((p) => p.output && p.kind === "text")?.text ?? "";
+
+/** The recap a recorded request gives of its session, for one whose user is not heard in the recordings. */
+const recapIn = (rec: RawRecord): string =>
+  rec.parts.some((p) => !p.output && p.role === "user" && RECAP_ASK.test(p.text)) ? maskKeys(answerIn(rec)) : "";
+
 /** What a recorded request says of its session: the title it was given, else what the user asked in it. */
 export function saidIn(rec: RawRecord): { title: string; text: string } {
+  if (rec.parts.some((p) => !p.output && TRANSCRIPT.test(p.text))) return { title: "", text: "" };
   for (const p of rec.parts) {
     const text = !p.output && p.role === "user" && p.kind === "text" ? askedText(p.text) : "";
     if (!text) continue;
@@ -277,8 +296,11 @@ export function createNamer(o: NamerOptions): Namer {
   };
 
   /** What the agent whose first request is at `start` was asked first, from magpie's recordings of its session. */
-  const recorded = async ({ t, last, session }: Start, subagent: string): Promise<{ title: string; text: string }> => {
-    const found = { title: "", text: "" };
+  const recorded = async (
+    { t, last, session }: Start,
+    subagent: string,
+  ): Promise<{ title: string; text: string; recap: string }> => {
+    const found = { title: "", text: "", recap: "" };
     // Recordings begin later than the session where they were turned on, or old days of them dropped, meanwhile.
     for (const at of new Set([t, last])) {
       const near = { start: at - NEAR_MS, end: (subagent ? at : at + DAY) + NEAR_MS };
@@ -286,14 +308,15 @@ export function createNamer(o: NamerOptions): Namer {
         (x) => x.time >= near.start && x.time < near.end,
       );
       if (!lines.length) continue;
-      const turns = subagent ? sessionTurns(o.ledger(), session, near) : [];
-      await readFirst(lines, turns, subagent, (rec) => {
+      const turns = sessionTurns(o.ledger(), session, near);
+      await readFirst(lines, turns, subagent, WORDS_READS, (rec, k) => {
         const { title, text } = saidIn(rec);
         found.title ||= title;
         found.text ||= text;
-        return Boolean(found.title || (subagent && found.text));
+        found.recap ||= recapIn(rec);
+        return Boolean(found.title || ((subagent || k >= TITLE_READS - 1) && (found.text || found.recap)));
       });
-      if (found.title || found.text) break;
+      if (found.title || found.text || found.recap) break;
     }
     return found;
   };
@@ -310,8 +333,8 @@ export function createNamer(o: NamerOptions): Namer {
     if ((!left.length && !own.length) || o.magpie.remote || !(await recordingOn(o.settingsFile))) return;
     const names = new Map<string, string>();
     for (const [id, start] of own) {
-      const { title, text } = await recorded(start, "");
-      const name = title || askedName(text);
+      const { title, text, recap } = await recorded(start, "");
+      const name = title || askedName(text) || nameOf(recap);
       if (name) names.set(id, name);
     }
     const touched = new Set<string>();

@@ -2,7 +2,7 @@
 // joined to its ledger row (join.ts), paged and with its subagents marked where they began.
 import fsp from "node:fs/promises";
 import type { SessionPart, SessionSubagent, SessionTurn } from "../../shared/session.ts";
-import { joinRecords, type RecordFeatures } from "../join.ts";
+import { JOIN_LAG_MS, joinRecords, type RecordFeatures } from "../join.ts";
 import { type PartShape, type RawPart, type RawRecord, type ReadOptions, readRecord, readStop } from "../recorded.ts";
 import { type LineRef, type RecordingIndex, recordingOn } from "../recordings.ts";
 import { safeErrorMessage } from "../util.ts";
@@ -184,31 +184,34 @@ export async function joinedLines(
   return { all, joined: known.joined.map((at) => (at === null ? null : turns[at])), uncertain: known.uncertain };
 }
 
-/** Requests of an agent's read for what it was asked first: it may send a few by itself before it. */
-const FIRST_READS = 8;
+/** Requests told apart by the agent that sent them, to find the first of one. */
+const FIRST_LINES = 400;
 
 /**
- * The first of the recorded requests `lines` that the session's agent `subagent` ("" for the main one) sent, one after
- * another until `enough` says so. `turns` are the ledger's rows of the session around them.
+ * The first of the recorded requests `lines` that the session's agent `subagent` ("" for the main one) sent, `most` at
+ * most, one after another until `enough` says so. `turns` are the ledger's rows of the session around them.
  */
 export async function readFirst(
   lines: readonly LineRef[],
   turns: readonly LedgerTurn[],
   subagent: string,
-  enough: (rec: RawRecord) => boolean,
+  most: number,
+  enough: (rec: RawRecord, k: number) => boolean,
 ): Promise<void> {
   const reader = new LineReader();
   try {
-    let own = lines;
-    if (subagent) {
-      const { rows } = await joinRecords(lines, turns, async (k) =>
-        featuresOf(await reader.record(lines[k], { keepBytes: 0 })),
+    let own = lines.slice(0, FIRST_LINES);
+    const until = (own.at(-1)?.time ?? 0) + JOIN_LAG_MS;
+    const near = turns.filter((x) => x.time <= until);
+    if (subagent || near.some((x) => x.subagent)) {
+      const { rows } = await joinRecords(own, near, async (k) =>
+        featuresOf(await reader.record(own[k], { keepBytes: 0 })),
       );
-      own = lines.filter((_, k) => rows[k]?.subagent === subagent);
+      own = own.filter((_, k) => (rows[k]?.subagent ?? "") === subagent);
     }
-    for (const line of own.slice(0, FIRST_READS)) {
+    for (const [k, line] of own.slice(0, most).entries()) {
       const rec = await reader.record(line);
-      if (rec && enough(rec)) return;
+      if (rec && enough(rec, k)) return;
     }
   } finally {
     await reader.close();

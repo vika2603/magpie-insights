@@ -69,6 +69,7 @@ interface AgentsListProps {
 }
 
 export function AgentsList({ read: { got, error }, head, onAgent, onSession }: AgentsListProps) {
+  const [bareShown, setBareShown] = useState(false);
   if (error)
     return (
       <p className="sp-note bad" role="alert">
@@ -78,17 +79,22 @@ export function AgentsList({ read: { got, error }, head, onAgent, onSession }: A
   const dated = head.first.slice(0, 10) !== head.last.slice(0, 10);
   const share = (cost: number): string => (head.cost > 0 ? fmtPct(cost / head.cost, 0) : "");
   const main = got?.agents.find((x) => !x.id);
-  const subagents = got?.agents.filter((x) => x.id) ?? [];
+  const all = got?.agents.filter((x) => x.id) ?? [];
+  // One without a name has no conversation to read either: it is older than what magpie keeps.
+  const named = all.filter((x) => x.task);
+  const bare = all.filter((x) => !x.task);
+  const folded = !bareShown && bare.length > 0 && (named.length > 0 || got?.naming === true);
+  const subagents = folded ? named : all;
   const launched = got?.launched ?? [];
   return (
     <div className="sp sp-agents" role="region" aria-label={t("Cost by agent")} aria-busy={!got}>
       {!got && <p className="sp-note">{t("Loading…")}</p>}
-      {main && subagents.length > 0 && (
+      {main && all.length > 0 && (
         <div className="sp-agent">
           <AgentLine name={t("Main agent")} more={agentFacts(main, dated)} cost={main.cost} share={share(main.cost)} />
         </div>
       )}
-      {subagents.length > 0 && (
+      {all.length > 0 && (
         <ul aria-label={t("Subagents")}>
           {subagents.map((x) => (
             <li key={x.id}>
@@ -102,6 +108,21 @@ export function AgentsList({ read: { got, error }, head, onAgent, onSession }: A
               </button>
             </li>
           ))}
+          {(folded || bareShown) && (
+            <li className="sp-agent">
+              <span>
+                {got?.naming
+                  ? t("Reading what they were asked…")
+                  : t("{n} without a recorded conversation ({cost})", {
+                      n: fmtCount(bare.length),
+                      cost: fmtMoney(bare.reduce((sum, x) => sum + x.cost, 0)),
+                    })}{" "}
+                <button type="button" className="text" onClick={() => setBareShown(!bareShown)}>
+                  {bareShown ? t("Hide") : t("Show")}
+                </button>
+              </span>
+            </li>
+          )}
           {got?.rest && (
             <li className="sp-agent">{t("The others: {rest}", { rest: subagentsText(got.rest, head.cost) })}</li>
           )}
