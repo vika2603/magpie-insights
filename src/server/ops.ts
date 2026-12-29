@@ -8,7 +8,7 @@ import type { CacheLoss } from "../shared/cacheLoss.ts";
 import type { ViewId } from "../shared/constants.ts";
 import { CARD_CHAT, FILTERS, REVIEW_CHAT, VIEW_IDS } from "../shared/constants.ts";
 import { filterValueOf } from "../shared/filters.ts";
-import type { ToCheck } from "../shared/fingerprint.ts";
+import type { ChecksAnswer, ToCheck } from "../shared/fingerprint.ts";
 import { fmtRangeName } from "../shared/format.ts";
 import type { HubData } from "../shared/hub.ts";
 import { currentLang, localeTag, msg, t } from "../shared/i18n.ts";
@@ -66,6 +66,7 @@ import type { ConfigStore } from "./config.ts";
 import { normalizeUrl } from "./config.ts";
 import { exportTable } from "./export.ts";
 import { FingerprintChecks } from "./fingerprint/checks.ts";
+import { Pausing } from "./fingerprint/pausing.ts";
 import type { LastSeen } from "./lastSeen.ts";
 import type { Ledger } from "./ledger.ts";
 import { currentNames, loadLookup } from "./lookup.ts";
@@ -358,6 +359,16 @@ export function createOps(options: OpsOptions): Ops {
     new Review({ file: "", magpie, ledger: () => ledger, settings: () => ({ on: false, model: "" }) });
   let source = options.source;
   let aiModel = options.aiModel;
+  const pausing = new Pausing(() => ({
+    magpie,
+    cli: !magpie.remote && Boolean(magpieBin),
+    bin: magpieBin,
+    ledger,
+  }));
+  const checksAnswer = async (): Promise<ChecksAnswer> => ({
+    ...(await checks.answer()),
+    ...pausing.shown(),
+  });
   // Changes go through magpie's management API with the admin key; without one, only the local CLI can make them.
   const canWrite = (): boolean => magpie.hasAdmin || (!magpie.remote && Boolean(magpieBin));
   const autoCompact = (): boolean => configStore?.effective().compact !== "off";
@@ -460,7 +471,7 @@ export function createOps(options: OpsOptions): Ops {
       names,
       sessions: sessionsSource,
       seenBefore: lastSeen?.before(),
-      checks,
+      checks: { answer: checksAnswer },
     });
     if (nameShown(view, built)) built.partial = true;
     // An answer built before magpie answered is asked for again shortly, and has to be built again then.
@@ -1151,7 +1162,7 @@ export function createOps(options: OpsOptions): Ops {
     },
 
     // The checks of which model an account answers with; their view asks again while one runs.
-    checks: async ({ q }) => ok(q.get("live") ? checks.live() : await checks.answer()),
+    checks: async ({ q }) => ok(q.get("live") ? checks.live() : await checksAnswer()),
 
     // Starts or stops a check, adds a round to one, or downloads a detector's library: requests the reader asked for.
     check: async (input) => {
@@ -1163,6 +1174,10 @@ export function createOps(options: OpsOptions): Ops {
         else if (act === "client") await checks.nameClient(arg(input, "checkClient"), arg(input, "checkPath"));
         else if (act === "delete") checks.delete(arg(input, "checkRun"));
         else if (act === "restore") checks.restore();
+        else if (act === "pause") await pausing.ask(checks.find(arg(input, "checkId")));
+        else if (act === "pause-run") await pausing.confirm(arg(input, "checkId"));
+        else if (act === "pause-cancel") pausing.cancel();
+        else if (act === "pause-undo") await pausing.undo();
         else {
           const what: ToCheck = {
             detector: arg(input, "checkBy"),
@@ -1185,8 +1200,9 @@ export function createOps(options: OpsOptions): Ops {
             api: arg(input, "checkVia") === "api",
           };
           await checks.start(what);
+          pausing.forget();
         }
-        return ok(await checks.answer());
+        return ok(await checksAnswer());
       } catch (e) {
         return ok({ error: safeErrorMessage(e) }, (e instanceof TextError && e.status) || 502);
       }

@@ -30,7 +30,8 @@ const CHROME_CANDIDATES = [
   "/usr/bin/chromium",
 ].filter((p): p is string => Boolean(p));
 
-/** A detector with a library, which takes every answer for the model's. */
+/** A detector with a library, which takes every answer for the model's but those of swapped-1. */
+const fits = (model: string) => model !== "swapped-1";
 const DETECTOR: Detector = {
   id: "dubias",
   name: "Dubias",
@@ -43,13 +44,13 @@ const DETECTOR: Detector = {
   knownAs: async (model) => model,
   questions: () => ["1", "2", "3"].map((id) => ({ id, prompt: "Name some numbers", maxTokens: 100 })),
   read: async (model, answers) => ({
-    verdict: "match",
-    candidates: [{ model, name: model, confidence: 0.9 }],
+    verdict: fits(model) ? "match" : "differs",
+    candidates: [{ model, name: fits(model) ? model : "gpt-5.6-luna", confidence: 0.9 }],
     distance: null,
-    fit: 0.9,
+    fit: fits(model) ? 0.9 : 0,
     used: answers.length,
   }),
-  verdict: async () => "match",
+  verdict: async (model) => (fits(model) ? "match" : "differs"),
 };
 
 /** Claude Code, found once its path is given; a check asks through the interface before. */
@@ -373,6 +374,8 @@ export type MagpieStub = {
   totalLimit: boolean;
   fixture: AccountsFixture | null;
   accountList: AccountRecord[] | null;
+  /** Another signed-in account, in use, answers for its model with another. */
+  swapped: boolean;
   chatCalls: number;
   lastPainted: string;
   summaries: number;
@@ -409,6 +412,12 @@ const MAGPIE_SCRIPT = `#!/bin/sh
 D=$(dirname "$0")
 case "$*" in
   "provider key relay -") cat > "$D/typed-key"; echo "Relay's key is set" ;;
+  "provider pool codex")
+    echo "1. on  a@example.com · 100X · capped on some windows"
+    echo "2. on  b@example.com · no cap: used to 100%"
+    echo "stop at caps · off: at the caps, a request goes on to the fallbacks"
+    echo "check usage near the cap · off: routing goes by the last reading, read again each minute" ;;
+  "provider pool codex --accounts "*) echo "$*" >> "$D/pool-set"; echo "saved" ;;
   "accounts add codex")
     echo "Finish signing in in your browser. If it didn't open, go to:"
     echo "https://auth.example.com/codex/device?state=a1b2c3d4e5f6a7b8c9d0"

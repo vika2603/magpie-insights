@@ -246,7 +246,7 @@ function UndoLine({ item, change }: { item: AiActionItem; change: ActionChange }
     return (
       <p className="ac-undo">
         <UndoIcon />
-        <span>{t("Can be undone from this card once it has run.")}</span>
+        <span>{t("Can be undone once it has run.")}</span>
       </p>
     );
   if (!change.noUndo) return null;

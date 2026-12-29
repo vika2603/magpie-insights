@@ -4,11 +4,11 @@
 import type { AccountNames } from "../shared/accountNames.ts";
 import { parseExpandedParam } from "../shared/cellParam.ts";
 import type { ViewId } from "../shared/constants.ts";
+import type { ChecksAnswer } from "../shared/fingerprint.ts";
 import { hubLoading } from "../shared/hub.ts";
 import type { FilterState, LedgerStatus, TimeWindow } from "../shared/types.ts";
 import type { AiStore } from "./ai/index.ts";
 import { aiView } from "./ai/index.ts";
-import type { FingerprintChecks } from "./fingerprint/checks.ts";
 import type { Ledger } from "./ledger.ts";
 import type { Magpie } from "./magpie.ts";
 import type { DayClock } from "./util.ts";
@@ -59,7 +59,7 @@ export interface BuildOptions {
   /** When the page was last open, a while ago; 0 when it was not away. */
   seenBefore?: number;
   /** The checks of which model an account answers with. */
-  checks?: FingerprintChecks | null;
+  checks?: { answer(): Promise<ChecksAnswer> } | null;
 }
 
 /**

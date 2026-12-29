@@ -338,6 +338,12 @@ export class FingerprintChecks {
     };
   }
 
+  find(id: string): Check {
+    const check = this.kept.checks.find((c) => c.id === id);
+    if (!check) throw new TextError(msg("This check is gone."), {}, 404);
+    return check;
+  }
+
   live(): LiveChecks {
     return { checks: this.current.map((c) => this.heard(c)), running: this.stopper !== null };
   }

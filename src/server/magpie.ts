@@ -994,7 +994,8 @@ export class Magpie {
         const id = entry.id.startsWith(prefix) ? entry.id.slice(prefix.length) : entry.id;
         return [{ id, levels: entry.levels, ...(fast ? { fast } : {}) }];
       });
-      return [{ ...shown, on: on !== false, served: served(provider), models: each }];
+      const subscription = kind === "key" ? {} : { subscription: true as const };
+      return [{ ...shown, ...subscription, on: on !== false, served: served(provider), models: each }];
     });
   }
 

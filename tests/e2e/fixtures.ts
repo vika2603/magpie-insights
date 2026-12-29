@@ -536,6 +536,8 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
     fixture: null as AccountsFixture | null,
     /** A test sets this to give magpie's account list, without the rest of the fixture. */
     accountList: null as AccountRecord[] | null,
+    /** Another signed-in account, in use, which answers for a model with another. */
+    swapped: false,
     /** Requests sent to the AI model so far, and of them the summaries a compaction asked for. */
     chatCalls: 0,
     /** What the last picture was asked for with. */
@@ -584,6 +586,8 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
         ],
       };
     },
+    /** Nothing is held of what was read before. */
+    latest: () => null,
     async quotasHistory() {
       return { data: stub.fixture?.history || [] };
     },
@@ -619,6 +623,21 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
           pin: "claude/alpha",
           models: [{ id: "claude-opus-5-5", levels: ["low", "high"] }],
         },
+        ...(stub.swapped
+          ? [
+              {
+                provider: "ChatGPT",
+                asks: "codex",
+                account: "codex/b@example.com",
+                name: "b@example.com",
+                pin: "codex/b",
+                subscription: true as const,
+                on: true,
+                served: true,
+                models: [{ id: "swapped-1", levels: [] }],
+              },
+            ]
+          : []),
       ];
     },
     async accounts() {

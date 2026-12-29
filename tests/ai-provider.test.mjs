@@ -275,6 +275,19 @@ test("values before a change are read from magpie's read forms, shown in words, 
     stop: "off",
     careful: "off",
   });
+  // As magpie prints accounts whose names hold spaces and dots, and one that is back later.
+  const named = parsePool(
+    [
+      "1. on  a@example.com · 100X · capped on some windows",
+      "2. on  a@example.com · Team · capped at 70%",
+      "3. off b@example.com · back Jan 2 15:04 · no cap: used to 100%",
+      "4. on  Claude setup-token 0a1b2c · no cap: used to 100%",
+    ].join("\n"),
+  );
+  assert.deepEqual(named.accounts, ["a@example.com · 100X", "a@example.com · Team", "Claude setup-token 0a1b2c"]);
+  // The one account in use can't be left out, nor one that is not in use.
+  await assert.rejects(plan({ provider: "codex", action: "pool", leaveOut: "dev@example.com" }), /only account in use/);
+  await assert.rejects(plan({ provider: "codex", action: "pool", leaveOut: "x@example.com" }), /not in use/);
 
   const models = await plan({ provider: "relay-1", action: "models", models: ["-relay-1/gpt-6-sol"] });
   assert.deepEqual(models.change.rows, [

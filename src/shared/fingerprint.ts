@@ -1,5 +1,6 @@
 // Checks of which model an account really answers with, as the page reads them.
 import { msg } from "./i18n.ts";
+import type { AiActionItem } from "./types.ts";
 
 export type Verdict = "match" | "differs" | "suspect" | "unsure" | "unusable";
 
@@ -52,6 +53,8 @@ export interface AccountToCheck {
   on: boolean;
   served: boolean;
   signedIn?: true;
+  /** Signed in to, not reached by a key. */
+  subscription?: true;
 }
 
 export interface ModelToCheck {
@@ -180,6 +183,16 @@ export interface ChecksAnswer extends LiveChecks {
   accounts: AccountToCheck[];
   models: ModelToCheck[];
   habits: Record<string, number[]>;
+  canPause?: boolean;
+  pausing?: PausingAccount;
+  /** The account paused last, which can be put back. */
+  paused?: string;
+}
+
+/** The card that waits for the reader to confirm that a check's account is paused. */
+export interface PausingAccount {
+  checkId: string;
+  item: AiActionItem;
 }
 
 export const spelled = (model: string): string =>

@@ -39,7 +39,18 @@ const MANY_REQUESTS = 20;
 /** A run of more requests has its cost stand out. */
 const PLENTY = 500;
 
-type Act = "start" | "stop" | "download" | "more" | "client" | "delete" | "restore";
+type Act =
+  | "start"
+  | "stop"
+  | "download"
+  | "more"
+  | "client"
+  | "delete"
+  | "restore"
+  | "pause"
+  | "pause-run"
+  | "pause-cancel"
+  | "pause-undo";
 
 /** What a check takes, from its fewest rounds to its most; `tokens` a request's, 0 when unknown. */
 function costText(requests: readonly [number, number], tokens: number): string {
@@ -288,6 +299,19 @@ export function ChecksView({
           </div>
         </div>
       </Card>
+      {answer.paused && (
+        <p className="ck-paused" role="status">
+          {t("Paused {account}", { account: answer.paused })}
+          <button
+            type="button"
+            className="text"
+            disabled={busy !== "" || running}
+            onClick={() => void run("pause-undo")}
+          >
+            {t("Undo")}
+          </button>
+        </p>
+      )}
       {chosen.length > 0 && (
         <CheckResults
           answer={answer}
@@ -296,6 +320,12 @@ export function ChecksView({
           accounts={asking}
           locked={locked}
           onMore={(c) => void run("more", { checkId: c.id })}
+          pause={{
+            busy: busy.startsWith("pause"),
+            onAsk: (c) => void run("pause", { checkId: c.id }),
+            onConfirm: (id) => void run("pause-run", { checkId: id }),
+            onCancel: () => void run("pause-cancel"),
+          }}
         />
       )}
       <PastChecks answer={answer} onDelete={(id = "") => void run("delete", { checkRun: id })} />

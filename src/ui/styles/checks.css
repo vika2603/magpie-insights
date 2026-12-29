@@ -211,6 +211,16 @@
 .ck-panel > header button {
   margin-left: auto;
 }
+.ck-pause {
+  padding-bottom: 14px;
+}
+.ck-paused {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 4px 0;
+  font-size: 13px;
+}
 .ck-whole {
   display: grid;
   grid-template-columns: 148px minmax(0, 1fr);

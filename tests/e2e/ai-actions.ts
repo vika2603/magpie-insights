@@ -622,8 +622,8 @@ export function registerAiActionsTests(): void {
     assert.deepEqual(
       await evalIn(`[...document.querySelectorAll(".ai-stream .ac-undo")].map((x) => x.textContent)`),
       [
-        "Can be undone from this card once it has run.",
-        "Can be undone from this card once it has run.",
+        "Can be undone once it has run.",
+        "Can be undone once it has run.",
         "Can't be undone: A deleted group can't be restored from the card.",
       ],
       "an irreversible change says so before it is confirmed",

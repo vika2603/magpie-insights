@@ -1742,7 +1742,7 @@ export const ZH: Record<string, string> = {
   "magpie changed after this was planned, so nothing ran. The card now shows magpie's current values.":
     "规划之后 magpie 的配置有变动，因此没有执行。卡片已更新为 magpie 当前的值。",
   "{field}: the card showed {shown}, magpie has {now}": "{field}：卡片原显示 {shown}，magpie 现为 {now}",
-  "Can be undone from this card once it has run.": "执行后可从这张卡片撤销。",
+  "Can be undone once it has run.": "执行后可以撤销。",
   "Can't be undone: {reason}": "无法撤销：{reason}",
   "Undone by the card below.": "已由下方卡片撤销。",
   "The undo below failed.": "下方的撤销执行失败。",
@@ -2603,6 +2603,11 @@ export const ZH: Record<string, string> = {
   "Near a cap magpie reads the account's usage again, holding a request while it can't.":
     "接近上限时 magpie 重新读取账号用量，读不到时暂缓请求。",
   "Routing goes by the last usage reading, read again each minute.": "路由依据最近一次用量读数，每分钟重新读取。",
+  "{account} is not in use.": "{account} 没有在用。",
+  "{account} is the only account in use, so it can't be paused.": "{account} 是唯一在用的账号，不能停用。",
+  "Pause account {account} at provider {provider}": "停用供应商 {provider} 的账号 {account}",
+  "magpie sends this account no more requests. It stays signed in, and the others take over.":
+    "magpie 不再把请求发给这个账号，改用其他账号；登录状态保留。",
   "Change provider {provider}'s account pool": "更改供应商 {provider} 的账号池",
   "The card can set back only the accounts in use and the two switches, as magpie showed them.":
     "卡片只能按 magpie 显示的内容还原使用中的账号和两个开关。",
@@ -3139,6 +3144,10 @@ export const ZH: Record<string, string> = {
   "One more round": "再测一轮",
   "Compares with a library of known models": "和已知型号的参考库比较",
   "Quick look": "快测",
+  "Pause this account": "停用这个账号",
+  "Paused {account}": "已停用 {account}",
+  "This check is gone.": "这次检测已经不在了。",
+  "This account is no longer in magpie.": "magpie 里已经没有这个账号。",
   "Two short messages, for the models known to play along": "只发两句短话，几秒出结果；目前支持 gpt-6.3-astra",
   "Compares with an account you trust": "和信得过的账号比较",
   "{n} requests": "{n} 个请求",

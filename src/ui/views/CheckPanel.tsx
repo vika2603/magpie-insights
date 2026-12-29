@@ -18,6 +18,7 @@ export function CheckPanel({
   dial,
   locked = false,
   onMore,
+  children,
 }: {
   cell: Cell;
   answer: ChecksAnswer;
@@ -27,6 +28,7 @@ export function CheckPanel({
   locked?: boolean;
   /** Adds a round; none can be added where it is left out. */
   onMore?: () => void;
+  children?: React.ReactNode;
 }) {
   const { check: c, account, model } = cell;
   if (!c) return null;
@@ -59,6 +61,7 @@ export function CheckPanel({
       ) : (
         details
       )}
+      {children}
     </div>
   );
 }

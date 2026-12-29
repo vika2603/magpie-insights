@@ -6,6 +6,7 @@
 // or set here.
 import { msg, t } from "../../../shared/i18n.ts";
 import type { ActionChangeRow, ActionImpactLine, ActionRisk } from "../../../shared/types.ts";
+import { TextError } from "../../magpie.ts";
 import { inSentence, joinNames, listText, rowIf, usd } from "../change.ts";
 import { assertPositional, runMagpieCli } from "../cli.ts";
 import { type ProviderFacts, readProviders, SWITCHED_OFF } from "../providers.ts";
@@ -542,21 +543,36 @@ async function planAccountCap(args: ToolArgs, p: Target, ctx: WritePlanContext):
   };
 }
 
+/** An account in use in a pool: its name, which may hold spaces and dots itself, then when it is back and its cap. */
+const IN_USE = /^\d+\.\s+on\s+(.+?)(?: · back \w+ \d+ [\d:]+)? · (?:no cap: |capped (?:at|on) ).*$/;
+
 /** The pool as `magpie provider pool <id>` shows it: the accounts in use in order, and its two switches. */
 export function parsePool(text: string): { accounts: string[]; stop: string | null; careful: string | null } {
   const ls = text.split("\n").map((l) => l.trim());
   const accounts = ls.flatMap((l) => {
-    const m = /^\d+\.\s+on\s+(\S+)/.exec(l);
+    const m = IN_USE.exec(l);
     return m ? [m[1]] : [];
   });
   const sw = (lead: string) => /·\s*(on|off)\b/.exec(ls.find((l) => l.startsWith(lead)) || "")?.[1] ?? null;
   return { accounts, stop: sw("stop at caps"), careful: sw("check usage near the cap") };
 }
 
+/** The accounts in use without one of them; magpie refuses a pool with none, and splits the names at commas. */
+function without(account: string, inUse: readonly string[] | undefined, p: Target): string[] {
+  if (!inUse) throw new Error(`The accounts in use at ${p.pid} couldn't be read, so none can be taken out.`);
+  const rest = inUse.filter((a) => a.toLowerCase() !== account.toLowerCase());
+  if (rest.length === inUse.length) throw new TextError(msg("{account} is not in use."), { account }, 409);
+  if (!rest.length)
+    throw new TextError(msg("{account} is the only account in use, so it can't be paused."), { account }, 409);
+  if (rest.some((a) => a.includes(","))) throw new Error("An account in use has a comma in its name.");
+  return rest;
+}
+
 async function planPool(args: ToolArgs, p: Target, ctx: WritePlanContext): Promise<PlannedSteps> {
-  const accounts = Array.isArray(args.accounts)
-    ? args.accounts.map((a: unknown) => assertPositional(a, "accounts"))
-    : [];
+  const leaveOut =
+    args.leaveOut === undefined || args.leaveOut === "" ? "" : assertPositional(args.leaveOut, "leaveOut");
+  let accounts = Array.isArray(args.accounts) ? args.accounts.map((a: unknown) => assertPositional(a, "accounts")) : [];
+  if (leaveOut && accounts.length) throw new Error("Give either accounts or leaveOut, not both");
   const onOffArg = (f: "stop" | "careful") => {
     if (args[f] === undefined || args[f] === "") return "";
     const v = String(args[f]).toLowerCase();
@@ -573,13 +589,14 @@ async function planPool(args: ToolArgs, p: Target, ctx: WritePlanContext): Promi
     args.poolFor === undefined || args.poolFor === ""
       ? ""
       : value({ value: args.poolFor }, /^\d+[hd]$/, "a duration such as 12h or 7d", "pool --for");
-  if (poolFor && !accounts.length)
+  if (poolFor && !accounts.length && !leaveOut)
     throw new Error("poolFor takes accounts: the accounts left out are used again after it");
-  if (!accounts.length && !stop && !careful && !cap)
-    throw new Error("Give accounts, cap, stop or careful for action=pool");
+  if (!accounts.length && !leaveOut && !stop && !careful && !cap)
+    throw new Error("Give accounts, leaveOut, cap, stop or careful for action=pool");
   const r = await read(ctx, ["provider", "pool", p.pid]);
   if (r && "err" in r) throw new Error(r.err);
   const now = linesOf(r) ? parsePool((linesOf(r) as string[]).join("\n")) : null;
+  if (leaveOut) accounts = without(leaveOut, now?.accounts, p);
   const cli = [
     "provider",
     "pool",
@@ -608,7 +625,9 @@ async function planPool(args: ToolArgs, p: Target, ctx: WritePlanContext): Promi
       : []),
   ];
   let inUse = "";
-  if (accounts.length && poolFor)
+  if (leaveOut && !poolFor)
+    inUse = t("magpie sends this account no more requests. It stays signed in, and the others take over.");
+  else if (accounts.length && poolFor)
     inUse = t("Only these accounts take requests, in this order, for {for}; then the others are used again.", {
       for: poolFor,
     });
@@ -632,7 +651,9 @@ async function planPool(args: ToolArgs, p: Target, ctx: WritePlanContext): Promi
   if (careful && now?.careful) undoArgs.careful = now.careful;
   else if (careful) undoable = false;
   return {
-    title: t("Change provider {provider}'s account pool", { provider: p.name }),
+    title: leaveOut
+      ? t("Pause account {account} at provider {provider}", { account: leaveOut, provider: p.name })
+      : t("Change provider {provider}'s account pool", { provider: p.name }),
     steps: [{ cli }],
     change: {
       subject: { kind: "provider", name: p.name },
@@ -823,9 +844,14 @@ export const manageProvider: WriteToolSpec = {
             "For models: the whole new list of model ids, or +id to add and -id to take out, or one of all, none, best, free. For test: the models to send a request to (default: one through each endpoint)",
         },
         accounts: { type: "array", items: { type: "string" }, description: "For pool: the accounts to use, in order" },
+        leaveOut: {
+          type: "string",
+          description: "For pool, instead of accounts: the one account to stop using; the others stay as they are",
+        },
         poolFor: {
           type: "string",
-          description: "For pool with accounts: how long, such as 12h or 7d, before the others are used again",
+          description:
+            "For pool with accounts or leaveOut: how long, such as 12h or 7d, before the others are used again",
         },
         cap: { type: "string", description: "For pool: each account's cap, a percent of each window, or off" },
         stop: {

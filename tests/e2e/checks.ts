@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import {
   cdp,
@@ -6,10 +8,12 @@ import {
   consoleErrors,
   evalIn,
   goto,
+  magpieStub,
   pageErrors,
   pageSession,
   pluginPort,
   setViewport,
+  tmpDir,
   waitFor,
 } from "./harness.ts";
 
@@ -169,6 +173,56 @@ export function registerChecksTests(): void {
     await click(0);
     await waitFor(() => evalIn<boolean>(`document.querySelector(".ck-table") === null`));
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
+  });
+
+  test("model checks: an account that does not fit is paused once its card is confirmed, and put back by Undo", async () => {
+    assert.ok(cdp && magpieStub);
+    clearErrors();
+    magpieStub.swapped = true;
+    const set = path.join(tmpDir, "pool-set");
+    const sent = () => (fs.existsSync(set) ? fs.readFileSync(set, "utf8").trim().split("\n") : []);
+    const press = (text: string) =>
+      evalIn(`[...document.querySelectorAll(".ck-pause button")].find((x) => x.textContent === "${text}").click()`);
+    try {
+      await open();
+      await evalIn(`document.querySelector(".ck-models .pick-chip.menu").click()`);
+      await waitFor(() => evalIn<boolean>(`document.activeElement?.type === "search"`));
+      await cdp.send("Input.insertText", { text: "swapped" }, pageSession);
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-all [role=option]").length === 1`));
+      await evalIn(`document.querySelector(".ck-all [role=option]").click()`);
+      await waitFor(async () => (await chosen()).length === 2);
+      await evalIn(`document.querySelector('.ck-models [data-model="claude-opus-5.5"]').click()`);
+      await waitFor(async () => (await chosen()).join() === "swapped-1");
+      await evalIn(`document.querySelector(".ck-go .cfg-btn-pri").click()`);
+      // Three rounds before an account is said not to fit.
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ck-tile .ck-verdict.differs"))`), 40_000);
+      await waitFor(() => evalIn<boolean>(`document.querySelector(".ck-go .cfg-btn-pri")?.textContent === "Check"`));
+      await evalIn(`document.querySelector(".ck-open").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ck-pause button"))`));
+      await press("Pause this account");
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ck-pause .ai-action.pending"))`));
+      assert.match(await evalIn<string>(`document.querySelector(".ck-pause").textContent`), /b@example\.com/);
+      assert.deepEqual(sent(), []);
+      await press("Cancel");
+      await waitFor(() => evalIn<boolean>(`document.querySelector(".ck-pause .ai-action") === null`));
+      await press("Pause this account");
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ck-pause .ai-action.pending"))`));
+      await press("Confirm");
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ck-paused"))`));
+      assert.equal(await evalIn(`document.querySelector(".ck-paused").textContent`), "Paused b@example.comUndo");
+      const paused = "provider pool codex --accounts a@example.com · 100X";
+      assert.deepEqual(sent(), [paused]);
+      await evalIn(`document.querySelector(".ck-paused button").click()`);
+      await waitFor(() => evalIn<boolean>(`document.querySelector(".ck-paused") === null`));
+      assert.deepEqual(sent(), [paused, `${paused},b@example.com`]);
+      // Its result would stand on Overview in the tests after this one.
+      const runs = await evalIn<number>(`document.querySelectorAll(".ck-past > li").length`);
+      await evalIn(`document.querySelector(".ck-delete").click()`);
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-past > li").length === ${runs - 1}`));
+      assert.deepEqual([...pageErrors, ...consoleErrors], []);
+    } finally {
+      magpieStub.swapped = false;
+    }
   });
 
   test("model checks on a phone: the page does not scroll sideways, and the strip of models shows the one picked", async () => {

@@ -11,6 +11,7 @@ import { useSize } from "../useSize";
 import { CheckDetails } from "./CheckDetails";
 import { CheckMatrices } from "./CheckMatrix";
 import { CheckPanel, habitsFor } from "./CheckPanel";
+import { CheckPause, type Pause } from "./CheckPause";
 import { CheckTile, outcomeOf, wayName, worstFirst } from "./CheckTile";
 
 /** The most cells drawn as fingerprints, by themselves and in a table; more are a matrix. */
@@ -105,6 +106,7 @@ export function CheckResults({
   accounts,
   locked,
   onMore,
+  pause,
 }: {
   answer: ChecksAnswer;
   detector: string;
@@ -112,6 +114,7 @@ export function CheckResults({
   accounts: readonly AccountToCheck[];
   locked: boolean;
   onMore: (check: Check) => void;
+  pause: Pause;
 }) {
   const [open, setOpen] = useState("");
   const [picked, setPicked] = useState("");
@@ -171,6 +174,7 @@ export function CheckResults({
     const x = among.find(({ check }) => check && check.id === open);
     const c = x?.check;
     if (!x || !c) return null;
+    const paused = <CheckPause check={c} account={x.account} answer={answer} locked={locked} pause={pause} />;
     if (table || matrix)
       return (
         <CheckPanel
@@ -181,11 +185,14 @@ export function CheckResults({
           dial={matrix}
           locked={locked}
           onMore={() => onMore(c)}
-        />
+        >
+          {paused}
+        </CheckPanel>
       );
     return (
       <div key="open" className="ck-panel">
         <CheckDetails check={c} answer={answer} />
+        {paused}
       </div>
     );
   };
