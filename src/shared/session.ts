@@ -52,6 +52,8 @@ export interface SessionPart {
 /** A subagent of the session, as its recorded requests and their ledger rows tell. */
 export interface SessionSubagent {
   id: string;
+  /** What it was started to do, once that was read. */
+  name?: string;
   requests: number;
   cost: number;
   models: string[];
@@ -119,6 +121,10 @@ export interface SessionHead {
   hitRate: number | null;
   /** Its subagents and what they came to, where it has more than one agent. */
   subagents?: { n: number; cost: number };
+  /** The sessions it launched, and what they came to. */
+  launched?: { n: number; cost: number };
+  /** The session that launched it. */
+  parent?: { id: string; title: string };
   /** The command that resumes it; "" when magpie does not list it. */
   resume: string;
   estimated?: true;
@@ -218,6 +224,20 @@ export interface SessionAgents {
   id: string;
   agents: SessionAgentCost[];
   rest?: { n: number; cost: number };
+  /** The sessions it launched, the costliest first. */
+  launched: SessionLaunched[];
+  /** What some of them are called is still being read. */
+  naming?: boolean;
+}
+
+/** A session another launched, and what it came to. */
+export interface SessionLaunched {
+  id: string;
+  title: string;
+  agent: string;
+  t: string;
+  requests: number;
+  cost: number;
 }
 
 /** The fewest of `costs` that came to half of `total`, with their share of it; null where that is most of them. */

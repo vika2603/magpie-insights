@@ -173,8 +173,8 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     const box = paneOf();
     const list = listRef.current;
     if (!box || !list) return;
-    // Its row, or that of the call it is the result of; a subagent's conversation inside has places of its own.
-    const rows = [...list.querySelectorAll<HTMLElement>(".sp-item")].filter((x) => x.closest(".sp-convo") === list);
+    // Its row, or that of the call it is the result of.
+    const rows = [...list.querySelectorAll<HTMLElement>(".sp-item")];
     const el =
       rows.find((x) => question !== undefined && Number(x.dataset.question) === question) ??
       rows.filter((x) => Number(x.dataset.at) <= at).at(-1) ??
@@ -334,7 +334,7 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
   // The pane opens where the panel was left, and remembers how far it is scrolled.
   const drawn = view !== null;
   useLayoutEffect(() => {
-    const box = agent || !drawn ? null : paneOf();
+    const box = drawn ? paneOf() : null;
     if (!box) return;
     if (bringRef.current === null) box.scrollTop = topRef.current;
     const keep = () => {
@@ -344,7 +344,7 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     };
     box.addEventListener("scroll", keep, { passive: true });
     return () => box.removeEventListener("scroll", keep);
-  }, [agent, drawn]);
+  }, [drawn]);
 
   const more = () => {
     if (view && view.next !== null) void loadAfter(view.source, view.next);

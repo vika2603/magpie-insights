@@ -13,6 +13,7 @@ import { CostSum, costInto } from "../cost.ts";
 import type { Latency } from "../latency.ts";
 import type { LedgerReader, RowTable } from "../ledger.ts";
 import type { AskedReader } from "../sessions/asked.ts";
+import type { Launches } from "../sessions/launched.ts";
 import type { MagpieSession, MagpieSessions } from "../sessions/magpie.ts";
 import type { UnnamedTalks } from "../sessions/unnamed.ts";
 import type { Filters } from "../stats.ts";
@@ -38,6 +39,8 @@ import type { ViewContext } from "./types.ts";
 const SESSION_PAGE_SIZE = 30;
 /** Requests of a session the list folds away at most: model checks and scripts leave hundreds with no more. */
 const BRIEF_CALLS = 2;
+/** Sessions of a list looked at for what launched them, the latest first. */
+const LAUNCHES_LOOKED = 400;
 
 /** Where the sessions besides the ledger's come from, and whether their titles and texts may be shown. */
 export interface SessionsSource {
@@ -49,6 +52,8 @@ export interface SessionsSource {
   asked?: AskedReader;
   /** The conversations of requests that name no session. */
   talks?: UnnamedTalks;
+  /** Which sessions launched others. */
+  launches?: Launches;
 }
 
 /** The sessions magpie lists, by id. */
@@ -58,12 +63,14 @@ export interface Listed {
   titleOf(id: string): string;
   /** The session of row i, or the conversation it is of when it names none (sessions/unnamed.ts); "" without either. */
   sessionOf(tb: RowTable, i: number): string;
+  /** Which sessions launched others; null where that is not looked for. */
+  launches: Launches | null;
   /** Why there are no titles: magpie could not be asked, or conversation content is off. */
   why?: NoTextReason;
 }
 
 const namedIn = (tb: RowTable, i: number): string => tb.session.at(i);
-export const NOT_LISTED: Listed = { byId: new Map(), titleOf: () => "", sessionOf: namedIn };
+export const NOT_LISTED: Listed = { byId: new Map(), titleOf: () => "", sessionOf: namedIn, launches: null };
 
 /** A folder as magpie's trace and records name it: the last two names of its path. */
 export const folderName = (cwd: string): string => cwd.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
@@ -82,6 +89,7 @@ function listedOf(
     byId,
     titleOf: (id) => byId.get(id)?.title || source.chatTitle?.(id) || talks?.get(id)?.opened || names.get(id) || "",
     sessionOf: talks ? (tb, i) => tb.session.at(i) || talks.idOf(tb.routeId[i]) : namedIn,
+    launches: source.launches ?? null,
   };
 }
 
@@ -188,7 +196,7 @@ export function briefSessions(ledger: LedgerReader, { byId, sessionOf }: Listed)
   return new Set([...calls].flatMap(([id, n]) => (n <= BRIEF_CALLS && !byId.has(id) && !isTalkId(id) ? [id] : [])));
 }
 
-/** How many sessions of the range pass the filters, without the `brief` ones unless there are no others. */
+/** How many sessions of the range pass the filters, without those another launched, and the `brief` unless all are. */
 export function countSessions(ctx: ViewContext, listed: Listed, brief: ReadonlySet<string>): number {
   const { ledger, ui, win } = ctx;
   const { tb, idx } = select(ledger.rowsFor([win]), win, filtersOf(ui));
@@ -196,7 +204,8 @@ export function countSessions(ctx: ViewContext, listed: Listed, brief: ReadonlyS
   for (let k = 0; k < idx.length; k++) if (isUsage(tb, idx[k])) ids.add(listed.sessionOf(tb, idx[k]));
   ids.delete("");
   const others = onlyListed(ctx, listed).filter((s) => s.last >= win.start && s.last < win.end).length;
-  return [...ids].filter((id) => !brief.has(id)).length + others || ids.size;
+  const own = [...ids].filter((id) => !brief.has(id) && !ids.has(listed.launches?.topOf(id) || ""));
+  return own.length + others || ids.size;
 }
 
 const COLUMN_VALUES: ColumnValues<SessionRow, SessionColumn> = {
@@ -319,6 +328,20 @@ export function sessionsList(
     for (const s of onlyListed(ctx, listed))
       if (s.last < win.end && (latest || s.last >= win.start)) rows.push(listedRow(s));
   }
+  // A session another of the list launched is that one's to show.
+  let looking = false;
+  if (!words.length && !whole && listed.launches) {
+    const { launches } = listed;
+    const lately = rows.filter((r) => !brief.has(r.id) && !r.estimated).sort((a, b) => b.lastMs - a.lastMs);
+    looking = launches.want(lately.slice(0, LAUNCHES_LOOKED).map((r) => r.id));
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    rows = rows.filter((r) => {
+      const top = byId.get(launches.topOf(r.id));
+      if (!top) return true;
+      top.launched = { n: (top.launched?.n ?? 0) + 1, cost: (top.launched?.cost ?? 0) + r.cost };
+      return false;
+    });
+  }
   const short = words.length ? [] : rows.filter((r) => brief.has(r.id));
   const folded = !withBrief && !whole && short.length < rows.length;
   if (folded && short.length) rows = rows.filter((r) => !brief.has(r.id));
@@ -340,6 +363,7 @@ export function sessionsList(
       ? { brief: { n: shortNow.length, cost: shortNow.reduce((sum, r) => sum + r.cost, 0), shown: !folded } }
       : {}),
     ...(listed.why ? { why: listed.why } : {}),
+    ...(looking ? { looking } : {}),
   };
 }
 

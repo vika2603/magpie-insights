@@ -106,7 +106,7 @@ const costOf = (of: readonly { cost: number }[]): number => of.reduce((s, x) => 
 export const AGENTS_LISTED = 500;
 
 /** What each agent of the session came to. */
-export function agentsOf(turns: readonly LedgerTurn[]): Omit<SessionAgents, "id"> {
+export function agentsOf(turns: readonly LedgerTurn[]): Pick<SessionAgents, "agents" | "rest"> {
   const main: LedgerTurn[] = [];
   const subagents = new Map<string, LedgerTurn[]>();
   for (const x of turns) {

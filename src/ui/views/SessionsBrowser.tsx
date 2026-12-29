@@ -5,6 +5,7 @@ import { t } from "../../shared/i18n";
 import { type NoTextReason, termsOf } from "../../shared/session";
 import type { IndexProgress, SessionPassage, SessionRow, SessionsData } from "../../shared/views";
 import { CardNote, ErrCount, HitRate } from "../components/Primitives";
+import { launchedText } from "../components/SessionAgents";
 import { folderName, sessionName } from "../components/SessionHead";
 import { EmptyRow, SortTh, sortedBy, TableScroll } from "../components/Table";
 import type { SessionPlace } from "../components/useSession";
@@ -70,6 +71,7 @@ function SessionFacts({ s, dated }: { s: SessionRow; dated: boolean }) {
     ["", key],
     ["as-agent", agent],
     ["as-folder", s.title && folderName(s.folder)],
+    ["launched", s.launched && launchedText(s.launched)],
   ].filter(([, text]) => text);
   return (
     <div className="sess-facts">
@@ -84,6 +86,7 @@ function SessionFacts({ s, dated }: { s: SessionRow; dated: boolean }) {
       <span className="narrow">
         {agent && `${agent} · `}
         <LastActive s={s} dated={dated} />
+        {s.launched && ` · ${launchedText(s.launched)}`}
       </span>
     </div>
   );

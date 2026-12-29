@@ -6,11 +6,10 @@ import { requestsText } from "../../shared/causes";
 import { t } from "../../shared/i18n";
 import { isTalkId, type SessionHead } from "../../shared/session";
 import { fmtCount, fmtDuration, fmtMoney, fmtPct, fmtSpan } from "../format";
-import { CloseIcon, ExpandCaret, MoreIcon, SearchIcon, SparkleIcon } from "./Icons";
+import { ArrowLeftIcon, CloseIcon, MoreIcon, SearchIcon, SparkleIcon } from "./Icons";
 import { MenuItem, MenuPop } from "./Menu";
 import { imeKey } from "./Primitives";
-import { AgentsList, subagentsText } from "./SessionAgents";
-import { useKeptOpen } from "./SessionParts";
+import { launchedText, subagentsText } from "./SessionAgents";
 
 /** What the list tells of a session, which its head shows until the session is read. */
 export interface SessionNamed {
@@ -54,6 +53,8 @@ export interface SessionActions {
   onClose: () => void;
   /** Shows the session's requests in the request log, or those of one subagent. */
   onRecords: (head: SessionHead, subagent?: string) => void;
+  /** Opens another session in this one's place. */
+  onSession: (id: string) => void;
   onAskAi: (prompt: string) => void;
   onCopy: (text: string, btn: HTMLElement | null, what: string) => void;
 }
@@ -121,7 +122,7 @@ function FindRow({ find, focus }: { find: SessionFind; focus: boolean }) {
   );
 }
 
-interface SessionTopProps extends Omit<SessionActions, "onRecords"> {
+interface SessionTopProps extends Omit<SessionActions, "onRecords" | "onSession"> {
   named: SessionNamed;
   /** After the title. */
   children?: ReactNode;
@@ -229,17 +230,16 @@ export function SessionTop({ named, head, find, children, onClose, onAskAi, onCo
   );
 }
 
-interface SessionAboutProps extends Pick<SessionActions, "onRecords"> {
+interface SessionAboutProps extends Pick<SessionActions, "onRecords" | "onSession"> {
   named: SessionNamed;
   /** Null until the session is read. */
   head: SessionHead | null;
-  /** The page reaches Insights only by loading again, so nothing more can be read of the session. */
-  nav: boolean;
+  /** Shows its agents; null where they cannot be read. */
+  onAgents: (() => void) | null;
 }
 
 /** Who ran the session, where and when, and what the whole of it came to. */
-export function SessionAbout({ named, head, nav, onRecords }: SessionAboutProps) {
-  const [open, toggle] = useKeptOpen("agents");
+export function SessionAbout({ named, head, onAgents, onRecords, onSession }: SessionAboutProps) {
   const { title, agent, folder } = readOr(named, head);
   const models = head?.models ?? [];
   const facts = [
@@ -251,8 +251,24 @@ export function SessionAbout({ named, head, nav, onRecords }: SessionAboutProps)
     head && fmtSpan(head.first, head.last),
     head && head.durationMs > 0 && fmtDuration(head.durationMs),
   ].filter(Boolean);
+  const kin = head && [
+    head.subagents && subagentsText(head.subagents, head.cost),
+    head.launched && launchedText(head.launched),
+  ];
+  const parent = head?.parent;
   return (
     <div className="sp-head">
+      {parent && (
+        <button
+          type="button"
+          className="text sp-parent"
+          title={t("The session that launched this one")}
+          onClick={() => onSession(parent.id)}
+        >
+          <ArrowLeftIcon />
+          <span>{parent.title || parent.id.slice(0, 8)}</span>
+        </button>
+      )}
       <p className="sp-facts">
         {facts.map((x, i) => (
           // The facts keep their places as the head comes in.
@@ -261,27 +277,20 @@ export function SessionAbout({ named, head, nav, onRecords }: SessionAboutProps)
       </p>
       <p className="sp-figs">
         {head && <Figures head={head} onRecords={isTalkId(named.id) ? null : () => onRecords(head)} />}
-        {head?.subagents && (
-          <span>
-            {nav ? (
-              subagentsText(head.subagents, head.cost)
-            ) : (
-              <button
-                type="button"
-                className="inline-link"
-                title={t("What the main agent and each subagent cost")}
-                aria-expanded={open}
-                onClick={toggle}
-              >
-                {subagentsText(head.subagents, head.cost)} <ExpandCaret open={open} />
-              </button>
-            )}
-          </span>
-        )}
+        {kin
+          ?.filter((x) => x !== undefined)
+          .map((text) => (
+            <span key={text}>
+              {onAgents ? (
+                <button type="button" className="inline-link" onClick={onAgents}>
+                  {text}
+                </button>
+              ) : (
+                text
+              )}
+            </span>
+          ))}
       </p>
-      {head?.subagents && open && !nav && (
-        <AgentsList id={named.id} head={head} onRecords={(subagent) => onRecords(head, subagent)} />
-      )}
     </div>
   );
 }

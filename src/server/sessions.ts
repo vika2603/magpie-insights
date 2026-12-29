@@ -14,6 +14,7 @@ import type {
   NoTextReason,
   SessionAgents,
   SessionHead,
+  SessionLaunched,
   SessionMark,
   SessionPage,
   SessionPart,
@@ -28,6 +29,7 @@ import type { RawPart, RawRecord, ReadOptions } from "./recorded.ts";
 import { RecordingIndex, recordingOn } from "./recordings.ts";
 import { type Asked, type AskedReader, createAskedReader, ownWords } from "./sessions/asked.ts";
 import { createExchangeReader, type ExchangeAnswer, type NamedRequest } from "./sessions/exchangeReader.ts";
+import type { Launches } from "./sessions/launched.ts";
 import type {
   Answer as MagpieAnswer,
   MagpieSession,
@@ -35,6 +37,7 @@ import type {
   ReadWhat,
   SessionText,
 } from "./sessions/magpie.ts";
+import type { Ids } from "./sessions/names.ts";
 import { bytesOf, capPage, fitParts, MAX_ANSWER_BYTES, partOf, str } from "./sessions/parts.ts";
 import {
   type JoinCache,
@@ -106,6 +109,9 @@ export interface SessionReaderOptions {
   sources: Pick<SessionSources, "recordings" | "settingsFile">;
   /** The index of the recordings, when others read them too. */
   index?: RecordingIndex;
+  launches?: Launches;
+  /** Has sessions and subagents named; whether a name of one of them may follow shortly. */
+  name?: (ids: Ids) => boolean;
 }
 
 type Failure = { status: number; body: { error: string; code?: string } };
@@ -246,6 +252,24 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
   const readAsked = o.asked ?? createAskedReader();
   const { talks } = o;
 
+  /** What a session is called, where conversations are shown. */
+  const titleOf = (id: string): string => {
+    if (!o.showText()) return "";
+    const listed = o.sessions.kept().find((x) => x.id === id)?.title;
+    return listed || o.chatTitle?.(id) || talks?.get(id)?.opened || o.ledger().titles.sessions.get(id) || "";
+  };
+
+  /** The sessions `id` launched, with what each came to. */
+  const launchedBy = (ledger: Ledger, id: string): SessionLaunched[] =>
+    (o.launches?.under(id) ?? [])
+      .flatMap((x): SessionLaunched[] => {
+        const turns = sessionTurns(ledger, x);
+        if (!turns.length) return [];
+        const { agent, first, calls, cost } = headOf(turns, "");
+        return [{ id: x, title: titleOf(x), agent, t: first, requests: calls, cost }];
+      })
+      .sort((a, b) => b.cost - a.cost);
+
   /** Every request of a session, or of a conversation whose requests name none. */
   const turnsOf = async (ledger: Ledger, id: string): Promise<LedgerTurn[]> => {
     if (!talks || !isTalkId(id)) return sessionTurns(ledger, id);
@@ -374,8 +398,17 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       if (!turns.length && listed) return listedHead(listed, agentNames(ledger)(listed.agent), ledger.clock);
       const folder = ledger.folders.get(id) || (listed ? folderName(listed.cwd) : "");
       const head = headOf(turns, folder);
-      if (listed) return { ...head, title: listed.title, cwd: listed.cwd, resume: listed.resume };
-      return o.showText() ? { ...head, title: o.chatTitle?.(id) || talks?.get(id)?.opened || "" } : head;
+      const launched = launchedBy(ledger, id);
+      const parent = o.launches?.topOf(id);
+      const kin = {
+        ...(launched.length
+          ? { launched: { n: launched.length, cost: launched.reduce((sum, x) => sum + x.cost, 0) } }
+          : {}),
+        ...(parent ? { parent: { id: parent, title: titleOf(parent) } } : {}),
+      };
+      if (listed)
+        return { ...head, ...kin, title: listed.title || titleOf(id), cwd: listed.cwd, resume: listed.resume };
+      return { ...head, ...kin, title: titleOf(id) };
     };
     const base = (source: SessionSource, listed?: MagpieSession) => ({
       id,
@@ -408,12 +441,13 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     }
 
     const timeline = (why?: NoTextReason, listed?: MagpieSession): Answer => {
-      const total = turns.length;
+      const own = agent ? turns.filter((x) => x.subagent === agent) : turns;
+      const total = own.length;
       if (!total && !listed) return unknown;
       let first = from ?? 0;
       const time = Date.parse(q.get("time") || "");
       if (from === null && time > 0) {
-        first = turns.findIndex((x) => x.time >= time);
+        first = own.findIndex((x) => x.time >= time);
         if (first < 0) first = Math.max(0, total - 1);
       }
       const end = before !== null ? Math.min(before, total) : Math.min(total, first + TIMELINE_PAGE);
@@ -422,7 +456,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
         ...base("timeline", listed),
         ...(why ? { why } : {}),
         parts: [],
-        turns: turns.slice(start, end).map(sent),
+        turns: own.slice(start, end).map(sent),
         start,
         next: end < total ? end : null,
         total,
@@ -501,6 +535,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       const page: SessionPage = { ...base("recording"), ...rec };
       return { status: 200, body: capPage(page, before === null) };
     }
+    if (agent && !rec) return timeline("unkept");
     if (want === "recording")
       return {
         status: rec ? 502 : 404,
@@ -533,7 +568,17 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     const of = agentsOf(await turnsOf(ledger, id));
     const s = o.showText() ? await listedAs(id) : undefined;
     const tasks = s && (await readTasks(s.agent, s.file, new Set(of.agents.map((x) => x.id))));
-    return { status: 200, body: { id, ...of, agents: of.agents.map((x) => ({ ...x, ...tasks?.get(x.id) })) } };
+    const launched = launchedBy(ledger, id);
+    const { subagents: names } = ledger.titles;
+    const agents = of.agents.map((x) => {
+      const task = o.showText() ? names.get(x.id) : undefined;
+      return { ...x, ...(task ? { task } : {}), ...tasks?.get(x.id) };
+    });
+    const naming = o.name?.({
+      sessions: launched.filter((x) => !x.title).map((x) => x.id),
+      subagents: agents.filter((x) => x.id && !x.task).map((x) => x.id),
+    });
+    return { status: 200, body: { id, ...of, agents, launched, ...(naming ? { naming } : {}) } };
   };
 
   const mark: SessionReader["mark"] = async (q) => {

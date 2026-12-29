@@ -1,6 +1,6 @@
-// The parts of a session's conversation as the rows its panel draws: a tool call with its result, and the steps between
-// two messages folded into one.
-import type { SessionPart, SessionTurn } from "../../shared/session";
+// The parts of a session's conversation as the rows its panel draws: a tool call with its result, and what lies between
+// two messages folded into one: the steps, what the agent put before a message, and the subagents started together.
+import { type SessionPart, type SessionTurn, SUMMARY_NAME } from "../../shared/session.ts";
 
 /** Text past this length shows its start until opened. */
 export const LONG_CHARS = 1500;
@@ -95,27 +95,50 @@ export function showsPlace({ part, result }: Row, { at, question }: Place): bool
   return !part.midTurn && (part.at === at || result?.at === at);
 }
 
-/** A row on its own, or the steps from one message to the next: tool calls and thinking. */
-export type Item = { key: string; row: Row } | { key: string; steps: Row[] };
+/** What an agent puts in the user's place around what they said: its instructions and where it runs. */
+const INSTRUCTIONS =
+  /(?:# AGENTS\.md instructions[^\n]*\s*)?<(system-reminder|environment_context|user_instructions|skills_instructions|INSTRUCTIONS)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/g;
+
+/** A user's message as they wrote it, and what the agent put around it. */
+export function splitMessage(text: string): { own: string; put: string } {
+  const put = [...text.matchAll(INSTRUCTIONS)].map((m) => m[0]);
+  return put.length ? { own: text.replace(INSTRUCTIONS, "").trim(), put: put.join("\n\n") } : { own: text, put: "" };
+}
+
+/** Whether a part is what the agent sends of its own: its prompt, its tools, its instructions. */
+export const isContext = (p: SessionPart): boolean =>
+  (p.kind === "context" && p.name !== SUMMARY_NAME) ||
+  p.role === "system" ||
+  (p.role === "user" && p.kind === "text" && splitMessage(p.text).own === "" && p.text !== "");
+
+export type Run = "steps" | "contexts" | "subagents";
+/** A row on its own, or a run of rows of a kind: tool calls and thinking, contexts, or subagents. */
+export type Item = { key: string; row: Row } | { key: string; run: Run; rows: Row[] };
 
 const STEPS = new Set(["tool_use", "tool_result", "thinking"]);
 
-/** The rows with each run of steps as one item; a step alone stays a row. */
-export function foldSteps(rows: readonly Row[]): Item[] {
+function runOf(p: SessionPart): Run | null {
+  if (STEPS.has(p.kind)) return "steps";
+  if (p.kind === "subagent") return "subagents";
+  return isContext(p) ? "contexts" : null;
+}
+
+/** The rows with each run of a kind as one item; one alone stays a row. */
+export function foldRuns(rows: readonly Row[]): Item[] {
   const out: Item[] = [];
-  let run: Row[] = [];
+  let run: Run | null = null;
+  let held: Row[] = [];
   const end = (): void => {
-    if (run.length > 1) out.push({ key: `steps:${run[0].key}`, steps: run });
-    else if (run.length) out.push({ key: run[0].key, row: run[0] });
-    run = [];
+    if (run && held.length > 1) out.push({ key: `${run}:${held[0].key}`, run, rows: held });
+    else if (held.length) out.push({ key: held[0].key, row: held[0] });
+    held = [];
   };
   for (const row of rows) {
-    if (STEPS.has(row.part.kind)) {
-      run.push(row);
-      continue;
-    }
-    end();
-    out.push({ key: row.key, row });
+    const of = runOf(row.part);
+    if (!of || of !== run) end();
+    run = of;
+    if (of) held.push(row);
+    else out.push({ key: row.key, row });
   }
   end();
   return out;

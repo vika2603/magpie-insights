@@ -607,6 +607,8 @@ export interface SessionRow {
   estimated?: true;
   /** Its last activity was before the picked range, which only the list by recent activity goes past. */
   earlier?: true;
+  /** The sessions it launched, which the list leaves to it, and what they came to in the same time. */
+  launched?: { n: number; cost: number };
   /** For a search whose words were said in it. */
   passage?: SessionPassage;
 }
@@ -770,6 +772,8 @@ export interface SessionsData extends RequestsBase {
   sessions: SessionRow[];
   /** The range's sessions of a request or two, which the list has only when `shown`. */
   brief?: { n: number; cost: number; shown: boolean };
+  /** Which of them launched others is still being looked for; the view is then asked for again (PageState.partial). */
+  looking?: boolean;
   /** Why the sessions have no titles, and those without requests in the ledger are missing unless it is "off". */
   why?: NoTextReason;
   /**

@@ -158,7 +158,7 @@ export async function build(
         names,
         sessions,
       });
-      partial = d.mode === "sessions" && Boolean(d.said?.indexing);
+      partial = d.mode === "sessions" && Boolean(d.said?.indexing || d.looking);
       data = d;
       break;
     }

@@ -108,19 +108,78 @@
   color: var(--red-ink);
 }
 
+.sp-parent {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  margin-left: -4px;
+  font-size: 12px;
+}
+.sp-parent > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- A subagent's conversation, in place of its session's ---- */
+.sp-sub {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.sp-sub-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px 7px 14px;
+  border-bottom: 1px solid var(--line-2);
+  font-size: 12px;
+  color: var(--muted);
+}
+.sp-sub-top > * {
+  flex: none;
+}
+.sp-sub-top > .text {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sp-sub-top > :is(b, span) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sp-sub-top > b {
+  font-weight: calc(600 + var(--ui-shift, 0));
+  color: var(--fg);
+}
+.sp-sub-top > span {
+  flex-shrink: 4;
+}
+.sp-sub-top > :last-child {
+  margin-left: auto;
+}
+
 /* ---- What each agent of the session cost ---- */
 .sp-agents {
-  max-height: min(340px, 45vh);
-  margin: 8px 0 2px;
+  gap: 0;
+  max-width: 900px;
+}
+.sp-agents > ul {
+  margin: 0;
   padding: 0;
   list-style: none;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  border: 1px solid var(--line-2);
-  border-radius: 8px;
 }
-.sp-agents > li + li {
-  border-top: 1px solid var(--line-2);
+.sp-agents-of {
+  margin: 18px 10px 4px;
+  font-size: 12px;
+  font-weight: calc(600 + var(--ui-shift, 0));
+  color: var(--fg-2);
 }
 .sp-agent {
   display: grid;
@@ -128,8 +187,9 @@
   gap: 1px 12px;
   box-sizing: border-box;
   width: 100%;
-  padding: 6px 10px;
+  padding: 7px 10px;
   border: 0;
+  border-radius: 7px;
   background: none;
   font: inherit;
   font-size: 12px;
@@ -150,6 +210,11 @@ button.sp-agent:hover {
 }
 .sp-agent > :nth-child(2n) {
   text-align: right;
+}
+.sp-agent-more {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sp-agent-name {
   overflow: hidden;
@@ -391,6 +456,10 @@ button.sp-agent:hover {
   font-weight: 500;
   color: var(--fg-2);
 }
+.sp-sent > :last-child {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
 .sp-fold.tool .sp-fold-line b {
   font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
   font-size: 11.5px;
@@ -468,13 +537,6 @@ button.sp-agent:hover {
   background-color: color-mix(in srgb, var(--accent) 32%, transparent);
   color: var(--fg);
 }
-/* A subagent's conversation opens inside its parent's, one step in */
-.sp.nested {
-  padding: 4px 0 0;
-}
-.sp-fold.subagent > .sp-fold-body {
-  gap: 0;
-}
 .sp-chip {
   display: inline-block;
   padding: 1px 8px;
@@ -514,6 +576,11 @@ button.sp-agent:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 10px;
+}
+.sp-reading {
+  line-height: 28px;
+  font-size: 12px;
+  color: var(--muted);
 }
 .sp-awaited {
   display: grid;

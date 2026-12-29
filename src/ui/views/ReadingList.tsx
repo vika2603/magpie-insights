@@ -249,7 +249,7 @@ export function ReadingList({
             place={place}
             given={given?.id === sid && givenAt === openKey ? given : undefined}
             named={named}
-            actions={{ onClose: close, onRecords, onAskAi, onCopy }}
+            actions={{ onClose: close, onRecords, onSession: (to) => onGo({ sid: to, st: null }), onAskAi, onCopy }}
             paneRef={paneRef}
           />
         </div>

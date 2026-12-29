@@ -8,7 +8,7 @@ import { formatFilterValue } from "../../shared/filters.ts";
 import type { Ledger, Titles } from "../ledger.ts";
 import type { RawRecord } from "../recorded.ts";
 import { type RecordingIndex, recordingOn } from "../recordings.ts";
-import { EVERY, select } from "../stats.ts";
+import { DIMENSIONS, EVERY, select } from "../stats.ts";
 import { debugLog, maskKeys } from "../util.ts";
 import { ownWords } from "./asked.ts";
 import type { MagpieSession, MagpieSessions } from "./magpie.ts";
@@ -24,17 +24,34 @@ const MAX_NAMES = 5000;
 const SHOWN_CHARS = 28;
 /** Subagents whose tasks are kept, to tell apart those that begin alike, and characters of each. */
 const MAX_TASKS = 500;
+/** Subagents read before their names are given out: a session may have had hundreds. */
+const READ_AT_ONCE = 40;
 const TASK_CHARS = 8000;
 /** How long an id no name was found for is left alone. */
 const RETRY_MS = 10 * 60_000;
+/** Age at which the index of the recordings is good enough for many ids read one after another. */
+const INDEX_AGE_MS = 5000;
 /** How long before and after an agent's first request its recording is looked for among the session's. */
 const NEAR_MS = 60_000;
 
 /** The blocks agents put in the user's place, by their tags' names; one cut short runs to the text's end. */
 const BLOCKS = /<([a-z]+(?:[-_][a-z]+)+)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/g;
 /** What agents send by themselves: a probe of the quota, a warm-up, a summary in place of what was said before. */
-const SENT_ALONE =
-  /^(?:quota|warmup)$|^This session is being continued from a previous conversation|^\[Request interrupted|^# AGENTS\.md/i;
+const SENT_ALONE = new RegExp(
+  [
+    "^(?:quota|warmup)$",
+    "^This session is being continued from a previous conversation",
+    "^\\[Request interrupted",
+    "^\\[SUGGESTION MODE",
+    "^# AGENTS\\.md",
+    "^The user stepped away and is coming back",
+    "^CRITICAL: Respond with TEXT ONLY",
+    "^The following is the user's CLAUDE\\.md",
+    "^<transcript>",
+    "^Err on the side of blocking",
+  ].join("|"),
+  "i",
+);
 /** The line Claude Code's workflow tool puts before a task. */
 const HARNESS = /^\[Workflow harness\b[^\n]*\n/;
 /** Claude Code's own request for a title of the session, around what the user said. */
@@ -46,6 +63,8 @@ export function askedText(said: string): string {
   return !own || SENT_ALONE.test(own) ? "" : maskKeys(own.slice(0, 2 * TASK_CHARS)).slice(0, TASK_CHARS);
 }
 
+/** A line that is only a tag around what follows. */
+const TAG = /^<\/?[a-z][\w-]*>$/i;
 /** A line that only says where the work is, as `Repository: /path` does. */
 const PLACE = /^[\p{L}\d ]{1,30}[:：]\s*[`"']?(?:~?\/|[A-Z]:\\)/u;
 
@@ -60,7 +79,7 @@ export function nameOf(text: string): string {
       .replace(/^[\s#>*-]+/, "")
       .replace(/\s+/g, " ")
       .trim();
-    if (!/[\p{L}\p{N}]/u.test(words)) continue;
+    if (!/[\p{L}\p{N}]/u.test(words) || TAG.test(words)) continue;
     const name = words.length > NAME_CHARS ? `${words.slice(0, NAME_CHARS - 1)}…` : words;
     if (!PLACE.test(words)) return name;
     place ||= name;
@@ -159,17 +178,43 @@ export interface Namer {
   idle(): Promise<void>;
 }
 
-/** Where an id's first row is: its time and its session, with the session's agent. */
-interface Start {
+/** Characters of a first question in which files are looked for. */
+const ASKED_CHARS = 4000;
+
+const TEMPORARY =
+  /\/(?:tmp|var\/folders)\/[^\s"'`\\()<>,;:|]*?([^\s"'`\\()<>,;:|/]+\.[A-Za-z][A-Za-z0-9]{0,5})(?![\w/])/g;
+const PICTURE = /\.(?:png|jpe?g|gif|webp|heic|svg)$/i;
+
+/** The names of the temporary files a text names, in the order it does; pictures are what a user pastes. */
+export const taskFiles = (text: string): string[] => [
+  ...new Set([...text.slice(0, ASKED_CHARS).matchAll(TEMPORARY)].map((m) => m[1]).filter((x) => !PICTURE.test(x))),
+];
+
+/** Paths of a text cut to the names of their files, which a name has no room for. */
+const PATH = /(?:~|\/[\w.@-]+)(?:\/[^\s"'`()<>,;:|/]+)+/g;
+
+/**
+ * What to call a session by what it was asked first: one given its task in a file by the last of the files, where it was
+ * given more than one, as the others are what every session of its kind is given.
+ */
+export function askedName(text: string): string {
+  const files = taskFiles(text.split("\n", 1)[0]);
+  if (files.length > 1) return files[files.length - 1].replace(/\.\w+$/, "");
+  return nameOf(text.replace(PATH, (p) => p.slice(p.lastIndexOf("/") + 1)));
+}
+
+/** Where an id's first row is: its time and its session, with the session's agent and gateway key. */
+export interface Start {
   t: number;
   /** The time of the last row, or of a rollup entry that holds it. */
   last: number;
   session: string;
   agent: string;
+  key: string;
 }
 
 /** The first and last row of each value of `dim` in the ledger. */
-function startsOf(ledger: Ledger, dim: "session" | "subagent", ids: readonly string[]): Map<string, Start> {
+export function startsOf(ledger: Ledger, dim: "session" | "subagent", ids: readonly string[]): Map<string, Start> {
   const out = new Map<string, Start>();
   if (!ids.length) return out;
   const { tb, idx } = select(ledger.rowsFor([]), EVERY, { [dim]: formatFilterValue([...ids], false) });
@@ -178,7 +223,10 @@ function startsOf(ledger: Ledger, dim: "session" | "subagent", ids: readonly str
     const id = tb[dim].at(i);
     const known = out.get(id);
     if (known) known.last = tb.t[i];
-    else out.set(id, { t: tb.t[i], last: tb.t[i], session: tb.session.at(i), agent: tb.agent.at(i) });
+    else {
+      const key = DIMENSIONS.callerKey.id(tb, i);
+      out.set(id, { t: tb.t[i], last: tb.t[i], session: tb.session.at(i), agent: tb.agent.at(i), key });
+    }
   }
   return out;
 }
@@ -234,7 +282,9 @@ export function createNamer(o: NamerOptions): Namer {
     // Recordings begin later than the session where they were turned on, or old days of them dropped, meanwhile.
     for (const at of new Set([t, last])) {
       const near = { start: at - NEAR_MS, end: (subagent ? at : at + DAY) + NEAR_MS };
-      const lines = (await o.index.linesOf(session, [at])).filter((x) => x.time >= near.start && x.time < near.end);
+      const lines = (await o.index.linesOf(session, [at], INDEX_AGE_MS)).filter(
+        (x) => x.time >= near.start && x.time < near.end,
+      );
       if (!lines.length) continue;
       const turns = subagent ? sessionTurns(o.ledger(), session, near) : [];
       await readFirst(lines, turns, subagent, (rec) => {
@@ -261,7 +311,7 @@ export function createNamer(o: NamerOptions): Namer {
     const names = new Map<string, string>();
     for (const [id, start] of own) {
       const { title, text } = await recorded(start, "");
-      const name = title || nameOf(text);
+      const name = title || askedName(text);
       if (name) names.set(id, name);
     }
     const touched = new Set<string>();
@@ -280,10 +330,13 @@ export function createNamer(o: NamerOptions): Namer {
 
   const readQueued = async (): Promise<void> => {
     while (queued.sessions.size || queued.subagents.size) {
-      const now = { sessions: new Set(queued.sessions), subagents: new Set(queued.subagents) };
+      const now = {
+        sessions: new Set(queued.sessions),
+        subagents: new Set([...queued.subagents].slice(0, READ_AT_ONCE)),
+      };
       reading = now;
       queued.sessions.clear();
-      queued.subagents.clear();
+      for (const id of now.subagents) queued.subagents.delete(id);
       try {
         const starts = startsOf(o.ledger(), "subagent", [...now.subagents]);
         // A subagent shows with the session it is of.

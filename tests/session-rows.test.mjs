@@ -2,7 +2,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { termsOf } from "../src/shared/session.ts";
-import { buildRows, foldSteps, showsPlace, toolSummary, toolsOf } from "../src/ui/components/sessionRows.ts";
+import {
+  buildRows,
+  foldRuns,
+  showsPlace,
+  splitMessage,
+  toolSummary,
+  toolsOf,
+} from "../src/ui/components/sessionRows.ts";
 
 const part = (at, role, kind, more = {}) => ({ at, role, kind, text: `${kind} ${at}`, ...more });
 const call = (at, name) => part(at, "assistant", "tool_use", { name });
@@ -45,7 +52,7 @@ test("session rows: a message sent during the reply parts the steps, and leaves 
     without.map((r) => [r.key, r.result?.at]),
   );
   assert.deepEqual(
-    foldSteps(rows).map((x) => ("steps" in x ? x.steps.map((r) => r.part.at) : x.row.part.text)),
+    foldRuns(rows).map((x) => ("run" in x ? x.rows.map((r) => r.part.at) : x.row.part.text)),
     ["text 0", [1, 2], "Mind the wind", "tool_use 5"],
   );
   assert.equal(
@@ -66,17 +73,42 @@ test("session rows: answers name their model at the first and where it changes, 
 test("session rows: the steps between two messages fold into one item, a step alone stays a row", () => {
   const thinking = part(1, "assistant", "thinking");
   const parts = [user(0), thinking, call(2, "mcp__docs__search"), result(3), call(4, "Bash"), result(5), answer(6)];
-  const items = foldSteps(buildRows({ parts: [...parts, call(7, "Bash"), result(8), user(9)] }));
+  const items = foldRuns(buildRows({ parts: [...parts, call(7, "Bash"), result(8), user(9)] }));
   assert.deepEqual(
-    items.map((x) => ("steps" in x ? x.steps.map((r) => r.part.at) : x.row.part.at)),
+    items.map((x) => ("run" in x ? x.rows.map((r) => r.part.at) : x.row.part.at)),
     [0, [1, 2, 4], 6, 7, 9],
   );
-  const { steps } = items[1];
+  const { rows: steps } = items[1];
   assert.deepEqual(toolsOf(steps), [
     { name: "search", n: 1 },
     { name: "Bash", n: 1 },
   ]);
   assert.deepEqual(toolsOf([...steps, steps[2]])[0], { name: "Bash", n: 2 }, "the tool that ran most is first");
+});
+
+test("session rows: what an agent puts before a message and the subagents begun together fold into a line each", () => {
+  const says = (at, text) => ({ at, role: "user", kind: "text", text });
+  const sub = (id) => ({ at: 1, role: "assistant", kind: "subagent", text: "", sub: { id } });
+  const parts = [
+    { at: 0, role: "system", kind: "context", name: "System prompt", text: "rules" },
+    says(0, "<system-reminder>\nthe user's own rules\n</system-reminder>"),
+    says(0, "# AGENTS.md instructions for /work\n\n<INSTRUCTIONS>more\n</INSTRUCTIONS>"),
+    says(0, "<system-reminder>today</system-reminder>\nMend the net"),
+    sub("a"),
+    sub("b"),
+    { at: 1, role: "user", kind: "context", name: "compaction", text: "what was said before" },
+    answer(2),
+    sub("c"),
+  ];
+  assert.deepEqual(
+    foldRuns(buildRows({ parts })).map((x) => ("run" in x ? [x.run, x.rows.length] : x.row.part.kind)),
+    [["contexts", 3], "text", ["subagents", 2], "context", "text", "subagent"],
+  );
+  assert.deepEqual(splitMessage(parts[3].text), {
+    own: "Mend the net",
+    put: "<system-reminder>today</system-reminder>",
+  });
+  assert.deepEqual(splitMessage("Is <b>this</b> bold?"), { own: "Is <b>this</b> bold?", put: "" });
 });
 
 test("session rows: a call's line is the telling part of its input, also of one cut short", () => {

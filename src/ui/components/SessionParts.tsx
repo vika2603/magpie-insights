@@ -1,5 +1,5 @@
 // What a session's conversation is drawn of: the user's messages with what each cost, the model's answers, the steps
-// between them folded into a line, a request's figures and a subagent's fold.
+// between them folded into a line, a request's figures and where a subagent began.
 import type React from "react";
 import type { ReactNode } from "react";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
@@ -15,12 +15,20 @@ import {
 import { fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtMs, fmtTtft } from "../format";
 import { useFoundWords } from "../foundWords";
 import { AccountName } from "./AccountName";
-import { ExpandCaret } from "./Icons";
+import { ArrowRightIcon, ExpandCaret } from "./Icons";
 import { MarkdownView } from "./MarkdownView";
 import { kindLabel, pressable } from "./Primitives";
 import { RequestContent } from "./RequestContent";
-import { SessionPanel } from "./SessionPanel";
-import { LONG_CHARS, type Row, showsPlace, toolSummary, toolsOf } from "./sessionRows";
+import {
+  isContext,
+  LONG_CHARS,
+  type Row,
+  type Run,
+  showsPlace,
+  splitMessage,
+  toolSummary,
+  toolsOf,
+} from "./sessionRows";
 import type { Found } from "./useSession";
 
 /** A tool's input laid out as JSON where it is JSON. */
@@ -34,8 +42,11 @@ function prettyInput(text: string): string {
 
 interface Panel {
   id: string;
-  /** The conversation is a subagent's, in its parent's. */
+  /** The conversation is a subagent's. */
   nested: boolean;
+  /** What a subagent was started to do, once known, and what opens its conversation. */
+  taskOf?: (subagent: string) => string;
+  openAgent?: (subagent: string) => void;
   /** Which folds are open, kept with the panel. */
   open: Set<string>;
   /** Where the words looked for are. */
@@ -173,29 +184,42 @@ function subagentLine(x: SessionSubagent): string {
 /** Tools named in the line of folded steps. */
 const TOOLS_NAMED = 3;
 
-/** The steps from one message to the next: how many, and the tools that ran most. */
-export const StepsRow = memo(function StepsRow({
-  steps,
-  onLoad,
-}: {
-  steps: readonly Row[];
-  onLoad: (ref: string) => void;
-}) {
-  const tools = toolsOf(steps);
+/** Characters of a part, those not shown among them. */
+const charsOf = (p: SessionPart): number => p.text.length + (p.cut || 0) + (p.gone || 0);
+const charsText = (n: number): string => t("{n} {n:character|characters}", { n: fmtCompact(n) });
+
+/** What stands for a run of rows: how many there are, and what tells most of them. */
+function runLine(run: Run, rows: readonly Row[]): { name: string; line: string } {
+  if (run === "contexts") return { name: t("Context"), line: charsText(rows.reduce((n, r) => n + charsOf(r.part), 0)) };
+  if (run === "subagents")
+    return {
+      name: t("{n} {n:subagent|subagents}", { n: fmtCount(rows.length) }),
+      line: fmtMoney(rows.reduce((n, r) => n + (r.part.sub?.cost ?? 0), 0)),
+    };
+  const tools = toolsOf(rows);
   const left = tools.length - TOOLS_NAMED;
   const named = tools.slice(0, TOOLS_NAMED).map((x) => (x.n > 1 ? `${x.name} ${fmtCount(x.n)}` : x.name));
+  return {
+    name: t("{n} steps", { n: fmtCount(rows.length) }),
+    line: [...(tools.length ? named : [t("Thinking")]), ...(left > 0 ? [t("{n} more", { n: left })] : [])].join(" · "),
+  };
+}
+
+/** A run of rows of a kind in one line, which opens to them. */
+export const RunRow = memo(function RunRow({
+  run,
+  rows,
+  onLoad,
+}: {
+  run: Run;
+  rows: readonly Row[];
+  onLoad: (ref: string) => void;
+}) {
   return (
-    <li className="sp-item" data-at={steps[0].part.at}>
-      <FoldRow
-        kind="steps"
-        keyOf={steps.map((r) => `steps:${r.key}`)}
-        name={t("{n} steps", { n: fmtCount(steps.length) })}
-        line={[...(tools.length ? named : [t("Thinking")]), ...(left > 0 ? [t("{n} more", { n: left })] : [])].join(
-          " · ",
-        )}
-      >
+    <li className="sp-item" data-at={rows[0].part.at}>
+      <FoldRow kind={run} keyOf={rows.map((r) => `steps:${r.key}`)} {...runLine(run, rows)}>
         <ol className="sp-steps">
-          {steps.map((row) => (
+          {rows.map((row) => (
             <PartRow key={row.key} row={row} onLoad={onLoad} />
           ))}
         </ol>
@@ -216,6 +240,7 @@ function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void 
   const { part } = row;
   const q = part.question === undefined ? undefined : questions[part.question];
   const who = part.by ? t("Agent {name}", { name: part.by }) : t("You");
+  const { own, put } = splitMessage(part.text);
   return (
     <div className="sp-user">
       <div className="sp-who">
@@ -236,8 +261,13 @@ function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void 
           </button>
         )}
       </div>
-      <LongText className="sp-plain" text={part.text} keyOf={row.key} />
+      <LongText className="sp-plain" text={own} keyOf={row.key} />
       <PartTail part={part} onLoad={onLoad} />
+      {put && (
+        <FoldRow kind="context" keyOf={`${row.key}:put`} name={t("Context")} line={charsText(put.length)}>
+          <div className="sp-plain">{put}</div>
+        </FoldRow>
+      )}
     </div>
   );
 }
@@ -274,19 +304,23 @@ function MoreParts({ part, onLoad }: { part: SessionPart; onLoad: (ref: string) 
   );
 }
 
-/** A subagent's conversation, in a fold where it began. */
-function SubagentRow({ row }: { row: Row }) {
-  const { id } = useContext(PanelCtx);
-  const sub = row.part.sub as SessionSubagent;
+/** Where a subagent began: what it was started to do, which opens its conversation. */
+function SubagentRow({ sub }: { sub: SessionSubagent }) {
+  const { taskOf, openAgent } = useContext(PanelCtx);
+  const task = taskOf?.(sub.id) || sub.id.slice(0, 12);
   return (
-    <FoldRow
-      kind="subagent"
-      keyOf={row.key}
-      name={t("Subagent {id}", { id: sub.id.slice(0, 12) })}
-      line={subagentLine(sub)}
+    <button
+      type="button"
+      className="sp-fold-line sp-sent"
+      title={`${task}\n${subagentLine(sub)}`}
+      disabled={!openAgent}
+      onClick={() => openAgent?.(sub.id)}
     >
-      <SessionPanel id={id} agent={sub.id} />
-    </FoldRow>
+      <ArrowRightIcon />
+      <b>{t("Subagent")}</b>
+      <span className="sp-fold-sum">{task}</span>
+      <span>{fmtMoney(sub.cost)}</span>
+    </button>
   );
 }
 
@@ -298,7 +332,7 @@ export const PartRow = memo(function PartRow({ row, onLoad }: { row: Row; onLoad
   const p = row.part;
   let body: React.ReactNode;
   if (p.kind === "subagent" && p.sub) {
-    body = <SubagentRow row={row} />;
+    body = <SubagentRow sub={p.sub} />;
   } else if (p.kind === "more") {
     body = <MoreParts part={p} onLoad={onLoad} />;
   } else if (p.kind === "tool_use") {
@@ -327,33 +361,24 @@ export const PartRow = memo(function PartRow({ row, onLoad }: { row: Row; onLoad
     );
   } else if (p.kind === "thinking") {
     body = (
-      <FoldRow
-        kind="think"
-        keyOf={row.key}
-        name={t("Thinking")}
-        line={t("{n} {n:character|characters}", { n: fmtCompact(p.text.length + (p.cut || 0)) })}
-      >
+      <FoldRow kind="think" keyOf={row.key} name={t("Thinking")} line={charsText(p.text.length + (p.cut || 0))}>
         <div className="sp-plain">{p.text}</div>
         <PartTail part={p} onLoad={onLoad} />
       </FoldRow>
     );
   } else if (p.role === "user" && STOPPED.test(p.text)) {
     body = <div className="sp-stopped">{t("Stopped by the user")}</div>;
-  } else if (p.kind === "context" || p.role === "system" || (p.role === "user" && COMPACTED.test(p.text))) {
+  } else if (p.kind === "context" || isContext(p) || (p.role === "user" && COMPACTED.test(p.text))) {
     let name = t("Context");
     if (p.name === SUMMARY_NAME) name = t("Summary of the conversation before");
-    else if (p.kind !== "context") name = p.role === "system" ? t("System") : t("Summary of the conversation before");
+    else if (p.role === "system" && p.kind !== "context") name = t("System");
+    else if (COMPACTED.test(p.text)) name = t("Summary of the conversation before");
     body = (
       <FoldRow
         kind="context"
         keyOf={row.key}
         name={name}
-        line={[
-          p.name !== SUMMARY_NAME && p.name,
-          t("{n} {n:character|characters}", { n: fmtCompact(p.text.length + (p.cut || 0) + (p.gone || 0)) }),
-        ]
-          .filter(Boolean)
-          .join(" · ")}
+        line={[p.name !== SUMMARY_NAME && p.name, charsText(charsOf(p))].filter(Boolean).join(" · ")}
       >
         <div className="sp-plain">{p.text}</div>
         <PartTail part={p} onLoad={onLoad} />

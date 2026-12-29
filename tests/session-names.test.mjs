@@ -9,7 +9,7 @@ import { AiStore } from "../src/server/ai/index.ts";
 import { ConfigStore } from "../src/server/config.ts";
 import { createOps } from "../src/server/ops.ts";
 import { RecordingIndex } from "../src/server/recordings.ts";
-import { askedText, createNamer, nameOf, namesOf, saidIn } from "../src/server/sessions/names.ts";
+import { askedName, askedText, createNamer, nameOf, namesOf, saidIn, taskFiles } from "../src/server/sessions/names.ts";
 import { HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 import { recordLine, writeFakeMagpie, writeMagpieSettings } from "./session-fixture.ts";
 
@@ -38,6 +38,9 @@ test("a message is read without what the agent put in it, and what the agent sen
     "This session is being continued from a previous conversation that ran out of context.",
     "# AGENTS.md instructions for /work",
     "<system-reminder>rules</system-reminder>",
+    "[SUGGESTION MODE: Suggest what the user might type next]",
+    "The user stepped away and is coming back. Recap in a sentence.",
+    "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.",
   ])
     assert.equal(askedText(alone), "", alone);
   assert.equal(askedText("The quota page is slow"), "The quota page is slow");
@@ -50,6 +53,19 @@ test("a name is the first line that says something, without its marks and cut to
   assert.equal(nameOf("***\n\n"), "");
   assert.equal(nameOf("x".repeat(200)).length, 80);
   assert.ok(nameOf("x".repeat(200)).endsWith("…"));
+});
+
+test("a session is called by the file its task is in, a path by its file, and a line that is only a tag by nothing", () => {
+  const dir = "/private/tmp/claude-502/s/1/work";
+  assert.deepEqual(taskFiles(`Read ${dir}/common.md first, then ${dir}/mend-net.md. See ${dir}/shot.png and ${dir}`), [
+    "common.md",
+    "mend-net.md",
+  ]);
+  assert.deepEqual(taskFiles("Read /home/ada/boats/plan.md"), [], "a file of the user's own is no task");
+  assert.equal(askedName(`Read ${dir}/common.md first, then ${dir}/mend-net.md.\nWork alone.`), "mend-net");
+  assert.equal(askedName(`Read ${dir}/mend-net.md and do it`), "Read mend-net.md and do it");
+  assert.equal(askedName("Why is /home/ada/boats/src/net.ts slow?"), "Why is net.ts slow?");
+  assert.equal(nameOf("<task>\nMend the net\n</task>"), "Mend the net");
 });
 
 test("a request of Claude Code's for a title gives the title it was answered with, in JSON or plain", () => {

@@ -78,8 +78,9 @@ import { reportCard } from "./reportCard.ts";
 import { requestRoute } from "./requestRoute.ts";
 import { Review } from "./review.ts";
 import { createAskedReader } from "./sessions/asked.ts";
+import { createLaunches } from "./sessions/launched.ts";
 import { createMagpieSessions } from "./sessions/magpie.ts";
-import { createNamer } from "./sessions/names.ts";
+import { createNamer, type Ids } from "./sessions/names.ts";
 import { headOf, sessionTurns } from "./sessions/turns.ts";
 import { UnnamedTalks } from "./sessions/unnamed.ts";
 import { createSessionReader, defaultSessionSources, type SessionSources } from "./sessions.ts";
@@ -410,14 +411,16 @@ export function createOps(options: OpsOptions): Ops {
   const sources = { ...defaultSessionSources(magpieBin), ...options.sessions };
   const sessions = createMagpieSessions({ bin: sources.bin, magpie });
   const chatTitle = (id: string): string => {
-    if (id === REVIEW_CHAT) return t("Automatic review");
-    return id === CARD_CHAT ? t("Report card") : aiStore.titleOf(id);
+    if (id === chatSession(REVIEW_CHAT)) return t("Automatic review");
+    return id === chatSession(CARD_CHAT) ? t("Report card") : aiStore.titleOf(id);
   };
   const talks = new UnnamedTalks({ source: sources, readable: () => showText() && !magpie.remote });
-  const sessionsSource = { sessions, showText, chatTitle, asked: createAskedReader(), talks };
   const index = new RecordingIndex(sources.recordings);
-  const readSession = createSessionReader({ magpie, ledger: () => ledger, sources, index, ...sessionsSource });
   const { settingsFile } = sources;
+  const launches = createLaunches({ ledger: () => ledger, magpie, showText, index, settingsFile });
+  const sessionsSource = { sessions, showText, chatTitle, asked: createAskedReader(), talks, launches };
+  const name = (ids: Ids): boolean => namer.want(ids);
+  const readSession = createSessionReader({ magpie, ledger: () => ledger, sources, index, name, ...sessionsSource });
   const namer = createNamer({ ledger: () => ledger, magpie, sessions, showText, chatTitle, index, settingsFile });
   /** Has the sessions and subagents of a view named; whether a name of one it shows may follow shortly. */
   const nameShown = (view: ViewId, built: ViewState): boolean => {

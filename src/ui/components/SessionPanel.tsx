@@ -1,18 +1,22 @@
 // An open session, in the pane beside the sessions list (views/SessionsBrowser.tsx): its title row, and scrolling under
-// it its head, a strip of its questions by cost, and the conversation, which reads on as its end is neared. Each subagent
-// of a recorded session opens its own conversation in a fold where it began.
-import { type RefObject, useMemo, useRef, useState } from "react";
+// it its head, a strip of its questions by cost, and the conversation, which reads on as its end is neared. Its subagents
+// and its requests have lists of their own beside the conversation, and a subagent's conversation takes the pane until
+// the reader goes back.
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { t } from "../../shared/i18n";
-import type { NoTextReason, SessionPage } from "../../shared/session";
-import { fmtCount } from "../format";
+import type { NoTextReason, SessionAgentCost, SessionPage } from "../../shared/session";
+import { fmtCount, fmtMoney } from "../format";
 import { SegGroup } from "./Controls";
+import { ArrowLeftIcon } from "./Icons";
+import { imeKey } from "./Primitives";
+import { AgentsList, agentFacts, agentName, useAgents } from "./SessionAgents";
 import { Awaited, EarlierButton, goesOn, NewerButton, SessionFoot } from "./SessionFoot";
 import { SessionAbout, type SessionActions, type SessionNamed, SessionTop, sessionName } from "./SessionHead";
-import { PanelCtx, PartRow, StepsRow, TurnRow } from "./SessionParts";
+import { PanelCtx, PartRow, RunRow, TurnRow } from "./SessionParts";
 import { EmptyStrip, hasStrip, QuestionStrip, useQuestionInView } from "./SessionQuestions";
 import { SessionRequests } from "./SessionRequests";
-import { buildRows, foldSteps, type Row } from "./sessionRows";
+import { buildRows, foldRuns, type Row } from "./sessionRows";
 import { SESSION_SCROLL, type SessionPlace, useSession } from "./useSession";
 import "../styles/session.css";
 
@@ -44,9 +48,16 @@ function whyText(why: NoTextReason): string {
   }
 }
 
+/** What a session shows of itself: its conversation, its agents or its requests. */
+type Shows = "said" | "agents" | "requests";
+
+// Kept among the panel's open folds, for Back to give the session as it was left.
+const AGENTS_OPEN = "shows:agents";
+const agentOpen = (subagent: string): string => `agent:${subagent}`;
+
 type SessionPanelProps = {
   id: string;
-  /** A subagent of the session: the panel then shows its recorded requests alone, in its parent's panel. */
+  /** A subagent of the session: the panel then shows its recorded requests alone, in its session's panel. */
   agent?: string;
   place?: SessionPlace;
   /** The session's first page, when the page came with it. */
@@ -62,7 +73,9 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
   const nested = agent !== "";
   const s = useSession({ id, agent, place, given });
   const { view, busy, error, nav, listRef } = s;
-  const [shows, setShows] = useState<"said" | "requests">("said");
+  const [shows, setShows] = useState<Shows>(() => (s.open.has(AGENTS_OPEN) ? "agents" : "said"));
+  /** The subagent whose conversation takes the pane, "" for none. */
+  const [sub, setSub] = useState(() => [...s.open].find((x) => x.startsWith(agentOpen("")))?.slice(6) ?? "");
   /** The time the list of requests starts at, "" for the session's start; null until it is first shown. */
   const [requestsAt, setRequestsAt] = useState<string | null>(null);
   const prevRows = useRef(new Map<string, Row>());
@@ -72,7 +85,7 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
     const { parts, turns } = view;
     const rows = buildRows({ parts, turns, labels: view.head.models.length > 1 }, prevRows.current);
     prevRows.current = new Map(rows.map((x) => [x.key, x]));
-    return foldSteps(rows);
+    return foldRuns(rows);
   }, [view]);
 
   const head = view?.head ?? null;
@@ -86,19 +99,33 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
 
   // The requests of a session whose conversation is not to be had stand in its place.
   const requests = nested || nav || !view || view.source === "timeline" ? 0 : (view.head.calls ?? 0);
+  const agents = nested || nav || !head ? 0 : (head.subagents?.n ?? 0) + (head.launched?.n ?? 0);
+  const agentsRead = useAgents(id, agents > 0);
+  const show = (to: Shows) => {
+    if (to === "agents") s.open.add(AGENTS_OPEN);
+    else s.open.delete(AGENTS_OPEN);
+    openAgent("");
+    setShows(to);
+  };
+  const openAgent = (to: string) => {
+    s.open.delete(agentOpen(sub));
+    if (to) s.open.add(agentOpen(to));
+    setSub(to);
+  };
   const showRequests = (at: string) => {
     setRequestsAt(at);
-    setShows("requests");
+    show("requests");
   };
   const showSaid = (time: string) => {
     const at = Date.parse(time);
     const k = (questions ?? []).filter((q) => Date.parse(q.t) <= at).length - 1;
     // A place is found in a pane that is drawn.
-    flushSync(() => setShows("said"));
+    flushSync(() => show("said"));
     if (k >= 0) goTo(k);
   };
-  const linksRef = useRef({ showRequests, showSaid });
-  linksRef.current = { showRequests, showSaid };
+  const linksRef = useRef({ showRequests, showSaid, openAgent });
+  linksRef.current = { showRequests, showSaid, openAgent };
+  const tasks = useMemo(() => new Map(agentsRead.got?.agents.map((x) => [x.id, x.task ?? ""])), [agentsRead.got]);
   const ctx = useMemo(
     () => ({
       id,
@@ -107,6 +134,8 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
       found: s.found,
       questions: questions ?? [],
       dated,
+      taskOf: (to: string) => tasks.get(to) ?? "",
+      ...(nav ? {} : { openAgent: (to: string) => linksRef.current.openAgent(to) }),
       ...(requests > 0
         ? {
             showRequests: (at: string) => linksRef.current.showRequests(at),
@@ -114,14 +143,21 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
           }
         : {}),
     }),
-    [id, nested, s.open, s.found, questions, dated, requests],
+    [id, nested, nav, s.open, s.found, questions, dated, requests, tasks],
   );
+
+  // The keys go with what takes the pane, and back to where it was opened from.
+  const wasSub = useRef(sub);
+  useEffect(() => {
+    if (wasSub.current && !sub) paneRef?.current?.focus({ preventScroll: true });
+    wasSub.current = sub;
+  }, [sub, paneRef]);
 
   const name = sessionName(named ?? { id, title: head?.title ?? "", agent: head?.agent ?? "", folder: "" });
 
   const conversation = (
     <div
-      className={`sp${nested ? " nested" : ""}`}
+      className="sp"
       role="region"
       aria-label={
         nested
@@ -131,9 +167,17 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
       aria-busy={busy !== ""}
       tabIndex={-1}
     >
-      {named && actions && <SessionAbout named={named} head={head} nav={nav} onRecords={actions.onRecords} />}
+      {named && actions && (
+        <SessionAbout
+          named={named}
+          head={head}
+          onAgents={agents > 0 ? () => show("agents") : null}
+          onRecords={actions.onRecords}
+          onSession={actions.onSession}
+        />
+      )}
 
-      {view?.why && <p className="sp-note">{whyText(view.why)}</p>}
+      {view?.why && <p className="sp-note">{nested ? t("Its conversation was not recorded.") : whyText(view.why)}</p>}
 
       {view &&
         !nested &&
@@ -159,8 +203,8 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
       {view && view.source !== "timeline" && (
         <ol className={`sp-convo${busy === "place" ? " leaving" : ""}`} ref={listRef} key={s.seq}>
           {items.map((x) =>
-            "steps" in x ? (
-              <StepsRow key={x.key} steps={x.steps} onLoad={s.loadPart} />
+            "run" in x ? (
+              <RunRow key={x.key} run={x.run} rows={x.rows} onLoad={s.loadPart} />
             ) : (
               <PartRow key={x.key} row={x.row} onLoad={s.loadPart} />
             ),
@@ -197,12 +241,18 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
         </p>
       )}
 
-      <SessionFoot s={s} nested={nested}>
+      <SessionFoot s={s}>
         {!nested && view && <span className="sp-src">{SOURCE_LABELS[view.source]()}</span>}
       </SessionFoot>
       <NewerButton s={s} />
     </div>
   );
+
+  // What the pane shows takes the keys; the rest stays drawn, each scrolled as it was left.
+  const pane = (of: Shows) => {
+    const on = !sub && shows === of;
+    return { className: SESSION_SCROLL, ref: on ? paneRef : undefined, tabIndex: -1, hidden: !on };
+  };
 
   return (
     <PanelCtx.Provider value={ctx}>
@@ -211,44 +261,101 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
           <SessionTop
             named={named}
             head={head}
-            find={view?.canFind && !nav && shows === "said" ? s.find : null}
+            find={view?.canFind && !nav && shows === "said" && !sub ? s.find : null}
             {...actions}
           >
-            {requests > 0 && (
+            {(requests > 0 || agents > 0) && (
               <SegGroup
                 className="sp-shows"
                 label={t("What to show of the session")}
                 items={[
-                  ["said", t("Conversation")],
-                  ["requests", t("Requests {n}", { n: fmtCount(requests) })],
+                  ["said", t("Conversation")] as const,
+                  ...(agents > 0
+                    ? [["agents", t("Subagents {n}", { n: fmtCount(agents) }), t("Subagents")] as const]
+                    : []),
+                  ...(requests > 0
+                    ? [["requests", t("Requests {n}", { n: fmtCount(requests) }), t("Requests")] as const]
+                    : []),
                 ]}
                 current={shows}
-                onSelect={(to) => (to === "said" ? setShows(to) : showRequests(requestsAt ?? ""))}
+                onSelect={(to) => (to === "requests" ? showRequests(requestsAt ?? "") : show(to))}
               />
             )}
           </SessionTop>
-          <div
-            className={SESSION_SCROLL}
-            ref={shows === "said" ? paneRef : undefined}
-            tabIndex={-1}
-            hidden={shows !== "said"}
-          >
-            {conversation}
-          </div>
+          <div {...pane("said")}>{conversation}</div>
+          {head && agents > 0 && (
+            <div {...pane("agents")}>
+              <AgentsList read={agentsRead} head={head} onAgent={openAgent} onSession={actions.onSession} />
+            </div>
+          )}
           {requestsAt !== null && (
-            <div
-              className={SESSION_SCROLL}
-              ref={shows === "requests" ? paneRef : undefined}
-              tabIndex={-1}
-              hidden={shows !== "requests"}
-            >
+            <div {...pane("requests")}>
               <SessionRequests key={requestsAt} id={id} at={requestsAt} />
             </div>
+          )}
+          {sub && head && (
+            <SubagentPane
+              key={sub}
+              id={id}
+              agent={agentsRead.got?.agents.find((x) => x.id === sub) ?? null}
+              subagent={sub}
+              dated={dated}
+              paneRef={paneRef}
+              onBack={() => openAgent("")}
+              onRecords={() => actions.onRecords(head, sub)}
+            />
           )}
         </>
       ) : (
         conversation
       )}
     </PanelCtx.Provider>
+  );
+}
+
+interface SubagentPaneProps {
+  id: string;
+  subagent: string;
+  /** What it came to; null until that is read. */
+  agent: SessionAgentCost | null;
+  dated: boolean;
+  paneRef?: RefObject<HTMLDivElement | null>;
+  onBack: () => void;
+  onRecords: () => void;
+}
+
+/** A subagent's conversation in its session's pane, under a line that names it and leads back. */
+function SubagentPane({ id, subagent, agent, dated, paneRef, onBack, onRecords }: SubagentPaneProps) {
+  const name = agentName(agent ?? { id: subagent });
+  useEffect(() => paneRef?.current?.focus({ preventScroll: true }), [paneRef]);
+  return (
+    // Esc goes back from wherever in the pane the reader is.
+    <div
+      className="sp-sub"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || e.defaultPrevented || imeKey(e.nativeEvent)) return;
+        e.preventDefault();
+        onBack();
+      }}
+    >
+      <div className="sp-sub-top">
+        <button type="button" className="text" title={t("Back to the session (Esc)")} onClick={onBack}>
+          <ArrowLeftIcon />
+          {t("Back")}
+        </button>
+        <b title={name}>{name}</b>
+        {agent && (
+          <span>
+            {fmtMoney(agent.cost)} · {agentFacts(agent, dated)}
+          </span>
+        )}
+        <button type="button" className="text" onClick={onRecords}>
+          {t("View requests")}
+        </button>
+      </div>
+      <div className={SESSION_SCROLL} ref={paneRef} tabIndex={-1}>
+        <SessionPanel id={id} agent={subagent} />
+      </div>
+    </div>
   );
 }

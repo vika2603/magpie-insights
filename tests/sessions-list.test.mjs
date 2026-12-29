@@ -11,7 +11,7 @@ import { ConfigStore } from "../src/server/config.ts";
 import { withLang } from "../src/server/lang.ts";
 import { createOps } from "../src/server/ops.ts";
 import { createMagpieSessions, passageOf } from "../src/server/sessions/magpie.ts";
-import { SESSION_COLUMNS } from "../src/shared/constants.ts";
+import { CARD_CHAT, REVIEW_CHAT, SESSION_COLUMNS } from "../src/shared/constants.ts";
 import { chatSession } from "../src/shared/session.ts";
 import { nextSort, sortingOf } from "../src/shared/sorting.ts";
 import { atNoon, DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
@@ -377,6 +377,18 @@ test("sessions list: its copy has every session, and the page's document the ope
     assert.equal((await page("view=requests&period=today&sid=nobody")).session, undefined);
     assert.equal((await page("view=usage&period=today&sid=both")).session, undefined);
   }));
+
+test("sessions list: the plugin's own requests go by what they are for", async (t) => {
+  atNoon(t);
+  const own = [REVIEW_CHAT, CARD_CHAT].map(chatSession);
+  const { view } = setup(
+    t,
+    own.map((session, k) => req(Date.now() - HOUR + k, { agent: "magpie-insights", session })),
+    {},
+  );
+  const { sessions } = await withLang("en", () => view("period=today"));
+  assert.deepEqual(sessions.map((x) => x.title).sort(), ["Automatic review", "Report card"]);
+});
 
 test("sessions list: a chat of the assistant is a session under its title, in the list, its records and its panel, unless conversations are hidden", async (t) => {
   atNoon(t);

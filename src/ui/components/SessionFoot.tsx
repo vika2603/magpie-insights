@@ -28,7 +28,7 @@ export function Awaited() {
 /** Whether more follows what is loaded and can be read. */
 export const goesOn = ({ view, nav }: SessionRead): boolean => view !== null && view.next !== null && !nav;
 
-export function SessionFoot({ s, nested, children }: { s: SessionRead; nested: boolean; children?: React.ReactNode }) {
+export function SessionFoot({ s, children }: { s: SessionRead; children?: React.ReactNode }) {
   const { view, busy, error, more } = s;
   const footRef = useRef<HTMLDivElement | null>(null);
   const on = goesOn(s);
@@ -52,20 +52,25 @@ export function SessionFoot({ s, nested, children }: { s: SessionRead; nested: b
 
   if (!view) return null;
   return (
-    <div className={`sp-foot${on && !nested ? " more" : ""}`} ref={footRef}>
+    <div className={`sp-foot${on ? " more" : ""}`} ref={footRef}>
       {on && (
         <div className="sp-next">
-          {error && (
-            <span className="sp-note bad" role="alert">
-              {error}
-            </span>
+          {error ? (
+            <>
+              <span className="sp-note bad" role="alert">
+                {error}
+              </span>
+              <button type="button" className="text action sp-page" onClick={more}>
+                {t("Load more")}
+              </button>
+            </>
+          ) : (
+            // The same between two pages as while one is read: pages may come several a second.
+            <span className="sp-reading">{t("Reading on…")}</span>
           )}
-          <button type="button" className="text action sp-page" disabled={busy !== ""} onClick={more}>
-            {busy === "more" ? t("Reading on…") : t("Load more")}
-          </button>
         </div>
       )}
-      {on && !nested && !error && <Awaited />}
+      {on && !error && <Awaited />}
       {view.next === null && children}
       {s.atWork && (
         <span className="sp-src sp-live">

@@ -979,7 +979,7 @@ export function registerSessionsTests(): void {
     await withQuestions(async () => {
       await openSession("sess-asked-01");
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sp-shows"))`));
-      assert.equal(await evalIn<string>(`${opt(1)}.textContent`), "Requests 30");
+      assert.equal(await evalIn<string>(`${opt(1)}.innerText`), "Requests 30");
       await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".sp-bars > i").length === 30`));
       await evalIn(`${opt(1)}.click()`);
       await waitFor(() => evalIn<boolean>(`${visible(".sp-turn")}.length === 30`));
@@ -1060,15 +1060,37 @@ export function registerSessionsTests(): void {
       await waitFor(async () => (await room()).says === "Reading on…");
       const waits = await room();
       assert.ok(waits.lines > 10 && waits.inView, JSON.stringify(waits));
+      await evalIn(`(() => {
+        window.saidNext = new Set();
+        new MutationObserver(() => window.saidNext.add(document.querySelector(".sp-next")?.textContent ?? "")).observe(
+          document.querySelector(".sp-foot"),
+          { childList: true, subtree: true, characterData: true, attributes: true },
+        );
+      })()`);
       await shot("session-reading-on");
-      fail();
-      await waitFor(async () => /Load more$/.test((await room()).says));
+      // It says so before the page is asked for.
+      await waitFor(async () => {
+        fail();
+        return /Load more$/.test((await room()).says);
+      });
       assert.ok((await room()).inView, "the failure is said where the reader is");
       const rows = await evalIn<number>(`document.querySelectorAll(".sp-item").length`);
       await evalIn(`${named(".sp-next", "Load more")}.click()`);
       await waitFor(async () => (await room()).says === "Reading on…");
-      letGo();
-      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".sp-item").length > ${rows}`));
+      await evalIn(`window.saidNext.clear()`);
+      await waitFor(async () => {
+        letGo();
+        return evalIn<boolean>(`(() => {
+          ${PANE}.scrollTop = ${PANE}.scrollHeight;
+          return document.querySelector(".sp-next") === null;
+        })()`);
+      });
+      assert.deepEqual(
+        await evalIn<string[]>(`[...window.saidNext].filter((x) => x && x !== "Reading on…")`),
+        [],
+        "it says one thing from page to page",
+      );
+      assert.ok((await evalIn<number>(`document.querySelectorAll(".sp-item").length`)) > rows);
     });
     // A question whose page is still being read is marked at once.
     await withQuestions(async () => {
@@ -1135,7 +1157,7 @@ export function registerSessionsTests(): void {
     assert.deepEqual(pageErrors, []);
   });
 
-  test("a session's figures say how many subagents took how much, and open to the main agent and each subagent by its task, which leads to its requests; Back gives the open list back", async () => {
+  test("a session's subagents have a list beside its conversation, by task and cost; each opens in the pane, leads back and to its requests, and Back gives it as it was left", async () => {
     assert.ok(ledger);
     clearErrors();
     const id = "sess-asked-01";
@@ -1164,7 +1186,7 @@ export function registerSessionsTests(): void {
       fs.writeFileSync(file, JSON.stringify({ agentType, description }));
     }
     const list = `document.querySelector(".sp-agents")`;
-    const button = `document.querySelector(".sp-figs [aria-expanded]")`;
+    const button = `document.querySelector(".sp-figs span:last-child > .inline-link")`;
     const filled = () => waitFor(() => evalIn<boolean>(`${list}?.getAttribute("aria-busy") === "false"`));
     try {
       for (const [width, theme] of [
@@ -1173,15 +1195,16 @@ export function registerSessionsTests(): void {
       ] as const) {
         await openSession(id, { width, theme });
         assert.equal(await evalIn<string>(`${button}.textContent.trim()`), "22 subagents $11.00 (85%)");
-        assert.equal(await evalIn<boolean>(`${list} === null`), true);
+        assert.equal(await evalIn<boolean>(`${list}.getClientRects().length === 0`), true);
         await evalIn(`${button}.click()`);
         await filled();
+        await waitFor(() => evalIn<boolean>(`document.getAnimations().every((x) => x.playState !== "running")`));
         const got = await evalIn<{ rows: string[][]; fits: boolean; scrolls: boolean; low: string[] }>(`(() => {
-          const list = ${list};
+          const list = ${list}.parentElement;
           return {
             rows: [...list.querySelectorAll(".sp-agent")].slice(0, 4).map((x) => [...x.children].map((y) => y.textContent)),
             fits: list.scrollWidth <= list.clientWidth && document.documentElement.scrollWidth <= innerWidth,
-            scrolls: list.scrollHeight > list.clientHeight && list.clientHeight <= 340,
+            scrolls: list.scrollHeight > list.clientHeight,
             low: ${LOW_CONTRAST_TEXT},
           };
         })()`);
@@ -1196,7 +1219,7 @@ export function registerSessionsTests(): void {
           ],
         );
         assert.ok(got.rows[1][2].startsWith("Explore · ") && got.rows[1][2].includes(at), got.rows[1][2]);
-        assert.match(got.rows[1][2], / · 2\s+requests · \S+\s+tokens$/);
+        assert.match(got.rows[1][2], / · 2 requests$/);
         assert.deepEqual([got.fits, got.scrolls, got.low], [true, true, []], `${width}`);
         await shot(`session-agents-${width}-${theme}`);
       }
@@ -1204,17 +1227,35 @@ export function registerSessionsTests(): void {
       await openSession(id);
       await evalIn(`${button}.click()`);
       await filled();
-      await evalIn(`${list}.querySelectorAll("button")[0].click()`);
+      const opened = `document.querySelector(".sp-sub-top")`;
+      const openFirst = async () => {
+        await evalIn(`${list}.querySelectorAll("button")[0].click()`);
+        await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".sp-sub .sp-turn").length === 2`));
+      };
+      await openFirst();
+      assert.equal(await evalIn<string>(`${opened}.querySelector("b").textContent`), long);
+      assert.equal(
+        await evalIn<string>(`document.querySelector(".sp-sub .sp-note").textContent`),
+        "Its conversation was not recorded.",
+      );
+      assert.equal(await evalIn<boolean>(`${list}.getClientRects().length === 0`), true);
+      // Esc goes back to the list, and only from there closes the session.
+      await press("Escape");
+      await waitFor(() => evalIn<boolean>(`${opened} === null && ${list}.getClientRects().length === 1`));
+      assert.equal(await param("sid"), id);
+
+      await openFirst();
+      await evalIn(`${named(".sp-sub-top", "View requests")}.click()`);
       await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".view-stage tr.req-row").length === 2`));
       assert.deepEqual(
         [await param("mode"), await param("session"), await param("subagent"), await param("sid")],
         ["records", id, "a1f0", null],
       );
       await evalIn(`document.querySelector('.head-steps [aria-label="Back"]').click()`);
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".sp-sub .sp-turn").length === 2`));
+      await evalIn(`${named(".sp-sub-top", "Back")}.click()`);
       await filled();
-      assert.equal(await evalIn(`${button}.getAttribute("aria-expanded")`), "true");
-      await evalIn(`${button}.click()`);
-      await waitFor(() => evalIn<boolean>(`${list} === null`));
+      assert.equal(await evalIn<boolean>(`${list}.getClientRects().length === 1`), true);
     } finally {
       ledger.drop(askedAt[0], askedAt[0] + 60_000, routeIn(from, from + 30));
       fs.rmSync(path.join(tmpDir, id), { recursive: true, force: true });
@@ -1364,7 +1405,7 @@ export function registerSessionsTests(): void {
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("a recorded session shows its main agent's conversation, a subagent in a fold where it began that opens its own conversation, and a request's further parts on demand", async () => {
+  test("a recorded session shows its main agent's conversation, a subagent in a line where it began that opens its own in the pane, and a request's further parts on demand", async () => {
     assert.ok(ledger);
     clearErrors();
     const { recordLine } = await import("../session-fixture.ts");
@@ -1436,26 +1477,26 @@ export function registerSessionsTests(): void {
     }
     try {
       await openSession("sess-rec-01", { theme: "dark" });
-      const main = `[...document.querySelectorAll(".sp:not(.nested) > .sp-convo > .sp-item")]`;
+      const main = `[...document.querySelectorAll(".sp > .sp-convo > .sp-item")].filter((x) => !x.closest(".sp-sub"))`;
       const items = () =>
         evalIn<string[]>(
           `${main}.map((li) => li.querySelector(".sp-fold-line, .sp-plain, .sp-answer")?.textContent || "")`,
         );
       const first = await items();
       assert.deepEqual(first.slice(0, 3), ["Main question", "Main answer one", "Taskinspect the fixture"]);
+      // It goes by its id until what it was asked is read.
+      await waitFor(async () => (await items())[3] === "SubagentSubagent task$8.00");
       assert.match(
-        first[3],
-        new RegExp(
-          `^Subagent ${sub.slice(0, 12)}2 requests · claude-haiku-5-5 · \\$8\\.00 · \\d\\d:\\d\\d:\\d\\d–\\d\\d:\\d\\d:\\d\\d$`,
-        ),
+        await evalIn<string>(`document.querySelector(".sp-sent").title`),
+        /\n2 requests · claude-haiku-5-5 · \$8\.00 · \d\d:\d\d:\d\d–\d\d:\d\d:\d\d$/,
       );
 
-      // The subagent's own conversation, its tool call paired with its own result.
-      await evalIn(`document.querySelector(".sp-fold.subagent .sp-fold-line").click()`);
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sp.nested .sp-item"))`));
-      await evalIn(`document.querySelector(".sp.nested .sp-fold.tool .sp-fold-line").click()`);
-      const nested = await evalIn<Record<string, unknown>>(`(() => {
-        const n = document.querySelector(".sp.nested");
+      // The subagent's own conversation takes the pane, its tool call paired with its own result.
+      await evalIn(`document.querySelector(".sp-sent").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sp-sub .sp-item"))`));
+      await evalIn(`document.querySelector(".sp-sub .sp-fold.tool .sp-fold-line").click()`);
+      const inPane = await evalIn<Record<string, unknown>>(`(() => {
+        const n = document.querySelector(".sp-sub .sp");
         return {
           label: n.getAttribute("aria-label"),
           head: Boolean(n.querySelector(".sp-head, .sp-find")),
@@ -1463,12 +1504,15 @@ export function registerSessionsTests(): void {
           result: n.querySelectorAll(".sp-fold.tool .sp-pre")[1]?.textContent,
         };
       })()`);
-      assert.deepEqual(nested, {
+      assert.deepEqual(inPane, {
         label: `Conversation of subagent ${sub.slice(0, 12)}`,
         head: false,
         items: ["Subagent task", "Readfixture.txt", "Subagent answer"],
         result: "fixture file body",
       });
+      await shot("session-subagent");
+      await evalIn(`${named(".sp-sub-top", "Back")}.click()`);
+      await waitFor(() => evalIn<boolean>(`document.querySelector(".sp-sub") === null`));
 
       // The main agent's next request, read as the end is near: its Task call gets its result, and the request's parts
       // past the answer's size come on demand.
@@ -1477,12 +1521,10 @@ export function registerSessionsTests(): void {
           `[...document.querySelectorAll(".sp button")].some((b) => /^Show \\d+ more parts$/.test(b.textContent))`,
         ),
       );
-      await evalIn(
-        `document.querySelector(".sp:not(.nested) > .sp-convo > .sp-item .sp-fold.tool .sp-fold-line").click()`,
-      );
+      await evalIn(`document.querySelector(".sp > .sp-convo > .sp-item .sp-fold.tool .sp-fold-line").click()`);
       assert.equal(
         await evalIn<string>(
-          `document.querySelectorAll(".sp:not(.nested) > .sp-convo > .sp-item .sp-fold.tool .sp-pre")[1]?.textContent`,
+          `document.querySelectorAll(".sp > .sp-convo > .sp-item .sp-fold.tool .sp-pre")[1]?.textContent`,
         ),
         "Task finished",
       );
@@ -1498,7 +1540,7 @@ export function registerSessionsTests(): void {
       await waitFor(async () => (await parts()) > shown);
       const after = await parts();
       assert.equal(
-        await evalIn<string>(`document.querySelector(".sp:not(.nested) > .sp-foot").textContent`),
+        await evalIn<string>(`document.querySelector(".sp > .sp-foot").textContent`),
         "From magpie's gateway recording",
       );
       const left = await evalIn<string | null>(

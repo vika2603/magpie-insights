@@ -61,7 +61,7 @@ export function SessionRequests({ id, at }: { id: string; at: string }) {
           </button>
         </p>
       )}
-      <SessionFoot s={s} nested={false} />
+      <SessionFoot s={s} />
       <NewerButton s={s} />
     </div>
   );

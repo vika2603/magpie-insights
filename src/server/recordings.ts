@@ -45,6 +45,9 @@ const jsonString = (v: string | undefined): string | undefined => {
   }
 };
 
+/** Days whose files are kept as last looked at (RecordingIndex.filesOf). */
+const DAYS_KEPT = 4;
+
 /** Day folders are named by UTC date. */
 const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
@@ -62,6 +65,7 @@ export class RecordingIndex {
   private lines = 0;
   private models: string[] = [];
   private modelIds = new Map<string, number>();
+  private looked = new Map<string, { at: number; files: { file: string; idx: FileIndex }[] }>();
   /** Bytes read from the files so far. */
   bytesRead = 0;
 
@@ -75,33 +79,59 @@ export class RecordingIndex {
     return this.lines;
   }
 
-  /** The lines of session `id` in the day folders of the times `times`, oldest first. */
-  async linesOf(id: string, times: readonly number[]): Promise<LineRef[]> {
+  /**
+   * The files of a day, each indexed to its end. A caller that reads for many sessions one after another takes them as
+   * they were up to `maxAge` ms ago, as looking at a few thousand files takes a moment.
+   */
+  private async filesOf(day: string, maxAge: number): Promise<{ file: string; idx: FileIndex }[]> {
+    const had = this.looked.get(day);
+    const at = Date.now();
+    if (had && at - had.at < maxAge) return had.files;
+    const files: { file: string; idx: FileIndex }[] = [];
+    let names: string[];
+    try {
+      names = await fsp.readdir(path.join(this.dir, day));
+    } catch {
+      return files;
+    }
+    for (const name of names.sort()) {
+      const file = path.join(this.dir, day, name, "turns.jsonl");
+      const idx = await this.indexOf(file);
+      if (idx) files.push({ file, idx });
+    }
+    this.looked.delete(day);
+    this.looked.set(day, { at, files });
+    for (const old of [...this.looked.keys()].slice(0, Math.max(0, this.looked.size - DAYS_KEPT)))
+      this.looked.delete(old);
+    return files;
+  }
+
+  /** The lines of every session recorded from `from` to `to`, oldest first; `maxAge` as filesOf takes it. */
+  async linesIn(from: number, to: number, maxAge = 0): Promise<(LineRef & { session: string })[]> {
+    const out: (LineRef & { session: string })[] = [];
+    for (const day of new Set([utcDay(from), utcDay(to)]))
+      for (const { file, idx } of await this.filesOf(day, maxAge))
+        for (const [session, refs] of idx.sessions)
+          for (let k = 0; k < refs.length; k += FIELDS)
+            if (refs[k + 2] >= from && refs[k + 2] <= to) out.push({ ...this.lineAt(file, refs, k), session });
+    return out.sort((a, b) => a.time - b.time);
+  }
+
+  private lineAt(file: string, refs: readonly number[], k: number): LineRef {
+    return { file, start: refs[k], end: refs[k + 1], time: refs[k + 2], model: this.models[refs[k + 3]] ?? "" };
+  }
+
+  /** The lines of session `id` in the day folders of the times `times`, oldest first; `maxAge` as filesOf takes it. */
+  async linesOf(id: string, times: readonly number[], maxAge = 0): Promise<LineRef[]> {
     const days = new Set<string>();
     // A request may be recorded a moment before the ledger's time for it, across midnight.
     for (const x of times) for (const d of [x - 120_000, x, x + 120_000]) days.add(utcDay(d));
     const out: LineRef[] = [];
-    for (const day of [...days].sort()) {
-      let names: string[];
-      try {
-        names = await fsp.readdir(path.join(this.dir, day));
-      } catch {
-        continue;
+    for (const day of [...days].sort())
+      for (const { file, idx } of await this.filesOf(day, maxAge)) {
+        const refs = idx.sessions.get(id) ?? [];
+        for (let k = 0; k < refs.length; k += FIELDS) out.push(this.lineAt(file, refs, k));
       }
-      for (const name of names.sort()) {
-        const file = path.join(this.dir, day, name, "turns.jsonl");
-        const refs = (await this.indexOf(file))?.sessions.get(id);
-        if (!refs) continue;
-        for (let k = 0; k < refs.length; k += FIELDS)
-          out.push({
-            file,
-            start: refs[k],
-            end: refs[k + 1],
-            time: refs[k + 2],
-            model: this.models[refs[k + 3]] ?? "",
-          });
-      }
-    }
     return out.sort((a, b) => a.time - b.time || a.file.localeCompare(b.file) || a.start - b.start);
   }
 
