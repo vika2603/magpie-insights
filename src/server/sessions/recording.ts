@@ -7,6 +7,7 @@ import { type PartShape, type RawPart, type RawRecord, type ReadOptions, readRec
 import { type LineRef, type RecordingIndex, recordingOn } from "../recordings.ts";
 import { safeErrorMessage } from "../util.ts";
 import { FULL_CHARS, MASK_MARGIN, PART_CHARS, partOf, str } from "./parts.ts";
+import { isReplayed, Replays } from "./replay.ts";
 import { type LedgerTurn, modelsByCost, sent } from "./turns.ts";
 
 /** Characters of text the recorded requests of a page hold; the one that goes over them is still read. */
@@ -281,8 +282,8 @@ export interface RecordedPage {
 
 /**
  * Recorded requests from position `from` on, or those before `before`, as many as PAGE_CHARS holds, with the marks of
- * the subagents that began among them. A context part the same as the one of its name before it is left out, and so is
- * a reminder of Claude Code's already given: the agent sends them with every request.
+ * the subagents that began among them. What an agent sends with every request is given once: the conversation so far
+ * (replay.ts), a context part the same as the one of its name before it, and Claude Code's reminders.
  */
 export async function recordedPage(
   { lines, joins, doubts, marks }: AgentLines,
@@ -291,24 +292,27 @@ export async function recordedPage(
   const reader = new LineReader();
   try {
     const total = lines.length;
-    const records = new Map<number, RawRecord | null>();
+    const records = new Map<number, { rec: RawRecord | null; to: number }>();
+    const replays = new Replays((k) => reader.record(lines[k]));
     let start: number;
     let end: number;
     // A context is mostly the one before it again, which the page leaves out, so it counts for little here; the
     // answer's size is kept by capPage.
-    const charsOf = (rec: RawRecord | null) =>
-      (rec?.shape || []).reduce(
-        (s: number, p: PartShape) => s + Math.min(p.kind === "context" ? CONTEXT_CHARS : PART_CHARS, p.chars),
-        0,
-      );
+    const charsOf = (p: PartShape): number => Math.min(p.kind === "context" ? CONTEXT_CHARS : PART_CHARS, p.chars);
+    /** Reads request `k` for the page and gives its characters, without those that came with an earlier one. */
+    const take = async (k: number): Promise<number> => {
+      const rec = await replays.record(k);
+      const to = await replays.to(k, rec);
+      records.set(k, { rec, to });
+      const shown = (rec?.shape ?? []).filter((p, i) => p.output || p.kind === "context" || i >= to);
+      return shown.reduce((sum, p) => sum + charsOf(p), 0);
+    };
     if (before !== null) {
       end = Math.min(Math.max(0, before), total);
       start = end;
       let chars = 0;
       while (start > 0 && end - start < RECORDS_PAGE && (start === end || chars < PAGE_CHARS)) {
-        const rec = await reader.record(lines[start - 1]);
-        records.set(start - 1, rec);
-        chars += charsOf(rec);
+        chars += await take(start - 1);
         start--;
       }
     } else {
@@ -316,9 +320,7 @@ export async function recordedPage(
       end = start;
       let chars = 0;
       while (end < total && end - start < RECORDS_PAGE && (end === start || chars < PAGE_CHARS)) {
-        const rec = await reader.record(lines[end]);
-        records.set(end, rec);
-        chars += charsOf(rec);
+        chars += await take(end);
         end++;
       }
     }
@@ -338,7 +340,7 @@ export async function recordedPage(
       return false;
     };
     if (start > 0) {
-      for (const p of (await reader.record(lines[start - 1]))?.parts || []) if (p.ok) seenBefore(p);
+      for (const p of (await replays.record(start - 1))?.parts || []) if (p.ok) seenBefore(p);
     }
     const marksAfter = (r: number) => marks.filter((m) => m.after === r).map((m) => m.part);
     const parts: SessionPart[] = start === 0 ? marksAfter(-1) : [];
@@ -346,7 +348,9 @@ export async function recordedPage(
     for (let r = start; r < end; r++) {
       const turn = joins[r] ?? null;
       if (turn) joined.push(doubts[r] ? { ...sent(turn), uncertain: true } : sent(turn));
-      parts.push(...recordParts(records.get(r) ?? null, r, turn, { skip: seenBefore }), ...marksAfter(r));
+      const { rec, to } = records.get(r) ?? { rec: null, to: 0 };
+      const skip = (raw: RawPart): boolean => isReplayed(raw, to) || seenBefore(raw);
+      parts.push(...recordParts(rec, r, turn, { skip }), ...marksAfter(r));
     }
     return { parts, turns: joined, start, next: end < total ? end : null, total };
   } finally {

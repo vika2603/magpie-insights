@@ -47,6 +47,8 @@ export interface RawRecord {
   stop: string;
   /** Whether the recorder cut the request (its `cut`). */
   cut: boolean;
+  /** Parts besides the system's that stand before the request's own question, where it was cut; 0 where not told. */
+  history: number;
   /** The parts read: all of them, or those of a long line asked for that fit. */
   parts: RawPart[];
   shape: PartShape[];
@@ -95,6 +97,7 @@ export function recordOf(v: unknown): RawRecord | null {
     status: typeof v.status === "number" ? v.status : 0,
     stop: str(v.stop),
     cut: v.cut === true,
+    history: typeof v.history === "number" ? v.history : 0,
     parts,
     shape: parts.map((p) => ({ kind: p.kind, chars: p.text.length, output: p.output })),
     unread: null,
@@ -382,6 +385,7 @@ async function streamRecord(fh: fsp.FileHandle, start: number, end: number, o: R
     status: typeof top.status === "number" ? top.status : 0,
     stop: typeof top.stop === "string" ? top.stop : "",
     cut: top.cut === true,
+    history: typeof top.history === "number" ? top.history : 0,
     parts: read,
     shape: parts.map((p) => ({
       kind: p.kind,

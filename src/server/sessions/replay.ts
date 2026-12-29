@@ -1,0 +1,76 @@
+// What of a recorded request came with an earlier one. Many agents send the whole conversation with every request, and
+// magpie records it each time as far as 64 KiB go: its start, then the new question where there is one, with `history`
+// telling how many parts stand before that (gatewayBoundHistory in magpie's internal/sessions/gateway.go).
+import type { RawPart, RawRecord } from "../recorded.ts";
+
+/** Requests before one among which the one it goes on from is looked for, as others of the session come between. */
+const BACK = 16;
+/** Requests kept as read: a page of them and those before it. */
+const KEPT = 80;
+
+/** Parts of the conversation, which a request replays; thinking is often left out of what is sent again. */
+const isSaid = (p: RawPart): boolean => p.role !== "system" && p.kind !== "thinking";
+
+/** Whether two parts are the same one, either cut at another length by the recorder. */
+function isSame(a: RawPart, b: RawPart): boolean {
+  if (a.role !== b.role || a.kind !== b.kind || a.name !== b.name) return false;
+  if (a.text === b.text) return true;
+  return (a.gone > 0 && b.text.startsWith(a.text)) || (b.gone > 0 && a.text.startsWith(b.text));
+}
+
+/** The index in `rec` before which its conversation is what the requests `before` it already had; 0 when none is. */
+export function replayedTo(rec: RawRecord, before: readonly RawRecord[]): number {
+  const input = rec.parts.filter((p) => !p.output && isSaid(p));
+  let n = 0;
+  let whole = false;
+  for (const prev of before) {
+    const had = prev.parts.filter(isSaid);
+    let m = 0;
+    while (m < input.length && m < had.length && isSame(input[m], had[m])) m++;
+    const all = m > 0 && m === had.length;
+    if (all === whole ? m > n : all) [n, whole] = [m, all];
+  }
+  if (!n) return 0;
+  const past = rec.parts.filter((p) => !p.output && p.role !== "system")[rec.history - 1];
+  if (!whole && past) return Math.max(past.index, input[n - 1].index) + 1;
+  // The same words as before with nothing replayed are asked again, not sent again.
+  if (!whole && !rec.cut && n === input.length) while (n > 0 && input[n - 1].role === "user") n--;
+  return n ? input[n - 1].index + 1 : 0;
+}
+
+/** Tells, for the requests of a session read one after another, what each has of those before it. */
+export class Replays {
+  private readonly read: (k: number) => Promise<RawRecord | null>;
+  private readonly kept = new Map<number, RawRecord | null>();
+
+  constructor(read: (k: number) => Promise<RawRecord | null>) {
+    this.read = read;
+  }
+
+  /** Request `k`, read once while it is among the last ones asked for. */
+  async record(k: number): Promise<RawRecord | null> {
+    const known = this.kept.get(k);
+    if (known !== undefined) return known;
+    const rec = await this.read(k);
+    this.kept.set(k, rec);
+    for (const old of this.kept.keys()) {
+      if (this.kept.size <= KEPT) break;
+      this.kept.delete(old);
+    }
+    return rec;
+  }
+
+  /** The index in request `k`, read as `rec`, before which its conversation came with an earlier request. */
+  async to(k: number, rec: RawRecord | null): Promise<number> {
+    if (!rec || rec.streamed) return 0;
+    const before: RawRecord[] = [];
+    for (let b = k - 1; b >= Math.max(0, k - BACK); b--) {
+      const prev = await this.record(b);
+      if (prev && !prev.streamed) before.push(prev);
+    }
+    return replayedTo(rec, before);
+  }
+}
+
+/** Whether a part of a request replayed up to `to` came with an earlier one. */
+export const isReplayed = (p: RawPart, to: number): boolean => !p.output && p.role !== "system" && p.index < to;

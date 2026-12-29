@@ -718,11 +718,13 @@ test("sessions: a reminder Claude Code sends again with every request is given o
     recordings,
     inputs.map((input, k) => {
       const time = Date.parse(rows[k].t);
-      return { time, line: recordLine({ session: "m1", time, input, output: [] }) };
+      const output = [{ role: "assistant", kind: "text", text: `Knot ${k}` }];
+      return { time, line: recordLine({ session: "m1", time, input, output }) };
     }),
   );
   const read = reader({ ledger: ledgerOf(rows), recordings, settingsFile });
-  const texts = async (q) => (await read(`id=m1&src=recording${q}`)).parts.map((p) => p.text);
+  const texts = async (q) =>
+    (await read(`id=m1&src=recording${q}`)).parts.filter((p) => p.role === "user").map((p) => p.text);
   assert.deepEqual(await texts(""), [rules.text, "Mend the net", "Mend the net"], "the user's own words stay");
   assert.deepEqual(await texts("&from=2"), ["Mend the net"]);
 });

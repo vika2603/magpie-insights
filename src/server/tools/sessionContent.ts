@@ -387,7 +387,7 @@ async function userText(c: Reading, from: number, fromPart = 0): Promise<UserTex
     const start = k === from ? fromPart : 0;
     const rec = await readOn(rs, k, start, USER_TEXT_CHARS + MASK_MARGIN, scan);
     const user: UserText[] = rs
-      .parts(rec, k, { from: start, limit: USER_TEXT_CHARS })
+      .parts(rec, k, { from: start, limit: USER_TEXT_CHARS, skip: await rs.replayed(k, rec) })
       .filter((p) => p.role === "user" && p.kind === "text")
       .map((p) => ({ ...(p.ref ? { ref: p.ref } : {}), text: p.text, ...(p.cut ? { cut: p.cut } : {}) }));
     const head = requestHead(c, k, rec?.stop);
@@ -452,7 +452,7 @@ function passageOf(s: string, at: number, length: number): string {
 
 /**
  * Short passages around the places `words` occur, as one phrase in any case, in any part of the requests from `from`.
- * A context sent again unchanged is searched once.
+ * What is sent again with every request is searched once.
  */
 async function find(c: Reading, words: string, from: number): Promise<FindResult> {
   const { rs } = c;
@@ -479,7 +479,8 @@ async function find(c: Reading, words: string, from: number): Promise<FindResult
     if (rec?.streamed) partly.push(k);
     const found: Hit[] = [];
     let more = 0;
-    for (const p of rs.parts(rec, k, { limit: FIND_CHARS, skip: seenBefore })) {
+    const replayed = await rs.replayed(k, rec);
+    for (const p of rs.parts(rec, k, { limit: FIND_CHARS, skip: (raw) => replayed(raw) || seenBefore(raw) })) {
       re.lastIndex = 0;
       let n = 0;
       for (let m = re.exec(p.text); m; m = re.exec(p.text)) {

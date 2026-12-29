@@ -49,6 +49,7 @@ import {
   recordedPart,
   recordParts,
 } from "./sessions/recording.ts";
+import { isReplayed, Replays } from "./sessions/replay.ts";
 import { readTasks } from "./sessions/subagents.ts";
 import {
   agentsOf,
@@ -153,6 +154,8 @@ export interface RecordedSession {
     k: number,
     o: { from?: number; to?: number; limit: number; skip?: (raw: RawPart) => boolean },
   ): SessionPart[];
+  /** What of request `k`, read as `rec`, came with an earlier request, so that reading on gives it once. */
+  replayed(k: number, rec: RawRecord | null): Promise<(raw: RawPart) => boolean>;
   /** Requests from `from` on, as many as a page of the session panel holds, a context sent again unchanged left out. */
   page(from: number): Promise<RecordedPage>;
   /** The stop reason request `k` notes (recorded.ts readStop); "" when it notes none. */
@@ -292,6 +295,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       if (!all.length) return { why: "none" };
       const doubts = all.map((_, k) => uncertain.has(k));
       const reader = new LineReader();
+      const replays = new Replays((k) => reader.record(all[k]));
       return {
         head: headOf(turns, ledger.folders.get(id) || ""),
         requests: all.map((x, k) => ({
@@ -303,6 +307,10 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
         })),
         read: async (k, ro = {}) => (k >= 0 && k < all.length ? reader.record(all[k], ro) : null),
         parts: (rec, k, po) => recordParts(rec, k, joined[k] ?? null, po),
+        replayed: async (k, rec) => {
+          const to = await replays.to(k, rec);
+          return (raw) => isReplayed(raw, to);
+        },
         page: (from) => recordedPage({ lines: all, joins: joined, doubts, marks: [] }, { from, before: null }),
         stop: async (k) => (k >= 0 && k < all.length ? reader.stop(all[k]) : ""),
         close: () => reader.close(),
