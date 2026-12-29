@@ -614,6 +614,8 @@ export class FingerprintChecks {
     const send = sendFor(check);
     const answers: Answer[] = [];
     const own = account === check.account;
+    /** Asked with Claude Code's own sign-in, past magpie. */
+    const direct = check.via === "claude" && signedIn.has(account);
     let failures = 0;
     let failure: unknown = null;
     let slowest: number | undefined;
@@ -650,7 +652,7 @@ export class FingerprintChecks {
           question,
           model,
           account,
-          check.via === "claude" && signedIn.has(account),
+          direct,
           AbortSignal.any([signal, late.signal, full.signal]),
           (d) => {
             if (own) this.hear(check.id, key, d);
@@ -661,7 +663,7 @@ export class FingerprintChecks {
           if (!full.signal.aborted || signal.aborted) throw e;
           return { text: heard, tokens: 0, session: "" };
         });
-        if (own && session) sessions.set(check.id, (sessions.get(check.id) ?? new Set()).add(session));
+        if (own && session && !direct) sessions.set(check.id, (sessions.get(check.id) ?? new Set()).add(session));
         failures = 0;
         slowest = Math.max(slowest ?? 0, Date.now() - began);
         round.tokens += tokens;

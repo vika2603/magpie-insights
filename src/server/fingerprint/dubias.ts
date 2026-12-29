@@ -1,4 +1,5 @@
 // Dubias (https://github.com/Ikaleio/dubias, MIT).
+
 import fs from "node:fs";
 import path from "node:path";
 import { generateChallenges, loadDetector, parseNumbers } from "lmfpd-sdk";
@@ -10,6 +11,9 @@ import {
   spelled,
   type Verdict,
 } from "../../shared/fingerprint.ts";
+import { msg } from "../../shared/i18n.ts";
+import { TextError } from "../magpie.ts";
+import { debugLog } from "../util.ts";
 import type { Answer, Detector, Library, Question } from "./detector.ts";
 
 type Scorer = Awaited<ReturnType<typeof loadDetector>>;
@@ -132,7 +136,10 @@ export class Dubias implements Detector {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const next = `${this.file}.${process.pid}.new`;
     try {
-      await loadDetector({ cache: next, ttl: NEVER_REFRESH });
+      await loadDetector({ cache: next, ttl: NEVER_REFRESH }).catch((e) => {
+        debugLog("download the reference library", e);
+        throw new TextError(msg("Cannot download the reference library. Check the network and try again."), {}, 502);
+      });
       fs.renameSync(next, this.file);
     } finally {
       fs.rmSync(next, { force: true });
