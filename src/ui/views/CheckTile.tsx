@@ -15,7 +15,6 @@ import { PlusIcon } from "../components/Icons";
 import { fmtAgo, fmtDuration, fmtPct } from "../format";
 import { useTicking } from "../ticker";
 import { CheckDial } from "./CheckDial";
-import { NumberLine } from "./NumberLine";
 
 export const effortName = (effort: string): string => effort || t("Default");
 
@@ -149,7 +148,6 @@ export function CheckTile({
               {c.error}
             </span>
           )}
-          {running && !waits(c) && <NumberLine said={c.heard ?? ""} />}
         </span>
       </label>
       <div className="ck-foot">

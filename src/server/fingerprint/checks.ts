@@ -38,7 +38,6 @@ const MAX_ASKS = 3;
 const AUTO_MOST = 5;
 const AUTO_CLEAR = 3;
 const REFERENCE_MS = 7 * 86_400_000;
-const HEARD_CHARS = 120;
 const CANDIDATES = 5;
 
 interface Reference {
@@ -54,12 +53,6 @@ interface Kept {
   checks: Check[];
   references: Reference[];
   clients: Partial<Record<ClientId, string>>;
-}
-
-interface Hearing {
-  texts: Map<string, string>;
-  followed: string;
-  said: string;
 }
 
 type Send = <T>(task: () => Promise<T>) => Promise<T>;
@@ -146,7 +139,7 @@ export class FingerprintChecks {
   private kept: Kept = { checks: [], references: [], clients: {} };
   private stopper: AbortController | null = null;
   private current: Check[] = [];
-  private readonly hearing = new Map<string, Hearing>();
+  private readonly hearing = new Map<string, Map<string, string>>();
 
   constructor({
     file = "",
@@ -243,15 +236,10 @@ export class FingerprintChecks {
   }
 
   private heard(check: Check): Check {
-    const hearing = this.hearing.get(check.id);
-    if (!hearing || check.state !== "running") return check;
-    const { texts, followed, said } = hearing;
+    const texts = this.hearing.get(check.id);
+    if (!texts?.size || check.state !== "running") return check;
     const now = this.detector(check.detector).habits?.([...texts.values()]);
-    return {
-      ...check,
-      heard: `${said} ${texts.get(followed) ?? ""}`.replace(/\s+/g, " ").trim().slice(-HEARD_CHARS),
-      ...(now ? { habits: now.map((n, i) => n + (check.habits?.[i] ?? 0)) } : {}),
-    };
+    return now ? { ...check, habits: now.map((n, i) => n + (check.habits?.[i] ?? 0)) } : check;
   }
 
   private detector(id: string): Detector {
@@ -385,7 +373,7 @@ export class FingerprintChecks {
 
   private async check(check: Check, run: Run, auto: boolean): Promise<void> {
     const detector = this.detector(check.detector);
-    this.hearing.set(check.id, { texts: new Map(), followed: "", said: "" });
+    this.hearing.set(check.id, new Map());
     await Promise.all(
       check.rounds.filter((r) => r.state === "waiting").map((r) => this.round(detector, check, r, run)),
     );
@@ -512,7 +500,7 @@ export class FingerprintChecks {
       } finally {
         clearInterval(watch);
         round.ended += 1;
-        this.unhear(check.id, key);
+        this.hearing.get(check.id)?.delete(key);
       }
     };
 
@@ -573,20 +561,8 @@ export class FingerprintChecks {
   }
 
   private hear(id: string, key: string, delta: string): void {
-    const hearing = this.hearing.get(id);
-    if (!hearing) return;
-    hearing.texts.set(key, (hearing.texts.get(key) ?? "") + delta);
-    hearing.followed ||= key;
-  }
-
-  private unhear(id: string, key: string): void {
-    const hearing = this.hearing.get(id);
-    if (!hearing) return;
-    if (hearing.followed === key) {
-      hearing.said = `${hearing.said} ${hearing.texts.get(key) ?? ""}`.slice(-HEARD_CHARS);
-      hearing.followed = "";
-    }
-    hearing.texts.delete(key);
+    const texts = this.hearing.get(id);
+    texts?.set(key, (texts.get(key) ?? "") + delta);
   }
 
   private save(): void {

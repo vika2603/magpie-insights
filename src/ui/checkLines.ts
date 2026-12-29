@@ -1,4 +1,4 @@
-// The numbers of a model check as lines: their spread around a circle or along an axis, and one after another.
+// The numbers of a model check as lines: their spread around a circle or along an axis.
 import { useEffect, useRef } from "react";
 import { HABIT_BINS } from "../shared/fingerprint";
 

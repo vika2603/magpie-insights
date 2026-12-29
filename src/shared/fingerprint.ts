@@ -112,7 +112,6 @@ export interface Check {
   rounds: Round[];
   reading?: Reading;
   habits?: number[];
-  heard?: string;
   leads?: string;
   error?: string;
 }

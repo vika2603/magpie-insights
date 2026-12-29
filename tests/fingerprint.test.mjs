@@ -256,7 +256,7 @@ test("a check runs alone, can be stopped, and is stopped rather than running aft
   );
 });
 
-test("while a check runs it tells what the model says and has named so far", async () => {
+test("while a check runs it counts the numbers named so far", async () => {
   const held = [];
   const magpie = {
     accountModels: async () => ACCOUNTS,
@@ -273,19 +273,16 @@ test("while a check runs it tells what the model says and has named so far", asy
   const habits = (replies) => [replies.join(" ").match(/\d+/g)?.length ?? 0];
   const checks = new FingerprintChecks({ magpie, detectors: [detector({ habits })] });
   await checks.start(on({ accounts: ["claude/1"] }));
-  const live = () => {
-    const [c] = checks.live().checks;
-    return [c.heard, c.habits[0]];
-  };
+  const named = () => checks.live().checks[0].habits[0];
   while (held.length < 3) await new Promise((r) => setTimeout(r, 1));
-  assert.deepEqual(live(), ["100,", 3]);
+  assert.equal(named(), 3);
   held[0]();
   await new Promise((r) => setTimeout(r, 1));
-  assert.deepEqual(live(), ["100, 101", 4]);
+  assert.equal(named(), 4);
   held[1]();
   held[2]();
   const [check] = (await ended(checks)).checks;
-  assert.deepEqual([check.habits, "heard" in check, checks.live().running], [[6], false, false]);
+  assert.deepEqual([check.habits, checks.live().running], [[6], false]);
 });
 
 test("a round is added to a check that ended, unless the library changed since", async () => {

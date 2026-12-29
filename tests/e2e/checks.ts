@@ -21,7 +21,7 @@ const open = async (width = 1316) => {
 const chosen = () => evalIn<string[]>(`[...document.querySelectorAll(".ck-chip.on")].map((x) => x.textContent)`);
 
 export function registerChecksTests(): void {
-  test("model checks: a model and the accounts in use are picked from the start, one click checks them, what the model says shows as it comes, and the result stays on the account's tile and among the past checks", async () => {
+  test("model checks: a model and the accounts in use are picked from the start, one click checks them, and the result stays on the account's tile and among the past checks", async () => {
     clearErrors();
     await open();
     assert.deepEqual(
@@ -36,7 +36,7 @@ export function registerChecksTests(): void {
     );
     assert.equal(await evalIn(`document.querySelector(".ck-past")`), null);
     await evalIn(`document.querySelector(".ck-go .cfg-btn-pri").click()`);
-    await waitFor(() => evalIn<boolean>(`Number(document.querySelector(".ck-heard")?.dataset.n) >= 2`));
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ck-dial.running"))`));
     // Nothing can be picked meanwhile, and the check can be stopped.
     assert.deepEqual(
       await evalIn(`[
@@ -49,11 +49,10 @@ export function registerChecksTests(): void {
     await waitFor(() => evalIn<boolean>(`document.querySelector(".ck-tile .ck-score b").textContent === "90"`));
     assert.deepEqual(
       await evalIn(`[
-        document.querySelector(".ck-heard"),
         document.querySelectorAll(".ck-past > li").length,
         document.querySelector(".ck-go .cfg-btn-pri").textContent,
       ]`),
-      [null, 1, "Check"],
+      [1, "Check"],
     );
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
