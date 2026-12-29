@@ -5,25 +5,25 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Insights</title>
 <style>
-  html, body { margin: 0; height: 100%; }
-  body { display: grid; place-items: center; font: 13px/1.5 var(--magpie-font, system-ui, sans-serif); color: var(--magpie-muted, GrayText); }
-  main { display: grid; justify-items: center; gap: 18px; padding: 24px; text-align: center; }
-  svg { width: 72px; height: 72px; overflow: visible; color: var(--magpie-fg, CanvasText); }
+  html, body { margin: 0; }
+  /* By the window, as magpie's base styles give the body a padding once its bridge has run. */
+  #opening { position: fixed; inset: 0; display: grid; align-content: center; justify-items: center; gap: 18px; padding: 24px; text-align: center; font: 13px/1.5 var(--magpie-font, system-ui, sans-serif); color: var(--magpie-muted, GrayText); }
+  #opening svg { width: 72px; height: 72px; overflow: visible; color: var(--magpie-fg, CanvasText); }
   .line { fill: none; stroke: currentColor; stroke-width: 1; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; animation: draw .4s cubic-bezier(.65, 0, .35, 1) both; }
   .tube { animation-duration: .7s; }
   .ring, .leg { animation-delay: .3s; }
   .eye { animation-delay: .5s; animation-duration: .2s; }
   .star { fill: #f5c542; transform-box: fill-box; transform-origin: center; animation: light .5s .7s cubic-bezier(.2, 1.4, .4, 1) backwards, twinkle 2.6s 1.3s ease-in-out infinite; }
-  p { margin: 0; max-width: 46ch; animation: say .4s 1.2s ease-out backwards; }
+  #said { margin: 0; max-width: 46ch; animation: say .4s 1.2s ease-out backwards; }
   @keyframes draw { from { opacity: 0; stroke-dashoffset: 1; } 1% { opacity: 1; } to { stroke-dashoffset: 0; } }
   @keyframes light { from { opacity: 0; transform: scale(.2) rotate(-45deg); } }
   @keyframes twinkle { 50% { opacity: .5; transform: scale(.8); } }
   @keyframes say { from { opacity: 0; transform: translateY(4px); } }
-  @media (prefers-reduced-motion: reduce) { .line, .star, p { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .line, .star, #said { animation: none; } }
 </style>
 </head>
 <body>
-  <main>
+  <main id="opening">
     <svg viewBox="0 0 20 20" aria-hidden="true">
       <path class="line tube" pathLength="1" d="M4.28 10.31 L13.68 3.26 L16.24 7.37 L5.79 12.72 Z"/>
       <path class="line ring" pathLength="1" d="M11.11 5.19 L13.38 8.83"/>

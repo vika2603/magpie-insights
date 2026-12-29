@@ -146,12 +146,10 @@ function scriptTag(name: string): string {
   return `<script src="${name}" onload="this.dataset.ran||this.onerror()" onerror="${inline}"></script>`;
 }
 
-/** Over the page's own styles, which come after it: the boot page's drawing where it was, and finished. */
+/** The drawing goes on finished, as the boot page has drawn it by then. */
 const OPENING_CSS = `
-#app main { position: fixed; inset: 0; align-content: center; font: 13px/1.5 var(--magpie-font, system-ui, sans-serif); color: var(--magpie-muted, GrayText); }
-#app p { margin: 0; }
-#app :is(.line, p) { animation: none; }
-@media (prefers-reduced-motion: no-preference) { #app .star { animation: twinkle 2.6s ease-in-out infinite; } }
+#opening :is(.line, #said) { animation: none; }
+@media (prefers-reduced-motion: no-preference) { #opening .star { animation: twinkle 2.6s ease-in-out infinite; } }
 `;
 
 /**
@@ -160,7 +158,7 @@ const OPENING_CSS = `
  */
 function openingMark(): string {
   const boot = readFileCached("../page/index.html");
-  const [css, drawn] = [/<style>([\s\S]*?)<\/style>/, /<main>[\s\S]*?<\/main>/].map((x) => x.exec(boot));
+  const [css, drawn] = [/<style>([\s\S]*?)<\/style>/, /<main\b[\s\S]*?<\/main>/].map((x) => x.exec(boot));
   if (!css || !drawn) return "";
   const said = drawn[0].replace(/(<p\b[^>]*>)[^<]*/, (_, p: string) => p + t("Opening Insights…"));
   return `<style>${css[1]}${OPENING_CSS}</style>${said}`;
