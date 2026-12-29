@@ -45,10 +45,13 @@ test("a message is read without what the agent put in it, and what the agent sen
     assert.equal(askedText(alone), "", alone);
   assert.equal(askedText("The quota page is slow"), "The quota page is slow");
   assert.equal(
-    askedText("# Files mentioned by the user:\n\n## net.png: /tmp/net.png\n\n## My request for Codex:\nMend the net"),
+    askedText("# Files mentioned by the user:\n\n## net.png: /tmp/net.png\n\n## My request:\nMend the net"),
     "Mend the net",
   );
-  assert.equal(askedText("&lt;task-notification&gt;done&lt;/task-notification&gt;"), "");
+  assert.equal(
+    askedText("<task>\n&lt;task-notification&gt;done&lt;/task-notification&gt;\nMend it"),
+    "<task>\n\nMend it",
+  );
 });
 
 test("a name is the first line that says something, without its marks and cut to length", () => {
@@ -231,6 +234,7 @@ test("a session is not called by what its subagent was asked, but by a recap whe
     ["s3", at + MIN, ["<transcript>", '{"user":"Mend it"}'], ["no"]],
     ...Array.from({ length: 10 }, (_, k) => ["s3", at + (k + 2) * MIN, [], ["Working"]]),
     ["s3", at + 20 * MIN, [recap], ["Mending the nets; the sails are next."]],
+    ["s3", at + 21 * MIN, ["The coordinator sent a message while you were working:\nCome home"], ["Yes"], small],
   ]);
   const own = { agent: "claude", session: "s3", req: "claude/m1" };
   const rows = [

@@ -1,6 +1,6 @@
 // The parts of a session's conversation as the rows its panel draws: a tool call with its result, and what lies between
 // two messages folded into one: the steps, what the agent put before a message, and the subagents started together.
-import { type SessionPart, type SessionTurn, SUMMARY_NAME } from "../../shared/session.ts";
+import { AGENT_ASK, type SessionPart, type SessionTurn, SUMMARY_NAME } from "../../shared/session.ts";
 
 /** Text past this length shows its start until opened. */
 export const LONG_CHARS = 1500;
@@ -105,11 +105,17 @@ export function splitMessage(text: string): { own: string; put: string } {
   return put.length ? { own: text.replace(INSTRUCTIONS, "").trim(), put: put.join("\n\n") } : { own: text, put: "" };
 }
 
-/** Whether a part is what the agent sends of its own: its prompt, its tools, its instructions. */
+/** Whether a message in the user's place has none of their words. */
+function sentAlone(text: string): boolean {
+  const { own } = splitMessage(text);
+  return text !== "" && (own === "" || AGENT_ASK.test(own));
+}
+
+/** Whether a part is what the agent sends of its own: its prompt, its tools, its instructions and asides. */
 export const isContext = (p: SessionPart): boolean =>
   (p.kind === "context" && p.name !== SUMMARY_NAME) ||
   p.role === "system" ||
-  (p.role === "user" && p.kind === "text" && splitMessage(p.text).own === "" && p.text !== "");
+  (p.role === "user" && p.kind === "text" && sentAlone(p.text));
 
 export type Run = "steps" | "contexts" | "subagents";
 /** A row on its own, or a run of rows of a kind: tool calls and thinking, contexts, or subagents. */
@@ -123,7 +129,7 @@ function runOf(p: SessionPart): Run | null {
   return isContext(p) ? "contexts" : null;
 }
 
-/** The rows with each run of a kind as one item; one alone stays a row. */
+/** The rows with each run of a kind as one item; one alone stays a row, and a context among steps goes with them. */
 export function foldRuns(rows: readonly Row[]): Item[] {
   const out: Item[] = [];
   let run: Run | null = null;
@@ -134,7 +140,8 @@ export function foldRuns(rows: readonly Row[]): Item[] {
     held = [];
   };
   for (const row of rows) {
-    const of = runOf(row.part);
+    const kind = runOf(row.part);
+    const of: Run | null = kind === "contexts" && run === "steps" ? run : kind;
     if (!of || of !== run) end();
     run = of;
     if (of) held.push(row);

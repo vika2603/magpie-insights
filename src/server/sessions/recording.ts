@@ -15,6 +15,8 @@ const PAGE_CHARS = 50_000;
 const CONTEXT_CHARS = 500;
 /** Recorded requests read for one page at most, however short. */
 const RECORDS_PAGE = 60;
+/** How what Claude Code puts before the user's words begins. */
+const REMINDER = "<system-reminder>";
 /** Bytes of texts read from one recorded request for a page, past which its parts are left for a later read. */
 const KEEP_BYTES = 400_000;
 
@@ -207,7 +209,8 @@ export async function readFirst(
       const { rows } = await joinRecords(own, near, async (k) =>
         featuresOf(await reader.record(own[k], { keepBytes: 0 })),
       );
-      own = own.filter((_, k) => (rows[k]?.subagent ?? "") === subagent);
+      // One without a row yet may be any agent's.
+      own = own.filter((_, k) => rows[k]?.subagent === subagent);
     }
     for (const [k, line] of own.slice(0, most).entries()) {
       const rec = await reader.record(line);
@@ -278,8 +281,8 @@ export interface RecordedPage {
 
 /**
  * Recorded requests from position `from` on, or those before `before`, as many as PAGE_CHARS holds, with the marks of
- * the subagents that began among them. A context part the same as the one of its name before it is left out: the
- * agent sends its system prompt with every request.
+ * the subagents that began among them. A context part the same as the one of its name before it is left out, and so is
+ * a reminder of Claude Code's already given: the agent sends them with every request.
  */
 export async function recordedPage(
   { lines, joins, doubts, marks }: AgentLines,
@@ -322,17 +325,21 @@ export async function recordedPage(
     // A context read whole is compared by its text; one a long line left cut, by its length and its text's start.
     const contextOf = (p: RawPart) => (p.left ? `${p.text.length + p.left}:${hashOf(p.text)}` : p.text);
     const lastContext = new Map<string, string>();
-    if (start > 0) {
-      for (const p of (await reader.record(lines[start - 1]))?.parts || [])
-        if (p.kind === "context" && p.ok) lastContext.set(p.name, contextOf(p));
-    }
+    const reminders = new Set<string>();
     const seenBefore = (raw: RawPart): boolean => {
+      if (raw.role === "user" && raw.kind === "text" && raw.text.startsWith(REMINDER)) {
+        const text = contextOf(raw);
+        return reminders.has(text) || !reminders.add(text);
+      }
       if (raw.kind !== "context") return false;
       const text = contextOf(raw);
       if (lastContext.get(raw.name) === text) return true;
       lastContext.set(raw.name, text);
       return false;
     };
+    if (start > 0) {
+      for (const p of (await reader.record(lines[start - 1]))?.parts || []) if (p.ok) seenBefore(p);
+    }
     const marksAfter = (r: number) => marks.filter((m) => m.after === r).map((m) => m.part);
     const parts: SessionPart[] = start === 0 ? marksAfter(-1) : [];
     const joined: SessionTurn[] = [];

@@ -200,7 +200,7 @@ function runLine(run: Run, rows: readonly Row[]): { name: string; line: string }
   const left = tools.length - TOOLS_NAMED;
   const named = tools.slice(0, TOOLS_NAMED).map((x) => (x.n > 1 ? `${x.name} ${fmtCount(x.n)}` : x.name));
   return {
-    name: t("{n} steps", { n: fmtCount(rows.length) }),
+    name: t("{n} steps", { n: fmtCount(rows.filter((r) => !isContext(r.part)).length) }),
     line: [...(tools.length ? named : [t("Thinking")]), ...(left > 0 ? [t("{n} more", { n: left })] : [])].join(" · "),
   };
 }

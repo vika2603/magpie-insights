@@ -708,6 +708,25 @@ test("sessions: a recorded session shows its main agent's conversation, each sub
   assert.equal((await read("id=ag&src=recording&agent=nobody")).status, 404);
 });
 
+test("sessions: a reminder Claude Code sends again with every request is given once, on a later page too", async (t) => {
+  const { recordings, settingsFile } = recordingSetup(t, "reminders");
+  const says = (text) => ({ role: "user", kind: "text", text });
+  const rules = says("<system-reminder>\nThe user's rules\n</system-reminder>");
+  const rows = sessionRows("m1", 4);
+  const inputs = [[rules, says("Mend the net")], [rules], [rules], [rules, says("Mend the net")]];
+  writeRecordings(
+    recordings,
+    inputs.map((input, k) => {
+      const time = Date.parse(rows[k].t);
+      return { time, line: recordLine({ session: "m1", time, input, output: [] }) };
+    }),
+  );
+  const read = reader({ ledger: ledgerOf(rows), recordings, settingsFile });
+  const texts = async (q) => (await read(`id=m1&src=recording${q}`)).parts.map((p) => p.text);
+  assert.deepEqual(await texts(""), [rules.text, "Mend the net", "Mend the net"], "the user's own words stay");
+  assert.deepEqual(await texts("&from=2"), ["Mend the net"]);
+});
+
 test("sessions: a recorded request of many wide parts pages through its parts within the answer size", async (t) => {
   const { recordings, settingsFile } = recordingSetup(t, "wide");
   const time = Date.now() - HOUR;

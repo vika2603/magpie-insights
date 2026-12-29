@@ -104,6 +104,19 @@ test("session rows: what an agent puts before a message and the subagents begun 
     foldRuns(buildRows({ parts })).map((x) => ("run" in x ? [x.run, x.rows.length] : x.row.part.kind)),
     [["contexts", 3], "text", ["subagents", 2], "context", "text", "subagent"],
   );
+  const among = [
+    call(0, "Bash"),
+    result(1),
+    parts[1],
+    call(2, "Read"),
+    says(3, "Describe your most recent action in 3-5 words."),
+    answer(4),
+  ];
+  assert.deepEqual(
+    foldRuns(buildRows({ parts: among })).map((x) => ("run" in x ? [x.run, x.rows.length] : x.row.part.kind)),
+    [["steps", 4], "text"],
+    "one that comes among steps goes with them",
+  );
   assert.deepEqual(splitMessage(parts[3].text), {
     own: "Mend the net",
     put: "<system-reminder>today</system-reminder>",

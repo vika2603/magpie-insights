@@ -139,6 +139,10 @@ export const chatSession = (threadId: string): string => `insights-${threadId}`;
 /** Name of the context part that stands for the conversation before, which the agent summed up to make room. */
 export const SUMMARY_NAME = "compaction";
 
+/** What Claude Code asks of the model by itself, in the user's place. */
+export const AGENT_ASK =
+  /^(?:(?:quota|warmup)$|\[SUGGESTION MODE|The user stepped away and is coming back|CRITICAL: Respond with TEXT ONLY|Describe your most recent action in 3-5 words|Perform a web search for the query:|Web page content:|\[Image: original)/i;
+
 /** Whether an id is of a conversation whose requests name no session (src/server/sessions/unnamed.ts). */
 export const isTalkId = (id: string): boolean => id.startsWith("talk-");
 
