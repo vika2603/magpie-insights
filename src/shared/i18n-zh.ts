@@ -3130,4 +3130,10 @@ export const ZH: Record<string, string> = {
   "One word": "单词对照",
   "At work: what comes next shows here": "正在进行，新内容会自动出现在这里",
   "New below": "有新内容",
+  "{ok} of {n} tries answered in 7 days, a try handed on to another account included":
+    "7 天内 {n} 次尝试，{ok} 次有回答；换到别的账号重试前的那次也算在内",
+  "{share} answered": "{share} 有回答",
+  "first token {time}": "首字 {time}",
+  "the latest try failed; last answered {ago}": "最近一次失败，上次有回答是{ago}",
+  "no answer in 7 days": "7 天内没有回答",
 };

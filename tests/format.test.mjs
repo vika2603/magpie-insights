@@ -83,6 +83,7 @@ const accounts = (now) => ({
     ],
     keys: [],
     pools: [],
+    health: [],
     keysError: "",
     hasAdmin: false,
     idle: [],

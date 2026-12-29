@@ -6,7 +6,7 @@ import { FILTERS } from "../../shared/constants";
 import { filterMatcher, onlyFilterValue } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { LoadedPage } from "../../shared/types";
-import type { AccountRow } from "../../shared/views";
+import type { AccountRow, ProviderHealth } from "../../shared/views";
 import { rowWindows } from "../accountsCourse";
 import {
   type AccountSort,
@@ -32,6 +32,26 @@ import { AccountItem, AccountPanel } from "./AccountPanel";
 import { rowEl, rowKeyOf, rowModel, rowName } from "./AccountRows";
 import { AccountTiles } from "./AccountTiles";
 import { KeyItem, KeyPanel, keyModel } from "./KeyPanel";
+import { ProviderHealthLine } from "./ProviderHealthLine";
+
+/** The providers without a group of their own, a line each. */
+function OthersHealth({
+  health,
+  providers,
+}: {
+  health: ReadonlyMap<string, ProviderHealth>;
+  providers: readonly string[];
+}) {
+  const lines = [...new Set(providers)].flatMap((p) => health.get(p) ?? []);
+  if (!lines.length) return null;
+  return (
+    <div className="ph-others">
+      {lines.map((h) => (
+        <ProviderHealthLine key={h.provider} health={h} named />
+      ))}
+    </div>
+  );
+}
 
 export interface AccountsViewProps {
   state: LoadedPage<"accounts">;
@@ -134,6 +154,7 @@ export function AccountsView({
   const byId = new Map(shown.map((a) => [a.id, a]));
   const orderKey = `${JSON.stringify(state.filter)}|${acctState}|${acctSort}`;
   const pools = new Map(d.pools.map((p) => [p.provider, p]));
+  const health = new Map(d.health.map((h) => [h.provider, h]));
   const layout = useHeldLayout(orderKey, orderAccounts(shown, acctSort, now, new Set(pools.keys())));
 
   const keys = (d.keys || []).filter((k) => !keyPass || keyPass(k.id));
@@ -286,8 +307,10 @@ export function AccountsView({
                   name={others ? t("Other providers") : providerName}
                   count={present.length}
                   pool={others ? undefined : pools.get(provider)}
+                  health={others ? undefined : health.get(provider)}
                 />
               )}
+              {others && <OthersHealth health={health} providers={present.map((id) => byId.get(id)?.provider ?? "")} />}
               {accountItems(present, !others)}
             </div>
           );

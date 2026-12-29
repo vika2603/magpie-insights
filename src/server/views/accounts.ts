@@ -27,6 +27,7 @@ import {
 import { previousWindow } from "./baseline.ts";
 import { fetchAccounts, fetchQuotaHistory, fetchTrace, gatewayKeys } from "./common.ts";
 import { filtersOf } from "./filter.ts";
+import { providerHealth } from "./health.ts";
 import type { AccountKeyRow, AccountKeyShare, AccountRow, AccountsData, IdleKey, ViewContext } from "./types.ts";
 
 const MAX_KEYS_PER_ACCOUNT = 6;
@@ -149,6 +150,8 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
     }
   }
   out.sort((a, b) => b.cost - a.cost || a.providerName.localeCompare(b.providerName));
+  const listed = new Set(out.map((x) => x.provider));
+  const health = providerHealth(ledger, now).filter((h) => listed.has(h.provider));
 
   const perKey = new Map(group(select(tb, win, filtersOf(ui)), "callerKey").map((x) => [x.id, x.stat]));
   const keys: AccountKeyRow[] | null =
@@ -190,6 +193,7 @@ export async function accounts(ctx: ViewContext): Promise<AccountsData> {
     accounts: out,
     quotaError,
     pools: providerPass ? pools.filter((p) => providerPass(p.provider)) : pools,
+    health,
     keys,
     keysError: gk.error,
     hasAdmin: magpie.hasAdmin,

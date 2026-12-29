@@ -3,9 +3,10 @@
 import { HOUR } from "../../shared/constants";
 import { t } from "../../shared/i18n";
 import { POOL_SAYS } from "../../shared/pools";
-import type { PoolVerdict, ProviderPool } from "../../shared/views";
+import type { PoolVerdict, ProviderHealth, ProviderPool } from "../../shared/views";
 import { AlertIcon, CheckIcon } from "../components/Icons";
 import { fmtAbout, fmtDuration, fmtPct } from "../format";
+import { ProviderHealthLine } from "./ProviderHealthLine";
 
 /** All accounts used up at once for less than this is not worth a word. */
 const OUT_WORTH_NAMING = 0.1;
@@ -42,7 +43,17 @@ function whyOf(p: ProviderPool): string {
 }
 
 /** `count` is of the accounts listed, which a status filter may leave some out of. */
-export function AccountGroupHead({ name, count, pool }: { name: string; count: number; pool?: ProviderPool }) {
+export function AccountGroupHead({
+  name,
+  count,
+  pool,
+  health,
+}: {
+  name: string;
+  count: number;
+  pool?: ProviderPool;
+  health?: ProviderHealth;
+}) {
   // The amounts of some of the accounts would read as those of them all.
   const whole = pool && pool.known === pool.accounts ? pool.used + pool.left : 0;
   return (
@@ -58,6 +69,7 @@ export function AccountGroupHead({ name, count, pool }: { name: string; count: n
         )}
       </div>
       {pool && <div className="pool-why">{whyOf(pool)}</div>}
+      {health && <ProviderHealthLine health={health} />}
       {pool && whole > 0 && (
         <div className="pool-use" title={t("At list price, over the last {n} days", { n: Math.round(pool.days) })}>
           <div className="pool-bar" aria-hidden="true">

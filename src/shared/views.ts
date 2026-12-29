@@ -990,12 +990,27 @@ export interface ProviderPool {
   verdict: PoolVerdict;
 }
 
+/** How a provider answered the tries sent to it in the last 7 days, whatever the page's range. */
+export interface ProviderHealth {
+  provider: string;
+  name: string;
+  tries: number;
+  ok: number;
+  /** The median time to the first token of those it answered, ms; null when none tells it. */
+  ttft: number | null;
+  /** When it last answered, ms; 0 when it did not. */
+  lastOk: number;
+  /** The latest tries, oldest first: when, and 1 for one it answered. */
+  recent: [t: number, ok: 0 | 1][];
+}
+
 export interface AccountsData {
   accounts: AccountRow[];
   /** Why magpie's quotas could not be read; "" when they were. */
   quotaError: string;
   /** By provider, whatever the page's range; none under a filter other than the provider. */
   pools: ProviderPool[];
+  health: ProviderHealth[];
   keys: AccountKeyRow[] | null;
   keysError: string;
   hasAdmin: boolean;
