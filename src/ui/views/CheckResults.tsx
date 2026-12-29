@@ -195,6 +195,7 @@ export function CheckResults({
     );
   };
 
+  if (matrix && !made.length) return null;
   return (
     <Card className="ck ck-results">
       <div ref={setBox} className="ck-room" />

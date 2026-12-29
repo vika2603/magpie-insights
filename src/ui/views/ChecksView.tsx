@@ -25,7 +25,7 @@ import { CheckAccounts } from "./CheckAccounts";
 import { CheckModels } from "./CheckModels";
 import { CheckResults } from "./CheckResults";
 import { type CheckCost, CheckSchedule, costText, type ScheduleChoice, ScheduleLine } from "./CheckSchedule";
-import { CheckSettings, type HowToCheck } from "./CheckSettings";
+import { CheckReference, CheckSettings, CheckWays, type HowToCheck } from "./CheckSettings";
 import { outcomeOf, worstOf } from "./CheckTile";
 import { PastChecks } from "./PastChecks";
 
@@ -50,9 +50,13 @@ type Act =
   | "delete"
   | "restore";
 
+/** The outcomes a chip has a dot for. */
+const SAYING = new Set(["running", "match", "differs", "suspect", "failed"]);
+
 const toneOf = (checks: readonly Check[]): string => {
   const worst = worstOf(checks);
-  return worst ? outcomeOf(worst).tone : "";
+  const { tone } = worst ? outcomeOf(worst) : { tone: "" };
+  return SAYING.has(tone) ? tone : "";
 };
 
 function lastOf(checks: readonly Check[], detector: string, model: string): Check[] {
@@ -216,32 +220,57 @@ export function ChecksView({
   return (
     <>
       <Card className="ck">
-        <CheckModels
-          models={offered}
-          chosen={picked}
-          toneOf={(m) => toneOf(lastOf(checks, by, m))}
-          onPick={(name) => setNames(picked.includes(name) ? picked.filter((x) => x !== name) : [...picked, name])}
-          onSet={setNames}
-        />
-        {open.length > 1 && (
-          <CheckAccounts
-            accounts={open}
-            chosen={named}
-            toneOf={(pin) => toneOf(columns.flatMap((x) => latest(pin, x) ?? []))}
-            onChange={setOnly}
+        <div className="ck-form">
+          <span>{t("Model")}</span>
+          <CheckModels
+            models={offered}
+            chosen={picked}
+            toneOf={(m) => toneOf(lastOf(checks, by, m))}
+            onPick={(name) => setNames(picked.includes(name) ? picked.filter((x) => x !== name) : [...picked, name])}
+            onSet={setNames}
           />
-        )}
+          {open.length > 1 && (
+            <>
+              <span>{t("Account")}</span>
+              <CheckAccounts
+                accounts={open}
+                chosen={named}
+                toneOf={(pin) => toneOf(columns.flatMap((x) => latest(pin, x) ?? []))}
+                onChange={setOnly}
+              />
+            </>
+          )}
+          {compares && usable.length > 0 && (
+            <>
+              <span>{t("Compared with")}</span>
+              <CheckReference
+                accounts={usable}
+                reference={trusted?.pin ?? ""}
+                locked={locked}
+                onReference={setReference}
+              />
+            </>
+          )}
+          {levels.length > 0 && (
+            <>
+              <span>{t("Effort")}</span>
+              <CheckWays
+                how={{ ...how, efforts, speeds: fast ? how.speeds : [false] }}
+                levels={levels}
+                fast={fast}
+                locked={locked}
+                onChange={(patch) => setHow({ ...how, ...patch })}
+              />
+            </>
+          )}
+        </div>
         <div className="ck-bar">
           <CheckSettings
-            how={{ ...how, efforts, speeds: fast ? how.speeds : [false] }}
-            levels={levels}
-            fast={fast}
+            how={how}
             several={columns.length * asking.length > 1}
             clients={agents}
             detectors={detectors}
             detector={by}
-            comparable={compares ? usable : []}
-            reference={trusted?.pin ?? ""}
             locked={locked}
             onChange={(patch) => setHow({ ...how, ...patch })}
             onClient={(id, bin) => void run("client", { checkClient: id, checkPath: bin })}
@@ -250,7 +279,6 @@ export function ChecksView({
               const many = (detectors.find((d) => d.id === id)?.requests ?? 0) > MANY_REQUESTS;
               if (many && !named.length) setOnly(asking.slice(0, 1).map((a) => a.pin));
             }}
-            onReference={setReference}
           />
           <div className="ck-go">
             {running ? (

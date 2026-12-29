@@ -3197,4 +3197,5 @@ export const ZH: Record<string, string> = {
   "Delete this run": "删除这一轮",
   "Delete all {n}?": "删除全部 {n} 轮？",
   "Past checks deleted": "已删除检测记录",
+  "Auto rounds": "自动次数",
 };

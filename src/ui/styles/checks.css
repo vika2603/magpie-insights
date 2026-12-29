@@ -137,8 +137,14 @@
 }
 
 /* What the checks came to */
+.ck-results {
+  position: relative;
+}
+/* As wide as the results, which are arranged by it */
 .ck-room {
-  margin-bottom: -14px;
+  position: absolute;
+  right: 16px;
+  left: 16px;
 }
 .ck-head {
   display: grid;
@@ -790,6 +796,17 @@ button.ck-cell:hover {
 }
 
 /* Settings and start */
+/* What to check: a row a choice, its name beside it */
+.ck-form {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 12px 16px;
+}
+.ck-form > span {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 30px;
+}
 .ck-bar {
   display: flex;
   flex-wrap: wrap;
@@ -803,7 +820,7 @@ button.ck-cell:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 20px;
+  gap: 8px 24px;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -821,55 +838,39 @@ button.ck-cell:hover {
 .ck-set > span:first-child {
   flex: none;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 .ck-efforts {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-}
-.ck-efforts button {
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: none;
-  box-shadow: none;
-  color: var(--fg-2);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.ck-efforts button[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  font-weight: 550;
+  gap: 6px;
 }
 .ck-find {
-  display: inline-grid;
-  place-items: center;
-  height: 28px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 7px;
-  background: none;
-  box-shadow: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 36px;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 450;
 }
-.ck-find:hover {
-  background: var(--pill);
+.ck-find svg {
+  flex: none;
+  color: var(--muted);
 }
 .ck-find.missing {
+  border-color: transparent;
   background: var(--amber-soft);
   color: var(--amber-ink);
 }
+.ck-find.missing svg {
+  color: inherit;
+}
 .ck-ref {
-  max-width: 240px;
-  height: 28px;
+  justify-self: start;
+  max-width: 100%;
+  height: 30px;
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -882,6 +883,9 @@ button.ck-cell:hover {
   display: grid;
   gap: 12px;
   padding: 8px;
+}
+.ck-extra .ck-set + .ck-note {
+  margin: -6px 0 0 88px;
 }
 .ck-extra .ck-set > span:first-child,
 .ck-path > span {
@@ -1253,9 +1257,24 @@ button.ck-cell:hover {
     width: 120px;
     height: 120px;
   }
-  .ck-efforts button,
+  .ck-room {
+    right: 12px;
+    left: 12px;
+  }
+  .ck-form {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .ck-form > span:not(:first-child) {
+    margin-top: 6px;
+  }
+  .ck-form > span {
+    line-height: 1.4;
+  }
   .ck-find {
-    height: 34px;
+    justify-content: center;
+    width: 100%;
+    height: 44px;
   }
   .ck-more-round {
     width: 34px;

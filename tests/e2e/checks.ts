@@ -115,7 +115,7 @@ export function registerChecksTests(): void {
     await waitFor(() => evalIn<boolean>(`document.activeElement?.closest(".ck-path") !== null`));
     await cdp?.send("Input.insertText", { text: "/opt/claude" }, pageSession);
     await evalIn(`document.querySelector(".ck-path button").click()`);
-    await waitFor(async () => (await button()) === "");
+    await waitFor(async () => (await button()).startsWith("Auto rounds"));
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 

@@ -57,149 +57,181 @@ function ClientPath({ client, onSave }: { client: ClientInfo; onSave: (bin: stri
   );
 }
 
-export function CheckSettings({
+/** How hard and how fast the models are to answer. */
+export function CheckWays({
   how,
   levels,
   fast,
-  several,
-  clients,
-  detectors,
-  detector,
-  comparable,
-  reference,
   locked,
   onChange,
-  onClient,
-  onDetector,
-  onReference,
 }: {
   how: HowToCheck;
   /** The efforts the models take. */
   levels: readonly string[];
   /** Whether any has a fast mode. */
   fast: boolean;
-  /** Whether more than one check is to run. */
-  several: boolean;
-  /** The agents the models are made for; none where only the interface can ask. */
-  clients: readonly ClientInfo[];
-  detectors: readonly DetectorInfo[];
-  detector: string;
-  /** The accounts to compare with; none where the detector has a library. */
-  comparable: readonly AccountToCheck[];
-  reference: string;
   locked: boolean;
   onChange: (patch: Partial<HowToCheck>) => void;
-  onClient: (id: ClientId, bin: string) => void;
-  onDetector: (id: string) => void;
-  onReference: (pin: string) => void;
 }) {
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const toggle = (effort: string) => {
     const next = how.efforts.includes(effort)
       ? how.efforts.filter((x) => x !== effort)
       : ["", ...levels].filter((x) => x === effort || how.efforts.includes(x));
     if (next.length) onChange({ efforts: next });
   };
-  const found = clients.some((c) => c.bin);
-  const missing = clients.find((c) => !c.bin);
+  const chip = (key: string, name: string, on: boolean, onClick: () => void) => (
+    <button key={key} type="button" className={on ? "ck-chip on" : "ck-chip"} aria-pressed={on} onClick={onClick}>
+      {name}
+    </button>
+  );
   return (
     <fieldset className="ck-how" disabled={locked}>
       {levels.length > 0 && (
-        <div className="ck-set" role="group" aria-label={t("Reasoning effort")}>
-          <span>{t("Effort")}</span>
-          <div className="ck-efforts">
-            {["", ...levels].map((x) => (
-              <button key={x} type="button" aria-pressed={how.efforts.includes(x)} onClick={() => toggle(x)}>
-                {effortName(x)}
-              </button>
-            ))}
-          </div>
+        <div className="ck-efforts" role="group" aria-label={t("Reasoning effort")}>
+          {["", ...levels].map((x) => chip(x, effortName(x), how.efforts.includes(x), () => toggle(x)))}
         </div>
       )}
       {fast && (
         <div className="ck-set" role="group" aria-label={t("Speed")}>
           <span>{t("Speed")}</span>
           <div className="ck-efforts">
-            {[false, true].map((x) => (
-              <button
-                key={String(x)}
-                type="button"
-                aria-pressed={how.speeds.includes(x)}
-                onClick={() => {
-                  const next = [false, true].filter((y) => (y === x) !== how.speeds.includes(y));
-                  if (next.length) onChange({ speeds: next });
-                }}
-              >
-                {x ? t("Fast") : t("Default")}
-              </button>
-            ))}
+            {[false, true].map((x) =>
+              chip(String(x), x ? t("Fast") : t("Default"), how.speeds.includes(x), () => {
+                const next = [false, true].filter((y) => (y === x) !== how.speeds.includes(y));
+                if (next.length) onChange({ speeds: next });
+              }),
+            )}
           </div>
         </div>
       )}
-      <div className="ck-set">
-        <span>{t("Rounds")}</span>
-        <SegGroup
-          items={ROUNDS.map((n) => [String(n), n === AUTO_ROUNDS ? t("Auto") : String(n)])}
-          current={String(how.rounds)}
-          label={t("Rounds")}
-          onSelect={(n) => onChange({ rounds: Number(n) })}
-        />
-      </div>
-      {several && (
-        <div className="ck-set">
-          <span>{t("At once")}</span>
-          <SegGroup
-            items={PARALLEL.map((n) => [String(n), String(n)])}
-            current={String(how.parallel)}
-            label={t("At once")}
-            onSelect={(n) => onChange({ parallel: Number(n) })}
-          />
-        </div>
-      )}
-      <div className="ck-set">
-        <span>{t("Detector")}</span>
-        <SegGroup
-          items={detectors.map((d) => [d.id, t(d.name), undefined, t(EXPLAINED[d.id] ?? "")])}
-          current={detector}
-          label={t("Detector")}
-          onSelect={onDetector}
-        />
-      </div>
-      {comparable.length > 0 && (
-        <label className="ck-set">
-          <span>{t("Compared with")}</span>
-          <select className="ck-ref" value={reference} onChange={(e) => onReference(e.target.value)}>
-            <option value="">{t("Pick an account")}</option>
-            {comparable.map((a) => (
-              <option key={a.pin} value={a.pin}>
-                {`${a.provider} · ${accountLabel(a.account, a.name, true)}`}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+    </fieldset>
+  );
+}
+
+/** The account to compare with, for a detector without a library. */
+export function CheckReference({
+  accounts,
+  reference,
+  locked,
+  onReference,
+}: {
+  accounts: readonly AccountToCheck[];
+  reference: string;
+  locked: boolean;
+  onReference: (pin: string) => void;
+}) {
+  return (
+    <select
+      className="ck-ref"
+      aria-label={t("Compared with")}
+      value={reference}
+      disabled={locked}
+      onChange={(e) => onReference(e.target.value)}
+    >
+      <option value="">{t("Pick an account")}</option>
+      {accounts.map((a) => (
+        <option key={a.pin} value={a.pin}>
+          {`${a.provider} · ${accountLabel(a.account, a.name, true)}`}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export function CheckSettings({
+  how,
+  several,
+  clients,
+  detectors,
+  detector,
+  locked,
+  onChange,
+  onClient,
+  onDetector,
+}: {
+  how: HowToCheck;
+  /** Whether more than one check is to run. */
+  several: boolean;
+  /** The agents the models are made for; none where only the interface can ask. */
+  clients: readonly ClientInfo[];
+  detectors: readonly DetectorInfo[];
+  detector: string;
+  locked: boolean;
+  onChange: (patch: Partial<HowToCheck>) => void;
+  onClient: (id: ClientId, bin: string) => void;
+  onDetector: (id: string) => void;
+}) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const found = clients.some((c) => c.bin);
+  const missing = clients.find((c) => !c.bin);
+  const now = [
+    how.rounds === AUTO_ROUNDS ? t("Auto rounds") : t("{n} rounds", { n: how.rounds }),
+    several && t("{n} at once", { n: how.parallel }),
+    t(detectors.find((d) => d.id === detector)?.name ?? ""),
+    how.api && clients.length > 0 && t("Interface"),
+  ];
+  const paths = clients.map((c) => (
+    <ClientPath
+      key={c.id}
+      client={c}
+      onSave={(bin) => {
+        onClient(c.id, bin);
+        setAnchor(null);
+      }}
+    />
+  ));
+  return (
+    <>
       <button
         type="button"
-        className={missing ? "ck-find missing" : "ck-find"}
+        className={missing ? "cfg-btn-sec ck-find missing" : "cfg-btn-sec ck-find"}
         aria-haspopup="dialog"
-        aria-label={t("More settings")}
+        aria-expanded={anchor !== null}
+        title={t("More settings")}
+        disabled={locked}
         onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}
       >
-        {missing ? t("{name} not found · Set up", { name: CLIENT_NAMES[missing.id] }) : <SettingsIcon />}
+        <SettingsIcon />
+        <span>
+          {missing
+            ? t("{name} not found · Set up", { name: CLIENT_NAMES[missing.id] })
+            : now.filter(Boolean).join(" · ")}
+        </span>
       </button>
       {anchor && (
         <MenuPop anchor={anchor} label={t("More settings")} role="dialog" width={400} onClose={() => setAnchor(null)}>
           <div className="ck-extra">
-            {clients.map((c) => (
-              <ClientPath
-                key={c.id}
-                client={c}
-                onSave={(bin) => {
-                  onClient(c.id, bin);
-                  setAnchor(null);
-                }}
+            {missing && paths}
+            <div className="ck-set">
+              <span>{t("Detector")}</span>
+              <SegGroup
+                items={detectors.map((d) => [d.id, t(d.name)])}
+                current={detector}
+                label={t("Detector")}
+                onSelect={onDetector}
               />
-            ))}
+            </div>
+            <p className="ck-note">{t(EXPLAINED[detector] ?? "")}</p>
+            <div className="ck-set">
+              <span>{t("Rounds")}</span>
+              <SegGroup
+                items={ROUNDS.map((n) => [String(n), n === AUTO_ROUNDS ? t("Auto") : String(n)])}
+                current={String(how.rounds)}
+                label={t("Rounds")}
+                onSelect={(n) => onChange({ rounds: Number(n) })}
+              />
+            </div>
+            {several && (
+              <div className="ck-set">
+                <span>{t("At once")}</span>
+                <SegGroup
+                  items={PARALLEL.map((n) => [String(n), String(n)])}
+                  current={String(how.parallel)}
+                  label={t("At once")}
+                  onSelect={(n) => onChange({ parallel: Number(n) })}
+                />
+              </div>
+            )}
             {clients.length > 0 && (
               <div className="ck-set">
                 <span>{t("Through")}</span>
@@ -216,9 +248,10 @@ export function CheckSettings({
                 />
               </div>
             )}
+            {!missing && paths}
           </div>
         </MenuPop>
       )}
-    </fieldset>
+    </>
   );
 }
