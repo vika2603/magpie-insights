@@ -8,6 +8,8 @@ import {
   clientOf,
   effortsFor,
   type LiveChecks,
+  sameWay,
+  waysFor,
 } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
 import type { LoadedPage } from "../../shared/types";
@@ -20,7 +22,7 @@ import type { UrlChanges } from "../urlState";
 import type { ShowToast } from "../useToast";
 import { CheckAccounts } from "./CheckAccounts";
 import { CheckModels } from "./CheckModels";
-import { CheckResults } from "./CheckResults";
+import { CheckResults, type Column, canAsk } from "./CheckResults";
 import { CheckSettings, type HowToCheck } from "./CheckSettings";
 import { outcomeOf, worstOf } from "./CheckTile";
 import { PastChecks } from "./PastChecks";
@@ -98,6 +100,7 @@ export function ChecksView({
   const [names, setNames] = useState<readonly string[]>([...new Set(lastRun.map((c) => c.model))]);
   const [how, setHow] = useState<HowToCheck>({
     efforts: lastRun.length ? lastRun.map((c) => c.effort) : [""],
+    speeds: lastRun.length ? [...new Set(lastRun.map((c) => Boolean(c.fast)))] : [false],
     rounds: last?.plan ?? AUTO_ROUNDS,
     parallel: 3,
     api: false,
@@ -133,17 +136,22 @@ export function ChecksView({
   const open = usable.filter((a) => a !== trusted);
   const named = only.filter((pin) => open.some((a) => a.pin === pin));
   const asking = open.filter((a) => (named.length ? named.includes(a.pin) : a.on));
-  const columns = chosen.flatMap((model) => effortsFor(model, efforts).map((effort) => ({ model, effort })));
+  const fast = chosen.some((m) => m.fast.length > 0);
+  const columns = chosen.flatMap((model) => waysFor(model, efforts, how.speeds).map((way) => ({ ...way, model })));
   const targets = chosen.flatMap((m) => {
     const pins = asking.filter((a) => m.asked[a.pin]).map((a) => a.pin);
     return pins.length && (!compares || (trusted && m.asked[trusted.pin])) ? [{ ...m, pins }] : [];
   });
   const locked = running || busy === "start" || busy === "more";
-  const latest = (model: string, pin: string, effort: string) =>
-    checks.find((c) => c.detector === by && c.model === model && c.account === pin && c.effort === effort);
+  const latest = (pin: string, col: Column) =>
+    checks.find((c) => c.detector === by && c.model === col.model.model && c.account === pin && sameWay(c, col));
 
   const fewest = targets.reduce(
-    (n, m) => n + effortsFor(m, efforts).length * (m.pins.length * (how.rounds || 1) + (trusted ? 1 : 0)),
+    (n, m) =>
+      columns
+        .filter((x) => x.model.model === m.model)
+        .map((x) => m.pins.filter((pin) => canAsk(x, pin)).length)
+        .reduce((sum, pins) => sum + pins * (how.rounds || 1) + (trusted && pins ? 1 : 0), n),
     0,
   );
   const each = detector?.requests ?? 0;
@@ -156,6 +164,7 @@ export function ChecksView({
       checkBy: by,
       checkTargets: targets.map((m) => [m.model, trusted?.pin ?? "", ...m.pins].join("\t")).join("\n"),
       checkEfforts: efforts.map((x) => x || "default").join(","),
+      checkSpeeds: how.speeds.map((x) => (x ? "fast" : "default")).join(","),
       checkRounds: String(how.rounds),
       checkParallel: String(how.parallel),
       ...(how.api ? { checkVia: "api" } : {}),
@@ -186,14 +195,15 @@ export function ChecksView({
           <CheckAccounts
             accounts={open}
             chosen={named}
-            toneOf={(pin) => toneOf(columns.flatMap((x) => latest(x.model.model, pin, x.effort) ?? []))}
+            toneOf={(pin) => toneOf(columns.flatMap((x) => latest(pin, x) ?? []))}
             onChange={setOnly}
           />
         )}
         <div className="ck-bar">
           <CheckSettings
-            how={{ ...how, efforts }}
+            how={{ ...how, efforts, speeds: fast ? how.speeds : [false] }}
             levels={levels}
+            fast={fast}
             clients={agents}
             detectors={detectors}
             detector={by}

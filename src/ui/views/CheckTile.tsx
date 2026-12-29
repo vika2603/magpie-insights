@@ -10,6 +10,9 @@ import { CheckDial } from "./CheckDial";
 
 export const effortName = (effort: string): string => effort || t("Default");
 
+export const wayName = ({ effort, fast }: { effort: string; fast?: boolean }): string =>
+  [effort, fast && t("Fast")].filter(Boolean).join(" · ") || t("Default");
+
 /** Its account is still busy with other checks. */
 const waits = (c: Check): boolean => c.state === "running" && c.rounds.every((r) => r.state === "waiting");
 

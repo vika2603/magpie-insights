@@ -258,6 +258,7 @@ const NAV_OPS: NavOp[] = [
       "checkBy",
       "checkTargets",
       "checkEfforts",
+      "checkSpeeds",
       "checkRounds",
       "checkParallel",
       "checkVia",

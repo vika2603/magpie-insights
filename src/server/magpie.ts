@@ -505,6 +505,9 @@ export type ChatMessage =
   | { role: "assistant"; content: string; tool_calls?: ToolCall[] }
   | { role: "tool"; tool_call_id: string; content: string };
 
+/** The service tier that fast mode is asked for by. */
+export const FAST_TIER = "priority";
+
 export interface ChatStreamOptions {
   model: string;
   messages: ChatMessage[];
@@ -521,6 +524,8 @@ export interface ChatStreamOptions {
   account?: string;
   /** Left to the model's default when absent. */
   temperature?: number;
+  /** The service tier; the account's usual one when absent. */
+  tier?: string;
   signal?: AbortSignal | null;
   onDelta?: (text: string) => void;
   /** Hears what the model thinks, where its provider shows that; the reply's text does not hold it. */
@@ -959,7 +964,7 @@ export class Magpie {
   }
 
   /** The accounts and upstream keys with every model each can be asked for, offered to agents or not. */
-  async accountModels(): Promise<(AccountToCheck & { models: { id: string; levels: string[] }[] })[]> {
+  async accountModels(): Promise<(AccountToCheck & { models: { id: string; levels: string[]; fast?: boolean }[] })[]> {
     const list = (models: "full" | "1") =>
       this.get<{ data?: (AccountRecord & { models?: unknown[] | null })[] | null }>(
         `accounts?models=${models}`,
@@ -982,7 +987,10 @@ export class Magpie {
         if (typeof m === "string") return [{ id: m, levels: [] }];
         const entry = modelEntryOf(m);
         if (!entry) return [];
-        return [{ id: entry.id.startsWith(prefix) ? entry.id.slice(prefix.length) : entry.id, levels: entry.levels }];
+        const { service_tiers: tiers } = m as { service_tiers?: { id?: string }[] | null };
+        const fast = Array.isArray(tiers) && tiers.some((x) => x?.id === FAST_TIER);
+        const id = entry.id.startsWith(prefix) ? entry.id.slice(prefix.length) : entry.id;
+        return [{ id, levels: entry.levels, ...(fast ? { fast } : {}) }];
       });
       return [{ ...shown, on: on !== false, served: served(provider), models: each }];
     });
@@ -1125,6 +1133,7 @@ export class Magpie {
     session = "",
     account = "",
     temperature,
+    tier = "",
     signal = null,
     onDelta = () => {},
     onThinking = () => {},
@@ -1144,6 +1153,7 @@ export class Magpie {
       if (tools?.length) reqBody.tools = tools;
       if (effort) reqBody.reasoning_effort = effort;
       if (temperature !== undefined) reqBody.temperature = temperature;
+      if (tier) reqBody.service_tier = tier;
       const payload = JSON.stringify(reqBody);
       const headers: Record<string, string | number> = {
         "Content-Type": "application/json",

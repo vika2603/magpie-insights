@@ -56,6 +56,8 @@ export interface ModelToCheck {
   model: string;
   asked: Record<string, string>;
   efforts: string[];
+  /** The accounts that offer it in fast mode. */
+  fast: string[];
   known: Record<string, string>;
   uses: number;
 }
@@ -104,6 +106,7 @@ export interface Check {
   asked: string;
   account: string;
   effort: string;
+  fast?: true;
   via: Route;
   plan: number;
   reference?: string;
@@ -142,3 +145,23 @@ export function effortsFor({ efforts }: Pick<ModelToCheck, "efforts">, picked: r
   const taken = [...new Set(picked)].filter((x) => !x || efforts.includes(x));
   return taken.length ? taken : [""];
 }
+
+export interface Way {
+  effort: string;
+  fast: boolean;
+}
+
+/** How to ask a model, of the efforts and speeds picked. */
+export function waysFor(
+  model: Pick<ModelToCheck, "efforts" | "fast">,
+  efforts: readonly string[],
+  speeds: readonly boolean[],
+): Way[] {
+  const taken = [...new Set(speeds)].filter((fast) => !fast || model.fast.length > 0);
+  return (taken.length ? taken : [false]).flatMap((fast) =>
+    effortsFor(model, efforts).map((effort) => ({ effort, fast })),
+  );
+}
+
+export const sameWay = (a: { effort: string; fast?: boolean }, b: { effort: string; fast?: boolean }): boolean =>
+  a.effort === b.effort && Boolean(a.fast) === Boolean(b.fast);

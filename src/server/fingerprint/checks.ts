@@ -11,17 +11,19 @@ import {
   CLIENT_NAMES,
   type ClientId,
   clientOf,
-  effortsFor,
   type LiveChecks,
   MAX_PARALLEL,
   MAX_ROUNDS,
   type ModelToCheck,
   type Reading,
   type Round,
+  sameWay,
   spelled,
+  type Way,
+  waysFor,
 } from "../../shared/fingerprint.ts";
 import { msg } from "../../shared/i18n.ts";
-import { ApiError, type Magpie, TextError } from "../magpie.ts";
+import { ApiError, FAST_TIER, type Magpie, TextError } from "../magpie.ts";
 import { safeErrorMessage } from "../util.ts";
 import { type Clients, claudeSignIn } from "./clients.ts";
 import type { Answer, Detector, Question } from "./detector.ts";
@@ -40,10 +42,9 @@ const AUTO_CLEAR = 3;
 const REFERENCE_MS = 7 * 86_400_000;
 const CANDIDATES = 5;
 
-interface Reference {
+interface Reference extends Way {
   detector: string;
   model: string;
-  effort: string;
   account: string;
   at: string;
   answers: Answer[];
@@ -75,6 +76,8 @@ export interface ToCheck {
   detector: string;
   targets: { model: string; accounts: string[]; reference?: string }[];
   efforts?: string[];
+  /** Whether in fast mode, or both ways. */
+  speeds?: boolean[];
   rounds?: number;
   parallel?: number;
   api?: boolean;
@@ -126,8 +129,10 @@ function settled({ rounds, reading }: Check): boolean {
   return reading?.verdict === "match" || reading?.verdict === "differs";
 }
 
-const passing = (e: unknown): boolean =>
-  !(e instanceof ApiError) || e.status >= 500 || e.status === 429 || e.status === 408;
+const passing = (e: unknown): boolean => {
+  const status = e instanceof ApiError || e instanceof TextError ? e.status : 0;
+  return !status || status >= 500 || status === 429 || status === 408;
+};
 
 export class FingerprintChecks {
   private readonly file: string;
@@ -183,9 +188,17 @@ export class FingerprintChecks {
     const uses = this.uses();
     const reached = new Set<string>();
     for (const a of listed) {
-      for (const { id, levels } of a.models) {
+      for (const { id, levels, fast } of a.models) {
         const model = spelled(id);
-        const entry = models.get(model) ?? { model, asked: {}, efforts: [], known: {}, uses: uses.get(model) ?? 0 };
+        const entry = models.get(model) ?? {
+          model,
+          asked: {},
+          efforts: [],
+          fast: [],
+          known: {},
+          uses: uses.get(model) ?? 0,
+        };
+        if (fast && !entry.asked[a.pin]) entry.fast.push(a.pin);
         entry.asked[a.pin] ??= `${a.asks}/${id}`;
         if (levels.length > entry.efforts.length) entry.efforts = levels;
         models.set(model, entry);
@@ -282,7 +295,8 @@ export class FingerprintChecks {
         const agent = detector.clients && !how.api ? clientOf(entry.model) : "";
         const via = agent && clients.find((c) => c.id === agent)?.bin ? agent : "api";
         for (const account of accounts.filter((pin) => entry.asked[pin] && pin !== reference)) {
-          for (const effort of effortsFor(entry, how.efforts ?? [])) {
+          for (const { effort, fast } of waysFor(entry, how.efforts ?? [], how.speeds ?? [])) {
+            if (fast && !entry.fast.includes(account)) continue;
             checks.push({
               id: crypto.randomUUID(),
               run,
@@ -292,6 +306,7 @@ export class FingerprintChecks {
               asked: entry.asked[account],
               account,
               effort,
+              ...(fast ? { fast } : {}),
               via,
               plan,
               ...(detector.needsReference ? { reference } : {}),
@@ -422,18 +437,18 @@ export class FingerprintChecks {
   }
 
   private referenceOf(detector: Detector, check: Check, round: Round, run: Run): Promise<Answer[]> {
-    const { model, effort, reference: account = "" } = check;
-    const key = `${model}|${effort}`;
+    const { model, effort, fast = false, reference: account = "" } = check;
+    const key = `${model}|${effort}|${fast}`;
     const asked = run.trusted.get(key);
     if (asked) return asked;
     const same = (r: Reference) =>
-      r.detector === detector.id && r.model === model && r.effort === effort && r.account === account;
+      r.detector === detector.id && r.model === model && sameWay(r, check) && r.account === account;
     const had = this.kept.references.find(same);
     if (had && Date.now() - Date.parse(had.at) < REFERENCE_MS) return Promise.resolve(had.answers);
     round.requests += detector.requests;
     const taken = this.ask(detector, check, round, run.referenceAsked.get(model) ?? "", account, run).then(
       (answers) => {
-        const kept = { detector: detector.id, model, effort, account, at: new Date().toISOString(), answers };
+        const kept = { detector: detector.id, model, effort, fast, account, at: new Date().toISOString(), answers };
         this.kept.references = [kept, ...this.kept.references.filter((r) => !same(r))];
         return answers;
       },
@@ -528,12 +543,13 @@ export class FingerprintChecks {
     signal: AbortSignal,
     onDelta: (text: string) => void,
   ): Promise<{ text: string; tokens: number }> {
-    const { effort, via } = check;
+    const { effort, fast, via } = check;
     if (via === "api" || !this.clients) {
       const { text, usage } = await this.magpie.chatStream({
         model,
         account,
         effort,
+        tier: fast ? FAST_TIER : "",
         maxTokens: question.maxTokens,
         temperature: question.temperature,
         signal,
@@ -551,6 +567,7 @@ export class FingerprintChecks {
       model: provider === via || own ? model.slice(provider.length + 1) : model,
       prompt: question.prompt,
       effort,
+      fast,
       magpie: own ? null : { base, key: remote ? key : "", account },
       signal,
       onDelta,

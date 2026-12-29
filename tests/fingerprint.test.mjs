@@ -164,6 +164,25 @@ test("each reasoning effort is a check of its own, one the model does not take i
   assert.equal(magpie.asked.filter((x) => x.effort === "low").length, 6);
 });
 
+test("fast mode is asked for where the account offers the model in it", async () => {
+  const magpie = stubMagpie(() => "right");
+  const [own, relay] = ACCOUNTS;
+  magpie.accountModels = async () => [{ ...own, models: own.models.map((m) => ({ ...m, fast: true })) }, relay];
+  const checks = new FingerprintChecks({ magpie, detectors: [detector()] });
+  await checks.start(on({ accounts: ["claude/1", "relay/k"], speeds: [false, true], rounds: 1 }));
+  const answer = await ended(checks);
+  assert.deepEqual(
+    answer.checks.map((c) => [c.account, c.fast]),
+    [
+      ["claude/1", undefined],
+      ["claude/1", true],
+      ["relay/k", undefined],
+    ],
+  );
+  assert.deepEqual(answer.models.find((m) => m.model === MODEL).fast, ["claude/1"]);
+  assert.equal(magpie.asked.filter((x) => x.tier === "priority").length, 3);
+});
+
 test("an answer too short is asked for again, a refused request is not", async () => {
   const usable = ({ text }) => text !== "short";
   const again = await checked((_, n) => (n <= 2 ? "short" : "right"), { rounds: 1 }, { usable });

@@ -7,14 +7,14 @@ import { ExpandCaret } from "../components/Icons";
 import { Card } from "../components/Primitives";
 import { fmtAgo } from "../format";
 import { CheckDetails } from "./CheckDetails";
-import { effortName, firstOf, outcomeOf, Rounds, Verdict, worstOf } from "./CheckTile";
+import { firstOf, outcomeOf, Rounds, Verdict, wayName, worstOf } from "./CheckTile";
 
 const SHOWN = 6;
 
 function PastCheck({ check: c, answer }: { check: Check; answer: ChecksAnswer }) {
   const [open, setOpen] = useState(false);
   const a = answer.accounts.find((x) => x.pin === c.account);
-  const how = [c.via === "api" ? t("Interface") : CLIENT_NAMES[c.via], c.effort && effortName(c.effort)];
+  const how = [c.via === "api" ? t("Interface") : CLIENT_NAMES[c.via], (c.effort || c.fast) && wayName(c)];
   return (
     <li>
       <button type="button" className="ck-line" aria-expanded={open} onClick={() => setOpen(!open)}>

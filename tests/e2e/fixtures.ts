@@ -607,7 +607,11 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
         {
           ...relay,
           pin: "relay/1f2e3d4c",
-          models: ["claude/claude-opus-5-5", ...RELAYED].map((id) => ({ id, levels: ["low", "high"] })),
+          models: ["claude/claude-opus-5-5", ...RELAYED].map((id) => ({
+            id,
+            levels: ["low", "high"],
+            fast: id.startsWith("claude/"),
+          })),
         },
         {
           ...own,

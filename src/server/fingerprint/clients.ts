@@ -6,12 +6,13 @@ import os from "node:os";
 import path from "node:path";
 import { CLIENT_NAMES, type ClientId, type ClientInfo } from "../../shared/fingerprint.ts";
 import { msg } from "../../shared/i18n.ts";
-import { ApiError, TextError } from "../magpie.ts";
+import { ApiError, FAST_TIER, TextError } from "../magpie.ts";
 
 export interface ClientQuestion {
   model: string;
   prompt: string;
   effort: string;
+  fast?: boolean;
   magpie: { base: string; key: string; account: string } | null;
   signal: AbortSignal;
   onDelta: (text: string) => void;
@@ -25,7 +26,7 @@ export interface ClientAnswer {
 interface Event {
   type?: string;
   subtype?: string;
-  item?: { type?: string; text?: string };
+  item?: { type?: string; text?: string; message?: string };
   usage?: Record<string, unknown>;
   message?: unknown;
   error?: { message?: string };
@@ -37,10 +38,17 @@ interface Event {
 interface Heard extends ClientAnswer {
   error: string;
   tool: boolean;
+  /** Codex sends a tier only for a model it knows to have it, and tells where it left one out. */
+  slow: boolean;
 }
+
+/** An entry of Codex's model catalog; magpie gives those of its models whole. */
+type CodexModel = { slug?: string } & Record<string, unknown>;
 
 const VERSION_MS = 10_000;
 const FOUND_MS = 60_000;
+const CATALOG_MS = 10 * 60_000;
+const CATALOG_WAIT_MS = 15_000;
 const ERROR_CHARS = 400;
 const PRINTS: Record<ClientId, RegExp> = { codex: /^codex-cli (\S+)/m, claude: /^(\S+) \(Claude Code\)/m };
 /** Passed on to the programs; keys and addresses of the environment are not. */
@@ -59,6 +67,7 @@ function hearCodex(e: Event, heard: Heard): void {
   if (e.type === "item.completed" && kind === "agent_message")
     heard.text += `${heard.text && "\n"}${e.item?.text ?? ""}`;
   else if (CODEX_TOOL_ITEMS.includes(kind)) heard.tool = true;
+  else if (kind === "error" && /service tier .*omitted/is.test(e.item?.message ?? "")) heard.slow = true;
   else if (e.type === "turn.completed") heard.tokens = sum(e.usage, "input_tokens", "output_tokens");
   else if (e.type === "turn.failed") heard.error = e.error?.message || "turn failed";
 }
@@ -77,8 +86,10 @@ function hearClaude(e: Event, heard: Heard): void {
   else heard.text = e.result ?? heard.text;
 }
 
-function codexSettings({ model, effort, magpie }: ClientQuestion): string {
+function codexSettings({ model, effort, fast, magpie }: ClientQuestion, catalog: string): string {
   const lines = [`model = ${JSON.stringify(model)}`];
+  if (catalog) lines.push(`model_catalog_json = ${JSON.stringify(catalog)}`);
+  if (fast) lines.push(`service_tier = ${JSON.stringify(FAST_TIER)}`);
   if (effort) lines.push(`model_reasoning_effort = ${JSON.stringify(effort)}`);
   if (magpie) {
     lines.push(
@@ -118,6 +129,7 @@ export class Clients {
   private readonly folder: string;
   private readonly named: Partial<Record<ClientId, string>>;
   private readonly searched: string;
+  private readonly catalogs = new Map<string, { at: number; models: Promise<CodexModel[]> }>();
   private found: { at: number; clients: Promise<ClientInfo[]> } | null = null;
 
   constructor({
@@ -180,8 +192,34 @@ export class Clients {
     return env;
   }
 
+  private catalogOf(base: string, key: string, version: string): Promise<CodexModel[]> {
+    const had = this.catalogs.get(base);
+    if (had && Date.now() - had.at < CATALOG_MS) return had.models;
+    const models = fetch(`${base}/v1/models?client_version=${encodeURIComponent(version)}`, {
+      headers: { "User-Agent": `codex_cli_rs/${version}`, ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+      signal: AbortSignal.timeout(CATALOG_WAIT_MS),
+    })
+      .then(async (r) => ((await r.json()) as { models?: CodexModel[] }).models ?? [])
+      .catch(() => {
+        this.catalogs.delete(base);
+        return [];
+      });
+    this.catalogs.set(base, { at: Date.now(), models });
+    return models;
+  }
+
+  /** Codex runs a model it has no entry for with settings of a fallback, and without a service tier. */
+  private async writeCatalog(home: string, { model, magpie }: ClientQuestion, version: string): Promise<string> {
+    const models = magpie ? await this.catalogOf(magpie.base, magpie.key, version) : [];
+    const entry = models.find((m) => m.slug === model) ?? models.find((m) => m.slug === `codex/${model}`);
+    if (!entry) return "";
+    const file = path.join(home, "models.json");
+    fs.writeFileSync(file, JSON.stringify({ models: [{ ...entry, slug: model }] }), { mode: 0o600 });
+    return file;
+  }
+
   async ask(id: ClientId, question: ClientQuestion): Promise<ClientAnswer> {
-    const { bin } = (await this.list()).find((c) => c.id === id) ?? { bin: "" };
+    const { bin, version } = (await this.list()).find((c) => c.id === id) ?? { bin: "", version: "" };
     if (!bin) throw new TextError(msg("{name} is not found on this computer"), { name: CLIENT_NAMES[id] }, 400);
     question.signal.throwIfAborted();
     fs.mkdirSync(this.folder, { recursive: true, mode: 0o700 });
@@ -205,7 +243,8 @@ export class Clients {
     }
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "insights-codex-"));
     try {
-      fs.writeFileSync(path.join(home, "config.toml"), codexSettings(question), { mode: 0o600 });
+      const catalog = await this.writeCatalog(home, question, version);
+      fs.writeFileSync(path.join(home, "config.toml"), codexSettings(question, catalog), { mode: 0o600 });
       const args = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only"];
       const env = this.env({ CODEX_HOME: home, ...(question.magpie?.key ? { [KEY_VAR]: question.magpie.key } : {}) });
       return await this.run(id, bin, [...args, "--", question.prompt], env, hearCodex, question);
@@ -223,7 +262,7 @@ export class Clients {
     { signal, onDelta }: ClientQuestion,
   ): Promise<ClientAnswer> {
     return new Promise((resolve, reject) => {
-      const heard: Heard = { text: "", tokens: 0, error: "", tool: false };
+      const heard: Heard = { text: "", tokens: 0, error: "", tool: false, slow: false };
       const child = spawn(bin, args, { cwd: this.folder, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
       const kill = () => {
         try {
@@ -255,6 +294,8 @@ export class Clients {
         signal.removeEventListener("abort", kill);
         if (signal.aborted) reject(signal.reason);
         else if (heard.error || code) reject(failureOf(heard.error || said.trim() || `exit ${code}`));
+        else if (heard.slow)
+          reject(new TextError(msg("{name} did not ask for fast mode"), { name: CLIENT_NAMES[id] }, 400));
         else if (heard.tool)
           reject(new TextError(msg("{name} used a tool instead of answering"), { name: CLIENT_NAMES[id] }, 502));
         else resolve({ text: heard.text, tokens: heard.tokens });

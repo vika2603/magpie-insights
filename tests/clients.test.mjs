@@ -1,6 +1,7 @@
 // A check's questions through the agents' programs, with stand-ins for Codex and Claude Code.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -10,11 +11,13 @@ import { Clients, claudeSignIn } from "../src/server/fingerprint/clients.ts";
 const CODEX = `
 if (process.argv[2] === "--version") return console.log("codex-cli 9.1.0");
 const config = fs.readFileSync(process.env.CODEX_HOME + "/config.toml", "utf8");
-note({ config, home: process.env.CODEX_HOME });
+const file = process.env.CODEX_HOME + "/models.json";
+note({ config, home: process.env.CODEX_HOME, catalog: fs.existsSync(file) && JSON.parse(fs.readFileSync(file, "utf8")) });
 const say = (o) => console.log(JSON.stringify(o));
 const prompt = process.argv.at(-1);
 if (prompt === "wait") return setInterval(() => {}, 1000);
 if (prompt === "refuse") return say({ type: "turn.failed", error: { message: "unexpected status 404 Not Found: no account" } });
+if (prompt === "omit") say({ type: "item.completed", item: { type: "error", message: "Configured service tier priority is not advertised and will be omitted from requests." } });
 if (prompt === "tool") say({ type: "item.completed", item: { type: "command_execution" } });
 say({ type: "item.completed", item: { type: "agent_message", text: "1, 2" } });
 say({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5 } });
@@ -66,6 +69,27 @@ test("Codex runs with settings of its own that pin the account, in an empty fold
   assert.equal(fs.existsSync(run.home), false);
   await assert.rejects(ask("codex", "refuse"), { status: 404 });
   await assert.rejects(ask("codex", "tool"), { status: 502 });
+});
+
+test("Codex is given magpie's entry of the model, so that it asks for fast mode, and a run without it does not count", async (t) => {
+  const asked = [];
+  const server = http.createServer((rq, res) => {
+    asked.push(rq.url);
+    res.end(JSON.stringify({ models: [{ slug: "other" }, { slug: "codex/m", service_tiers: [{ id: "priority" }] }] }));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const { runs, ask } = setUp(t);
+  const magpie = { base: `http://127.0.0.1:${server.address().port}`, key: "", account: "relay/k" };
+  await ask("codex", "go", { magpie, fast: true });
+  await ask("codex", "go", { magpie });
+  const [fast, usual] = runs();
+  assert.match(fast.config, /service_tier = "priority"/);
+  assert.match(fast.config, /model_catalog_json = ".*models\.json"/);
+  assert.deepEqual(fast.catalog.models, [{ slug: "m", service_tiers: [{ id: "priority" }] }]);
+  assert.doesNotMatch(usual.config, /service_tier/);
+  assert.deepEqual(asked, ["/v1/models?client_version=9.1.0"]);
+  await assert.rejects(ask("codex", "omit", { magpie, fast: true }), { status: 400 });
 });
 
 test("Claude Code goes to magpie pinned to the account, or by its own sign-in, without keys of the environment", async (t) => {

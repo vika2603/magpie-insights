@@ -18,6 +18,8 @@ import { effortName } from "./CheckTile";
 
 export interface HowToCheck {
   efforts: readonly string[];
+  /** Whether in fast mode, or both ways. */
+  speeds: readonly boolean[];
   rounds: number;
   parallel: number;
   api: boolean;
@@ -58,6 +60,7 @@ function ClientPath({ client, onSave }: { client: ClientInfo; onSave: (bin: stri
 export function CheckSettings({
   how,
   levels,
+  fast,
   clients,
   detectors,
   detector,
@@ -72,6 +75,8 @@ export function CheckSettings({
   how: HowToCheck;
   /** The efforts the models take. */
   levels: readonly string[];
+  /** Whether any has a fast mode. */
+  fast: boolean;
   /** The agents the models are made for; none where only the interface can ask. */
   clients: readonly ClientInfo[];
   detectors: readonly DetectorInfo[];
@@ -103,6 +108,26 @@ export function CheckSettings({
             {["", ...levels].map((x) => (
               <button key={x} type="button" aria-pressed={how.efforts.includes(x)} onClick={() => toggle(x)}>
                 {effortName(x)}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {fast && (
+        <div className="ck-set" role="group" aria-label={t("Speed")}>
+          <span>{t("Speed")}</span>
+          <div className="ck-efforts">
+            {[false, true].map((x) => (
+              <button
+                key={String(x)}
+                type="button"
+                aria-pressed={how.speeds.includes(x)}
+                onClick={() => {
+                  const next = [false, true].filter((y) => (y === x) !== how.speeds.includes(y));
+                  if (next.length) onChange({ speeds: next });
+                }}
+              >
+                {x ? t("Fast") : t("Default")}
               </button>
             ))}
           </div>

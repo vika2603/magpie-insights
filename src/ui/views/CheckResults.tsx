@@ -8,17 +8,23 @@ import {
   type ChecksAnswer,
   CLIENT_NAMES,
   type ModelToCheck,
+  sameWay,
+  type Way,
 } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
 import { accountLabel, accountTip } from "../accountNames";
 import { Card } from "../components/Primitives";
 import { CheckDetails } from "./CheckDetails";
-import { CheckTile, effortName, outcomeOf } from "./CheckTile";
+import { CheckTile, outcomeOf, wayName } from "./CheckTile";
 
-export interface Column {
+export interface Column extends Way {
   model: ModelToCheck;
-  effort: string;
 }
+
+export const canAsk = ({ model, fast }: Column, pin: string): boolean =>
+  Boolean(model.asked[pin]) && (!fast || model.fast.includes(pin));
+
+const keyOf = ({ model, effort, fast }: Column): string => `${model.model}|${effort}|${fast}`;
 
 /** Of a table's cells, the share that must hold a check for a table to be drawn. */
 const FILLED = 0.75;
@@ -85,28 +91,28 @@ export function CheckResults({
   onMore: (check: Check) => void;
 }) {
   const [open, setOpen] = useState("");
-  const cellAt = (account: AccountToCheck, { model: m, effort }: Column) => ({
-    key: `${m.model}|${account.pin}|${effort}`,
+  const cellAt = (account: AccountToCheck, col: Column) => ({
+    ...col,
+    key: `${keyOf(col)}|${account.pin}`,
     account,
-    model: m,
-    effort,
     check: answer.checks.find(
-      (c) => c.detector === detector && c.model === m.model && c.account === account.pin && c.effort === effort,
+      (c) => c.detector === detector && c.model === col.model.model && c.account === account.pin && sameWay(c, col),
     ),
   });
-  const cells = columns.flatMap((col) => accounts.filter((a) => col.model.asked[a.pin]).map((a) => cellAt(a, col)));
+  const cells = columns.flatMap((col) => accounts.filter((a) => canAsk(col, a.pin)).map((a) => cellAt(a, col)));
   const made = cells.flatMap((x) => x.check ?? []);
   const table = columns.length > 1 && accounts.length > 1 && cells.length >= FILLED * columns.length * accounts.length;
-  const efforts = columns.some((x) => x.effort);
+  const ways = columns.some((x) => x.effort || x.fast);
 
-  const tile = ({ key, account: a, model: m, effort, check: c }: (typeof cells)[number]): React.ReactNode => {
+  const tile = (x: (typeof cells)[number]): React.ReactNode => {
+    const { key, account: a, model: m, check: c } = x;
     const fits = c?.reading?.verdict === "match" ? c.reading.candidates[0]?.model : undefined;
     const by = columns.length > 1 ? [m.model, nameOf(a), a.provider] : [nameOf(a), a.provider];
     return (
       <CheckTile
         key={key}
         title={by[0]}
-        note={[...by.slice(1), c && c.via !== "api" && CLIENT_NAMES[c.via], efforts && effortName(effort)]
+        note={[...by.slice(1), c && c.via !== "api" && CLIENT_NAMES[c.via], ways && wayName(x)]
           .filter(Boolean)
           .join(" · ")}
         tip={tipOf(a)}
@@ -125,7 +131,7 @@ export function CheckResults({
     return (
       x?.check && (
         <div key="open" className="ck-panel">
-          {table && <b>{[x.model.model, efforts && effortName(x.effort)].filter(Boolean).join(" · ")}</b>}
+          {table && <b>{[x.model.model, ways && wayName(x)].filter(Boolean).join(" · ")}</b>}
           <CheckDetails check={x.check} answer={answer} />
         </div>
       )
@@ -140,9 +146,9 @@ export function CheckResults({
         <div className="ck-table" style={{ "--ck-columns": columns.length } as React.CSSProperties}>
           <span className="ck-column" />
           {columns.map((col) => (
-            <span key={`${col.model.model}|${col.effort}`} className="ck-column">
+            <span key={keyOf(col)} className="ck-column">
               {col.model.model}
-              {efforts && <span className="ck-note">{effortName(col.effort)}</span>}
+              {ways && <span className="ck-note">{wayName(col)}</span>}
             </span>
           ))}
           {accounts.map((a) => {
@@ -154,8 +160,8 @@ export function CheckResults({
                   <span className="ck-note">{a.provider}</span>
                 </span>
                 {columns.map((col) => {
-                  const x = own.find((y) => y.model === col.model && y.effort === col.effort);
-                  return x ? tile(x) : <span key={`${col.model.model}|${col.effort}`} className="ck-empty" />;
+                  const x = own.find((y) => y.model === col.model && sameWay(y, col));
+                  return x ? tile(x) : <span key={keyOf(col)} className="ck-empty" />;
                 })}
                 {panel(own)}
               </Fragment>

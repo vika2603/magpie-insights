@@ -1161,6 +1161,9 @@ export function createOps(options: OpsOptions): Ops {
             efforts: arg(input, "checkEfforts")
               .split(",")
               .map((x) => (x === "default" ? "" : x)),
+            speeds: arg(input, "checkSpeeds")
+              .split(",")
+              .map((x) => x === "fast"),
             rounds: Number(arg(input, "checkRounds")),
             parallel: Number(arg(input, "checkParallel")) || undefined,
             api: arg(input, "checkVia") === "api",

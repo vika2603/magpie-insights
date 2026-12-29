@@ -103,6 +103,23 @@ export function registerChecksTests(): void {
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 
+  test("model checks: a model with a fast mode can be checked both ways, one without has no speed to pick", async () => {
+    clearErrors();
+    await open();
+    const speed = `document.querySelector('.ck-set[aria-label="Speed"]')`;
+    await evalIn(`[...${speed}.querySelectorAll("button")].find((x) => x.textContent === "Fast").click()`);
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-tile").length === 2`));
+    assert.deepEqual(
+      await evalIn(`[...document.querySelectorAll(".ck-tile .ck-note")].map((x) => x.textContent.split(" · ").at(-1))
+        .filter((x) => x === "Default" || x === "Fast")`),
+      ["Default", "Fast"],
+    );
+    await evalIn(`document.querySelectorAll(".ck-models .ck-chip:not(.on)")[0].click()`);
+    await evalIn(`document.querySelector(".ck-models .ck-chip.on").click()`);
+    await waitFor(() => evalIn<boolean>(`${speed} === null`));
+    assert.deepEqual([...pageErrors, ...consoleErrors], []);
+  });
+
   test("model checks: an account picked is the only one checked until it is let go, and several with several models are a table", async () => {
     clearErrors();
     await open();

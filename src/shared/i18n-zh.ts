@@ -3150,4 +3150,6 @@ export const ZH: Record<string, string> = {
   "More settings": "更多设置",
   "Pick an account": "选择账号",
   "Like {model}": "像 {model}",
+  "{name} did not ask for fast mode": "{name} 没有发出 Fast",
+  Fast: "Fast",
 };
