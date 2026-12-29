@@ -77,6 +77,18 @@ export function registerChecksTests(): void {
       await evalIn(`[...new Set([...document.querySelectorAll(".ck-tile .ck-who b")].map((x) => x.textContent))]`),
       await chosen(),
     );
+    const [first] = await chosen();
+    const press = (text: string) =>
+      evalIn(`[...document.querySelectorAll(".ck-pick-all button")].find((x) => x.textContent === "${text}").click()`);
+    await press("Clear");
+    await waitFor(async () => (await chosen()).join() === first);
+    await press("Select all");
+    await waitFor(async () => (await chosen()).join() === `${first},qwen4-max`);
+    for (const left of [1, 0]) {
+      await evalIn(`document.querySelector(".ck-models .ck-chip.on").click()`);
+      await waitFor(async () => (await chosen()).length === left);
+    }
+    assert.equal(await evalIn(`document.querySelector(".ck-go .cfg-btn-pri").disabled`), true);
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 

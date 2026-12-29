@@ -25,6 +25,8 @@ export interface Detector {
   readonly url: string;
   readonly needsReference: boolean;
   readonly requests: number;
+  /** From one of its requests to an account to the next, where it takes more than usual. */
+  readonly gapMs?: number;
   readonly clients: boolean;
   library(): Promise<Library | null>;
   download(): Promise<void>;

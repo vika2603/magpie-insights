@@ -18,6 +18,7 @@ const prompt = process.argv.at(-1);
 if (prompt === "wait") return setInterval(() => {}, 1000);
 if (prompt === "refuse") return say({ type: "turn.failed", error: { message: "unexpected status 404 Not Found: no account" } });
 if (prompt === "limited") return say({ type: "turn.failed", error: { message: "exceeded retry limit, last status: 429 Too Many Requests" } });
+if (prompt === "out") return say({ type: "turn.failed", error: { message: "unexpected status 401 Unauthorized: Codex is signed out (HTTP 401, signed_out), url: http://127.0.0.1/v1/responses" } });
 if (prompt === "omit") say({ type: "item.completed", item: { type: "error", message: "Configured service tier priority is not advertised and will be omitted from requests." } });
 if (prompt === "tool") say({ type: "item.completed", item: { type: "command_execution" } });
 say({ type: "thread.started", thread_id: "codex-session" });
@@ -72,6 +73,7 @@ test("Codex runs with settings of its own that pin the account, in an empty fold
   await assert.rejects(ask("codex", "refuse"), { status: 404 });
   await assert.rejects(ask("codex", "tool"), { status: 502 });
   await assert.rejects(ask("codex", "limited"), { status: 429 });
+  await assert.rejects(ask("codex", "out"), { status: 401, message: "Codex is signed out" });
 });
 
 test("Codex is given magpie's entry of the model, so that it asks for fast mode, and a run without it does not count", async (t) => {

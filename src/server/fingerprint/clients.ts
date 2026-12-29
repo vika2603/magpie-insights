@@ -114,10 +114,17 @@ function codexSettings({ model, effort, fast, magpie }: ClientQuestion, catalog:
   return [...lines, "[features]", ...CODEX_TOOLS.map((x) => `${x} = false`), ""].join("\n");
 }
 
+/** What Codex says of a failed request, without the parts that are about the request. */
+const bare = (message: string): string =>
+  message
+    .replace(/^unexpected status \d{3}[^:]*:\s*/i, "")
+    .replace(/,? url: \S+.*$/is, "")
+    .replace(/\s*\(HTTP \d{3}[^)]*\)/i, "");
+
 function failureOf(message: string): ApiError {
   const refused = /issue with the selected model/i.test(message) ? 404 : 502;
   const status = Number(message.match(/\b(?:status|error):?\s+(\d{3})\b/i)?.[1]) || refused;
-  return new ApiError(status, message.slice(0, ERROR_CHARS));
+  return new ApiError(status, bare(message).slice(0, ERROR_CHARS));
 }
 
 export function claudeSignIn(home = os.homedir()): string[] {

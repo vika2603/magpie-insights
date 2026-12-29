@@ -36,8 +36,10 @@ import { debugFallback, debugLog, safeErrorMessage } from "../util.ts";
 import { type AlertTo, canNotify, type sendAlert } from "./alert.ts";
 import { type ClientAnswer, type Clients, claudeSignIn } from "./clients.ts";
 import type { Answer, Detector, Question } from "./detector.ts";
+import { Refusals, statusOf } from "./refusals.ts";
 import { type KeptSchedule, Schedule } from "./schedule.ts";
 
+/** Those kept, unless the newest run alone has more. */
 const MAX_CHECKS = 200;
 /** Requests of one check under way at once. */
 const REQUESTS_AT_ONCE = 3;
@@ -88,6 +90,7 @@ interface Run {
   signal: AbortSignal;
   sendFor(check: Check): Send;
   resting: Map<string, Rest>;
+  refusals: Refusals;
   /** From when on each account may be sent the next request. */
   nextAt: Map<string, number>;
   /** The sessions each check's requests are recorded under. */
@@ -160,9 +163,6 @@ function inTurns(checks: readonly Check[]): Check[] {
   }
   return [...checks].sort((a, b) => (turnOf.get(a) ?? 0) - (turnOf.get(b) ?? 0));
 }
-
-const statusOf = (e: unknown): number | undefined =>
-  e instanceof ApiError || e instanceof TextError ? e.status : undefined;
 
 const passing = (e: unknown): boolean => {
   const status = statusOf(e);
@@ -444,7 +444,7 @@ export class FingerprintChecks {
         }
       }
       if (!checks.length) throw new TextError(msg("Choose at least one account that has the model"), {}, 400);
-      this.kept.checks = [...checks, ...this.kept.checks].slice(0, MAX_CHECKS);
+      this.kept.checks = [...checks, ...this.kept.checks].slice(0, Math.max(MAX_CHECKS, checks.length));
       return { checks, referenceAsked, auto: plan === AUTO_ROUNDS, own: ownOf(listed) };
     });
   }
@@ -487,6 +487,7 @@ export class FingerprintChecks {
         own,
         trusted: new Map(),
         resting: new Map(),
+        refusals: new Refusals(),
         nextAt: new Map(),
         sessions: new Map(),
         sendFor: ({ id }) => {
@@ -524,7 +525,8 @@ export class FingerprintChecks {
     const untold = () => check.rounds.filter((r) => r.reading?.fit === null).length;
     // A round whose answers tell nothing is made up for, once.
     let spare = !auto && untold() > before;
-    while (!run.signal.aborted && (auto ? !settled(check) : spare)) {
+    const refused = () => run.refusals.of(check.account, check.asked) !== undefined;
+    while (!run.signal.aborted && !refused() && (auto ? !settled(check) : spare)) {
       spare = false;
       // One that does not fit takes this many rounds in any case.
       const more = auto ? Math.max(1, AUTO_CLEAR - check.rounds.length) : 1;
@@ -612,7 +614,7 @@ export class FingerprintChecks {
     round: Round,
     model: string,
     account: string,
-    { signal, sendFor, resting, nextAt, sessions, own: signedIn }: Run,
+    { signal, sendFor, resting, refusals, nextAt, sessions, own: signedIn }: Run,
   ): Promise<Answer[]> {
     const send = sendFor(check);
     const answers: Answer[] = [];
@@ -632,15 +634,21 @@ export class FingerprintChecks {
       if (signal.aborted || failures >= MAX_FAILURES) return false;
       this.begun(check, round);
       const rest = await resting.get(account)?.ends;
-      if (rest && rest.until - Date.now() > LONGEST_REST_MS) {
-        failure = rest.why;
+      const refused = () => refusals.of(account, model) ?? null;
+      const never = rest && rest.until - Date.now() > LONGEST_REST_MS ? rest.why : refused();
+      if (never) {
+        failure = never;
         return false;
       }
       const from = Math.max(Date.now(), rest?.until ?? 0, nextAt.get(account) ?? 0);
-      nextAt.set(account, from + this.gapMs);
+      nextAt.set(account, from + (this.gapMs && (detector.gapMs ?? this.gapMs)));
       const wait = from - Date.now();
       if (wait > 0) await timers.setTimeout(wait, undefined, { signal }).catch(() => {});
       if (signal.aborted) return false;
+      if (refused()) {
+        failure = refused();
+        return false;
+      }
       const again = Boolean(detector.usable) && !last;
       const began = Date.now();
       const late = new AbortController();
@@ -672,6 +680,7 @@ export class FingerprintChecks {
         if (own && answered.session && !direct)
           sessions.set(check.id, (sessions.get(check.id) ?? new Set()).add(answered.session));
         failures = 0;
+        refusals.answered(account);
         slowest = Math.max(slowest ?? 0, Date.now() - began);
         round.tokens += tokens;
         const answer = { question, text };
@@ -690,7 +699,9 @@ export class FingerprintChecks {
           resting.set(account, { since: Date.now(), ends });
           failure = (await ends).why;
         }
-        return again && passing(e);
+        const open = met || refusals.note(account, model, failure);
+        failure = refused() ?? failure;
+        return again && open && passing(e);
       } finally {
         clearInterval(watch);
         round.ended += 1;

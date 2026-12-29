@@ -3187,4 +3187,10 @@ export const ZH: Record<string, string> = {
   "Speed served: {tier}": "实际档位：{tier}",
   "Cannot download the reference library. Check the network and try again.": "参考库下载失败，请检查网络后重试",
   "and {n} more": "另有 {n} 项",
+  "Upstream keeps refusing the questions": "上游多次拒绝检测题，已停止",
+  "Signed out: sign in to it again": "登录已失效，请重新登录",
+  "{n} of {all} failed": "{all} 项中 {n} 项失败",
+  "Not checked": "未检测",
+  "Select all": "全选",
+  "{n}/{all} picked": "已选 {n}/{all}",
 };

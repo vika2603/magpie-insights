@@ -7,9 +7,11 @@ import { ExpandCaret } from "../components/Icons";
 import { Card } from "../components/Primitives";
 import { fmtAgo } from "../format";
 import { CheckDetails } from "./CheckDetails";
-import { firstOf, outcomeOf, Rounds, Verdict, wayName, worstOf } from "./CheckTile";
+import { firstOf, outcomeOf, Rounds, Verdict, wayName, worstFirst, worstOf } from "./CheckTile";
 
 const SHOWN = 6;
+/** The most checks of a run drawn as dots. */
+const MOST_DOTS = 20;
 
 function PastCheck({ check: c, answer }: { check: Check; answer: ChecksAnswer }) {
   const [open, setOpen] = useState(false);
@@ -66,7 +68,7 @@ function PastRun({ checks, answer }: { checks: readonly Check[]; answer: ChecksA
         </span>
         <span className="ck-name ck-first">{[...counts].map(([text, n]) => `${text} ${n}`).join(" · ")}</span>
         <span className="ck-rounds" aria-hidden="true">
-          {checks.map((c) => (
+          {(checks.length > MOST_DOTS ? [] : checks).map((c) => (
             <i key={c.id} className={`ck-dot ${outcomeOf(c).tone}`} />
           ))}
         </span>
@@ -75,7 +77,7 @@ function PastRun({ checks, answer }: { checks: readonly Check[]; answer: ChecksA
       </button>
       {open && (
         <ul className="ck-past ck-of-run">
-          {checks.map((c) => (
+          {worstFirst(checks).map((c) => (
             <PastCheck key={c.id} check={c} answer={answer} />
           ))}
         </ul>

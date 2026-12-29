@@ -40,22 +40,31 @@ function Spread({ habits, reference }: { habits: readonly number[]; reference?: 
 export function CheckDetails({ check: c, answer }: { check: Check; answer: ChecksAnswer }) {
   const known = answer.models.find((m) => m.model === c.model)?.known[c.detector] ?? "";
   const like = c.reading?.verdict === "match" ? (c.reading.candidates[0]?.model ?? known) : known;
+  /** The rounds, those without a result that say the same as one. */
+  const told: { text: string; tone: string; n: number }[] = [];
+  for (const r of c.rounds) {
+    const text = r.error || firstOf(r.reading) || t("Stopped");
+    const same = r.reading ? undefined : told.find((x) => x.text === text);
+    if (same) same.n += 1;
+    else told.push({ text, tone: r.reading?.verdict ?? r.state, n: 1 });
+  }
   const tokens = c.rounds.reduce((n, r) => n + r.tokens, 0);
   const { others = {}, tiers = {}, elsewhere = 0 } = c.recorded ?? {};
   return (
     <div className="ck-details">
-      <div>
-        {(c.reading?.candidates ?? []).map((x) => (
-          <span key={x.model} className="ck-candidate">
-            <span className="ck-name">{x.name}</span>
-            <span className="n">{fmtPct(x.confidence, 0)}</span>
-            <i aria-hidden="true">
-              <b style={{ width: `${(x.confidence ?? 0) * 100}%` }} />
-            </i>
-          </span>
-        ))}
-        {c.error && !c.reading && <span className="ck-error">{c.error}</span>}
-      </div>
+      {c.reading && (
+        <div>
+          {c.reading.candidates.map((x) => (
+            <span key={x.model} className="ck-candidate">
+              <span className="ck-name">{x.name}</span>
+              <span className="n">{fmtPct(x.confidence, 0)}</span>
+              <i aria-hidden="true">
+                <b style={{ width: `${(x.confidence ?? 0) * 100}%` }} />
+              </i>
+            </span>
+          ))}
+        </div>
+      )}
       {c.habits && (
         <div>
           <div className="ck-legend">
@@ -66,10 +75,10 @@ export function CheckDetails({ check: c, answer }: { check: Check; answer: Check
         </div>
       )}
       <ol className="ck-each">
-        {c.rounds.map((r, i) => (
+        {told.map((r, i) => (
           <li key={i}>
-            <i className={`ck-dot ${r.reading?.verdict ?? r.state}`} />
-            <span title={r.error}>{r.error || firstOf(r.reading) || t("Stopped")}</span>
+            <i className={`ck-dot ${r.tone}`} />
+            <span title={r.text}>{r.n > 1 ? `${r.text} ×${r.n}` : r.text}</span>
           </li>
         ))}
         {Object.entries(others).map(([model, n]) => (
@@ -83,7 +92,7 @@ export function CheckDetails({ check: c, answer }: { check: Check; answer: Check
         {c.fast && Object.keys(tiers).length > 0 && (
           <li className="ck-note">{t("Speed served: {tier}", { tier: Object.keys(tiers).join(", ") })}</li>
         )}
-        <li className="ck-note">{t("{n} tokens", { n: fmtCompact(tokens) })}</li>
+        {tokens > 0 && <li className="ck-note">{t("{n} tokens", { n: fmtCompact(tokens) })}</li>}
       </ol>
     </div>
   );

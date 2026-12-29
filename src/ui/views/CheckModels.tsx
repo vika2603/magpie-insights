@@ -2,22 +2,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ModelToCheck } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
-import { ChevronIcon, SearchIcon } from "../components/Icons";
+import { CheckIcon, ChevronIcon, SearchIcon } from "../components/Icons";
 import { MenuPop } from "../components/Menu";
 import { matchItems, useActiveRow } from "../components/Popovers";
 import { imeKey } from "../components/Primitives";
 import { fmtCompact } from "../format";
 
 const CHIPS = 7;
+/** Of the models picked that are not among those, the most shown as chips. */
+const MORE_CHIPS = 3;
 
 function AllModels({
   models,
   chosen,
   onPick,
+  onSet,
 }: {
   models: readonly ModelToCheck[];
   chosen: readonly string[];
   onPick: (model: string) => void;
+  onSet: (models: string[]) => void;
 }) {
   const [query, setQuery] = useState("");
   const rows = useMemo(
@@ -29,6 +33,7 @@ function AllModels({
     [models, query],
   );
   const { active, setActive, listRef, onArrow } = useActiveRow(rows.length, 0);
+  const found = rows.map((x) => x.name);
   return (
     <>
       <div className="cfg-picker-search ck-search">
@@ -51,6 +56,25 @@ function AllModels({
           }}
         />
       </div>
+      <div className="ck-pick-all">
+        <span className="ck-note">{t("{n}/{all} picked", { n: chosen.length, all: models.length })}</span>
+        <button
+          type="button"
+          className="text"
+          disabled={found.every((m) => chosen.includes(m))}
+          onClick={() => onSet([...new Set([...chosen, ...found])])}
+        >
+          {t("Select all")}
+        </button>
+        <button
+          type="button"
+          className="text"
+          disabled={!found.some((m) => chosen.includes(m))}
+          onClick={() => onSet(chosen.filter((m) => !found.includes(m)))}
+        >
+          {t("Clear")}
+        </button>
+      </div>
       <ul
         className="cfg-picker-list ck-all"
         role="listbox"
@@ -68,6 +92,7 @@ function AllModels({
             onMouseEnter={() => setActive(i)}
             onClick={() => onPick(name)}
           >
+            <span className="ck-tick">{chosen.includes(name) && <CheckIcon />}</span>
             <span className="label">{name}</span>
             {uses > 0 && (
               <span className="ck-uses" title={t("Requests in the last 30 days")}>
@@ -87,12 +112,14 @@ export function CheckModels({
   chosen,
   toneOf,
   onPick,
+  onSet,
 }: {
   models: readonly ModelToCheck[];
   chosen: readonly string[];
   toneOf: (model: string) => string;
   /** Takes a model in, or out again. */
   onPick: (model: string) => void;
+  onSet: (models: string[]) => void;
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -103,7 +130,8 @@ export function CheckModels({
     if (strip && on) strip.scrollLeft = on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2;
   }, [last]);
   const top = models.slice(0, CHIPS).map((m) => m.model);
-  const chips = [...top, ...chosen.filter((m) => !top.includes(m))];
+  const chips = [...top, ...chosen.filter((m) => !top.includes(m)).slice(-MORE_CHIPS)];
+  const hidden = chosen.some((m) => !chips.includes(m));
   return (
     <div className="ck-models" role="group" aria-label={t("Model")} ref={stripRef}>
       {chips.map((model) => {
@@ -130,13 +158,15 @@ export function CheckModels({
           aria-expanded={anchor !== null}
           onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}
         >
-          {t("All {n}", { n: models.length })}
+          {hidden
+            ? t("{n}/{all} picked", { n: chosen.length, all: models.length })
+            : t("All {n}", { n: models.length })}
           <ChevronIcon />
         </button>
       )}
       {anchor && (
         <MenuPop anchor={anchor} label={t("Model")} role="dialog" width={320} onClose={() => setAnchor(null)}>
-          <AllModels models={models} chosen={chosen} onPick={onPick} />
+          <AllModels models={models} chosen={chosen} onPick={onPick} onSet={onSet} />
         </MenuPop>
       )}
     </div>

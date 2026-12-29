@@ -26,8 +26,10 @@ export function outcomeOf(c: Check): { text: string; tone: string } {
 /** What several checks are told by: the first of these outcomes that any has. */
 const TONES = ["running", "waiting", "differs", "suspect", "failed", "unusable", "unsure", "none", "match"];
 
-export const worstOf = <T extends Check | undefined>(checks: readonly T[]): T =>
-  [...checks].sort((a, b) => (a && b ? TONES.indexOf(outcomeOf(a).tone) - TONES.indexOf(outcomeOf(b).tone) : 0))[0];
+export const worstFirst = <T extends Check | undefined>(checks: readonly T[]): T[] =>
+  [...checks].sort((a, b) => (a && b ? TONES.indexOf(outcomeOf(a).tone) - TONES.indexOf(outcomeOf(b).tone) : 0));
+
+export const worstOf = <T extends Check | undefined>(checks: readonly T[]): T => worstFirst(checks)[0];
 
 export function Verdict({ check }: { check: Check }) {
   const { text, tone } = outcomeOf(check);
@@ -55,7 +57,7 @@ export function Rounds({ check: c }: { check: Check }) {
   );
 }
 
-const progressOf = (c: Check | undefined): number => {
+export const progressOf = (c: Check | undefined): number => {
   const all = c?.rounds.reduce((n, r) => n + r.requests, 0) ?? 0;
   return all ? (c?.rounds.reduce((n, r) => n + r.ended, 0) ?? 0) / all : 0;
 };
@@ -80,11 +82,11 @@ function CountUp({ to }: { to: number }) {
   return <b>{shown}</b>;
 }
 
-function Elapsed({ since }: { since: string }) {
+export function Elapsed({ since }: { since: string }) {
   return <b className="going">{useTicking((now) => fmtDuration(Math.max(1000, now - Date.parse(since))))}</b>;
 }
 
-function Score({ check: c }: { check?: Check }) {
+export function Score({ check: c }: { check?: Check }) {
   if (c?.state === "running" && !waits(c)) return <Elapsed since={c.at} />;
   if (c?.reading?.fit != null) return <CountUp to={Math.round(c.reading.fit * 100)} />;
   return <TabIcon id="checks" />;
@@ -121,7 +123,7 @@ export function CheckTile({
   const told = c && (tone === "match" ? c.reading?.candidates[0]?.name : likeOf(c));
   const name = running ? c.leads : told;
   const named = c && !running ? namedOther(c) : "";
-  const classes = ["ck-tile", tone, compact && "compact", open && "open", ran.current && !running && "fresh"];
+  const classes = ["ck-tile", tone || "none", compact && "compact", open && "open", ran.current && !running && "fresh"];
   return (
     <div className={classes.filter(Boolean).join(" ")}>
       <button type="button" className="ck-open" title={tip} disabled={!c} aria-expanded={open} onClick={onOpen}>
@@ -131,9 +133,11 @@ export function CheckTile({
         <span className="ck-body">
           <span className="ck-who">
             <b>{title}</b>
-            <span className="ck-note">{note}</span>
+            {note && <span className="ck-note">{note}</span>}
           </span>
-          {name && <span className="ck-told">{tone === "match" ? name : t("Like {model}", { model: name })}</span>}
+          {name && !(compact && name === c?.model) && (
+            <span className="ck-told">{tone === "match" ? name : t("Like {model}", { model: name })}</span>
+          )}
           {named && <span className="ck-error">{t("Upstream names {model}", { model: named })}</span>}
           {c && !running && !name && c.error && <span className="ck-error">{c.error}</span>}
         </span>
@@ -142,7 +146,7 @@ export function CheckTile({
         <div className="ck-foot">
           <Verdict check={c} />
           <Rounds check={c} />
-          {!running && (
+          {!running && !compact && (
             <button
               type="button"
               className="ck-more-round"

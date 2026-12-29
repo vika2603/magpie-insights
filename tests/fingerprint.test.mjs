@@ -778,3 +778,73 @@ test("an alert of many changes names the first and counts the rest", () => {
   const lines = alertOf(checks).text.split("\n");
   assert.deepEqual([lines.length, lines.at(-1)], [13, "另有 18 项"]);
 });
+
+/** How often relay/k was asked, and its checks, when each of its requests fails with `e`; claude/1 answers. */
+async function refused(e, how = {}) {
+  const reply = ({ account }) => (account === "relay/k" ? Promise.reject(e) : "right");
+  const { magpie, answer } = await checked(
+    reply,
+    { accounts: ["relay/k", "claude/1"], efforts: ["", "low", "high"], rounds: 5, parallel: 1, ...how },
+    { usable: () => true },
+  );
+  const own = answer.checks.filter((c) => c.account === "relay/k");
+  assert.ok(answer.checks.every((c) => own.includes(c) || c.reading.verdict === "match"));
+  return { asked: magpie.asked.filter((x) => x.account === "relay/k").length, own };
+}
+
+test("an account that is signed out is not asked again, in none of its checks, and says so", async () => {
+  const { asked, own } = await refused(new ApiError(401, "Codex is signed out (token refresh failed)"));
+  assert.equal(asked, 3);
+  assert.deepEqual(
+    own.map((c) => [c.state, c.error]),
+    Array(3).fill(["failed", "登录已失效，请重新登录"]),
+  );
+});
+
+test("a question the upstream flags is not sent again, and after three of them the account is left alone", async () => {
+  const { asked, own } = await refused(new ApiError(502, "Invalid prompt: your prompt was flagged as potentially …"));
+  assert.equal(asked, 3);
+  assert.match(own[2].error, /多次拒绝/);
+});
+
+test("an account that only fails is given up after a few requests, whatever the error", async () => {
+  const { asked, own } = await refused(new ApiError(502, "bad gateway"));
+  assert.ok(asked >= 6 && asked <= 8, `${asked}`);
+  assert.equal(own[2].error, "bad gateway");
+});
+
+test("an account that lacks one model is still asked for the others", async () => {
+  const magpie = stubMagpie(({ model }) =>
+    model.endsWith("other") ? "right" : Promise.reject(new ApiError(404, "no such model")),
+  );
+  const checks = new FingerprintChecks({ magpie, detectors: [detector({ knownAs: async (m) => m })] });
+  const targets = [MODEL, "other"].map((model) => ({ model, accounts: ["relay/k"] }));
+  await checks.start({ detector: "stub", targets, efforts: ["", "low"], rounds: 3, parallel: 1 });
+  const { checks: made } = await ended(checks);
+  assert.deepEqual(
+    made.map((c) => [c.model, c.reading?.verdict ?? c.error]),
+    [
+      [MODEL, "no such model"],
+      [MODEL, "no such model"],
+      ["other", "match"],
+      ["other", "match"],
+    ],
+  );
+  assert.equal(magpie.asked.filter((x) => !x.model.endsWith("other")).length, 3);
+});
+
+test("a run of more checks than are kept keeps them all, and the runs before it go", async () => {
+  const ids = Array.from({ length: 210 }, (_, i) => `model-${i}`);
+  const magpie = {
+    ...stubMagpie(() => "right"),
+    accountModels: async () => [{ ...ACCOUNTS[0], models: models(...ids) }],
+  };
+  const checks = new FingerprintChecks({ magpie, detectors: [detector({ knownAs: async (m) => m })] });
+  const targets = ids.map((model) => ({ model, accounts: ["claude/1"] }));
+  await checks.start({ detector: "stub", targets: targets.slice(0, 1) });
+  const [before] = (await ended(checks)).checks;
+  await checks.start({ detector: "stub", targets });
+  const { checks: made } = await ended(checks);
+  assert.equal(made.length, 210);
+  assert.ok(made.every((c) => c.reading?.verdict === "match" && c.run !== before.run));
+});

@@ -14,6 +14,7 @@ import {
 } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
 import type { LoadedPage } from "../../shared/types";
+import { type Column, canAsk } from "../checkCells";
 import { Card } from "../components/Primitives";
 import { usePoll } from "../poll";
 import "../styles/checks.css";
@@ -22,7 +23,7 @@ import type { UrlChanges } from "../urlState";
 import type { ShowToast } from "../useToast";
 import { CheckAccounts } from "./CheckAccounts";
 import { CheckModels } from "./CheckModels";
-import { CheckResults, type Column, canAsk } from "./CheckResults";
+import { CheckResults } from "./CheckResults";
 import { type CheckCost, CheckSchedule, costText, type ScheduleChoice, ScheduleLine } from "./CheckSchedule";
 import { CheckSettings, type HowToCheck } from "./CheckSettings";
 import { outcomeOf, worstOf } from "./CheckTile";
@@ -33,6 +34,8 @@ const POLL_MS = 400;
 const AUTO_MOST = 5;
 /** A detector with more requests a round starts with one account. */
 const MANY_REQUESTS = 20;
+/** A run of more requests has its cost stand out. */
+const PLENTY = 500;
 
 type Act = "start" | "stop" | "download" | "more" | "client" | "schedule" | "unschedule" | "alert";
 
@@ -108,7 +111,10 @@ export function ChecksView({
   const [last] = checks;
   const lastRun = checks.filter((c) => c.run === last?.run);
   const [by, setBy] = useState(last?.detector ?? detectors[0]?.id ?? "");
-  const [names, setNames] = useState<readonly string[]>([...new Set(lastRun.map((c) => c.model))]);
+  /** The models picked, in that order; the first offered until any was. */
+  const [names, setNames] = useState<readonly string[] | null>(
+    lastRun.length ? [...new Set(lastRun.map((c) => c.model))] : null,
+  );
   const [how, setHow] = useState<HowToCheck>({
     efforts: lastRun.length ? lastRun.map((c) => c.effort) : [""],
     speeds: lastRun.length ? [...new Set(lastRun.map((c) => Boolean(c.fast)))] : [false],
@@ -132,10 +138,10 @@ export function ChecksView({
     () => models.filter((m) => (noLibrary || m.known[by]) && (!compares || Object.keys(m.asked).length > 1)),
     [models, by, noLibrary, compares],
   );
-  const chosen = offered.filter((m) => names.includes(m.model));
-  if (!chosen.length) chosen.push(...offered.slice(0, 1));
-  /** In the order they were picked. */
-  const picked = names.filter((name) => chosen.some((m) => m.model === name));
+  const known = (names ?? []).filter((name) => offered.some((m) => m.model === name));
+  const cleared = names?.length === 0;
+  const picked = known.length || cleared ? known : offered.slice(0, 1).map((m) => m.model);
+  const chosen = offered.filter((m) => picked.includes(m.model));
   const levels = [...new Set(chosen.flatMap((m) => m.efforts))].sort((a, b) => EFFORTS.indexOf(a) - EFFORTS.indexOf(b));
   const efforts = effortsFor({ efforts: levels }, how.efforts);
   const agents = detector?.clients ? clients.filter((c) => chosen.some((m) => clientOf(m.model) === c.id)) : [];
@@ -166,7 +172,7 @@ export function ChecksView({
           .reduce((sum, pins) => sum + pins * each + (trusted && pins ? 1 : 0), n),
       0,
     );
-  const tokens = tokensEach(checks, by, names);
+  const tokens = tokensEach(checks, by, picked);
   const costOf = (rounds: number): CheckCost => {
     const each = detector?.requests ?? 0;
     return { requests: [each * roundsOf(rounds || 1), each * roundsOf(rounds || AUTO_MOST)], tokens };
@@ -188,7 +194,7 @@ export function ChecksView({
   let go = t("Check");
   if (busy === "start") go = noLibrary ? t("Downloading…") : t("Starting…");
 
-  if (!chosen.length)
+  if (!offered.length)
     return (
       <Card className="ck">
         <p className="ck-note">{t("No model to check.")}</p>
@@ -199,13 +205,10 @@ export function ChecksView({
       <Card className="ck">
         <CheckModels
           models={offered}
-          chosen={picked.length ? picked : chosen.map((m) => m.model)}
+          chosen={picked}
           toneOf={(m) => toneOf(lastOf(checks, by, m))}
-          onPick={(name) => {
-            const now = chosen.map((m) => m.model);
-            const next = now.includes(name) ? now.filter((x) => x !== name) : [...now, name];
-            if (next.length) setNames(next);
-          }}
+          onPick={(name) => setNames(picked.includes(name) ? picked.filter((x) => x !== name) : [...picked, name])}
+          onSet={setNames}
         />
         {open.length > 1 && (
           <CheckAccounts
@@ -257,19 +260,25 @@ export function ChecksView({
               onTest={(x) => void run("alert", alerts(x))}
               onClear={() => void run("unschedule")}
             />
-            {!running && <span className="ck-note">{costText(costOf(how.rounds))}</span>}
+            {!running && (
+              <span className={costOf(how.rounds).requests[1] > PLENTY ? "ck-note much" : "ck-note"}>
+                {costText(costOf(how.rounds))}
+              </span>
+            )}
           </div>
         </div>
         {answer.schedule && <ScheduleLine schedule={answer.schedule} />}
       </Card>
-      <CheckResults
-        answer={answer}
-        detector={by}
-        columns={columns}
-        accounts={asking}
-        locked={locked}
-        onMore={(c) => void run("more", { checkId: c.id })}
-      />
+      {chosen.length > 0 && (
+        <CheckResults
+          answer={answer}
+          detector={by}
+          columns={columns}
+          accounts={asking}
+          locked={locked}
+          onMore={(c) => void run("more", { checkId: c.id })}
+        />
+      )}
       <PastChecks checks={checks.filter((c) => c.state === "done" || c.state === "failed")} answer={answer} />
       {detector?.libraryAt && (
         <p className="ck-note ck-library">

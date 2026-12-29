@@ -141,6 +141,7 @@ export class OneWord implements Detector {
   readonly url = "https://arxiv.org/abs/2607.10252";
   readonly needsReference = true;
   readonly requests = Object.keys(TOPICS).length * SAMPLES;
+  readonly gapMs = 1000;
   readonly clients = false;
 
   async library(): Promise<null> {
