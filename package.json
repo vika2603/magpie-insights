@@ -115,8 +115,8 @@
       }
     ],
     "summary": {
-      "en": "Know where your money goes, which account runs dry first and why requests fail. Open any session request by request, or just ask the AI: it changes configuration only after you confirm. Keeps up to 366 days of usage in a local copy; runs a local service on 127.0.0.1.",
-      "zh": "钱花在哪、哪个账号先用完、请求为什么失败，打开就知道。会话能逐条翻，懒得查就直接问 AI，改配置前须你确认。在本地保存最多 366 天的用量副本，并在 127.0.0.1 运行本地服务。"
+      "en": "Check which model your accounts really answer with. Know where your money goes, which account runs dry first and why requests fail. Open any session, or just ask the AI: it changes configuration only after you confirm. Keeps up to 366 days of usage in a local copy; runs a local service on 127.0.0.1.",
+      "zh": "测出账号回答时用的是不是你选的型号。钱花在哪、哪个账号先用完、请求为什么失败，打开就知道。会话能逐条翻，懒得查就直接问 AI，改配置前须你确认。在本地保存最多 366 天的用量副本，并在 127.0.0.1 运行本地服务。"
     }
   }
 }
