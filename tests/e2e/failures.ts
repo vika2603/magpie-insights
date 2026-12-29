@@ -458,11 +458,11 @@ export function registerFailuresTests(): void {
       await waitFor(() => evalIn<boolean>(`${records}.length > 6`));
       assert.equal(await param("msg"), null);
 
-      await evalIn(`(() => {
-        const s = document.querySelector("#records-card select");
-        s.value = "canceled";
-        s.dispatchEvent(new Event("change", { bubbles: true }));
-      })()`);
+      await evalIn(`document.querySelector("#records-card .pick-chip").click()`);
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".menu-pop .menu-item").length > 1`));
+      await evalIn(
+        `[...document.querySelectorAll(".menu-pop .menu-item")].find((x) => x.textContent.startsWith("Cancelled by the caller")).click()`,
+      );
       await waitFor(() =>
         evalIn<boolean>(
           `${records}.length > 0 && [...${records}].every((tr) => tr.textContent.includes("Cancelled by the caller"))`,
@@ -681,7 +681,7 @@ export function registerFailuresTests(): void {
             const wide = parts.flatMap((sel) => [...document.querySelectorAll(sel)])
               .filter((el) => el.getBoundingClientRect().right > innerWidth + 1 || el.scrollWidth > el.clientWidth + 1)
               .map((el) => el.className + ": " + el.textContent.slice(0, 40));
-            const taps = [...document.querySelectorAll(".fail-now button, .fail-causes button, .fc-row, #records-card button, #records-card select, #records-card tr.fail-row")]
+            const taps = [...document.querySelectorAll(".fail-now button, .fail-causes button, .fc-row, #records-card button, #records-card tr.fail-row")]
               .filter((el) => el.getClientRects().length > 0);
             const short = taps.filter((el) => el.getBoundingClientRect().height < 44 - 0.5)
               .map((el) => el.tagName + "." + el.className + " " + Math.round(el.getBoundingClientRect().height) + ": " + el.textContent.slice(0, 30));

@@ -11,9 +11,9 @@ import {
 } from "../../shared/fingerprint";
 import { msg, t } from "../../shared/i18n";
 import { accountLabel } from "../accountNames";
-import { SegGroup } from "../components/Controls";
+import { PickChip, SegGroup } from "../components/Controls";
 import { SettingsIcon } from "../components/Icons";
-import { MenuPop } from "../components/Menu";
+import { MenuPop, PickOne } from "../components/Menu";
 import { imeKey } from "../components/Primitives";
 import { effortName } from "./CheckTile";
 
@@ -80,9 +80,9 @@ export function CheckWays({
     if (next.length) onChange({ efforts: next });
   };
   const chip = (key: string, name: string, on: boolean, onClick: () => void) => (
-    <button key={key} type="button" className={on ? "ck-chip on" : "ck-chip"} aria-pressed={on} onClick={onClick}>
+    <PickChip key={key} on={on} onClick={onClick}>
       {name}
-    </button>
+    </PickChip>
   );
   return (
     <fieldset className="ck-how" disabled={locked}>
@@ -121,20 +121,16 @@ export function CheckReference({
   onReference: (pin: string) => void;
 }) {
   return (
-    <select
-      className="ck-ref"
-      aria-label={t("Compared with")}
+    <PickOne
+      label={t("Compared with")}
+      items={[
+        ["", t("Pick an account")],
+        ...accounts.map((a) => [a.pin, `${a.provider} · ${accountLabel(a.account, a.name, true)}`] as const),
+      ]}
       value={reference}
       disabled={locked}
-      onChange={(e) => onReference(e.target.value)}
-    >
-      <option value="">{t("Pick an account")}</option>
-      {accounts.map((a) => (
-        <option key={a.pin} value={a.pin}>
-          {`${a.provider} · ${accountLabel(a.account, a.name, true)}`}
-        </option>
-      ))}
-    </select>
+      onPick={onReference}
+    />
   );
 }
 

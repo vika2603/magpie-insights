@@ -149,7 +149,7 @@ export function CheckTile({
           {!running && !compact && (
             <button
               type="button"
-              className="ck-more-round"
+              className="text icon-btn ck-more-round"
               disabled={locked}
               title={t("One more round")}
               aria-label={t("One more round")}

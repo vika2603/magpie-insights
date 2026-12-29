@@ -34,6 +34,7 @@ import {
   FigureIcon,
   SparkleIcon,
 } from "../components/Icons";
+import { PickOne } from "../components/Menu";
 import { AnsweredBy, Badge, Card, CardNote, type HideTipFn, pressable, type ShowTipFn } from "../components/Primitives";
 import { EmptyRow, Pager, TableScroll } from "../components/Table";
 import { ANSWERED_BY_OTHER } from "../constants";
@@ -825,19 +826,21 @@ function FailureLog({ data: d, onGo }: { data: FailuresData; onGo: (changes: Url
             </span>
           </button>
           {d.records && (
-            <select
-              className="fail-select"
-              aria-label={t("Cause")}
+            <PickOne
+              label={t("Cause")}
+              items={[
+                ["", t("All causes")],
+                ...d.causes.map(
+                  (g) =>
+                    [
+                      g.cause,
+                      `${t(CAUSES[g.cause].label)} ${fmtCount(g.failed + g.blocked + g.canceled + g.rescued)}`,
+                    ] as const,
+                ),
+              ]}
               value={d.cause}
-              onChange={(e) => onGo({ cause: e.target.value || null, msg: null, page: null })}
-            >
-              <option value="">{t("All causes")}</option>
-              {d.causes.map((g) => (
-                <option key={g.cause} value={g.cause}>
-                  {t(CAUSES[g.cause].label)} {fmtCount(g.failed + g.blocked + g.canceled + g.rescued)}
-                </option>
-              ))}
-            </select>
+              onPick={(cause) => onGo({ cause: cause || null, msg: null, page: null })}
+            />
           )}
           {d.msg && (
             <span className="chip">

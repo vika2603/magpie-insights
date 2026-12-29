@@ -109,7 +109,7 @@ function PastRun({
         </button>
         <button
           type="button"
-          className="ck-delete"
+          className="text icon-btn ck-delete"
           title={t("Delete this run")}
           aria-label={t("Delete this run")}
           onClick={onDelete}

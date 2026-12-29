@@ -319,17 +319,6 @@
   gap: 8px;
   margin-top: 8px;
 }
-.fail-select {
-  max-width: 240px;
-  height: 27px;
-  padding: 0 6px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--card);
-  color: var(--fg);
-  font: inherit;
-  font-size: 12px;
-}
 .lg-cause {
   white-space: nowrap;
 }
@@ -380,7 +369,7 @@
   .fc-tally,
   .fc-go,
   .fc-foot .text,
-  .fail-select {
+  .fail-log .pick-chip {
     min-height: 44px;
   }
   .fc-list {

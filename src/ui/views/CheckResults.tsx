@@ -5,6 +5,7 @@ import { Fragment, useState } from "react";
 import { type AccountToCheck, type Check, type ChecksAnswer, CLIENT_NAMES, sameWay } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
 import { blocksOf, type Cell, type Column, canAsk, keyOf, nameOf, tipOf } from "../checkCells";
+import { PickChip } from "../components/Controls";
 import { Card } from "../components/Primitives";
 import { useSize } from "../useSize";
 import { CheckDetails } from "./CheckDetails";
@@ -81,16 +82,10 @@ function Headline({
       {checks.length > MOST_TILES && counts.size > 1 && (
         <span className="ck-counts" role="group" aria-label={t("Result")}>
           {[...counts].map(([key, { text: name, n }]) => (
-            <button
-              key={key}
-              type="button"
-              className={only === key ? "ck-count on" : "ck-count"}
-              aria-pressed={only === key}
-              onClick={() => onOnly(only === key ? "" : key)}
-            >
+            <PickChip key={key} on={only === key} onClick={() => onOnly(only === key ? "" : key)}>
               <i className={`ck-dot ${key}`} aria-hidden="true" />
               {name} <b>{n}</b>
-            </button>
+            </PickChip>
           ))}
         </span>
       )}

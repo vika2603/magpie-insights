@@ -41,6 +41,27 @@ function useThumbPosition(ref: React.RefObject<HTMLElement | null>, depKey: stri
   }, [ref, depKey, sizeKey]);
 }
 
+/** A pill that is picked or not; one that is a `menu` opens a list instead. */
+export function PickChip({
+  on = false,
+  menu = false,
+  className,
+  children,
+  ...rest
+}: Omit<React.ComponentProps<"button">, "type"> & { on?: boolean; menu?: boolean }) {
+  return (
+    <button
+      type="button"
+      className={["pick-chip", on && "on", menu && "menu", className].filter(Boolean).join(" ")}
+      {...(menu ? {} : { "aria-pressed": on })}
+      {...rest}
+    >
+      {children}
+      {menu && <ChevronIcon />}
+    </button>
+  );
+}
+
 /**
  * One of `items`; `children` go after them in the group, such as a button for further choices. An item's third name is
  * a shorter one a narrow phone shows (.opt-short in figures.css), with the full name as its label and title; its

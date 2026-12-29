@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ModelToCheck } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
-import { CheckIcon, ChevronIcon, SearchIcon } from "../components/Icons";
+import { PickChip } from "../components/Controls";
+import { CheckIcon, SearchIcon } from "../components/Icons";
 import { MenuPop } from "../components/Menu";
 import { matchItems, useActiveRow } from "../components/Popovers";
 import { imeKey } from "../components/Primitives";
@@ -88,11 +89,11 @@ function AllModels({
             role="option"
             aria-selected={chosen.includes(name)}
             data-i={i}
-            className={`cfg-picker-opt${chosen.includes(name) ? " cur" : ""}${i === active ? " sel" : ""}`}
+            className={i === active ? "cfg-picker-opt sel" : "cfg-picker-opt"}
             onMouseEnter={() => setActive(i)}
             onClick={() => onPick(name)}
           >
-            <span className="ck-tick">{chosen.includes(name) && <CheckIcon />}</span>
+            <span className="menu-tick">{chosen.includes(name) && <CheckIcon />}</span>
             <span className="label">{name}</span>
             {uses > 0 && (
               <span className="ck-uses" title={t("Requests in the last 30 days")}>
@@ -126,7 +127,7 @@ export function CheckModels({
   const last = chosen.at(-1);
   useEffect(() => {
     const strip = stripRef.current;
-    const on = [...(strip?.querySelectorAll<HTMLElement>(".ck-chip.on") ?? [])].find((x) => x.dataset.model === last);
+    const on = [...(strip?.querySelectorAll<HTMLElement>(".pick-chip.on") ?? [])].find((x) => x.dataset.model === last);
     if (strip && on) strip.scrollLeft = on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2;
   }, [last]);
   const top = models.slice(0, CHIPS).map((m) => m.model);
@@ -137,23 +138,15 @@ export function CheckModels({
       {chips.map((model) => {
         const tone = toneOf(model);
         return (
-          <button
-            key={model}
-            type="button"
-            data-model={model}
-            className={`ck-chip${chosen.includes(model) ? " on" : ""}`}
-            aria-pressed={chosen.includes(model)}
-            onClick={() => onPick(model)}
-          >
+          <PickChip key={model} data-model={model} on={chosen.includes(model)} onClick={() => onPick(model)}>
             {tone && <i className={`ck-dot ${tone}`} aria-hidden="true" />}
             {model}
-          </button>
+          </PickChip>
         );
       })}
       {models.length > chips.length && (
-        <button
-          type="button"
-          className="ck-chip more"
+        <PickChip
+          menu
           aria-haspopup="dialog"
           aria-expanded={anchor !== null}
           onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}
@@ -161,8 +154,7 @@ export function CheckModels({
           {hidden
             ? t("{n}/{all} picked", { n: chosen.length, all: models.length })
             : t("All {n}", { n: models.length })}
-          <ChevronIcon />
-        </button>
+        </PickChip>
       )}
       {anchor && (
         <MenuPop anchor={anchor} label={t("Model")} role="dialog" width={320} onClose={() => setAnchor(null)}>

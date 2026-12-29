@@ -729,15 +729,8 @@ td.aa-cell {
   gap: 8px;
   padding: 6px;
 }
-/* over .pop input, which draws a picker's search field without a box */
 .aa-tab-form > .cfg-input {
   flex: none;
-  padding: 0 10px;
-  border: 1px solid var(--muted);
-  background: var(--bg);
-}
-.aa-tab-form > .cfg-input:focus {
-  border-color: var(--accent);
 }
 .aa-tab-form > p {
   margin: 0;

@@ -373,6 +373,84 @@ td.sess-cell .folder-tag {
 .menu-pop {
   max-height: 360px;
 }
+/* What is picked among several, or opens a list to pick from */
+.pick-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--fg-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s,
+    color 0.15s;
+}
+.pick-chip > span {
+  overflow: hidden;
+  max-width: 260px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pick-chip b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pick-chip:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  color: var(--fg);
+}
+.pick-chip.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 550;
+}
+.pick-chip.off:not(.on) {
+  border-style: dashed;
+  color: var(--muted);
+}
+.pick-chip.menu {
+  border-color: transparent;
+  background: var(--pill);
+}
+.pick-chip:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+@media (max-width: 720px) {
+  .pick-chip {
+    height: 36px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pick-chip {
+    transition: none;
+  }
+}
+/* .pop input draws a picker's search field, without a box; a form's fields keep theirs in a popover */
+.pop .cfg-input {
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--muted);
+  background: var(--bg);
+}
+.pop .cfg-input:focus {
+  border-color: var(--accent);
+}
+.pop .cfg-check input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
 .menu-body {
   display: flex;
   flex-direction: column;
