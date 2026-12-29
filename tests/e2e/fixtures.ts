@@ -586,8 +586,6 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
         ],
       };
     },
-    /** Nothing is held of what was read before. */
-    latest: () => null,
     async quotasHistory() {
       return { data: stub.fixture?.history || [] };
     },
