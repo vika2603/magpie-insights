@@ -166,7 +166,11 @@ function turnLine(x: SessionTurn): string {
     x.ms ? fmtMs(x.ms) : "",
     x.status && x.status !== 200 ? String(x.status) : "",
   ];
-  return parts.filter(Boolean).join(" · ");
+  // A figure stays with its unit.
+  return parts
+    .filter(Boolean)
+    .map((x) => x.replaceAll(" ", "\u00a0"))
+    .join(" · ");
 }
 
 /** A subagent in a line: its requests, models, cost and the times of its first and last request. */
@@ -275,6 +279,9 @@ function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void 
 /** What Claude Code writes in the user's place: that they stopped it, and the summary it went on from. */
 const STOPPED = /^\[Request interrupted by user/;
 const COMPACTED = /^This session is being continued from a previous conversation/;
+
+/** The tags Claude Code has its summary of a conversation put in. */
+const SUMMARY_TAG = /^\s*<summary>|<\/summary>\s*$/g;
 
 /** A mark Codex's own app draws something in place of, such as a source or a chart. */
 const CODEX_MARK = /\uE200[^\uE201]*\uE201/g;
@@ -391,7 +398,7 @@ export const PartRow = memo(function PartRow({ row, onLoad }: { row: Row; onLoad
   } else if (p.kind === "text") {
     body = (
       <div className="sp-answer ai-output">
-        <MarkdownView text={p.text.replace(CODEX_MARK, "")} />
+        <MarkdownView text={p.text.replace(CODEX_MARK, "").replace(SUMMARY_TAG, "")} />
         <PartTail part={p} onLoad={onLoad} />
       </div>
     );

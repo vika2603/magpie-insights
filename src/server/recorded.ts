@@ -43,6 +43,8 @@ export interface RawRecord {
   time: string;
   model: string;
   status: number;
+  /** What magpie takes a request the agent made for itself for, such as a title; "" for one of the conversation. */
+  kind: string;
   /** The stop reason, when the line notes one; "" when it does not. */
   stop: string;
   /** Whether the recorder cut the request (its `cut`). */
@@ -95,6 +97,7 @@ export function recordOf(v: unknown): RawRecord | null {
     time: str(v.time),
     model: str(v.model),
     status: typeof v.status === "number" ? v.status : 0,
+    kind: str(v.kind),
     stop: str(v.stop),
     cut: v.cut === true,
     history: typeof v.history === "number" ? v.history : 0,
@@ -383,6 +386,7 @@ async function streamRecord(fh: fsp.FileHandle, start: number, end: number, o: R
     time: typeof top.time === "string" ? top.time : "",
     model: typeof top.model === "string" ? top.model : "",
     status: typeof top.status === "number" ? top.status : 0,
+    kind: typeof top.kind === "string" ? top.kind : "",
     stop: typeof top.stop === "string" ? top.stop : "",
     cut: top.cut === true,
     history: typeof top.history === "number" ? top.history : 0,

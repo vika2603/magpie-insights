@@ -729,6 +729,27 @@ test("sessions: a reminder Claude Code sends again with every request is given o
   assert.deepEqual(await texts("&from=2"), ["Mend the net"]);
 });
 
+test("sessions: what an agent asks for itself is no part of the conversation, though it is among the requests", async (t) => {
+  const { recordings, settingsFile } = recordingSetup(t, "asides");
+  const says = (text) => ({ role: "user", kind: "text", text });
+  const rows = sessionRows("j1", 3);
+  const inputs = [[says("Mend the net")], [says("<transcript>"), says('{"Bash":"ls"}')], [says("And the sail")]];
+  writeRecordings(
+    recordings,
+    inputs.map((input, k) => {
+      const time = Date.parse(rows[k].t);
+      const output = [{ role: "assistant", kind: "text", text: ["Done", "<block>no</block>", "Sure"][k] }];
+      return { time, line: recordLine({ session: "j1", time, input, output }) };
+    }),
+  );
+  const page = await reader({ ledger: ledgerOf(rows), recordings, settingsFile })("id=j1&src=recording");
+  assert.deepEqual(
+    page.parts.map((p) => p.text),
+    ["Mend the net", "Done", "And the sail", "Sure"],
+  );
+  assert.equal(page.turns.length, 3);
+});
+
 test("sessions: a recorded request of many wide parts pages through its parts within the answer size", async (t) => {
   const { recordings, settingsFile } = recordingSetup(t, "wide");
   const time = Date.now() - HOUR;

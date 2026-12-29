@@ -100,7 +100,7 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
   // The requests of a session whose conversation is not to be had stand in its place.
   const requests = nested || nav || !view || view.source === "timeline" ? 0 : (view.head.calls ?? 0);
   const agents = nested || nav || !head ? 0 : (head.subagents?.n ?? 0) + (head.launched?.n ?? 0);
-  const agentsRead = useAgents(id, agents > 0);
+  const agentsRead = useAgents(id, agents, shows === "agents" && !sub);
   const show = (to: Shows) => {
     if (to === "agents") s.open.add(AGENTS_OPEN);
     else s.open.delete(AGENTS_OPEN);

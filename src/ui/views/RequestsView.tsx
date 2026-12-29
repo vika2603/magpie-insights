@@ -4,7 +4,7 @@ import { MESSAGE_CHARS, type RecordColumn } from "../../shared/constants";
 import { optionsOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { LoadedPage } from "../../shared/types";
-import type { LiveRoute } from "../../shared/views";
+import type { LiveRoute, RecordRow } from "../../shared/views";
 import { accountLabel, pageNames } from "../accountNames";
 import { AccountName } from "../components/AccountName";
 import { CopyIcon, ExpandCaret, SparkleIcon } from "../components/Icons";
@@ -36,11 +36,23 @@ const LIVE_POLL_MS = 5000;
 /** What the log sorts by as a request's input. */
 const INPUT_NAME = () => t("Input, with what was read from and written to the cache");
 
+/** What tells each request of the list from the others, also as newer ones come above it. */
+function keysOf(records: readonly RecordRow[]): string[] {
+  const seen = new Map<string, number>();
+  return records.map((r) => {
+    const key = [r.t, r.routeId || [r.session, r.model, r.in, r.out].join("/")].join("|");
+    const n = seen.get(key) ?? 0;
+    seen.set(key, n + 1);
+    return n ? `${key}|${n}` : key;
+  });
+}
+
 export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onRefresh }: RequestsViewProps) {
   const d = state.data;
   usePoll(d.mode === "records" && d.live, LIVE_POLL_MS, onRefresh);
   const k = d.kpi;
   const [openReqKey, setOpenReqKey] = useState("");
+  const keys = d.mode === "records" ? keysOf(d.records) : [];
 
   const pager = d.pages > 1 && (
     <Pager
@@ -211,7 +223,7 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
             })}
             {d.records.length
               ? d.records.map((r, idx) => {
-                  const rk = `${r.t}|${r.routeId || idx}`;
+                  const rk = keys[idx];
                   const open = openReqKey === rk;
                   const opens = r.session || r.talk;
                   const facts = {

@@ -100,15 +100,8 @@ test("nothing is looked for where conversations are hidden, magpie is on another
   assert.equal(off.topOf("nets"), "");
 });
 
-test("the list leaves a launched session to the one that launched it, a search finds it, and each leads to the other", async (t) => {
-  atNoon(t);
-  const { dir, recordings, settingsFile, rows } = record(t, [
-    ...FLEET,
-    ...all.flatMap((id) => [
-      [id, 50, "", "ls"],
-      [id, 51, "", "ls"],
-    ]),
-  ]);
+/** The page's list and sessions over what `record` gives, and a wait for an answer that is `done`. */
+function pageOver({ dir, recordings, settingsFile, rows }) {
   const ops = createOps({
     magpie: stubMagpie(),
     ledger: ledgerOf(rows),
@@ -130,6 +123,19 @@ test("the list leaves a launched session to the one that launched it, a search f
     }
     throw new Error("not settled");
   };
+  return { ops, view, settled };
+}
+
+test("the list leaves a launched session to the one that launched it, a search finds it, and each leads to the other", async (t) => {
+  atNoon(t);
+  const recorded = record(t, [
+    ...FLEET,
+    ...all.flatMap((id) => [
+      [id, 50, "", "ls"],
+      [id, 51, "", "ls"],
+    ]),
+  ]);
+  const { ops, view, settled } = pageOver(recorded);
   assert.equal((await view("sort=cost")).partial, true, "asked for again while it is looked for");
   const { data } = await settled(
     () => view("sort=cost"),
@@ -153,4 +159,104 @@ test("the list leaves a launched session to the one that launched it, a search f
   assert.deepEqual((await head("main")).launched, { n: 3, cost: 9 });
   assert.deepEqual((await head("ropes")).parent, { id: "main", title: "Mend the whole fleet" });
   assert.equal((await head("alone")).parent, undefined);
+});
+
+test("the latest first, a session of the range counts those it launched in the range, as in any other order", async (t) => {
+  atNoon(t);
+  const day = 24 * 60;
+  const more = (id, from) => [1, 2].map((k) => [id, from + k, "", "ls"]);
+  const recorded = record(
+    t,
+    [
+      ["main", 0, "Mend the whole fleet", launch("ropes")],
+      ["ropes", 0.5, task("ropes"), "ls"],
+      ...more("ropes", 1),
+      ["main", day, "", launch("nets")],
+      ["nets", day + 0.5, task("nets"), "ls"],
+      ...more("nets", day + 1),
+      ...more("main", day + 1),
+    ],
+    { begin: Date.now() - 26 * 60 * MIN },
+  );
+  const { view, settled } = pageOver(recorded);
+  for (const sort of ["recent", "cost"]) {
+    const { data } = await settled(
+      () => view(`sort=${sort}`),
+      (v) => !v.partial,
+    );
+    assert.deepEqual(
+      data.sessions.map((s) => [s.id, s.launched]),
+      [["main", { n: 1, cost: 3 }]],
+      sort,
+    );
+  }
+});
+
+test("a launcher of a request or two stays in the list for what it launched, and the tab counts it", async (t) => {
+  atNoon(t);
+  const recorded = record(t, [
+    ["main", 0, "Mend the whole fleet", launch("nets")],
+    ["main", 1, "", "ls"],
+    ["nets", 1.5, task("nets"), "ls"],
+    ...[2, 3, 4].map((k) => ["nets", k, "", "ls"]),
+    ["asks", 5, "Where is the lighthouse?", "ls"],
+  ]);
+  const { view, settled } = pageOver(recorded);
+  const { data } = await settled(
+    () => view("sort=cost"),
+    (v) => !v.partial,
+  );
+  assert.deepEqual(
+    data.sessions.map((s) => [s.id, s.launched]),
+    [["main", { n: 1, cost: 4 }]],
+  );
+  assert.deepEqual([data.sessionTotal, data.brief.n], [1, 1]);
+});
+
+test("a session at work today stays in today's list, though its launcher rests since yesterday", async (t) => {
+  atNoon(t);
+  const recorded = record(
+    t,
+    [
+      ["main", 0, "Mend the whole fleet", "ls"],
+      ["main", 1, "", "ls"],
+      ["main", 2, "", launch("nets")],
+      ["nets", 2.5, task("nets"), "ls"],
+      ...[1, 2, 3].map((k) => ["nets", 24 * 60 + k, "", "ls"]),
+    ],
+    { begin: Date.now() - 26 * 60 * MIN },
+  );
+  const { view, settled } = pageOver(recorded);
+  const { data } = await settled(
+    () => view("sort=recent"),
+    (v) => !v.partial,
+  );
+  assert.deepEqual(
+    data.sessions.map((s) => [s.id, Boolean(s.earlier), s.launched]),
+    [
+      ["nets", false, undefined],
+      ["main", true, undefined],
+    ],
+  );
+});
+
+test("once conversations are hidden nothing tells which session launched which", async (t) => {
+  atNoon(t);
+  const { ops, view, settled } = pageOver(record(t, [...FLEET, ["nets", 50, "", "ls"], ["nets", 51, "", "ls"]]));
+  await settled(
+    () => view("sort=cost"),
+    (v) => !v.partial,
+  );
+  const head = async (id) => (await ops.table.session({ q: new URLSearchParams({ id }) })).body.head;
+  assert.equal((await head("nets")).parent.id, "main");
+  await ops.table["save-settings"]({ q: new URLSearchParams(), body: { showConversation: false } });
+  assert.equal((await head("nets")).parent, undefined);
+  assert.equal((await head("main")).launched, undefined);
+  assert.deepEqual((await ops.table.agents({ q: new URLSearchParams("id=main") })).body.launched, []);
+  await ops.table["save-settings"]({ q: new URLSearchParams(), body: { showConversation: true } });
+  await settled(
+    () => view("sort=cost"),
+    (v) => !v.partial,
+  );
+  assert.equal((await head("nets")).parent.id, "main", "looked for again");
 });

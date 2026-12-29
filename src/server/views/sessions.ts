@@ -204,7 +204,9 @@ export function countSessions(ctx: ViewContext, listed: Listed, brief: ReadonlyS
   for (let k = 0; k < idx.length; k++) if (isUsage(tb, idx[k])) ids.add(listed.sessionOf(tb, idx[k]));
   ids.delete("");
   const others = onlyListed(ctx, listed).filter((s) => s.last >= win.start && s.last < win.end).length;
-  const own = [...ids].filter((id) => !brief.has(id) && !ids.has(listed.launches?.topOf(id) || ""));
+  const topOf = (id: string): string => listed.launches?.topOf(id) || "";
+  const tops = new Set([...ids].map(topOf));
+  const own = [...ids].filter((id) => (!brief.has(id) || tops.has(id)) && !ids.has(topOf(id)));
   return own.length + others || ids.size;
 }
 
@@ -337,14 +339,20 @@ export function sessionsList(
     const byId = new Map(rows.map((r) => [r.id, r]));
     rows = rows.filter((r) => {
       const top = byId.get(launches.topOf(r.id));
-      if (!top) return true;
-      top.launched = { n: (top.launched?.n ?? 0) + 1, cost: (top.launched?.cost ?? 0) + r.cost };
+      // One still at work in the range stays, where its launcher is of the time before.
+      if (!top || (top.earlier && !r.earlier)) return true;
+      // One of the range has the figures of the range only.
+      if (top.earlier || !r.earlier)
+        top.launched = { n: (top.launched?.n ?? 0) + 1, cost: (top.launched?.cost ?? 0) + r.cost };
       return false;
     });
   }
-  const short = words.length ? [] : rows.filter((r) => brief.has(r.id));
+  const short = words.length ? [] : rows.filter((r) => brief.has(r.id) && !r.launched);
   const folded = !withBrief && !whole && short.length < rows.length;
-  if (folded && short.length) rows = rows.filter((r) => !brief.has(r.id));
+  if (folded && short.length) {
+    const away = new Set(short);
+    rows = rows.filter((r) => !away.has(r));
+  }
   const shortNow = short.filter((r) => !r.earlier);
   rows.sort(orderBy(COLUMN_VALUES, sorting, (a, b) => b.cost - a.cost || b.lastMs - a.lastMs));
 

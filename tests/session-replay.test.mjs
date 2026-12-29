@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { recordOf } from "../src/server/recorded.ts";
-import { isReplayed, replayedTo } from "../src/server/sessions/replay.ts";
+import { isAside, isReplayed, replayedTo } from "../src/server/sessions/replay.ts";
 
 const user = (text) => ({ role: "user", kind: "text", text });
 const say = (text) => ({ role: "assistant", kind: "text", text });
@@ -58,6 +58,66 @@ test("one kept only by its start and its question has the question as new, and w
     ]),
     [["rules", "Mend the net", "ls", "abcdefgh"], [], ["And the sail"], []],
   );
+});
+
+test("a word said twice stays in a conversation too long to be kept, its question whole beside the history's start", () => {
+  const start = [user("Mend the net"), call("ls")];
+  const cut = (n) => result("abcdef".slice(0, n), { cut: 6 - n });
+  assert.deepEqual(
+    fresh([
+      { in: [...start, result("abcdef")], out: [say("One mended")] },
+      { in: [...start, cut(4), user("Go on")], out: [say("Two mended")], cut: true, history: 3 },
+      { in: [...start, cut(4), user("Go on")], out: [say("All mended")], cut: true, history: 3 },
+    ]),
+    [["Mend the net", "ls", "abcdef"], ["Go on"], ["Go on"]],
+  );
+  // Rules and tools that take all the room leave the question alone, with no history told of.
+  assert.deepEqual(
+    fresh([
+      { in: [system, user("Yes")], out: [say("Done")], cut: true },
+      { in: [system, user("Yes")], out: [say("Done")], cut: true },
+    ]),
+    [["Yes"], ["Yes"]],
+  );
+});
+
+test("history that is not as it was before is given, whatever of its start is known", () => {
+  assert.deepEqual(
+    fresh([
+      { in: [user("Mend the net")], out: [call('{"cmd":"ls"}')] },
+      {
+        in: [user("Mend the net"), call('{"cmd": "ls"}'), result("abc", { cut: 9 }), user("Now the sail")],
+        out: [say("Done")],
+        cut: true,
+        history: 3,
+      },
+    ]),
+    [["Mend the net"], ['{"cmd": "ls"}', "abc", "Now the sail"]],
+  );
+});
+
+test("a reminder that goes along with the newest question does not have the last ones read again", () => {
+  const note = user("<system-reminder>mind the wind</system-reminder>");
+  const ask = (n) => user(`Question ${n}`);
+  const requests = [1, 2, 3].map((n) => ({
+    in: [...[1, 2].filter((k) => k < n).flatMap((k) => [ask(k), say(`Answer ${k}`)]), note, ask(n)],
+    out: [say(`Answer ${n}`)],
+  }));
+  assert.deepEqual(
+    fresh(requests).map((texts) => texts.filter((x) => !x.startsWith("<"))),
+    [["Question 1"], ["Question 2"], ["Question 3"]],
+  );
+});
+
+test("a request the agent made for itself is told by magpie's kind, or by the transcript it has judged", () => {
+  const of = (more, text = "Mend the net") => isAside(recordOf({ input: [user(text)], output: [say("no")], ...more }));
+  assert.deepEqual(
+    ["auto_mode_check_inferred", "guardian", "thread_title", "", "compact", "subagent", "collab_spawn"].map((kind) =>
+      of({ kind }),
+    ),
+    [true, true, true, false, false, false, false],
+  );
+  assert.equal(of({}, "<transcript>\n"), true);
 });
 
 test("the same words asked again, by an agent that sends only what is new, stay", () => {

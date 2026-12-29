@@ -27,6 +27,8 @@ export interface Launches {
   topOf(id: string): string;
   /** The sessions `id` launched, and those they did. */
   under(id: string): string[];
+  /** Drops what was found, as the setting that hides conversations hides what they tell. */
+  forget(): void;
   /** Resolves when nothing is being read. */
   idle(): Promise<void>;
 }
@@ -106,6 +108,7 @@ export function createLaunches(o: LaunchesOptions): Launches {
           const starts = [...startsOf(o.ledger(), "session", ids)].sort((a, b) => a[1].t - b[1].t);
           for (const [id, start] of starts) {
             const parent = await parentOf(id, start);
+            if (!o.showText()) break;
             if (parent || Date.now() - start.t > YOUNG_MS) found.set(id, parent);
           }
         }
@@ -118,6 +121,7 @@ export function createLaunches(o: LaunchesOptions): Launches {
   };
 
   const topOf = (id: string): string => {
+    if (!o.showText()) return "";
     const seen = new Set([id]);
     let top = id;
     for (let p = found.get(top); p && !seen.has(p); p = found.get(top)) seen.add((top = p));
@@ -136,6 +140,10 @@ export function createLaunches(o: LaunchesOptions): Launches {
       return more.length > 0;
     },
     topOf,
+    forget() {
+      for (const known of [found, tried, files]) known.clear();
+      queued.clear();
+    },
     under: (id) => [...found.keys()].filter((x) => topOf(x) === id),
     idle: () => run ?? Promise.resolve(),
   };

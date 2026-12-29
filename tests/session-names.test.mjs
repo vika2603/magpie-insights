@@ -41,6 +41,8 @@ test("a message is read without what the agent put in it, and what the agent sen
     "[SUGGESTION MODE: Suggest what the user might type next]",
     "The user stepped away and is coming back. Recap in a sentence.",
     "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.",
+    "Base directory for this skill: /home/ada/.claude/skills/nets",
+    "(Re-invocation of /verify — the skill instructions were previously loaded)",
   ])
     assert.equal(askedText(alone), "", alone);
   assert.equal(askedText("The quota page is slow"), "The quota page is slow");
@@ -74,6 +76,7 @@ test("a session is called by the file its task is in, a path by its file, and a 
   assert.equal(askedName(`Read ${dir}/mend-net.md and do it`), "Read mend-net.md and do it");
   assert.equal(askedName("Why is /home/ada/boats/src/net.ts slow?"), "Why is net.ts slow?");
   assert.equal(nameOf("<task>\nMend the net\n</task>"), "Mend the net");
+  assert.equal(nameOf("Look at [the harbour](https://example.com/harbour) now"), "Look at the harbour now");
 });
 
 test("a request of Claude Code's for a title gives the title it was answered with, in JSON or plain", () => {

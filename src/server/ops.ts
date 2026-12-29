@@ -1108,7 +1108,10 @@ export function createOps(options: OpsOptions): Ops {
         if (typeof magpie.configure === "function") magpie.configure({ url: eff.url, key: eff.key });
         else magpie.clear?.();
         sessions.refresh();
-        if (!showText()) namer.forget();
+        if (!showText()) {
+          namer.forget();
+          launches.forget();
+        }
         viewCache.clear();
         magpie.warm?.();
         aiModel = eff.aiModel;

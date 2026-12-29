@@ -7,17 +7,17 @@ import { type PartShape, type RawPart, type RawRecord, type ReadOptions, readRec
 import { type LineRef, type RecordingIndex, recordingOn } from "../recordings.ts";
 import { safeErrorMessage } from "../util.ts";
 import { FULL_CHARS, MASK_MARGIN, PART_CHARS, partOf, str } from "./parts.ts";
-import { isReplayed, Replays } from "./replay.ts";
+import { isAside, isReminder, isReplayed, Replays } from "./replay.ts";
 import { type LedgerTurn, modelsByCost, sent } from "./turns.ts";
 
 /** Characters of text the recorded requests of a page hold; the one that goes over them is still read. */
 const PAGE_CHARS = 50_000;
 /** Characters a recorded context counts for in a page's budget. */
 const CONTEXT_CHARS = 500;
+/** Requests before a page read for the contexts and reminders already given. */
+const SEEN_BACK = 4;
 /** Recorded requests read for one page at most, however short. */
 const RECORDS_PAGE = 60;
-/** How what Claude Code puts before the user's words begins. */
-const REMINDER = "<system-reminder>";
 /** Bytes of texts read from one recorded request for a page, past which its parts are left for a later read. */
 const KEEP_BYTES = 400_000;
 
@@ -283,7 +283,8 @@ export interface RecordedPage {
 /**
  * Recorded requests from position `from` on, or those before `before`, as many as PAGE_CHARS holds, with the marks of
  * the subagents that began among them. What an agent sends with every request is given once: the conversation so far
- * (replay.ts), a context part the same as the one of its name before it, and Claude Code's reminders.
+ * (replay.ts), a context part the same as the one of its name before it, and Claude Code's reminders. A request the
+ * agent made for itself has no parts here.
  */
 export async function recordedPage(
   { lines, joins, doubts, marks }: AgentLines,
@@ -296,16 +297,21 @@ export async function recordedPage(
     const replays = new Replays((k) => reader.record(lines[k]));
     let start: number;
     let end: number;
-    // A context is mostly the one before it again, which the page leaves out, so it counts for little here; the
-    // answer's size is kept by capPage.
-    const charsOf = (p: PartShape): number => Math.min(p.kind === "context" ? CONTEXT_CHARS : PART_CHARS, p.chars);
+    // A context or a reminder is mostly the one before it again, which the page leaves out, so it counts for little
+    // here; the answer's size is kept by capPage.
+    const charsOf = (p: PartShape, again: boolean): number =>
+      Math.min(again || p.kind === "context" ? CONTEXT_CHARS : PART_CHARS, p.chars);
     /** Reads request `k` for the page and gives its characters, without those that came with an earlier one. */
     const take = async (k: number): Promise<number> => {
-      const rec = await replays.record(k);
+      const read = await replays.record(k);
+      const rec = read && isAside(read) ? null : read;
       const to = await replays.to(k, rec);
       records.set(k, { rec, to });
-      const shown = (rec?.shape ?? []).filter((p, i) => p.output || p.kind === "context" || i >= to);
-      return shown.reduce((sum, p) => sum + charsOf(p), 0);
+      const reminders = new Set(rec?.parts.filter(isReminder).map((p) => p.index));
+      return (rec?.shape ?? []).reduce((sum, p, i) => {
+        const shown = p.output || p.kind === "context" || i >= to;
+        return shown ? sum + charsOf(p, reminders.has(i)) : sum;
+      }, 0);
     };
     if (before !== null) {
       end = Math.min(Math.max(0, before), total);
@@ -329,7 +335,7 @@ export async function recordedPage(
     const lastContext = new Map<string, string>();
     const reminders = new Set<string>();
     const seenBefore = (raw: RawPart): boolean => {
-      if (raw.role === "user" && raw.kind === "text" && raw.text.startsWith(REMINDER)) {
+      if (isReminder(raw)) {
         const text = contextOf(raw);
         return reminders.has(text) || !reminders.add(text);
       }
@@ -339,9 +345,9 @@ export async function recordedPage(
       lastContext.set(raw.name, text);
       return false;
     };
-    if (start > 0) {
-      for (const p of (await replays.record(start - 1))?.parts || []) if (p.ok) seenBefore(p);
-    }
+    // Those just before the page tell what was given already; the last of them may be another thread's.
+    for (let k = Math.max(0, start - SEEN_BACK); k < start; k++)
+      for (const p of (await replays.record(k))?.parts ?? []) if (p.ok) seenBefore(p);
     const marksAfter = (r: number) => marks.filter((m) => m.after === r).map((m) => m.part);
     const parts: SessionPart[] = start === 0 ? marksAfter(-1) : [];
     const joined: SessionTurn[] = [];
@@ -349,7 +355,7 @@ export async function recordedPage(
       const turn = joins[r] ?? null;
       if (turn) joined.push(doubts[r] ? { ...sent(turn), uncertain: true } : sent(turn));
       const { rec, to } = records.get(r) ?? { rec: null, to: 0 };
-      const skip = (raw: RawPart): boolean => isReplayed(raw, to) || seenBefore(raw);
+      const skip = (raw: RawPart): boolean => seenBefore(raw) || (!isReminder(raw) && isReplayed(raw, to));
       parts.push(...recordParts(rec, r, turn, { skip }), ...marksAfter(r));
     }
     return { parts, turns: joined, start, next: end < total ? end : null, total };

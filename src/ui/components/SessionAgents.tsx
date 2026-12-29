@@ -9,8 +9,9 @@ import { usePoll } from "../poll";
 import { call, failureMessage } from "../transport";
 import { askedAt } from "./SessionParts";
 
-/** How often names still being read are asked for again. */
+/** How often names still being read are asked for again, and what the agents came to while their list is shown. */
 const NAMING_MS = 3000;
+const SHOWN_MS = 15_000;
 
 /** "12 subagents $45.20 (38%)". */
 export const subagentsText = ({ n, cost }: { n: number; cost: number }, total: number): string =>
@@ -29,20 +30,24 @@ export interface AgentsRead {
   error: string;
 }
 
-/** The agents of session `id`, read once it has any (`on`), and again while some of them are being named. */
-export function useAgents(id: string, on: boolean): AgentsRead {
+/**
+ * The agents of session `id`, read once it has any, when there are more (`count`), and while their list is `shown` or
+ * some of them are being named.
+ */
+export function useAgents(id: string, count: number, shown: boolean): AgentsRead {
   const [got, setGot] = useState<SessionAgents | null>(null);
   const [error, setError] = useState("");
   const read = useCallback((signal?: AbortSignal) => call<SessionAgents>("session-agents", { id }, { signal }), [id]);
   useEffect(() => {
-    if (!on) return;
+    if (!count) return;
     const ac = new AbortController();
     read(ac.signal).then(setGot, (e) => {
       if (!ac.signal.aborted) setError(failureMessage(e) || t("Failed to read the session"));
     });
     return () => ac.abort();
-  }, [on, read]);
-  usePoll(got?.naming === true, NAMING_MS, async () => setGot(await read()));
+  }, [count, read]);
+  const naming = got?.naming === true;
+  usePoll(got !== null && (naming || shown), naming ? NAMING_MS : SHOWN_MS, async () => setGot(await read()));
   return { got, error };
 }
 

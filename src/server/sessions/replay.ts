@@ -8,8 +8,24 @@ const BACK = 16;
 /** Requests kept as read: a page of them and those before it. */
 const KEPT = 80;
 
-/** Parts of the conversation, which a request replays; thinking is often left out of what is sent again. */
-const isSaid = (p: RawPart): boolean => p.role !== "system" && p.kind !== "thinking";
+/** Requests an agent makes for itself that say nothing to the user: whether a command may run, a title, a quota. */
+const ASIDE = /^(?:auto_mode_check|guardian|title|thread_title|auxiliary)/;
+/** How Claude Code gives the conversation to the model that judges a command, where magpie noted no kind. */
+const TRANSCRIPT = /^\s*<transcript>/;
+
+/** Whether a request is the agent's own business, its input often the conversation again. */
+export const isAside = (rec: RawRecord): boolean =>
+  ASIDE.test(rec.kind) || rec.parts.some((p) => !p.output && TRANSCRIPT.test(p.text));
+
+/** What Claude Code puts before the user's words, with every request or wherever the newest ones are. */
+const REMINDER = /<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)/g;
+
+/** Whether a part is nothing but Claude Code's reminders. */
+export const isReminder = (p: RawPart): boolean =>
+  p.role === "user" && p.kind === "text" && p.text !== "" && p.text.replace(REMINDER, "").trim() === "";
+
+/** Parts a request replays in their order: thinking is often left out of what is sent again, and reminders move. */
+const isSaid = (p: RawPart): boolean => p.role !== "system" && p.kind !== "thinking" && !isReminder(p);
 
 /** Whether two parts are the same one, either cut at another length by the recorder. */
 function isSame(a: RawPart, b: RawPart): boolean {
@@ -31,10 +47,14 @@ export function replayedTo(rec: RawRecord, before: readonly RawRecord[]): number
     if (all === whole ? m > n : all) [n, whole] = [m, all];
   }
   if (!n) return 0;
-  const past = rec.parts.filter((p) => !p.output && p.role !== "system")[rec.history - 1];
-  if (!whole && past) return Math.max(past.index, input[n - 1].index) + 1;
-  // The same words as before with nothing replayed are asked again, not sent again.
-  if (!whole && !rec.cut && n === input.length) while (n > 0 && input[n - 1].role === "user") n--;
+  if (!whole) {
+    // What stands after the history kept is the request's own question, though the same words were said before.
+    const past = rec.parts.filter((p) => !p.output && p.role !== "system")[rec.history - 1];
+    if (past) while (n > 0 && input[n - 1].index > past.index) n--;
+    // So is the last thing said where nothing else tells: words sent again have more after them. A question is kept
+    // whole, where the history before it is cut to what room there is.
+    else if (n === input.length) while (n > 0 && input[n - 1].role === "user" && !input[n - 1].gone) n--;
+  }
   return n ? input[n - 1].index + 1 : 0;
 }
 
@@ -66,7 +86,7 @@ export class Replays {
     const before: RawRecord[] = [];
     for (let b = k - 1; b >= Math.max(0, k - BACK); b--) {
       const prev = await this.record(b);
-      if (prev && !prev.streamed) before.push(prev);
+      if (prev && !prev.streamed && !isAside(prev)) before.push(prev);
     }
     return replayedTo(rec, before);
   }
