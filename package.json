@@ -1,6 +1,6 @@
 {
   "name": "magpie-insights",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "type": "module",
   "description": "Checks whether your accounts really answer with the model you picked. Shows what each project, session and model costs, when an account's quota runs out and why requests failed. You can also ask the AI, and have it change magpie's configuration after you confirm.",
   "keywords": [
