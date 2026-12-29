@@ -1,16 +1,9 @@
-/* The model checks: what to check, an account a tile, and the checks made before. */
+/* The model checks: what to check, what it came to, and the checks made before. */
 .ck {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   padding: 16px;
-}
-.ck-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px 24px;
 }
 .ck-note {
   margin: 0;
@@ -66,6 +59,10 @@
   color: var(--accent-ink);
   font-weight: 550;
 }
+.ck-chip.off:not(.on) {
+  color: var(--muted);
+  border-style: dashed;
+}
 .ck-chip.more {
   border-color: transparent;
   background: var(--pill);
@@ -113,13 +110,107 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Accounts */
+/* What the checks came to */
+.ck-head {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px 14px;
+}
+.ck-head h2 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.ck-head .running {
+  color: var(--accent-ink);
+}
+.ck-head .match {
+  color: var(--green-ink);
+}
+.ck-head .differs {
+  color: var(--red-ink);
+}
+.ck-head .suspect {
+  color: var(--amber-ink);
+}
+.ck-bad {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--fg-2);
+  font-size: 13px;
+}
+.ck-bad > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.ck-progress {
+  grid-column: 1 / -1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--pill);
+}
+.ck-progress i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 0.6s var(--ease);
+}
 .ck-tiles {
   display: grid;
+  grid-auto-flow: dense;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
   gap: 12px;
 }
+.ck-table {
+  display: grid;
+  grid-template-columns: minmax(110px, 190px) repeat(var(--ck-columns), minmax(210px, 1fr));
+  gap: 10px;
+  margin: -3px;
+  padding: 3px;
+  overflow-x: auto;
+}
+.ck-column {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ck-row {
+  align-self: center;
+}
+.ck-empty {
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+}
+.ck-panel {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 16px 0;
+  border-radius: 14px;
+  background: var(--card-2);
+  font-size: 13px;
+  animation: ck-down 0.25s var(--ease);
+}
+@keyframes ck-down {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
 .ck-tile {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -127,43 +218,88 @@
   border-radius: 14px;
   background: var(--card);
   transition:
-    border-color 0.18s,
-    box-shadow 0.18s;
+    background-color 0.3s,
+    border-color 0.3s;
 }
-.ck-tile:has(input:not(:disabled)):hover {
+.ck-tile:has(.ck-open:not(:disabled):hover) {
+  border-color: color-mix(in srgb, var(--fg) 25%, var(--line));
+}
+.ck-tile.running {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
 }
-.ck-tile.on {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+.ck-tile.differs {
+  border-color: color-mix(in srgb, var(--red) 45%, var(--line));
+  background: color-mix(in srgb, var(--red) 5%, var(--card));
 }
-.ck-tile.trusted {
-  border-color: var(--green);
+.ck-tile.suspect {
+  border-color: color-mix(in srgb, var(--amber) 45%, var(--line));
+  background: color-mix(in srgb, var(--amber) 5%, var(--card));
 }
-.ck-tile.away:not(.on) label {
-  opacity: 0.5;
+.ck-tile.open {
+  border-color: var(--fg-2);
 }
-.ck-tile label {
-  position: relative;
+.ck-open {
   display: grid;
   flex: 1;
   grid-template-columns: 148px minmax(0, 1fr);
   align-items: center;
   gap: 16px;
+  width: 100%;
+  height: auto;
   padding: 14px 16px 4px 12px;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
-.ck-tile label:has(input:disabled) {
+.ck-open:disabled {
+  opacity: 1;
   cursor: default;
 }
-.ck-tile input {
-  position: absolute;
-  opacity: 0;
+.ck-tile.compact .ck-open {
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 12px;
+  min-height: 108px;
+  padding: 10px 12px;
 }
-.ck-tile label:has(input:focus-visible) {
-  border-radius: 14px;
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+.ck-tile.compact .ck-dial {
+  width: 84px;
+  height: 84px;
+}
+.ck-tile.compact .ck-who {
+  display: none;
+}
+.ck-tile.compact .ck-told {
+  font-size: 14.5px;
+}
+.ck-tile.compact:has(.ck-foot) .ck-body {
+  padding-bottom: 30px;
+}
+.ck-tile.compact .ck-foot {
+  position: absolute;
+  right: 10px;
+  bottom: 12px;
+  left: 108px;
+  min-height: 0;
+  padding: 0;
+  pointer-events: none;
+}
+.ck-tile.compact .ck-foot button {
+  pointer-events: auto;
+}
+.ck-tile.compact .ck-score b {
+  font-size: 19px;
+}
+.ck-tile.compact .ck-score b.going {
+  font-size: 12px;
+}
+.ck-tile.compact .ck-score svg {
+  width: 18px;
+  height: 18px;
 }
 .ck-body {
   display: grid;
@@ -192,8 +328,23 @@
   font-weight: 650;
   letter-spacing: -0.01em;
 }
-.ck-tile:has(.ck-dial.running) .ck-told {
+.ck-tile.running .ck-told {
   color: var(--muted);
+}
+.ck-tile.differs .ck-told {
+  color: var(--red-ink);
+}
+.ck-tile.fresh .ck-dial {
+  border-radius: 50%;
+  animation: ck-ring 0.9s ease-out;
+}
+@keyframes ck-ring {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 22px transparent;
+  }
 }
 
 .ck-dial {
@@ -300,27 +451,6 @@
   width: 11px;
   height: 11px;
 }
-.ck-trust {
-  height: 26px;
-  margin-left: auto;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--card);
-  box-shadow: none;
-  color: var(--fg-2);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.ck-when + .ck-trust {
-  margin-left: 0;
-}
-.ck-trust[aria-pressed="true"] {
-  border-color: transparent;
-  background: var(--green-soft);
-  color: var(--green-ink);
-}
 .ck-verdict {
   flex: none;
   justify-self: start;
@@ -330,8 +460,9 @@
   color: var(--fg-2);
   font-size: 12px;
   font-weight: 550;
+  white-space: nowrap;
 }
-.ck-tile .ck-verdict {
+.ck-tile.fresh .ck-verdict {
   animation: ck-came 0.35s var(--ease);
 }
 @keyframes ck-came {
@@ -436,16 +567,32 @@
   background: var(--amber-soft);
   color: var(--amber-ink);
 }
-.ck-path {
-  display: flex;
-  gap: 8px;
-  padding: 4px;
+.ck-ref {
+  max-width: 240px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
 }
+.ck-extra {
+  display: grid;
+  gap: 12px;
+  padding: 8px;
+}
+.ck-extra .ck-set > span:first-child,
 .ck-path > span {
-  flex: 0 0 76px;
+  flex: 0 0 80px;
   align-self: center;
   color: var(--muted);
   font-size: 12px;
+}
+.ck-path {
+  display: flex;
+  gap: 8px;
 }
 .ck-path input {
   flex: 1;
@@ -463,9 +610,6 @@
   height: 36px;
   font-size: 13.5px;
 }
-.ck-away {
-  justify-self: start;
-}
 .ck-library {
   display: flex;
   align-items: center;
@@ -474,6 +618,11 @@
 }
 
 /* Checks made before */
+.ck-of-run {
+  margin: 0 0 8px 18px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
 .ck-past {
   margin: 0;
   padding: 0;
@@ -484,7 +633,7 @@
 }
 .ck-line {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1.5fr) minmax(0, 1fr) 130px 76px 14px;
+  grid-template-columns: 96px minmax(0, 1.5fr) minmax(0, 1fr) 130px 76px 14px;
   align-items: center;
   gap: 14px;
   width: 100%;
@@ -630,9 +779,6 @@
   .ck {
     padding: 14px 12px;
   }
-  .ck-top > .ck-models {
-    order: 2;
-  }
   .ck-models,
   .ck-accounts {
     position: relative;
@@ -645,9 +791,41 @@
   .ck-chip {
     height: 36px;
   }
-  .ck-tile label {
+  .ck-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ck-table {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ck-column,
+  .ck-empty {
+    display: none;
+  }
+  .ck-row {
+    padding-top: 8px;
+  }
+  .ck-tile.compact .ck-who {
+    display: grid;
+  }
+  .ck-tile.compact .ck-who .ck-note {
+    display: none;
+  }
+  .ck-tile.compact .ck-open {
+    min-height: 128px;
+  }
+  .ck-tile.compact:has(.ck-foot) .ck-body {
+    gap: 4px;
+    padding-bottom: 42px;
+  }
+  .ck-panel {
+    padding: 12px 12px 0;
+  }
+  .ck-open {
     grid-template-columns: 120px minmax(0, 1fr);
     gap: 12px;
+  }
+  .ck-of-run {
+    margin-left: 0;
   }
   .ck-dial {
     width: 120px;
@@ -690,7 +868,9 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .ck-dot.running,
-  .ck-tile .ck-verdict {
+  .ck-panel,
+  .ck-tile.fresh .ck-dial,
+  .ck-tile.fresh .ck-verdict {
     animation: none;
   }
   .ck-tile,

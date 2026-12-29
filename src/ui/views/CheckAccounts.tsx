@@ -34,7 +34,7 @@ export function CheckAccounts({
           <button
             key={a.pin}
             type="button"
-            className={`ck-chip${on ? " on" : ""}`}
+            className={`ck-chip${on ? " on" : ""}${a.on ? "" : " off"}`}
             aria-pressed={on}
             title={`${a.provider} · ${accountTip(a.account, a.name, true)}`}
             onClick={() => onChange(on ? chosen.filter((pin) => pin !== a.pin) : [...chosen, a.pin])}

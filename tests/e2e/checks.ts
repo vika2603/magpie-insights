@@ -18,6 +18,10 @@ const open = async (width = 1316) => {
   await goto(`http://127.0.0.1:${pluginPort}/?view=checks&lang=en&theme=light`);
   await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ck-tile"))`));
 };
+const providers = () =>
+  evalIn<string[]>(
+    `[...document.querySelectorAll(".ck-tile .ck-who .ck-note")].map((x) => x.textContent.split(" · ")[0])`,
+  );
 const chosen = () =>
   evalIn<string[]>(`[...document.querySelectorAll(".ck-models .ck-chip.on")].map((x) => x.textContent)`);
 
@@ -25,23 +29,14 @@ export function registerChecksTests(): void {
   test("model checks: a model and the accounts in use are picked from the start, one click checks them, and the result stays on the account's tile and among the past checks", async () => {
     clearErrors();
     await open();
-    assert.deepEqual(
-      await evalIn(`[...document.querySelectorAll(".ck-tile")].map((x) => [
-        x.querySelector(".ck-who .ck-note").textContent,
-        x.querySelector("input").checked,
-      ])`),
-      [
-        ["Relay", true],
-        ["Claude", false],
-      ],
-    );
+    assert.deepEqual(await providers(), ["Relay"]);
     assert.equal(await evalIn(`document.querySelector(".ck-past")`), null);
     await evalIn(`document.querySelector(".ck-go .cfg-btn-pri").click()`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ck-dial.running"))`));
-    // Nothing can be picked meanwhile, and the check can be stopped.
+    // The settings stand meanwhile, and the check can be stopped.
     assert.deepEqual(
       await evalIn(`[
-        [...document.querySelectorAll(".ck-tile input")].every((x) => x.disabled),
+        document.querySelector(".ck-how").disabled,
         document.querySelector(".ck-go button").textContent,
       ]`),
       [true, "Stop"],
@@ -55,6 +50,11 @@ export function registerChecksTests(): void {
       ]`),
       [1, "Check"],
     );
+    // What it came to is a click away.
+    await evalIn(`document.querySelector(".ck-open").click()`);
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-panel .ck-candidate").length === 1`));
+    await evalIn(`document.querySelector(".ck-open").click()`);
+    await waitFor(() => evalIn<boolean>(`document.querySelector(".ck-panel") === null`));
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 
@@ -99,32 +99,30 @@ export function registerChecksTests(): void {
     await evalIn(`document.querySelector(".ck-more-round").click()`);
     await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-tile .ck-rounds .ck-dot.match").length === 2`));
     await evalIn(`[...document.querySelectorAll(".ck-efforts button")].find((x) => x.textContent === "low").click()`);
-    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-tile").length === 4`));
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-tile").length === 2`));
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 
-  test("model checks: an account picked is the only one checked, until it is let go", async () => {
+  test("model checks: an account picked is the only one checked until it is let go, and several with several models are a table", async () => {
     clearErrors();
     await open();
-    const tiles = () =>
-      evalIn(`[...document.querySelectorAll(".ck-tile")].map((x) => [
-        x.querySelector(".ck-who .ck-note").textContent.split(" · ")[0],
-        x.querySelector("input").checked,
-      ])`);
     const click = (i: number) => evalIn(`document.querySelectorAll(".ck-accounts .ck-chip")[${i}].click()`);
     const pressed = () =>
       evalIn(`[...document.querySelectorAll(".ck-accounts .ck-chip")].map((x) => x.getAttribute("aria-pressed"))`);
-    const all = [
-      ["Relay", true],
-      ["Claude", false],
-    ];
-    assert.deepEqual([await pressed(), await tiles()], [["true", "false", "false"], all]);
+    assert.deepEqual([await pressed(), await providers()], [["true", "false", "false"], ["Relay"]]);
     await click(2);
-    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-tile").length === 1`));
-    assert.deepEqual([await pressed(), await tiles()], [["false", "false", "true"], [["Claude", true]]]);
-    await click(2);
-    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-tile").length === 2`));
-    assert.deepEqual([await pressed(), await tiles()], [["true", "false", "false"], all]);
+    await waitFor(async () => (await providers()).join() === "Claude");
+    assert.deepEqual(await pressed(), ["false", "false", "true"]);
+    await click(1);
+    await waitFor(async () => (await providers()).length === 2);
+    await evalIn(`[...document.querySelectorAll(".ck-efforts button")].find((x) => x.textContent === "low").click()`);
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-table .ck-tile").length === 4`));
+    assert.deepEqual(await evalIn(`[...document.querySelectorAll(".ck-row .ck-note")].map((x) => x.textContent)`), [
+      "Relay",
+      "Claude",
+    ]);
+    await click(0);
+    await waitFor(() => evalIn<boolean>(`document.querySelector(".ck-table") === null`));
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 

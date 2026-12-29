@@ -1,7 +1,15 @@
-// How the accounts are checked: at which reasoning efforts, how often, through what, and how many at once.
+// How the accounts are checked; what is seldom changed is behind a button.
 import { useState } from "react";
-import { AUTO_ROUNDS, CLIENT_NAMES, type ClientId, type ClientInfo } from "../../shared/fingerprint";
-import { t } from "../../shared/i18n";
+import {
+  type AccountToCheck,
+  AUTO_ROUNDS,
+  CLIENT_NAMES,
+  type ClientId,
+  type ClientInfo,
+  type DetectorInfo,
+} from "../../shared/fingerprint";
+import { msg, t } from "../../shared/i18n";
+import { accountLabel } from "../accountNames";
 import { SegGroup } from "../components/Controls";
 import { SettingsIcon } from "../components/Icons";
 import { MenuPop } from "../components/Menu";
@@ -18,11 +26,16 @@ export interface HowToCheck {
 const ROUNDS = [AUTO_ROUNDS, 1, 3, 5, 10];
 const PARALLEL = [1, 3, 6];
 
-function ClientPath({ client, named, onSave }: { client: ClientInfo; named: boolean; onSave: (bin: string) => void }) {
+const EXPLAINED: Record<string, string> = {
+  dubias: msg("Compares with a library of known models"),
+  "one-word": msg("Compares with an account you trust"),
+};
+
+function ClientPath({ client, onSave }: { client: ClientInfo; onSave: (bin: string) => void }) {
   const [bin, setBin] = useState(client.bin);
   return (
     <div className="ck-path">
-      {named && <span>{CLIENT_NAMES[client.id]}</span>}
+      <span>{CLIENT_NAMES[client.id]}</span>
       <input
         type="text"
         className="cfg-input"
@@ -46,18 +59,31 @@ export function CheckSettings({
   how,
   levels,
   clients,
+  detectors,
+  detector,
+  comparable,
+  reference,
   locked,
   onChange,
   onClient,
+  onDetector,
+  onReference,
 }: {
   how: HowToCheck;
   /** The efforts the models take. */
   levels: readonly string[];
   /** The agents the models are made for; none where only the interface can ask. */
   clients: readonly ClientInfo[];
+  detectors: readonly DetectorInfo[];
+  detector: string;
+  /** The accounts to compare with; none where the detector has a library. */
+  comparable: readonly AccountToCheck[];
+  reference: string;
   locked: boolean;
   onChange: (patch: Partial<HowToCheck>) => void;
   onClient: (id: ClientId, bin: string) => void;
+  onDetector: (id: string) => void;
+  onReference: (pin: string) => void;
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const toggle = (effort: string) => {
@@ -66,7 +92,6 @@ export function CheckSettings({
       : ["", ...levels].filter((x) => x === effort || how.efforts.includes(x));
     if (next.length) onChange({ efforts: next });
   };
-  const name = clients.map((c) => CLIENT_NAMES[c.id]).join(" / ");
   const found = clients.some((c) => c.bin);
   const missing = clients.find((c) => !c.bin);
   return (
@@ -92,65 +117,76 @@ export function CheckSettings({
           onSelect={(n) => onChange({ rounds: Number(n) })}
         />
       </div>
-      {clients.length > 0 && (
-        <div className="ck-set">
-          <span>{t("Through")}</span>
-          <SegGroup
-            items={[
-              ["client", name],
-              ["api", t("Interface")],
-            ]}
-            current={how.api || !found ? "api" : "client"}
-            label={t("Through")}
-            onSelect={(x) => {
-              if (x === "api" || found) onChange({ api: x === "api" });
-            }}
-          />
-          <button
-            type="button"
-            className={missing ? "ck-find missing" : "ck-find"}
-            aria-haspopup="dialog"
-            aria-label={t("Path of {name}", { name })}
-            title={
-              clients
-                .map((c) => c.bin)
-                .filter(Boolean)
-                .join("\n") || undefined
-            }
-            onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}
-          >
-            {missing ? t("{name} not found · Set up", { name: CLIENT_NAMES[missing.id] }) : <SettingsIcon />}
-          </button>
-        </div>
-      )}
       <div className="ck-set">
-        <span>{t("At once")}</span>
+        <span>{t("Detector")}</span>
         <SegGroup
-          items={PARALLEL.map((n) => [String(n), String(n)])}
-          current={String(how.parallel)}
-          label={t("At once")}
-          onSelect={(n) => onChange({ parallel: Number(n) })}
+          items={detectors.map((d) => [d.id, t(d.name), undefined, t(EXPLAINED[d.id] ?? "")])}
+          current={detector}
+          label={t("Detector")}
+          onSelect={onDetector}
         />
       </div>
+      {comparable.length > 0 && (
+        <label className="ck-set">
+          <span>{t("Compared with")}</span>
+          <select className="ck-ref" value={reference} onChange={(e) => onReference(e.target.value)}>
+            <option value="">{t("Pick an account")}</option>
+            {comparable.map((a) => (
+              <option key={a.pin} value={a.pin}>
+                {`${a.provider} · ${accountLabel(a.account, a.name, true)}`}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <button
+        type="button"
+        className={missing ? "ck-find missing" : "ck-find"}
+        aria-haspopup="dialog"
+        aria-label={t("More settings")}
+        onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}
+      >
+        {missing ? t("{name} not found · Set up", { name: CLIENT_NAMES[missing.id] }) : <SettingsIcon />}
+      </button>
       {anchor && (
-        <MenuPop
-          anchor={anchor}
-          label={t("Path of {name}", { name })}
-          role="dialog"
-          width={380}
-          onClose={() => setAnchor(null)}
-        >
-          {clients.map((c) => (
-            <ClientPath
-              key={c.id}
-              client={c}
-              named={clients.length > 1}
-              onSave={(bin) => {
-                onClient(c.id, bin);
-                setAnchor(null);
-              }}
-            />
-          ))}
+        <MenuPop anchor={anchor} label={t("More settings")} role="dialog" width={400} onClose={() => setAnchor(null)}>
+          <div className="ck-extra">
+            {clients.map((c) => (
+              <ClientPath
+                key={c.id}
+                client={c}
+                onSave={(bin) => {
+                  onClient(c.id, bin);
+                  setAnchor(null);
+                }}
+              />
+            ))}
+            {clients.length > 0 && (
+              <div className="ck-set">
+                <span>{t("Through")}</span>
+                <SegGroup
+                  items={[
+                    ["client", clients.map((c) => CLIENT_NAMES[c.id]).join(" / ")],
+                    ["api", t("Interface")],
+                  ]}
+                  current={how.api || !found ? "api" : "client"}
+                  label={t("Through")}
+                  onSelect={(x) => {
+                    if (x === "api" || found) onChange({ api: x === "api" });
+                  }}
+                />
+              </div>
+            )}
+            <div className="ck-set">
+              <span>{t("At once")}</span>
+              <SegGroup
+                items={PARALLEL.map((n) => [String(n), String(n)])}
+                current={String(how.parallel)}
+                label={t("At once")}
+                onSelect={(n) => onChange({ parallel: Number(n) })}
+              />
+            </div>
+          </div>
         </MenuPop>
       )}
     </fieldset>

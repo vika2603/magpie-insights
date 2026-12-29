@@ -1,15 +1,7 @@
-// An account to check: picked with a click, it draws its answers as they come and keeps what they came to.
-import { useEffect, useState } from "react";
-import {
-  type AccountToCheck,
-  type Check,
-  CLIENT_NAMES,
-  type Reading,
-  type Round,
-  VERDICT_NAMES,
-} from "../../shared/fingerprint";
+// A model at an account: its answers drawn as they come, and what they came to.
+import { useEffect, useRef, useState } from "react";
+import { type Check, type Reading, type Round, VERDICT_NAMES } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
-import { accountLabel, accountTip } from "../accountNames";
 import { TabIcon } from "../components/Controls";
 import { PlusIcon } from "../components/Icons";
 import { fmtAgo, fmtDuration, fmtPct } from "../format";
@@ -27,6 +19,12 @@ export function outcomeOf(c: Check): { text: string; tone: string } {
   if (c.reading) return { text: t(VERDICT_NAMES[c.reading.verdict]), tone: c.reading.verdict };
   return c.state === "stopped" ? { text: t("Stopped"), tone: "none" } : { text: t("Failed"), tone: "failed" };
 }
+
+/** What several checks are told by: the first of these outcomes that any has. */
+const TONES = ["running", "waiting", "differs", "suspect", "failed", "unusable", "unsure", "none", "match"];
+
+export const worstOf = <T extends Check | undefined>(checks: readonly T[]): T =>
+  [...checks].sort((a, b) => (a && b ? TONES.indexOf(outcomeOf(a).tone) - TONES.indexOf(outcomeOf(b).tone) : 0))[0];
 
 export function Verdict({ check }: { check: Check }) {
   const { text, tone } = outcomeOf(check);
@@ -90,88 +88,69 @@ function Score({ check: c }: { check?: Check }) {
 }
 
 export function CheckTile({
-  model,
-  account: a,
+  title,
+  note,
+  tip,
   check: c,
-  effort,
   habits,
-  picked,
-  trusted,
+  open,
   locked,
-  onPick,
-  onTrust,
+  compact,
+  onOpen,
   onMore,
 }: {
-  /** Shown where several are checked, as is `effort`. */
-  model?: string;
-  account: AccountToCheck;
+  title: string;
+  note: string;
+  tip: string;
   check?: Check;
-  effort?: string;
   /** Of the model it is held against. */
   habits?: readonly number[];
-  picked: boolean;
-  trusted: boolean;
+  open: boolean;
   locked: boolean;
-  onPick: (on: boolean) => void;
-  onTrust?: () => void;
+  compact: boolean;
+  onOpen: () => void;
   onMore: () => void;
 }) {
   const running = c?.state === "running";
-  const reached = a.served || a.signedIn;
-  const via = c && c.via !== "api" ? CLIENT_NAMES[c.via] : "";
-  const who = accountLabel(a.account, a.name, true);
-  const told = running ? c.leads : c?.reading?.candidates[0]?.name;
+  const ran = useRef(running);
+  if (running) ran.current = true;
+  const { tone } = c ? outcomeOf(c) : { tone: "" };
+  const name = running ? c.leads : c?.reading?.candidates[0]?.name;
+  const classes = ["ck-tile", tone, compact && "compact", open && "open", ran.current && !running && "fresh"];
   return (
-    <div className={`ck-tile${picked ? " on" : ""}${trusted ? " trusted" : ""}${reached ? "" : " away"}`}>
-      <label title={`${a.provider} · ${accountTip(a.account, a.name, true)}`}>
-        <input
-          type="checkbox"
-          checked={picked}
-          disabled={locked || trusted}
-          onChange={(e) => onPick(e.target.checked)}
-        />
-        <CheckDial habits={c?.habits} reference={habits} tone={c ? outcomeOf(c).tone : ""} progress={progressOf(c)}>
+    <div className={classes.filter(Boolean).join(" ")}>
+      <button type="button" className="ck-open" title={tip} disabled={!c} aria-expanded={open} onClick={onOpen}>
+        <CheckDial habits={c?.habits} reference={habits} tone={tone} progress={progressOf(c)}>
           <Score check={c} />
         </CheckDial>
         <span className="ck-body">
           <span className="ck-who">
-            <b>{model ?? who}</b>
-            <span className="ck-note">
-              {[model && who, a.provider, via, effort !== undefined && effortName(effort), !reached && t("Unavailable")]
-                .filter(Boolean)
-                .join(" · ")}
-            </span>
+            <b>{title}</b>
+            <span className="ck-note">{note}</span>
           </span>
-          {told && <span className="ck-told">{told}</span>}
-          {c && !running && !told && c.error && (
-            <span className="ck-error" title={c.error}>
-              {c.error}
-            </span>
-          )}
+          {name && <span className="ck-told">{tone === "match" ? name : t("Like {model}", { model: name })}</span>}
+          {c && !running && !name && c.error && <span className="ck-error">{c.error}</span>}
         </span>
-      </label>
-      <div className="ck-foot">
-        {c && <Verdict check={c} />}
-        {c && <Rounds check={c} />}
-        {c && !running && (
-          <button
-            type="button"
-            className="ck-more-round"
-            disabled={locked}
-            title={t("One more round")}
-            aria-label={t("One more round")}
-            onClick={onMore}
-          >
-            <PlusIcon />
-          </button>
-        )}
-        {c && !running && <span className="ck-note ck-when">{fmtAgo(c.at)}</span>}
-        {onTrust && (
-          <button type="button" className="ck-trust" aria-pressed={trusted} disabled={locked} onClick={onTrust}>
-            {trusted ? t("Compared with") : t("Compare with this")}
-          </button>
-        )}
-      </div>
+      </button>
+      {c && (
+        <div className="ck-foot">
+          <Verdict check={c} />
+          <Rounds check={c} />
+          {!running && (
+            <button
+              type="button"
+              className="ck-more-round"
+              disabled={locked}
+              title={t("One more round")}
+              aria-label={t("One more round")}
+              onClick={onMore}
+            >
+              <PlusIcon />
+            </button>
+          )}
+          {!running && !compact && <span className="ck-note ck-when">{fmtAgo(c.at)}</span>}
+        </div>
+      )}
     </div>
   );
 }

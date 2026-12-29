@@ -1,87 +1,15 @@
-// The checks made before, each opening to its rounds and to its numbers beside those of the model it is held against.
+// The checks made before, a run a line; each check opens to what it came to.
 import { useState } from "react";
-import { type Check, type ChecksAnswer, CLIENT_NAMES, HABIT_BINS, HABIT_STEP } from "../../shared/fingerprint";
+import { type Check, type ChecksAnswer, CLIENT_NAMES } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
 import { accountLabel } from "../accountNames";
-import { deviations } from "../checkLines";
 import { ExpandCaret } from "../components/Icons";
 import { Card } from "../components/Primitives";
-import { fmtAgo, fmtCompact, fmtPct } from "../format";
-import { effortName, firstOf, Rounds, Verdict } from "./CheckTile";
+import { fmtAgo } from "../format";
+import { CheckDetails } from "./CheckDetails";
+import { effortName, firstOf, outcomeOf, Rounds, Verdict, worstOf } from "./CheckTile";
 
-const SHOWN = 8;
-const HEIGHT = 72;
-const WIDTH = 8;
-/** Times as often as even, either way, that the height stands for. */
-const FULL = 0.8;
-
-const lineOf = (values: readonly number[]): string =>
-  deviations(values)
-    .map((d, i) => `${(i + 0.5) * WIDTH} ${(0.5 - Math.max(-1, Math.min(1, d / FULL)) / 2) * HEIGHT}`)
-    .join("L");
-
-function Spread({ habits, reference }: { habits: readonly number[]; reference?: readonly number[] }) {
-  const own = lineOf(habits);
-  const wide = HABIT_BINS * WIDTH;
-  return (
-    <div className="ck-spread">
-      <svg viewBox={`0 0 ${wide} ${HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
-        <path className="under" d={`M${WIDTH / 2} ${HEIGHT}L${own}L${wide - WIDTH / 2} ${HEIGHT}Z`} />
-        {reference && <path d={`M${lineOf(reference)}`} />}
-        <path className="own" d={`M${own}`} />
-        {habits.map((n, i) => (
-          <rect key={i} x={i * WIDTH} width={WIDTH} height={HEIGHT}>
-            <title>{`${i * HABIT_STEP + 1}–${(i + 1) * HABIT_STEP}: ${n}`}</title>
-          </rect>
-        ))}
-      </svg>
-      <div className="ck-axis">
-        <span>1</span>
-        <span>{HABIT_BINS * HABIT_STEP}</span>
-      </div>
-    </div>
-  );
-}
-
-function Details({ check: c, answer }: { check: Check; answer: ChecksAnswer }) {
-  const known = answer.models.find((m) => m.model === c.model)?.known[c.detector] ?? "";
-  const like = c.reading?.verdict === "match" ? (c.reading.candidates[0]?.model ?? known) : known;
-  const tokens = c.rounds.reduce((n, r) => n + r.tokens, 0);
-  return (
-    <div className="ck-details">
-      <div>
-        {(c.reading?.candidates ?? []).map((x) => (
-          <span key={x.model} className="ck-candidate">
-            <span className="ck-name">{x.name}</span>
-            <span className="n">{fmtPct(x.confidence, 0)}</span>
-            <i aria-hidden="true">
-              <b style={{ width: `${(x.confidence ?? 0) * 100}%` }} />
-            </i>
-          </span>
-        ))}
-        {c.error && !c.reading && <span className="ck-error">{c.error}</span>}
-      </div>
-      {c.habits && (
-        <div>
-          <div className="ck-legend">
-            <span className="own">{t("This account")}</span>
-            {answer.habits[like] && <span className="ref">{like}</span>}
-          </div>
-          <Spread habits={c.habits} reference={answer.habits[like]} />
-        </div>
-      )}
-      <ol className="ck-each">
-        {c.rounds.map((r, i) => (
-          <li key={i}>
-            <i className={`ck-dot ${r.reading?.verdict ?? r.state}`} />
-            <span>{r.error || firstOf(r.reading) || t("Stopped")}</span>
-          </li>
-        ))}
-        <li className="ck-note">{t("{n} tokens", { n: fmtCompact(tokens) })}</li>
-      </ol>
-    </div>
-  );
-}
+const SHOWN = 6;
 
 function PastCheck({ check: c, answer }: { check: Check; answer: ChecksAnswer }) {
   const [open, setOpen] = useState(false);
@@ -104,22 +32,66 @@ function PastCheck({ check: c, answer }: { check: Check; answer: ChecksAnswer })
         <span className="ck-note">{fmtAgo(c.at)}</span>
         <ExpandCaret open={open} />
       </button>
-      {open && <Details check={c} answer={answer} />}
+      {open && <CheckDetails check={c} answer={answer} />}
+    </li>
+  );
+}
+
+function PastRun({ checks, answer }: { checks: readonly Check[]; answer: ChecksAnswer }) {
+  const [open, setOpen] = useState(false);
+  const [first] = checks;
+  const worst = worstOf(checks);
+  const counts = new Map<string, number>();
+  for (const c of checks) counts.set(outcomeOf(c).text, (counts.get(outcomeOf(c).text) ?? 0) + 1);
+  const vias = new Set(checks.map((c) => (c.via === "api" ? t("Interface") : CLIENT_NAMES[c.via])));
+  return (
+    <li>
+      <button type="button" className="ck-line" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Verdict check={worst} />
+        <span className="ck-main">
+          <b>{[...new Set(checks.map((c) => c.model))].join(", ")}</b>
+          <span className="ck-by">
+            {[t("{n} {n:account|accounts}", { n: new Set(checks.map((c) => c.account)).size }), ...vias].join(" · ")}
+          </span>
+        </span>
+        <span className="ck-name ck-first">{[...counts].map(([text, n]) => `${text} ${n}`).join(" · ")}</span>
+        <span className="ck-rounds" aria-hidden="true">
+          {checks.map((c) => (
+            <i key={c.id} className={`ck-dot ${outcomeOf(c).tone}`} />
+          ))}
+        </span>
+        <span className="ck-note">{fmtAgo(first.at)}</span>
+        <ExpandCaret open={open} />
+      </button>
+      {open && (
+        <ul className="ck-past ck-of-run">
+          {checks.map((c) => (
+            <PastCheck key={c.id} check={c} answer={answer} />
+          ))}
+        </ul>
+      )}
     </li>
   );
 }
 
 export function PastChecks({ checks, answer }: { checks: readonly Check[]; answer: ChecksAnswer }) {
   const [all, setAll] = useState(false);
-  if (!checks.length) return null;
+  const runs = [...new Set(checks.map((c) => c.run))].map((run) => checks.filter((c) => c.run === run));
+  if (!runs.length) return null;
   return (
     <Card head={<b>{t("Past checks")}</b>}>
       <ul className="ck-past">
-        {checks.slice(0, all ? undefined : SHOWN).map((c) => (
-          <PastCheck key={c.id} check={c} answer={answer} />
-        ))}
+        {runs
+          .slice(0, all ? undefined : SHOWN)
+          .map((run) =>
+            run.length > 1 ? (
+              <PastRun key={run[0].run} checks={run} answer={answer} />
+            ) : (
+              <PastCheck key={run[0].run} check={run[0]} answer={answer} />
+            ),
+          )}
       </ul>
-      {checks.length > SHOWN && !all && (
+      {runs.length > SHOWN && !all && (
         <button type="button" className="text" onClick={() => setAll(true)}>
           {t("Show all")}
         </button>

@@ -374,10 +374,15 @@ export class FingerprintChecks {
   private async check(check: Check, run: Run, auto: boolean): Promise<void> {
     const detector = this.detector(check.detector);
     this.hearing.set(check.id, new Map());
+    const before = check.rounds.filter((r) => r.reading?.fit === null).length;
     await Promise.all(
       check.rounds.filter((r) => r.state === "waiting").map((r) => this.round(detector, check, r, run)),
     );
-    while (auto && !run.signal.aborted && !settled(check)) {
+    const untold = () => check.rounds.filter((r) => r.reading?.fit === null).length;
+    // A round whose answers tell nothing is made up for, once.
+    let spare = !auto && untold() > before;
+    while (!run.signal.aborted && (auto ? !settled(check) : spare)) {
+      spare = false;
       const next = newRound(detector.requests);
       check.rounds.push(next);
       await this.round(detector, check, next, run);

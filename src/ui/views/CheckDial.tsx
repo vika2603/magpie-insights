@@ -6,6 +6,9 @@ import { HABIT_BINS } from "../../shared/fingerprint";
 import { deviations, useCanvas } from "../checkLines";
 
 const LINES = 9;
+const FEWER_LINES = 6;
+/** Pixels; a smaller dial has fewer lines. */
+const SMALL = 110;
 const STEPS = 2 * HABIT_BINS;
 /** Of half the canvas. */
 const INNER = 0.4;
@@ -67,8 +70,9 @@ export function CheckDial({
     g.translate(w / 2, h / 2);
     g.lineJoin = "round";
     g.lineCap = "round";
-    for (let k = 0; k < LINES; k++) {
-      const u = k / (LINES - 1);
+    const lines = w < SMALL ? FEWER_LINES : LINES;
+    for (let k = 0; k < lines; k++) {
+      const u = k / (lines - 1);
       const path = (share: number) => {
         g.beginPath();
         const last = Math.round(STEPS * share);

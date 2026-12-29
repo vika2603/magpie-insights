@@ -123,6 +123,19 @@ test("automatic rounds end with one that fits, take three to call a model anothe
   assert.deepEqual(await rounds((_, n) => (Math.ceil(n / 3) % 2 ? "wrong" : "right")), [5, "unsure"]);
 });
 
+test("a round that tells nothing is made up for by one more", async () => {
+  const { read } = detector();
+  let reads = 0;
+  const more = {
+    async read(model, answers) {
+      const reading = await read.call(this, model, answers);
+      return ++reads === 1 ? { ...reading, fit: null, verdict: "unsure" } : reading;
+    },
+  };
+  const [c] = (await checked(() => "wrong", { rounds: 3 }, more)).answer.checks;
+  assert.deepEqual([c.rounds.length, c.reading.verdict], [4, "differs"]);
+});
+
 test("one round that does not fit is only doubtful, and a round that tells nothing does not count", async () => {
   const d = detector();
   const reading = (fit) => ({
