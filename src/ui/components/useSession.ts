@@ -6,6 +6,7 @@ import { t } from "../../shared/i18n";
 import type {
   NoTextReason,
   SessionHead,
+  SessionMark,
   SessionPage,
   SessionPart,
   SessionPartPage,
@@ -14,7 +15,9 @@ import type {
 } from "../../shared/session";
 import { termsOf } from "../../shared/session";
 import { patternOf, placesIn } from "../foundWords";
+import { usePoll } from "../poll";
 import { keepFor, restoredFor } from "../stepMemory";
+import { useTicking } from "../ticker";
 import { call, failureMessage, mode } from "../transport";
 import { buildRows, LONG_CHARS, type Place, showsPlace } from "./sessionRows";
 
@@ -30,6 +33,15 @@ export const topOf = (pane: HTMLElement): number =>
   (pane.querySelector<HTMLElement>(`.${SESSION_STRIP}`)?.offsetHeight ?? 0) + TOP_GAP;
 /** How long a session stays open before it is read, so that those passed over with the arrow keys are not. */
 const PASSED_MS = 100;
+/** A session is at work for this long after it last moved on. */
+const WORK_MS = 2 * 60_000;
+/** How often one read to its end is asked for more, at work and at rest. */
+const AT_WORK_MS = 2000;
+const AT_REST_MS = 10_000;
+/** Pixels from the pane's end that count as being at it. */
+const AT_END = 40;
+
+const leftUnder = (pane: HTMLElement): number => pane.scrollHeight - pane.scrollTop - pane.clientHeight;
 
 /** What is read of a session, from its pages. */
 export interface Loaded {
@@ -67,6 +79,15 @@ function readOnFrom(v: Loaded): number | null {
   const last = (v.source === "timeline" ? v.timeline : v.parts).at(-1);
   return last ? last.at + 1 : null;
 }
+
+/** `v` with the page after it. */
+const withAfter = (v: Loaded, page: SessionPage): Loaded => ({
+  ...v,
+  parts: [...v.parts, ...page.parts],
+  turns: new Map([...v.turns, ...joinedTurns(page)]),
+  timeline: [...v.timeline, ...timelineOf(page)],
+  next: page.next,
+});
 
 /** Where a find ended, and what was looked for. */
 export interface Found extends Place {
@@ -240,17 +261,7 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     async (source: SessionPage["source"], from: number) => {
       setBusy("more");
       const page = await ask({ src: source, from });
-      if (page)
-        setView(
-          (v) =>
-            v && {
-              ...v,
-              parts: [...v.parts, ...page.parts],
-              turns: new Map([...v.turns, ...joinedTurns(page)]),
-              timeline: [...v.timeline, ...timelineOf(page)],
-              next: page.next,
-            },
-        );
+      if (page) setView((v) => v && withAfter(v, page));
       done("more");
     },
     [ask, done],
@@ -267,6 +278,35 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
       acRef.current?.abort();
     };
   }, [first, loadAfter, was, agent, openAt]);
+
+  // A session read to its end goes on here as it does at the agent: its new part is read once its mark has changed.
+  const [movedAt, setMovedAt] = useState(0);
+  const lastAt = Math.max(movedAt, Date.parse(view?.head.last ?? "") || 0);
+  const atWork = useTicking((now) => now - lastAt < WORK_MS);
+  /** Something came while the reader was further up. */
+  const [newer, setNewer] = useState(false);
+  const markRef = useRef("");
+  /** The pane before what came is drawn: one at its end is to be there again, one that grew has more below. */
+  const cameRef = useRef<{ atEnd: boolean; height: number } | null>(null);
+  const follow = async () => {
+    const from = view && readOnFrom(view);
+    if (!view || from === null) return;
+    const { mark } = await call<SessionMark>("session-mark", { id });
+    if (mark === markRef.current) return;
+    const [page, costs] = await Promise.all([
+      call<SessionPage>("session", { id, src: view.source, from }),
+      call<SessionQuestions>("session-questions", { id }),
+    ]);
+    const box = paneOf();
+    if (box) cameRef.current = { atEnd: leftUnder(box) <= AT_END, height: box.scrollHeight };
+    // What was shown when it was asked for may have made way for another part of the session.
+    setView((now) => (now === view ? { ...withAfter(now, page), head: page.head } : now));
+    setAsked(costs);
+    // The first mark is of what was there when the session was opened.
+    if (markRef.current) setMovedAt(Date.now());
+    markRef.current = mark;
+  };
+  usePoll(view?.next === null && busy === "" && !agent && !nav, atWork ? AT_WORK_MS : AT_REST_MS, follow);
 
   // What the questions cost comes after the conversation, and again once it holds one asked since.
   const newest = Math.max(-1, ...(view?.parts ?? []).map((p) => p.question ?? -1));
@@ -295,6 +335,7 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     if (bringRef.current === null) box.scrollTop = topRef.current;
     const keep = () => {
       topRef.current = box.scrollTop;
+      if (leftUnder(box) <= AT_END) setNewer(false);
       if (keptRef.current) keptRef.current.top = box.scrollTop;
     };
     box.addEventListener("scroll", keep, { passive: true });
@@ -389,6 +430,11 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     const keep = keepRef.current;
     keepRef.current = null;
     if (box && keep?.el.isConnected) box.scrollTop += keep.el.getBoundingClientRect().top - keep.top;
+    const came = cameRef.current;
+    cameRef.current = null;
+    if (box && came?.atEnd) box.scrollTop = box.scrollHeight;
+    // A step that came into a fold shows nothing new.
+    else if (box && came && box.scrollHeight - came.height > AT_END) setNewer(true);
     const to = bringRef.current;
     if (!to || !listRef.current) return;
     bringRef.current = null;
@@ -406,6 +452,14 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     seq,
     open,
     listRef,
+    /** Whether it moves on now, which shows here by itself. */
+    atWork: atWork && view?.next === null && !agent && !nav,
+    newer,
+    toEnd: () => {
+      const box = paneOf();
+      if (box) box.scrollTop = box.scrollHeight;
+      setNewer(false);
+    },
     first: () => void first(),
     more,
     earlier: () => void earlier(),

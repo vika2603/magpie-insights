@@ -3088,4 +3088,6 @@ export const ZH: Record<string, string> = {
     "项目和会话那两张图上写着名字，不想给人看就关掉「名称」。",
   "The pictures name no account, project or session.": "图上没有账号、项目和会话的名字。",
   "They carry the name of this key.": "图上写着这个 Key 的名称。",
+  "At work: what comes next shows here": "正在进行，新内容会自动出现在这里",
+  "New below": "有新内容",
 };

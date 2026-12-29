@@ -1467,4 +1467,54 @@ export function registerSessionsTests(): void {
       fs.rmSync(settingsFile, { force: true });
     }
   });
+
+  test("an open session goes on by itself: at its end the pane follows what comes; further up it stays where it is and a button leads to what came", async () => {
+    assert.ok(sessionCli);
+    clearErrors();
+    const store = path.join(path.dirname(sessionCli.bin), "sessions.json");
+    const was = fs.readFileSync(store, "utf8");
+    const transcript = path.join(tmpDir, "alpha.jsonl");
+    fs.writeFileSync(transcript, "");
+    const say = (text: string) => {
+      const data = JSON.parse(fs.readFileSync(store, "utf8"));
+      data.sessions["claude:sess-alpha-01"].parts.push(
+        { role: "user", kind: "text", text: `Asked: ${text}` },
+        { role: "assistant", kind: "text", text: `${text}. ${"More of it. ".repeat(80)}`, model: "m-fixture" },
+      );
+      fs.writeFileSync(store, JSON.stringify(data));
+      fs.appendFileSync(transcript, `${text}\n`);
+    };
+    const shows = (text: string) =>
+      evalIn<boolean>(`${PANE}.textContent.includes(${JSON.stringify(`Asked: ${text}`)})`);
+    const place = () =>
+      evalIn<{ top: number; left: number; button: boolean }>(`(() => {
+        const p = ${PANE};
+        const button = Boolean(p.querySelector(".sp-newer"));
+        return { top: p.scrollTop, left: p.scrollHeight - p.scrollTop - p.clientHeight, button };
+      })()`);
+    try {
+      await openSession();
+      await waitFor(async () => {
+        await evalIn(`${PANE}.scrollTop = ${PANE}.scrollHeight`);
+        return evalIn<boolean>(`!${PANE}.querySelector(".sp-next")`);
+      }, 20_000);
+      say("something new");
+      await waitFor(() => shows("something new"), 15_000);
+      const end = await place();
+      assert.ok(end.left <= 1 && !end.button, JSON.stringify(end));
+
+      await evalIn(`${PANE}.scrollTop -= 700`);
+      const up = await place();
+      say("something later");
+      await waitFor(() => shows("something later"), 15_000);
+      await waitFor(async () => (await place()).button);
+      assert.equal((await place()).top, up.top);
+      await evalIn(`${named(".sp-newer", "New below")}.click()`);
+      await waitFor(async () => !(await place()).button);
+      assert.ok((await place()).left <= 1);
+      assert.deepEqual([...pageErrors, ...consoleErrors], []);
+    } finally {
+      fs.writeFileSync(store, was);
+    }
+  });
 }

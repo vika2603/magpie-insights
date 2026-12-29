@@ -3,7 +3,7 @@
 import { Fragment, useContext } from "react";
 import { t } from "../../shared/i18n";
 import type { SessionQuestion, SessionTurn } from "../../shared/session";
-import { Awaited, EarlierButton, SessionFoot } from "./SessionFoot";
+import { Awaited, EarlierButton, NewerButton, SessionFoot } from "./SessionFoot";
 import { askedAt, PanelCtx, spentOn, TurnRow } from "./SessionParts";
 import { useSession } from "./useSession";
 
@@ -62,6 +62,7 @@ export function SessionRequests({ id, at }: { id: string; at: string }) {
         </p>
       )}
       <SessionFoot s={s} nested={false} />
+      <NewerButton s={s} />
     </div>
   );
 }
