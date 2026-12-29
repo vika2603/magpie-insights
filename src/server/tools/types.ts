@@ -10,6 +10,7 @@ import type {
   ViewLink,
   VisualPayload,
 } from "../../shared/types.ts";
+import type { FingerprintChecks } from "../fingerprint/checks.ts";
 import type { Ledger, LedgerReader } from "../ledger.ts";
 import type { Magpie, ToolDefinition } from "../magpie.ts";
 import type { SessionReader } from "../sessions.ts";
@@ -33,6 +34,8 @@ export interface ToolContext {
   bin: string;
   /** The session panel's reader, whose recordings and setting the session tools use; absent, no conversation is read. */
   sessions?: SessionReader;
+  /** The checks of which model an account answers with. */
+  checks?: Pick<FingerprintChecks, "answer">;
   /** How fetch_url reaches the web; tests resolve names and allow addresses with it. */
   web?: FetchOptions;
   /** Whether web_search and fetch_url may run (the webTools setting); they refuse unless it is true. */

@@ -591,6 +591,7 @@ export function createOps(options: OpsOptions): Ops {
     canWrite: canWrite(),
     bin: magpieBin,
     sessions: readSession,
+    checks,
     autoCompact: autoCompact(),
     webTools: webTools(),
   });

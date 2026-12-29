@@ -16,6 +16,7 @@ import { READ_GUIDE_TOOL } from "./guides.ts";
 import { bindQueries, showDashboard } from "./panels.ts";
 import { READ_TOOL_SPECS } from "./read.ts";
 import { CATALOG_READ_TOOL_SPECS } from "./readCatalog.ts";
+import { MODEL_CHECKS_TOOL } from "./readChecks.ts";
 import { RUN_MAGPIE_TOOL } from "./readCli.ts";
 import { EXPLAIN_TOOL } from "./readExplain.ts";
 import { LIVE_TOOL_SPECS } from "./readLive.ts";
@@ -46,6 +47,7 @@ export const TOOL_REGISTRY: readonly ToolSpec[] = [
   ...SYSTEM_TOOL_SPECS,
   ...CATALOG_READ_TOOL_SPECS,
   CHECK_CONFIG_TOOL,
+  MODEL_CHECKS_TOOL,
   SQL_TOOL,
   RUN_MAGPIE_TOOL,
   READ_GUIDE_TOOL,

@@ -3,6 +3,7 @@
 // A write call shows its card and waits, outside any model request, until the user decides; its result
 // then carries the outcome and the turn goes on. Every step is pushed to the thread's listeners. The turn's
 // state and model calls are in run.ts, its tool calls and the wait for cards in dispatch.ts.
+
 import { msg, t } from "../../shared/i18n.ts";
 import type { AiImageRef, AiNoticeItem, FilterState } from "../../shared/types.ts";
 import { withLang } from "../lang.ts";
@@ -11,6 +12,7 @@ import type { Magpie } from "../magpie.ts";
 import { TextError } from "../magpie.ts";
 import type { SessionReader } from "../sessions.ts";
 import { noteSessionHistory, UI_TOOLS } from "../tools/index.ts";
+import type { ToolContext } from "../tools/types.ts";
 import { debugFallback, maskKeys, safeErrorMessage } from "../util.ts";
 import { cancelWaitingCards, declineOpenCards } from "./actions.ts";
 import { executing } from "./cards.ts";
@@ -120,6 +122,7 @@ export interface AgentTurnOptions extends ModelPick {
   bin: string;
   /** The session panel's reader, for the recorded conversations read_session_content reads. */
   sessions?: SessionReader;
+  checks?: ToolContext["checks"];
   /** Text snapshot of what the user sees right now; sent to the model only, never shown as a chat item. */
   viewport?: string;
   /** Whether the history is compacted on its own as it nears its budget (the setting); on unless turned off. */
@@ -130,7 +133,7 @@ export interface AgentTurnOptions extends ModelPick {
 
 export type TurnContext = Pick<
   AgentTurnOptions,
-  "magpie" | "ledger" | "store" | "canWrite" | "bin" | "sessions" | "autoCompact" | "webTools"
+  "magpie" | "ledger" | "store" | "canWrite" | "bin" | "sessions" | "checks" | "autoCompact" | "webTools"
 >;
 
 /**

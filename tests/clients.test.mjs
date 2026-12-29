@@ -20,6 +20,7 @@ if (prompt === "refuse") return say({ type: "turn.failed", error: { message: "un
 if (prompt === "limited") return say({ type: "turn.failed", error: { message: "exceeded retry limit, last status: 429 Too Many Requests" } });
 if (prompt === "omit") say({ type: "item.completed", item: { type: "error", message: "Configured service tier priority is not advertised and will be omitted from requests." } });
 if (prompt === "tool") say({ type: "item.completed", item: { type: "command_execution" } });
+say({ type: "thread.started", thread_id: "codex-session" });
 say({ type: "item.completed", item: { type: "agent_message", text: "1, 2" } });
 say({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5 } });
 `;
@@ -28,7 +29,7 @@ if (process.argv[2] === "--version") return console.log("9.2.0 (Claude Code)");
 note({ url: process.env.ANTHROPIC_BASE_URL, headers: process.env.ANTHROPIC_CUSTOM_HEADERS });
 const say = (o) => console.log(JSON.stringify(o));
 for (const text of ["1, ", "2"]) say({ type: "stream_event", event: { delta: { type: "text_delta", text } } });
-say({ type: "result", result: "1, 2", usage: { input_tokens: 3, cache_read_input_tokens: 4, output_tokens: 5 } });
+say({ type: "result", session_id: "claude-session", result: "1, 2", usage: { input_tokens: 3, cache_read_input_tokens: 4, output_tokens: 5 } });
 `;
 
 function setUp(t, programs = { codex: CODEX, claude: CLAUDE }) {
@@ -61,7 +62,7 @@ function setUp(t, programs = { codex: CODEX, claude: CLAUDE }) {
 
 test("Codex runs with settings of its own that pin the account, in an empty folder, and leaves none of them", async (t) => {
   const { folder, runs, ask } = setUp(t);
-  assert.deepEqual(await ask("codex"), { text: "1, 2", tokens: 15 });
+  assert.deepEqual(await ask("codex"), { text: "1, 2", tokens: 15, session: "codex-session" });
   const [run] = runs();
   assert.match(run.config, /model_reasoning_effort = "high"/);
   assert.match(run.config, /"X-Magpie-Account" = "relay%2Fk"/);
@@ -99,7 +100,11 @@ test("Claude Code goes to magpie pinned to the account, or by its own sign-in, w
   t.after(() => delete process.env.ANTHROPIC_API_KEY);
   const { runs, ask } = setUp(t);
   const said = [];
-  assert.deepEqual(await ask("claude", "go", { onDelta: (x) => said.push(x) }), { text: "1, 2", tokens: 12 });
+  assert.deepEqual(await ask("claude", "go", { onDelta: (x) => said.push(x) }), {
+    text: "1, 2",
+    tokens: 12,
+    session: "claude-session",
+  });
   assert.equal(said.join(""), "1, 2");
   await ask("claude", "go", { magpie: null });
   const [pinned, own] = runs();

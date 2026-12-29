@@ -92,6 +92,8 @@ export function describeToolCall(name: string, args: ToolArgs, label: string): s
         : t("Read the top sessions · {scope}", { scope: scope(args) });
     case "get_live_trace":
       return t("Read live traffic and recent routing decisions");
+    case "get_model_checks":
+      return str(args.model) ? t("Read the model checks of {model}", { model: str(args.model) }) : label;
     case "list_magpie_config": {
       const section = SECTIONS[str(args.section)];
       return section ? t(section) : t("Read magpie's configuration");

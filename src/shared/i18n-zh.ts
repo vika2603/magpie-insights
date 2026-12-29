@@ -3179,4 +3179,10 @@ export const ZH: Record<string, string> = {
   "Every 12 hours": "每 12 小时",
   Interval: "间隔",
   Scheduled: "定时",
+  "Read the model checks": "读取指纹检测结果",
+  "Read the model checks of {model}": "读取 {model} 的指纹检测结果",
+  "{n} {n:check|checks} · {differs} {differs:does|do} not fit": "{n} 项检测 · {differs} 项不符",
+  "Upstream names {model}": "上游自报 {model}",
+  "{n} {n:request|requests} went to another account": "{n} 个请求走了别的账号",
+  "Speed served: {tier}": "实际档位：{tier}",
 };

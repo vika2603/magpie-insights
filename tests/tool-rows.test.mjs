@@ -29,6 +29,7 @@ test("a read tool call is described by what it read, in the page's names for met
     ["get_live_trace", {}, "Read live traffic and recent routing decisions"],
     ["list_magpie_config", { section: "keys" }, "Read the gateway keys' settings"],
     ["list_magpie_config", {}, "Read magpie's configuration"],
+    ["get_model_checks", { model: "gpt-6-luna" }, "Read the model checks of gpt-6-luna"],
     ["read_magpie_log", { filter: "429" }, "Read magpie's log lines that mention 429"],
     ["read_magpie_log", {}, "Read the latest lines of magpie's log"],
     ["inspect_agent_sessions", { mode: "list" }, "List the agents' recent sessions"],

@@ -5,6 +5,7 @@ import {
   AUTO_ROUNDS,
   type Check,
   EVERY_HOURS,
+  likeOf,
   type ScheduledCheck,
   sameWay,
   type ToCheck,
@@ -47,7 +48,7 @@ export function changesOf(checks: readonly Check[], before: readonly Check[]): C
 export function alertOf(changes: readonly Check[]): Alert {
   const lines = changes.map((c) => {
     const who = c.owner ? `${c.owner.provider} · ${c.owner.name}` : c.account;
-    const like = c.reading?.candidates[0]?.name ?? "";
+    const like = likeOf(c);
     return verdictOf(c) === "differs"
       ? t("{who}: {model} answers like {like}", { who, model: c.model, like })
       : t("{who}: {model} fits again", { who, model: c.model });

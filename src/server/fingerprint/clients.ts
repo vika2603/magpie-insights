@@ -21,12 +21,16 @@ export interface ClientQuestion {
 export interface ClientAnswer {
   text: string;
   tokens: number;
+  /** The session its request is recorded under; "" when the agent does not tell. */
+  session: string;
 }
 
 interface Event {
   type?: string;
   subtype?: string;
   item?: { type?: string; text?: string; message?: string };
+  thread_id?: string;
+  session_id?: string;
   usage?: Record<string, unknown>;
   message?: unknown;
   error?: { message?: string };
@@ -40,6 +44,7 @@ interface Heard extends ClientAnswer {
   tool: boolean;
   /** Codex sends a tier only for a model it knows to have it, and tells where it left one out. */
   slow: boolean;
+  session: string;
 }
 
 /** An entry of Codex's model catalog; magpie gives those of its models whole. */
@@ -68,11 +73,13 @@ function hearCodex(e: Event, heard: Heard): void {
     heard.text += `${heard.text && "\n"}${e.item?.text ?? ""}`;
   else if (CODEX_TOOL_ITEMS.includes(kind)) heard.tool = true;
   else if (kind === "error" && /service tier .*omitted/is.test(e.item?.message ?? "")) heard.slow = true;
+  else if (e.type === "thread.started") heard.session = e.thread_id ?? "";
   else if (e.type === "turn.completed") heard.tokens = sum(e.usage, "input_tokens", "output_tokens");
   else if (e.type === "turn.failed") heard.error = e.error?.message || "turn failed";
 }
 
 function hearClaude(e: Event, heard: Heard): void {
+  heard.session ||= e.session_id ?? "";
   if (e.type === "stream_event" && e.event?.delta?.type === "text_delta") heard.text += e.event.delta.text ?? "";
   if (e.type !== "result") return;
   heard.tokens = sum(
@@ -262,7 +269,7 @@ export class Clients {
     { signal, onDelta }: ClientQuestion,
   ): Promise<ClientAnswer> {
     return new Promise((resolve, reject) => {
-      const heard: Heard = { text: "", tokens: 0, error: "", tool: false, slow: false };
+      const heard: Heard = { text: "", tokens: 0, error: "", tool: false, slow: false, session: "" };
       const child = spawn(bin, args, { cwd: this.folder, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
       const kill = () => {
         try {
@@ -298,7 +305,7 @@ export class Clients {
           reject(new TextError(msg("{name} did not ask for fast mode"), { name: CLIENT_NAMES[id] }, 400));
         else if (heard.tool)
           reject(new TextError(msg("{name} used a tool instead of answering"), { name: CLIENT_NAMES[id] }, 502));
-        else resolve({ text: heard.text, tokens: heard.tokens });
+        else resolve({ text: heard.text, tokens: heard.tokens, session: heard.session });
       });
     });
   }

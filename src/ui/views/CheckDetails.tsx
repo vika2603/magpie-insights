@@ -41,6 +41,7 @@ export function CheckDetails({ check: c, answer }: { check: Check; answer: Check
   const known = answer.models.find((m) => m.model === c.model)?.known[c.detector] ?? "";
   const like = c.reading?.verdict === "match" ? (c.reading.candidates[0]?.model ?? known) : known;
   const tokens = c.rounds.reduce((n, r) => n + r.tokens, 0);
+  const { others = {}, tiers = {}, elsewhere = 0 } = c.recorded ?? {};
   return (
     <div className="ck-details">
       <div>
@@ -71,6 +72,17 @@ export function CheckDetails({ check: c, answer }: { check: Check; answer: Check
             <span title={r.error}>{r.error || firstOf(r.reading) || t("Stopped")}</span>
           </li>
         ))}
+        {Object.entries(others).map(([model, n]) => (
+          <li key={model} className="ck-error">
+            {`${t("Upstream names {model}", { model })} · ${n}/${c.recorded?.requests}`}
+          </li>
+        ))}
+        {elsewhere > 0 && (
+          <li className="ck-error">{t("{n} {n:request|requests} went to another account", { n: elsewhere })}</li>
+        )}
+        {c.fast && Object.keys(tiers).length > 0 && (
+          <li className="ck-note">{t("Speed served: {tier}", { tier: Object.keys(tiers).join(", ") })}</li>
+        )}
         <li className="ck-note">{t("{n} tokens", { n: fmtCompact(tokens) })}</li>
       </ol>
     </div>

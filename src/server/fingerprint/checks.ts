@@ -13,10 +13,13 @@ import {
   type ClientId,
   clientOf,
   type LiveChecks,
+  likeOf,
   MAX_ROUNDS,
   type ModelToCheck,
+  namedOther,
   PARALLEL,
   type Reading,
+  type Recorded,
   type Round,
   sameWay,
   spelled,
@@ -29,9 +32,9 @@ import {
 import { fmtClock } from "../../shared/format.ts";
 import { msg } from "../../shared/i18n.ts";
 import { ApiError, FAST_TIER, type Magpie, TextError } from "../magpie.ts";
-import { safeErrorMessage } from "../util.ts";
+import { debugFallback, safeErrorMessage } from "../util.ts";
 import { type AlertTo, canNotify, type sendAlert } from "./alert.ts";
-import { type Clients, claudeSignIn } from "./clients.ts";
+import { type ClientAnswer, type Clients, claudeSignIn } from "./clients.ts";
 import type { Answer, Detector, Question } from "./detector.ts";
 import { type KeptSchedule, Schedule } from "./schedule.ts";
 
@@ -87,6 +90,8 @@ interface Run {
   resting: Map<string, Rest>;
   /** From when on each account may be sent the next request. */
   nextAt: Map<string, number>;
+  /** The sessions each check's requests are recorded under. */
+  sessions: Map<string, Set<string>>;
   trusted: Map<string, Promise<Answer[]>>;
   /** The trusted account's id of each model. */
   referenceAsked: ReadonlyMap<string, string>;
@@ -164,6 +169,14 @@ const passing = (e: unknown): boolean => {
   return !status || status >= 500 || status === 429 || status === 408;
 };
 
+type RecordedOf = (sessions: ReadonlySet<string>, since: number, account: string) => Promise<Recorded | undefined>;
+
+function sumOf(a: Record<string, number>, b: Record<string, number>): Record<string, number> {
+  const sum = { ...a };
+  for (const [k, n] of Object.entries(b)) sum[k] = (sum[k] ?? 0) + n;
+  return sum;
+}
+
 export class FingerprintChecks {
   private readonly file: string;
   private readonly magpie: Magpie;
@@ -172,6 +185,7 @@ export class FingerprintChecks {
   private readonly clients: Clients | null;
   private readonly signIn: () => string[];
   private readonly gapMs: number;
+  private readonly recorded: RecordedOf | undefined;
   private kept: Kept = { checks: [], references: [], clients: {} };
   private stopper: AbortController | null = null;
   private ending: Promise<void> = Promise.resolve();
@@ -189,6 +203,7 @@ export class FingerprintChecks {
     signIn = claudeSignIn,
     gapMs = GAP_MS,
     alert,
+    recorded,
   }: {
     file?: string;
     magpie: Magpie;
@@ -198,6 +213,7 @@ export class FingerprintChecks {
     signIn?: () => string[];
     gapMs?: number;
     alert?: typeof sendAlert;
+    recorded?: RecordedOf;
   }) {
     this.file = file;
     this.magpie = magpie;
@@ -205,6 +221,7 @@ export class FingerprintChecks {
     this.uses = uses;
     this.signIn = signIn;
     this.gapMs = gapMs;
+    this.recorded = recorded;
     this.kept = this.load();
     for (const c of this.kept.checks) if (c.state === "running") this.end(c, true);
     this.clients = clients?.(this.kept.clients) ?? null;
@@ -262,7 +279,7 @@ export class FingerprintChecks {
       seen.add(key);
       if (verdict === "match" || !c.owner || now - Date.parse(c.at) > STANDS_MS) continue;
       const had = unfit.get(c.owner.id) ?? { ...c.owner, models: [], like: [], at: c.at };
-      const like = c.reading?.candidates[0]?.name ?? "";
+      const like = likeOf(c);
       if (!had.models.includes(c.model)) had.models.push(c.model);
       if (like && !had.like.includes(like)) had.like.push(like);
       unfit.set(c.owner.id, had);
@@ -469,6 +486,7 @@ export class FingerprintChecks {
         trusted: new Map(),
         resting: new Map(),
         nextAt: new Map(),
+        sessions: new Map(),
         sendFor: ({ id }) => {
           const send = gates.get(id) ?? gate(REQUESTS_AT_ONCE);
           gates.set(id, send);
@@ -478,7 +496,9 @@ export class FingerprintChecks {
       this.current = checks;
       this.save();
       const inTurn = gate(parallel);
-      this.ending = Promise.all(inTurns(checks).map((c) => inTurn(() => this.check(c, run, auto))))
+      this.ending = Promise.all(
+        inTurns(checks).map((c) => inTurn(() => this.check(c, run, auto)).then(() => this.finish(c, run))),
+      )
         .then(() => {})
         .finally(() => {
           this.stopper = null;
@@ -509,6 +529,25 @@ export class FingerprintChecks {
       check.rounds.push(...next);
       await Promise.all(next.map((r) => this.round(detector, check, r, run)));
     }
+  }
+
+  private async finish(check: Check, run: Run): Promise<void> {
+    const sessions = run.sessions.get(check.id);
+    if (sessions && !run.signal.aborted) {
+      const told = await this.recorded?.(sessions, Date.parse(check.at), check.owner?.id ?? "").catch(
+        debugFallback("read what magpie recorded of a model check", undefined),
+      );
+      const had = check.recorded;
+      if (told)
+        check.recorded = {
+          requests: told.requests + (had?.requests ?? 0),
+          others: sumOf(told.others, had?.others ?? {}),
+          tiers: sumOf(told.tiers, had?.tiers ?? {}),
+          elsewhere: told.elsewhere + (had?.elsewhere ?? 0),
+        };
+    }
+    // The upstream's own word settles what the answers leave open.
+    if (check.reading && check.reading.verdict !== "match" && namedOther(check)) check.reading.verdict = "differs";
     this.end(check, run.signal.aborted);
     this.save();
   }
@@ -570,7 +609,7 @@ export class FingerprintChecks {
     round: Round,
     model: string,
     account: string,
-    { signal, sendFor, resting, nextAt, own: signedIn }: Run,
+    { signal, sendFor, resting, nextAt, sessions, own: signedIn }: Run,
   ): Promise<Answer[]> {
     const send = sendFor(check);
     const answers: Answer[] = [];
@@ -606,7 +645,7 @@ export class FingerprintChecks {
       const full = new AbortController();
       let heard = "";
       try {
-        const { text, tokens } = await this.send(
+        const { text, tokens, session } = await this.send(
           check,
           question,
           model,
@@ -620,8 +659,9 @@ export class FingerprintChecks {
           },
         ).catch((e) => {
           if (!full.signal.aborted || signal.aborted) throw e;
-          return { text: heard, tokens: 0 };
+          return { text: heard, tokens: 0, session: "" };
         });
+        if (own && session) sessions.set(check.id, (sessions.get(check.id) ?? new Set()).add(session));
         failures = 0;
         slowest = Math.max(slowest ?? 0, Date.now() - began);
         round.tokens += tokens;
@@ -691,12 +731,14 @@ export class FingerprintChecks {
     own: boolean,
     signal: AbortSignal,
     onDelta: (text: string) => void,
-  ): Promise<{ text: string; tokens: number }> {
+  ): Promise<ClientAnswer> {
     const { effort, fast, via } = check;
     if (via === "api" || !this.clients) {
+      const session = `model-check-${check.id}`;
       const { text, usage } = await this.magpie.chatStream({
         model,
         account,
+        session,
         effort,
         tier: fast ? FAST_TIER : "",
         maxTokens: question.maxTokens,
@@ -708,7 +750,7 @@ export class FingerprintChecks {
         ],
         onDelta,
       });
-      return { text, tokens: (usage?.prompt_tokens ?? 0) + (usage?.completion_tokens ?? 0) };
+      return { text, tokens: (usage?.prompt_tokens ?? 0) + (usage?.completion_tokens ?? 0), session };
     }
     const { base, key, remote } = this.magpie;
     const [provider] = model.split("/", 1);

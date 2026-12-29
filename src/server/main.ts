@@ -12,6 +12,7 @@ import { FingerprintChecks } from "./fingerprint/checks.ts";
 import { Clients } from "./fingerprint/clients.ts";
 import { Dubias } from "./fingerprint/dubias.ts";
 import { OneWord } from "./fingerprint/oneWord.ts";
+import { recordedOf } from "./fingerprint/recorded.ts";
 import { modelUses } from "./fingerprint/uses.ts";
 import { LastSeen } from "./lastSeen.ts";
 import { Ledger } from "./ledger.ts";
@@ -113,6 +114,7 @@ function main(): void {
       magpie,
       detectors,
       uses: () => modelUses(ledger),
+      recorded: (sessions, since, account) => recordedOf(ledger, sessions, since, account),
       clients: (named) => new Clients({ folder: path.join(cacheDir(), "model-check"), named }),
     });
     made.watch();

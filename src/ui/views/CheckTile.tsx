@@ -1,6 +1,6 @@
 // A model at an account: its answers drawn as they come, and what they came to.
 import { useEffect, useRef, useState } from "react";
-import { type Check, type Reading, type Round, VERDICT_NAMES } from "../../shared/fingerprint";
+import { type Check, likeOf, namedOther, type Reading, type Round, VERDICT_NAMES } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
 import { TabIcon } from "../components/Controls";
 import { PlusIcon } from "../components/Icons";
@@ -118,7 +118,9 @@ export function CheckTile({
   const ran = useRef(running);
   if (running) ran.current = true;
   const { tone } = c ? outcomeOf(c) : { tone: "" };
-  const name = running ? c.leads : c?.reading?.candidates[0]?.name;
+  const told = c && (tone === "match" ? c.reading?.candidates[0]?.name : likeOf(c));
+  const name = running ? c.leads : told;
+  const named = c && !running ? namedOther(c) : "";
   const classes = ["ck-tile", tone, compact && "compact", open && "open", ran.current && !running && "fresh"];
   return (
     <div className={classes.filter(Boolean).join(" ")}>
@@ -132,6 +134,7 @@ export function CheckTile({
             <span className="ck-note">{note}</span>
           </span>
           {name && <span className="ck-told">{tone === "match" ? name : t("Like {model}", { model: name })}</span>}
+          {named && <span className="ck-error">{t("Upstream names {model}", { model: named })}</span>}
           {c && !running && !name && c.error && <span className="ck-error">{c.error}</span>}
         </span>
       </button>

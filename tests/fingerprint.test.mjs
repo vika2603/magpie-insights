@@ -10,9 +10,12 @@ import { messageFor, sendAlert } from "../src/server/fingerprint/alert.ts";
 import { FingerprintChecks as Checks, together } from "../src/server/fingerprint/checks.ts";
 import { verdictOf } from "../src/server/fingerprint/dubias.ts";
 import { divergence, OneWord } from "../src/server/fingerprint/oneWord.ts";
+import { recordedOf } from "../src/server/fingerprint/recorded.ts";
 import { modelUses } from "../src/server/fingerprint/uses.ts";
+import { withLang } from "../src/server/lang.ts";
 import { ApiError, Magpie } from "../src/server/magpie.ts";
-import { spelled } from "../src/shared/fingerprint.ts";
+import { executeReadTool, summarizeToolResult } from "../src/server/tools/index.ts";
+import { likeOf, spelled } from "../src/shared/fingerprint.ts";
 import { unfitNeeds } from "../src/shared/needs.ts";
 import { DAY, HOUR, ledgerOf, req } from "./fixtures.mjs";
 
@@ -666,4 +669,67 @@ test("an alert is written as the service behind the address reads it, without th
   assert.equal(got[0].body, "ChatGPT · so***@example.com: m");
   answer = '{"errcode":310000,"errmsg":"keywords not in content"}';
   await assert.rejects(sendAlert(alert, to), /keywords not in content/);
+});
+
+test("the AI reads the newest check of each account, by the name the page shows", async () => {
+  let reply = "right";
+  const { checks, magpie } = await checked(() => reply, { accounts: ["claude/1", "relay/k"] });
+  reply = "wrong";
+  await checks.start(on({ accounts: ["relay/k"] }));
+  await ended(checks);
+  const read = (args) =>
+    withLang("en", () => executeReadTool("get_model_checks", args, { magpie, checks, ledger: ledgerOf([]), bin: "" }));
+  const res = await read({});
+  assert.deepEqual(
+    res.checks.map((c) => [c.model, c.account, c.verdict, c.rounds]),
+    [
+      [MODEL, "k", "differs", 3],
+      [MODEL, "a", "match", 1],
+    ],
+  );
+  assert.equal(
+    withLang("en", () => summarizeToolResult("get_model_checks", res)),
+    "2 checks · 1 does not fit",
+  );
+  assert.equal((await read({ model: "gpt" })).checks.length, 0);
+});
+
+test("what the upstream names in magpie's records settles a doubtful check, and leaves one that fits alone", async () => {
+  const asked = [];
+  const recorded = async (sessions, _since, account) => {
+    asked.push([sessions.size, account]);
+    return { requests: 3, others: { "other-model": 2 }, tiers: {}, elsewhere: 0 };
+  };
+  const outcome = async (reply) => {
+    const checks = new FingerprintChecks({ magpie: stubMagpie(reply), detectors: [detector()], recorded });
+    await checks.start(on({ rounds: 1 }));
+    const [c] = (await ended(checks)).checks;
+    return [c.reading.verdict, likeOf(c), checks.unfit().map((x) => x.like)];
+  };
+  assert.deepEqual(await outcome(() => "wrong"), ["differs", "other-model", [["other-model"]]]);
+  assert.equal((await outcome(() => "right"))[0], "match");
+  assert.deepEqual(asked, [
+    [1, "claude/a"],
+    [1, "claude/a"],
+  ]);
+});
+
+test("a check's records are found by their sessions, failed tries and other sessions left out", async () => {
+  const now = Date.now();
+  const own = { provider: "relay", providerAccount: "k", model: "m", session: "s" };
+  const ledger = ledgerOf([
+    req(now - 5000, { ...own, served: "n", swapped: true, tier_served: "default" }),
+    req(now - 4000, { ...own, status: 500 }),
+    req(now - 3000, { ...own, providerAccount: "j" }),
+    req(now - 2000, { ...own, session: "another", served: "n", swapped: true }),
+  ]);
+  let polls = 0;
+  const source = { poll: async () => void polls++, rowsFor: (w) => ledger.rowsFor(w) };
+  assert.deepEqual(await recordedOf(source, new Set(["s"]), now - 6000, "relay/k"), {
+    requests: 2,
+    others: { n: 1 },
+    tiers: { default: 1 },
+    elsewhere: 1,
+  });
+  assert.equal(polls, 1);
 });

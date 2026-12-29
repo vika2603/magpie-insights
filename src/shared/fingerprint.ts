@@ -99,6 +99,16 @@ export const USUAL_PARALLEL = 3;
 export const HABIT_BINS = 71;
 export const HABIT_STEP = 5;
 
+/** What magpie recorded of a check's answered requests. */
+export interface Recorded {
+  requests: number;
+  /** The models the upstream named that are not the one asked for, and the tiers it named, with their requests. */
+  others: Record<string, number>;
+  tiers: Record<string, number>;
+  /** Requests that another account answered. */
+  elsewhere: number;
+}
+
 export interface Check {
   id: string;
   run: string;
@@ -123,8 +133,18 @@ export interface Check {
   reading?: Reading;
   habits?: number[];
   leads?: string;
+  recorded?: Recorded;
   error?: string;
 }
+
+/** The other model that the upstream itself named for most of a check's requests; "" for none. */
+export function namedOther({ recorded }: Pick<Check, "recorded">): string {
+  const [name, n] = Object.entries(recorded?.others ?? {}).sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
+  return recorded && 2 * n > recorded.requests ? name : "";
+}
+
+export const likeOf = (c: Pick<Check, "recorded" | "reading">): string =>
+  namedOther(c) || (c.reading?.candidates[0]?.name ?? "");
 
 /** What to check and how, as the reader chose it. */
 export interface ToCheck {
