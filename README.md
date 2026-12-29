@@ -8,7 +8,7 @@ A page in magpie for your usage and accounts. It can also tell which model an ac
 
 ## What it does
 
-- Checks whether an account swaps the model you picked for another. You can check several accounts and models together; the ones that do not fit are marked, with the model they look like.
+- Checks whether an account swaps the model you picked for another. You can check several accounts and models together; the ones that do not fit are marked, with the model they look like. A subscription account that does not fit can be paused right there.
 - Shows which projects, sessions and models your money goes to, what made today cost more than yesterday, and roughly what the month will come to.
 - Shows how much of each account's quota is left, about when it runs out and when it resets.
 - Shows why requests failed and which failures you need to do something about.
