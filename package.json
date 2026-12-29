@@ -2,7 +2,7 @@
   "name": "magpie-insights",
   "version": "0.7.0",
   "type": "module",
-  "description": "Is that really Opus answering you? Check in one click which model is behind each account. See where your money goes, which account runs dry first and why requests fail. Or just ask the AI, and let it make the change for you. Plus a report card of your AI habits, made to share.",
+  "description": "Checks whether your accounts really answer with the model you picked. Shows what each project, session and model costs, when an account's quota runs out and why requests failed. You can also ask the AI, and have it change magpie's configuration after you confirm.",
   "keywords": [
     "magpie",
     "magpie-plugin",
@@ -123,12 +123,12 @@
       }
     ],
     "summary": {
-      "en": "Is that really Opus answering you? Check in one click which model is behind each account. See where your money goes, which account runs dry first and why requests fail. Or just ask the AI, and let it make the change for you. Plus a report card of your AI habits, made to share.",
-      "zh": "怀疑账号降智、被偷换了模型？一键指纹检测，看看回答你的到底是谁。钱花在哪、哪个账号先用完、请求为什么失败，也都一眼看清。懒得查就问 AI，它还能替你动手。再送一份能晒的 AI 成绩单。",
-      "zh-TW": "懷疑帳號降智、被偷換了模型？一鍵指紋檢測，看看回答你的到底是誰。錢花在哪、哪個帳號先用完、請求為什麼失敗，也都一眼看清。懶得查就問 AI，它還能替你動手。再送一份能曬的 AI 成績單。",
-      "ja": "答えているのは本当に Opus？アカウントの裏にいるモデルをワンクリックで確認。お金の行き先、先に尽きるアカウント、失敗の原因もひと目で。AI に聞けば設定の変更までおまかせ。共有できる AI 成績表つき。",
-      "de": "Antwortet da wirklich Opus? Prüfe mit einem Klick, welches Modell hinter jedem Konto steckt. Sieh, wohin dein Geld geht, welches Konto zuerst leer ist und warum Anfragen scheitern. Oder frag die KI: Sie ändert es auch für dich. Dazu ein KI-Zeugnis zum Teilen.",
-      "ko": "정말 Opus가 답하고 있을까요? 계정 뒤의 모델을 클릭 한 번으로 확인하세요. 돈이 어디에 쓰이는지, 어느 계정이 먼저 바닥나는지, 왜 실패하는지 한눈에. AI에게 물으면 변경까지 해 줍니다. 공유용 AI 성적표도 드려요."
+      "en": "Checks whether your accounts really answer with the model you picked. Shows what each project, session and model costs, when an account's quota runs out and why requests failed. You can also ask the AI, and have it change magpie's configuration after you confirm.",
+      "zh": "测账号回答时用的是不是你选的模型，有没有降智、被换成别的（指纹检测）。也能看每个项目、会话和模型花了多少钱，账号额度什么时候用完，请求为什么失败。不想自己找可以问 AI，配置也能让它改。",
+      "zh-TW": "測帳號回答時用的是不是你選的模型，有沒有降智、被換成別的（指紋檢測）。也能看每個專案、會話和模型花了多少錢，帳號額度什麼時候用完，請求為什麼失敗。不想自己找可以問 AI，設定也能讓它改。",
+      "ja": "アカウントが選んだモデルで本当に答えているかを調べます。プロジェクトやモデルごとの費用、枠がいつ切れるか、リクエストが失敗した理由も見られます。AI に質問したり、設定の変更を頼んだりもできます。",
+      "de": "Prüft, ob deine Konten wirklich mit dem gewählten Modell antworten. Zeigt, was Projekte, Sitzungen und Modelle kosten, wann das Kontingent eines Kontos aufgebraucht ist und warum Anfragen scheitern. Die KI beantwortet Fragen dazu und ändert auf Wunsch die Konfiguration.",
+      "ko": "계정이 고른 모델로 정말 답하는지 확인합니다. 프로젝트, 세션, 모델별 비용과 계정 한도가 언제 끝나는지, 요청이 왜 실패했는지도 볼 수 있습니다. AI에게 물어보거나 설정 변경을 맡길 수도 있습니다."
     }
   }
 }
