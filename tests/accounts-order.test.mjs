@@ -13,7 +13,7 @@ async function pageModule() {
     stdin: {
       contents: [
         `export * from "./src/ui/accountsOrder.ts";`,
-        `export { paceRunOut } from "./src/ui/accountsCourse.ts";`,
+        `export { paceRunOut, rowWindows } from "./src/ui/accountsCourse.ts";`,
         // The rules the page shares with the service; the page names accounts by its own accountName.
         `export { forecastHours, keyRunOutAt, nearBudget, needsAttention, resetPassed, riskOf, runOutAt, runOutWindow, RUN_OUT_SOON, windowRunOut } from "./src/shared/accountState.ts";`,
         `export { readLocalUi, localUiChanges, DEFAULT_LOCAL_UI } from "./src/ui/urlState.ts";`,
@@ -468,6 +468,37 @@ test("accounts: without a forecast, the account to run out first is the one whos
   const forecast = { etaAt: iso(NOW + 5 * HOUR), etaUntil: iso(NOW + 2 * HOUR) };
   assert.equal(paceRunOut([account("told", { windows: [week(90, forecast)] })], NOW), null, "its forecast says it");
   assert.equal(paceRunOut([account("full", { windows: [week(100)] })], NOW), null, "it is used up already");
+});
+
+test("accounts: a row draws the week that runs out first, not another of the same length that is hardly used", async () => {
+  const { rowWindows } = await pageModule();
+  const course = (length, used) => ({
+    length,
+    parts: [
+      [
+        [NOW - DAY, 0],
+        [NOW, used],
+      ],
+    ],
+  });
+  const forecast = { etaAt: iso(NOW + 17 * HOUR), etaUntil: iso(NOW + HOUR) };
+  const five = win("5 hours", 66, { resetsAt: iso(NOW + HOUR), course: course(5 * HOUR, 66) });
+  const week = (used, o = {}) => win("7 days", used, { course: course(7 * DAY, used), ...o });
+  const fable = (used) => win("7 days · Fable", used, { course: course(7 * DAY, used) });
+  const shown = (...windows) => {
+    const { main, other } = rowWindows({ windows }, NOW);
+    return [main?.name, other?.name];
+  };
+  assert.deepEqual(shown(five, week(92, forecast), fable(0)), ["7 days", "5 hours"]);
+  assert.deepEqual(shown(five, week(20), fable(100)), ["7 days · Fable", "5 hours"]);
+  assert.deepEqual(shown(five, week(5), fable(5)), ["7 days", "5 hours"], "alike, the first stays");
+  // One that is used up is never left out for one that is not.
+  const day = win("Daily", 100, { resetsAt: iso(NOW + 9 * HOUR), course: course(DAY, 100) });
+  assert.deepEqual(shown(five, day, week(20)), ["7 days", "Daily"]);
+  // Without a known length the later reset is the longer window.
+  const plan = (hours) => win("Window", 0, { resetsAt: iso(NOW + hours * HOUR) });
+  const [soon, late] = [plan(2), plan(60)];
+  assert.equal(rowWindows({ windows: [soon, late] }, NOW).main, late);
 });
 
 test("accounts: a window read as used up runs out no more, though its forecast has not lapsed", async () => {

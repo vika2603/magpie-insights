@@ -223,11 +223,14 @@ function nominalLength(name: string): number {
 
 const startKnown = ({ p }: PacedWindow): boolean => Number.isFinite(Date.parse(p.start || ""));
 
-/** Length of a window's cycle: from its start to its reset, else its longest finished cycle's, else its nominal one. */
+/**
+ * Length of a window's cycle: from its start to its reset, else its longest finished cycle's, else its nominal one. A
+ * refill may move the start of a running cycle, which is then no shorter than the window's name says.
+ */
 function cycleLength({ p, past }: PacedWindow): number {
   const start = Date.parse(p.start || "");
   const reset = Date.parse(p.resetsAt || "");
-  if (reset > start) return reset - start;
+  if (reset > start) return Math.max(reset - start, nominalLength(p.name));
   return Math.max(0, ...past.map((c) => Date.parse(c.end) - Date.parse(c.start))) || nominalLength(p.name);
 }
 

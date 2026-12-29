@@ -1,5 +1,5 @@
 // How an account's quota goes on from now, and the time axis its rows share on Accounts.
-import { windowRunOut } from "../shared/accountState";
+import { resetPassed, windowRunOut } from "../shared/accountState";
 import { DAY } from "../shared/constants";
 import type { AccountRow, QuotaPace } from "../shared/views";
 
@@ -51,17 +51,41 @@ export function outlookOf(w: QuotaPace, now: number): Outlook | null {
   return { at: now + (100 - w.used) / pace, used: 100, resetsAt, forecast: false };
 }
 
+/** When a window is full, by its forecast or else its cycle's pace; Infinity where it resets before that. */
+function fullAt(w: QuotaPace, now: number): number {
+  if (resetPassed(w, now)) return Infinity;
+  if (w.used >= 100) return -Infinity;
+  const o = outlookOf(w, now);
+  return windowRunOut(w, now) ?? (o && o.used >= 100 ? o.at : Infinity);
+}
+
+/** Whether `a` stops the account before `b` does, or is used more where neither does. */
+function tighter(a: QuotaPace, b: QuotaPace, now: number): boolean {
+  const [x, y] = [fullAt(a, now), fullAt(b, now)];
+  const usedOf = (w: QuotaPace) => (resetPassed(w, now) ? 0 : w.used);
+  return x === y ? usedOf(a) > usedOf(b) : x < y;
+}
+
 /**
- * The windows a row shows: the one it draws over time, of the longest cycle, or of the later reset where two cycles
- * are alike, and the first of the others that stop the account, unless nothing of it is used and nothing resets it.
+ * The windows a row shows: the one it draws over time, of the longest cycle, and the tightest of the others that stop
+ * the account, unless nothing of it is used and nothing resets it. Of cycles alike the tightest is drawn, or the one
+ * of the later reset where their lengths are not known.
  */
-export function rowWindows(a: Pick<AccountRow, "windows">): { main: QuotaPace | null; other: QuotaPace | null } {
+export function rowWindows(
+  a: Pick<AccountRow, "windows">,
+  now: number,
+): { main: QuotaPace | null; other: QuotaPace | null } {
   const stops = a.windows.filter((w) => w.stops);
+  const lengthOf = (w: QuotaPace) => w.course?.length ?? 0;
+  const before = (w: QuotaPace, than: QuotaPace): boolean => {
+    if (lengthOf(w) !== lengthOf(than)) return lengthOf(w) > lengthOf(than);
+    return lengthOf(w) > 0 ? tighter(w, than, now) : Date.parse(w.resetsAt || "") > Date.parse(than.resetsAt || "");
+  };
   let main: QuotaPace | null = null;
-  const later = (a: QuotaPace, b: QuotaPace) =>
-    (a.course?.length ?? 0) - (b.course?.length ?? 0) || Date.parse(a.resetsAt || "") - Date.parse(b.resetsAt || "");
-  for (const w of stops) if (!main || later(w, main) > 0) main = w;
-  return { main, other: stops.find((w) => w !== main && (w.used > 0 || w.resetsAt)) ?? null };
+  for (const w of stops) if (!main || before(w, main)) main = w;
+  let other: QuotaPace | null = null;
+  for (const w of stops) if (w !== main && (w.used > 0 || w.resetsAt) && (!other || tighter(w, other, now))) other = w;
+  return { main, other };
 }
 
 /**
@@ -71,7 +95,7 @@ export function rowWindows(a: Pick<AccountRow, "windows">): { main: QuotaPace | 
 export function paceRunOut(list: readonly AccountRow[], now: number): { a: AccountRow; at: number } | null {
   let first: { a: AccountRow; at: number } | null = null;
   for (const a of list) {
-    const { main } = rowWindows(a);
+    const { main } = rowWindows(a, now);
     const o = main && outlookOf(main, now);
     if (o && !o.forecast && o.used >= 100 && o.at < o.resetsAt && (!first || o.at < first.at)) first = { a, at: o.at };
   }

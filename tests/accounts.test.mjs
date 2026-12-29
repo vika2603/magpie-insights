@@ -1090,6 +1090,58 @@ test("accounts: the cycle value and past cycles stay on the longest stopping win
   );
 });
 
+test("accounts: a week refilled before its reset is still a week, and the quota left is worked out from it rather than from an unused one beside it", async () => {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const start = now - 3 * DAY;
+  const refill = now - DAY;
+  const reset = iso(start + 7 * DAY);
+  const at = (t, left, from) => ({ at: iso(t), left, start: iso(from), resetsAt: reset });
+  const magpie = stubMagpie({
+    quotas: async () => ({
+      data: [
+        {
+          provider: "claude",
+          kind: "subscription",
+          user: "x@a",
+          windows: [
+            { name: "7 days", used: 90, resetsAt: reset },
+            { name: "7 days · Fable", used: 0, resetsAt: reset },
+          ],
+        },
+      ],
+    }),
+    quotasHistory: async () => ({
+      data: [
+        {
+          provider: "claude",
+          user: "x@a",
+          lines: [
+            {
+              name: "7 days",
+              points: [
+                at(start + HOUR, 90, start),
+                at(refill - HOUR, 0, start),
+                at(refill, 30, refill),
+                at(now - HOUR, 10, refill),
+              ],
+            },
+            { name: "7 days · Fable", points: [at(start + HOUR, 100, start), at(now - HOUR, 100, start)] },
+          ],
+        },
+      ],
+    }),
+  });
+  const { accounts } = await accountsOf(magpie, [req(now - 5 * HOUR, { cost: 40 })]);
+  const a = accounts.find((x) => x.account === "x@a");
+  assert.deepEqual(
+    a.windows.map((w) => w.course.length / DAY),
+    [7, 7],
+  );
+  assert.equal(a.cycle.window, "7 days");
+  // $40 bought the 20 points since the refill, and 10 are left.
+  assert.equal(Math.round(a.cycle.left), 20);
+});
+
 test("accounts: a plan whose 5-hour window has a known start keeps its cycle value there, however soon a month of unknown start resets", async () => {
   const now = Math.floor(Date.now() / 1000) * 1000;
   const fiveReset = now + 3 * HOUR;

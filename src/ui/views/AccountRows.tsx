@@ -134,7 +134,7 @@ export function rowModel(a: AccountRow, now: number, tag: string, grouped = fals
       status: w.status,
       passed: resetPassed(w, now),
     };
-  const { main, other } = rowWindows(a);
+  const { main, other } = rowWindows(a, now);
   const mainSlot = slotOf(main);
   const otherSlot = slotOf(other);
   // A plan may name both its windows alike.

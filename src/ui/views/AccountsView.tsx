@@ -283,7 +283,7 @@ export function AccountsView({
   } else {
     accountsBody = (
       <>
-        {shown.some((a) => !isInactive(a) && rowWindows(a).main?.course) && (
+        {shown.some((a) => !isInactive(a) && rowWindows(a, now).main?.course) && (
           <div className="acct-head" aria-hidden="true">
             <CourseLegend />
             <span className="acct-win b">
