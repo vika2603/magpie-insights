@@ -56,7 +56,10 @@ export function CheckDetails({ check: c, answer }: { check: Check; answer: Check
         <div>
           {c.reading.candidates.map((x) => (
             <span key={x.model} className="ck-candidate">
-              <span className="ck-name">{x.name}</span>
+              <span className="ck-name">
+                {x.name}
+                {x.close && <span className="ck-close">{t("Similar")}</span>}
+              </span>
               <span className="n">{fmtPct(x.confidence, 0)}</span>
               <i aria-hidden="true">
                 <b style={{ width: `${(x.confidence ?? 0) * 100}%` }} />

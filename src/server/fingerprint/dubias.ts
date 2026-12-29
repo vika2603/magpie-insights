@@ -2,6 +2,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { zstdDecompressSync } from "node:zlib";
 import { generateChallenges, loadDetector, parseNumbers } from "lmfpd-sdk";
 import {
   type Candidate,
@@ -29,6 +30,11 @@ const MAX_TOKENS = 16000;
 const SURE = 0.75;
 const NEVER_REFRESH = 10 * 365 * 86400;
 const CANDIDATES = 5;
+const DATA = "https://lm.ikale.io/data/";
+const DATA_MS = 30_000;
+const MOST_BYTES = 64 << 20;
+/** Two models this near, in times the spread of one's own answers, are told apart too poorly to say which it was. */
+const CLOSE = 1.05;
 
 /** Models the library holds under another's name, as their answers cannot be told apart. */
 const SAME_AS: Record<string, string> = { "gpt-6.1-sol": "gpt-6-astra" };
@@ -39,6 +45,40 @@ export function verdictOf(asked: string, told: string): Verdict {
   if (told === asked) return "match";
   if (undated(told) !== undated(asked)) return "differs";
   return asked === undated(asked) ? "match" : "unsure";
+}
+
+export interface LibraryIndex {
+  models: { id: string; nearest_models?: { model: string; distance: number }[] }[];
+}
+
+/** The models close to each, whichever of the two the index lists the other under. */
+export function closeOf({ models }: LibraryIndex): Record<string, string[]> {
+  const close = new Map<string, Set<string>>();
+  const add = (a: string, b: string) => close.set(a, (close.get(a) ?? new Set()).add(b));
+  for (const { id, nearest_models = [] } of models)
+    for (const { model, distance } of nearest_models)
+      if (distance <= CLOSE) {
+        add(id, model);
+        add(model, id);
+      }
+  return Object.fromEntries([...close].map(([id, others]) => [id, [...others]]));
+}
+
+async function downloadIndex(): Promise<LibraryIndex> {
+  const get = async (name: string): Promise<Response> => {
+    const res = await fetch(new URL(name, DATA), { signal: AbortSignal.timeout(DATA_MS) });
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${name}`);
+    return res;
+  };
+  const { "bank_index.json": index } = (await (await get("manifest.json")).json()) as Record<
+    string,
+    { parts: string[] }
+  >;
+  const parts = await Promise.all(
+    index.parts.map(async (name) => Buffer.from(await (await get(`chunks/${name}`)).arrayBuffer())),
+  );
+  const text = zstdDecompressSync(Buffer.concat(parts), { maxOutputLength: MOST_BYTES });
+  return JSON.parse(text.toString("utf8")) as LibraryIndex;
 }
 
 const relative = (counts: readonly number[]): number[] => {
@@ -110,6 +150,7 @@ export class Dubias implements Detector {
   readonly clients = true;
   private readonly file: string;
   private loaded: Promise<Loaded> | null = null;
+  private close: Record<string, string[]> | null = null;
 
   constructor(file: string) {
     this.file = file;
@@ -128,6 +169,17 @@ export class Dubias implements Detector {
     return this.loaded;
   }
 
+  private isClose(a: string, b: string): boolean {
+    if (!this.close) {
+      try {
+        this.close = JSON.parse(fs.readFileSync(`${this.file}.close.json`, "utf8")) as Record<string, string[]>;
+      } catch {
+        this.close = {};
+      }
+    }
+    return this.close[a]?.includes(b) ?? false;
+  }
+
   async library(): Promise<Library | null> {
     return fs.existsSync(this.file) ? (await this.load()).library : null;
   }
@@ -140,11 +192,14 @@ export class Dubias implements Detector {
         debugLog("download the reference library", e);
         throw new TextError(msg("Cannot download the reference library. Check the network and try again."), {}, 502);
       });
+      const index = await downloadIndex().catch((e) => debugLog("download the reference library's index", e));
+      if (index) fs.writeFileSync(`${this.file}.close.json`, JSON.stringify(closeOf(index)));
       fs.renameSync(next, this.file);
     } finally {
       fs.rmSync(next, { force: true });
     }
     this.loaded = null;
+    this.close = null;
   }
 
   async knownAs(model: string): Promise<string | null> {
@@ -187,13 +242,14 @@ export class Dubias implements Detector {
     const none = { candidates: [], distance: null, fit: null, used: 0 };
     if (!outputs.length) return { ...none, verdict: "unusable" };
     const said = scorer.analyze(outputs);
+    const asked = await this.asked(model);
     const all: Candidate[] = said.results.map((r) => ({
       model: r.model,
       name: r.display_name,
       confidence: r.probability,
+      ...(this.isClose(asked, r.model) ? { close: true as const } : {}),
     }));
     if (!all.length) return { ...none, verdict: "unusable" };
-    const asked = await this.asked(model);
     const fit = all
       .filter((c) => verdictOf(asked, c.model) === "match")
       .reduce((sum, c) => sum + (c.confidence ?? 0), 0);
@@ -210,7 +266,9 @@ export class Dubias implements Detector {
     if (fit === null || !first) return "unsure";
     if (fit >= SURE) return "match";
     if ((first.confidence ?? 0) < SURE) return "unsure";
-    return verdictOf(await this.asked(model), first.model);
+    const asked = await this.asked(model);
+    const verdict = verdictOf(asked, first.model);
+    return verdict === "differs" && this.isClose(asked, first.model) ? "suspect" : verdict;
   }
 
   private async asked(model: string): Promise<string> {

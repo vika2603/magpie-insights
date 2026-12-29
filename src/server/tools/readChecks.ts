@@ -22,7 +22,7 @@ export const MODEL_CHECKS_TOOL = defineReadTool({
   label: msg("Read the model checks"),
   schema: toolSchema(
     "get_model_checks",
-    "Read the results of the page's model checks, which ask an account for a model and tell from the habits of its answers which model it is: the newest of each model, account, effort and speed, and the schedule the user set. Verdicts: match; differs (at least 3 rounds like another model); suspect (like another model, too few rounds to say so); unsure; unusable (no usable answers); failed; stopped. upstreamNamed is another model that the upstream itself named in its answers. They are statistical judgements, not proof. It starts no check, as one costs tokens: the user does that on the Model checks view.",
+    "Read the results of the page's model checks, which ask an account for a model and tell from the habits of its answers which model it is: the newest of each model, account, effort and speed, and the schedule the user set. Verdicts: match; differs (at least 3 rounds like another model); suspect (like another model, but after too few rounds to say so, or like one the reference library can hardly tell from it); unsure; unusable (no usable answers); failed; stopped. upstreamNamed is another model that the upstream itself named in its answers. They are statistical judgements, not proof. It starts no check, as one costs tokens: the user does that on the Model checks view.",
     {
       type: "object",
       properties: { model: { type: "string", description: "Only the checks of models whose name contains this" } },

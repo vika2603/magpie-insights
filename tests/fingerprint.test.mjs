@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { messageFor, sendAlert } from "../src/server/fingerprint/alert.ts";
 import { FingerprintChecks as Checks, together } from "../src/server/fingerprint/checks.ts";
-import { verdictOf } from "../src/server/fingerprint/dubias.ts";
+import { closeOf, Dubias, verdictOf } from "../src/server/fingerprint/dubias.ts";
 import { divergence, OneWord } from "../src/server/fingerprint/oneWord.ts";
 import { recordedOf } from "../src/server/fingerprint/recorded.ts";
 import { alertOf } from "../src/server/fingerprint/schedule.ts";
@@ -847,4 +847,33 @@ test("a run of more checks than are kept keeps them all, and the runs before it 
   const { checks: made } = await ended(checks);
   assert.equal(made.length, 210);
   assert.ok(made.every((c) => c.reading?.verdict === "match" && c.run !== before.run));
+});
+
+test("another model that the library can hardly tell from the one asked for makes a check doubtful, not unfit", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "insights-close-"));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const file = path.join(dir, "dubias.bin");
+  const index = {
+    models: [
+      {
+        id: "gpt-6.3-astra",
+        nearest_models: [
+          { model: "gpt-6-astra", distance: 1.04 },
+          { model: "gpt-5.5", distance: 1.18 },
+        ],
+      },
+      { id: "gpt-6-astra", nearest_models: [] },
+    ],
+  };
+  fs.writeFileSync(`${file}.close.json`, JSON.stringify(closeOf(index)));
+  const told = (asked, name) =>
+    new Dubias(file).verdict(asked, {
+      candidates: [{ model: name, name, confidence: 0.9 }],
+      distance: null,
+      fit: 0,
+      used: 3,
+    });
+  assert.equal(await told("gpt-6.3-astra", "gpt-6-astra"), "suspect");
+  assert.equal(await told("gpt-6-astra", "gpt-6.3-astra"), "suspect", "listed under the other only");
+  assert.equal(await told("gpt-6.3-astra", "gpt-5.5"), "differs");
 });

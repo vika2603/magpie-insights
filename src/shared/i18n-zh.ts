@@ -3193,4 +3193,5 @@ export const ZH: Record<string, string> = {
   "Not checked": "未检测",
   "Select all": "全选",
   "{n}/{all} picked": "已选 {n}/{all}",
+  Similar: "相近",
 };

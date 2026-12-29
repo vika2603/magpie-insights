@@ -16,6 +16,8 @@ export interface Candidate {
   name: string;
   /** Its share of the confidence among the models the detector knows, 0 to 1; null when it gives none. */
   confidence: number | null;
+  /** The detector can hardly tell it from the model asked for. */
+  close?: true;
 }
 
 export interface Reading {

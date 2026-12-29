@@ -1032,6 +1032,11 @@ button.ck-cell:hover {
   gap: 8px;
   min-width: 0;
 }
+.ck-close {
+  margin-left: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
 .ck-candidate {
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content;
