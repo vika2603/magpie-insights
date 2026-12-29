@@ -410,6 +410,7 @@ async function conversations(args: ToolArgs, ctx: ToolContext, reader: SessionRe
     ...(lost > 0 ? { requestsNotKept: lost } : {}),
     notes: [
       "routeId is the newest request kept of a conversation, which holds the conversation up to then: read it with outline, then user_text. A session without routeId is read by its id, with read_session_content or inspect_agent_sessions.",
+      "Name a conversation to the user by its title or what was asked, never by an id.",
       listed.some((x) => x.conversation)
         ? "Those with a conversation id name no session: their requests are put together by the first message, and requests, costUsd and first count only those seen in the archive."
         : "",
@@ -530,6 +531,9 @@ export const REQUEST_CONTENT_TOOL = defineReadTool<Result>({
   },
   async shownIn(args, ctx) {
     const one = args.mode !== "conversations";
+    const talks = ctx.sessions?.talks;
+    const talk = one ? (talks?.get(str(args.conversation)) ?? talks?.talkOf(Number(args.routeId))) : undefined;
+    if (talk?.answered) return { to: { view: "requests", mode: "sessions", sid: talk.id } };
     const view = await viewContext({ ...args, period: str(args.period) || (one ? "7d" : "today") }, ctx);
     return viewLink(view, {
       view: "requests",

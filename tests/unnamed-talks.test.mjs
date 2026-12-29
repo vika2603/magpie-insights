@@ -182,6 +182,9 @@ test("such a conversation is read like a session: from its start, at a request, 
   ledger.merge(rows.slice(-1));
   t.mock.timers.tick(2000);
   assert.equal(await mark(), "4:0:0");
+  // Read on from where the newest answer began, which this harness did not send back as it was.
+  const on = await read({ id, src: "archive", from: String(page.answerAt) });
+  assert.deepEqual([page.answerAt, on.start, on.answerAt], [10, 10, 10]);
   const grown = await read({ id });
   assert.deepEqual([grown.head.calls, grown.parts.at(-3).text], [4, "And the mast"]);
 });

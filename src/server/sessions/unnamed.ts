@@ -23,6 +23,8 @@ const LOOK_EVERY_MS = 1000;
 const KNOWN_ROUTES = 100_000;
 const START_CHARS = 2000;
 const LEAD_CHARS = 200;
+/** The shortest text of the user's a conversation is named by, while it has a longer one. */
+const TOLD_CHARS = 6;
 /** Parts on one page of a conversation, and parts shown before a place gone to. */
 const PAGE_PARTS = 200;
 const PARTS_BEFORE = 4;
@@ -33,7 +35,7 @@ export interface Talk {
   routeId: number;
   time: number;
   messages: number;
-  /** The start of the first and of the last text of the user's; "" without one, and `lastAsked` with only one. */
+  /** The start of the first text of the user's that says something, and of the last; "" without one, or another. */
   opened: string;
   lastAsked: string;
   /** Whether the model has answered in it, so that it is a conversation and not a call on its own. */
@@ -65,7 +67,8 @@ function talkIn(messages: readonly Message[]) {
   return {
     start: JSON.stringify(first.parts.map((p) => [p.kind, p.text])).slice(0, START_CHARS),
     messages: messages.length,
-    opened: leadOf(asked[0] ?? ""),
+    // One that begins with a summary goes on with answers such as "yes".
+    opened: leadOf(asked.find((x) => x.length >= TOLD_CHARS) ?? asked[0] ?? ""),
     lastAsked: asked.length > 1 ? leadOf(asked[asked.length - 1]) : "",
     answered: hasAnswer(messages),
   };
@@ -152,16 +155,17 @@ export class UnnamedTalks {
   }
 
   /** The parts of a conversation as request `route` of it holds them, with the answer to it; null when it is not kept. */
-  private async partsAt(route: number, time: number): Promise<Said[] | null> {
+  private async partsAt(route: number, time: number): Promise<{ said: Said[]; answerAt: number } | null> {
     const call = await callOf(this.o.source, { route, time });
     if ("why" in call) return null;
-    return [...messagesOf(call.json).flatMap((m) => m.parts), ...answerIn(call)];
+    const sent = messagesOf(call.json).flatMap((m) => m.parts);
+    return { said: [...sent, ...answerIn(call)], answerAt: sent.length };
   }
 
   /** Part `at` of the conversation whole. */
   async part(id: string, at: number): Promise<SessionPart[] | null> {
     const talk = this.get(id);
-    const said = talk && (await this.partsAt(talk.routeId, talk.time))?.[at];
+    const said = talk && (await this.partsAt(talk.routeId, talk.time))?.said[at];
     const part = said && partOf(said, at, FULL_CHARS);
     return part ? [part] : null;
   }
@@ -173,10 +177,11 @@ export class UnnamedTalks {
   async page(
     id: string,
     o: { from: number | null; before: number | null; find: string; asked: { route: number; time: number } | null },
-  ): Promise<Pick<SessionPage, "parts" | "turns" | "start" | "next" | "total" | "found" | "hit"> | null> {
+  ): Promise<Pick<SessionPage, "parts" | "turns" | "start" | "next" | "total" | "answerAt" | "found" | "hit"> | null> {
     const talk = this.get(id);
-    const said = talk && (await this.partsAt(talk.routeId, talk.time));
-    if (!said) return null;
+    const read = talk && (await this.partsAt(talk.routeId, talk.time));
+    if (!read) return null;
+    const { said, answerAt } = read;
     const total = said.length;
     let hit: number | undefined;
     let found: boolean | undefined;
@@ -214,6 +219,7 @@ export class UnnamedTalks {
       start,
       next: stop < total ? stop : null,
       total,
+      answerAt,
       ...(found === undefined ? {} : { found }),
       ...(hit === undefined ? {} : { hit }),
     };

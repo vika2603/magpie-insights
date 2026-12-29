@@ -150,6 +150,11 @@ export interface SessionPage {
   next: number | null;
   /** How many positions there are, when the source tells. */
   total?: number;
+  /**
+   * Where the newest answer begins, from which the conversation is read again once it goes on: an agent may send its
+   * answer back without a part of it.
+   */
+  answerAt?: number;
   /** Whether `find` works with this source. */
   canFind: boolean;
   /** For a find: whether the words were found; the page then starts a little before a place they were. */

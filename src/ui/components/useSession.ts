@@ -55,6 +55,7 @@ export interface Loaded {
   timeline: SessionTurn[];
   start: number;
   next: number | null;
+  answerAt?: number;
 }
 
 const joinedTurns = (p: SessionPage): [number, SessionTurn][] =>
@@ -71,11 +72,13 @@ const loadedOf = (p: SessionPage): Loaded => ({
   timeline: timelineOf(p),
   start: p.start,
   next: p.next,
+  answerAt: p.answerAt,
 });
 
-/** Where a panel given back reads on from, when it had reached its end: past its last item. */
+/** Where a panel given back reads on from, when it had reached its end: past its last item, or its last answer again. */
 function readOnFrom(v: Loaded): number | null {
   if (v.next !== null) return null;
+  if (v.answerAt !== undefined) return v.answerAt;
   const last = (v.source === "timeline" ? v.timeline : v.parts).at(-1);
   return last ? last.at + 1 : null;
 }
@@ -83,10 +86,11 @@ function readOnFrom(v: Loaded): number | null {
 /** `v` with the page after it. */
 const withAfter = (v: Loaded, page: SessionPage): Loaded => ({
   ...v,
-  parts: [...v.parts, ...page.parts],
+  parts: [...(page.answerAt === undefined ? v.parts : v.parts.filter((p) => p.at < page.start)), ...page.parts],
   turns: new Map([...v.turns, ...joinedTurns(page)]),
   timeline: [...v.timeline, ...timelineOf(page)],
   next: page.next,
+  answerAt: page.answerAt,
 });
 
 /** Where a find ended, and what was looked for. */
