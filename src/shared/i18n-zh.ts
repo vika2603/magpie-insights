@@ -3138,6 +3138,8 @@ export const ZH: Record<string, string> = {
   "{n} rounds": "{n} 轮",
   "One more round": "再测一轮",
   "Compares with a library of known models": "和已知型号的参考库比较",
+  "Quick look": "快测",
+  "Two short messages, for the models known to play along": "只发两句短话，几秒出结果；目前支持 gpt-6.3-astra",
   "Compares with an account you trust": "和信得过的账号比较",
   "{n} requests": "{n} 个请求",
   "This account": "这个账号",

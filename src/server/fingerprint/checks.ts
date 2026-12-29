@@ -316,7 +316,7 @@ export class FingerprintChecks {
           needsReference: d.needsReference,
           requests: d.requests,
           clients: d.clients,
-          ...(d.needsReference ? {} : { libraryAt: (await d.library())?.builtAt ?? null }),
+          ...(d.library ? { libraryAt: (await d.library())?.builtAt ?? null } : {}),
         })),
       ),
       clients: (await this.clients?.list()) ?? [],
@@ -356,7 +356,7 @@ export class FingerprintChecks {
   }
 
   download(id: string): Promise<void> {
-    return this.detector(id).download();
+    return this.detector(id).download?.() ?? Promise.resolve();
   }
 
   async nameClient(id: string, bin: string): Promise<void> {
@@ -374,9 +374,9 @@ export class FingerprintChecks {
     const plan = Math.min(MAX_ROUNDS, Math.max(AUTO_ROUNDS, Math.floor(how.rounds || AUTO_ROUNDS)));
     const parallel = Math.min(Math.max(...PARALLEL), Math.max(1, Math.floor(how.parallel || USUAL_PARALLEL)));
     return this.begin(parallel, async () => {
-      if (!detector.needsReference && !(await detector.library())) await detector.download();
+      if (detector.library && !(await detector.library())) await detector.download?.();
       const { models, accounts: listed, clients } = await this.answer();
-      const library = await detector.library();
+      const library = await detector.library?.();
       const run = crypto.randomUUID();
       const at = new Date().toISOString();
       const checks: Check[] = [];
@@ -426,7 +426,7 @@ export class FingerprintChecks {
       const check = this.kept.checks.find((c) => c.id === id);
       if (!check) throw new TextError(msg("This check is no longer kept"), {}, 404);
       const detector = this.detector(check.detector);
-      if ((await detector.library())?.builtAt !== check.libraryAt)
+      if ((await detector.library?.())?.builtAt !== check.libraryAt)
         throw new TextError(msg("The library was updated since this check, so start a new one"), {}, 409);
       if (check.via !== "api" && !(await this.has(check.via)))
         throw new TextError(msg("{name} is not found on this computer"), { name: CLIENT_NAMES[check.via] }, 400);

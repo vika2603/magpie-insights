@@ -30,6 +30,7 @@ const ROUNDS = [AUTO_ROUNDS, 1, 3, 5, 10];
 
 const EXPLAINED: Record<string, string> = {
   dubias: msg("Compares with a library of known models"),
+  quick: msg("Two short messages, for the models known to play along"),
   "one-word": msg("Compares with an account you trust"),
 };
 

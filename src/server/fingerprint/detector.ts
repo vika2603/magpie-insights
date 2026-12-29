@@ -28,8 +28,9 @@ export interface Detector {
   /** From one of its requests to an account to the next, where it takes more than usual. */
   readonly gapMs?: number;
   readonly clients: boolean;
-  library(): Promise<Library | null>;
-  download(): Promise<void>;
+  /** What it compares with, null until downloaded; left out by a detector that needs none. */
+  library?(): Promise<Library | null>;
+  download?(): Promise<void>;
   knownAs(model: string): Promise<string | null>;
   questions(): Question[];
   usable?(answer: Answer): boolean;

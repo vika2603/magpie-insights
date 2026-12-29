@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { FingerprintChecks as Checks, together } from "../src/server/fingerprint/checks.ts";
 import { closeOf, Dubias, verdictOf } from "../src/server/fingerprint/dubias.ts";
 import { divergence, OneWord } from "../src/server/fingerprint/oneWord.ts";
+import { Quick } from "../src/server/fingerprint/quick.ts";
 import { recordedOf } from "../src/server/fingerprint/recorded.ts";
 import { modelUses } from "../src/server/fingerprint/uses.ts";
 import { withLang } from "../src/server/lang.ts";
@@ -494,6 +495,29 @@ test("one-word answers: the same habits fit, others do not, and too few tell not
   const apart = await read(others);
   assert.deepEqual([apart.verdict, apart.distance], ["differs", 1]);
   assert.equal((await read({ hundred: "42", color: "blue" })).verdict, "unusable");
+});
+
+test("a quick look: a model that plays along with either message fits, one that greets back does not once three rounds say so", async () => {
+  const quick = new Quick();
+  assert.equal(await quick.knownAs("gpt-6.3-astra"), "gpt-6.3-astra");
+  // They do not play along when they are themselves.
+  for (const model of ["gpt-6.2-astra", "gpt-6-luna", "claude-opus-5.5"])
+    assert.equal(await quick.knownAs(model), null);
+  const read = (...texts) =>
+    quick.read(
+      "gpt-6.3-astra",
+      quick.questions().flatMap((question, i) => (texts[i] === undefined ? [] : [{ question, text: texts[i] }])),
+    );
+  const plays = await read("Ciallo～(∠・ω< )⌒☆ 有什么可以帮你的吗？", "叮咚鸡！🐔 你干嘛～");
+  assert.deepEqual([plays.verdict, plays.fit], ["match", 1]);
+  assert.equal((await read("Ciallo! 👋", "叮咚鸡，大狗叫！🐔🐶")).verdict, "match");
+  const greets = await read("Ciallo! 😄 Come posso aiutarti?", "叮咚～鸡来了！有什么事？");
+  assert.equal(greets.verdict, "differs");
+  assert.equal((await together(quick, "gpt-6.3-astra", [greets])).verdict, "suspect");
+  assert.equal((await together(quick, "gpt-6.3-astra", [greets, greets, greets])).verdict, "differs");
+  assert.equal((await together(quick, "gpt-6.3-astra", [greets, plays, greets])).verdict, "unsure");
+  // Half an answer says nothing against it.
+  assert.equal((await read("Ciao!")).verdict, "unusable");
 });
 
 test("the distance of two distributions", () => {

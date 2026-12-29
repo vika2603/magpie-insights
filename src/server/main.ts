@@ -12,6 +12,7 @@ import { FingerprintChecks } from "./fingerprint/checks.ts";
 import { Clients } from "./fingerprint/clients.ts";
 import { Dubias } from "./fingerprint/dubias.ts";
 import { OneWord } from "./fingerprint/oneWord.ts";
+import { Quick } from "./fingerprint/quick.ts";
 import { recordedOf } from "./fingerprint/recorded.ts";
 import { modelUses } from "./fingerprint/uses.ts";
 import { LastSeen } from "./lastSeen.ts";
@@ -107,7 +108,7 @@ function main(): void {
     return made;
   };
   let review = makeReview(eff.url);
-  const detectors = [new Dubias(path.join(cacheDir(), "dubias.bin")), new OneWord()];
+  const detectors = [new Dubias(path.join(cacheDir(), "dubias.bin")), new Quick(), new OneWord()];
   const makeChecks = (targetUrl: string): FingerprintChecks => {
     return new FingerprintChecks({
       file: `${cachePath(targetUrl, "model-checks")}.json`,

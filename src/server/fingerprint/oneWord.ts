@@ -144,12 +144,6 @@ export class OneWord implements Detector {
   readonly gapMs = 1000;
   readonly clients = false;
 
-  async library(): Promise<null> {
-    return null;
-  }
-
-  async download(): Promise<void> {}
-
   async knownAs(model: string): Promise<string> {
     return model;
   }

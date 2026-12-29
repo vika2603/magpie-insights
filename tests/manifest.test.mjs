@@ -20,5 +20,7 @@ test("plugin card icon equals assets/icon.svg, and name and summary are within m
   const svg = fs.readFileSync(new URL("assets/icon.svg", root));
   assert.equal(manifest.icon, `data:image/svg+xml;base64,${svg.toString("base64")}`);
   assert.ok(Buffer.byteLength(manifest.name) <= 80);
-  for (const lang of ["en", "zh"]) assert.ok(Buffer.byteLength(manifest.summary[lang]) <= 300, lang);
+  // The languages of magpie's window.
+  assert.deepEqual(Object.keys(manifest.summary), ["en", "zh", "zh-TW", "ja", "de", "ko"]);
+  for (const [lang, text] of Object.entries(manifest.summary)) assert.ok(Buffer.byteLength(text) <= 300, lang);
 });
