@@ -148,7 +148,7 @@ function CheckMatrix({
         {ways && <span />}
         {ways &&
           columns.map((col) => (
-            <span key={keyOf(col)} className="ck-way">
+            <span key={keyOf(col)} className="ck-way" title={wayName(col)}>
               {wayName(col)}
             </span>
           ))}
@@ -197,7 +197,7 @@ function CheckMatrix({
           own.length > 0 && (
             <Fragment key={g.model}>
               {g.model && <span className="ck-of">{g.model}</span>}
-              <div className={ways ? "ck-listed" : "ck-listed models"}>
+              <div className={ways && !own.some((x) => x.effort && x.fast) ? "ck-listed" : "ck-listed models"}>
                 {own.map((col) => cellOf(a, col, ways ? wayName(col) : col.model.model))}
                 {panel(cells.filter((x) => x.account === a && own.some((col) => keyOf(col) === keyOf(x))))}
               </div>
