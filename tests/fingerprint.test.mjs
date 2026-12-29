@@ -6,54 +6,44 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { FingerprintChecks } from "../src/server/fingerprint/checks.ts";
+import { FingerprintChecks, together } from "../src/server/fingerprint/checks.ts";
 import { verdictOf } from "../src/server/fingerprint/dubias.ts";
 import { divergence, OneWord } from "../src/server/fingerprint/oneWord.ts";
 import { modelUses } from "../src/server/fingerprint/uses.ts";
-import { Magpie } from "../src/server/magpie.ts";
+import { ApiError, Magpie } from "../src/server/magpie.ts";
 import { spelled } from "../src/shared/fingerprint.ts";
 import { DAY, HOUR, ledgerOf, req } from "./fixtures.mjs";
 
+const MODEL = "claude-opus-5.5";
+const models = (...ids) => ids.map((id) => ({ id, levels: ["low", "high"] }));
 const ACCOUNTS = [
-  {
-    pin: "claude/1",
-    provider: "claude",
-    account: "claude/a",
-    name: "a",
-    asks: "claude",
-    on: true,
-    served: true,
-    models: ["claude-opus-5-5"],
-  },
-  {
-    pin: "relay/k",
-    provider: "relay",
-    account: "relay/k",
-    name: "k",
-    asks: "relay",
-    on: true,
-    served: true,
-    models: ["claude/claude-opus-5.5", "x/other"],
-  },
+  { pin: "claude/1", provider: "claude", account: "claude/a", name: "a", asks: "claude", on: true, served: true },
+  { pin: "relay/k", provider: "relay", account: "relay/k", name: "k", asks: "relay", on: true, served: true },
 ];
+ACCOUNTS[0].models = models("claude-opus-5-5");
+ACCOUNTS[1].models = models("claude/claude-opus-5.5", "x/other");
 
-/** A detector of three questions that takes any answer but "wrong" for the model's. */
+/** Three questions a round; the share of answers other than "wrong" is the fit. */
 const detector = (more = {}) => ({
   id: "stub",
   name: "Stub",
   url: "",
   needsReference: false,
   requests: 3,
+  clients: false,
   library: async () => ({ builtAt: "2026-12-01T00:00:00Z", models: [] }),
   download: async () => {},
-  knownAs: async (model) => (model === "claude-opus-5.5" ? model : null),
+  knownAs: async (model) => (model === MODEL ? model : null),
   questions: () => ["1", "2", "3"].map((id) => ({ id, prompt: `Question ${id}`, maxTokens: 10 })),
-  read: async (_model, answers) => ({
-    verdict: answers.some((a) => a.text === "wrong") ? "differs" : "match",
-    candidates: [],
-    distance: null,
-    used: answers.length,
-  }),
+  async read(model, answers) {
+    const fit = answers.filter((a) => a.text !== "wrong").length / answers.length;
+    const figures = { candidates: [], distance: null, fit, used: answers.length };
+    return { ...figures, verdict: await this.verdict(model, figures) };
+  },
+  verdict: async (_model, { fit }) => {
+    if (fit >= 0.75) return "match";
+    return fit <= 0.25 ? "differs" : "unsure";
+  },
   ...more,
 });
 
@@ -64,7 +54,7 @@ function stubMagpie(reply) {
     accountModels: async () => ACCOUNTS,
     chatStream: async (options) => {
       asked.push(options);
-      return { text: await reply(options), usage: { prompt_tokens: 1, completion_tokens: 2 } };
+      return { text: await reply(options, asked.length), usage: { prompt_tokens: 1, completion_tokens: 2 } };
     },
   };
 }
@@ -75,6 +65,13 @@ async function ended(checks) {
     if (!answer.running) return answer;
     await new Promise((r) => setTimeout(r, 5));
   }
+}
+
+async function checked(reply, how = {}, more = {}) {
+  const magpie = stubMagpie(reply);
+  const checks = new FingerprintChecks({ magpie, detectors: [detector(more)] });
+  await checks.start({ detector: "stub", model: MODEL, accounts: ["claude/1"], ...how });
+  return { magpie, checks, answer: await ended(checks) };
 }
 
 test("a model's ids at different accounts fall under one name", () => {
@@ -92,59 +89,117 @@ test("a release of the model asked for fits it, and another release than the one
 });
 
 test("each account is asked for its own id of the model, pinned to it, and its answers are read apart", async () => {
-  const magpie = stubMagpie(({ account }) => (account === "relay/k" ? "wrong" : "right"));
-  const checks = new FingerprintChecks({ magpie, detectors: [detector()] });
-  await checks.start({ detector: "stub", model: "claude-opus-5.5", accounts: ["claude/1", "relay/k"] });
-  const answer = await ended(checks);
+  const { magpie, answer } = await checked(({ account }) => (account === "relay/k" ? "wrong" : "right"), {
+    accounts: ["claude/1", "relay/k"],
+    rounds: 3,
+  });
   assert.deepEqual(
-    answer.checks.map((c) => [c.account, c.asked, c.reading.verdict, c.ended, c.tokens]),
+    answer.checks.map((c) => [c.account, c.asked, c.reading.verdict, c.rounds.map((r) => [r.ended, r.tokens])]),
     [
-      ["claude/1", "claude/claude-opus-5-5", "match", 3, 9],
-      ["relay/k", "relay/claude/claude-opus-5.5", "differs", 3, 9],
+      ["claude/1", "claude/claude-opus-5-5", "match", Array(3).fill([3, 9])],
+      ["relay/k", "relay/claude/claude-opus-5.5", "differs", Array(3).fill([3, 9])],
     ],
   );
   assert.ok(magpie.asked.every((x) => x.model.startsWith(`${x.account.split("/")[0]}/`)));
   assert.deepEqual(
-    answer.models.filter((m) => m.detectors.length).map((m) => m.model),
-    ["claude-opus-5.5"],
+    answer.models.filter((m) => m.known.stub).map((m) => [m.model, m.efforts]),
+    [[MODEL, ["low", "high"]]],
   );
 });
 
+test("automatic rounds end with one that fits, take three to call a model another, and stop at five", async () => {
+  const rounds = async (reply) => {
+    const [c] = (await checked(reply)).answer.checks;
+    return [c.rounds.length, c.reading.verdict];
+  };
+  assert.deepEqual(await rounds(() => "right"), [1, "match"]);
+  assert.deepEqual(await rounds(() => "wrong"), [3, "differs"]);
+  assert.deepEqual(await rounds((_, n) => (Math.ceil(n / 3) % 2 ? "wrong" : "right")), [5, "unsure"]);
+});
+
+test("one round that does not fit is only doubtful, and a round that tells nothing does not count", async () => {
+  const d = detector();
+  const reading = (fit) => ({
+    verdict: "",
+    candidates: [{ model: "m", name: "m", confidence: 1 }],
+    distance: null,
+    fit,
+    used: 3,
+  });
+  const verdict = async (...fits) => (await together(d, MODEL, fits.map(reading))).verdict;
+  assert.equal(await verdict(0), "suspect");
+  assert.equal(await verdict(0, 0, 0), "differs");
+  assert.equal(await verdict(1, null, null), "match");
+  assert.equal(await verdict(1, 0), "unsure");
+});
+
+test("each reasoning effort is a check of its own, one the model does not take is left out", async () => {
+  const { magpie, answer } = await checked(() => "right", { efforts: ["", "low", "ultra"], rounds: 2 });
+  assert.deepEqual(
+    answer.checks.map((c) => [c.effort, c.rounds.length]),
+    [
+      ["", 2],
+      ["low", 2],
+    ],
+  );
+  assert.equal(magpie.asked.filter((x) => x.effort === "low").length, 6);
+});
+
+test("an answer too short is asked for again, a refused request is not", async () => {
+  const usable = ({ text }) => text !== "short";
+  const again = await checked((_, n) => (n <= 2 ? "short" : "right"), { rounds: 1 }, { usable });
+  assert.deepEqual([again.magpie.asked.length, again.answer.checks[0].rounds[0].requests], [5, 5]);
+  assert.equal(again.answer.checks[0].reading.verdict, "match");
+  const refused = await checked(() => Promise.reject(new ApiError(404, "not served")), { rounds: 1 }, { usable });
+  assert.equal(refused.magpie.asked.length, 3);
+  assert.match(refused.answer.checks[0].error, /not served/);
+});
+
+test("no more requests are under way to an account than allowed", async () => {
+  let now = 0;
+  let most = 0;
+  const reply = async () => {
+    most = Math.max(most, ++now);
+    await new Promise((r) => setTimeout(r, 2));
+    now -= 1;
+    return "right";
+  };
+  await checked(reply, { efforts: ["", "low"], rounds: 3, parallel: 2 });
+  assert.equal(most, 2);
+});
+
 test("an account whose every request fails shows why, and the others still end", async () => {
-  const magpie = stubMagpie(({ account }) => {
+  const reply = ({ account }) => {
     if (account === "relay/k") throw new Error("switched off");
     return "right";
-  });
-  const checks = new FingerprintChecks({ magpie, detectors: [detector()] });
-  await checks.start({ detector: "stub", model: "claude-opus-5.5", accounts: ["relay/k", "claude/1"] });
-  const [off, on] = (await ended(checks)).checks;
-  assert.equal(off.state, "failed");
+  };
+  const [off, on] = (await checked(reply, { accounts: ["relay/k", "claude/1"] })).answer.checks;
+  assert.deepEqual([off.state, off.rounds.length, on.state], ["failed", 1, "done"]);
   assert.match(off.error, /switched off/);
-  assert.equal(on.reading.verdict, "match");
 });
 
-test("a check runs alone, can be stopped, and is stopped rather than running after a restart", async () => {
+test("a check runs alone, can be stopped, and is stopped rather than running after a restart", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "insights-checks-"));
-  try {
-    const file = path.join(dir, "checks.json");
-    const magpie = stubMagpie(
-      ({ signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")))),
-    );
-    const checks = new FingerprintChecks({ file, magpie, detectors: [detector()] });
-    const what = { detector: "stub", model: "claude-opus-5.5", accounts: ["claude/1"] };
-    await checks.start(what);
-    await assert.rejects(checks.start(what), { status: 409 });
-    const restarted = await new FingerprintChecks({ file, magpie, detectors: [detector()] }).answer();
-    assert.deepEqual([restarted.running, restarted.checks[0].state], [false, "stopped"]);
-    checks.stop();
-    const [check] = (await ended(checks)).checks;
-    assert.deepEqual([check.state, check.error], ["stopped", undefined]);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "checks.json");
+  const magpie = stubMagpie(
+    ({ signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")))),
+  );
+  const checks = new FingerprintChecks({ file, magpie, detectors: [detector()] });
+  const what = { detector: "stub", model: MODEL, accounts: ["claude/1"], rounds: 3 };
+  await checks.start(what);
+  await assert.rejects(checks.start(what), { status: 409 });
+  const restarted = await new FingerprintChecks({ file, magpie, detectors: [detector()] }).answer();
+  assert.deepEqual([restarted.running, restarted.checks[0].state], [false, "stopped"]);
+  checks.stop();
+  const [check] = (await ended(checks)).checks;
+  assert.deepEqual(
+    [check.state, check.error, check.rounds.map((r) => r.state)],
+    ["stopped", undefined, Array(3).fill("stopped")],
+  );
 });
 
-test("while a check runs it tells the end of what the model has said, and no more once it ended", async () => {
+test("while a check runs it tells what the model says and has named so far", async () => {
   const held = [];
   const magpie = {
     accountModels: async () => ACCOUNTS,
@@ -154,97 +209,103 @@ test("while a check runs it tells the end of what the model has said, and no mor
         onDelta(`${n}00, `);
         held.push(() => {
           onDelta(`${n}01`);
-          resolve({ text: "right", usage: null });
+          resolve({ text: `${n}00, ${n}01`, usage: null });
         });
       }),
   };
-  const checks = new FingerprintChecks({ magpie, detectors: [detector()] });
-  await checks.start({ detector: "stub", model: "claude-opus-5.5", accounts: ["claude/1"] });
-  const heard = async () => (await checks.answer()).checks[0].heard;
+  const habits = (replies) => [replies.join(" ").match(/\d+/g)?.length ?? 0];
+  const checks = new FingerprintChecks({ magpie, detectors: [detector({ habits })] });
+  await checks.start({ detector: "stub", model: MODEL, accounts: ["claude/1"] });
+  const live = () => {
+    const [c] = checks.live().checks;
+    return [c.heard, c.habits[0]];
+  };
   while (held.length < 3) await new Promise((r) => setTimeout(r, 1));
-  // One answer is followed at a time, though three come at once.
-  assert.equal(await heard(), "100,");
+  assert.deepEqual(live(), ["100,", 3]);
   held[0]();
-  assert.equal(await heard(), "100, 101");
+  await new Promise((r) => setTimeout(r, 1));
+  assert.deepEqual(live(), ["100, 101", 4]);
   held[1]();
   held[2]();
   const [check] = (await ended(checks)).checks;
-  assert.deepEqual([check.state, "heard" in check], ["done", false]);
+  assert.deepEqual([check.habits, "heard" in check, checks.live().running], [[6], false, false]);
+});
+
+test("a round is added to a check that ended, unless the library changed since", async () => {
+  let builtAt = "2026-12-01T00:00:00Z";
+  const library = async () => ({ builtAt, models: [] });
+  const { checks, answer } = await checked((_, n) => (n <= 3 ? "wrong" : "right"), { rounds: 1 }, { library });
+  const [{ id, reading }] = answer.checks;
+  assert.equal(reading.verdict, "suspect");
+  await checks.more(id);
+  const [after] = (await ended(checks)).checks;
+  assert.deepEqual([after.rounds.length, after.reading.fit], [2, 0.5]);
+  builtAt = "2026-12-20T00:00:00Z";
+  await assert.rejects(checks.more(id), { status: 409 });
+  await assert.rejects(checks.more("none"), { status: 404 });
 });
 
 test("the first check downloads the library it needs, and later ones do not", async () => {
   let builtAt = null;
   let downloads = 0;
-  const lacking = detector({
-    library: async () => builtAt && { builtAt, models: [] },
-    download: async () => {
-      downloads += 1;
-      builtAt = "2026-12-01T00:00:00Z";
+  const { checks } = await checked(
+    () => "right",
+    {},
+    {
+      library: async () => builtAt && { builtAt, models: [] },
+      download: async () => {
+        downloads += 1;
+        builtAt = "2026-12-01T00:00:00Z";
+      },
+      knownAs: async (model) => (builtAt ? model : null),
     },
-    knownAs: async (model) => (builtAt ? model : null),
-  });
-  const checks = new FingerprintChecks({ magpie: stubMagpie(() => "right"), detectors: [lacking] });
-  assert.equal((await checks.answer()).detectors[0].libraryAt, null);
-  for (let i = 0; i < 2; i++) {
-    await checks.start({ detector: "stub", model: "claude-opus-5.5", accounts: ["claude/1"] });
-    await ended(checks);
-  }
-  const answer = await checks.answer();
+  );
+  await checks.start({ detector: "stub", model: MODEL, accounts: ["claude/1"] });
+  const answer = await ended(checks);
   assert.deepEqual([downloads, answer.checks.length, answer.checks[0].libraryAt], [1, 2, builtAt]);
 });
 
-test("models are listed by their use in the last 30 days, whatever each account calls them, after them those magpie serves no account of", async () => {
+test("models are listed by their use in the last 30 days, those of no account magpie serves last", async () => {
   const now = Date.now();
-  const rows = [
+  const ledger = ledgerOf([
     ...Array.from({ length: 3 }, (_, k) => req(now - HOUR + k, { model: "other" })),
     req(now - HOUR, { model: "claude-opus-5-5" }),
     req(now - 40 * DAY, { model: "claude-opus-5-5" }),
-  ];
-  const ledger = ledgerOf(rows);
-  const checks = new FingerprintChecks({
-    magpie: stubMagpie(() => ""),
-    detectors: [detector()],
-    uses: () => modelUses(ledger),
-  });
-  assert.deepEqual(
-    (await checks.answer()).models.map((m) => [m.model, m.uses]),
-    [
-      ["other", 3],
-      ["claude-opus-5.5", 1],
-    ],
-  );
-  const away = {
-    ...stubMagpie(() => ""),
-    accountModels: async () => [{ ...ACCOUNTS[0] }, { ...ACCOUNTS[1], served: false }],
+  ]);
+  const listed = async (accounts) => {
+    const magpie = { ...stubMagpie(() => ""), accountModels: async () => accounts };
+    const checks = new FingerprintChecks({ magpie, detectors: [detector()], uses: () => modelUses(ledger) });
+    return (await checks.answer()).models.map((m) => [m.model, m.uses]);
   };
-  const kept = new FingerprintChecks({ magpie: away, detectors: [detector()], uses: () => modelUses(ledger) });
-  assert.deepEqual(
-    (await kept.answer()).models.map((m) => m.model),
-    ["claude-opus-5.5", "other"],
-  );
+  assert.deepEqual(await listed(ACCOUNTS), [
+    ["other", 3],
+    [MODEL, 1],
+  ]);
+  assert.deepEqual(await listed([ACCOUNTS[0], { ...ACCOUNTS[1], served: false }]), [
+    [MODEL, 1],
+    ["other", 3],
+  ]);
 });
 
-test("a trusted account's answers are asked for once and compared with again", async () => {
-  const magpie = stubMagpie(() => "right");
+test("a trusted account's answers are asked for once an effort and compared with again", async () => {
   const seen = [];
-  const compares = detector({
+  const more = {
     needsReference: true,
     read: async (_model, answers, reference) => {
       seen.push(reference.length);
-      return { verdict: "match", candidates: [], distance: 0, used: answers.length };
+      return { verdict: "match", candidates: [], distance: 0, fit: 1, used: answers.length };
     },
-  });
-  const checks = new FingerprintChecks({ magpie, detectors: [compares] });
-  const what = { detector: "stub", model: "claude-opus-5.5", accounts: ["relay/k"] };
-  await assert.rejects(checks.start(what), { status: 400 });
-  for (let i = 0; i < 2; i++) {
-    await checks.start({ ...what, reference: "claude/1" });
-    await ended(checks);
-  }
-  assert.deepEqual(seen, [3, 3]);
-  assert.equal(magpie.asked.filter((x) => x.account === "claude/1").length, 3);
-  const [again, first] = (await checks.answer()).checks;
-  assert.deepEqual([first.requests, again.requests], [6, 3]);
+  };
+  await assert.rejects(
+    checked(() => "right", { accounts: ["relay/k"] }, more),
+    { status: 400 },
+  );
+  const how = { accounts: ["relay/k"], reference: "claude/1", rounds: 2 };
+  const { magpie, checks } = await checked(() => "right", how, more);
+  await checks.start({ detector: "stub", model: MODEL, ...how, efforts: ["", "low"] });
+  await ended(checks);
+  assert.deepEqual(seen, Array(6).fill(3));
+  assert.equal(magpie.asked.filter((x) => x.account === "claude/1").length, 6);
 });
 
 test("one-word answers: the same habits fit, others do not, and too few tell nothing", async () => {
@@ -275,21 +336,16 @@ test("the distance of two distributions", () => {
   assert.ok(Math.abs(half - 0.3113) < 1e-4);
 });
 
-test("an account is served when magpie's list of models has any of its provider's", async (t) => {
+test("accounts' models come with their efforts, and an account is served when magpie lists any of its provider's", async (t) => {
+  const row = (id, owner) => ({ id, owned_by: owner, reasoning_levels: ["low", "high"] });
+  const relay = { provider: "relay", kind: "key", id: "k", pin: "relay/k", on: true };
+  const claude = { provider: "claude", kind: "account", id: "1", pin: "claude/1", user: "a", on: true };
   const answers = {
-    "/v1/magpie/accounts?models=1": [
-      { provider: "relay", kind: "key", id: "k", pin: "relay/k", on: true, models: ["claude/claude-opus-5-5"] },
-      {
-        provider: "claude",
-        kind: "account",
-        id: "1",
-        pin: "claude/1",
-        user: "a",
-        on: true,
-        models: ["claude-opus-5-5"],
-      },
+    "/v1/magpie/accounts?models=full": [
+      { ...relay, models: [row("relay/x/m", "relay")] },
+      { ...claude, models: [row("claude/m", "claude")] },
     ],
-    "/v1/models": [{ id: "relay/claude/claude-opus-5-5" }],
+    "/v1/models": [row("m", "relay")],
   };
   const server = http.createServer((rq, res) => {
     const data = answers[rq.url];
@@ -298,12 +354,15 @@ test("an account is served when magpie's list of models has any of its provider'
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   t.after(() => server.close());
-  const accounts = await new Magpie({ url: `http://127.0.0.1:${server.address().port}` }).accountModels();
-  assert.deepEqual(
-    accounts.map((a) => [a.pin, a.on, a.served]),
-    [
-      ["relay/k", true, true],
-      ["claude/1", true, false],
-    ],
-  );
+  const listed = async () => {
+    const accounts = await new Magpie({ url: `http://127.0.0.1:${server.address().port}` }).accountModels();
+    return accounts.map((a) => [a.pin, a.served, a.models]);
+  };
+  assert.deepEqual(await listed(), [
+    ["relay/k", true, [{ id: "x/m", levels: ["low", "high"] }]],
+    ["claude/1", false, [{ id: "m", levels: ["low", "high"] }]],
+  ]);
+  answers["/v1/magpie/accounts?models=full"] = [relay];
+  answers["/v1/magpie/accounts?models=1"] = [{ ...relay, models: ["x/m"] }];
+  assert.deepEqual(await listed(), [["relay/k", true, [{ id: "x/m", levels: [] }]]]);
 });

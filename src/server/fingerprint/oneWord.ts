@@ -2,7 +2,7 @@
 // to questions such as "Pick a random number from 1 to 100". The method is of T. Bruckner, "One Token Is Enough"
 // (arXiv:2607.10252); the questions and thresholds follow https://github.com/ToseaAI/llm-fingerprint-detector (MIT).
 // It needs no library, so it checks any model, at the price of many short requests.
-import type { Reading } from "../../shared/fingerprint.ts";
+import type { Reading, Verdict } from "../../shared/fingerprint.ts";
 import { msg } from "../../shared/i18n.ts";
 import type { Answer, Detector, Question } from "./detector.ts";
 
@@ -135,17 +135,13 @@ export function divergence(a: Counts, b: Counts): number {
   return Math.min(1, Math.max(0, bits));
 }
 
-function verdictOf(distance: number): Reading["verdict"] {
-  if (distance <= ALIKE) return "match";
-  return distance > APART ? "differs" : "unsure";
-}
-
 export class OneWord implements Detector {
   readonly id = "one-word";
   readonly name = msg("One word");
   readonly url = "https://arxiv.org/abs/2607.10252";
   readonly needsReference = true;
   readonly requests = Object.keys(TOPICS).length * SAMPLES;
+  readonly clients = false;
 
   async library(): Promise<null> {
     return null;
@@ -170,15 +166,22 @@ export class OneWord implements Detector {
     ).flat();
   }
 
-  async read(_model: string, answers: Answer[], reference: Answer[] = []): Promise<Reading> {
+  async read(model: string, answers: Answer[], reference: Answer[] = []): Promise<Reading> {
     const [given, trusted] = [countsOf(answers), countsOf(reference)];
     const used = [...given.values()].reduce((n, counts) => n + sum(counts), 0);
     const distances = [...given].flatMap(([id, counts]) => {
       const other = trusted.get(id);
       return other && sum(counts) >= MIN_ANSWERS && sum(other) >= MIN_ANSWERS ? [divergence(counts, other)] : [];
     });
-    if (distances.length < MIN_TOPICS) return { verdict: "unusable", candidates: [], distance: null, used };
+    if (distances.length < MIN_TOPICS) return { verdict: "unusable", candidates: [], distance: null, fit: null, used };
     const distance = distances.reduce((a, d) => a + d, 0) / distances.length;
-    return { verdict: verdictOf(distance), candidates: [], distance, used };
+    const figures = { candidates: [], distance, fit: 1 - distance, used };
+    return { ...figures, verdict: await this.verdict(model, figures) };
+  }
+
+  async verdict(_model: string, { distance }: Omit<Reading, "verdict">): Promise<Verdict> {
+    if (distance === null) return "unusable";
+    if (distance <= ALIKE) return "match";
+    return distance > APART ? "differs" : "unsure";
   }
 }

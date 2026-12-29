@@ -1,23 +1,16 @@
 // Checks of which model an account really answers with, as the page reads them.
 import { msg } from "./i18n.ts";
 
-/**
- * - `match`: the answers fit the model asked for.
- * - `differs`: they fit another model, or stand apart from the reference.
- * - `unsure`: they do not tell clearly enough.
- * - `unusable`: too few answers could be read, or they are not what a model writes by itself.
- */
-export type Verdict = "match" | "differs" | "unsure" | "unusable";
+export type Verdict = "match" | "differs" | "suspect" | "unsure" | "unusable";
 
-/** Names of the verdicts; marked with msg(). */
 export const VERDICT_NAMES: Record<Verdict, string> = {
   match: msg("Fits"),
   differs: msg("Does not fit"),
+  suspect: msg("Doubtful"),
   unsure: msg("Cannot tell"),
   unusable: msg("No usable answers"),
 };
 
-/** A model the answers may come from. */
 export interface Candidate {
   model: string;
   name: string;
@@ -27,11 +20,14 @@ export interface Candidate {
 
 export interface Reading {
   verdict: Verdict;
-  /** Most likely first; empty for a detector that only compares with a reference. */
   candidates: Candidate[];
   /** Mean distance from the reference, 0 to 1; null for a detector that has none. */
   distance: number | null;
-  /** How many of the answers it could use. */
+  /**
+   * How far the answers fit the model asked for, 0 to 1: its share of the confidence, or how close they are to the
+   * reference. Null when they do not suffice to tell.
+   */
+  fit: number | null;
   used: number;
 }
 
@@ -40,80 +36,101 @@ export interface DetectorInfo {
   name: string;
   url: string;
   needsReference: boolean;
-  /** How many requests a check of one account sends. */
   requests: number;
-  /** When its library was built (ISO); null while it is not on this computer, absent for a detector without one. */
+  clients: boolean;
   libraryAt?: string | null;
 }
 
 export interface AccountToCheck {
-  /** `<provider>/<id>`, as X-Magpie-Account takes it. */
   pin: string;
-  /** Its provider's name as magpie shows it, and the id its models are asked for by. */
   provider: string;
   asks: string;
-  /** Its id in the ledger's rows, by which the page finds its alias. */
   account: string;
-  /** Its own name: a user, or an upstream key's label. */
   name: string;
-  /** Whether magpie routes to it; a check reaches one that is off all the same, where its provider is served. */
   on: boolean;
-  /** Whether magpie serves its provider: one that is off, or kept to its own agent's sign-in, it refuses. */
   served: boolean;
+  signedIn?: true;
 }
 
 export interface ModelToCheck {
-  /** Its name in one spelling (`spelled`), under which every account's id of it falls. */
   model: string;
-  /** What to ask magpie for, by the account's pin. */
   asked: Record<string, string>;
-  /** The detectors that can check it. */
-  detectors: string[];
-  /** Its requests of the last 30 days. */
+  efforts: string[];
+  known: Record<string, string>;
   uses: number;
 }
 
-export type CheckState = "running" | "done" | "failed" | "stopped";
+export type CheckState = "waiting" | "running" | "done" | "failed" | "stopped";
 
-/** One account's check. */
+export type ClientId = "codex" | "claude";
+export const CLIENT_NAMES: Record<ClientId, string> = { codex: "Codex", claude: "Claude Code" };
+
+export type Route = ClientId | "api";
+
+export interface ClientInfo {
+  id: ClientId;
+  bin: string;
+  version: string;
+  named: boolean;
+}
+
+export function clientOf(model: string): ClientId | "" {
+  if (model.startsWith("claude-")) return "claude";
+  return model.startsWith("gpt-") ? "codex" : "";
+}
+
+export interface Round {
+  state: CheckState;
+  ended: number;
+  requests: number;
+  tokens: number;
+  reading?: Reading;
+  error?: string;
+}
+
+export const AUTO_ROUNDS = 0;
+export const MAX_ROUNDS = 10;
+export const MAX_PARALLEL = 6;
+
+export const HABIT_BINS = 71;
+export const HABIT_STEP = 5;
+
 export interface Check {
   id: string;
-  /** The same for the accounts checked together. */
   run: string;
   at: string;
   detector: string;
   model: string;
   asked: string;
   account: string;
-  /** The pin of the account it is compared with. */
+  effort: string;
+  via: Route;
+  plan: number;
   reference?: string;
-  /** The build of the library it was read with. */
   libraryAt?: string;
   state: CheckState;
-  /** Requests ended, of `requests`. */
-  ended: number;
-  requests: number;
-  tokens: number;
-  /** The end of what the model has said so far, while it runs. */
-  heard?: string;
+  rounds: Round[];
   reading?: Reading;
+  habits?: number[];
+  heard?: string;
+  leads?: string;
   error?: string;
 }
 
-export interface ChecksAnswer {
-  detectors: DetectorInfo[];
-  accounts: AccountToCheck[];
-  /** Those of an account magpie serves first, and of these the most used. */
-  models: ModelToCheck[];
-  /** Newest first. */
+export interface LiveChecks {
   checks: Check[];
   running: boolean;
 }
 
-/**
- * One spelling for a model's name: `claude-opus-5-5` and `claude-opus-5.5`, with or without its release date and the
- * provider a relay names it by (`workbuddy/glm-5.3`).
- */
+/** `checks` is every one kept, newest first. */
+export interface ChecksAnswer extends LiveChecks {
+  detectors: DetectorInfo[];
+  clients: ClientInfo[];
+  accounts: AccountToCheck[];
+  models: ModelToCheck[];
+  habits: Record<string, number[]>;
+}
+
 export const spelled = (model: string): string =>
   model
     .toLowerCase()

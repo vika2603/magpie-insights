@@ -1,4 +1,4 @@
-// The model to check: the most used ones a click away, the rest in a list with a search.
+// The model to check.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ModelToCheck } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
@@ -8,7 +8,6 @@ import { matchItems, useActiveRow } from "../components/Popovers";
 import { imeKey } from "../components/Primitives";
 import { fmtCompact } from "../format";
 
-/** Models that have a chip of their own. */
 const CHIPS = 7;
 
 function AllModels({
@@ -85,13 +84,11 @@ export function CheckModels({
 }: {
   models: readonly ModelToCheck[];
   current: string;
-  /** What the latest check of a model came to, as a class; "" for one never checked. */
   toneOf: (model: string) => string;
   onPick: (model: string) => void;
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
-  // On a phone the chips are one strip, which alone scrolls to the model shown; the page stays where it is.
   useEffect(() => {
     const strip = stripRef.current;
     const on = strip?.querySelector<HTMLElement>(".ck-chip.on");
@@ -99,7 +96,6 @@ export function CheckModels({
     strip.scrollLeft = on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2;
   }, [current]);
   const top = models.slice(0, CHIPS).map((m) => m.model);
-  // One picked from the list takes the last chip, so the others stay where they are.
   const chips = !current || top.includes(current) ? top : [...top.slice(0, CHIPS - 1), current];
   return (
     <div className="ck-models" role="group" aria-label={t("Model")} ref={stripRef}>

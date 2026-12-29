@@ -1137,20 +1137,28 @@ export function createOps(options: OpsOptions): Ops {
     },
 
     // The checks of which model an account answers with; their view asks again while one runs.
-    checks: async () => ok(await checks.answer()),
+    checks: async ({ q }) => ok(q.get("live") ? checks.live() : await checks.answer()),
 
-    // Starts or stops a check, or downloads a detector's library: requests the reader asked for.
+    // Starts or stops a check, adds a round to one, or downloads a detector's library: requests the reader asked for.
     check: async (input) => {
       const act = arg(input, "checkAct");
       try {
         if (act === "stop") checks.stop();
         else if (act === "download") await checks.download(arg(input, "checkBy"));
+        else if (act === "more") await checks.more(arg(input, "checkId"));
+        else if (act === "client") await checks.nameClient(arg(input, "checkClient"), arg(input, "checkPath"));
         else
           await checks.start({
             detector: arg(input, "checkBy"),
             model: arg(input, "checkModel"),
             accounts: arg(input, "checkAccount").split("\n").filter(Boolean),
             reference: arg(input, "checkRef"),
+            efforts: arg(input, "checkEfforts")
+              .split(",")
+              .map((x) => (x === "default" ? "" : x)),
+            rounds: Number(arg(input, "checkRounds")),
+            parallel: Number(arg(input, "checkParallel")) || undefined,
+            api: arg(input, "checkVia") === "api",
           });
         return ok(await checks.answer());
       } catch (e) {

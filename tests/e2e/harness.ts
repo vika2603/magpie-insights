@@ -9,6 +9,7 @@ import { after, before } from "node:test";
 import { AnalysisTabStore } from "../../src/server/analysisTabs.ts";
 import { ConfigStore } from "../../src/server/config.ts";
 import { FingerprintChecks } from "../../src/server/fingerprint/checks.ts";
+import type { Clients } from "../../src/server/fingerprint/clients.ts";
 import type { Detector } from "../../src/server/fingerprint/detector.ts";
 import { LastSeen } from "../../src/server/lastSeen.ts";
 import { Ledger } from "../../src/server/ledger.ts";
@@ -36,6 +37,7 @@ const DETECTOR: Detector = {
   url: "",
   needsReference: false,
   requests: 3,
+  clients: true,
   library: async () => ({ builtAt: "2026-12-01T00:00:00Z", models: [] }),
   download: async () => {},
   knownAs: async (model) => model,
@@ -44,9 +46,20 @@ const DETECTOR: Detector = {
     verdict: "match",
     candidates: [{ model, name: model, confidence: 0.9 }],
     distance: null,
+    fit: 0.9,
     used: answers.length,
   }),
+  verdict: async () => "match",
 };
+
+/** Claude Code, found once its path is given; a check asks through the interface before. */
+let claudeBin = "";
+const NO_CLIENTS = {
+  list: async () => [{ id: "claude", bin: claudeBin, version: claudeBin && "2.0.0", named: Boolean(claudeBin) }],
+  name: async (_id: string, bin: string) => {
+    claudeBin = bin;
+  },
+} as unknown as Clients;
 
 function findChrome(): string {
   for (const p of CHROME_CANDIDATES) {
@@ -610,7 +623,7 @@ const setUp = async (): Promise<void> => {
       aiFile: path.join(tmpDir, "ai-threads.json"),
       lastSeen: new LastSeen(path.join(tmpDir, "last-seen.json")),
       tabs,
-      checks: new FingerprintChecks({ magpie, detectors: [DETECTOR] }),
+      checks: new FingerprintChecks({ magpie, detectors: [DETECTOR], clients: () => NO_CLIENTS }),
       review: new Review({
         file: "",
         magpie,

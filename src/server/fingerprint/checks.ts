@@ -1,31 +1,46 @@
-// Runs the checks the reader starts and keeps their results: sends a detector's questions to each account through
-// magpie, pinned to it, and has the detector read the answers. Nothing here runs unless the reader asks.
+// Runs the checks the reader starts and keeps their results.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { type Check, type ChecksAnswer, type ModelToCheck, spelled } from "../../shared/fingerprint.ts";
+import {
+  type AccountToCheck,
+  AUTO_ROUNDS,
+  type Candidate,
+  type Check,
+  type ChecksAnswer,
+  CLIENT_NAMES,
+  type ClientId,
+  clientOf,
+  type LiveChecks,
+  MAX_PARALLEL,
+  MAX_ROUNDS,
+  type ModelToCheck,
+  type Reading,
+  type Round,
+  spelled,
+} from "../../shared/fingerprint.ts";
 import { msg } from "../../shared/i18n.ts";
-import { type Magpie, TextError } from "../magpie.ts";
+import { ApiError, type Magpie, TextError } from "../magpie.ts";
 import { safeErrorMessage } from "../util.ts";
-import type { Answer, Detector } from "./detector.ts";
+import { type Clients, claudeSignIn } from "./clients.ts";
+import type { Answer, Detector, Question } from "./detector.ts";
 
 const MAX_CHECKS = 200;
-/** Requests under way at once to an account, and accounts checked at once. */
-const PARALLEL = 4;
-const ACCOUNTS_AT_ONCE = 3;
-/** A request is given up after this long: a relay may keep one open that it never answers. */
+const ACCOUNTS_AT_ONCE = 4;
+const PARALLEL = 3;
 const REQUEST_MINUTES = 4;
-/** An account that fails this often in a row is asked no more. */
 const MAX_FAILURES = 5;
-/** Vendors update models, so a trusted account's answers are asked for again after this long. */
+const MAX_ASKS = 3;
+const AUTO_MOST = 5;
+const AUTO_CLEAR = 3;
 const REFERENCE_MS = 7 * 86_400_000;
-/** Characters kept of what a model is saying. */
 const HEARD_CHARS = 120;
+const CANDIDATES = 5;
 
-/** A trusted account's answers, kept to compare others with. */
 interface Reference {
   detector: string;
   model: string;
+  effort: string;
   account: string;
   at: string;
   answers: Answer[];
@@ -34,51 +49,135 @@ interface Reference {
 interface Kept {
   checks: Check[];
   references: Reference[];
+  clients: Partial<Record<ClientId, string>>;
 }
+
+interface Hearing {
+  texts: Map<string, string>;
+  followed: string;
+  said: string;
+}
+
+type Send = <T>(task: () => Promise<T>) => Promise<T>;
+
+interface Run {
+  signal: AbortSignal;
+  sendTo(account: string): Send;
+  trusted: Map<string, Promise<Answer[]>>;
+  referenceAsked: string;
+  own: ReadonlySet<string>;
+}
+
+type Task = Pick<Run, "referenceAsked" | "own"> & { checks: Check[]; auto: boolean };
+
+const ownOf = (accounts: readonly AccountToCheck[]): ReadonlySet<string> =>
+  new Set(accounts.filter((a) => a.signedIn && !a.served).map((a) => a.pin));
 
 export interface ToCheck {
   detector: string;
   model: string;
-  /** Pins of the accounts to check. */
   accounts: string[];
-  /** The pin of the account to compare with, for a detector that needs one. */
   reference?: string;
+  efforts?: string[];
+  rounds?: number;
+  parallel?: number;
+  api?: boolean;
 }
+
+function gate(most: number): Send {
+  let free = most;
+  const waiting: (() => void)[] = [];
+  return async (task) => {
+    if (free > 0) free -= 1;
+    else await new Promise<void>((go) => waiting.push(go));
+    try {
+      return await task();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else free += 1;
+    }
+  };
+}
+
+const newRound = (requests: number): Round => ({ state: "waiting", ended: 0, requests, tokens: 0 });
+
+const mean = (values: number[]): number => values.reduce((sum, x) => sum + x, 0) / values.length;
+
+export async function together(detector: Detector, model: string, readings: Reading[]): Promise<Reading | undefined> {
+  const told = readings.filter((r) => r.fit !== null);
+  if (!told.length) return readings.at(-1);
+  const shares = new Map<string, Candidate>();
+  for (const { candidates } of told) {
+    for (const c of candidates) {
+      const had = shares.get(c.model)?.confidence ?? 0;
+      shares.set(c.model, { ...c, confidence: had + (c.confidence ?? 0) / told.length });
+    }
+  }
+  const sum = {
+    candidates: [...shares.values()].sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0)).slice(0, CANDIDATES),
+    distance: told[0].distance === null ? null : mean(told.map((r) => r.distance ?? 0)),
+    fit: mean(told.map((r) => r.fit ?? 0)),
+    used: told.reduce((n, r) => n + r.used, 0),
+  };
+  const verdict = await detector.verdict(model, sum);
+  return { ...sum, verdict: verdict === "differs" && told.length < AUTO_CLEAR ? "suspect" : verdict };
+}
+
+function settled({ rounds, reading }: Check): boolean {
+  if (rounds.length >= AUTO_MOST || rounds.at(-1)?.state !== "done") return true;
+  if (rounds.length < AUTO_CLEAR) return rounds.length === 1 && reading?.verdict === "match";
+  return reading?.verdict === "match" || reading?.verdict === "differs";
+}
+
+const passing = (e: unknown): boolean =>
+  !(e instanceof ApiError) || e.status >= 500 || e.status === 429 || e.status === 408;
 
 export class FingerprintChecks {
   private readonly file: string;
   private readonly magpie: Magpie;
   private readonly detectors: readonly Detector[];
   private readonly uses: () => ReadonlyMap<string, number>;
-  private kept: Kept = { checks: [], references: [] };
+  private readonly clients: Clients | null;
+  private readonly signIn: () => string[];
+  private kept: Kept = { checks: [], references: [], clients: {} };
   private stopper: AbortController | null = null;
+  private current: Check[] = [];
+  private readonly hearing = new Map<string, Hearing>();
 
-  /** `file` keeps the results; "" keeps them in memory only. `uses` tells how much each model was used lately. */
   constructor({
     file = "",
     magpie,
     detectors,
     uses = () => new Map(),
+    clients,
+    signIn = claudeSignIn,
   }: {
     file?: string;
     magpie: Magpie;
     detectors: readonly Detector[];
     uses?: () => ReadonlyMap<string, number>;
+    clients?: (named: Partial<Record<ClientId, string>>) => Clients;
+    signIn?: () => string[];
   }) {
     this.file = file;
     this.magpie = magpie;
     this.detectors = detectors;
     this.uses = uses;
-    if (!file) return;
+    this.signIn = signIn;
+    this.kept = this.load();
+    for (const c of this.kept.checks) if (c.state === "running") this.end(c, true);
+    this.clients = clients?.(this.kept.clients) ?? null;
+  }
+
+  private load(): Kept {
+    const none = { checks: [], references: [], clients: {} };
+    if (!this.file) return none;
     try {
-      const { checks, references } = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Kept>;
-      this.kept = {
-        // A check the service ended with never got its answers.
-        checks: (checks ?? []).map((c) => (c.state === "running" ? { ...c, state: "stopped", heard: undefined } : c)),
-        references: references ?? [],
-      };
+      const kept = { ...none, ...(JSON.parse(fs.readFileSync(this.file, "utf8")) as Partial<Kept>) };
+      return { ...kept, checks: kept.checks.filter((c) => c.rounds) };
     } catch {
-      // None kept yet, or a file that does not parse.
+      return none;
     }
   }
 
@@ -88,18 +187,23 @@ export class FingerprintChecks {
     const uses = this.uses();
     const reached = new Set<string>();
     for (const a of listed) {
-      for (const id of a.models) {
+      for (const { id, levels } of a.models) {
         const model = spelled(id);
-        const entry = models.get(model) ?? { model, asked: {}, detectors: [], uses: uses.get(model) ?? 0 };
-        // The first id wins where an account lists a model with and without its release date.
+        const entry = models.get(model) ?? { model, asked: {}, efforts: [], known: {}, uses: uses.get(model) ?? 0 };
         entry.asked[a.pin] ??= `${a.asks}/${id}`;
+        if (levels.length > entry.efforts.length) entry.efforts = levels;
         models.set(model, entry);
         if (a.served) reached.add(model);
       }
     }
     for (const entry of models.values()) {
-      for (const d of this.detectors) if (await d.knownAs(entry.model)) entry.detectors.push(d.id);
+      for (const d of this.detectors) {
+        const known = await d.knownAs(entry.model);
+        if (known) entry.known[d.id] = known;
+      }
     }
+    const signedIn = this.clients ? this.signIn() : [];
+    const habits = await Promise.all(this.detectors.map((d) => d.habitsOf?.() ?? {}));
     return {
       detectors: await Promise.all(
         this.detectors.map(async (d) => ({
@@ -108,18 +212,42 @@ export class FingerprintChecks {
           url: d.url,
           needsReference: d.needsReference,
           requests: d.requests,
+          clients: d.clients,
           ...(d.needsReference ? {} : { libraryAt: (await d.library())?.builtAt ?? null }),
         })),
       ),
-      accounts: listed.map(({ models: _, ...account }) => account),
+      clients: (await this.clients?.list()) ?? [],
+      accounts: listed.map(({ models: _, ...account }) => ({
+        ...account,
+        ...(account.asks === "claude" && signedIn.includes(account.name.toLowerCase())
+          ? { signedIn: true as const }
+          : {}),
+      })),
       models: [...models.values()].sort(
         (a, b) =>
           Number(reached.has(b.model)) - Number(reached.has(a.model)) ||
           b.uses - a.uses ||
           a.model.localeCompare(b.model),
       ),
-      checks: this.kept.checks,
+      habits: Object.assign({}, ...habits),
+      checks: this.kept.checks.map((c) => this.heard(c)),
       running: this.stopper !== null,
+    };
+  }
+
+  live(): LiveChecks {
+    return { checks: this.current.map((c) => this.heard(c)), running: this.stopper !== null };
+  }
+
+  private heard(check: Check): Check {
+    const hearing = this.hearing.get(check.id);
+    if (!hearing || check.state !== "running") return check;
+    const { texts, followed, said } = hearing;
+    const now = this.detector(check.detector).habits?.([...texts.values()]);
+    return {
+      ...check,
+      heard: `${said} ${texts.get(followed) ?? ""}`.replace(/\s+/g, " ").trim().slice(-HEARD_CHARS),
+      ...(now ? { habits: now.map((n, i) => n + (check.habits?.[i] ?? 0)) } : {}),
     };
   }
 
@@ -133,52 +261,114 @@ export class FingerprintChecks {
     return this.detector(id).download();
   }
 
+  async nameClient(id: string, bin: string): Promise<void> {
+    if (id !== "codex" && id !== "claude") throw new TextError(msg("There is no such agent"), {}, 400);
+    await this.clients?.name(id, bin.trim());
+    this.save();
+  }
+
   stop(): void {
     this.stopper?.abort();
   }
 
-  /**
-   * Starts a check of each account, and returns once they are listed as running. A library the detector needs and this
-   * computer lacks is downloaded first.
-   */
-  async start({ detector: id, model, accounts, reference = "" }: ToCheck): Promise<void> {
+  start({ detector: id, model, accounts, reference = "", ...how }: ToCheck): Promise<void> {
     const detector = this.detector(id);
-    if (this.stopper) throw new TextError(msg("A check is already running"), {}, 409);
-    const stopper = new AbortController();
-    this.stopper = stopper;
-    try {
+    const plan = Math.min(MAX_ROUNDS, Math.max(AUTO_ROUNDS, Math.floor(how.rounds || AUTO_ROUNDS)));
+    return this.begin(how.parallel, async () => {
       if (!detector.needsReference && !(await detector.library())) await detector.download();
-      const { models } = await this.answer();
+      const { models, accounts: listed } = await this.answer();
       const entry = models.find((m) => m.model === spelled(model));
-      if (!entry?.detectors.includes(id)) throw new TextError(msg("This detector does not know the model"), {}, 400);
+      if (!entry?.known[id]) throw new TextError(msg("This detector does not know the model"), {}, 400);
       const pins = accounts.filter((pin) => entry.asked[pin] && pin !== reference);
       if (!pins.length) throw new TextError(msg("Choose at least one account that has the model"), {}, 400);
       if (detector.needsReference && !entry.asked[reference])
         throw new TextError(msg("Choose an account to compare with"), {}, 400);
+      const efforts = [...new Set(how.efforts ?? [])].filter((x) => !x || entry.efforts.includes(x));
       const library = await detector.library();
+      const agent = detector.clients && !how.api ? clientOf(entry.model) : "";
+      const via = agent && (await this.has(agent)) ? agent : "api";
       const run = crypto.randomUUID();
       const at = new Date().toISOString();
-      const checks = pins.map(
-        (account): Check => ({
-          id: crypto.randomUUID(),
-          run,
-          at,
-          detector: id,
-          model: entry.model,
-          asked: entry.asked[account],
-          account,
-          ...(detector.needsReference ? { reference } : {}),
-          ...(library ? { libraryAt: library.builtAt } : {}),
-          state: "running",
-          ended: 0,
-          requests: detector.requests,
-          tokens: 0,
-        }),
+      const checks = pins.flatMap((account) =>
+        (efforts.length ? efforts : [""]).map(
+          (effort): Check => ({
+            id: crypto.randomUUID(),
+            run,
+            at,
+            detector: id,
+            model: entry.model,
+            asked: entry.asked[account],
+            account,
+            effort,
+            via,
+            plan,
+            ...(detector.needsReference ? { reference } : {}),
+            ...(library ? { libraryAt: library.builtAt } : {}),
+            state: "running",
+            rounds: Array.from({ length: plan || 1 }, () => newRound(detector.requests)),
+          }),
+        ),
       );
       this.kept.checks = [...checks, ...this.kept.checks].slice(0, MAX_CHECKS);
+      return { checks, referenceAsked: entry.asked[reference] ?? "", auto: plan === AUTO_ROUNDS, own: ownOf(listed) };
+    });
+  }
+
+  more(id: string): Promise<void> {
+    return this.begin(PARALLEL, async () => {
+      const check = this.kept.checks.find((c) => c.id === id);
+      if (!check) throw new TextError(msg("This check is no longer kept"), {}, 404);
+      const detector = this.detector(check.detector);
+      if ((await detector.library())?.builtAt !== check.libraryAt)
+        throw new TextError(msg("The library was updated since this check, so start a new one"), {}, 409);
+      if (check.via !== "api" && !(await this.has(check.via)))
+        throw new TextError(msg("{name} is not found on this computer"), { name: CLIENT_NAMES[check.via] }, 400);
+      const { reference = "" } = check;
+      const { models, accounts: listed } = await this.answer();
+      const asked = models.find((m) => m.model === check.model)?.asked[reference] ?? "";
+      if (reference && !asked) throw new TextError(msg("Choose an account to compare with"), {}, 400);
+      check.rounds.push(newRound(detector.requests));
+      check.state = "running";
+      check.at = new Date().toISOString();
+      delete check.error;
+      return { checks: [check], referenceAsked: asked, auto: false, own: ownOf(listed) };
+    });
+  }
+
+  private async has(agent: ClientId): Promise<boolean> {
+    return Boolean((await this.clients?.list())?.find((c) => c.id === agent)?.bin);
+  }
+
+  private async begin(parallel = PARALLEL, prepare: () => Promise<Task>): Promise<void> {
+    if (this.stopper) throw new TextError(msg("A check is already running"), {}, 409);
+    const stopper = new AbortController();
+    this.stopper = stopper;
+    try {
+      const { checks, referenceAsked, auto, own } = await prepare();
+      const most = Math.min(MAX_PARALLEL, Math.max(1, Math.floor(parallel) || PARALLEL));
+      const gates = new Map<string, Send>();
+      const run: Run = {
+        signal: stopper.signal,
+        referenceAsked,
+        own,
+        trusted: new Map(),
+        sendTo: (account) => {
+          const send = gates.get(account) ?? gate(most);
+          gates.set(account, send);
+          return send;
+        },
+      };
+      this.current = checks;
       this.save();
-      void this.runAll(detector, checks, entry.asked[reference], stopper.signal).finally(() => {
+      const inTurn = gate(ACCOUNTS_AT_ONCE);
+      const accounts = [...new Set(checks.map((c) => c.account))];
+      void Promise.all(
+        accounts.map((pin) =>
+          inTurn(() => Promise.all(checks.filter((c) => c.account === pin).map((c) => this.check(c, run, auto)))),
+        ),
+      ).finally(() => {
         this.stopper = null;
+        this.hearing.clear();
         this.save();
       });
     } catch (e) {
@@ -187,109 +377,182 @@ export class FingerprintChecks {
     }
   }
 
-  private async runAll(detector: Detector, checks: Check[], referenceAsked: string, signal: AbortSignal) {
-    let trusted: Promise<Answer[]> | undefined;
-    const checkOne = async (check: Check): Promise<void> => {
-      try {
-        // The first check asks the trusted account, and the others wait for its answers.
-        if (check.reference) await (trusted ??= this.referenceOf(detector, check, referenceAsked, signal));
-        const answers = await this.ask(detector, check, check.asked, check.account, signal);
-        check.reading = await detector.read(check.model, answers, await trusted);
-        check.state = "done";
-      } catch (e) {
-        check.state = signal.aborted ? "stopped" : "failed";
-        if (!signal.aborted) check.error = safeErrorMessage(e);
-      }
-      delete check.heard;
-      this.save();
-    };
-    const waiting = [...checks];
-    const worker = async (): Promise<void> => {
-      for (let check = waiting.shift(); check; check = waiting.shift()) await checkOne(check);
-    };
-    await Promise.all(Array.from({ length: ACCOUNTS_AT_ONCE }, worker));
+  private async check(check: Check, run: Run, auto: boolean): Promise<void> {
+    const detector = this.detector(check.detector);
+    this.hearing.set(check.id, { texts: new Map(), followed: "", said: "" });
+    await Promise.all(
+      check.rounds.filter((r) => r.state === "waiting").map((r) => this.round(detector, check, r, run)),
+    );
+    while (auto && !run.signal.aborted && !settled(check)) {
+      const next = newRound(detector.requests);
+      check.rounds.push(next);
+      await this.round(detector, check, next, run);
+    }
+    this.end(check, run.signal.aborted);
+    this.save();
   }
 
-  private async referenceOf(detector: Detector, check: Check, asked: string, signal: AbortSignal): Promise<Answer[]> {
-    const { model, reference: account = "" } = check;
-    const same = (r: Reference) => r.detector === detector.id && r.model === model && r.account === account;
+  private end(check: Check, stopped: boolean): void {
+    for (const r of check.rounds) if (r.state === "running" || r.state === "waiting") r.state = "stopped";
+    delete check.leads;
+    if (check.reading) check.state = "done";
+    else check.state = stopped ? "stopped" : "failed";
+    const failed = check.rounds.findLast((r) => r.error);
+    if (check.state === "failed" && failed) check.error = failed.error;
+  }
+
+  private async round(detector: Detector, check: Check, round: Round, run: Run): Promise<void> {
+    round.state = "running";
+    try {
+      const trusted = check.reference ? await this.referenceOf(detector, check, round, run) : undefined;
+      const answers = await this.ask(detector, check, round, check.asked, check.account, run);
+      round.reading = await detector.read(check.model, answers, trusted);
+      round.state = "done";
+    } catch (e) {
+      round.state = run.signal.aborted ? "stopped" : "failed";
+      if (!run.signal.aborted) round.error = safeErrorMessage(e);
+    }
+    const readings = check.rounds.flatMap((r) => r.reading ?? []);
+    if (readings.length) check.reading = await together(detector, check.model, readings);
+    this.save();
+  }
+
+  private referenceOf(detector: Detector, check: Check, round: Round, run: Run): Promise<Answer[]> {
+    const { model, effort, reference: account = "" } = check;
+    const asked = run.trusted.get(effort);
+    if (asked) return asked;
+    const same = (r: Reference) =>
+      r.detector === detector.id && r.model === model && r.effort === effort && r.account === account;
     const had = this.kept.references.find(same);
-    if (had && Date.now() - Date.parse(had.at) < REFERENCE_MS) return had.answers;
-    // The check that needs them counts their requests as its own.
-    check.requests += detector.requests;
-    const answers = await this.ask(detector, check, asked, account, signal);
-    const taken = { detector: detector.id, model, account, at: new Date().toISOString(), answers };
-    this.kept.references = [taken, ...this.kept.references.filter((r) => !same(r))];
-    return answers;
+    if (had && Date.now() - Date.parse(had.at) < REFERENCE_MS) return Promise.resolve(had.answers);
+    round.requests += detector.requests;
+    const taken = this.ask(detector, check, round, run.referenceAsked, account, run).then((answers) => {
+      const kept = { detector: detector.id, model, effort, account, at: new Date().toISOString(), answers };
+      this.kept.references = [kept, ...this.kept.references.filter((r) => !same(r))];
+      return answers;
+    });
+    run.trusted.set(effort, taken);
+    return taken;
   }
 
-  /**
-   * The account's answers to a detector's questions, `check` following how far they are; throws when it gave none, or
-   * once the check is stopped.
-   */
   private async ask(
     detector: Detector,
     check: Check,
+    round: Round,
     model: string,
     account: string,
-    signal: AbortSignal,
+    { signal, sendTo, own: signedIn }: Run,
   ): Promise<Answer[]> {
-    const questions = detector.questions();
+    const send = sendTo(account);
     const answers: Answer[] = [];
-    let next = 0;
+    const own = account === check.account;
     let failures = 0;
     let failure: unknown = null;
-    // Of the answers that come at once, one is followed until it ends, so that they do not mix.
-    let said = "";
-    let followed = "";
-    const hear = (text: string) => {
-      check.heard = `${said} ${text}`.replace(/\s+/g, " ").trim().slice(-HEARD_CHARS);
-    };
-    const onEnd = (tokens: number) => {
-      check.ended += 1;
-      check.tokens += tokens;
-    };
-    const worker = async (): Promise<void> => {
-      while (next < questions.length && failures < MAX_FAILURES && !signal.aborted) {
-        const question = questions[next++];
-        const { system, prompt, maxTokens, temperature } = question;
-        const late = AbortSignal.timeout(REQUEST_MINUTES * 60_000);
-        let soFar = "";
-        try {
-          const { text, usage } = await this.magpie.chatStream({
-            model,
-            account,
-            maxTokens,
-            temperature,
-            signal: AbortSignal.any([signal, late]),
-            onDelta: (delta) => {
-              soFar += delta;
-              followed ||= question.id;
-              if (followed === question.id) hear(soFar);
-            },
-            messages: [
-              ...(system ? [{ role: "system" as const, content: system }] : []),
-              { role: "user", content: prompt },
-            ],
-          });
-          answers.push({ question, text });
-          failures = 0;
-          onEnd((usage?.prompt_tokens ?? 0) + (usage?.completion_tokens ?? 0));
-        } catch (e) {
-          failure = late.aborted ? new TextError(msg("No answer within {n} minutes"), { n: REQUEST_MINUTES }) : e;
-          failures += 1;
-          onEnd(0);
-        }
-        if (followed === question.id) {
-          said = check.heard ?? "";
-          followed = "";
-        }
+
+    const askOnce = async (question: Question, last: boolean): Promise<boolean> => {
+      if (signal.aborted || failures >= MAX_FAILURES) return false;
+      const late = AbortSignal.timeout(REQUEST_MINUTES * 60_000);
+      const key = crypto.randomUUID();
+      try {
+        const { text, tokens } = await this.send(
+          check,
+          question,
+          model,
+          account,
+          check.via === "claude" && signedIn.has(account),
+          AbortSignal.any([signal, late]),
+          (d) => {
+            if (own) this.hear(check.id, key, d);
+          },
+        );
+        failures = 0;
+        round.tokens += tokens;
+        const answer = { question, text };
+        if (detector.usable && !detector.usable(answer) && !last) return true;
+        answers.push(answer);
+        if (own) await this.count(detector, check, answers, text);
+        return false;
+      } catch (e) {
+        failure = late.aborted ? new TextError(msg("No answer within {n} minutes"), { n: REQUEST_MINUTES }) : e;
+        failures += 1;
+        return Boolean(detector.usable) && !last && passing(e);
+      } finally {
+        round.ended += 1;
+        this.unhear(check.id, key);
       }
     };
-    await Promise.all(Array.from({ length: PARALLEL }, worker));
+
+    await Promise.all(
+      detector.questions().map(async (question) => {
+        for (let n = 1; await send(() => askOnce(question, n === MAX_ASKS)); n++) round.requests += 1;
+      }),
+    );
     signal.throwIfAborted();
     if (!answers.length) throw failure;
     return answers;
+  }
+
+  private async send(
+    check: Check,
+    question: Question,
+    model: string,
+    account: string,
+    own: boolean,
+    signal: AbortSignal,
+    onDelta: (text: string) => void,
+  ): Promise<{ text: string; tokens: number }> {
+    const { effort, via } = check;
+    if (via === "api" || !this.clients) {
+      const { text, usage } = await this.magpie.chatStream({
+        model,
+        account,
+        effort,
+        maxTokens: question.maxTokens,
+        temperature: question.temperature,
+        signal,
+        messages: [
+          ...(question.system ? [{ role: "system" as const, content: question.system }] : []),
+          { role: "user", content: question.prompt },
+        ],
+        onDelta,
+      });
+      return { text, tokens: (usage?.prompt_tokens ?? 0) + (usage?.completion_tokens ?? 0) };
+    }
+    const { base, key, remote } = this.magpie;
+    const [provider] = model.split("/", 1);
+    return this.clients.ask(via, {
+      model: provider === via || own ? model.slice(provider.length + 1) : model,
+      prompt: question.prompt,
+      effort,
+      magpie: own ? null : { base, key: remote ? key : "", account },
+      signal,
+      onDelta,
+    });
+  }
+
+  private async count(detector: Detector, check: Check, answers: Answer[], text: string): Promise<void> {
+    const habits = detector.habits?.([text]);
+    if (!habits) return;
+    check.habits = habits.map((n, i) => n + (check.habits?.[i] ?? 0));
+    const first = (await detector.read(check.model, [...answers])).candidates[0];
+    if (first) check.leads = first.name;
+  }
+
+  private hear(id: string, key: string, delta: string): void {
+    const hearing = this.hearing.get(id);
+    if (!hearing) return;
+    hearing.texts.set(key, (hearing.texts.get(key) ?? "") + delta);
+    hearing.followed ||= key;
+  }
+
+  private unhear(id: string, key: string): void {
+    const hearing = this.hearing.get(id);
+    if (!hearing) return;
+    if (hearing.followed === key) {
+      hearing.said = `${hearing.said} ${hearing.texts.get(key) ?? ""}`.slice(-HEARD_CHARS);
+      hearing.followed = "";
+    }
+    hearing.texts.delete(key);
   }
 
   private save(): void {

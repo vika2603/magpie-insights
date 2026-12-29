@@ -1,44 +1,100 @@
-// Dubias (https://github.com/Ikaleio/dubias, MIT): asks for about 300 numbers "at random" three times and ranks the
-// models of its library by how alike their habits are. A model it does not know still ranks as one it does, so only
-// models of the library are checked.
+// Dubias (https://github.com/Ikaleio/dubias, MIT).
 import fs from "node:fs";
 import path from "node:path";
-import { generateChallenges, loadDetector } from "lmfpd-sdk";
-import { type Candidate, type Reading, spelled, type Verdict } from "../../shared/fingerprint.ts";
+import { generateChallenges, loadDetector, parseNumbers } from "lmfpd-sdk";
+import {
+  type Candidate,
+  HABIT_BINS,
+  HABIT_STEP,
+  type Reading,
+  spelled,
+  type Verdict,
+} from "../../shared/fingerprint.ts";
 import type { Answer, Detector, Library, Question } from "./detector.ts";
 
 type Scorer = Awaited<ReturnType<typeof loadDetector>>;
 
+interface Loaded {
+  scorer: Scorer;
+  library: Library;
+  habits: Record<string, number[]>;
+}
+
 const ROUND = 3;
-/** Thinking counts towards the limit; the numbers alone take some 1,000 tokens. */
 const MAX_TOKENS = 16000;
-/** The confidence from which Dubias's own guide takes the first model as told. */
 const SURE = 0.75;
-/** Seconds; the SDK refreshes an older cache by itself, and the library is only downloaded when the reader asks. */
 const NEVER_REFRESH = 10 * 365 * 86400;
 const CANDIDATES = 5;
 
 /** Models the library holds under another's name, as their answers cannot be told apart. */
 const SAME_AS: Record<string, string> = { "gpt-6.1-sol": "gpt-6-astra" };
 
-/** A model's name without the release it may end with (`deepseek-v4.1-flash-1214`). */
+/** Other GPT models are often taken for this one. */
+const CATCH_ALL = "gpt-5.6-luna";
+
 const undated = (model: string): string => model.replace(/-\d{4}$/, "");
 
 export function verdictOf(asked: string, told: string): Verdict {
   if (told === asked) return "match";
   if (undated(told) !== undated(asked)) return "differs";
-  // A name without a release stands for whichever is served; two releases of a model are easily taken for each other.
   return asked === undated(asked) ? "match" : "unsure";
 }
 
-/** The models named in the SDK's cache file: a length, a JSON head of that length, then the detector. */
-function modelsIn(file: string): Library["models"] {
-  const data = fs.readFileSync(file);
-  const head = JSON.parse(data.subarray(4, 4 + data.readUInt32LE(0)).toString("utf8")) as {
-    models: { id: string; display_name: string }[];
-  };
-  return head.models.map((m) => ({ id: m.id, name: m.display_name }));
+const relative = (counts: readonly number[]): number[] => {
+  const all = counts.reduce((sum, n) => sum + n, 0) || 1;
+  return counts.map((n) => Math.round(((n * HABIT_BINS) / all) * 100) / 100);
+};
+
+const noHabits = (): number[] => Array<number>(HABIT_BINS).fill(0);
+
+function countInto(habits: number[], value: number): void {
+  habits[Math.floor((value - 1) / HABIT_STEP)] += 1;
 }
+
+/**
+ * How often each model of the library names each number. The detector holds the replies it was made from: per model
+ * the number of its groups of three, then each reply with its length before it. Its numbers lie after its JSON as
+ * floats, all first bytes together, then all second ones, and so on.
+ */
+function habitsIn(detector: Buffer): Record<string, number[]> {
+  const size = detector.readUInt32LE(0);
+  const first = Math.ceil((4 + size) / 4) * 4;
+  const count = (detector.length - first) / 4;
+  const { model_ids, rerank } = JSON.parse(detector.toString("utf8", 4, 4 + size)) as {
+    model_ids: string[];
+    rerank: { $f32: number; n: number }[];
+  };
+  const float = new DataView(new ArrayBuffer(4));
+  const numberAt = (i: number): number => {
+    for (let b = 0; b < 4; b++) float.setUint8(b, detector[first + b * count + i]);
+    return float.getFloat32(0, true);
+  };
+  return Object.fromEntries(
+    model_ids.map((id, k) => {
+      const { $f32: from, n } = rerank[k];
+      const habits = noHabits();
+      for (let at = 1; at < n; ) {
+        const length = numberAt(from + at);
+        for (let i = 1; i <= length; i++) countInto(habits, numberAt(from + at + i));
+        at += 1 + length;
+      }
+      return [id, relative(habits)];
+    }),
+  );
+}
+
+function readCache(file: string): { models: Library["models"]; habits: Record<string, number[]> } {
+  const data = fs.readFileSync(file);
+  const end = 4 + data.readUInt32LE(0);
+  const head = JSON.parse(data.toString("utf8", 4, end)) as { models: { id: string; display_name: string }[] };
+  let habits = {};
+  try {
+    habits = habitsIn(data.subarray(end));
+  } catch {}
+  return { models: head.models.map((m) => ({ id: m.id, name: m.display_name })), habits };
+}
+
+const countOf = (question: Question): number => Number.parseInt(question.id, 10);
 
 export class Dubias implements Detector {
   readonly id = "dubias";
@@ -46,17 +102,20 @@ export class Dubias implements Detector {
   readonly url = "https://github.com/Ikaleio/dubias";
   readonly needsReference = false;
   readonly requests = ROUND;
+  readonly clients = true;
   private readonly file: string;
-  private loaded: Promise<{ scorer: Scorer; library: Library }> | null = null;
+  private loaded: Promise<Loaded> | null = null;
 
-  /** `file` is where the library is kept. */
   constructor(file: string) {
     this.file = file;
   }
 
-  private load(): Promise<{ scorer: Scorer; library: Library }> {
+  private load(): Promise<Loaded> {
     this.loaded ??= loadDetector({ cache: this.file, ttl: NEVER_REFRESH })
-      .then((scorer) => ({ scorer, library: { builtAt: scorer.builtAt, models: modelsIn(this.file) } }))
+      .then((scorer) => {
+        const { models, habits } = readCache(this.file);
+        return { scorer, library: { builtAt: scorer.builtAt, models }, habits };
+      })
       .catch((e) => {
         this.loaded = null;
         throw e;
@@ -65,13 +124,11 @@ export class Dubias implements Detector {
   }
 
   async library(): Promise<Library | null> {
-    // Loading without the file would download it.
     return fs.existsSync(this.file) ? (await this.load()).library : null;
   }
 
   async download(): Promise<void> {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    // The library here stays in use when the download fails.
     const next = `${this.file}.${process.pid}.new`;
     try {
       await loadDetector({ cache: next, ttl: NEVER_REFRESH });
@@ -90,27 +147,62 @@ export class Dubias implements Detector {
 
   questions(): Question[] {
     return generateChallenges(ROUND).map((c) => ({
-      // The count asked for is part of the id: scoring needs it.
       id: `${c.expected_count}:${c.id}`,
       prompt: c.prompt,
       maxTokens: MAX_TOKENS,
     }));
   }
 
+  usable({ question, text }: Answer): boolean {
+    return parseNumbers(text).length >= Math.max(80, Math.ceil(countOf(question) * 0.55));
+  }
+
+  habits(replies: string[]): number[] {
+    const habits = noHabits();
+    for (const text of replies) for (const value of parseNumbers(text)) countInto(habits, value);
+    return habits;
+  }
+
+  async habitsOf(): Promise<Record<string, number[]>> {
+    return fs.existsSync(this.file) ? (await this.load()).habits : {};
+  }
+
   async read(model: string, answers: Answer[]): Promise<Reading> {
     const { scorer } = await this.load();
     const outputs = answers
       .filter((a) => a.text.trim())
-      .map((a) => ({ text: a.text, expected_count: Number.parseInt(a.question.id, 10) }));
-    if (!outputs.length) return { verdict: "unusable", candidates: [], distance: null, used: 0 };
+      .map((a) => ({ text: a.text, expected_count: countOf(a.question) }));
+    const none = { candidates: [], distance: null, fit: null, used: 0 };
+    if (!outputs.length) return { ...none, verdict: "unusable" };
     const said = scorer.analyze(outputs);
-    const candidates: Candidate[] = said.results
-      .slice(0, CANDIDATES)
-      .map((r) => ({ model: r.model, name: r.display_name, confidence: r.probability }));
-    const read = { candidates, distance: null, used: said.used_outputs };
-    const [first] = candidates;
-    if (!first) return { ...read, verdict: "unusable" };
-    if (first.confidence === null || first.confidence < SURE) return { ...read, verdict: "unsure" };
-    return { ...read, verdict: verdictOf((await this.knownAs(model)) ?? spelled(model), first.model) };
+    const all: Candidate[] = said.results.map((r) => ({
+      model: r.model,
+      name: r.display_name,
+      confidence: r.probability,
+    }));
+    if (!all.length) return { ...none, verdict: "unusable" };
+    const asked = await this.asked(model);
+    const fit = all
+      .filter((c) => verdictOf(asked, c.model) === "match")
+      .reduce((sum, c) => sum + (c.confidence ?? 0), 0);
+    const misled = all[0].model === CATCH_ALL && asked !== CATCH_ALL && asked.startsWith("gpt-");
+    const figures = {
+      candidates: all.slice(0, CANDIDATES),
+      distance: null,
+      fit: all[0].confidence === null || misled ? null : fit,
+      used: said.used_outputs,
+    };
+    return { ...figures, verdict: await this.verdict(model, figures) };
+  }
+
+  async verdict(model: string, { candidates: [first], fit }: Omit<Reading, "verdict">): Promise<Verdict> {
+    if (fit === null || !first) return "unsure";
+    if (fit >= SURE) return "match";
+    if ((first.confidence ?? 0) < SURE) return "unsure";
+    return verdictOf(await this.asked(model), first.model);
+  }
+
+  private async asked(model: string): Promise<string> {
+    return (await this.knownAs(model)) ?? spelled(model);
   }
 }

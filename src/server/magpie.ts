@@ -419,6 +419,8 @@ const DRAW_TIMEOUT_MS = 300_000;
 /** A model of /v1/models as the assistant uses it. */
 export interface ModelEntry {
   id: string;
+  /** Its provider's id; "" when the listing names none. */
+  provider: string;
   /** Whether it reads images (readsImages). */
   images: boolean;
   /** Tokens of its window; 0 when the listing names none. */
@@ -456,6 +458,7 @@ export function modelEntryOf(raw: unknown): ModelEntry | null {
   const levels = [...new Set(flat.length ? flat : named(m.supported_reasoning_levels))];
   return {
     id,
+    provider: typeof m.owned_by === "string" ? m.owned_by : "",
     images: readsImages(m),
     window,
     maxOutput,
@@ -956,23 +959,32 @@ export class Magpie {
   }
 
   /** The accounts and upstream keys with every model each can be asked for, offered to agents or not. */
-  async accountModels(): Promise<(AccountToCheck & { models: string[] })[]> {
-    const [{ data }, offered] = await Promise.all([
-      this.get<{ data?: (AccountRecord & { models?: string[] | null })[] | null }>(
-        "accounts?models=1",
+  async accountModels(): Promise<(AccountToCheck & { models: { id: string; levels: string[] }[] })[]> {
+    const list = (models: "full" | "1") =>
+      this.get<{ data?: (AccountRecord & { models?: unknown[] | null })[] | null }>(
+        `accounts?models=${models}`,
         SOURCES.accounts,
-      ),
-      this.models().catch(() => null),
-    ]);
-    // The accounts' list names no provider magpie refuses to serve; its models' list leaves them out.
-    const served = (provider: string) => !offered || offered.some((id) => id.startsWith(`${provider}/`));
+      );
+    const [full, offered] = await Promise.all([list("full"), this.modelList().catch(() => null)]);
+    // An older magpie knows no `full` and answers without models; `1` gives their ids alone.
+    const { data } = full.data?.some((a) => a.models?.length) ? full : await list("1");
+    // The accounts' list does not tell which providers magpie refuses to serve; its models' list leaves them out.
+    const served = (provider: string) =>
+      !offered || offered.some((m) => (m.provider || m.id.split("/")[0]) === provider);
     return (data ?? []).flatMap(({ pin, provider, providerName, kind, id, user, label, on, models }) => {
       if (!pin || !provider || !models?.length) return [];
       const own = (kind === "key" ? id : user) || id || "";
       const name = (kind === "key" && label) || own;
       const account = `${provider}/${own}`;
       const shown = { pin, provider: providerName || provider, account, name, asks: provider };
-      return [{ ...shown, on: on !== false, served: served(provider), models }];
+      const prefix = `${provider}/`;
+      const each = models.flatMap((m) => {
+        if (typeof m === "string") return [{ id: m, levels: [] }];
+        const entry = modelEntryOf(m);
+        if (!entry) return [];
+        return [{ id: entry.id.startsWith(prefix) ? entry.id.slice(prefix.length) : entry.id, levels: entry.levels }];
+      });
+      return [{ ...shown, on: on !== false, served: served(provider), models: each }];
     });
   }
 

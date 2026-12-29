@@ -604,8 +604,17 @@ export function makeStubMagpie(rows: RawRequestRow[]): Magpie {
         served: true,
       };
       return [
-        { ...relay, pin: "relay/1f2e3d4c", models: ["claude/claude-opus-5-5", ...RELAYED] },
-        { ...own, name: "acct-alpha@example.com", pin: "claude/alpha", models: ["claude-opus-5-5"] },
+        {
+          ...relay,
+          pin: "relay/1f2e3d4c",
+          models: ["claude/claude-opus-5-5", ...RELAYED].map((id) => ({ id, levels: ["low", "high"] })),
+        },
+        {
+          ...own,
+          name: "acct-alpha@example.com",
+          pin: "claude/alpha",
+          models: [{ id: "claude-opus-5-5", levels: ["low", "high"] }],
+        },
       ];
     },
     async accounts() {

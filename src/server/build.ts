@@ -173,7 +173,9 @@ export async function build(
       });
       break;
     case "checks":
-      data = checks ? await checks.answer() : { detectors: [], accounts: [], models: [], checks: [], running: false };
+      data = checks
+        ? await checks.answer()
+        : { detectors: [], clients: [], accounts: [], models: [], habits: {}, checks: [], running: false };
       break;
     case "ai":
       data = await aiView(ctx, aiStore, {

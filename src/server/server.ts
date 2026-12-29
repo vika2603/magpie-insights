@@ -252,7 +252,20 @@ const NAV_OPS: NavOp[] = [
   },
   {
     ai: false,
-    params: ["checkAct", "checkBy", "checkModel", "checkAccount", "checkRef"],
+    params: [
+      "checkAct",
+      "checkId",
+      "checkBy",
+      "checkModel",
+      "checkAccount",
+      "checkRef",
+      "checkEfforts",
+      "checkRounds",
+      "checkParallel",
+      "checkVia",
+      "checkClient",
+      "checkPath",
+    ],
     when: (q) => q.has("checkAct"),
     run: async (ops, q) => {
       await ops.table.check({ q });

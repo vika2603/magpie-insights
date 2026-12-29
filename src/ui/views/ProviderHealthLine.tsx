@@ -3,7 +3,6 @@ import { t } from "../../shared/i18n";
 import type { ProviderHealth } from "../../shared/views";
 import { fmtAgo, fmtCount, fmtMs, fmtPct } from "../format";
 
-/** A share under this is marked. */
 const GOOD_SHARE = 0.95;
 
 export function ProviderHealthLine({ health: h, named = false }: { health: ProviderHealth; named?: boolean }) {

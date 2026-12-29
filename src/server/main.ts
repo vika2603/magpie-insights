@@ -9,6 +9,7 @@ import { AnalysisTabStore } from "./analysisTabs.ts";
 import { ConfigStore } from "./config.ts";
 import { ConfigHistory, configHistory, setConfigHistory } from "./configHistory.ts";
 import { FingerprintChecks } from "./fingerprint/checks.ts";
+import { Clients } from "./fingerprint/clients.ts";
 import { Dubias } from "./fingerprint/dubias.ts";
 import { OneWord } from "./fingerprint/oneWord.ts";
 import { modelUses } from "./fingerprint/uses.ts";
@@ -112,6 +113,7 @@ function main(): void {
       magpie,
       detectors,
       uses: () => modelUses(ledger),
+      clients: (named) => new Clients({ folder: path.join(cacheDir(), "model-check"), named }),
     });
   let checks = makeChecks(eff.url);
   const server = createServer({

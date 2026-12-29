@@ -31,7 +31,7 @@ export function registerChecksTests(): void {
       ])`),
       [
         ["Relay", true],
-        ["Claude · off in magpie", false],
+        ["Claude", false],
       ],
     );
     assert.equal(await evalIn(`document.querySelector(".ck-past")`), null);
@@ -48,12 +48,12 @@ export function registerChecksTests(): void {
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ck-tile .ck-verdict.match"))`));
     assert.deepEqual(
       await evalIn(`[
-        document.querySelector(".ck-tile .ck-ring .n").textContent,
+        document.querySelector(".ck-tile .ck-score b").textContent,
         document.querySelector(".ck-heard"),
-        document.querySelectorAll(".ck-past li").length,
+        document.querySelectorAll(".ck-past > li").length,
         document.querySelector(".ck-go .cfg-btn-pri").textContent,
       ]`),
-      ["90%", null, 1, "Check again"],
+      ["90", null, 1, "Check"],
     );
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
@@ -74,6 +74,29 @@ export function registerChecksTests(): void {
     await waitFor(async () => (await chosen()) === "qwen4-max");
     assert.deepEqual(await chips(), [...before.slice(0, -1), "qwen4-max"]);
     assert.equal(await evalIn(`document.querySelector(".ck-all")`), null);
+    assert.deepEqual([...pageErrors, ...consoleErrors], []);
+  });
+
+  test("model checks: a missing agent is told of before a check, and found once its path is given", async () => {
+    clearErrors();
+    await open();
+    const button = () => evalIn<string>(`document.querySelector(".ck-find").textContent`);
+    assert.equal(await button(), "Claude Code not found · Set up");
+    await evalIn(`document.querySelector(".ck-find").click()`);
+    await waitFor(() => evalIn<boolean>(`document.activeElement?.closest(".ck-path") !== null`));
+    await cdp?.send("Input.insertText", { text: "/opt/claude" }, pageSession);
+    await evalIn(`document.querySelector(".ck-path button").click()`);
+    await waitFor(async () => (await button()) === "");
+    assert.deepEqual([...pageErrors, ...consoleErrors], []);
+  });
+
+  test("model checks: a round is added with the plus, and each effort picked has a tile", async () => {
+    clearErrors();
+    await open();
+    await evalIn(`document.querySelector(".ck-more-round").click()`);
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-tile .ck-rounds .ck-dot.match").length === 2`));
+    await evalIn(`[...document.querySelectorAll(".ck-efforts button")].find((x) => x.textContent === "low").click()`);
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-tile").length === 4`));
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 

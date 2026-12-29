@@ -6,7 +6,6 @@ import { group, select } from "../stats.ts";
 
 const DAYS = 30;
 
-/** Requests of the last 30 days by the model that answered, in the spelling of `spelled`. */
 export function modelUses(ledger: Ledger): Map<string, number> {
   const now = Date.now();
   const win = { start: now - DAYS * DAY, end: now };
