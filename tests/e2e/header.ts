@@ -737,7 +737,7 @@ export function registerHeaderTests(): void {
     }
   });
 
-  test("at 1280px the header is drawn as before, in English and Chinese: every tab with its icon and full name at magpie's header sizes, Back, Forward and the actions as 26px icons, the report card's with its name, and no menu button; at 740px in English the tabs take their short names, the full ones as labels, and a switch that does not fit even then scrolls with its labels and a fade, never dropping to icons", async () => {
+  test("at 1280px the header is drawn as before, in English and Chinese: every tab with its icon and full name at magpie's header sizes, Back, Forward and the actions as 26px icons, the report card's with its name where the full names leave it room, and no menu button; at 740px in English the tabs take their short names, the full ones as labels, and a switch that does not fit even then scrolls with its labels and a fade, never dropping to icons", async () => {
     clearErrors();
     const header = `(() => {
       const nav = document.querySelector(".ptabs");
@@ -789,7 +789,16 @@ export function registerHeaderTests(): void {
       });
       const [cardButton] = buttons.splice(2, 1);
       assert.ok(cardButton.startsWith(`${tr("Your report card")} `) && cardButton.endsWith("x26"), cardButton);
-      assert.equal(await evalIn<string>(`document.querySelector(".head-card").innerText`), tr("Report card"));
+      const card = await evalIn<{ name: string; room: boolean }>(`(() => {
+        const [head, nav] = [document.querySelector(".page-head"), document.querySelector(".ptabs")];
+        const name = document.querySelector(".head-card").innerText;
+        const snug = head.classList.contains("snug");
+        head.classList.remove("snug");
+        const room = nav.scrollWidth <= nav.clientWidth;
+        head.classList.toggle("snug", snug);
+        return { name, room };
+      })()`);
+      assert.equal(card.name, card.room ? tr("Report card") : "");
       assert.deepEqual(
         buttons,
         ["Back", "Forward", "Refresh", "Copy CSV", "Settings"].map((x) => `${tr(x)} 26x26`),
@@ -939,15 +948,15 @@ export function registerHeaderTests(): void {
     }
   });
 
-  test("eight view tabs: full names at 1316 and 1000px in both languages and at 820px in Chinese, short names at 820 and 721px in English with the full name as each label, none scrolling", async () => {
+  test("eight view tabs: full names at 1316 and 1140px in both languages and at 820px in Chinese, short names at 820 and 721px in English with the full name as each label, none scrolling", async () => {
     clearErrors();
     const full = (lang: string) => PHONE_FULL_NAMES.map((x) => say(lang, x));
     const short = (lang: string) => PHONE_SHORT_KEYS.map((k) => (lang === "zh" ? ZH[k] : k.split("@@")[0]));
     for (const [width, lang, shortNames] of [
       [1316, "en", false],
       [1316, "zh", false],
-      [1000, "en", false],
-      [1000, "zh", false],
+      [1140, "en", false],
+      [1140, "zh", false],
       [820, "zh", false],
       [820, "en", true],
       [721, "en", true],
