@@ -4,13 +4,14 @@
 // user's words, by pages of messages, by one text or by words looked for, each answer within a size.
 import { msg, t } from "../../shared/i18n.ts";
 import type { NoContentReason } from "../../shared/requestContent.ts";
+import { SUMMARY_NAME } from "../../shared/session.ts";
 import { type ArchivedCall, answerIn, archivedCalls, callOf, type NoCall } from "../archive.ts";
 import type { RowTable } from "../ledger.ts";
 import { currentNames } from "../lookup.ts";
 import { addedTo, lengthOf, type Message, messagesOf, paramsOf, systemOf, toolsOf } from "../requestOutline.ts";
 import type { Said } from "../sessions/exchange.ts";
 import { partOf } from "../sessions/parts.ts";
-import { leadOf, usersWords } from "../sessions/unnamed.ts";
+import { askedIn, leadOf } from "../sessions/unnamed.ts";
 import type { SessionReader } from "../sessions.ts";
 import { DIMENSIONS, isRequest, select } from "../stats.ts";
 import { maskKeys, round } from "../util.ts";
@@ -100,10 +101,10 @@ function startAt(parts: readonly Placed[], from: string, messages: number): numb
   return k < 0 ? parts.length : k;
 }
 
-/** The user's own words among the parts, without what the agent put in their place. */
+/** What the user, or another agent in the user's place, asked among the parts, without what the agent put there. */
 const usersTexts = (parts: readonly Placed[]): Placed[] =>
   parts.flatMap((p) => {
-    const text = usersWords(p.said);
+    const text = askedIn(p.said);
     return text ? [{ ...p, said: { ...p.said, text } }] : [];
   });
 
@@ -113,6 +114,7 @@ function entryOf(p: Placed, limit: number, whole = true): Entry {
   return {
     ref: refOf(p),
     ...(whole ? { role: p.said.role, kind: p.said.kind, ...(p.said.name ? { name: p.said.name } : {}) } : {}),
+    ...(p.said.by ? { from: `agent ${p.said.by}, not the user` } : {}),
     text: cut?.text ?? "",
     ...(cut?.cut ? { charsLeftOut: cut.cut } : {}),
   };
@@ -172,6 +174,8 @@ async function outline(o: Opened, ctx: ToolContext): Promise<Read> {
   const { call, messages, tb, i } = o;
   const parts = placed(messages);
   const asked = usersTexts(parts);
+  // The last part of it, after the line that says what it is.
+  const summary = parts.findLast((p) => p.said.name === SUMMARY_NAME);
   const system = systemOf(call.json);
   const tools = toolsOf(call.json);
   const calls = new Map<string, number>();
@@ -207,7 +211,12 @@ async function outline(o: Opened, ctx: ToolContext): Promise<Read> {
     messageChars: messages.reduce((n, m) => n + lengthOf(m.parts), 0),
     toolCalls: Object.fromEntries([...calls].sort((a, b) => b[1] - a[1]).slice(0, 25)),
     userTexts: asked.length,
-    userText: listed.map((p) => ({ ref: refOf(p), text: leadOf(p.said.text) })),
+    userText: listed.map((p) => ({
+      ref: refOf(p),
+      ...(p.said.by ? { from: `agent ${p.said.by}, not the user` } : {}),
+      text: leadOf(p.said.text),
+    })),
+    ...(summary ? { summaryOfBefore: { ref: refOf(summary), chars: summary.said.text.length } } : {}),
     added: addedTo(messages)
       .slice(0, 8)
       .map((p) => ({ kind: p.kind, name: p.name, text: leadOf(p.text) })),
@@ -217,6 +226,9 @@ async function outline(o: Opened, ctx: ToolContext): Promise<Read> {
     note: [
       "Messages are numbered from 1, as on the page. This is an outline: texts here are only their starts.",
       between > 0 ? `${between} of the user's texts between the first and the last ones are left out: user_text.` : "",
+      summary
+        ? "The conversation before was summed up to make room: read summaryOfBefore with text first, for what it is about and where it stood."
+        : "",
       "Read on only where the question needs it: user_text for the user's words, page with from for what was done after one of them, find for a word, text for one text whole.",
     ]
       .filter(Boolean)
@@ -427,7 +439,7 @@ const DESCRIPTION = [
   "Modes:",
   "- conversations: start here for what a key, agent, account or folder did in a period. Lists the conversations, newest first, with their title or the user's first and last words, requests, cost and routeId.",
   "- outline (routeId): its parameters, the sizes of its system prompt and tools, how many messages it has, how often each tool was called, the starts of the user's texts, what the request added last and the start of the answer.",
-  `- user_text (routeId): only what the user wrote, in order, each cut to ${USER_CHARS} characters.`,
+  `- user_text (routeId): only what the user wrote, or another agent sent in the user's place (from), in order, each cut to ${USER_CHARS} characters.`,
   `- page (routeId): messages with tool calls and results from from on, each part cut to ${PART_CHARS} characters; without from the last 10.`,
   `- text (routeId, of): one text whole, ${TEXT_CHARS} characters at a time.`,
   `- find (routeId, find): passages around the words, at most ${MAX_HITS}.`,

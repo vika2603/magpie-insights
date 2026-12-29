@@ -30,6 +30,8 @@ export interface SessionPart {
   text: string;
   /** A tool's or a context's name. */
   name?: string;
+  /** For a message in the user's place that another agent sent: that agent. */
+  by?: string;
   model?: string;
   /** Characters left out that `ref` can load. */
   cut?: number;
@@ -127,6 +129,9 @@ export interface SessionHead {
 
 /** The session the assistant's requests for a chat name, by which magpie's records tell one chat from another. */
 export const chatSession = (threadId: string): string => `insights-${threadId}`;
+
+/** Name of the context part that stands for the conversation before, which the agent summed up to make room. */
+export const SUMMARY_NAME = "compaction";
 
 /** Whether an id is of a conversation whose requests name no session (src/server/sessions/unnamed.ts). */
 export const isTalkId = (id: string): boolean => id.startsWith("talk-");

@@ -1969,6 +1969,7 @@ export const ZH: Record<string, string> = {
   "Copy {name}": "复制{name}",
   "Result of {tool}": "{tool} 的结果",
   "User message": "用户消息",
+  "Agent {name}": "Agent {name}",
   Reply: "回复",
   "From the agent's own file of the session.": "内容来自 Agent 自己的会话文件。",
   "From magpie's recording of the gateway's conversations.": "内容来自 magpie 的网关对话录制。",

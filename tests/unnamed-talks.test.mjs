@@ -231,6 +231,45 @@ test("the AI lists what was done under a key and reads a long request step by st
   assert.match(await privacyRefusal(`${GULLS} today`, "query", magpie), /a passage of a session's conversation/);
 });
 
+test("what a harness puts in the user's place is not taken for the user's words: summaries, other agents' messages, notices", async (t) => {
+  const s = setup(t);
+  const texts = (...x) => ({ role: "user", content: x.map((text) => ({ type: "text", text })) });
+  const main = s.send(30, {
+    messages: [
+      texts(
+        "This is an automatically generated checkpoint of it",
+        "The harbour is half painted.",
+        "</compacted-summary>",
+      ),
+      { role: "assistant", content: "Going on." },
+      texts("Values written like {{NAME_1}} are placeholders", "Use blue for the pier"),
+      texts("background job b-1 (bash: paint) finished [status: completed]"),
+    ],
+  });
+  const helper = s.send(20, {
+    messages: [
+      texts("Agent lead sent a message: ", "Paint only the pier.", "Your final answer is delivered automatically."),
+      { role: "assistant", content: "On it." },
+    ],
+  });
+  const { tool, list, read } = s.start();
+  const { sessions } = await list();
+  assert.deepEqual(
+    sessions.map((x) => x.title),
+    ["Paint only the pier.", "Use blue for the pier"],
+  );
+  const o = await tool({ mode: "outline", routeId: main });
+  assert.deepEqual(
+    [o.userText, o.summaryOfBefore],
+    [[{ ref: "3.2", text: "Use blue for the pier" }], { ref: "1.1", chars: 28 }],
+  );
+  assert.equal((await tool({ mode: "text", routeId: main, of: "1.1" })).text, "The harbour is half painted.");
+  const { entries } = await tool({ mode: "user_text", routeId: helper });
+  assert.deepEqual(entries, [{ ref: "1.1", from: "agent lead, not the user", text: "Paint only the pier." }]);
+  const { parts } = await read({ id: sessions[0].id });
+  assert.deepEqual([parts[0].by, parts[0].kind, parts[1].kind], ["lead", "text", "context"]);
+});
+
 test("a long conversation is paged to its end without a gap", async (t) => {
   const s = setup(t);
   const messages = Array.from({ length: 60 }, (_, k) => [user(`${k} ${"wave ".repeat(200)}`), ...works(k)]).flat();

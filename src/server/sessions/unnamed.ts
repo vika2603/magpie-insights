@@ -48,14 +48,20 @@ export function leadOf(words: string, max = LEAD_CHARS): string {
   return line.length > max ? `${line.slice(0, max)}…` : line;
 }
 
-/** What the user wrote in a part, without what the agent put in their place; "" for any other part. */
-export const usersWords = (p: Said): string => (p.role === "user" && p.kind === "text" ? ownWords(p.text) : "");
+/**
+ * What was asked in a part: what the user wrote, without what the agent put in their place, or what another agent sent
+ * (`by`); "" for any other part.
+ */
+export function askedIn(p: Said): string {
+  if (p.by) return p.text.trim();
+  return p.role === "user" && p.kind === "text" ? ownWords(p.text) : "";
+}
 
 /** What a request tells of its conversation; null for one with no messages in a shape known. */
 function talkIn(messages: readonly Message[]) {
   const first = messages.find((m) => m.role !== "system" && m.role !== "developer");
   if (!first) return null;
-  const asked = messages.flatMap((m) => m.parts.map(usersWords)).filter(Boolean);
+  const asked = messages.flatMap((m) => m.parts.map(askedIn)).filter(Boolean);
   return {
     start: JSON.stringify(first.parts.map((p) => [p.kind, p.text])).slice(0, START_CHARS),
     messages: messages.length,

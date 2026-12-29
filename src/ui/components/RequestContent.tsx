@@ -14,7 +14,7 @@ import type {
   RequestOutline,
   SentMessage,
 } from "../../shared/requestContent";
-import type { SessionPart } from "../../shared/session";
+import { type SessionPart, SUMMARY_NAME } from "../../shared/session";
 import { fmtCompact, fmtCount } from "../format";
 import { call, failureMessage } from "../transport";
 import { SegGroup } from "./Controls";
@@ -130,8 +130,9 @@ function nameOf(p: SessionPart): string {
     case "image":
       return t("Image");
     case "context":
-      return p.name || t("Context");
+      return p.name === SUMMARY_NAME ? t("Summary of the conversation before") : p.name || t("Context");
   }
+  if (p.by) return t("Agent {name}", { name: p.by });
   if (p.role === "user") return t("User message");
   return p.role === "assistant" ? t("Reply") : t("System");
 }
@@ -281,7 +282,7 @@ function MessageFold({ m, of, open }: { m: SentMessage; of: Named; open: boolean
 /** The messages with words of the user's own, and of them only those. */
 const usersOwn = (messages: readonly SentMessage[]): SentMessage[] =>
   messages.flatMap((m) => {
-    const parts = m.role === "user" ? m.parts.filter((p) => p.kind === "text") : [];
+    const parts = m.role === "user" ? m.parts.filter((p) => p.kind === "text" && !p.by) : [];
     return parts.length ? [{ ...m, parts, chars: parts.reduce((n, p) => n + charsOf(p), 0) }] : [];
   });
 

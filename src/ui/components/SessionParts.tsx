@@ -5,7 +5,13 @@ import type { ReactNode } from "react";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { requestsText } from "../../shared/causes";
 import { t } from "../../shared/i18n";
-import type { SessionPart, SessionQuestion, SessionSubagent, SessionTurn } from "../../shared/session";
+import {
+  type SessionPart,
+  type SessionQuestion,
+  type SessionSubagent,
+  type SessionTurn,
+  SUMMARY_NAME,
+} from "../../shared/session";
 import { fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtMs, fmtTtft } from "../format";
 import { useFoundWords } from "../foundWords";
 import { AccountName } from "./AccountName";
@@ -209,11 +215,12 @@ function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void 
   const { nested, questions, dated, showRequests } = useContext(PanelCtx);
   const { part } = row;
   const q = part.question === undefined ? undefined : questions[part.question];
+  const who = part.by ? t("Agent {name}", { name: part.by }) : t("You");
   return (
     <div className="sp-user">
       <div className="sp-who">
         <span>
-          {[nested ? t("Prompt") : t("You"), q && askedAt(q, dated), part.midTurn && t("sent during the reply")]
+          {[nested ? t("Prompt") : who, q && askedAt(q, dated), part.midTurn && t("sent during the reply")]
             .filter(Boolean)
             .join(" · ")}
         </span>
@@ -334,14 +341,15 @@ export const PartRow = memo(function PartRow({ row, onLoad }: { row: Row; onLoad
     body = <div className="sp-stopped">{t("Stopped by the user")}</div>;
   } else if (p.kind === "context" || p.role === "system" || (p.role === "user" && COMPACTED.test(p.text))) {
     let name = t("Context");
-    if (p.kind !== "context") name = p.role === "system" ? t("System") : t("Summary of the conversation before");
+    if (p.name === SUMMARY_NAME) name = t("Summary of the conversation before");
+    else if (p.kind !== "context") name = p.role === "system" ? t("System") : t("Summary of the conversation before");
     body = (
       <FoldRow
         kind="context"
         keyOf={row.key}
         name={name}
         line={[
-          p.name,
+          p.name !== SUMMARY_NAME && p.name,
           t("{n} {n:character|characters}", { n: fmtCompact(p.text.length + (p.cut || 0) + (p.gone || 0)) }),
         ]
           .filter(Boolean)

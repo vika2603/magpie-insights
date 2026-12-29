@@ -15,6 +15,8 @@ export interface Said {
   name?: string;
   /** The id of a tool's call, which its result names. */
   call?: string;
+  /** For a message in the user's place that another agent sent: that agent. */
+  by?: string;
   text: string;
 }
 

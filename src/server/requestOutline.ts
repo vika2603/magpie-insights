@@ -1,7 +1,7 @@
 // The body of a request by what it is made of: its system prompt, its tools, its messages and the rest of its fields, in
 // the shapes of Anthropic's Messages, OpenAI's Responses and Chat Completions, and Gemini.
 import type { RequestOutline, SentMessage } from "../shared/requestContent.ts";
-import type { SessionPart } from "../shared/session.ts";
+import { type SessionPart, SUMMARY_NAME } from "../shared/session.ts";
 import type { Said } from "./sessions/exchange.ts";
 import { answered, blocks, type Json, laidOut, list, record, responsesItem, text } from "./sessions/exchangeFormats.ts";
 import { FULL_CHARS, partOf } from "./sessions/parts.ts";
@@ -73,12 +73,41 @@ function shapedMessages(body: Json): Message[] {
   });
 }
 
+/** Lines DeepSeek Harness puts before a summary of the conversation, which ends in a tag, and before another agent's message. */
+const SUMMARY_LINE = /^\s*This is an automatically generated checkpoint/;
+const SUMMARY_END = /^\s*<\/compacted-summary>\s*$/;
+const SENT_BY = /^\s*Agent (\S{1,80}) sent a message:\s*$/;
+/** Claude Code's summary, which is one text. */
+const SUMMARY = /^\s*This session is being continued from a previous conversation/;
+/** What the harness and magpie's masking put in the user's place, each as a text of its own. */
+const PUT_THERE =
+  /^\s*(?:Your final answer is delivered automatically|Values written like \{\{|Image "[^"\n]*" \(sha256:|background job \S+ \([\s\S]* finished \[status)/;
+
+/** The parts of a message in the user's place, with what the user did not write told apart: summaries, other agents. */
+function notTheUsers(parts: readonly Said[]): Said[] {
+  let next: Partial<Said> = {};
+  return parts.flatMap((p, k) => {
+    if (p.role !== "user" || p.kind !== "text") return [p];
+    const said = { ...p, ...next };
+    next = {};
+    if (parts[k + 1]?.kind === "text") {
+      const by = SENT_BY.exec(p.text)?.[1];
+      if (by) next = { by };
+      else if (SUMMARY_LINE.test(p.text)) next = { kind: "context", name: SUMMARY_NAME };
+      if (by || next.name) return [];
+    }
+    if (SUMMARY_END.test(p.text)) return [];
+    if (SUMMARY.test(p.text)) return [{ ...p, kind: "context", name: SUMMARY_NAME }];
+    return [PUT_THERE.test(p.text) ? { ...p, kind: "context" } : said];
+  });
+}
+
 /**
  * The messages of a request's body, whole and not masked, each tool's result under the name of the tool; none of a body
  * in none of the shapes known.
  */
 export function messagesOf(raw: unknown): Message[] {
-  const messages = shapedMessages(record(raw));
+  const messages = shapedMessages(record(raw)).map((m) => ({ ...m, parts: notTheUsers(m.parts) }));
   const tools = new Map<string, string>();
   for (const p of messages.flatMap((m) => m.parts)) {
     if (p.kind === "tool_use" && p.call && p.name) tools.set(p.call, p.name);

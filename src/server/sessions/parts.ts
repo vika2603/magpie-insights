@@ -32,6 +32,8 @@ export function partOf(raw: unknown, at: number, limit = PART_CHARS): SessionPar
   const part: SessionPart = { at, role: str(p.role, 40) || "assistant", kind: str(p.kind, 40), text: shown };
   const name = str(p.name);
   if (name) part.name = name;
+  const by = str(p.by, 80);
+  if (by) part.by = by;
   const model = str(p.model, 120);
   if (model) part.model = model;
   const left = typeof p.left === "number" ? p.left : 0;
