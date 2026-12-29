@@ -49,7 +49,7 @@ import {
   recordedPart,
   recordParts,
 } from "./sessions/recording.ts";
-import { isAside, isReplayed, Replays } from "./sessions/replay.ts";
+import { isCheck, isReplayed, Replays } from "./sessions/replay.ts";
 import { readTasks } from "./sessions/subagents.ts";
 import {
   agentsOf,
@@ -154,7 +154,7 @@ export interface RecordedSession {
     k: number,
     o: { from?: number; to?: number; limit: number; skip?: (raw: RawPart) => boolean },
   ): SessionPart[];
-  /** What of request `k`, read as `rec`, came with an earlier one, all of it for one the agent made for itself. */
+  /** What of request `k`, read as `rec`, came with an earlier one, all of it for a check of the agent's own. */
   replayed(k: number, rec: RawRecord | null): Promise<(raw: RawPart) => boolean>;
   /** Requests from `from` on, as many as a page of the session panel holds, a context sent again unchanged left out. */
   page(from: number): Promise<RecordedPage>;
@@ -308,7 +308,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
         read: async (k, ro = {}) => (k >= 0 && k < all.length ? reader.record(all[k], ro) : null),
         parts: (rec, k, po) => recordParts(rec, k, joined[k] ?? null, po),
         replayed: async (k, rec) => {
-          if (rec && isAside(rec)) return () => true;
+          if (rec && isCheck(rec)) return () => true;
           const to = await replays.to(k, rec);
           return (raw) => isReplayed(raw, to);
         },

@@ -27,7 +27,7 @@ export const sessionName = (s: SessionNamed): string =>
 
 /** The session as it was read, or until then as the list tells of it. */
 const readOr = (named: SessionNamed, head: SessionHead | null): SessionNamed =>
-  head ? { id: named.id, title: head.title, agent: head.agent, folder: head.folder } : named;
+  head ? { id: named.id, title: head.title || named.title, agent: head.agent, folder: head.folder } : named;
 
 /** What the AI is asked about the session. */
 const askText = (id: string, head: SessionHead): string =>

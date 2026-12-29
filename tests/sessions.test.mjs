@@ -750,6 +750,31 @@ test("sessions: what an agent asks for itself is no part of the conversation, th
   assert.equal(page.turns.length, 3);
 });
 
+test("sessions: the first question stays where only the request for a title has it, and is given once where another has", async (t) => {
+  const { recordings, settingsFile } = recordingSetup(t, "titles");
+  const says = (text) => ({ role: "user", kind: "text", text });
+  const rows = [...sessionRows("only", 2), ...sessionRows("both", 2)];
+  const title = says("<session>\nMend the net\n</session>\n\nWrite the title in the language of the session.");
+  const requests = [
+    ["only", [title], '{"title":"Net repair"}'],
+    ["only", [says("<system-reminder>rules cut sh")], "Looking"],
+    ["both", [title], '{"title":"Net repair"}'],
+    ["both", [says("Mend the net")], "Looking"],
+  ];
+  writeRecordings(
+    recordings,
+    requests.map(([session, input, said], k) => {
+      const time = Date.parse(rows[k].t);
+      const output = [{ role: "assistant", kind: "text", text: said }];
+      return { time, line: recordLine({ session, time, input, output }) };
+    }),
+  );
+  const read = reader({ ledger: ledgerOf(rows), recordings, settingsFile });
+  const texts = async (id) => (await read(`id=${id}&src=recording`)).parts.map((p) => p.text);
+  assert.deepEqual(await texts("only"), ["Mend the net", "<system-reminder>rules cut sh", "Looking"]);
+  assert.deepEqual(await texts("both"), ["Mend the net", "Looking"]);
+});
+
 test("sessions: a recorded request of many wide parts pages through its parts within the answer size", async (t) => {
   const { recordings, settingsFile } = recordingSetup(t, "wide");
   const time = Date.now() - HOUR;

@@ -7,13 +7,16 @@ import { type PartShape, type RawPart, type RawRecord, type ReadOptions, readRec
 import { type LineRef, type RecordingIndex, recordingOn } from "../recordings.ts";
 import { safeErrorMessage } from "../util.ts";
 import { FULL_CHARS, MASK_MARGIN, PART_CHARS, partOf, str } from "./parts.ts";
-import { isAside, isReminder, isReplayed, Replays } from "./replay.ts";
+import { isAside, isReminder, isReplayed, Replays, titledWords } from "./replay.ts";
 import { type LedgerTurn, modelsByCost, sent } from "./turns.ts";
 
 /** Characters of text the recorded requests of a page hold; the one that goes over them is still read. */
 const PAGE_CHARS = 50_000;
 /** Characters a recorded context counts for in a page's budget. */
 const CONTEXT_CHARS = 500;
+/** Requests before and after one for a title in which its words are looked for, and how much of them tells. */
+const TITLE_NEAR = 4;
+const TOLD_CHARS = 200;
 /** Requests before a page read for the contexts and reminders already given. */
 const SEEN_BACK = 4;
 /** Recorded requests read for one page at most, however short. */
@@ -284,7 +287,7 @@ export interface RecordedPage {
  * Recorded requests from position `from` on, or those before `before`, as many as PAGE_CHARS holds, with the marks of
  * the subagents that began among them. What an agent sends with every request is given once: the conversation so far
  * (replay.ts), a context part the same as the one of its name before it, and Claude Code's reminders. A request the
- * agent made for itself has no parts here.
+ * agent made for itself has no parts here, but for the user's words where it alone has them.
  */
 export async function recordedPage(
   { lines, joins, doubts, marks }: AgentLines,
@@ -293,7 +296,8 @@ export async function recordedPage(
   const reader = new LineReader();
   try {
     const total = lines.length;
-    const records = new Map<number, { rec: RawRecord | null; to: number }>();
+    /** Each request of the page, and for one that asks for a title, what the user had said where it alone has that. */
+    const records = new Map<number, { rec: RawRecord | null; to: number; words?: true }>();
     const replays = new Replays((k) => reader.record(lines[k]));
     let start: number;
     let end: number;
@@ -301,10 +305,30 @@ export async function recordedPage(
     // here; the answer's size is kept by capPage.
     const charsOf = (p: PartShape, again: boolean): number =>
       Math.min(again || p.kind === "context" ? CONTEXT_CHARS : PART_CHARS, p.chars);
+    /**
+     * The user's words from request `k`, one for a title, where none of those around it has them: rules and tools that
+     * take all the room of a recording leave the question out of the request that asked it.
+     */
+    const onlyWords = async (k: number, rec: RawRecord): Promise<RawRecord | null> => {
+      const words = titledWords(rec);
+      if (!words) return null;
+      const start = words.text.slice(0, TOLD_CHARS);
+      for (let n = Math.max(0, k - TITLE_NEAR); n <= Math.min(total - 1, k + TITLE_NEAR); n++) {
+        const near = n === k ? null : await replays.record(n);
+        if (near && !isAside(near) && near.parts.some((p) => !p.output && p.role === "user" && p.text.includes(start)))
+          return null;
+      }
+      return { ...rec, parts: [words], shape: [{ kind: words.kind, chars: words.text.length, output: false }] };
+    };
     /** Reads request `k` for the page and gives its characters, without those that came with an earlier one. */
     const take = async (k: number): Promise<number> => {
       const read = await replays.record(k);
-      const rec = read && isAside(read) ? null : read;
+      if (read && isAside(read)) {
+        const rec = await onlyWords(k, read);
+        records.set(k, { rec, to: 0, words: true });
+        return rec?.shape[0].chars ?? 0;
+      }
+      const rec = read;
       const to = await replays.to(k, rec);
       records.set(k, { rec, to });
       const reminders = new Set(rec?.parts.filter(isReminder).map((p) => p.index));
@@ -354,9 +378,9 @@ export async function recordedPage(
     for (let r = start; r < end; r++) {
       const turn = joins[r] ?? null;
       if (turn) joined.push(doubts[r] ? { ...sent(turn), uncertain: true } : sent(turn));
-      const { rec, to } = records.get(r) ?? { rec: null, to: 0 };
+      const { rec, to, words } = records.get(r) ?? { rec: null, to: 0 };
       const skip = (raw: RawPart): boolean => seenBefore(raw) || (!isReminder(raw) && isReplayed(raw, to));
-      parts.push(...recordParts(rec, r, turn, { skip }), ...marksAfter(r));
+      parts.push(...recordParts(rec, r, words ? null : turn, { skip }), ...marksAfter(r));
     }
     return { parts, turns: joined, start, next: end < total ? end : null, total };
   } finally {

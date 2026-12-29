@@ -14,12 +14,21 @@ const CHECK = /^(?:auto_mode_check|guardian|auxiliary)/;
 const TRANSCRIPT = /^\s*<transcript>/;
 /** The kinds of a request for a title, and what Claude Code asks with one. */
 const TITLE = /^(?:title|thread_title)/;
-const TITLE_ASK = /^\s*(?:<([a-z-]+)>[^<]*<\/\1>\s*)*<session>[\s\S]*<\/session>\s*(?:Write the title\b|$)/;
+const TITLE_ASK = /^\s*(?:<([a-z-]+)>[^<]*<\/\1>\s*)*<session>([\s\S]*)<\/session>\s*(?:Write the title\b|$)/;
 
 const asks = (rec: RawRecord, what: RegExp): boolean => rec.parts.some((p) => !p.output && what.test(p.text));
 
 /** Whether a request is a check of the agent's own, which tells nothing of what its session is about. */
 export const isCheck = (rec: RawRecord): boolean => CHECK.test(rec.kind) || asks(rec, TRANSCRIPT);
+
+/** What the user had said, as a request for a title of their session gives it. */
+export function titledWords(rec: RawRecord): RawPart | null {
+  for (const p of rec.parts) {
+    const text = p.output ? "" : (TITLE_ASK.exec(p.text)?.[2].trim() ?? "");
+    if (text) return { ...p, text };
+  }
+  return null;
+}
 
 /** Whether a request is the agent's own business, its input often the conversation again. */
 export const isAside = (rec: RawRecord): boolean => isCheck(rec) || TITLE.test(rec.kind) || asks(rec, TITLE_ASK);
