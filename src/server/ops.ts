@@ -150,6 +150,7 @@ export type OpName =
   | "route"
   | "questions"
   | "agents"
+  | "mark"
   | "losses"
   | "card"
   | "words"
@@ -923,6 +924,11 @@ export function createOps(options: OpsOptions): Ops {
     questions: async ({ q }) => readSession.questions(q),
     // What each agent of a session cost.
     agents: async ({ q }) => readSession.agents(q),
+    // How far an open session has got, which its panel asks for every few seconds.
+    mark: async ({ q }) => {
+      await ledger.freshen(FRESH_MS, FRESH_WAIT_MS);
+      return readSession.mark(q);
+    },
     // What the range's sessions paid to send again what a cache had held.
     losses: async ({ q }) => ok(await losses(q)),
 

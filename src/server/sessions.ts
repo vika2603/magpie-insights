@@ -6,6 +6,7 @@
 //    settings, so they are readable only when magpie runs where this service does;
 // 3. the ledger's requests of the session, as a timeline without text.
 // Every text sent is cut to a size and has key-shaped strings masked; the recordings are not masked by magpie.
+import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { t } from "../shared/i18n.ts";
@@ -13,6 +14,7 @@ import type {
   NoTextReason,
   SessionAgents,
   SessionHead,
+  SessionMark,
   SessionPage,
   SessionPart,
   SessionPartPage,
@@ -161,6 +163,8 @@ export type SessionReader = ((q: URLSearchParams) => Promise<Answer>) & {
   questions(q: URLSearchParams): Promise<{ status: number; body: SessionQuestions } | Failure>;
   /** What each agent of session `id` cost (format=session-agents). */
   agents(q: URLSearchParams): Promise<{ status: number; body: SessionAgents } | Failure>;
+  /** How far session `id` has got (format=session-mark), told without running magpie, so it can be asked often. */
+  mark(q: URLSearchParams): Promise<{ status: number; body: SessionMark } | Failure>;
   /** What a request added to its session and what it answered (format=request-content). */
   exchange(r: NamedRequest): Promise<ExchangeAnswer>;
 };
@@ -505,6 +509,16 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     return { status: 200, body: { id, ...of, agents: of.agents.map((x) => ({ ...x, ...tasks?.get(x.id) })) } };
   };
 
+  const mark: SessionReader["mark"] = async (q) => {
+    const id = idOf(q);
+    if (!id) return badRequest(t("Missing or invalid session ID"));
+    const ledger = o.ledger();
+    const requests = ledger.ready ? sessionTurns(ledger, id).length : 0;
+    const file = o.showText() ? o.sessions.kept().find((x) => x.id === id)?.file : "";
+    const kept = file ? await fs.stat(file).catch(() => null) : null;
+    return { status: 200, body: { mark: [requests, kept?.size ?? 0, kept?.mtimeMs ?? 0].join(":") } };
+  };
+
   const { showText: showsText, chatTitle, sessions: local } = o;
   return Object.assign(read, {
     recorded: openRecorded,
@@ -514,6 +528,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     asked: readAsked,
     questions,
     agents,
+    mark,
     exchange: createExchangeReader({ ledger: o.ledger, magpie: o.magpie, listed: listedAs, recorded: openRecorded }),
   });
 }

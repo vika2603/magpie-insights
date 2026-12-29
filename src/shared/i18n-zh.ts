@@ -3128,4 +3128,6 @@ export const ZH: Record<string, string> = {
     "单次结果不能当证据，检测方也会认错。换个时间再测一次，有条件时和官方接口对比。",
   "No answer within {n} minutes": "{n} 分钟内没有回答",
   "One word": "单词对照",
+  "At work: what comes next shows here": "正在进行，新内容会自动出现在这里",
+  "New below": "有新内容",
 };

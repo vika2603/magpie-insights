@@ -231,3 +231,8 @@ export function termsOf(words: string): string[] {
   );
   return [...new Set(terms)].filter(Boolean);
 }
+
+/** How far a session has got (format=session-mark): the mark changes once there is more of it to read. */
+export interface SessionMark {
+  mark: string;
+}

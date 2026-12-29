@@ -536,6 +536,8 @@ const setUp = async (): Promise<void> => {
       models: [{ model: "claude-opus-5-5", cost: 1.25 }],
     },
     "claude:sess-alpha-01": {
+      // The live test writes to it, as the agent would.
+      path: path.join(tmpDir, "alpha.jsonl"),
       title: "Fixture session",
       cwd: "/work/fixture",
       parts: conversation(40, { answerChars: 1500 }),

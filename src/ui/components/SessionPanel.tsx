@@ -7,7 +7,7 @@ import { t } from "../../shared/i18n";
 import type { NoTextReason, SessionPage } from "../../shared/session";
 import { fmtCount } from "../format";
 import { SegGroup } from "./Controls";
-import { Awaited, EarlierButton, goesOn, SessionFoot } from "./SessionFoot";
+import { Awaited, EarlierButton, goesOn, NewerButton, SessionFoot } from "./SessionFoot";
 import { SessionAbout, type SessionActions, type SessionNamed, SessionTop, sessionName } from "./SessionHead";
 import { PanelCtx, PartRow, StepsRow, TurnRow } from "./SessionParts";
 import { EmptyStrip, hasStrip, QuestionStrip, useQuestionInView } from "./SessionQuestions";
@@ -199,6 +199,7 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
       <SessionFoot s={s} nested={nested}>
         {!nested && view && <span className="sp-src">{SOURCE_LABELS[view.source]()}</span>}
       </SessionFoot>
+      <NewerButton s={s} />
     </div>
   );
 

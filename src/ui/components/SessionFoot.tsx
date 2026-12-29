@@ -3,6 +3,7 @@
 import type React from "react";
 import { useEffect, useRef } from "react";
 import { t } from "../../shared/i18n";
+import { ArrowIcon } from "./Icons";
 import { SESSION_SCROLL, type SessionRead } from "./useSession";
 
 /** How far before the conversation's end the next page is read: panes, as most of a page's parts fold into few lines. */
@@ -66,6 +67,25 @@ export function SessionFoot({ s, nested, children }: { s: SessionRead; nested: b
       )}
       {on && !nested && !error && <Awaited />}
       {view.next === null && children}
+      {s.atWork && (
+        <span className="sp-src sp-live">
+          <i className="live-pulse" aria-hidden="true" />
+          {t("At work: what comes next shows here")}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** The way to what came while the reader was further up, over the pane's lower edge. */
+export function NewerButton({ s }: { s: SessionRead }) {
+  if (!s.newer) return null;
+  return (
+    <div className="sp-newer">
+      <button type="button" onClick={s.toEnd}>
+        {t("New below")}
+        <ArrowIcon dir="down" />
+      </button>
     </div>
   );
 }
