@@ -1,0 +1,215 @@
+// The conversations of agents that name no session to the gateway, told from magpie's request archive: every request of
+// a conversation sends its first message again, by which those of one conversation are put together, and the newest one
+// kept holds the conversation up to then. They are listed and read beside the sessions, under ids of their own.
+import { createHash } from "node:crypto";
+import fsp from "node:fs/promises";
+import type { SessionPage, SessionPart } from "../../shared/session.ts";
+import { termsOf } from "../../shared/session.ts";
+import { type ArchiveSource, answerIn, archivedCalls, callOf, readCall } from "../archive.ts";
+import type { LedgerReader, RowTable } from "../ledger.ts";
+import { hasAnswer, type Message, messagesOf } from "../requestOutline.ts";
+import { DIMENSIONS, isUsage, select } from "../stats.ts";
+import { maskKeys } from "../util.ts";
+import { ownWords } from "./asked.ts";
+import type { Said } from "./exchange.ts";
+import { FULL_CHARS, PART_CHARS, partOf } from "./parts.ts";
+
+/** Days of the archive looked through; the ledger rolls the requests of older ones up. */
+const LOOKED_MS = 7 * 86_400_000;
+/** Bytes of requests one look opens, the newest first; the next goes on with the others. */
+const LOOK_BYTES = 200 << 20;
+const LOOK_EVERY_MS = 1000;
+/** Requests remembered with the conversation each is of. */
+const KNOWN_ROUTES = 100_000;
+const START_CHARS = 2000;
+const LEAD_CHARS = 200;
+/** Parts on one page of a conversation, and parts shown before a place gone to. */
+const PAGE_PARTS = 200;
+const PARTS_BEFORE = 4;
+
+export interface Talk {
+  id: string;
+  /** Its newest request kept. */
+  routeId: number;
+  time: number;
+  messages: number;
+  /** The start of the first and of the last text of the user's; "" without one, and `lastAsked` with only one. */
+  opened: string;
+  lastAsked: string;
+  /** Whether the model has answered in it, so that it is a conversation and not a call on its own. */
+  answered: boolean;
+}
+
+/** The start of a text on one line, masked. */
+export function leadOf(words: string, max = LEAD_CHARS): string {
+  const line = maskKeys(words.slice(0, 4 * max))
+    .replace(/\s+/g, " ")
+    .trim();
+  return line.length > max ? `${line.slice(0, max)}…` : line;
+}
+
+/** What the user wrote in a part, without what the agent put in their place; "" for any other part. */
+export const usersWords = (p: Said): string => (p.role === "user" && p.kind === "text" ? ownWords(p.text) : "");
+
+/** What a request tells of its conversation; null for one with no messages in a shape known. */
+function talkIn(messages: readonly Message[]) {
+  const first = messages.find((m) => m.role !== "system" && m.role !== "developer");
+  if (!first) return null;
+  const asked = messages.flatMap((m) => m.parts.map(usersWords)).filter(Boolean);
+  return {
+    start: JSON.stringify(first.parts.map((p) => [p.kind, p.text])).slice(0, START_CHARS),
+    messages: messages.length,
+    opened: leadOf(asked[0] ?? ""),
+    lastAsked: asked.length > 1 ? leadOf(asked[asked.length - 1]) : "",
+    answered: hasAnswer(messages),
+  };
+}
+
+export interface UnnamedTalksOptions {
+  source: ArchiveSource;
+  /** Whether requests may be read: magpie runs here and conversation content is shown. */
+  readable: () => boolean;
+}
+
+export class UnnamedTalks {
+  private readonly o: UnnamedTalksOptions;
+  private readonly byId = new Map<string, Talk>();
+  /** The conversation of each request looked at; "" for one with none. */
+  private readonly byRoute = new Map<number, string>();
+  private looking: Promise<void> | null = null;
+  private lookedAt = 0;
+
+  constructor(o: UnnamedTalksOptions) {
+    this.o = o;
+  }
+
+  /** Looks through the requests that came since the last look. */
+  look(ledger: LedgerReader): Promise<void> {
+    if (!this.o.readable() || Date.now() - this.lookedAt < LOOK_EVERY_MS) return this.looking ?? Promise.resolve();
+    this.looking ??= this.lookNow(ledger).finally(() => {
+      this.looking = null;
+      this.lookedAt = Date.now();
+    });
+    return this.looking;
+  }
+
+  private async lookNow(ledger: LedgerReader): Promise<void> {
+    const now = Date.now();
+    const win = { start: now - LOOKED_MS, end: now + 1 };
+    const { files, oldest } = await archivedCalls(this.o.source.archive, win.start, now);
+    if (!files.size) return;
+    const { tb, idx } = select(ledger.rowsFor([win]), { ...win, start: Math.max(win.start, oldest) });
+    let left = LOOK_BYTES;
+    for (let k = idx.length - 1; k >= 0 && left > 0; k--) {
+      const i = idx[k];
+      const route = tb.routeId[i];
+      const file = files.get(route);
+      if (!file || !isUsage(tb, i) || tb.session.at(i) || this.byRoute.has(route)) continue;
+      left -= (await fsp.stat(file).catch(() => null))?.size ?? 0;
+      const call = await readCall(file);
+      this.note(tb, i, "why" in call ? null : talkIn(messagesOf(call.json)));
+    }
+  }
+
+  private note(tb: RowTable, i: number, told: ReturnType<typeof talkIn>): void {
+    if (this.byRoute.size >= KNOWN_ROUTES) {
+      this.byRoute.clear();
+      this.byId.clear();
+    }
+    const routeId = tb.routeId[i];
+    if (!told) {
+      this.byRoute.set(routeId, "");
+      return;
+    }
+    const { start, ...what } = told;
+    const of = JSON.stringify([DIMENSIONS.callerKey.id(tb, i), tb.agent.at(i), start]);
+    const id = `talk-${createHash("sha256").update(of).digest("hex").slice(0, 16)}`;
+    this.byRoute.set(routeId, id);
+    const known = this.byId.get(id);
+    if (!known || known.time <= tb.t[i])
+      this.byId.set(id, { id, routeId, time: tb.t[i], ...what, answered: what.answered || Boolean(known?.answered) });
+  }
+
+  /** The conversation of request `route`, a call on its own among them; undefined of one not looked at. */
+  talkOf(route: number): Talk | undefined {
+    return this.o.readable() ? this.byId.get(this.byRoute.get(route) ?? "") : undefined;
+  }
+
+  /** The id of the conversation request `route` is listed under; "" for none. */
+  idOf(route: number): string {
+    const talk = this.talkOf(route);
+    return talk?.answered ? talk.id : "";
+  }
+
+  get(id: string): Talk | undefined {
+    return this.o.readable() ? this.byId.get(id) : undefined;
+  }
+
+  /** The parts of a conversation as request `route` of it holds them, with the answer to it; null when it is not kept. */
+  private async partsAt(route: number, time: number): Promise<Said[] | null> {
+    const call = await callOf(this.o.source, { route, time });
+    if ("why" in call) return null;
+    return [...messagesOf(call.json).flatMap((m) => m.parts), ...answerIn(call)];
+  }
+
+  /** Part `at` of the conversation whole. */
+  async part(id: string, at: number): Promise<SessionPart[] | null> {
+    const talk = this.get(id);
+    const said = talk && (await this.partsAt(talk.routeId, talk.time))?.[at];
+    const part = said && partOf(said, at, FULL_CHARS);
+    return part ? [part] : null;
+  }
+
+  /**
+   * A page of the conversation: from a part on, before one, at words said in it, or at what a request `asked` for; null
+   * when none of its requests is kept.
+   */
+  async page(
+    id: string,
+    o: { from: number | null; before: number | null; find: string; asked: { route: number; time: number } | null },
+  ): Promise<Pick<SessionPage, "parts" | "turns" | "start" | "next" | "total" | "found" | "hit"> | null> {
+    const talk = this.get(id);
+    const said = talk && (await this.partsAt(talk.routeId, talk.time));
+    if (!said) return null;
+    const total = said.length;
+    let hit: number | undefined;
+    let found: boolean | undefined;
+    if (o.from === null && o.before === null) {
+      if (o.find) {
+        const terms = termsOf(o.find);
+        const has = (p: Said): boolean => {
+          const text = p.text.replace(/\s+/g, " ").toLowerCase();
+          return terms.every((x) => text.includes(x));
+        };
+        let at = said.findIndex((p) => p.kind === "text" && has(p));
+        if (at < 0) at = said.findIndex((p) => p.kind !== "context" && has(p));
+        found = at >= 0;
+        if (found) hit = at;
+      } else if (o.asked && o.asked.route !== talk.routeId) {
+        // An earlier request holds the same parts up to what it asked.
+        const upTo = await callOf(this.o.source, o.asked);
+        const n = "why" in upTo ? 0 : messagesOf(upTo.json).reduce((sum, m) => sum + m.parts.length, 0);
+        if (n > 0) hit = Math.min(n, total) - 1;
+      } else if (o.asked) hit = Math.max(0, total - 1);
+    }
+    const end = o.before === null ? total : Math.min(o.before, total);
+    const start =
+      o.before === null
+        ? Math.min(total, o.from ?? Math.max(0, (hit ?? 0) - PARTS_BEFORE))
+        : Math.max(0, end - PAGE_PARTS);
+    const stop = Math.min(end, start + PAGE_PARTS);
+    const parts = said.slice(start, stop).flatMap((p, k) => {
+      const part = partOf(p, start + k, PART_CHARS);
+      return part ? [{ ...part, ...(part.cut ? { ref: String(part.at) } : {}) }] : [];
+    });
+    return {
+      parts,
+      turns: [],
+      start,
+      next: stop < total ? stop : null,
+      total,
+      ...(found === undefined ? {} : { found }),
+      ...(hit === undefined ? {} : { hit }),
+    };
+  }
+}

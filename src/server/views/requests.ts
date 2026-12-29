@@ -449,7 +449,8 @@ function recordsList(
   const p = Math.min(Math.max(1, page), pages);
   const records = pickRows(ctx, matched, orderOf(ctx, matched, sorting), (p - 1) * size, p * size).map((x) => {
     const row = recordRow(x.tb, x.i);
-    return { ...row, title: listed.titleOf(row.session) };
+    const session = listed.sessionOf(x.tb, x.i);
+    return { ...row, title: listed.titleOf(session), ...(session === row.session ? {} : { talk: session }) };
   });
   return {
     mode: "records",

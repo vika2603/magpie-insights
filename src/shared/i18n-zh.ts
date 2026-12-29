@@ -1101,8 +1101,14 @@ export const ZH: Record<string, string> = {
   "Attempts: {n}": "尝试 {n} 次",
   "Help me analyze this live-routed request: Key={key}, model={model}, folder={folder}, session={session}, status={status}. Use get_live_trace together with the local request records to explain whether the routing decision is reasonable and whether the prompt can be compressed.":
     "帮我分析这条实时路由请求：Key={key}、模型={model}、目录={folder}、会话={session}、状态={status}，请用 get_live_trace 结合账本说明路由选号是否合理、提示词能不能精简。",
-  "Help me troubleshoot this request: time={time}, status={status}, Key={key}, model={model}, account={account}, cost={cost}{session}{error}.":
-    "帮我排查这条请求：时间={time}、状态={status}、Key={key}、模型={model}、账号={account}、费用={cost}{session}{error}。",
+  "Help me troubleshoot this request: route number={route}, time={time}, status={status}, Key={key}, model={model}, account={account}, cost={cost}{session}{error}.":
+    "帮我排查这条请求：路由号={route}、时间={time}、状态={status}、Key={key}、模型={model}、账号={account}、费用={cost}{session}{error}。",
+  "What was this request doing? Route number={route}, time={time}, status={status}, Key={key}, model={model}, account={account}, cost={cost}{session}{error}. Tell me what it was part of, what it added and what came back.":
+    "这条请求在做什么？路由号={route}、时间={time}、状态={status}、Key={key}、模型={model}、账号={account}、费用={cost}{session}{error}。告诉我它属于哪项工作、这次新增了什么、模型返回了什么。",
+  "Ask AI what was done in these requests": "让 AI 说明这些请求在做什么",
+  "What was done here": "在做什么",
+  "What was being done in the requests of this range and these filters? List the conversations, read what was asked in those that matter, and tell me by task what was done and where it stands.":
+    "当前时间范围和筛选条件下的请求在做什么？先列出有哪些对话，再读重点对话里用户提了什么，按任务告诉我做了什么、进展到哪里。",
   "No accounts currently cooling down": "现在没有冷却中的账号",
   "No live routing samples match the current filters": "当前条件下没有实时请求",
   "Total {time}": "总 {time}",
@@ -1327,6 +1333,26 @@ export const ZH: Record<string, string> = {
     "会话 {id} · 内容被拒 {refusals} · 拒答停止 {stops}",
   "Session {id} · user text of {n} {n:request|requests}": "会话 {id} · {n} 次请求中用户写的内容",
   "Session {id} · {n} {n:hit|hits}": "会话 {id} · 找到 {n} 处",
+  "Read what requests carried": "读取请求内容",
+  "List the conversations · {scope}": "列出对话 · {scope}",
+  "Look over what request {id} carried": "查看请求 {id} 的内容概要",
+  "Read what the user wrote in request {id}": "读取请求 {id} 中用户写的内容",
+  "Read messages of request {id}": "读取请求 {id} 的消息",
+  "Read one text of request {id}": "读取请求 {id} 的一段内容",
+  "Look for {text} in request {id}": "在请求 {id} 中查找 {text}",
+  "{n} {n:conversation|conversations}": "{n} 个对话",
+  "{n} {n:message|messages}": "{n} 条消息",
+  "{n} {n:text|texts} of the user": "用户写的 {n} 段内容",
+  "{n} {n:hit|hits}": "找到 {n} 处",
+  "Give the routeId of a request, as mode conversations or find_requests lists it.":
+    "请给出路由号（routeId），可从 conversations 模式或 find_requests 获得。",
+  "No request in this period has route number {id}.": "这段时间内没有路由号为 {id} 的请求。",
+  "Give what to read: system, tools, answer, a message such as 12, or a part such as 12.3.":
+    "请指定要读的内容：system、tools、answer、消息序号（如 12）或其中一段（如 12.3）。",
+  "Give from as a message such as 12, a part such as 12.3, or -10 for the last 10 messages.":
+    "from 应为消息序号（如 12）、其中一段（如 12.3），或用 -10 表示最后 10 条消息。",
+  "This request has no messages in a shape Insights knows; outline shows how it starts.":
+    "无法识别这条请求的消息格式；可用 outline 查看开头部分。",
   "Session {id} · one part": "会话 {id} · 一段内容",
   "Session {id} · {n} {n:request|requests} read": "会话 {id} · 读了 {n} 次请求",
   "Input tokens": "输入 Token",
@@ -1946,6 +1972,7 @@ export const ZH: Record<string, string> = {
   Reply: "回复",
   "From the agent's own file of the session.": "内容来自 Agent 自己的会话文件。",
   "From magpie's recording of the gateway's conversations.": "内容来自 magpie 的网关对话录制。",
+  "From magpie's request archive.": "内容来自 magpie 的请求存档。",
   "The agent keeps no id of an answer, so this one was found by when it was written.":
     "这个 Agent 不保存回答的 ID，此处按写入时间对应。",
   "The request before was too far back to be read, so more may have been added.":
@@ -1957,6 +1984,8 @@ export const ZH: Record<string, string> = {
   "{n} {n:part|parts}": "{n} 段",
   "Load all of this message": "加载这条消息的全部内容",
   Messages: "消息",
+  "Which messages to show": "显示哪些消息",
+  "The user's {n}": "用户原话 {n} 条",
   "Show the {n} before these": "显示前面 {n} 条",
   Parameters: "参数",
   "System prompt": "系统提示词",
@@ -2003,6 +2032,7 @@ export const ZH: Record<string, string> = {
   "{n} more {n:part|parts} not shown": "另有 {n} 段未显示",
   "From the local transcript": "来自本机会话记录",
   "From magpie's gateway recording": "来自 magpie 网关录制",
+  "From magpie's request archive": "来自 magpie 的请求存档",
   "No text, only the request timeline": "无文本，仅请求时间线",
   "This magpie runs on another machine, where Insights cannot read its sessions' conversations.":
     "这个 magpie 运行在另一台机器上，洞察无法读取其会话的对话内容。",
@@ -2018,6 +2048,9 @@ export const ZH: Record<string, string> = {
     "magpie 按对话记录估算，这个会话没有经过网关",
   "Copy the command that resumes it": "复制恢复会话的命令",
   "Copy the session ID": "复制会话 ID",
+  "Ask AI what was done in it": "让 AI 说明做了什么",
+  "What was done in session {id} (agent={agent}, {from} to {to})? Read what the user asked first, then only as much of the rest as you need, and tell me by task what was done and where it stands.":
+    "会话 {id}（Agent={agent}，{from} 至 {to}）里做了什么？先读用户提了什么，其余内容按需要再读，按任务告诉我做了什么、进展到哪里。",
   "Copy the folder's path": "复制目录路径",
   "the command": "命令",
   "the folder": "目录路径",

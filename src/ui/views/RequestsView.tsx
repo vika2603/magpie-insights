@@ -270,7 +270,26 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
     </div>
   );
 
-  const sorting = <NarrowSort data={d} onGo={onGo} />;
+  const sorting = (
+    <div className="list-tools">
+      <NarrowSort data={d} onGo={onGo} />
+      <button
+        type="button"
+        className="text"
+        title={t("Ask AI what was done in these requests")}
+        onClick={() =>
+          onAskAi(
+            t(
+              "What was being done in the requests of this range and these filters? List the conversations, read what was asked in those that matter, and tell me by task what was done and where it stands.",
+            ),
+          )
+        }
+      >
+        <SparkleIcon />
+        <span>{t("What was done here")}</span>
+      </button>
+    </div>
+  );
 
   const reading = {
     filter: state.filter,
@@ -356,19 +375,28 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
               d.records.map((r, idx) => {
                 const rk = `${r.t}|${r.routeId || idx}`;
                 const open = openReqKey === rk;
-                const ask = t(
-                  "Help me troubleshoot this request: time={time}, status={status}, Key={key}, model={model}, account={account}, cost={cost}{session}{error}.",
-                  {
-                    time: r.t,
-                    status: r.status,
-                    key: r.keyName,
-                    model: r.model,
-                    account: r.account ? accountForAi(pageNames(), r.accountId, r.account) : r.provider,
-                    cost: r.unpriced ? t("no price known") : fmtMoney(r.cost),
-                    session: r.session ? t(", session={session}", { session: r.session }) : "",
-                    error: r.message ? t(", error={error}", { error: r.message.slice(0, MESSAGE_CHARS) }) : "",
-                  },
-                );
+                const opens = r.session || r.talk;
+                const facts = {
+                  route: r.routeId || "—",
+                  time: r.t,
+                  status: r.status,
+                  key: r.keyName,
+                  model: r.model,
+                  account: r.account ? accountForAi(pageNames(), r.accountId, r.account) : r.provider,
+                  cost: r.unpriced ? t("no price known") : fmtMoney(r.cost),
+                  session: r.session ? t(", session={session}", { session: r.session }) : "",
+                  error: r.message ? t(", error={error}", { error: r.message.slice(0, MESSAGE_CHARS) }) : "",
+                };
+                const ask =
+                  r.kind === "ok"
+                    ? t(
+                        "What was this request doing? Route number={route}, time={time}, status={status}, Key={key}, model={model}, account={account}, cost={cost}{session}{error}. Tell me what it was part of, what it added and what came back.",
+                        facts,
+                      )
+                    : t(
+                        "Help me troubleshoot this request: route number={route}, time={time}, status={status}, Key={key}, model={model}, account={account}, cost={cost}{session}{error}.",
+                        facts,
+                      );
                 return (
                   <React.Fragment key={rk}>
                     <tr
@@ -449,19 +477,19 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
                       </td>
                       <td>
                         {r.stop ? <span className="stop-tag">{r.stop}</span> : <span className="faint">—</span>}
-                        {r.session && (
+                        {opens && (
                           <div>
                             <span className="cut">
                               <button
                                 type="button"
                                 className={r.title ? "sess-name inline-link" : "sess-id inline-link"}
-                                title={r.title ? `${r.title}\n${r.session}` : r.session}
+                                title={[r.title, r.session].filter(Boolean).join("\n")}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  openAt(r.session, r.t);
+                                  openAt(opens, r.t);
                                 }}
                               >
-                                {r.title || r.session}
+                                {r.title || opens}
                               </button>
                             </span>
                           </div>
@@ -558,8 +586,8 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
                                   </button>
                                 </span>
                               )}
-                              {r.session && (
-                                <button type="button" className="text action" onClick={() => openAt(r.session, r.t)}>
+                              {opens && (
+                                <button type="button" className="text action" onClick={() => openAt(opens, r.t)}>
                                   {t("Open in the conversation")}
                                 </button>
                               )}

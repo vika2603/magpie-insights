@@ -3,9 +3,9 @@ import type { RecordKind } from "./constants.ts";
 
 /**
  * Where the conversation was read from: magpie's CLI over the local transcript, magpie's recordings of the
- * gateway's conversations, or neither, when only the ledger's request timeline is shown.
+ * gateway's conversations, its archive of requests, or none of them, when only the ledger's request timeline is shown.
  */
-export type SessionSource = "cli" | "recording" | "timeline";
+export type SessionSource = "cli" | "recording" | "archive" | "timeline";
 
 /**
  * Why a session shows only its timeline: the plugin setting is off, magpie is remote, the session is a subagent's,
@@ -127,6 +127,9 @@ export interface SessionHead {
 
 /** The session the assistant's requests for a chat name, by which magpie's records tell one chat from another. */
 export const chatSession = (threadId: string): string => `insights-${threadId}`;
+
+/** Whether an id is of a conversation whose requests name no session (src/server/sessions/unnamed.ts). */
+export const isTalkId = (id: string): boolean => id.startsWith("talk-");
 
 /** A page of one session's conversation, or of its timeline. */
 export interface SessionPage {

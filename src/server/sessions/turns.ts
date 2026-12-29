@@ -5,7 +5,7 @@ import type { SessionAgents, SessionHead, SessionQuestions, SessionTurn } from "
 import type { TimeWindow } from "../../shared/types.ts";
 import type { Ledger, RowTable } from "../ledger.ts";
 import { UNPRICED } from "../ledger.ts";
-import { answeredByOther, DIMENSIONS, EVERY, eachRow, isProbe, upKeyLabel } from "../stats.ts";
+import { answeredByOther, DIMENSIONS, EVERY, eachRow, type Filters, isProbe, upKeyLabel } from "../stats.ts";
 import { type DayClock, localStamp, maskKeys } from "../util.ts";
 import { classify } from "../views/attention.ts";
 import { recordKind } from "../views/requests.ts";
@@ -62,10 +62,19 @@ function turnOf(tb: RowTable, i: number): LedgerTurn {
 }
 
 /** Every request of session `id` the ledger keeps, or of those within `win`, oldest first. */
-export function sessionTurns(ledger: Ledger, id: string, win: TimeWindow = EVERY): LedgerTurn[] {
+export const sessionTurns = (ledger: Ledger, id: string, win: TimeWindow = EVERY): LedgerTurn[] =>
+  turnsWhere(ledger, win, { session: filterValueOf(id) }, () => true);
+
+/** The requests within `win` that pass the filters and `keep`, oldest first. */
+export function turnsWhere(
+  ledger: Ledger,
+  win: TimeWindow,
+  filters: Filters,
+  keep: (tb: RowTable, i: number) => boolean,
+): LedgerTurn[] {
   const out: LedgerTurn[] = [];
-  eachRow(ledger, win, { session: filterValueOf(id) }, (tb, i) => {
-    if (!isProbe(tb, i)) out.push(turnOf(tb, i));
+  eachRow(ledger, win, filters, (tb, i) => {
+    if (!isProbe(tb, i) && keep(tb, i)) out.push(turnOf(tb, i));
   });
   out.sort((a, b) => a.time - b.time);
   out.forEach((x, k) => {

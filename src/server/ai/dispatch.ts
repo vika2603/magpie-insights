@@ -64,12 +64,12 @@ interface Call {
 /** Runs a read tool and adds its result to the history and the page; false once a newer turn owns the thread. */
 async function readTool(run: TurnRun, { tc, name, args, label }: Call): Promise<boolean> {
   const { th, ctx } = run;
-  const { magpie, ledger, bin, sessions, checks, store } = ctx;
+  const { magpie, ledger, bin, sessions, archive, checks, store } = ctx;
   const { webTools } = run;
   const st0 = Date.now();
   th.statusText = t("Running: {label}…", { label });
   store.emit(th, "status", { text: th.statusText });
-  const toolCtx = { magpie, ledger, bin, sessions, checks, webTools, signal: run.ac.signal };
+  const toolCtx = { magpie, ledger, bin, sessions, archive, checks, webTools, signal: run.ac.signal };
   let result: unknown;
   try {
     result = await executeReadTool(name, args, toolCtx);

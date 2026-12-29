@@ -11,6 +11,7 @@ import {
 import { msg, t } from "../../shared/i18n.ts";
 import { inSentence } from "./change.ts";
 import { fmtCmd } from "./cli.ts";
+import { describeRequestContent } from "./requestContent.ts";
 import { describeSessionContent } from "./sessionContent.ts";
 import type { ToolArgs } from "./types.ts";
 
@@ -120,6 +121,8 @@ export function describeToolCall(name: string, args: ToolArgs, label: string): s
       if (str(args.mode) === "totals") return t("Add up the agents' sessions by folder and model");
       if (str(args.mode) === "questions") return t("List what was asked in the agents' sessions, by cost");
       return t("List the agents' recent sessions");
+    case "read_request_content":
+      return describeRequestContent(args) || t("List the conversations · {scope}", { scope: scope(args) });
     case "read_session_content":
       return describeSessionContent(args);
     case "query_sql":

@@ -18,8 +18,8 @@ export type NoExchangeReason = "unnamed" | "gone" | "agent" | "absent" | "unread
 
 /** What the conversation grew by with a request, and the model's answer. */
 export interface RequestExchange {
-  /** Whose copy it is from: the agent's file of the session, or magpie's recording of it. */
-  from: "agent" | "recording";
+  /** Whose copy it is from: the agent's file of the session, magpie's recording of it, or its archive of requests. */
+  from: "agent" | "recording" | "archive";
   added: SessionPart[];
   answer: SessionPart[];
   /** The answer was found by its time, as the agent notes no id of it. */

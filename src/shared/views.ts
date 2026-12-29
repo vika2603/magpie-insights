@@ -666,6 +666,8 @@ export interface RecordRow {
   ttft: number;
   stop: string;
   session: string;
+  /** For one that names no session, the id its conversation is listed under. */
+  talk?: string;
   /** Its session's title, as SessionRow has it. */
   title: string;
   /** Tries made at the request when more than one; 0 otherwise. */

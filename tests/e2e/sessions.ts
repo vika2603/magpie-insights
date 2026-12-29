@@ -879,7 +879,10 @@ export function registerSessionsTests(): void {
         stream: true,
         instructions: "Answer in one line.",
         tools: [{ type: "function", name: "chart", description: "Reads a chart" }],
-        input: Array.from({ length: 40 }, (_, k) => ({ role: "user", content: `where is harbour ${k}?` })),
+        input: Array.from({ length: 40 }, (_, k) => ({
+          role: k === 38 ? "assistant" : "user",
+          content: `where is harbour ${k}?`,
+        })),
       };
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(
@@ -897,16 +900,31 @@ export function registerSessionsTests(): void {
         }),
       );
       await evalIn(`${turn}.click()`);
-      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".rc-side > h4").length === 2`));
-      const shown = await evalIn<{ sides: string[]; fields: string[]; last: string; listed: number }>(`(() => ({
-        sides: [...document.querySelectorAll(".rc-side > h4")].map((x) => x.firstChild.textContent + " " + x.children[0].textContent),
-        fields: [...document.querySelector(".rc-fields").children].map((x) => x.textContent),
-        last: document.querySelector(".rc .rc-body").textContent,
-        listed: ${fold("Messages")}.closest(".rc-fold").querySelectorAll(".rc-in > .rc-fold").length,
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".rc-side > h4").length === 4`));
+      const listed = () =>
+        evalIn<number>(`${fold("Messages")}.closest(".rc-fold").querySelectorAll(".rc-in > .rc-fold").length`);
+      const shown = await evalIn<{ sides: string[]; open: string[] }>(`(() => ({
+        sides: [...document.querySelectorAll(".rc-side > h4")].map((x) => x.firstChild.textContent),
+        open: [...document.querySelectorAll(".rc .rc-body")].map((x) => x.textContent),
       }))()`);
-      assert.deepEqual(shown.sides, ["The whole request POST /v1/responses", "The whole answer 200"]);
-      assert.deepEqual(shown.fields, ["modelm", "streamtrue"]);
-      assert.equal(shown.last, "where is harbour 39?", "the last message is open");
+      assert.deepEqual(shown.sides, [
+        "Added to the conversation",
+        "The model answered",
+        "The whole request",
+        "The whole answer",
+      ]);
+      assert.deepEqual(shown.open, ["where is harbour 39?", "By the sea."], "what is new is open, the whole folded");
+      await evalIn(`${fold("Parameters")}.click()`);
+      assert.deepEqual(
+        await evalIn<string[]>(`[...document.querySelector(".rc-fields").children].map((x) => x.textContent)`),
+        ["modelm", "streamtrue"],
+      );
+      await evalIn(`${fold("Messages")}.click()`);
+      assert.equal(await listed(), 30);
+      await evalIn(`${named(".rc-whose", "The user's 39")}.click()`);
+      await waitFor(async () => (await listed()) === 39);
+      await evalIn(`${named(".rc-whose", "All 40")}.click()`);
+      await waitFor(async () => (await listed()) === 30);
       await shot("request-content");
       await evalIn(`${named(".rc", "Show the 10 before these")}.click()`);
       await waitFor(() => evalIn<boolean>(`Boolean(${fold("1 · user")})`));

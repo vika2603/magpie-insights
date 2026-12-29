@@ -1,5 +1,5 @@
 // The AI assistant's tool registry. Schemas, labels, tool sets and dispatch are all derived from the specs in
-// read.ts, readExplain.ts, readRequests.ts, readLive.ts, sessionContent.ts, readSystem.ts, readCatalog.ts,
+// read.ts, readExplain.ts, readRequests.ts, readLive.ts, requestContent.ts, sessionContent.ts, readSystem.ts, readCatalog.ts,
 // checkConfig.ts, readSql.ts, readCli.ts, guides.ts, readWeb.ts, chart.ts and write/, so a tool is defined in exactly one place.
 import type { AccountNames } from "../../shared/accountNames.ts";
 import { msg, t } from "../../shared/i18n.ts";
@@ -24,6 +24,7 @@ import { REQUEST_TOOL_SPECS } from "./readRequests.ts";
 import { SQL_TOOL } from "./readSql.ts";
 import { SYSTEM_TOOL_SPECS } from "./readSystem.ts";
 import { WEB_TOOL_SPECS } from "./readWeb.ts";
+import { REQUEST_CONTENT_TOOL } from "./requestContent.ts";
 import { SESSION_CONTENT_TOOL } from "./sessionContent.ts";
 import type { ChartRendered, DashboardRendered, DrawToolSpec, ToolArgs, ToolContext, ToolSpec } from "./types.ts";
 import { WRITE_TOOL_SPECS } from "./write/index.ts";
@@ -43,6 +44,7 @@ export const TOOL_REGISTRY: readonly ToolSpec[] = [
   EXPLAIN_TOOL,
   ...REQUEST_TOOL_SPECS,
   ...LIVE_TOOL_SPECS,
+  REQUEST_CONTENT_TOOL,
   SESSION_CONTENT_TOOL,
   ...SYSTEM_TOOL_SPECS,
   ...CATALOG_READ_TOOL_SPECS,
@@ -169,7 +171,11 @@ function withModelTimes(v: unknown, clock: DayClock): unknown {
 }
 
 /** Tools whose answers hold sessions' conversation, which the web tools must not send out (web/privacy.ts). */
-const SESSION_TEXT_TOOLS: ReadonlySet<string> = new Set(["read_session_content", "inspect_agent_sessions"]);
+const SESSION_TEXT_TOOLS: ReadonlySet<string> = new Set([
+  "read_request_content",
+  "read_session_content",
+  "inspect_agent_sessions",
+]);
 
 /**
  * Has the web tools' guard know the session text a conversation already holds: it keeps what the tools read in memory

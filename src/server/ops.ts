@@ -81,6 +81,7 @@ import { createAskedReader } from "./sessions/asked.ts";
 import { createMagpieSessions } from "./sessions/magpie.ts";
 import { createNamer } from "./sessions/names.ts";
 import { headOf, sessionTurns } from "./sessions/turns.ts";
+import { UnnamedTalks } from "./sessions/unnamed.ts";
 import { createSessionReader, defaultSessionSources, type SessionSources } from "./sessions.ts";
 import { MAX_PANELS, panelFigures, parsePageQuery, showDashboard } from "./tools/index.ts";
 import { debugFallback, errorCode, localDate, safeErrorMessage } from "./util.ts";
@@ -412,7 +413,8 @@ export function createOps(options: OpsOptions): Ops {
     if (id === REVIEW_CHAT) return t("Automatic review");
     return id === CARD_CHAT ? t("Report card") : aiStore.titleOf(id);
   };
-  const sessionsSource = { sessions, showText, chatTitle, asked: createAskedReader() };
+  const talks = new UnnamedTalks({ source: sources, readable: () => showText() && !magpie.remote });
+  const sessionsSource = { sessions, showText, chatTitle, asked: createAskedReader(), talks };
   const index = new RecordingIndex(sources.recordings);
   const readSession = createSessionReader({ magpie, ledger: () => ledger, sources, index, ...sessionsSource });
   const { settingsFile } = sources;
@@ -605,6 +607,7 @@ export function createOps(options: OpsOptions): Ops {
     canWrite: canWrite(),
     bin: magpieBin,
     sessions: readSession,
+    archive: sources,
     checks,
     autoCompact: autoCompact(),
     webTools: webTools(),
@@ -915,8 +918,7 @@ export function createOps(options: OpsOptions): Ops {
       const [route, time, ms] = [Number(q.get("route")), Date.parse(q.get("time") || ""), Number(q.get("ms"))];
       if (!Number.isSafeInteger(route) || !Number.isFinite(time) || !Number.isFinite(ms))
         return ok({ error: "route, time and ms are needed" }, 400);
-      const archived = (message?: number) =>
-        requestContent(sources.archive, sources.settingsFile, { route, time }, message);
+      const archived = (message?: number) => requestContent(sources, { route, time }, message);
       const carried = async (): Promise<RequestContent> => {
         if (!showText()) return { why: "hidden" };
         if (magpie.remote) return { why: "remote" };

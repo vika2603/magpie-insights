@@ -17,6 +17,7 @@ import type {
 import type { SessionPart } from "../../shared/session";
 import { fmtCompact, fmtCount } from "../format";
 import { call, failureMessage } from "../transport";
+import { SegGroup } from "./Controls";
 import { CopyIcon, ExpandCaret } from "./Icons";
 import { CopyText } from "./MarkdownView";
 import { RequestRoute } from "./RequestRoute";
@@ -183,11 +184,15 @@ function Side({ title, parts, none, opens }: { title: string; parts: SessionPart
   );
 }
 
+const COPIES: Record<RequestExchange["from"], () => string> = {
+  agent: () => t("From the agent's own file of the session."),
+  recording: () => t("From magpie's recording of the gateway's conversations."),
+  archive: () => t("From magpie's request archive."),
+};
+
 function Exchange({ x }: { x: RequestExchange }) {
   const notes = [
-    x.from === "agent"
-      ? t("From the agent's own file of the session.")
-      : t("From magpie's recording of the gateway's conversations."),
+    COPIES[x.from](),
     x.byTime && t("The agent keeps no id of an answer, so this one was found by when it was written."),
     x.partial && t("The request before was too far back to be read, so more may have been added."),
   ];
@@ -273,18 +278,40 @@ function MessageFold({ m, of, open }: { m: SentMessage; of: Named; open: boolean
   );
 }
 
-function Messages({ messages, of, open }: { messages: SentMessage[]; of: Named; open: boolean }) {
-  const [all, setAll] = useState(messages.length <= LAST_MESSAGES);
-  const before = messages.length - LAST_MESSAGES;
+/** The messages with words of the user's own, and of them only those. */
+const usersOwn = (messages: readonly SentMessage[]): SentMessage[] =>
+  messages.flatMap((m) => {
+    const parts = m.role === "user" ? m.parts.filter((p) => p.kind === "text") : [];
+    return parts.length ? [{ ...m, parts, chars: parts.reduce((n, p) => n + charsOf(p), 0) }] : [];
+  });
+
+function Messages({ messages: sent, of, open }: { messages: SentMessage[]; of: Named; open: boolean }) {
+  const [all, setAll] = useState(sent.length <= LAST_MESSAGES);
+  const [own, setOwn] = useState(false);
+  const asked = usersOwn(sent);
+  const messages = own ? asked : sent;
+  const before = own ? 0 : messages.length - LAST_MESSAGES;
   return (
-    <Fold name={t("Messages")} size={fmtCount(messages.length)} open={open}>
-      {!all && (
+    <Fold name={t("Messages")} size={fmtCount(sent.length)} open={open}>
+      {asked.length > 0 && asked.length < sent.length && (
+        <SegGroup
+          className="rc-whose"
+          label={t("Which messages to show")}
+          items={[
+            ["all", t("All {n}", { n: fmtCount(sent.length) })],
+            ["user", t("The user's {n}", { n: fmtCount(asked.length) })],
+          ]}
+          current={own ? "user" : "all"}
+          onSelect={(whose) => setOwn(whose === "user")}
+        />
+      )}
+      {!all && !own && (
         <button type="button" className="text" onClick={() => setAll(true)}>
           {t("Show the {n} before these", { n: fmtCount(before) })}
         </button>
       )}
-      {(all ? messages : messages.slice(before)).map((m) => (
-        <MessageFold key={m.at} m={m} of={of} open={open && m.at === messages.length - 1} />
+      {(all || own ? messages : messages.slice(before)).map((m) => (
+        <MessageFold key={`${m.at}:${own}`} m={m} of={of} open={open && !own && m.at === messages.length - 1} />
       ))}
     </Fold>
   );

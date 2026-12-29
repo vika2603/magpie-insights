@@ -14,6 +14,7 @@ import type { Latency } from "../latency.ts";
 import type { LedgerReader, RowTable } from "../ledger.ts";
 import type { AskedReader } from "../sessions/asked.ts";
 import type { MagpieSession, MagpieSessions } from "../sessions/magpie.ts";
+import type { UnnamedTalks } from "../sessions/unnamed.ts";
 import type { Filters } from "../stats.ts";
 import { add, addLatency, DIMENSIONS, EVERY, emptyAcc, finish, isUsage, select } from "../stats.ts";
 import { localStamp } from "../util.ts";
@@ -44,6 +45,8 @@ export interface SessionsSource {
   chatTitle?(id: string): string;
   /** When each question of a session was asked. */
   asked?: AskedReader;
+  /** The conversations of requests that name no session. */
+  talks?: UnnamedTalks;
 }
 
 /** The sessions magpie lists, by id. */
@@ -51,11 +54,14 @@ export interface Listed {
   byId: ReadonlyMap<string, MagpieSession>;
   /** The title of a session, magpie's or that of the assistant's chat it is; "" when it has none or it is hidden. */
   titleOf(id: string): string;
+  /** The session of row i, or the conversation it is of when it names none (sessions/unnamed.ts); "" without either. */
+  sessionOf(tb: RowTable, i: number): string;
   /** Why there are no titles: magpie could not be asked, or conversation content is off. */
   why?: NoTextReason;
 }
 
-export const NOT_LISTED: Listed = { byId: new Map(), titleOf: () => "" };
+const namedIn = (tb: RowTable, i: number): string => tb.session.at(i);
+export const NOT_LISTED: Listed = { byId: new Map(), titleOf: () => "", sessionOf: namedIn };
 
 /** A folder as magpie's trace and records name it: the last two names of its path. */
 export const folderName = (cwd: string): string => cwd.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
@@ -65,7 +71,12 @@ export function listedOf(sessions: readonly MagpieSession[], source: SessionsSou
   if (!source.showText())
     return { ...NOT_LISTED, byId: new Map(sessions.map((s) => [s.id, { ...s, title: "" }])), why: "off" };
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  return { byId, titleOf: (id) => byId.get(id)?.title || source.chatTitle?.(id) || "" };
+  const { talks } = source;
+  return {
+    byId,
+    titleOf: (id) => byId.get(id)?.title || source.chatTitle?.(id) || talks?.get(id)?.opened || "",
+    sessionOf: talks ? (tb, i) => tb.session.at(i) || talks.idOf(tb.routeId[i]) : namedIn,
+  };
 }
 
 /**
@@ -73,7 +84,7 @@ export function listedOf(sessions: readonly MagpieSession[], source: SessionsSou
  * magpie's trace names only recent ones, so that a filter on a folder finds them too.
  */
 export async function listSessions(ledger: LedgerReader, source: SessionsSource): Promise<Listed> {
-  const r = await source.sessions.list();
+  const [r] = await Promise.all([source.sessions.list(), source.talks?.look(ledger)]);
   if (!r.ok) return { ...listedOf([], source), why: r.why };
   const { session } = ledger.rowsFor([]);
   ledger.noteFolders(
@@ -92,8 +103,13 @@ interface SessionAcc extends Tally {
 }
 
 /** Adds row i to its session's totals in `into`; returns them, or null for a row that belongs to no session. */
-function addToSession(into: Map<string, SessionAcc>, tb: RowTable, i: number): SessionAcc | null {
-  const id = isUsage(tb, i) ? tb.session.at(i) : "";
+function addToSession(
+  into: Map<string, SessionAcc>,
+  tb: RowTable,
+  i: number,
+  sessionOf: Listed["sessionOf"],
+): SessionAcc | null {
+  const id = isUsage(tb, i) ? sessionOf(tb, i) : "";
   if (!id) return null;
   let s = into.get(id);
   if (!s) {
@@ -111,10 +127,15 @@ function addToSession(into: Map<string, SessionAcc>, tb: RowTable, i: number): S
 }
 
 /** Totals of each session's requests in `win`. */
-function sessionTotals(ledger: LedgerReader, win: TimeWindow, filters: Filters): Map<string, SessionAcc> {
+function sessionTotals(
+  ledger: LedgerReader,
+  win: TimeWindow,
+  filters: Filters,
+  { sessionOf }: Listed,
+): Map<string, SessionAcc> {
   const out = new Map<string, SessionAcc>();
   const { tb, idx } = select(ledger.rowsFor([win]), win, filters);
-  for (let k = 0; k < idx.length; k++) addToSession(out, tb, idx[k]);
+  for (let k = 0; k < idx.length; k++) addToSession(out, tb, idx[k], sessionOf);
   return out;
 }
 
@@ -149,7 +170,7 @@ function onlyListed({ ledger, ui }: ViewContext, listed: Listed): MagpieSession[
 export function countSessions(ctx: ViewContext, listed: Listed): number {
   const { tb, idx } = select(ctx.ledger.rowsFor([]), EVERY, filtersOf(ctx.ui));
   const ids = new Set<string>();
-  for (let k = 0; k < idx.length; k++) if (isUsage(tb, idx[k])) ids.add(tb.session.at(idx[k]));
+  for (let k = 0; k < idx.length; k++) if (isUsage(tb, idx[k])) ids.add(listed.sessionOf(tb, idx[k]));
   ids.delete("");
   return ids.size + onlyListed(ctx, listed).length;
 }
@@ -254,7 +275,7 @@ export function sessionsList(
       const passage = said.get(id);
       if (passage || hasWords(facts, words)) rows.push({ ...row(), ...(passage ? { passage } : {}) });
     };
-    for (const s of sessionTotals(ledger, EVERY, filters).values()) {
+    for (const s of sessionTotals(ledger, EVERY, filters, listed).values()) {
       const known = listed.byId.get(s.id);
       const folder = [ledger.folders.get(s.id), known?.cwd];
       keep(s.id, [s.id, listed.titleOf(s.id), ...folder, s.agent, s.keyName, ...s.models.keys()], () => ledgerRow(s));
@@ -262,10 +283,10 @@ export function sessionsList(
     for (const s of onlyListed(ctx, listed))
       keep(s.id, [s.id, s.title, s.cwd, nameOf(s.agent), ...s.models], () => listedRow(s));
   } else {
-    const inRange = sessionTotals(ledger, win, filters);
+    const inRange = sessionTotals(ledger, win, filters, listed);
     rows = [...inRange.values()].map(ledgerRow);
     if (latest) {
-      const before = sessionTotals(ledger, { start: EVERY.start, end: win.start }, filters);
+      const before = sessionTotals(ledger, { start: EVERY.start, end: win.start }, filters, listed);
       for (const s of before.values()) if (!inRange.has(s.id)) rows.push(ledgerRow(s));
     }
     for (const s of onlyListed(ctx, listed))
@@ -279,7 +300,7 @@ export function sessionsList(
     mode: "sessions",
     ...sorting,
     search: q,
-    ...rangeFigures(ctx, filters, found),
+    ...rangeFigures(ctx, filters, found, listed.sessionOf),
     sessionTotal: !found && latest ? rows.length : countSessions(ctx, listed),
     sessions: shown,
     ...place,
@@ -293,6 +314,7 @@ export function rangeFigures(
   { ledger, win }: ViewContext,
   filters: Filters,
   found: ReadonlySet<string> | null,
+  sessionOf: Listed["sessionOf"] = namedIn,
 ): Pick<SessionsData, "kpi" | "totalRecords" | "sessionCount" | "noSessionCalls" | "noSessionCost"> {
   const kpi = emptyAcc(true);
   const latency = kpi.latency as Latency;
@@ -304,7 +326,7 @@ export function rangeFigures(
   const { tb, idx } = select(ledger.rowsFor([win]), win, filters);
   for (let k = 0; k < idx.length; k++) {
     const i = idx[k];
-    const session = tb.session.at(i);
+    const session = sessionOf(tb, i);
     if (found && !found.has(session)) continue;
     addLatency(latency, tb, i);
     add(to, tb, i);

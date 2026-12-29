@@ -45,7 +45,8 @@ export function spanOf(x: Pick<LedgerTurn, "time" | "ms" | "routeId" | "status">
   return x.routeId > 0 || x.status > 0 ? { begin: x.time, end: x.time + x.ms } : { begin: x.time - x.ms, end: x.time };
 }
 
-const partsOf = (said: readonly Said[]): SessionPart[] => {
+/** One way of an exchange as the page gets it. */
+export const partsOf = (said: readonly Said[]): SessionPart[] => {
   let left = SIDE_CHARS;
   return said.flatMap((p, at) => {
     const part = partOf(p, at, Math.min(FULL_CHARS, Math.max(LEAD_CHARS, left)));

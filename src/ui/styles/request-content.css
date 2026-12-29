@@ -84,6 +84,9 @@
 .rc-in > .text {
   align-self: flex-start;
 }
+.rc-whose {
+  align-self: flex-start;
+}
 .rc-body {
   max-height: 360px;
   margin: 0;

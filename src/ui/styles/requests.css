@@ -99,6 +99,13 @@
 .list-top > * {
   margin-bottom: 10px;
 }
+.list-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-left: auto;
+}
 .tok-cell {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

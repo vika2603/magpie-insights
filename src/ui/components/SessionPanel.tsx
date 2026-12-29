@@ -19,6 +19,7 @@ import "../styles/session.css";
 const SOURCE_LABELS: Record<SessionPage["source"], () => string> = {
   cli: () => t("From the local transcript"),
   recording: () => t("From magpie's gateway recording"),
+  archive: () => t("From magpie's request archive"),
   timeline: () => t("No text, only the request timeline"),
 };
 

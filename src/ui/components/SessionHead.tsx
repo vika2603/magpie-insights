@@ -4,7 +4,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { requestsText } from "../../shared/causes";
 import { t } from "../../shared/i18n";
-import type { SessionHead } from "../../shared/session";
+import { isTalkId, type SessionHead } from "../../shared/session";
 import { fmtCount, fmtDuration, fmtMoney, fmtPct, fmtSpan } from "../format";
 import { CloseIcon, ExpandCaret, MoreIcon, SearchIcon, SparkleIcon } from "./Icons";
 import { MenuItem, MenuPop } from "./Menu";
@@ -42,6 +42,12 @@ const askText = (id: string, head: SessionHead): string =>
       cost: fmtMoney(head.cost),
       calls: fmtCount(head.calls),
     },
+  );
+
+const doneText = (id: string, head: SessionHead): string =>
+  t(
+    "What was done in session {id} (agent={agent}, {from} to {to})? Read what the user asked first, then only as much of the rest as you need, and tell me by task what was done and where it stands.",
+    { id, agent: head.agent || "—", from: head.first, to: head.last },
   );
 
 export interface SessionActions {
@@ -194,14 +200,24 @@ export function SessionTop({ named, head, find, children, onClose, onAskAi, onCo
       </button>
       {menu && head && (
         <MenuPop anchor={menu} label={t("More actions")} width={250} onClose={() => setMenu(null)}>
+          <MenuItem
+            onClick={() => {
+              setMenu(null);
+              onAskAi(doneText(id, head));
+            }}
+          >
+            {t("Ask AI what was done in it")}
+          </MenuItem>
           {head.resume && (
             <MenuItem title={head.resume} onClick={() => copy(head.resume, t("the command"))}>
               {t("Copy the command that resumes it")}
             </MenuItem>
           )}
-          <MenuItem title={id} onClick={() => copy(id, t("Session ID"))}>
-            {t("Copy the session ID")}
-          </MenuItem>
+          {!isTalkId(id) && (
+            <MenuItem title={id} onClick={() => copy(id, t("Session ID"))}>
+              {t("Copy the session ID")}
+            </MenuItem>
+          )}
           {head.cwd && (
             <MenuItem title={head.cwd} onClick={() => copy(head.cwd, t("the folder"))}>
               {t("Copy the folder's path")}
@@ -244,7 +260,7 @@ export function SessionAbout({ named, head, nav, onRecords }: SessionAboutProps)
         ))}
       </p>
       <p className="sp-figs">
-        {head && <Figures head={head} onRecords={() => onRecords(head)} />}
+        {head && <Figures head={head} onRecords={isTalkId(named.id) ? null : () => onRecords(head)} />}
         {head?.subagents && (
           <span>
             {nav ? (
@@ -270,8 +286,8 @@ export function SessionAbout({ named, head, nav, onRecords }: SessionAboutProps)
   );
 }
 
-/** What the whole session came to; its requests lead to the request log. */
-function Figures({ head, onRecords }: { head: SessionHead; onRecords: () => void }) {
+/** What the whole session came to; its requests lead to the request log, where they can be told by a session's id. */
+function Figures({ head, onRecords }: { head: SessionHead; onRecords: (() => void) | null }) {
   if (head.calls === null)
     return (
       <>
@@ -285,14 +301,18 @@ function Figures({ head, onRecords }: { head: SessionHead; onRecords: () => void
         {t("Whole session")} <b>{fmtMoney(head.cost)}</b>
       </span>
       <span>
-        <button
-          type="button"
-          className="inline-link"
-          title={t("View all requests in this session")}
-          onClick={onRecords}
-        >
-          {requestsText(head.calls)}
-        </button>
+        {onRecords ? (
+          <button
+            type="button"
+            className="inline-link"
+            title={t("View all requests in this session")}
+            onClick={onRecords}
+          >
+            {requestsText(head.calls)}
+          </button>
+        ) : (
+          requestsText(head.calls)
+        )}
       </span>
       {head.hitRate !== null && <span>{t("{pct} cache hit", { pct: fmtPct(head.hitRate) })}</span>}
       {head.errors !== null && head.errors > 0 && (

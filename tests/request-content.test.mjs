@@ -5,7 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { requestContent, streamedText } from "../src/server/archive.ts";
+import { requestContent } from "../src/server/archive.ts";
+import { answerOf, wordsOf } from "../src/server/requestAnswer.ts";
 import { outlineOf } from "../src/server/requestOutline.ts";
 
 const T0 = Date.parse("2026-12-03T23:59:58Z");
@@ -28,7 +29,11 @@ function archive(t) {
     );
   };
   const set = (values) => fs.writeFileSync(settings, JSON.stringify(values));
-  return { put, set, read: (route, time, message) => requestContent(dir, settings, { route, time }, message) };
+  return {
+    put,
+    set,
+    read: (route, time, message) => requestContent({ archive: dir, settingsFile: settings }, { route, time }, message),
+  };
 }
 
 const asked = (body) => ({
@@ -85,7 +90,7 @@ test("a body is masked, cut to what the page shows, and a streamed answer also g
 });
 
 test("the words of a streamed answer are read in each provider's shape, its thinking and tool calls left out", () => {
-  const of = (...events) => streamedText(events.map((e) => `data: ${JSON.stringify(e)}`).join("\n\n"));
+  const of = (...events) => wordsOf(answerOf(events.map((e) => `data: ${JSON.stringify(e)}`).join("\n\n")));
   assert.equal(
     of({ choices: [{ delta: { content: "a" } }] }, { choices: [{ delta: { tool_calls: [] } }] }, { choices: [] }),
     "a",
@@ -133,7 +138,7 @@ test("a request's body is told apart into its parameters, system prompt, tools a
         {
           role: "assistant",
           content: null,
-          tool_calls: [{ function: { name: "weather", arguments: JSON.stringify(args) } }],
+          tool_calls: [{ id: "c", function: { name: "weather", arguments: JSON.stringify(args) } }],
         },
         { role: "tool", tool_call_id: "c", content: "Dry." },
       ],
@@ -166,7 +171,7 @@ test("a request's body is told apart into its parameters, system prompt, tools a
     const said = [...brief(o.system), ...o.messages.flatMap((m) => brief(m.parts))].join("\n");
     assert.match(
       said,
-      /^system text: Be brief\.\nuser text: Rain\?\nassistant tool_use weather: \{ "city": "Porto" \}\ntool tool_result: "?Dry\."?$/,
+      /^system text: Be brief\.\nuser text: Rain\?\nassistant tool_use weather: \{ "city": "Porto" \}\ntool tool_result weather: "?Dry\."?$/,
       name,
     );
   }

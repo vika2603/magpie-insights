@@ -122,6 +122,7 @@ export interface AgentTurnOptions extends ModelPick {
   bin: string;
   /** The session panel's reader, for the recorded conversations read_session_content reads. */
   sessions?: SessionReader;
+  archive?: ToolContext["archive"];
   checks?: ToolContext["checks"];
   /** Text snapshot of what the user sees right now; sent to the model only, never shown as a chat item. */
   viewport?: string;
@@ -133,7 +134,7 @@ export interface AgentTurnOptions extends ModelPick {
 
 export type TurnContext = Pick<
   AgentTurnOptions,
-  "magpie" | "ledger" | "store" | "canWrite" | "bin" | "sessions" | "checks" | "autoCompact" | "webTools"
+  "magpie" | "ledger" | "store" | "canWrite" | "bin" | "sessions" | "archive" | "checks" | "autoCompact" | "webTools"
 >;
 
 /**
