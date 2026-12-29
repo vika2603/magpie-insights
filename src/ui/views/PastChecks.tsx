@@ -7,7 +7,7 @@ import { ExpandCaret } from "../components/Icons";
 import { Card } from "../components/Primitives";
 import { fmtAgo } from "../format";
 import { CheckDetails } from "./CheckDetails";
-import { firstOf, outcomeOf, Rounds, Verdict, wayName, worstFirst, worstOf } from "./CheckTile";
+import { firstOf, outcomeOf, Rounds, Verdict, wayName, worstFirst } from "./CheckTile";
 
 const SHOWN = 6;
 /** The most checks of a run drawn as dots. */
@@ -46,14 +46,14 @@ function PastCheck({ check: c, answer }: { check: Check; answer: ChecksAnswer })
 function PastRun({ checks, answer }: { checks: readonly Check[]; answer: ChecksAnswer }) {
   const [open, setOpen] = useState(false);
   const [first] = checks;
-  const worst = worstOf(checks);
+  const sorted = worstFirst(checks);
   const counts = new Map<string, number>();
-  for (const c of checks) counts.set(outcomeOf(c).text, (counts.get(outcomeOf(c).text) ?? 0) + 1);
+  for (const c of sorted) counts.set(outcomeOf(c).text, (counts.get(outcomeOf(c).text) ?? 0) + 1);
   const vias = new Set(checks.map((c) => (c.via === "api" ? t("Interface") : CLIENT_NAMES[c.via])));
   return (
     <li>
       <button type="button" className="ck-line" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Verdict check={worst} />
+        <Verdict check={sorted[0]} />
         <span className="ck-main">
           <b>{[...new Set(checks.map((c) => c.model))].join(", ")}</b>
           <span className="ck-by">
@@ -77,7 +77,7 @@ function PastRun({ checks, answer }: { checks: readonly Check[]; answer: ChecksA
       </button>
       {open && (
         <ul className="ck-past ck-of-run">
-          {worstFirst(checks).map((c) => (
+          {sorted.map((c) => (
             <PastCheck key={c.id} check={c} answer={answer} />
           ))}
         </ul>
