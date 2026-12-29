@@ -37,7 +37,7 @@ test("folders: a session's folder named by magpie's trace is kept with the saved
     { session: "s3" },
   ]);
   const sessions = { s0: "work/app", s1: "work/lib", s2: "", s3: "" };
-  assert.deepEqual(foldersOf(await dataOf(live, l, "requests", "period=all&mode=sessions")), sessions);
+  assert.deepEqual(foldersOf(await dataOf(live, l, "requests", "period=all&mode=sessions&brief=1")), sessions);
   await l.save();
 
   const back = new Ledger({ dir, source: "local", page: async () => ({ rows: [] }) });
@@ -45,7 +45,7 @@ test("folders: a session's folder named by magpie's trace is kept with the saved
   back.ready = true;
   assert.ok(back.frozen.size > 0 && back.rows.n < rows.length, "the old day is rolled up");
   const gone = traceOf([]);
-  assert.deepEqual(foldersOf(await dataOf(gone, back, "requests", "period=all&mode=sessions")), sessions);
+  assert.deepEqual(foldersOf(await dataOf(gone, back, "requests", "period=all&mode=sessions&brief=1")), sessions);
   const pivot = await withLang("en", () => dataOf(gone, back, "analysis", "period=all&rows=folder"));
   assert.deepEqual(Object.fromEntries(pivot.rows.map((r) => [r.id, [r.name, r.stat.calls]])), {
     "work/app": ["work/app", 101],

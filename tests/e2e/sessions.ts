@@ -54,7 +54,7 @@ const press = async (key: string): Promise<void> => {
 const typeIn = (text: string) => cdp?.send("Input.insertText", { text }, pageSession);
 
 const listUrl = (query = "", theme = "light") =>
-  `http://127.0.0.1:${pluginPort}/?view=requests&period=7d&mode=sessions&lang=en&theme=${theme}&tk=${encodeURIComponent(theme === "dark" ? DARK_TK : LIGHT_TK)}${query}`;
+  `http://127.0.0.1:${pluginPort}/?view=requests&period=7d&mode=sessions&brief=1&lang=en&theme=${theme}&tk=${encodeURIComponent(theme === "dark" ? DARK_TK : LIGHT_TK)}${query}`;
 
 /** The sessions list at `width`, with the session `id` open beside it, or over it on a narrow page. */
 const openSession = async (id = "sess-alpha-01", { width = 1316, theme = "light", query = "" } = {}): Promise<void> => {
@@ -174,6 +174,24 @@ export function registerSessionsTests(): void {
       dated: true,
       old: ["—", "≈ $1.25", "—", "—"],
       tab: true,
+    });
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+
+  test("sessions of a request or two are a line under the list, which shows and hides them", async () => {
+    clearErrors();
+    await withRequests("sess-short-01", [Date.now() - 60_000], async () => {
+      await setViewport(1316, 900, false);
+      await goto(listUrl().replace("&brief=1", ""));
+      const line = `[...document.querySelectorAll(".sess-note")].find((x) => x.textContent.includes("of only a request or two"))`;
+      await waitFor(() => evalIn<boolean>(`Boolean(${line})`));
+      assert.equal(await evalIn<boolean>(`Boolean(${rowOf("sess-short-01")})`), false);
+      await evalIn(`${line}.querySelector("button").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(${rowOf("sess-short-01")})`));
+      assert.equal(await evalIn<string>(`${line}.querySelector("button").textContent`), "Hide");
+      await evalIn(`${line}.querySelector("button").click()`);
+      await waitFor(() => evalIn<boolean>(`!${rowOf("sess-short-01")}`));
     });
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
@@ -449,7 +467,17 @@ export function registerSessionsTests(): void {
     clearErrors();
     await withQuestions(async () => {
       await setViewport(1316, 900, false);
-      await goto(listUrl().replace("mode=sessions", "mode=questions"));
+      await goto(listUrl());
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sessions-by"))`));
+      await evalIn(
+        `[...document.querySelectorAll(".sessions-by button")].find((b) => b.textContent === "By question").click()`,
+      );
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".asked-table [data-sess-row]"))`));
+      assert.ok(
+        await evalIn<boolean>(
+          `document.querySelector(".view-tabs [aria-pressed=true]").textContent.startsWith("Sessions: ")`,
+        ),
+      );
       const rows = () =>
         evalIn<string[][]>(
           `[...document.querySelectorAll("[data-sess-row]")].slice(0, 2).map((r) =>

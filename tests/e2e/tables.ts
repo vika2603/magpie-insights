@@ -449,20 +449,6 @@ export function registerTablesTests(): void {
       }
       return out;
     })()`;
-    // Texts in the live traffic rows that take more than one line
-    const wrapped = `(() => {
-      const rows = [...document.querySelectorAll("tr.req-row")];
-      const out = [];
-      const walk = document.createTreeWalker(document.querySelector("#app"), NodeFilter.SHOW_TEXT);
-      const range = document.createRange();
-      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-        if (!n.textContent.trim() || !rows.some((r) => r.contains(n))) continue;
-        range.selectNodeContents(n);
-        const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
-        if (lines.size > 1) out.push("'" + n.textContent.trim().slice(0, 30) + "' " + lines.size);
-      }
-      return rows.length ? out : ["no live rows"];
-    })()`;
     // KPI comparisons cut short: a narrow tile names only the value compared with, which must fit
     const cutComparisons = `[...document.querySelectorAll(".kpi-vs")]
       .filter((x) => x.scrollWidth > x.clientWidth + 1)
@@ -529,7 +515,6 @@ export function registerTablesTests(): void {
           "view=analysis&period=7d&vs=week",
           "view=requests&period=7d&mode=sessions",
           "view=requests&period=7d&mode=records",
-          "view=requests&period=7d&mode=live",
           "view=accounts&period=7d",
           "view=anomalies&period=7d",
           "view=ai",
@@ -545,7 +530,6 @@ export function registerTablesTests(): void {
           assert.deepEqual(await evalIn<string[]>(overflowing), [], `${width} ${q}`);
           assert.deepEqual(await evalIn<string[]>(spilled), [], `${width} ${q}`);
           assert.deepEqual(await evalIn<string[]>(untitled), [], `${width} ${q}`);
-          if (q.endsWith("mode=live")) assert.deepEqual(await evalIn<string[]>(wrapped), [], `${width} ${q}`);
           if (q.startsWith("view=usage")) {
             assert.deepEqual(await evalIn<string[]>(cutComparisons), [], `${width}`);
             assert.deepEqual(await evalIn<string[]>(splitPairs), [], `${width}`);
@@ -596,21 +580,6 @@ export function registerTablesTests(): void {
         })()`),
       );
       assert.deepEqual(ranked, { cut: true, title: keyName, figures: true });
-
-      // At 820px the cooling-down account's chip is cut to its card; its title names the account whole.
-      await setViewport(820, 800, false);
-      await goto(
-        `http://127.0.0.1:${pluginPort}/?view=requests&period=7d&mode=live&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
-      );
-      const badge = await waitFor(() =>
-        evalIn<{ cut: boolean; title: string } | null>(`(() => {
-          const b = document.querySelector(".acct-stats .cooldowns .acct-chip");
-          const v = b?.querySelector(".v");
-          return v && { cut: v.scrollWidth > v.clientWidth, title: b.title };
-        })()`),
-      );
-      assert.equal(badge.cut, true);
-      assert.ok(badge.title.startsWith(`anthropic@${account} · `), badge.title);
       assert.deepEqual(pageErrors, []);
       assert.deepEqual(consoleErrors, []);
     } finally {
@@ -679,7 +648,6 @@ export function registerTablesTests(): void {
       },
     ];
     const tables: [string, string, string][] = [
-      ["view=requests&period=7d&mode=live", "tr.req-row", "open-rows-key"],
       ["view=requests&period=7d&mode=records", "tr.req-row", "open-rows-key"],
       ["view=usage&period=7d", "#key-tbody tr[aria-expanded]", "open-rows-key"],
     ];

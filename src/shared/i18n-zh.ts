@@ -314,7 +314,6 @@ export const ZH: Record<string, string> = {
   "Summarize request patterns": "总结这批请求",
   "Spot inefficiencies": "哪里可以更省",
   "Break down top 3 high-cost sessions": "分析最贵的 3 个会话",
-  "Inspect largest prompt breakdown": "看最长的提示词装了什么",
   "Based on the usage of the top gateway keys, help me evaluate a budget and limit plan.":
     "按当前排名前几的网关 Key 消耗情况，帮我评估预算限额方案。",
   "View usage by project folder": "按项目目录看消耗",
@@ -325,18 +324,13 @@ export const ZH: Record<string, string> = {
   "Check limits and idle keys": "检查限额和没人用的 Key",
   "Check today's highest-usage gateway keys that have no limits set, and suggest limits for them.":
     "检查今天消耗最高且未设限额的网关 Key，给出限额建议。",
-  "Check accounts cooling down": "检查冷却中的账号",
   "Check accounts/keys with most failures": "哪些账号和 Key 失败最多",
   "Check live routing status": "查看实时请求",
   "Check cache write anomalies": "检查缓存写入",
-  "Use get_live_trace to break down the tools/memory/files share of the largest prompt and suggest ways to compress it.":
-    "用 get_live_trace 帮我拆解当前最长提示词的 tools/memory/files 占比与压缩建议。",
   "Look at the sessions in the current list with oversized peak context. Should I compress context or switch models?":
     "看下当前列表里峰值上下文超长的会话，是否需要压缩或切模型？",
   "Look at the cache hit rate, failures, and local rejections on screen. What are the obvious areas to optimize?":
     "看下当前屏幕里的缓存命中率、失败和拦截，有哪些明显可以优化的地方？",
-  "Look at the live traffic and account selection decisions on screen. Is there any routing skew, frequent queuing, or prompt bloat?":
-    "看下我眼前这些实时流量和选号决策，有没有路由倾斜、频繁排队或 提示词过长？",
   "Look at the quota levels and key attribution for the accounts on screen, and design a traffic-splitting or window limit plan for accounts nearing their limits.":
     "看我眼前这些账号的水位和 Key 归因，帮我给快用完的账号设计分流或窗口限额方案。",
   "Based on the project folders linked to sessions, summarize which projects consume the most quota.":
@@ -351,11 +345,8 @@ export const ZH: Record<string, string> = {
   "Plan traffic split for near-limit accounts": "给快用完的账号分担请求",
   "Suggest limits for high-usage keys": "给花费高的 Key 建议限额",
   "Interpret current pivot distribution": "解读这张表",
-  "Explain why these accounts are currently cooling down. Should I adjust account groups or rate limits?":
-    "解释当前处于冷却状态的账号原因，需要我调整账号组或限流吗？",
   "Explain cost and fluctuations": "解释费用变化",
   "Evaluate limits for high-usage keys": "评估 Key 的限额",
-  "Diagnose live routing": "检查选号是否合理",
   "Which accounts or keys have most of these failures? Should I disable them or adjust fallback?":
     "这些失败主要集中在哪些账号或 Key 上？是否需要停用或调整 Fallback？",
   "Why is cache write high or the cache hit rate low across these requests?":
@@ -872,7 +863,6 @@ export const ZH: Record<string, string> = {
   "{cost} ({share} of the cost): the cache is used well": "{cost}（占费用 {share}）：缓存基本都用上了",
   "Nothing: every session read what its cache held": "没有：每个会话都读到了自己的缓存",
   "{share} of the cost": "占费用 {share}",
-  "View the session's requests: {name}": "查看会话的请求：{name}",
   "{n} more {n:session|sessions}": "另有 {n} 个会话",
   "Paused for over 5 minutes, and the cache lapsed": "停顿超过 5 分钟，缓存过期",
   "Compact a session before a break: what is sent again is then a summary": "离开前先压缩会话，回来后重发的就只是摘要",
@@ -1077,26 +1067,20 @@ export const ZH: Record<string, string> = {
   "Configure an admin key to view limits and settings for this key.": "配置管理 Key 后即可显示这个 Key 的限额和设置。",
   "Break down with AI": "让 AI 分析",
   "Prompt token breakdown": "提示词 Token 构成",
-  "Prompt breakdown": "提示词构成",
   "{n} total; click any row to expand full error and details": "{n} 条，点任意一行展开完整报错与详情",
   "Resets {time}": "{time} 重置",
   ", session={session}": "、会话={session}",
   ", error={error}": "、报错={error}",
   ", folder={folder}": "、目录={folder}",
-  "Interrupted {status}": "中断 {status}",
   "Session ID": "会话 ID",
   "Provider & account": "供应商与账号",
   "in {input} · out {output}": "入 {input} · 出 {output}",
-  "Cooling-down accounts": "冷却中账号",
   "Usage period": "用量时段",
   "Matched cost": "费用",
   "In use": "占用中",
   "Original requested model": "原始请求模型",
   'Additional requests without a session ID: {n} ({cost}). View under "Requests".':
-    "另有 {n} 条请求（{cost}）未携带会话 ID，可在「逐条请求」中查看。",
-  "Failed {status}": "失败 {status}",
-  "Live traffic": "实时流量",
-  "Live traffic · {n} in progress": "实时流量 · {n} 进行中",
+    "另有 {n} 条请求（{cost}）未携带会话 ID，可在「请求」中查看。",
   "Rewritten to {model}": "实际改写至 {model}",
   "Attempts: {n}": "尝试 {n} 次",
   "Help me analyze this live-routed request: Key={key}, model={model}, folder={folder}, session={session}, status={status}. Use get_live_trace together with the local request records to explain whether the routing decision is reasonable and whether the prompt can be compressed.":
@@ -1109,24 +1093,14 @@ export const ZH: Record<string, string> = {
   "What was done here": "在做什么",
   "What was being done in the requests of this range and these filters? List the conversations, read what was asked in those that matter, and tell me by task what was done and where it stands.":
     "当前时间范围和筛选条件下的请求在做什么？先列出有哪些对话，再读重点对话里用户提了什么，按任务告诉我做了什么、进展到哪里。",
-  "No accounts currently cooling down": "现在没有冷却中的账号",
-  "No live routing samples match the current filters": "当前条件下没有实时请求",
   "Total {time}": "总 {time}",
   "Sort by": "排序方式",
   "Reasoning tokens": "推理 Token",
   "Model, session, folder or key": "搜索模型 / 会话 / 目录 / Key",
-  "Unable to read /v1/magpie/trace (make sure magpie is running and up to date).":
-    "无法读取 /v1/magpie/trace（确认 magpie 正在运行且为最新版本）。",
   "No routing decision recorded": "没有选号记录",
-  "No skipped accounts": "没有跳过账号",
-  "Updates every 5 seconds; click a row for why its account was picked and what its prompt is made of":
-    "每 5 秒自动更新；点一行看为什么选了这个账号，以及提示词由什么组成",
   "Model & error": "模型与报错",
-  "Model & folder": "模型与目录",
-  "Key & agent": "Key 与 Agent",
   "No matching request records": "没有匹配的请求记录",
   "Clear search": "清空搜索",
-  "Status {status}": "状态 {status}",
   "View all requests in this session": "看该会话全部请求",
   "Page {page} / {pages} ({total} total)": "第 {page} / {pages} 页（共 {total} 条）",
   "System prompt and tools, of the input": "系统提示词和工具占输入",
@@ -1134,7 +1108,6 @@ export const ZH: Record<string, string> = {
   "sys {pct}": "系统 {pct}",
   "Ended / session": "结束 / 会话",
   Ended: "结束",
-  "No detailed prompt breakdown captured for this request": "这个请求没有提示词的逐项构成",
   "Help me break down session {id} (agent={agent}, models={models}{folder}, total cost={cost}, requests={calls}): explain what its cost went to, and check whether its cache hit rate and context can be improved.":
     "请拆解会话 {id}（Agent={agent}、模型={models}{folder}、累计 {cost}、{calls} 次请求）：说明费用花在了哪里，并检查缓存命中率和上下文有没有优化空间。",
   "read {read} · write {write}": "读 {read} · 写 {write}",
@@ -1183,23 +1156,22 @@ export const ZH: Record<string, string> = {
   "not asked": "没有用到",
   "The first in the order was passed over without being asked; magpie's record does not say why.":
     "排在最前的账号没有被请求就跳过了，magpie 的记录里没有写原因。",
-  "Routing decision": "选号原因",
   Routing: "路由",
   Prompt: "提示词",
-  "Skipped: {n}": "跳过 {n}",
   "Skipped candidate accounts ({n})": "跳过的候选账号（{n}）",
-  Running: "运行中",
-  "Recent routing samples": "最近的请求",
   "No sessions match": "没有符合条件的会话",
-  "In-progress requests": "进行中请求",
   "Selected account": "选中的账号",
-  "Requests: {n}": "逐条请求 {n}",
-  "Request log": "逐条请求明细",
+  "Requests: {n}": "请求 {n}",
+  "Requests: {n} · {running} in progress": "请求 {n} · {running} 进行中",
+  "By session": "按会话",
+  "By question": "按提问",
+  "{n} {n:session|sessions} of only a request or two ({cost})": "另有 {n} 个会话只有一两次请求（{cost}）",
+  "began {time}": "{time} 开始",
+  "in {input}": "入 {input}",
+  "Request log": "请求列表",
   "Speed {pace}": "速率 {pace}",
   "Ask AI to analyze": "问 AI 分析",
   "Ask AI to diagnose": "问 AI 诊断",
-  "Est. {n}": "预估 {n}",
-  "{n} tok": "{n} tok",
   "TTFT / duration": "首字 / 耗时",
   "Sessions: {n}": "会话 {n}",
   "Sessions list": "会话列表",
@@ -1404,13 +1376,7 @@ export const ZH: Record<string, string> = {
   "Search: {text}": "搜索词：{text}",
   "Summary: cost {cost} · requests {calls} · sessions {sessions} · hit {hitRate} · TTFT {ttft}":
     "汇总：费用 {cost} · 请求 {calls} · 会话 {sessions} · 命中 {hitRate} · 首字 {ttft}",
-  "[Live status] in flight: {inFlight} · accounts cooling down: {cooldowns} · recent routing samples: {routes}":
-    "【实时运行态势】进行中 {inFlight} 条 · 冷却中账号 {cooldowns} 个 · 近期路由样本 {routes} 条",
   "In-flight requests:": "进行中请求：",
-  "elapsed {time}": "已耗时 {time}",
-  "{account} (until {time} · {until})": "{account}（至 {time} · {until}）",
-  "Accounts cooling down: {items}": "冷却账号：{items}",
-  "Recent routing samples (first 10):": "近期路由样本（前 10 条）：",
   "[Sessions on this page (page {page}/{pages}, {total} total)]":
     "【当前页会话（第 {page}/{pages} 页，共 {total} 个）】",
   " | folder={folder}": " | 目录={folder}",

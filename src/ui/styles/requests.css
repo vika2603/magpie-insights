@@ -1,4 +1,4 @@
-/* Changes, linked charts and badges; request and session details, plain table rules, live traffic, cooldowns,
+/* Changes, linked charts and badges; request and session details, plain table rules, requests under way, cooldowns,
    request times and an AI panel's card note. */
 /* Change from the previous period */
 .delta {
@@ -235,50 +235,6 @@ a:hover {
   color: var(--fg-2);
   font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
   font-size: 10.5px;
-}
-/* The model and routing cells take a share of the table's box, so beside magpie's sidebar the table keeps to its
-   card and the duration stays in view; 16cqw is within their caps at every width. */
-.live-table td.live-shrink :is(.clip, .folder-tag) {
-  max-width: min(200px, 16cqw);
-}
-.live-table td.live-shrink .folder-tag {
-  max-width: min(180px, 16cqw);
-}
-/* An account cooling down, drawn as magpie draws an account (.ag-acc): its alias or address, cut short rather than
-   widening the row. */
-.cooldowns {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  min-width: 0;
-  max-width: 100%;
-}
-.acct-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-  height: 20px;
-  padding: 0 8px;
-  box-sizing: border-box;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--card);
-  color: var(--fg-2);
-  font-size: 11.5px;
-  line-height: 1;
-  white-space: nowrap;
-}
-.acct-chip .v {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.acct-chip .when {
-  flex: none;
-  color: var(--amber-ink);
 }
 .prompt-bar {
   display: flex;

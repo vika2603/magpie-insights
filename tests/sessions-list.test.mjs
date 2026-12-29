@@ -37,7 +37,12 @@ function setup(t, rows, sessions, { denied, remote = false, aiStore = new AiStor
     onUrlChanged: null,
     sessions: { bin, recordings: "", settingsFile: "" },
   });
-  const view = async (q) => (await ops.table.view({ q: new URLSearchParams(`view=requests&${q}`) })).body.data;
+  const view = async (q) =>
+    (
+      await ops.table.view({
+        q: new URLSearchParams(/\bbrief=/.test(q) ? `view=requests&${q}` : `view=requests&brief=1&${q}`),
+      })
+    ).body.data;
   return { ops, calls, configStore, ledger, view };
 }
 
@@ -80,7 +85,7 @@ function three(t, more) {
 test("sessions list: magpie's sessions and the ledger's are one list by recent activity, going on past the range", async (t) => {
   const { view } = three(t);
   const d = await view("period=today");
-  assert.deepEqual([d.mode, d.sort, d.why], ["sessions", "recent", undefined]);
+  assert.deepEqual([d.mode, d.sort, d.why, d.asks], ["sessions", "recent", undefined, true]);
   assert.deepEqual(
     d.sessions.map((s) => [s.id, Boolean(s.earlier), Boolean(s.estimated)]),
     [
@@ -91,7 +96,7 @@ test("sessions list: magpie's sessions and the ledger's are one list by recent a
       ["older", true, true],
     ],
   );
-  assert.deepEqual([d.sessionTotal, d.shownTotal, d.sessionCount], [5, 5, 2]);
+  assert.deepEqual([d.sessionTotal, d.shownTotal, d.sessionCount], [2, 5, 2]);
   assert.equal(d.kpi.cost, 3, "the key figures are the ledger's, of the range");
   const [never, both, gone] = d.sessions;
   assert.deepEqual([both.title, both.folder, both.cost, both.calls], ["Paint the harbour", "work/boats", 1, 1]);
@@ -114,7 +119,7 @@ test("sessions list: magpie's sessions and the ledger's are one list by recent a
     (await view("period=today&sort=calls")).sessions.map((s) => s.id),
     ["gone", "both", "never"],
   );
-  assert.equal((await view("period=today&sort=cost")).sessionTotal, 5, "every session is counted in any order");
+  assert.equal((await view("period=today&sort=cost")).sessionTotal, 2, "the same are counted in any order");
   // A range that ended goes on into what was before it, not after.
   assert.deepEqual(
     (await view(`period=yesterday`)).sessions.map((s) => [s.id, s.cost]),
@@ -141,10 +146,41 @@ test("sessions list: each column sorts both ways, with the sessions that have no
   const oldest = await view("period=today&sort=recent:asc");
   assert.deepEqual(
     [oldest.sessions.map((s) => s.id), oldest.desc, oldest.sessionTotal],
-    [["gone", "both", "never"], false, 5],
+    [["gone", "both", "never"], false, 2],
   );
   const unknown = await view("period=today&sort=nothing:asc");
   assert.deepEqual([unknown.sort, unknown.desc], ["recent", true]);
+});
+
+test("sessions list: sessions of a request or two are folded into a line, unless magpie lists them, words are searched or there are no others", async (t) => {
+  atNoon(t);
+  const now = Date.now();
+  const of = (session, n, more, ago = HOUR) =>
+    Array.from({ length: n }, (_, k) => req(now - ago - k * 1000, { agent: "codex", session, cost: 1, ...more }));
+  const { view, ops } = setup(
+    t,
+    [
+      ...of("long", 3),
+      ...of("check", 1),
+      ...of("pair", 2, { model: "m2" }),
+      ...of("mine", 1),
+      // Most of its requests were before the range.
+      ...of("back", 1),
+      ...of("back", 5, {}, 4 * DAY),
+    ],
+    { "codex:mine": { title: "Tie a knot", last: now - HOUR, parts: said("knot") } },
+  );
+  const ids = (d) => d.sessions.map((s) => s.id).sort();
+  const d = await view("period=today&brief=");
+  assert.deepEqual([ids(d), d.sessionTotal, d.brief], [["back", "long", "mine"], 3, { n: 2, cost: 3, shown: false }]);
+  assert.equal(d.sessionCount, 5, "the figures are of them all");
+  const all = await view("period=today");
+  assert.deepEqual([ids(all), all.brief.shown], [["back", "check", "long", "mine", "pair"], true]);
+  const only = await view("period=today&brief=&model=m2");
+  assert.deepEqual([ids(only), only.sessionTotal, only.brief], [["pair"], 1, undefined]);
+  assert.deepEqual(ids(await view("period=today&brief=&q=check")), ["check"]);
+  const { body } = await ops.table.export({ q: new URLSearchParams("view=requests&period=today") });
+  assert.equal(body.rows, 5, "a copy has them all");
 });
 
 test("a header asks for its column's first way, then the other, then the list's own order", () => {
@@ -226,7 +262,7 @@ test("sessions list: a search looks at titles, folders, ids and keys of every se
     ],
   );
   assert.ok(d.sessions.every((s) => !s.earlier));
-  assert.deepEqual([d.kpi.cost, d.sessionTotal, d.shownTotal], [1, 5, 2], "the figures are of the sessions found");
+  assert.deepEqual([d.kpi.cost, d.sessionTotal, d.shownTotal], [1, 2, 2], "the figures are of the sessions found");
   assert.equal((await found("-rf")).d.sessions.length, 0, "words are never read as an option");
   const searches = calls().filter((c) => c[1] === "search");
   assert.deepEqual(searches.at(-1).slice(-2), ["--", "-rf"]);
@@ -282,7 +318,6 @@ test("sessions list: magpie is asked once for some seconds, by the sessions and 
   const { view, ops, calls } = three(t);
   const other = (name) => ops.table.view({ q: new URLSearchParams(`view=${name}&period=today`) });
   for (const name of ["overview", "usage", "analysis", "accounts", "anomalies"]) await other(name);
-  await view("period=today&mode=live");
   assert.equal(calls().length, 0);
   await Promise.all([view("period=today"), view("period=7d"), view("period=today&page=2")]);
   const log = await view("period=today&mode=records");
@@ -316,7 +351,10 @@ test("sessions list: with content off there are no titles, passages or searches"
 test("sessions list: a magpie elsewhere is not asked, and the ledger's sessions are listed alone", async (t) => {
   const far = three(t, { remote: true });
   const there = await far.view("period=today");
-  assert.deepEqual([there.why, there.sessions.map((s) => s.id)], ["remote", ["both", "gone", "old"]]);
+  assert.deepEqual(
+    [there.why, there.asks, there.sessions.map((s) => s.id)],
+    ["remote", false, ["both", "gone", "old"]],
+  );
   assert.equal(far.calls().length, 0);
 });
 
@@ -331,7 +369,7 @@ test("sessions list: its copy has every session, and the page's document the ope
     assert.ok(lines[1].endsWith(",Cost estimated from the transcript"));
 
     const page = async (q) => (await ops.pageState(new URLSearchParams(q), "tok")).body;
-    const open = await page("view=requests&period=today&sid=both");
+    const open = await page("view=requests&brief=1&period=today&sid=both");
     assert.equal(open.session.parts[0].text, "Where is the lighthouse drawn?");
     assert.equal(open.data.sessions.length, 5, "the list is the same whatever session is open");
     assert.equal((await page("view=requests&period=today")).session, undefined);

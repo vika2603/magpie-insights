@@ -121,7 +121,7 @@ test("each lookup links to the view of its arguments, with keys by id; one that 
     ["inspect_sessions", { session: "s1", period: "7d" }, "view=requests&mode=sessions&sid=s1&period=7d"],
     ["read_session_content", { session: "s1" }, "view=requests&mode=sessions&sid=s1"],
     ["read_session_content", { mode: "suspension", account: "a" }, null],
-    ["get_live_trace", {}, "view=requests&mode=live"],
+    ["get_live_trace", {}, "view=requests&mode=records&sort=recent"],
     ["get_model_checks", {}, "view=checks"],
     ["list_magpie_config", { section: "keys" }, "view=accounts"],
     ["list_magpie_config", { section: "groups" }, null],

@@ -1,8 +1,8 @@
-// The requests view: the sessions list (sessions.ts), the questions asked in them (questions.ts), single records sorted
-// by cost, time, cache writes or recency, and live routing from magpie's trace.
+// The requests view: the sessions list (sessions.ts), the questions asked in them (questions.ts), and single records
+// sorted by cost, time, cache writes or recency, the newest under the requests that magpie's trace has under way.
 import type { AccountNames } from "../../shared/accountNames.ts";
 import type { RecordColumn, RecordKind, RecordSort } from "../../shared/constants.ts";
-import { DAY, RECORD_COLUMNS, RECORD_MESSAGE_CHARS, RECORD_SORTS } from "../../shared/constants.ts";
+import { DAY, FILTERS, RECORD_COLUMNS, RECORD_MESSAGE_CHARS, RECORD_SORTS } from "../../shared/constants.ts";
 import { filterMatcher, onlyFilterValue } from "../../shared/filters.ts";
 import { type Sorting, sortingOf } from "../../shared/sorting.ts";
 import type { FilterState, Stat, TimeWindow } from "../../shared/types.ts";
@@ -14,6 +14,7 @@ import { type LedgerReader, type RowTable, UNPRICED } from "../ledger.ts";
 import type { AccountLookup } from "../lookup.ts";
 import { buildAccountLookup, traceAccount } from "../lookup.ts";
 import type { TraceResponse, TraceRoute } from "../magpie.ts";
+import { readsQuestions } from "../sessions/asked.ts";
 import type { Filters, Rows } from "../stats.ts";
 import {
   add,
@@ -28,26 +29,27 @@ import {
   select,
   upKeyLabel,
 } from "../stats.ts";
-import { activeCooldowns, maskKeys } from "../util.ts";
+import { maskKeys } from "../util.ts";
 import type { TraceNames } from "./common.ts";
 import { cleanMessage, fetchAccounts, fetchTrace, nameOrder, oneOf, PAGE_SIZE, rowBase, traceNames } from "./common.ts";
 import { filtersOf } from "./filter.ts";
 import { questionsList } from "./questions.ts";
 import {
+  briefSessions,
   countSessions,
   type Listed,
-  listedOf,
   listSessions,
   NOT_LISTED,
   type SessionsSource,
   sessionsList,
 } from "./sessions.ts";
-import type { LiveRoute, LiveTrace, RecordRow, RecordsData, RequestsData, SessionsData, ViewContext } from "./types.ts";
+import type { LiveRoute, RecordRow, RecordsData, RequestsData, ViewContext } from "./types.ts";
 
-const LIVE_ROUTES = 60;
+/** How long ago a range may have ended for its newest records to be followed: one up to now ends as it is asked for. */
+const STILL_ON_MS = 60_000;
 
 export interface RequestsOptions {
-  /** `sessions`, `questions`, `records` or `live`. With none, a filter on one session shows its records, and no such
+  /** `sessions`, `questions` or `records`. With none, a filter on one session shows its records, and no such
    * filter the sessions. */
   mode?: string;
   sort?: string;
@@ -60,6 +62,8 @@ export interface RequestsOptions {
   q?: string;
   /** Every row on one page, for a copy of the whole list. */
   whole?: boolean;
+  /** Lists the sessions of a request or two as well (briefSessions). */
+  withBrief?: boolean;
   /** Names of magpie's accounts: the search finds an account by its alias too. */
   names?: AccountNames | null;
   /** Without it, only the ledger's sessions are given and magpie is not asked for any. */
@@ -135,31 +139,36 @@ const round2 = (v: number | null | undefined): number | null => (v != null ? Mat
 /** A quota's used share in whole percent, as magpie shows it; some providers report it with every digit. */
 const usedPct = (v: number | null | undefined): number | null => (v != null ? Math.round(v) : null);
 
-/**
- * Live routing from magpie's trace: running requests, recent routing decisions and active cooldowns,
- * with gateway keys and agents named as records name them.
- */
-export function buildLiveTrace(
+/** The requests in magpie's trace that pass the filters and the search, the newest first, named as records are. */
+export function traceRoutes(
   tr: TraceResponse | null,
   ui: Partial<FilterState> = {},
   search = "",
   lookup: AccountLookup | null = null,
   names: TraceNames = traceNames(null),
-): LiveTrace {
+): LiveRoute[] {
   const fmtAcc = (provider: string, raw: string | undefined): string =>
     lookup ? lookup.labelFor(provider, raw) : raw || "";
   // The page shows an account by its alias, from its id.
   const accountOf = (provider: string, ref: string, written = ref) => traceAccount(lookup, provider, ref, written);
-  const cooldowns = Object.entries(activeCooldowns(tr?.lifted)).map(([k, until]) => {
-    // magpie names a cooling account provider@user.
-    const at = k.indexOf("@");
-    return { ...(at > 0 ? accountOf(k.slice(0, at), k.slice(at + 1), k) : { account: k, accountId: "" }), until };
-  });
   const q = search.trim().toLowerCase();
-  const allRoutes = (tr?.routes || []).slice().reverse();
-  const passes = (["callerKey", "model", "provider", "agent", "session"] as const).flatMap((k) => {
-    const pass = filterMatcher(ui[k]);
-    return pass ? [(r: TraceRoute) => pass(k === "callerKey" ? names.keyId(r) : r[k] || "")] : [];
+  const facts: Partial<Record<(typeof FILTERS)[number], (r: TraceRoute) => string>> = {
+    callerKey: names.keyId,
+    model: (r) => r.model || "",
+    provider: (r) => r.provider || "",
+    agent: (r) => r.agent || "",
+    session: (r) => r.session || "",
+    folder: (r) => r.folder || "",
+    account: (r) => {
+      const first = r.order?.[0];
+      return first ? accountOf(first.provider || r.provider || "", first.who || first.id || "").accountId : "";
+    },
+  };
+  // The trace does not tell what the other filters are on.
+  if (FILTERS.some((k) => ui[k] && !facts[k])) return [];
+  const passes = FILTERS.flatMap((k) => {
+    const [pass, of] = [filterMatcher(ui[k]), facts[k]];
+    return pass && of ? [(r: TraceRoute) => pass(of(r))] : [];
   });
   const matchRoute = (r: TraceRoute): boolean => {
     if (!passes.every((pass) => pass(r))) return false;
@@ -239,15 +248,7 @@ export function buildLiveTrace(
         : null,
     };
   };
-  const filtered = allRoutes.filter(matchRoute).map(mapRoute);
-  return {
-    now: tr?.now || "",
-    available: Boolean(tr),
-    cooldowns,
-    inFlight: filtered.filter((r) => !r.done),
-    routes: filtered.slice(0, LIVE_ROUTES),
-    totalRoutes: allRoutes.length,
-  };
+  return (tr?.routes || []).filter(matchRoute).reverse().map(mapRoute);
 }
 
 /** A search of digits alone may match a record by its route id, which rollup entries do not keep. */
@@ -389,29 +390,6 @@ function takeMatched(
   return n;
 }
 
-/**
- * The key figures and counts live traffic shows with the trace: those of the sessions view, without
- * the session ranking.
- */
-function liveFigures(
-  ctx: ViewContext,
-  search: string,
-  names: AccountNames | null | undefined,
-): { kpi: SessionsData["kpi"]; totalRecords: number; sessionCount: number } {
-  const kpiAcc = emptyAcc(true);
-  const latency = kpiAcc.latency as Latency;
-  const toKpi = [kpiAcc];
-  const sessions = new Set<string>();
-  const matched = matchedBlocks(ctx, search.trim().toLowerCase(), null, names);
-  const totalRecords = takeMatched(ctx, matched, null, (t, i) => {
-    addLatency(latency, t, i);
-    add(toKpi, t, i);
-    const session = isUsage(t, i) ? t.session.at(i) : "";
-    if (session) sessions.add(session);
-  });
-  return { kpi: finish(kpiAcc), totalRecords, sessionCount: sessions.size };
-}
-
 /** Single records, a page of them, and the figures of all that match. */
 function recordsList(
   ctx: ViewContext,
@@ -421,10 +399,23 @@ function recordsList(
     page,
     whole,
     names,
-  }: { sort: string; q: string; page: number; whole: boolean; names: AccountNames | null },
+    brief,
+    trace,
+  }: {
+    sort: string;
+    q: string;
+    page: number;
+    whole: boolean;
+    names: AccountNames | null;
+    brief: ReadonlySet<string>;
+    trace: readonly LiveRoute[];
+  },
   listed: Listed,
-): Omit<RecordsData, "liveCount"> {
+): Omit<RecordsData, "liveCount" | "asks"> {
   const sorting = sortingOf(sort, RECORD_COLUMNS);
+  const live =
+    page === 1 && !whole && sorting.sort === "recent" && sorting.desc && ctx.win.end > Date.now() - STILL_ON_MS;
+  const prompts = new Map(trace.map((r) => [r.id, r.prompt]));
   const valueKey = keptValue(sorting);
   const matched = matchedBlocks(ctx, search.trim().toLowerCase(), valueKey, names);
   const kpiAcc = emptyAcc(true);
@@ -450,7 +441,13 @@ function recordsList(
   const records = pickRows(ctx, matched, orderOf(ctx, matched, sorting), (p - 1) * size, p * size).map((x) => {
     const row = recordRow(x.tb, x.i);
     const session = listed.sessionOf(x.tb, x.i);
-    return { ...row, title: listed.titleOf(session), ...(session === row.session ? {} : { talk: session }) };
+    const prompt = row.routeId ? prompts.get(row.routeId) : null;
+    return {
+      ...row,
+      title: listed.titleOf(session),
+      ...(session === row.session ? {} : { talk: session }),
+      ...(prompt ? { prompt } : {}),
+    };
   });
   return {
     mode: "records",
@@ -459,10 +456,12 @@ function recordsList(
     kpi: finish(kpiAcc),
     totalRecords: n,
     sessionCount: sessions.size,
-    sessionTotal: countSessions(ctx, listed),
+    sessionTotal: countSessions(ctx, listed, brief),
     noSessionCalls,
     noSessionCost: noSessionCost.value(),
     records,
+    live,
+    running: live ? trace.filter((r) => !r.done).map((r) => ({ ...r, title: listed.titleOf(r.session) })) : [],
     page: p,
     pages,
     shownTotal: n,
@@ -648,7 +647,7 @@ function diskRows(
 /** Characters of a search magpie is asked to look for in what was said. */
 const SAID_WORDS_CHARS = 200;
 
-/** Sessions, questions, records or live routing. */
+/** Sessions, questions or records. */
 export async function requestsView(
   ctx: ViewContext,
   {
@@ -657,48 +656,44 @@ export async function requestsView(
     page = 1,
     q = "",
     whole = false,
+    withBrief = false,
     names = null,
     sessions: source = null,
   }: RequestsOptions = {},
 ): Promise<RequestsData> {
   const search = q || "";
-  // A mode the reader picked is kept whatever the filters; live traffic applies them to the trace too.
+  // A mode the reader picked is kept whatever the filters. `live` is in links from when the requests under way had a list
+  // of their own.
   const mode = asked || (onlyFilterValue(ctx.ui.session) ? "records" : "sessions");
-  const live = mode === "live";
-  const records = mode === "records";
+  const records = mode === "records" || mode === "live";
   const questions = mode === "questions";
   const words = search.trim();
   const searched =
-    !live && !records && !questions && words !== "" && words.length <= SAID_WORDS_CHARS && Boolean(source?.showText());
+    !records && !questions && words !== "" && words.length <= SAID_WORDS_CHARS && Boolean(source?.showText());
   const [tr, accList, listed, said] = await Promise.all([
     fetchTrace(ctx.magpie, ctx.ledger),
-    live ? fetchAccounts(ctx.magpie) : null,
-    source && !live ? listSessions(ctx.ledger, source) : NOT_LISTED,
+    fetchAccounts(ctx.magpie),
+    source ? listSessions(ctx.ledger, source) : NOT_LISTED,
     source && searched ? source.sessions.search(words) : null,
   ]);
-  const routes = tr?.routes || [];
-  const liveCount = routes.filter((r) => r.done === false).length;
-  if (live) {
-    // Live traffic is read every few seconds, and only counts the sessions, so it does with those last listed.
-    const kept = source ? listedOf(source.sessions.kept(), source) : NOT_LISTED;
-    return {
-      mode: "live",
-      sort: "",
-      search,
-      ...liveFigures(ctx, search, names),
-      sessionTotal: countSessions(ctx, kept),
-      liveCount,
-      live: buildLiveTrace(tr, ctx.ui, search, buildAccountLookup(accList || []), traceNames(ctx.ledger)),
-      page: 1,
-      pages: 1,
-      shownTotal: 0,
-    };
-  }
-  if (questions) return { ...(await questionsList(ctx, { sort, q: words, page, whole, listed, source })), liveCount };
-  if (records) return { ...recordsList(ctx, { sort, q: search, page, whole, names }, listed), liveCount };
+  const trace = traceRoutes(
+    tr,
+    ctx.ui,
+    records ? search : "",
+    buildAccountLookup(accList || []),
+    traceNames(ctx.ledger),
+  );
+  const brief = briefSessions(ctx.ledger, listed);
+  const base = {
+    liveCount: trace.filter((r) => !r.done).length,
+    asks: !listed.why && Boolean(source?.asked) && [...listed.byId.values()].some((s) => readsQuestions(s.agent)),
+  };
+  if (questions)
+    return { ...(await questionsList(ctx, { sort, q: words, page, whole, listed, brief, source })), ...base };
+  if (records) return { ...recordsList(ctx, { sort, q: search, page, whole, names, brief, trace }, listed), ...base };
   const found = said?.ok ? said.value : null;
   return {
-    ...sessionsList(ctx, { sort, q: words, page, whole, listed, said: found?.hits ?? new Map() }),
+    ...sessionsList(ctx, { sort, q: words, page, whole, listed, said: found?.hits ?? new Map(), brief, withBrief }),
     ...(words
       ? {
           said: {
@@ -708,6 +703,6 @@ export async function requestsView(
           },
         }
       : {}),
-    liveCount,
+    ...base,
   };
 }

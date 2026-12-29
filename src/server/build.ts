@@ -154,6 +154,7 @@ export async function build(
         q: q.get("q") || "",
         page,
         whole,
+        withBrief: q.get("brief") === "1",
         names,
         sessions,
       });

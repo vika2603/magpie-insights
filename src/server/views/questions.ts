@@ -79,13 +79,14 @@ export interface QuestionsOptions {
   page: number;
   whole: boolean;
   listed: Listed;
+  brief: ReadonlySet<string>;
   source: SessionsSource | null;
 }
 
 export async function questionsList(
   ctx: ViewContext,
-  { sort, q, page, whole, listed, source }: QuestionsOptions,
-): Promise<Omit<QuestionsData, "liveCount">> {
+  { sort, q, page, whole, listed, brief, source }: QuestionsOptions,
+): Promise<Omit<QuestionsData, "liveCount" | "asks">> {
   const { ledger, ui, win, clock } = ctx;
   const filters = filtersOf(ui);
   const sessions = await readSessions(sessionsIn(ctx, listed), source);
@@ -138,7 +139,7 @@ export async function questionsList(
     ...sorting,
     search: q,
     ...figures,
-    sessionTotal: countSessions(ctx, listed),
+    sessionTotal: countSessions(ctx, listed, brief),
     questions: shown,
     ...place,
     shownTotal: rows.length,

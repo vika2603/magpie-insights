@@ -184,8 +184,7 @@ export function ReadingList({
   }, [openKey, rows, open, listRef, paneRef]);
 
   // A list with other rows, not the same one read again, starts at its top.
-  const { page, sort, search } = d;
-  const desc = d.mode !== "live" && d.desc;
+  const { page, sort, search, desc } = d;
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
   }, [page, sort, desc, search]);

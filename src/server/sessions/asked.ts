@@ -215,6 +215,9 @@ async function readAsked(file: string, take: (line: Buffer, out: Outline) => voi
   return out.asked();
 }
 
+/** Whether the questions in files of this agent can be read. */
+export const readsQuestions = (agent: string): boolean => Object.hasOwn(LINES, agent);
+
 /** Reads the questions of an agent's file; none where the agent's files are not known or the file cannot be read. */
 export type AskedReader = (agent: string, file: string) => Promise<Asked[]>;
 

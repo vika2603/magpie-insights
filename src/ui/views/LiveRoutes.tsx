@@ -1,35 +1,12 @@
-// Live traffic's rows: a request's prompt bar, its token and time cells, and the routing details it opens.
+// The requests under way, at the top of the request log, and what a request's prompt was made of.
 import { t } from "../../shared/i18n";
-import type { LiveRoute } from "../../shared/views";
+import type { LivePrompt, LiveRoute } from "../../shared/views";
 import { AccountName } from "../components/AccountName";
-import { SparkleIcon } from "../components/Icons";
+import { ExpandCaret, SparkleIcon } from "../components/Icons";
+import { pressable } from "../components/Primitives";
 import { PROMPT_PART_COLORS } from "../constants";
-import { fmtCompact, fmtCount, fmtMs, fmtUntil } from "../format";
-import type { UrlChanges } from "../urlState";
-
-function PromptBar({ prompt }: { prompt: LivePrompt }) {
-  if (!prompt.parts.length || !prompt.tokens) return null;
-  const total = prompt.parts.reduce((s, x) => s + (x.tokens || 0), 0) || prompt.tokens;
-  return (
-    <div className="prompt-bar">
-      {prompt.parts
-        .filter((x) => x.tokens > 0)
-        .map((x, idx) => {
-          const pctW = Math.max(1, (x.tokens / total) * 100);
-          const col = PROMPT_PART_COLORS[x.kind] || "var(--other)";
-          return (
-            <i
-              key={x.kind + idx}
-              style={{ width: `${pctW.toFixed(1)}%`, background: col }}
-              title={`${x.kind}: ${fmtCompact(x.tokens)} (${Math.round((x.tokens / total) * 100)}%)`}
-            />
-          );
-        })}
-    </div>
-  );
-}
-
-type LivePrompt = NonNullable<LiveRoute["prompt"]>;
+import { fmtClock, fmtCompact, fmtCount, fmtMs, fmtUntil } from "../format";
+import { useTicking } from "../ticker";
 
 export function dotClass(kind: string): string {
   switch (kind) {
@@ -44,100 +21,219 @@ export function dotClass(kind: string): string {
   }
 }
 
-export function LiveTokCell({ route: r }: { route: LiveRoute }) {
-  if (r.prompt) {
-    return (
-      <>
-        <div>{t("{n} tok", { n: fmtCompact(r.prompt.tokens) })}</div>
-        <PromptBar prompt={r.prompt} />
-      </>
-    );
-  }
-  if (r.estTok) return <div className="faint">{t("Est. {n}", { n: fmtCompact(r.estTok) })}</div>;
-  return <span className="faint">—</span>;
+const totalOf = (prompt: LivePrompt): number =>
+  prompt.parts.reduce((s, x) => s + (x.tokens || 0), 0) || prompt.tokens || 1;
+
+export function PromptBreakdown({ prompt }: { prompt: LivePrompt }) {
+  const total = totalOf(prompt);
+  const parts = prompt.parts.filter((x) => x.tokens > 0);
+  const tops = prompt.parts.filter((x) => x.topItems.length);
+  const [tokens, turns] = [fmtCompact(prompt.tokens), fmtCount(prompt.turns)];
+  return (
+    <div className="live-box">
+      <b>
+        {t("Prompt token breakdown")}
+        {prompt.window
+          ? t(" ({tokens} total / {window} window · turns: {turns})", {
+              tokens,
+              window: fmtCompact(prompt.window),
+              turns,
+            })
+          : t(" ({tokens} total · turns: {turns})", { tokens, turns })}
+      </b>
+      <div className="prompt-bar">
+        {parts.map((x) => (
+          <i
+            key={x.kind}
+            style={{
+              width: `${Math.max(1, (x.tokens / total) * 100).toFixed(1)}%`,
+              background: PROMPT_PART_COLORS[x.kind] || "var(--other)",
+            }}
+          />
+        ))}
+      </div>
+      <div className="prompt-legend">
+        {parts.map((x) => (
+          <span key={x.kind}>
+            <i className="dot" style={{ background: PROMPT_PART_COLORS[x.kind] || "var(--other)" }} />
+            {x.kind} <b>{fmtCompact(x.tokens)}</b> ({Math.round((x.tokens / total) * 100)}%)
+          </span>
+        ))}
+      </div>
+      {tops.length > 0 && (
+        <div className="live-list">
+          {tops.map((x) => (
+            <div key={x.kind} className="live-item">
+              <span className="k">
+                <b>{x.kind}</b>
+                {t(": {items}", {
+                  items: x.topItems
+                    .slice(0, 4)
+                    .map((it) => `${it.name}(${fmtCompact(it.tokens)})`)
+                    .join(t(", ")),
+                })}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
-export function LiveMsCell({ route: r }: { route: LiveRoute }) {
-  if (r.ms) return <>{fmtMs(r.ms)}</>;
-  if (!r.done) return <span className="faint">{t("Running")}</span>;
-  return <>—</>;
+function Elapsed({ since }: { since: string }) {
+  const text = useTicking((now) => fmtMs(Math.max(0, now - Date.parse(since))));
+  return <>{text}</>;
 }
 
-export function LiveRouteDetail({
+const COLS = 10;
+
+export function RunningRow({
   route: r,
-  onGo,
+  keyName,
+  open,
+  onToggle,
+  onOpenSession,
   onAskAi,
 }: {
   route: LiveRoute;
-  onGo: (changes: UrlChanges) => void;
+  keyName: string;
+  open: boolean;
+  onToggle: () => void;
+  onOpenSession: () => void;
   onAskAi: (prompt: string) => void;
 }) {
-  const promptTotal = r.prompt?.parts.length
-    ? r.prompt.parts.reduce((s, x) => s + (x.tokens || 0), 0) || r.prompt.tokens || 1
-    : 1;
-  const promptTops = (r.prompt?.parts || []).filter((x) => x.topItems.length);
-  const askPrompt = t(
+  const tokens = r.prompt?.tokens || r.estTok;
+  return (
+    <>
+      <tr className={`req-row running${open ? " picked" : ""}`} aria-expanded={open} {...pressable(onToggle)}>
+        <td className="n faint time-col">
+          <ExpandCaret open={open} />
+          {fmtClock(r.time)}
+        </td>
+        <td className="n phone-keep">
+          <i className="live-pulse" role="img" aria-label={t("In progress")} title={t("In progress")} />
+        </td>
+        <td className="cell-name phone-keep">
+          <span className="cut">
+            <span className="clip" title={keyName}>
+              {keyName}
+            </span>
+          </span>
+        </td>
+        <td className="mono">
+          <span className="cut">
+            <span className="clip" title={r.model}>
+              {r.model}
+            </span>
+          </span>
+          {r.picked && (
+            <div className="narrow-only">
+              <AccountName className="faint clip" id={r.picked.accountId} raw={r.picked.account} />
+            </div>
+          )}
+        </td>
+        <td className="opt-col">
+          <div className="provider-account">
+            {r.provider || <span className="faint">—</span>}
+            {r.picked && (
+              <AccountName className="faint clip" id={r.picked.accountId} raw={r.picked.account} beside block />
+            )}
+          </div>
+        </td>
+        <td className="n tok-cell">{tokens ? t("in {input}", { input: fmtCompact(tokens) }) : "—"}</td>
+        <td className="n faint">
+          —
+          <div className="tok-sub narrow-only">
+            <Elapsed since={r.time} />
+          </div>
+        </td>
+        <td className="n tok-cell opt-col">
+          <Elapsed since={r.time} />
+        </td>
+        <td>
+          <span className="faint">{t("In progress")}</span>
+          {r.session && (
+            <div>
+              <span className="cut">
+                <button
+                  type="button"
+                  className={r.title ? "sess-name inline-link" : "sess-id inline-link"}
+                  title={[r.title, r.session].filter(Boolean).join("\n")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenSession();
+                  }}
+                >
+                  {r.title || r.session}
+                </button>
+              </span>
+            </div>
+          )}
+        </td>
+        <td className="n phone-keep phone-rank">
+          <Elapsed since={r.time} />
+        </td>
+      </tr>
+      {open && (
+        <tr className="sub">
+          <td colSpan={COLS}>
+            <RunningDetail route={r} keyName={keyName} onAskAi={onAskAi} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function RunningDetail({
+  route: r,
+  keyName,
+  onAskAi,
+}: {
+  route: LiveRoute;
+  keyName: string;
+  onAskAi: (prompt: string) => void;
+}) {
+  const ask = t(
     "Help me analyze this live-routed request: Key={key}, model={model}, folder={folder}, session={session}, status={status}. Use get_live_trace together with the local request records to explain whether the routing decision is reasonable and whether the prompt can be compressed.",
     {
-      key: r.keyName || t("None"),
+      key: keyName,
       model: r.model,
       folder: r.folder || t("None"),
       session: r.session || t("None"),
-      status: r.done ? r.status || t("Done") : t("In progress"),
+      status: t("In progress"),
     },
   );
-  let promptSummary = "";
-  if (r.prompt) {
-    const tokens = fmtCompact(r.prompt.tokens);
-    const turns = fmtCount(r.prompt.turns);
-    promptSummary = r.prompt.window
-      ? t(" ({tokens} total / {window} window · turns: {turns})", {
-          tokens,
-          window: fmtCompact(r.prompt.window),
-          turns,
-        })
-      : t(" ({tokens} total · turns: {turns})", { tokens, turns });
-  }
-
   return (
     <div className="req-detail">
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-        <span className="mono">{r.model}</span>
-        <span className="faint">
-          {r.done
-            ? `${t("Status {status}", { status: r.status || 200 })}${r.ms ? ` · ${fmtMs(r.ms)}` : ""}`
-            : t("In progress")}
-          {r.tries ? ` · ${t("Attempts: {n}", { n: r.tries })}` : ""}
-        </span>
-        {r.session && (
-          <>
-            <span>
-              {t("Session")} <code className="mono">{String(r.session).slice(0, 12)}</code>
-            </span>
-            <button
-              type="button"
-              className="text"
-              onClick={() => onGo({ session: r.session, mode: "records", page: null })}
-            >
-              {t("View all requests in this session")}
-            </button>
-          </>
+      <div className="req-facts">
+        {r.id > 0 && (
+          <span>
+            <b>{t("Route number")}</b> {r.id}
+          </span>
         )}
-        {r.movedTo && <span className="faint">{t("Rewritten to {model}", { model: r.movedTo })}</span>}
+        <span>
+          <b>{t("Agent")}</b> {r.agent || "—"}
+        </span>
+        {r.folder && (
+          <span>
+            <b>{t("Folder")}</b> {r.folder}
+          </span>
+        )}
+        {r.tries > 1 && <span>{t("Attempts: {n}", { n: r.tries })}</span>}
+        {r.movedTo && <span>{t("Rewritten to {model}", { model: r.movedTo })}</span>}
         <span className="grow" />
         <button
           type="button"
           className="text icon-btn"
           title={t("Ask AI to diagnose")}
           aria-label={t("Ask AI to diagnose")}
-          onClick={() => onAskAi(askPrompt)}
+          onClick={() => onAskAi(ask)}
         >
           <SparkleIcon />
         </button>
       </div>
-
-      {r.error && <div className="req-detail-err">{r.error}</div>}
-
       <div className="live-grid">
         <div className="live-box">
           <b>{t("Selected account")}</b>
@@ -146,11 +242,16 @@ export function LiveRouteDetail({
               <div className="live-item">
                 <AccountName className="k" id={r.picked.accountId} raw={r.picked.account} />
                 <span className="v">
-                  {r.picked.used !== null ? t("{pct}% used", { pct: r.picked.used }) : ""}
-                  {r.picked.pace !== null ? ` · ${t("Speed {pace}", { pace: r.picked.pace })}` : ""}
-                  {r.picked.renews
-                    ? ` · ${Date.parse(r.picked.renews) > Date.now() ? t("Resets {time}", { time: fmtUntil(r.picked.renews) }) : fmtUntil(r.picked.renews)}`
-                    : ""}
+                  {[
+                    r.picked.used !== null && t("{pct}% used", { pct: r.picked.used }),
+                    r.picked.pace !== null && t("Speed {pace}", { pace: r.picked.pace }),
+                    r.picked.renews &&
+                      (Date.parse(r.picked.renews) > Date.now()
+                        ? t("Resets {time}", { time: fmtUntil(r.picked.renews) })
+                        : fmtUntil(r.picked.renews)),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </span>
               </div>
             ) : (
@@ -158,67 +259,29 @@ export function LiveRouteDetail({
             )}
           </div>
         </div>
-
-        <div className="live-box">
-          <b>{t("Skipped candidate accounts ({n})", { n: fmtCount(r.skipped.length) })}</b>
-          <div className="live-list">
-            {r.skipped.length ? (
-              r.skipped.map((l, idx) => (
-                <div key={idx} className="live-item">
+        {r.skipped.length > 0 && (
+          <div className="live-box">
+            <b>{t("Skipped candidate accounts ({n})", { n: fmtCount(r.skipped.length) })}</b>
+            <div className="live-list">
+              {r.skipped.map((l, i) => (
+                <div key={`${i}:${l.accountId}`} className="live-item">
                   <AccountName className="k" id={l.accountId} raw={l.account} />
                   <span className="v">
-                    {l.held ? t("In use") : ""}
-                    {l.used !== null ? `${l.held ? " · " : ""}${t("{pct}% used", { pct: l.used })}` : ""}
-                    {l.pace !== null ? ` · ${t("Speed {pace}", { pace: l.pace })}` : ""}
+                    {[
+                      l.held && t("In use"),
+                      l.used !== null && t("{pct}% used", { pct: l.used }),
+                      l.pace !== null && t("Speed {pace}", { pace: l.pace }),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </span>
                 </div>
-              ))
-            ) : (
-              <span className="faint">{t("No skipped accounts")}</span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="live-box">
-        <b>
-          {t("Prompt token breakdown")}
-          {promptSummary}
-        </b>
-        {r.prompt?.parts.length ? (
-          <>
-            <div className="prompt-legend">
-              {r.prompt.parts
-                .filter((x) => x.tokens > 0)
-                .map((x, idx) => (
-                  <span key={x.kind + idx}>
-                    <i className="dot" style={{ background: PROMPT_PART_COLORS[x.kind] || "var(--other)" }} />
-                    {x.kind} <b>{fmtCompact(x.tokens)}</b> ({Math.round((x.tokens / promptTotal) * 100)}%)
-                  </span>
-                ))}
+              ))}
             </div>
-            {promptTops.length > 0 && (
-              <div className="live-list" style={{ marginTop: 6 }}>
-                {promptTops.map((x, idx) => (
-                  <div key={x.kind + idx} className="live-item">
-                    <span className="k">
-                      <b>{x.kind}</b>
-                      {t(": {items}", {
-                        items: x.topItems
-                          .slice(0, 4)
-                          .map((it) => `${it.name}(${fmtCompact(it.tokens)})`)
-                          .join(t(", ")),
-                      })}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </>
-        ) : (
-          <span className="faint">{t("No detailed prompt breakdown captured for this request")}</span>
+          </div>
         )}
       </div>
+      {r.prompt && <PromptBreakdown prompt={r.prompt} />}
     </div>
   );
 }

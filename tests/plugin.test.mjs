@@ -1379,7 +1379,7 @@ test("AI assistant: read-only tools, allowlisted write action cards, POST SSE, b
   }
 });
 
-test("live traffic section, costly-session folder link, multiple account windows, newer write tools and streamed HTML push", async () => {
+test("requests under way, costly-session folder link, multiple account windows, newer write tools and streamed HTML push", async () => {
   const t = recentToday();
   const futureCooldown = new Date(Date.now() + 20 * 60000).toISOString();
   const l = ledgerOf([
@@ -1435,26 +1435,26 @@ test("live traffic section, costly-session folder link, multiple account windows
   assert.equal(sessRes.data.sessions[0].folder, "projects/app");
   assert.equal(sessRes.data.liveCount, 1);
 
-  // The live traffic section returns in-flight requests, active cooldowns and the prompt breakdown
-  const liveRes = await build(stub, l, "requests", new URLSearchParams("mode=live"));
-  assert.equal(liveRes.data.mode, "live");
-  assert.equal(liveRes.data.live.inFlight.length, 1);
-  assert.equal(liveRes.data.live.cooldowns.length, 1);
-  assert.equal(liveRes.data.live.routes[0].prompt.parts[0].kind, "files");
+  // The newest records come with the requests under way; a link to the former live traffic opens them.
+  const { data: log } = await build(stub, l, "requests", new URLSearchParams("mode=live"));
+  assert.deepEqual([log.mode, log.live, log.records.length, log.running.length], ["records", true, 1, 1]);
+  assert.equal(log.running[0].prompt.parts[0].kind, "files");
+  for (const q of ["sort=cost", "period=yesterday"]) {
+    const { data: d } = await build(stub, l, "requests", new URLSearchParams(`mode=records&${q}`));
+    assert.deepEqual([d.live, d.running], [false, []], q);
+  }
   // a quota's used share comes in whole percent, as magpie shows it, whatever digits the provider sent
-  assert.deepEqual([liveRes.data.live.routes[0].picked.used, liveRes.data.live.routes[0].skipped[0].used], [2, 31]);
+  assert.deepEqual([log.running[0].picked.used, log.running[0].skipped[0].used], [2, 31]);
 
-  // A filter on one session keeps the mode picked: live traffic shows that session's requests in the trace,
-  // the sessions that one session; an address naming no mode shows its records.
+  // A filter on one session keeps the mode picked: the records have that session's requests under way, the sessions
+  // that one session; an address naming no mode shows its records.
   const one = (q) => build(stub, l, "requests", new URLSearchParams(`session=sess-live-1&${q}`));
-  const liveOne = await one("mode=live");
-  assert.equal(liveOne.data.mode, "live");
   assert.deepEqual(
-    liveOne.data.live.routes.map((r) => r.session),
+    (await one("mode=records")).data.running.map((r) => r.session),
     ["sess-live-1"],
   );
   assert.equal(
-    (await build(stub, l, "requests", new URLSearchParams("session=other&mode=live"))).data.live.routes.length,
+    (await build(stub, l, "requests", new URLSearchParams("session=other&mode=records"))).data.running.length,
     0,
   );
   const sessOne = await one("mode=sessions");

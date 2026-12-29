@@ -577,23 +577,36 @@ export function usePageNav(hooks: PageNavHooks) {
   goRef.current = go;
 
   /** The shown view fetched again and put in place as it is: no dimming, skeleton or scroll, and an open popover
-   * stays. Not while a load is under way, or in navigation mode, where it would load the document again. */
-  const refreshShown = useCallback(async () => {
-    if (inflightRef.current || knownMode() !== "fetch") return;
+   * stays. Not while a load is under way, or in navigation mode, where it would load the document again. Those who ask
+   * while the same view is being fetched wait for that one. */
+  const refreshingRef = useRef<{ search: string; done: Promise<void> } | null>(null);
+  const refreshShown = useCallback((): Promise<void> => {
     const search = `?${queryRef.current}`;
-    const next = await call<PageState>("json", jsonParams(search, held())).catch(() => null);
-    // Another build's answer is kept from this bundle, which may not draw it; the bar offers the reload.
-    if (!next || noteBuild(next.build) || inflightRef.current || `?${queryRef.current}` !== search) return;
-    adopt(heldRef.current, next);
-    cacheRef.current.put(viewKey(search), next);
-    loadedAtRef.current = Date.now();
-    setState(next);
+    if (refreshingRef.current?.search === search) return refreshingRef.current.done;
+    const refresh = async () => {
+      if (inflightRef.current || knownMode() !== "fetch") return;
+      const next = await call<PageState>("json", jsonParams(search, held())).catch(() => null);
+      // Another build's answer is kept from this bundle, which may not draw it; the bar offers the reload.
+      if (!next || noteBuild(next.build) || inflightRef.current || `?${queryRef.current}` !== search) return;
+      adopt(heldRef.current, next);
+      cacheRef.current.put(viewKey(search), next);
+      loadedAtRef.current = Date.now();
+      setState(next);
+    };
+    const done = refresh().finally(() => {
+      if (refreshingRef.current?.done === done) refreshingRef.current = null;
+    });
+    refreshingRef.current = { search, done };
+    return done;
   }, [noteBuild]);
 
-  // Live traffic fetches itself; the AI view has no data of this kind. Once the service serves another build, the
-  // page's data stays as it is until the reader reloads.
+  // The newest requests fetch themselves; the AI view has no data of this kind. Once the service serves another build,
+  // the page's data stays as it is until the reader reloads.
   const followsData =
-    !newBuild && state.view !== "ai" && !state.error && !(isLoaded(state, "requests") && state.data.mode === "live");
+    !newBuild &&
+    state.view !== "ai" &&
+    !state.error &&
+    !(isLoaded(state, "requests") && state.data.mode === "records" && state.data.live);
   usePoll(followsData, VERSION_POLL_MS, async () => {
     const shown = stateRef.current;
     if (knownMode() !== "fetch" || inflightRef.current) return;

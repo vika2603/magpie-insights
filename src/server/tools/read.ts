@@ -533,7 +533,7 @@ const inspectSessions = defineReadTool({
         ...(fitted.notes.length ? { notes: fitted.notes } : {}),
       };
     }
-    const s = await requestsView(ctx, { mode: "sessions", sort: String(args.sort || "cost") });
+    const s = await requestsView(ctx, { mode: "sessions", sort: String(args.sort || "cost"), withBrief: true });
     // By recent activity the list goes on into the sessions before the period.
     const sessions = s.mode === "sessions" ? s.sessions.filter((x) => !x.earlier) : [];
     return {
@@ -685,7 +685,7 @@ const getLiveTrace = defineReadTool({
       cooling: Object.keys(res.cooldownAccounts || {}).length,
       samples: res.promptBreakdowns?.length || 0,
     }),
-  shownIn: async () => ({ to: { view: "requests", mode: "live" } }),
+  shownIn: async () => ({ to: { view: "requests", mode: "records", sort: "recent" } }),
 });
 
 interface AdminRoutingGroup {

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { build } from "../src/server/build.ts";
 import { withLang } from "../src/server/lang.ts";
 import { executeReadTool } from "../src/server/tools/index.ts";
-import { buildLiveTrace } from "../src/server/views/index.ts";
+import { traceRoutes } from "../src/server/views/index.ts";
 import { FILTERS } from "../src/shared/constants.ts";
 import {
   filterCondition,
@@ -126,17 +126,18 @@ test("filters: a key's detail on Usage needs exactly one key; quota-only account
   assert.equal(keyed.find((a) => a.id === "claude/x@a").calls, 1);
 });
 
-test("filters: live routes match lists and exclusions", () => {
+test("filters: the trace's requests match lists and exclusions, and none does a filter the trace cannot tell", () => {
   const route = (id, model) => ({ id, time: new Date().toISOString(), model, callerKey: "k1", done: true });
   const tr = { routes: [route(1, "m1"), route(2, "m2"), route(3, "m3")] };
   assert.deepEqual(
-    buildLiveTrace(tr, { model: "m1,m3" }).routes.map((r) => r.id),
+    traceRoutes(tr, { model: "m1,m3" }).map((r) => r.id),
     [3, 1],
   );
   assert.deepEqual(
-    buildLiveTrace(tr, { model: "!m1" }).routes.map((r) => r.id),
+    traceRoutes(tr, { model: "!m1" }).map((r) => r.id),
     [3, 2],
   );
+  assert.deepEqual(traceRoutes(tr, { model: "m1", stop: "end" }), []);
 });
 
 test("filters: the AI tools take lists, key names in them, and exclusions", async () => {

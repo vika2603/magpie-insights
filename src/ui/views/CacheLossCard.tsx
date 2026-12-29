@@ -2,7 +2,6 @@
 // there. A cause opens to what to do about it and the sessions that lost the most to it.
 import { useEffect, useState } from "react";
 import type { CacheLoss, CauseLoss, LossCause } from "../../shared/cacheLoss";
-import { filterValueOf } from "../../shared/filters";
 import { msg, t } from "../../shared/i18n";
 import type { FilterState } from "../../shared/types";
 import { ExpandCaret } from "../components/Icons";
@@ -211,10 +210,8 @@ function Sessions({ c, onGo }: { c: CauseLoss; onGo: (changes: UrlChanges) => vo
           key={s.id}
           type="button"
           className="loss-session"
-          title={t("View the session's requests: {name}", { name: s.name })}
-          onClick={() =>
-            onGo({ view: "requests", mode: "records", session: filterValueOf(s.id), sort: "recent", page: null })
-          }
+          title={t("Open the session: {name}", { name: s.name })}
+          onClick={() => onGo({ view: "requests", mode: "sessions", sid: s.id, st: null, sort: null, page: null })}
         >
           <span className="loss-name">{s.name}</span>
           <span className="loss-agent">{[s.key, s.agent].filter(Boolean).join(" · ")}</span>

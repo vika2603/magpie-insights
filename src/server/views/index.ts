@@ -12,7 +12,7 @@ export { previousWindow } from "./baseline.ts";
 export { pace, quotaBurn, quotaCourse } from "./common.ts";
 export { dayOptions, filterOptions, filtersOf, parseFilter, viewContext } from "./filter.ts";
 export { buildCopyPacket } from "./packet.ts";
-export { buildLiveTrace, requestsView } from "./requests.ts";
+export { requestsView, traceRoutes } from "./requests.ts";
 export type { SessionsSource } from "./sessions.ts";
 export type * from "./types.ts";
 export { usage } from "./usage.ts";

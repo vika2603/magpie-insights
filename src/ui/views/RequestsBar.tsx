@@ -17,12 +17,31 @@ export function RequestsTabs({ data: d, onGo }: { data: RequestsData; onGo: OnGo
       className="view-tabs"
       items={[
         ["sessions", t("Sessions: {n}", { n: fmtCount(d.sessionTotal) })],
-        ["questions", t("Questions")],
-        ["records", t("Requests: {n}", { n: fmtCount(d.totalRecords) })],
         [
-          "live",
-          d.liveCount > 0 ? t("Live traffic · {n} in progress", { n: fmtCount(d.liveCount) }) : t("Live traffic"),
+          "records",
+          d.liveCount > 0
+            ? t("Requests: {n} · {running} in progress", {
+                n: fmtCount(d.totalRecords),
+                running: fmtCount(d.liveCount),
+              })
+            : t("Requests: {n}", { n: fmtCount(d.totalRecords) }),
         ],
+      ]}
+      current={d.mode === "records" ? "records" : "sessions"}
+      onSelect={(id) => onGo({ mode: id, sort: null, page: null, sid: null, st: null })}
+    />
+  );
+}
+
+/** Whether the sessions are listed whole or by what was asked in them, where that can be read. */
+export function SessionsBy({ data: d, onGo }: { data: RequestsData; onGo: OnGo }) {
+  if (d.mode === "records" || (!d.asks && d.mode !== "questions")) return null;
+  return (
+    <SegGroup
+      className="sessions-by"
+      items={[
+        ["sessions", t("By session")],
+        ["questions", t("By question")],
       ]}
       current={d.mode}
       onSelect={(id) => onGo({ mode: id, sort: null, page: null, sid: null, st: null })}
@@ -36,7 +55,6 @@ const PLACEHOLDERS: Record<Mode, string> = {
   sessions: msg("Search titles and conversations"),
   questions: msg("Question, session, folder or model"),
   records: msg("Model, session, folder or key"),
-  live: msg("Model, session, folder or key"),
 };
 
 export function RequestsSearch({
@@ -89,7 +107,6 @@ const SORT_ITEMS: Record<Mode, readonly [string, string][]> = {
   sessions: SESSION_SORT_ITEMS,
   questions: QUESTION_SORT_ITEMS,
   records: RECORD_SORT_ITEMS,
-  live: [],
 };
 
 /** Sorts a list where it is too narrow for the columns whose headers sort a wide one. */
@@ -99,7 +116,7 @@ export function NarrowSort({ data: d, onGo }: { data: RequestsData; onGo: OnGo }
       className="sortby narrow-sort"
       label={t("Sort by")}
       items={SORT_ITEMS[d.mode].map(([id, name]): [string, string] => [id, t(name)])}
-      current={d.mode !== "live" && d.desc ? d.sort : ""}
+      current={d.desc ? d.sort : ""}
       onSelect={(id) => onGo({ sort: id, page: null })}
     />
   );

@@ -35,7 +35,7 @@ import type {
   VersionResponse,
 } from "../shared/types.ts";
 import { buildViewportContext } from "../shared/viewport.ts";
-import type { DayOption, FailuresData } from "../shared/views.ts";
+import type { DayOption, FailuresData, RecordsData, RequestsData, ViewData } from "../shared/views.ts";
 import { cardArt } from "./ai/cardArt.ts";
 import { cardWords } from "./ai/cardWords.ts";
 import { factsOf, modelEntries } from "./ai/context.ts";
@@ -427,6 +427,10 @@ export function createOps(options: OpsOptions): Ops {
     return reading;
   };
 
+  /** Whether the page reads the view again every few seconds, for the requests under way. */
+  const followed = (view: ViewId, data: ViewData): boolean =>
+    view === "requests" && (data as RequestsData).mode === "records" && (data as RecordsData).live;
+
   const viewCache = new Map<string, CachedView>();
   // A view built with other account names may order its rows by them (an analysis sorted by name).
   const cacheKey = (view: ViewId, q: URLSearchParams, names: AccountNames): string =>
@@ -447,7 +451,7 @@ export function createOps(options: OpsOptions): Ops {
     omitLists: boolean,
     names: AccountNames,
   ): Promise<ViewState & { magpieVersion: number }> => {
-    const cacheable = view !== "ai" && !(view === "requests" && q.get("mode") === "live");
+    const cacheable = view !== "ai";
     const key = cacheable ? cacheKey(view, q, names) : "";
     const hit = cacheable ? viewCache.get(key) : undefined;
     if (hit && isValid(hit, q)) {
@@ -477,7 +481,7 @@ export function createOps(options: OpsOptions): Ops {
     });
     if (nameShown(view, built)) built.partial = true;
     // An answer built before magpie answered is asked for again shortly, and has to be built again then.
-    if (cacheable && read.ready && !built.partial) {
+    if (cacheable && read.ready && !built.partial && !followed(view, built.data)) {
       const { filter, window: win } = built;
       // A span moves with now when it ends now or is reckoned from a window that does, as the
       // previous period of today is. One that has ended stays as it is: taken on, it would reach into

@@ -7,6 +7,8 @@ import { build } from "../src/server/build.ts";
 import { withLang } from "../src/server/lang.ts";
 import { buildChartView, buildDashboardView, executeReadTool, TOOL_REGISTRY } from "../src/server/tools/index.ts";
 import { pctNum } from "../src/server/util.ts";
+import { traceNames } from "../src/server/views/common.ts";
+import { traceRoutes } from "../src/server/views/index.ts";
 import { VISUAL_KINDS } from "../src/shared/constants.ts";
 import { HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 
@@ -140,7 +142,7 @@ test("tool times: wall-clock times of magpie's clock with their offset, and when
   assert.match(tonight.scope.window.start, / 18:00:00 \+08:00$/);
 });
 
-test("live rows and the live trace tool name keys and agents as records do", () =>
+test("the trace's requests and the live trace tool name keys and agents as records do", () =>
   withLang("en", async () => {
     const t = Date.now() - HOUR;
     const ledger = ledgerOf([
@@ -169,9 +171,9 @@ test("live rows and the live trace tool name keys and agents as records do", () 
     const keyless = records.find((r) => r.keyId === "none");
     assert.equal(keyless.keyName, "(no gateway key)");
 
-    const liveOf = async (q) =>
-      (await build(magpie, ledger, "requests", new URLSearchParams(`period=24h&mode=live${q}`))).data.live.routes;
-    const byId = Object.fromEntries((await liveOf("")).map((r) => [r.id, r]));
+    const trace = await magpie.trace();
+    const routesOf = (ui, q = "") => traceRoutes(trace, ui, q, null, traceNames(ledger));
+    const byId = Object.fromEntries(routesOf({}).map((r) => [r.id, r]));
     assert.deepEqual([byId[1].keyName, byId[1].agent], [keyless.keyName, keyless.agent]);
     assert.deepEqual([byId[2].keyName, byId[2].agent], ["K1", "Claude Code"]);
     assert.deepEqual([byId[3].keyName, byId[3].agent], ["k1234567", "new-agent"], "unknown ones by their ids");
@@ -181,12 +183,12 @@ test("live rows and the live trace tool name keys and agents as records do", () 
       "a key named without its id, as records name it",
     );
     assert.deepEqual(
-      (await liveOf("&callerKey=none")).map((r) => r.id),
+      routesOf({ callerKey: "none" }).map((r) => r.id),
       [4, 1],
       "the records' id of requests without a key",
     );
     assert.deepEqual(
-      (await liveOf("&q=claude code")).map((r) => r.id),
+      routesOf({}, "claude code").map((r) => r.id),
       [2, 1],
     );
 

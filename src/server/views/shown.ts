@@ -6,7 +6,7 @@ import { parseFilterValue } from "../../shared/filters.ts";
 import type { HubData } from "../../shared/hub.ts";
 import type { FilterState } from "../../shared/types.ts";
 import type { RowTable } from "../ledger.ts";
-import type { AnalysisData, FilterOptions, UsageData, ViewData } from "./types.ts";
+import type { AnalysisData, FilterOptions, RequestsData, UsageData, ViewData } from "./types.ts";
 
 export interface ShownIds {
   sessions: Set<string>;
@@ -32,6 +32,15 @@ export function shownIds(view: ViewId, filter: FilterState, data: ViewData): Sho
     add(d.colDim, idsOf(d.columns));
     for (const dim of d.cell?.partDims ?? []) add(dim, idsOf(d.cell?.parts[dim] ?? []));
   } else if (view === "overview") add("session", idsOf((data as HubData).sessions.top));
+  else if (view === "requests") {
+    const d = data as RequestsData;
+    if (d.mode === "sessions") add("session", idsOf(d.sessions.filter((s) => !s.title)));
+    if (d.mode === "records")
+      add(
+        "session",
+        d.records.filter((r) => !r.title).map((r) => r.session),
+      );
+  }
   return shown;
 }
 

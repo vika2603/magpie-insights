@@ -131,7 +131,10 @@ export function registerUsageTests(): void {
       );
       await evalIn(`document.querySelector(".loss-session").click()`);
       await waitFor(() => evalIn<boolean>(`location.search.includes("view=requests")`));
-      assert.match(await evalIn<string>("location.search"), /session=e2e-paused/);
+      assert.match(
+        await evalIn<string>("location.search"),
+        /mode=sessions&?.*sid=e2e-paused|sid=e2e-paused.*mode=sessions/,
+      );
 
       await setViewport(1316, 900, false);
       await goto(

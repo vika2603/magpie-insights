@@ -54,7 +54,7 @@ test("the AI snapshot of a built accounts view lists key limits with their forec
   assert.match(summary, /key attribution: K1\(100%\)/);
 });
 
-test("the AI snapshot of built request views has each record's tokens and error, session tokens, and live routes", async () => {
+test("the AI snapshot of built request views has each record's tokens and error, session tokens, and the requests under way", async () => {
   const now = Date.now();
   const rows = [
     req(now - HOUR, {
@@ -78,7 +78,6 @@ test("the AI snapshot of built request views has each record's tokens and error,
   const magpie = stubMagpie({
     trace: async () => ({
       now: iso(now),
-      lifted: { "claude@x@a": iso(now + 20 * 60000) },
       routes: [
         {
           id: 7,
@@ -94,10 +93,8 @@ test("the AI snapshot of built request views has each record's tokens and error,
       ],
     }),
   });
-  const live = await snapshotOf(magpie, rows, "requests", "period=24h&mode=live");
-  assert.match(live, /· K1 · m1 · claude\/x@a · /);
-  assert.match(live, /K1 · m1 → x@a · status=- · prompt=120\.0K/);
-  assert.match(live, /Accounts cooling down: [^\n]*\(until \d\d-\d\d \d\d:\d\d · in (19|20)m\)/);
+  const live = await snapshotOf(magpie, rows, "requests", "period=24h&mode=records");
+  assert.match(live, /· K1 · m1 · claude\/x@a · [^\n]*began \d\d-\d\d \d\d:\d\d/);
   assert.doesNotMatch(live, /NaN|undefined/);
 });
 

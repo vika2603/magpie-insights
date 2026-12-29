@@ -5,7 +5,7 @@ import { clearErrors, evalIn, goto, magpieStub, pageErrors, pluginPort, setViewp
 import { darkTheme } from "./helpers.ts";
 
 export function registerRequestsTests(): void {
-  test("live traffic fetches itself again every few seconds while shown, one fetch at a time and without dimming, and not while the page or magpie's window is hidden", async () => {
+  test("the newest requests are fetched again every few seconds while shown, one fetch at a time and without dimming, and not while the page or magpie's window is hidden", async () => {
     assert.ok(magpieStub);
     await setViewport(1280, 800, false);
     clearErrors();
@@ -14,9 +14,8 @@ export function registerRequestsTests(): void {
     const route = (id: number, ago: number) => ({
       id,
       time: new Date(Date.now() - ago).toISOString(),
-      done: true,
-      status: 200,
-      ms: 900,
+      done: false,
+      session: "sess-running",
       callerKey: "k1",
       callerKeyName: "team-alpha",
       model: "claude-opus-5-5",
@@ -26,9 +25,9 @@ export function registerRequestsTests(): void {
     stub.routes = [route(9601, 60_000)];
     try {
       await goto(
-        `http://127.0.0.1:${pluginPort}/?view=requests&period=7d&mode=live&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+        `http://127.0.0.1:${pluginPort}/?view=requests&period=7d&mode=records&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
       );
-      await waitFor(() => evalIn<boolean>(`document.querySelectorAll("tr.req-row").length === 1`));
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll("tr.req-row.running").length === 1`));
       await evalIn(`(() => {
         window.__dimmed = [];
         const check = () => {
@@ -41,7 +40,7 @@ export function registerRequestsTests(): void {
       stub.traceDelayMs = 6000;
       stub.traceMostAtOnce = 0;
       stub.routes = [route(9602, 1000), ...stub.routes];
-      await waitFor(() => evalIn<boolean>(`document.querySelectorAll("tr.req-row").length === 2`), 14000);
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll("tr.req-row.running").length === 2`), 14000);
       assert.equal(stub.traceMostAtOnce, 1);
       assert.deepEqual(await evalIn<string[]>("window.__dimmed"), []);
       stub.traceDelayMs = 0;
@@ -70,108 +69,60 @@ export function registerRequestsTests(): void {
     }
   });
 
-  test("beside magpie's sidebar (820-900px) live traffic keeps its table in its card with the duration in view, and an account cooling down is a chip with its address as written", async () => {
+  test("the requests under way stand over the log with who was picked, open to whom was passed over and what the prompt is made of, and fit beside magpie's sidebar", async () => {
     assert.ok(magpieStub);
     clearErrors();
-    const now = Date.now();
     const account = "Someone.With.A.Long.Account.Name@Example-Company.com";
-    magpieStub.routes = Array.from({ length: 3 }, (_, i) => ({
-      id: 9700 + i,
-      time: new Date(now - (3 - i) * 40_000).toISOString(),
-      done: true,
-      status: 200,
-      ms: 300_000,
-      callerKey: "k-long-live",
-      callerKeyName: "ci-runner-nightly-builds-production-eu-west-1-canary-shadow-traffic",
-      agent: "claude-code/2.1.0 (headless; nightly refactor batch for the shared platform monorepo)",
-      model: "claude-sonnet-5-5-20261101-extended-context-preview",
-      provider: "anthropic",
-      folder: "/Users/someone/projects/a-very-long-monorepo-name/packages/a-deeply-nested-package",
-      order: [{ provider: "anthropic", who: account, used: 42 }],
-    }));
-    magpieStub.lifted = { [`anthropic@${account}`]: new Date(now + 3600_000).toISOString() };
+    magpieStub.routes = [
+      {
+        id: 9700,
+        time: new Date(Date.now() - 40_000).toISOString(),
+        done: false,
+        callerKey: "k-long-live",
+        callerKeyName: "ci-runner-nightly-builds-production-eu-west-1-canary-shadow-traffic",
+        agent: "claude",
+        model: "claude-sonnet-5-5-20261101-extended-context-preview",
+        provider: "anthropic",
+        folder: "packages/a-deeply-nested-package",
+        session: "sess-running",
+        order: [{ provider: "anthropic", who: account, used: 42 }],
+        left: [{ provider: "anthropic", who: "acct-beta@example.com", used: 97 }],
+        prompt: {
+          tokens: 120_000,
+          window: 1_000_000,
+          turns: 4,
+          parts: [{ kind: "files", tokens: 60_000, items: [{ name: "app.ts", tokens: 40_000 }] }],
+        },
+      },
+    ];
     try {
-      for (const width of [820, 860, 900]) {
+      for (const width of [820, 900, 1280]) {
         await setViewport(width, 800, false);
-        await goto(
-          `http://127.0.0.1:${pluginPort}/?view=requests&period=7d&mode=live&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
+        await goto(`http://127.0.0.1:${pluginPort}/?view=requests&period=7d&mode=records&${darkTheme}`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("tr.req-row.running"))`));
+        assert.match(
+          await evalIn<string>(`document.querySelector(".view-tabs [aria-pressed=true]").textContent`),
+          /^Requests: [\d,]+ · 1 in progress$/,
         );
-        await waitFor(() => evalIn<boolean>(`document.querySelectorAll("tr.req-row").length === 3`));
-        const fit = await evalIn<{ over: number; duration: number }>(`(() => {
+        const first = await evalIn<boolean>(
+          `document.querySelector("tr.req-row") === document.querySelector("tr.req-row.running")`,
+        );
+        assert.ok(first, `${width}: over the finished ones`);
+        await evalIn(`document.querySelector("tr.req-row.running").click()`);
+        const detail = await waitFor(() =>
+          evalIn<string | null>(`document.querySelector("tr.sub .req-detail")?.textContent ?? null`),
+        );
+        for (const words of [account, "acct-beta@example.com", "97% used", "files", "app.ts(40.0K)"])
+          assert.ok(detail.includes(words), `${width}: ${words} in ${detail}`);
+        const over = await evalIn<number[]>(`(() => {
           const box = document.querySelector("tr.req-row").closest(".scroll");
-          const last = [...box.querySelectorAll("thead th")].pop();
-          return { over: box.scrollWidth - box.clientWidth, duration: Math.round(last.getBoundingClientRect().right - box.getBoundingClientRect().right) };
+          return [box.scrollWidth - box.clientWidth, document.documentElement.scrollWidth - innerWidth];
         })()`);
-        assert.ok(fit.over <= 1 && fit.duration <= 1, `${width}: ${JSON.stringify(fit)}`);
-        const chip = await evalIn<{
-          transform: string;
-          name: string;
-          title: string;
-          height: number;
-          past: number;
-        }>(`(() => {
-          const c = document.querySelector(".cooldowns .acct-chip");
-          const card = c.closest(".subscription-card").getBoundingClientRect();
-          return { transform: getComputedStyle(c).textTransform, name: c.querySelector(".v").textContent, title: c.title, height: c.getBoundingClientRect().height, past: Math.round(c.getBoundingClientRect().right - card.right) };
-        })()`);
-        assert.deepEqual([chip.transform, chip.name], ["none", `anthropic@${account}`], `${width}`);
-        assert.ok(chip.title.startsWith(`anthropic@${account} · `), chip.title);
-        assert.ok(chip.height <= 22 && chip.past <= 0, `${width}: ${JSON.stringify(chip)}`);
+        assert.ok(
+          over.every((x) => x <= 1),
+          `${width}: ${over}`,
+        );
       }
-      assert.deepEqual(pageErrors, []);
-    } finally {
-      magpieStub.routes = [];
-      magpieStub.lifted = {};
-    }
-  });
-
-  test("live traffic's time column is as wide as records', with no blank space before the time, and names the key and agent as the records do", async () => {
-    assert.ok(magpieStub);
-    clearErrors();
-    const now = Date.now();
-    magpieStub.routes = Array.from({ length: 3 }, (_, i) => ({
-      id: 9800 + i,
-      time: new Date(now - (3 - i) * 40_000).toISOString(),
-      done: true,
-      status: 200,
-      ms: 4200,
-      agent: "claude",
-      model: "claude-opus-5-5",
-      provider: "anthropic",
-      order: [{ provider: "anthropic", who: "acct-alpha@example.com", used: 12 }],
-    }));
-    try {
-      await setViewport(1280, 900, false);
-      /** The time column of the shown table: its width, the blank space before its caret, and its alignment. */
-      const timeColumn = async (mode: string) => {
-        await goto(`http://127.0.0.1:${pluginPort}/?view=requests&period=7d&mode=${mode}&${darkTheme}`);
-        await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".view-stage tr.req-row").length >= 3`));
-        return evalIn<{ width: number; blank: number; align: string; caret: number }>(`(() => {
-          const table = document.querySelector(".view-stage tr.req-row").closest("table");
-          const cell = table.querySelector("tr.req-row > td");
-          const c = cell.getBoundingClientRect();
-          const caret = cell.firstElementChild.getBoundingClientRect();
-          return {
-            width: Math.round(c.width),
-            blank: Math.round(caret.left - c.left - parseFloat(getComputedStyle(cell).paddingLeft)),
-            align: getComputedStyle(cell).textAlign,
-            caret: Math.round(caret.left - table.getBoundingClientRect().left),
-          };
-        })()`);
-      };
-      const records = await timeColumn("records");
-      const live = await timeColumn("live");
-      assert.ok(live.blank <= 4, `live: ${JSON.stringify(live)}`);
-      assert.ok(
-        Math.abs(live.width - records.width) <= 1,
-        `live ${JSON.stringify(live)}, records ${JSON.stringify(records)}`,
-      );
-      assert.equal(live.align, records.align);
-      assert.equal(live.caret, records.caret);
-      const names = await evalIn<string[][]>(
-        `[...document.querySelectorAll(".view-stage tr.req-row")].map((tr) => [...tr.children[2].querySelectorAll("div")].map((d) => d.textContent))`,
-      );
-      assert.deepEqual(names, Array(3).fill(["(no gateway key)", "Claude Code"]));
       assert.deepEqual(pageErrors, []);
     } finally {
       magpieStub.routes = [];

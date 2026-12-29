@@ -1101,7 +1101,6 @@ export function registerHeaderTests(): void {
       "view=analysis",
       "view=requests&mode=sessions",
       "view=requests&mode=records",
-      "view=requests&mode=live",
       "view=accounts",
     ];
     try {

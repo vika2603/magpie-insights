@@ -108,12 +108,6 @@ export interface ViewportContext {
   suggestions: ViewportSuggestion[];
 }
 
-/** The data of `view` when the input shows that view. */
-function dataOf<V extends ViewId>(state: ViewportInput, view: V): ViewDataMap[V] | undefined {
-  // The data a page state or a built view carries is always that of the view it names.
-  return state.view === view ? (state.data as ViewDataMap[V] | undefined) : undefined;
-}
-
 /** An average time with its 95th percentile when the view has it. */
 function msWithP95(avg: number | null, p95: number | null | undefined): string {
   return p95 == null ? fmtMs(avg) : t("{avg} (p95 {p95})", { avg: fmtMs(avg), p95: fmtMs(p95) });
@@ -164,9 +158,7 @@ function headOf(state: ViewportInput) {
   const f = state.filter;
   const rangeText = fmtRangeName(f);
   const pills: string[] = [viewName];
-  if (dataOf(state, "requests")?.mode !== "live") {
-    pills.push(rangeText);
-  }
+  pills.push(rangeText);
   const activeFilters: string[] = [];
   for (const k of FILTERS) {
     const value = f?.[k];
@@ -876,9 +868,6 @@ function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapsh
   const mode = d.mode;
   let modeLabel: string;
   switch (mode) {
-    case "live":
-      modeLabel = t("Live traffic");
-      break;
     case "records":
       modeLabel = t("Request log");
       break;
@@ -898,69 +887,7 @@ function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapsh
       })}`,
     );
   }
-  if (d.mode === "live") {
-    const inF = d.live.inFlight;
-    const cds = d.live.cooldowns;
-    const routes = d.live.routes;
-    lines.push(
-      `\n${t(
-        "[Live status] in flight: {inFlight} · accounts cooling down: {cooldowns} · recent routing samples: {routes}",
-        {
-          inFlight: inF.length,
-          cooldowns: cds.length,
-          routes: routes.length,
-        },
-      )}`,
-    );
-    if (inF.length) {
-      lines.push(`- ${t("In-flight requests:")}`);
-      for (const r of inF.slice(0, 10)) {
-        lines.push(
-          `  · ${r.keyName || "-"} · ${r.model || "-"} · ${r.provider || ""}/${account(r.picked)} · ${r.folder || ""} · ${t("elapsed {time}", { time: fmtMs(r.ms) })}`,
-        );
-      }
-    }
-    if (cds.length) {
-      const items = cds
-        .map((c) =>
-          t("{account} (until {time} · {until})", {
-            account: account(c),
-            time: fmtClock(c.until),
-            until: fmtUntil(c.until),
-          }),
-        )
-        .join(t("; "));
-      lines.push(`- ${t("Accounts cooling down: {items}", { items })}`);
-    }
-    if (routes.length) {
-      lines.push(`- ${t("Recent routing samples (first 10):")}`);
-      for (const r of routes.slice(0, 10)) {
-        lines.push(
-          `  · ${fmtClock(r.time)} ${r.keyName || "-"} · ${r.model || "-"} → ${account(r.picked) || "-"} · status=${r.status || "-"} · prompt=${fmtCompact(r.prompt?.tokens)} ${r.folder ? `(${r.folder})` : ""}`,
-        );
-      }
-    }
-    suggestions = [
-      {
-        title: t("Diagnose live routing"),
-        prompt: t(
-          "Look at the live traffic and account selection decisions on screen. Is there any routing skew, frequent queuing, or prompt bloat?",
-        ),
-      },
-      {
-        title: t("Check accounts cooling down"),
-        prompt: t(
-          "Explain why these accounts are currently cooling down. Should I adjust account groups or rate limits?",
-        ),
-      },
-      {
-        title: t("Inspect largest prompt breakdown"),
-        prompt: t(
-          "Use get_live_trace to break down the tools/memory/files share of the largest prompt and suggest ways to compress it.",
-        ),
-      },
-    ];
-  } else if (d.mode === "sessions") {
+  if (d.mode === "sessions") {
     lines.push(
       `\n${t("[Sessions on this page (page {page}/{pages}, {total} total)]", {
         page: d.page || 1,
@@ -1043,6 +970,14 @@ function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapsh
       },
     ];
   } else {
+    if (d.running.length) {
+      lines.push(`- ${t("In-flight requests:")}`);
+      for (const r of d.running.slice(0, 10)) {
+        lines.push(
+          `  · ${r.keyName || "-"} · ${r.model || "-"} · ${r.provider || ""}/${account(r.picked)} · ${r.folder || ""} · ${t("began {time}", { time: fmtClock(r.time) })}`,
+        );
+      }
+    }
     lines.push(
       `\n${t("[Request records on this page (page {page}/{pages}, {total} total)]", {
         page: d.page || 1,

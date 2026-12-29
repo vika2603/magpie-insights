@@ -98,20 +98,15 @@ test("records carry the account's id, and the search finds an account by its ali
   assert.equal(byEmail.data.records.length, 3);
 });
 
-test("live routing names each account by its id and own name: a signed-in account, an upstream key and those cooling down", async () => {
+test("a request under way names each account by its id and own name: a signed-in account and an upstream key", async () => {
   const now = Date.now();
   const trace = async () => ({
     now: new Date(now).toISOString(),
-    lifted: {
-      "claude@ann@mail.test": new Date(now + HOUR).toISOString(),
-      "claude@gone@mail.test": new Date(now + HOUR).toISOString(),
-    },
     routes: [
       {
         id: 1,
         time: new Date(now - 1000).toISOString(),
-        done: true,
-        status: 200,
+        done: false,
         provider: "claude",
         order: [{ provider: "claude", who: "ann@mail.test", id: "ann@mail.test" }],
         left: [{ provider: "anthropic", id: "fp1" }],
@@ -119,20 +114,11 @@ test("live routing names each account by its id and own name: a signed-in accoun
     ],
   });
   const ops = opsOf(rows(), () => ACCOUNTS, { trace });
-  const live = (await view(ops, "view=requests&mode=live")).data.live;
-  const [route] = live.routes;
+  const [route] = (await view(ops, "view=requests&mode=records")).data.running;
   assert.deepEqual([route.picked.account, route.picked.accountId], ["ann@mail.test", ANN]);
   assert.deepEqual(
     route.skipped.map((x) => [x.account, x.accountId]),
     [["prod key", "anthropic/fp1"]],
-  );
-  // An account magpie's list lacks keeps the address as the trace writes it.
-  assert.deepEqual(
-    live.cooldowns.map((x) => [x.account, x.accountId]),
-    [
-      ["ann@mail.test", ANN],
-      ["claude@gone@mail.test", "claude/gone@mail.test"],
-    ],
   );
 });
 

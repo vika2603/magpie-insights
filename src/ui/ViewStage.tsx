@@ -214,14 +214,13 @@ export function ViewStage({
   }
 
   if (isLoaded(state, "requests")) {
-    const live = state.data.mode === "live";
     // A search of the sessions goes through all of them, whatever the range.
-    const anyTime = live || (state.data.mode === "sessions" && Boolean(state.data.search));
+    const anyTime = state.data.mode === "sessions" && Boolean(state.data.search);
     return (
       <div {...stageProps()} key="requests">
         <RequestsTabsPane data={state.data} onGo={onGo} />
         {viewBar("requests", anyTime, search)}
-        {!live && dataNotices}
+        {dataNotices}
         <RequestsPane
           state={state}
           sid={localUi.session}

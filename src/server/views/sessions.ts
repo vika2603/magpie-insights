@@ -5,7 +5,7 @@
 import { SESSION_COLUMNS, type SessionColumn } from "../../shared/constants.ts";
 import { clockDate } from "../../shared/days.ts";
 import { filterMatcher } from "../../shared/filters.ts";
-import type { NoTextReason } from "../../shared/session.ts";
+import { isTalkId, type NoTextReason } from "../../shared/session.ts";
 import { sortingOf } from "../../shared/sorting.ts";
 import type { FilterState, TimeWindow } from "../../shared/types.ts";
 import type { SessionPassage, SessionRow, SessionsData } from "../../shared/views.ts";
@@ -36,6 +36,8 @@ import {
 import type { ViewContext } from "./types.ts";
 
 const SESSION_PAGE_SIZE = 30;
+/** Requests of a session the list folds away at most: model checks and scripts leave hundreds with no more. */
+const BRIEF_CALLS = 2;
 
 /** Where the sessions besides the ledger's come from, and whether their titles and texts may be shown. */
 export interface SessionsSource {
@@ -66,15 +68,19 @@ export const NOT_LISTED: Listed = { byId: new Map(), titleOf: () => "", sessionO
 /** A folder as magpie's trace and records name it: the last two names of its path. */
 export const folderName = (cwd: string): string => cwd.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
 
-/** `sessions` by id, without their titles when conversation content is off. */
-export function listedOf(sessions: readonly MagpieSession[], source: SessionsSource): Listed {
+/** `sessions` by id, without their titles when conversation content is off; `names` are those the ledger has of any. */
+function listedOf(
+  sessions: readonly MagpieSession[],
+  source: SessionsSource,
+  names: ReadonlyMap<string, string>,
+): Listed {
   if (!source.showText())
     return { ...NOT_LISTED, byId: new Map(sessions.map((s) => [s.id, { ...s, title: "" }])), why: "off" };
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const { talks } = source;
   return {
     byId,
-    titleOf: (id) => byId.get(id)?.title || source.chatTitle?.(id) || talks?.get(id)?.opened || "",
+    titleOf: (id) => byId.get(id)?.title || source.chatTitle?.(id) || talks?.get(id)?.opened || names.get(id) || "",
     sessionOf: talks ? (tb, i) => tb.session.at(i) || talks.idOf(tb.routeId[i]) : namedIn,
   };
 }
@@ -85,14 +91,15 @@ export function listedOf(sessions: readonly MagpieSession[], source: SessionsSou
  */
 export async function listSessions(ledger: LedgerReader, source: SessionsSource): Promise<Listed> {
   const [r] = await Promise.all([source.sessions.list(), source.talks?.look(ledger)]);
-  if (!r.ok) return { ...listedOf([], source), why: r.why };
+  const names = ledger.titles.sessions;
+  if (!r.ok) return { ...listedOf([], source, names), why: r.why };
   const { session } = ledger.rowsFor([]);
   ledger.noteFolders(
     r.value
       .filter((s) => s.cwd && session.has(s.id) && !ledger.folders.has(s.id))
       .map((s) => ({ session: s.id, folder: folderName(s.cwd) })),
   );
-  return listedOf(r.value, source);
+  return listedOf(r.value, source, names);
 }
 
 interface SessionAcc extends Tally {
@@ -166,13 +173,30 @@ function onlyListed({ ledger, ui }: ViewContext, listed: Listed): MagpieSession[
   return [...listed.byId.values()].filter((s) => !own.has(s.id) && pass(s));
 }
 
-/** How many sessions pass the filters, whatever the range: those the list by recent activity goes through. */
-export function countSessions(ctx: ViewContext, listed: Listed): number {
-  const { tb, idx } = select(ctx.ledger.rowsFor([]), EVERY, filtersOf(ctx.ui));
+/**
+ * The sessions with BRIEF_CALLS requests or fewer, whatever the range. Not among them are those magpie lists, which were
+ * held on this machine, and conversations that name no session, which have more requests than could be told to be theirs.
+ */
+export function briefSessions(ledger: LedgerReader, { byId, sessionOf }: Listed): Set<string> {
+  const { tb, idx } = select(ledger.rowsFor([]), EVERY, {});
+  const calls = new Map<string, number>();
+  for (let k = 0; k < idx.length; k++) {
+    const i = idx[k];
+    const id = isUsage(tb, i) ? sessionOf(tb, i) : "";
+    if (id) calls.set(id, (calls.get(id) ?? 0) + tb.weight(i));
+  }
+  return new Set([...calls].flatMap(([id, n]) => (n <= BRIEF_CALLS && !byId.has(id) && !isTalkId(id) ? [id] : [])));
+}
+
+/** How many sessions of the range pass the filters, without the `brief` ones unless there are no others. */
+export function countSessions(ctx: ViewContext, listed: Listed, brief: ReadonlySet<string>): number {
+  const { ledger, ui, win } = ctx;
+  const { tb, idx } = select(ledger.rowsFor([win]), win, filtersOf(ui));
   const ids = new Set<string>();
   for (let k = 0; k < idx.length; k++) if (isUsage(tb, idx[k])) ids.add(listed.sessionOf(tb, idx[k]));
   ids.delete("");
-  return ids.size + onlyListed(ctx, listed).length;
+  const others = onlyListed(ctx, listed).filter((s) => s.last >= win.start && s.last < win.end).length;
+  return [...ids].filter((id) => !brief.has(id)).length + others || ids.size;
 }
 
 const COLUMN_VALUES: ColumnValues<SessionRow, SessionColumn> = {
@@ -197,12 +221,15 @@ export interface SessionsOptions {
   listed: Listed;
   /** For a search: a passage of each session in which the words were said. */
   said: ReadonlyMap<string, SessionPassage>;
+  /** The sessions folded into a line (briefSessions), and whether they are listed all the same. */
+  brief: ReadonlySet<string>;
+  withBrief: boolean;
 }
 
 export function sessionsList(
   ctx: ViewContext,
-  { sort: asked, q, page, whole, listed, said }: SessionsOptions,
-): Omit<SessionsData, "liveCount" | "said"> {
+  { sort: asked, q, page, whole, listed, said, brief, withBrief }: SessionsOptions,
+): Omit<SessionsData, "liveCount" | "asks" | "said"> {
   const { ledger, ui, win, clock } = ctx;
   const filters = filtersOf(ui);
   const sorting = sortingOf(asked, SESSION_COLUMNS);
@@ -292,6 +319,10 @@ export function sessionsList(
     for (const s of onlyListed(ctx, listed))
       if (s.last < win.end && (latest || s.last >= win.start)) rows.push(listedRow(s));
   }
+  const short = words.length ? [] : rows.filter((r) => brief.has(r.id));
+  const folded = !withBrief && !whole && short.length < rows.length;
+  if (folded && short.length) rows = rows.filter((r) => !brief.has(r.id));
+  const shortNow = short.filter((r) => !r.earlier);
   rows.sort(orderBy(COLUMN_VALUES, sorting, (a, b) => b.cost - a.cost || b.lastMs - a.lastMs));
 
   const { shown, ...place } = pageOf(rows, { page, size: SESSION_PAGE_SIZE, whole });
@@ -301,10 +332,13 @@ export function sessionsList(
     ...sorting,
     search: q,
     ...rangeFigures(ctx, filters, found, listed.sessionOf),
-    sessionTotal: !found && latest ? rows.length : countSessions(ctx, listed),
+    sessionTotal: countSessions(ctx, listed, brief),
     sessions: shown,
     ...place,
     shownTotal: rows.length,
+    ...(shortNow.length && shortNow.length < rows.length + (folded ? shortNow.length : 0)
+      ? { brief: { n: shortNow.length, cost: shortNow.reduce((sum, r) => sum + r.cost, 0), shown: !folded } }
+      : {}),
     ...(listed.why ? { why: listed.why } : {}),
   };
 }

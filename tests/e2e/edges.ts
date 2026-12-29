@@ -200,7 +200,6 @@ const VIEWS = [
   "view=requests&period=7d",
   "view=requests&period=7d&mode=records",
   "view=requests&period=7d&mode=questions",
-  "view=requests&mode=live",
   "view=accounts&period=7d",
   "view=anomalies&period=7d",
   "view=checks",

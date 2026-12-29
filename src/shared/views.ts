@@ -676,16 +676,14 @@ export interface RecordRow {
   overhead: number | null;
   /** The error, keys masked, up to RECORD_MESSAGE_CHARS; a list line shows its first MESSAGE_CHARS. */
   message: string;
+  /** What its prompt was made of, for a request magpie's trace still has. */
+  prompt?: LivePrompt;
 }
 
 /** An account of magpie's trace: its own name, and its id, which the page names it by (shared/accountNames.ts). */
 interface LiveAccount {
   account: string;
   accountId: string;
-}
-
-export interface LiveCooldown extends LiveAccount {
-  until: string;
 }
 
 export interface LivePick extends LiveAccount {
@@ -708,6 +706,13 @@ export interface LivePromptPart {
   topItems: { name: string; tokens: number }[];
 }
 
+export interface LivePrompt {
+  tokens: number;
+  window: number;
+  turns: number;
+  parts: LivePromptPart[];
+}
+
 export interface LiveRoute {
   id: number;
   time: string;
@@ -723,21 +728,14 @@ export interface LiveRoute {
   provider: string;
   folder: string;
   session: string;
+  /** Its session's title, as SessionRow has it. */
+  title?: string;
   estTok: number;
   error: string;
   tries: number;
   picked: LivePick | null;
   skipped: LiveSkip[];
-  prompt: { tokens: number; window: number; turns: number; parts: LivePromptPart[] } | null;
-}
-
-export interface LiveTrace {
-  now: string;
-  available: boolean;
-  cooldowns: LiveCooldown[];
-  inFlight: LiveRoute[];
-  routes: LiveRoute[];
-  totalRoutes: number;
+  prompt: LivePrompt | null;
 }
 
 interface RequestsBase {
@@ -746,13 +744,15 @@ interface RequestsBase {
   totalRecords: number;
   /** Sessions with requests in the range. */
   sessionCount: number;
-  /** Every session that passes the filters, whatever the range and the search. */
+  /** Sessions of the range that pass the filters, whatever the search, without those folded away as brief. */
   sessionTotal: number;
   page: number;
   pages: number;
   shownTotal: number;
   /** Requests still running according to magpie's trace. */
   liveCount: number;
+  /** Whether what was asked in any session can be read here, for the list of questions. */
+  asks: boolean;
 }
 
 /** How many sessions magpie's index of what was said holds, the newest first; `total` is 0 while it finds them. */
@@ -768,6 +768,8 @@ export interface SessionsData extends RequestsBase {
   noSessionCalls: number;
   noSessionCost: number;
   sessions: SessionRow[];
+  /** The range's sessions of a request or two, which the list has only when `shown`. */
+  brief?: { n: number; cost: number; shown: boolean };
   /** Why the sessions have no titles, and those without requests in the ledger are missing unless it is "off". */
   why?: NoTextReason;
   /**
@@ -797,15 +799,13 @@ export interface RecordsData extends RequestsBase {
   noSessionCalls: number;
   noSessionCost: number;
   records: RecordRow[];
+  /** These are the newest of a range that goes on, which the page reads again every few seconds. */
+  live: boolean;
+  /** With `live`, the requests under way, the newest first. */
+  running: LiveRoute[];
 }
 
-export interface LiveData extends RequestsBase {
-  mode: "live";
-  sort: "";
-  live: LiveTrace;
-}
-
-export type RequestsData = SessionsData | QuestionsData | RecordsData | LiveData;
+export type RequestsData = SessionsData | QuestionsData | RecordsData;
 
 /* ------------------------------ Accounts ------------------------------ */
 

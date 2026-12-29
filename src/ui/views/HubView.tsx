@@ -8,7 +8,7 @@ import { type CSSProperties, Fragment, useState, useSyncExternalStore } from "re
 import { changeOf, fmtChangeOf } from "../../shared/analysisTable";
 import { CAUSES, countsText } from "../../shared/causes";
 import { FILTERS } from "../../shared/constants";
-import { filterValueOf, formatFilterValue } from "../../shared/filters";
+import { formatFilterValue } from "../../shared/filters";
 import type {
   HubAway,
   HubData,
@@ -265,7 +265,11 @@ function NowLine({ now: n, onGo }: { now: HubNow; onGo: (changes: UrlChanges) =>
   else if (n.inFlight !== null)
     text = `${t("{n} {n:request|requests} in flight", { n: fmtCount(n.inFlight) })} · ${busy}`;
   return (
-    <button type="button" className="hub-now" onClick={() => onGo({ view: "requests", mode: "live" })}>
+    <button
+      type="button"
+      className="hub-now"
+      onClick={() => onGo({ view: "requests", mode: "records", sort: "recent", ...TODAY })}
+    >
       <i className={quiet ? "hub-dot" : "live-pulse"} />
       <span className="hub-now-text">{text}</span>
       <span className="hub-go" aria-hidden="true">
@@ -834,7 +838,7 @@ function SessionsPanel({
       title: [x.title, x.folder, x.agent, fmtMoney(x.cost), calls].filter(Boolean).join(" · "),
       value: fmtMoney(x.cost),
       share: cost > 0 ? x.cost / cost : 0,
-      onOpen: () => onGo({ view: "requests", mode: "records", session: filterValueOf(x.id), sort: "recent" }),
+      onOpen: () => onGo({ view: "requests", mode: "sessions", sid: x.id, st: null }),
     };
   });
   return (

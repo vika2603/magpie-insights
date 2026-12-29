@@ -297,14 +297,32 @@ export function SessionsBrowser({ data: d, stats, sorting, sid, at, ...rest }: R
       head={head}
       top={<ListTop stats={!d.search && stats} sorting={sorting} notes={notes} />}
       end={
-        !d.search &&
-        d.noSessionCalls > 0 && (
-          <p className="sess-note">
-            {t('Additional requests without a session ID: {n} ({cost}). View under "Requests".', {
-              n: fmtCount(d.noSessionCalls),
-              cost: fmtMoney(d.noSessionCost),
-            })}
-          </p>
+        !d.search && (
+          <>
+            {d.brief && (
+              <p className="sess-note">
+                {t("{n} {n:session|sessions} of only a request or two ({cost})", {
+                  n: fmtCount(d.brief.n),
+                  cost: fmtMoney(d.brief.cost),
+                })}{" "}
+                <button
+                  type="button"
+                  className="text"
+                  onClick={() => rest.onGo({ brief: d.brief?.shown ? null : "1", page: null })}
+                >
+                  {d.brief.shown ? t("Hide") : t("Show")}
+                </button>
+              </p>
+            )}
+            {d.noSessionCalls > 0 && (
+              <p className="sess-note">
+                {t('Additional requests without a session ID: {n} ({cost}). View under "Requests".', {
+                  n: fmtCount(d.noSessionCalls),
+                  cost: fmtMoney(d.noSessionCost),
+                })}
+              </p>
+            )}
+          </>
         )
       }
       table={table}

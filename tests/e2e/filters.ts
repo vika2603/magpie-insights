@@ -223,7 +223,7 @@ export function registerFiltersTests(): void {
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("what a view shows is picked over its range and filters, and the search ends their row; Live traffic and a search of the sessions, which no range narrows, leave the range out", async () => {
+  test("what a view shows is picked over its range and filters, and the search ends their row; a search of the sessions, which no range narrows, leaves the range out", async () => {
     clearErrors();
     const look = () =>
       evalIn<{ tabs: string; order: boolean; search: boolean; range: boolean }>(`(() => {
@@ -244,7 +244,6 @@ export function registerFiltersTests(): void {
       for (const [query, tabs, search, range] of [
         ["view=requests&period=7d", "Sessions", true, true],
         ["view=requests&period=7d&mode=records", "Requests", true, true],
-        ["view=requests&period=7d&mode=live", "Live", true, false],
         ["view=requests&period=7d&q=alpha", "Sessions", true, false],
         ["view=analysis&period=7d", "Each", false, true],
       ] as const) {
