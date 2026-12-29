@@ -1163,6 +1163,8 @@ export function createOps(options: OpsOptions): Ops {
         else if (act === "more") await checks.more(arg(input, "checkId"));
         else if (act === "client") await checks.nameClient(arg(input, "checkClient"), arg(input, "checkPath"));
         else if (act === "unschedule") checks.clearSchedule();
+        else if (act === "delete") checks.delete(arg(input, "checkRun"));
+        else if (act === "restore") checks.restore();
         else if (act === "alert") await checks.testAlert(alerts);
         else {
           const what: ToCheck = {

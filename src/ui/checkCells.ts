@@ -1,5 +1,5 @@
 // The results of the model checks as cells: a model, a way of asking it and an account.
-import type { AccountToCheck, Check, ModelToCheck, Way } from "../shared/fingerprint";
+import type { AccountToCheck, Check, ChecksAnswer, ModelToCheck, Way } from "../shared/fingerprint";
 import { accountLabel, accountTip } from "./accountNames";
 
 export interface Column extends Way {
@@ -30,5 +30,27 @@ export function blocksOf(cells: readonly Cell[]): Cell[][] {
     first.push(...rest.flat(), cell);
     for (const b of rest) blocks.splice(blocks.indexOf(b), 1);
   }
-  return blocks;
+  return blocks.map((b) => cells.filter((x) => b.includes(x)));
+}
+
+/** The cells of checks made before, whose model or account may be gone since. */
+export function cellsOf(checks: readonly Check[], { models, accounts }: ChecksAnswer): Cell[] {
+  const modelOf = new Map(models.map((m) => [m.model, m]));
+  const accountOf = new Map(accounts.map((a) => [a.pin, a]));
+  return checks.map((check) => {
+    const { model: id, account: pin, effort, fast = false, owner } = check;
+    const model = modelOf.get(id) ?? { model: id, asked: {}, efforts: [], fast: [], known: {}, uses: 0 };
+    const account = accountOf.get(pin) ?? {
+      pin,
+      provider: owner?.provider ?? "",
+      asks: "",
+      account: owner?.id ?? pin,
+      name: owner?.name ?? pin,
+      on: false,
+      served: false,
+    };
+    modelOf.set(id, model);
+    accountOf.set(pin, account);
+    return { key: `${keyOf({ model, effort, fast })}|${pin}`, model, effort, fast, account, check };
+  });
 }

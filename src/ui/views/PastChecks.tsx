@@ -1,107 +1,157 @@
-// The checks made before, a run a line; each check opens to what it came to.
+// The checks made before, a run a line: when it was, what was checked, and what each account came to.
 import { useState } from "react";
-import { type Check, type ChecksAnswer, CLIENT_NAMES } from "../../shared/fingerprint";
+import { type Check, type ChecksAnswer, CLIENT_NAMES, likeOf } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
-import { accountLabel } from "../accountNames";
-import { ExpandCaret } from "../components/Icons";
+import { type Cell, cellsOf, nameOf, tipOf } from "../checkCells";
+import { ExpandCaret, TrashIcon } from "../components/Icons";
 import { Card } from "../components/Primitives";
-import { fmtAgo } from "../format";
-import { CheckDetails } from "./CheckDetails";
-import { firstOf, outcomeOf, Rounds, Verdict, wayName, worstFirst } from "./CheckTile";
+import { fmtAgo, fmtClock } from "../format";
+import { useSize } from "../useSize";
+import { CheckMatrices } from "./CheckMatrix";
+import { CheckPanel } from "./CheckPanel";
+import { outcomeOf, wayName, worstFirst } from "./CheckTile";
 
 const SHOWN = 6;
-/** The most checks of a run drawn as dots. */
-const MOST_DOTS = 20;
+const MOST_ACCOUNTS = 4;
 
-function PastCheck({ check: c, answer }: { check: Check; answer: ChecksAnswer }) {
-  const [open, setOpen] = useState(false);
-  const a = answer.accounts.find((x) => x.pin === c.account);
-  const how = [
-    c.via === "api" ? t("Interface") : CLIENT_NAMES[c.via],
-    (c.effort || c.fast) && wayName(c),
-    c.scheduled && t("Scheduled"),
-  ];
-  return (
-    <li>
-      <button type="button" className="ck-line" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Verdict check={c} />
-        <span className="ck-main">
-          <b>{c.model}</b>
-          <span className="ck-by">
-            {[a ? `${a.provider} · ${accountLabel(a.account, a.name, true)}` : c.account, ...how]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
-        </span>
-        <span className="ck-name ck-first">{firstOf(c.reading)}</span>
-        <Rounds check={c} />
-        <span className="ck-note">{fmtAgo(c.at)}</span>
-        <ExpandCaret open={open} />
-      </button>
-      {open && <CheckDetails check={c} answer={answer} />}
-    </li>
-  );
+/** The time of day, with the date where that is not today. */
+function timeOf(iso: string): string {
+  const [day, time] = fmtClock(iso).split(" ");
+  return fmtClock(new Date().toISOString()).startsWith(day) ? time : `${day} ${time}`;
 }
 
-function PastRun({ checks, answer }: { checks: readonly Check[]; answer: ChecksAnswer }) {
-  const [open, setOpen] = useState(false);
-  const [first] = checks;
-  const sorted = worstFirst(checks);
-  const counts = new Map<string, number>();
-  for (const c of sorted) counts.set(outcomeOf(c).text, (counts.get(outcomeOf(c).text) ?? 0) + 1);
-  const vias = new Set(checks.map((c) => (c.via === "api" ? t("Interface") : CLIENT_NAMES[c.via])));
+/** What an account's checks came to: the worst outcome of those not stopped, and how many had it unless all did. */
+function toldOf(checks: readonly Check[]): { text: string; tone: string } {
+  const ended = checks.filter((c) => c.state !== "stopped");
+  const { text, tone } = outcomeOf(worstFirst(ended.length ? ended : checks)[0]);
+  const same = checks.filter((c) => outcomeOf(c).tone === tone);
+  const like = tone === "differs" || tone === "suspect" ? [...new Set(same.map(likeOf))] : [];
+  const what = like.length === 1 && like[0] ? t("Like {model}", { model: like[0] }) : text;
+  return { tone, text: same.length < checks.length ? `${what} ${same.length}/${checks.length}` : what };
+}
+
+function RunCells({ cells, answer }: { cells: readonly Cell[]; answer: ChecksAnswer }) {
+  const [open, setOpen] = useState(cells.length === 1 ? cells[0].check?.id : "");
+  const [box, setBox] = useState<HTMLElement | null>(null);
+  const width = useSize(box, false).w;
+  const ways = cells.some((x) => x.effort || x.fast);
+  const panel = (among: readonly Cell[]) => {
+    const cell = among.find((x) => x.check?.id === open);
+    return cell && <CheckPanel key="open" cell={cell} answer={answer} ways={ways} dial />;
+  };
   return (
-    <li>
-      <button type="button" className="ck-line" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Verdict check={sorted[0]} />
-        <span className="ck-main">
-          <b>{[...new Set(checks.map((c) => c.model))].join(", ")}</b>
-          <span className="ck-by">
-            {[
-              t("{n} {n:account|accounts}", { n: new Set(checks.map((c) => c.account)).size }),
-              ...vias,
-              first.scheduled && t("Scheduled"),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
-        </span>
-        <span className="ck-name ck-first">{[...counts].map(([text, n]) => `${text} ${n}`).join(" · ")}</span>
-        <span className="ck-rounds" aria-hidden="true">
-          {(checks.length > MOST_DOTS ? [] : checks).map((c) => (
-            <i key={c.id} className={`ck-dot ${outcomeOf(c).tone}`} />
-          ))}
-        </span>
-        <span className="ck-note">{fmtAgo(first.at)}</span>
-        <ExpandCaret open={open} />
-      </button>
-      {open && (
-        <ul className="ck-past ck-of-run">
-          {sorted.map((c) => (
-            <PastCheck key={c.id} check={c} answer={answer} />
-          ))}
-        </ul>
+    <div className="ck-run" ref={setBox}>
+      {cells.length === 1 ? (
+        panel(cells)
+      ) : (
+        <CheckMatrices
+          cells={cells}
+          width={width}
+          open={open ?? ""}
+          onOpen={(id) => setOpen(open === id ? "" : id)}
+          panel={panel}
+        />
       )}
+    </div>
+  );
+}
+
+function PastRun({
+  checks,
+  answer,
+  onDelete,
+}: {
+  checks: readonly Check[];
+  answer: ChecksAnswer;
+  onDelete: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const cells = cellsOf(checks, answer);
+  const at = checks.map((c) => c.at).sort()[0];
+  const ways = [...new Set(checks.map(wayName))];
+  const about = [
+    (ways.length > 1 || checks[0].effort || checks[0].fast) && ways.join(" / "),
+    ...new Set(checks.map((c) => (c.via === "api" ? t("Interface") : CLIENT_NAMES[c.via]))),
+    checks[0].scheduled && t("Scheduled"),
+  ];
+  const accounts = worstFirst(checks)
+    .map((c) => c.account)
+    .filter((pin, i, all) => all.indexOf(pin) === i)
+    .map((pin) => ({
+      account: cells.find((x) => x.account.pin === pin)?.account,
+      ...toldOf(checks.filter((c) => c.account === pin)),
+    }));
+  return (
+    <li>
+      <div className="ck-line">
+        <button type="button" className="ck-line-open" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className="ck-time" title={fmtAgo(at)}>
+            {timeOf(at)}
+          </span>
+          <span className="ck-main">
+            <b>{[...new Set(checks.map((c) => c.model))].join(", ")}</b>
+            <span className="ck-by">{about.filter(Boolean).join(" · ")}</span>
+          </span>
+          <span className="ck-went">
+            {accounts.slice(0, MOST_ACCOUNTS).map(
+              ({ account, text, tone }) =>
+                account && (
+                  <span key={account.pin} title={tipOf(account)}>
+                    <i className={`ck-dot ${tone}`} aria-hidden="true" />
+                    <b>{nameOf(account)}</b>
+                    <span className={tone}>{text}</span>
+                  </span>
+                ),
+            )}
+            {accounts.length > MOST_ACCOUNTS && <span>+{accounts.length - MOST_ACCOUNTS}</span>}
+          </span>
+          <ExpandCaret open={open} />
+        </button>
+        <button
+          type="button"
+          className="ck-delete"
+          title={t("Delete this run")}
+          aria-label={t("Delete this run")}
+          onClick={onDelete}
+        >
+          <TrashIcon />
+        </button>
+      </div>
+      {open && <RunCells cells={cells} answer={answer} />}
     </li>
   );
 }
 
-export function PastChecks({ checks, answer }: { checks: readonly Check[]; answer: ChecksAnswer }) {
+export function PastChecks({ answer, onDelete }: { answer: ChecksAnswer; onDelete: (run?: string) => void }) {
   const [all, setAll] = useState(false);
-  const runs = [...new Set(checks.map((c) => c.run))].map((run) => checks.filter((c) => c.run === run));
+  const [sure, setSure] = useState(false);
+  const runs = [...new Set(answer.checks.map((c) => c.run))]
+    .map((run) => answer.checks.filter((c) => c.run === run))
+    .filter((run) => run.every((c) => c.state !== "running") && run.some((c) => c.state !== "stopped"));
   if (!runs.length) return null;
   return (
-    <Card head={<b>{t("Past checks")}</b>}>
+    <Card
+      head={
+        <>
+          <b>{t("Past checks")}</b>
+          <button
+            type="button"
+            className={sure ? "text ck-clear sure" : "text ck-clear"}
+            onBlur={() => setSure(false)}
+            onClick={() => {
+              setSure(!sure);
+              if (sure) onDelete();
+            }}
+          >
+            {sure ? t("Delete all {n}?", { n: runs.length }) : t("Clear")}
+          </button>
+        </>
+      }
+    >
       <ul className="ck-past">
-        {runs
-          .slice(0, all ? undefined : SHOWN)
-          .map((run) =>
-            run.length > 1 ? (
-              <PastRun key={run[0].run} checks={run} answer={answer} />
-            ) : (
-              <PastCheck key={run[0].run} check={run[0]} answer={answer} />
-            ),
-          )}
+        {runs.slice(0, all ? undefined : SHOWN).map((run) => (
+          <PastRun key={run[0].run} checks={run} answer={answer} onDelete={() => onDelete(run[0].run)} />
+        ))}
       </ul>
       {runs.length > SHOWN && !all && (
         <button type="button" className="text" onClick={() => setAll(true)}>

@@ -192,6 +192,8 @@ export class FingerprintChecks {
   private readonly schedule: Schedule;
   private timer: NodeJS.Timeout | null = null;
   private current: Check[] = [];
+  /** The checks as they were before the last deletion. */
+  private deleted: Check[] | null = null;
   private readonly hearing = new Map<string, Map<string, string>>();
 
   constructor({
@@ -254,6 +256,23 @@ export class FingerprintChecks {
     if (this.timer) clearInterval(this.timer);
     this.stop();
     return this.ending;
+  }
+
+  /** Deletes a run, or all; the one under way stays. */
+  delete(run = ""): void {
+    const going = new Set(this.stopper ? this.current.map((c) => c.run) : []);
+    this.deleted = this.kept.checks;
+    this.kept.checks = this.deleted.filter((c) => going.has(c.run) || (run !== "" && c.run !== run));
+    this.save();
+  }
+
+  /** Undoes the last deletion, while the service runs. */
+  restore(): void {
+    const { deleted } = this;
+    if (!deleted) return;
+    this.kept.checks = [...this.kept.checks.filter((c) => !deleted.includes(c)), ...deleted];
+    this.deleted = null;
+    this.save();
   }
 
   setSchedule(what: ToCheck, everyHours: number, to: AlertTo): void {

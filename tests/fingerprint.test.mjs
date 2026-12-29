@@ -877,3 +877,30 @@ test("another model that the library can hardly tell from the one asked for make
   assert.equal(await told("gpt-6-astra", "gpt-6.3-astra"), "suspect", "listed under the other only");
   assert.equal(await told("gpt-6.3-astra", "gpt-5.5"), "differs");
 });
+
+test("a past run is deleted by itself or with all others, not the one under way, and comes back when undone", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "insights-deleted-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let reply = () => "right";
+  const options = { file: path.join(dir, "checks.json"), detectors: [detector()] };
+  const checks = new FingerprintChecks({ ...options, magpie: stubMagpie((...x) => reply(...x)) });
+  const runs = async (of = checks) => [...new Set((await of.answer()).checks.map((c) => c.run))];
+  for (let i = 0; i < 3; i++) {
+    await checks.start(on({ rounds: 1 }));
+    await ended(checks);
+  }
+  const [third, second, first] = await runs();
+  checks.delete(second);
+  assert.deepEqual(await runs(), [third, first]);
+  assert.deepEqual(await runs(new FingerprintChecks({ ...options, magpie: stubMagpie(reply) })), [third, first]);
+  checks.restore();
+  assert.deepEqual(await runs(), [third, second, first]);
+  reply = silent;
+  await checks.start(on({ rounds: 1 }));
+  checks.delete();
+  const [going, ...none] = await runs();
+  assert.deepEqual([none.length, [third, second, first].includes(going)], [0, false]);
+  await checks.close();
+  checks.restore();
+  assert.deepEqual(await runs(), [going, third, second, first]);
+});

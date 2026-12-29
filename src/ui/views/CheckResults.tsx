@@ -6,12 +6,11 @@ import { type AccountToCheck, type Check, type ChecksAnswer, CLIENT_NAMES, sameW
 import { t } from "../../shared/i18n";
 import { blocksOf, type Cell, type Column, canAsk, keyOf, nameOf, tipOf } from "../checkCells";
 import { Card } from "../components/Primitives";
-import { fmtAgo } from "../format";
 import { useSize } from "../useSize";
 import { CheckDetails } from "./CheckDetails";
-import { CheckDial } from "./CheckDial";
-import { CheckMatrix } from "./CheckMatrix";
-import { CheckTile, outcomeOf, progressOf, Score, Verdict, wayName, worstFirst } from "./CheckTile";
+import { CheckMatrices } from "./CheckMatrix";
+import { CheckPanel, habitsFor } from "./CheckPanel";
+import { CheckTile, outcomeOf, wayName, worstFirst } from "./CheckTile";
 
 /** The most cells drawn as fingerprints, by themselves and in a table; more are a matrix. */
 const MOST_TILES = 6;
@@ -151,8 +150,6 @@ export function CheckResults({
   const matrix = !table && (several || cells.length > MOST_TILES);
   const ways = columns.some((x) => x.effort || x.fast);
   const toggle = (id: string) => setOpen(open === id ? "" : id);
-  const habitsFor = ({ model: m, check: c }: Cell) =>
-    answer.habits[(c?.reading?.verdict === "match" && c.reading.candidates[0]?.model) || (m.known[detector] ?? "")];
 
   const tile = (x: Cell): React.ReactNode => {
     const { key, account: a, model: m, check: c } = x;
@@ -167,7 +164,7 @@ export function CheckResults({
         tip={tipOf(a)}
         compact={table}
         check={c}
-        habits={habitsFor(x)}
+        habits={habitsFor(answer, detector, x)}
         open={c !== undefined && open === c.id}
         locked={locked}
         onOpen={() => c && toggle(c.id)}
@@ -179,36 +176,21 @@ export function CheckResults({
     const x = among.find(({ check }) => check && check.id === open);
     const c = x?.check;
     if (!x || !c) return null;
-    const details = <CheckDetails check={c} answer={answer} />;
-    if (!table && !matrix)
+    if (table || matrix)
       return (
-        <div key="open" className="ck-panel">
-          {details}
-        </div>
+        <CheckPanel
+          key="open"
+          cell={x}
+          answer={answer}
+          ways={ways}
+          dial={matrix}
+          locked={locked}
+          onMore={() => onMore(c)}
+        />
       );
-    const about = [nameOf(x.account), x.account.provider, c.via !== "api" && CLIENT_NAMES[c.via], fmtAgo(c.at)];
     return (
       <div key="open" className="ck-panel">
-        <header>
-          <b>{[x.model.model, ways && wayName(x)].filter(Boolean).join(" · ")}</b>
-          <Verdict check={c} />
-          <span className="ck-note">{about.filter(Boolean).join(" · ")}</span>
-          {c.state !== "running" && (
-            <button type="button" className="cfg-btn-sec" disabled={locked} onClick={() => onMore(c)}>
-              {t("One more round")}
-            </button>
-          )}
-        </header>
-        {matrix ? (
-          <div className="ck-whole">
-            <CheckDial habits={c.habits} reference={habitsFor(x)} tone={outcomeOf(c).tone} progress={progressOf(c)}>
-              <Score check={c} />
-            </CheckDial>
-            {details}
-          </div>
-        ) : (
-          details
-        )}
+        <CheckDetails check={c} answer={answer} />
       </div>
     );
   };
@@ -261,19 +243,7 @@ export function CheckResults({
           })}
         </div>
       )}
-      {matrix &&
-        blocks.map((block) => (
-          <CheckMatrix
-            key={block[0].key}
-            cells={block}
-            columns={asked.filter((col) => block.some((x) => keyOf(x) === keyOf(col)))}
-            accounts={shown.filter((a) => block.some((x) => x.account === a))}
-            width={width}
-            open={open}
-            onOpen={toggle}
-            panel={panel}
-          />
-        ))}
+      {matrix && <CheckMatrices cells={cells} width={width} open={open} onOpen={toggle} panel={panel} />}
       {!table && !matrix && (
         <div className="ck-tiles">{cells.flatMap((x) => [tile(x), x.check?.id === open ? panel([x]) : null])}</div>
       )}

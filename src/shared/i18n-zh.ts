@@ -3194,4 +3194,7 @@ export const ZH: Record<string, string> = {
   "Select all": "全选",
   "{n}/{all} picked": "已选 {n}/{all}",
   Similar: "相近",
+  "Delete this run": "删除这一轮",
+  "Delete all {n}?": "删除全部 {n} 轮？",
+  "Past checks deleted": "已删除检测记录",
 };

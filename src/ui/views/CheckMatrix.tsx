@@ -4,7 +4,7 @@ import type React from "react";
 import { Fragment } from "react";
 import { type AccountToCheck, type Check, likeOf } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
-import { type Cell, type Column, keyOf, nameOf, tipOf } from "../checkCells";
+import { blocksOf, type Cell, type Column, keyOf, nameOf, tipOf } from "../checkCells";
 import { Elapsed, outcomeOf, progressOf, wayName } from "./CheckTile";
 
 const CELL = 104;
@@ -88,7 +88,7 @@ function MatrixCell({
   );
 }
 
-export function CheckMatrix({
+function CheckMatrix({
   cells,
   columns,
   accounts,
@@ -206,5 +206,21 @@ export function CheckMatrix({
         );
       })}
     </section>
+  ));
+}
+
+/** A matrix for each set of accounts that share models. */
+export function CheckMatrices({
+  cells,
+  ...rest
+}: Omit<React.ComponentProps<typeof CheckMatrix>, "columns" | "accounts">) {
+  return blocksOf(cells).map((block) => (
+    <CheckMatrix
+      key={block[0].key}
+      cells={block}
+      columns={[...new Map(block.map((x) => [keyOf(x), x])).values()]}
+      accounts={[...new Set(block.map((x) => x.account))]}
+      {...rest}
+    />
   ));
 }

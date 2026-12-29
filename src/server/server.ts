@@ -255,6 +255,7 @@ const NAV_OPS: NavOp[] = [
     params: [
       "checkAct",
       "checkId",
+      "checkRun",
       "checkBy",
       "checkTargets",
       "checkEfforts",

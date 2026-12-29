@@ -55,6 +55,20 @@ export function registerChecksTests(): void {
     await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-panel .ck-candidate").length === 1`));
     await evalIn(`document.querySelector(".ck-open").click()`);
     await waitFor(() => evalIn<boolean>(`document.querySelector(".ck-panel") === null`));
+    // Its run is told by account, opens to the same, and is deleted until that is undone.
+    assert.match(await evalIn<string>(`document.querySelector(".ck-went").textContent`), /Fits$/);
+    await evalIn(`document.querySelector(".ck-line-open").click()`);
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-run .ck-candidate").length === 1`));
+    await evalIn(`document.querySelector(".ck-delete").click()`);
+    await waitFor(() => evalIn<boolean>(`document.querySelector(".ck-past") === null`));
+    await evalIn(`document.querySelector("#toast button").click()`);
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-past > li").length === 1`));
+    await evalIn(`document.querySelector(".ck-clear").click()`);
+    await waitFor(() => evalIn<boolean>(`document.querySelector(".ck-clear").textContent === "Delete all 1?"`));
+    await evalIn(`document.querySelector(".ck-clear").click()`);
+    await waitFor(() => evalIn<boolean>(`document.querySelector(".ck-past") === null`));
+    await evalIn(`document.querySelector("#toast button").click()`);
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-past > li").length === 1`));
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 

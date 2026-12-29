@@ -31,13 +31,24 @@ import { PastChecks } from "./PastChecks";
 
 const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
 const POLL_MS = 400;
+const UNDO_MS = 8000;
 const AUTO_MOST = 5;
 /** A detector with more requests a round starts with one account. */
 const MANY_REQUESTS = 20;
 /** A run of more requests has its cost stand out. */
 const PLENTY = 500;
 
-type Act = "start" | "stop" | "download" | "more" | "client" | "schedule" | "unschedule" | "alert";
+type Act =
+  | "start"
+  | "stop"
+  | "download"
+  | "more"
+  | "client"
+  | "schedule"
+  | "unschedule"
+  | "alert"
+  | "delete"
+  | "restore";
 
 const toneOf = (checks: readonly Check[]): string => {
   const worst = worstOf(checks);
@@ -87,6 +98,8 @@ function useChecks(given: ChecksAnswer, onGo: (c: UrlChanges) => void, onNotice:
     try {
       setAnswer(await call<ChecksAnswer>("model-check", {}, { body }));
       if (act === "alert") onNotice(t("Alert sent"));
+      if (act === "delete")
+        onNotice(t("Past checks deleted"), { label: t("Undo"), run: () => void run("restore") }, UNDO_MS);
     } catch (e) {
       const message = failureMessage(e);
       if (message) onNotice(message);
@@ -279,7 +292,7 @@ export function ChecksView({
           onMore={(c) => void run("more", { checkId: c.id })}
         />
       )}
-      <PastChecks checks={checks.filter((c) => c.state === "done" || c.state === "failed")} answer={answer} />
+      <PastChecks answer={answer} onDelete={(id = "") => void run("delete", { checkRun: id })} />
       {detector?.libraryAt && (
         <p className="ck-note ck-library">
           {t("Library of {date}", { date: detector.libraryAt.slice(0, 10) })}
