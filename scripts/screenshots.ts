@@ -11,6 +11,8 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { ConfigStore } from "../src/server/config.ts";
+import { FingerprintChecks } from "../src/server/fingerprint/checks.ts";
+import type { Detector } from "../src/server/fingerprint/detector.ts";
 import { withLang } from "../src/server/lang.ts";
 import { Ledger } from "../src/server/ledger.ts";
 import type { Magpie, RawRequestRow } from "../src/server/magpie.ts";
@@ -23,6 +25,7 @@ import {
   TOOL_LABELS,
 } from "../src/server/tools/index.ts";
 import { describeToolCall } from "../src/server/tools/plain.ts";
+import { type Check, HABIT_BINS } from "../src/shared/fingerprint.ts";
 import { localeTag, t } from "../src/shared/i18n.ts";
 import { DARK_TK, makeStubMagpie } from "../tests/e2e/fixtures.ts";
 import { writeFakeMagpie } from "../tests/session-fixture.ts";
@@ -719,6 +722,99 @@ async function threadsFile(lang: Lang, ctx: Ctx, rows: Row[]): Promise<string> {
   });
 }
 
+/* ------------------------------ Model checks ------------------------------ */
+
+/** As the page spells them. */
+const CHECKED = "claude-opus-5.5";
+const INSTEAD = "claude-haiku-5.5";
+
+/** The numbers a model likes to name, as shares by bin: a floor with peaks at `at`. */
+const habitsLike = (at: readonly number[]): number[] =>
+  Array.from({ length: HABIT_BINS }, (_, i) => 0.25 + at.reduce((n, x) => n + Math.exp(-((i - x) ** 2) / 5), 0));
+const HABITS: Record<string, number[]> = {
+  [CHECKED]: habitsLike([5, 14, 27, 40, 52, 64]),
+  [INSTEAD]: habitsLike([9, 21, 33, 46, 59]),
+};
+
+const DETECTOR: Detector = {
+  id: "dubias",
+  name: "Dubias",
+  url: "",
+  needsReference: false,
+  requests: 3,
+  clients: true,
+  library: async () => ({ builtAt: "2026-12-20T00:00:00Z", models: [] }),
+  download: async () => {},
+  knownAs: async (model) => model,
+  habitsOf: async () => HABITS,
+  questions: () => [],
+  read: async () => ({ verdict: "unusable", candidates: [], distance: null, fit: null, used: 0 }),
+  verdict: async () => "unusable",
+};
+
+/** Two relays that also sell the model checked, beside an account that has it. */
+const SELLERS = [
+  { id: ALICE.provider, name: ALICE.name, own: ALICE.user, shown: ALICE.alias ?? ALICE.user, fit: 0.98 },
+  { id: "relay-east", name: "Relay", own: "relay-east", shown: "relay-east", fit: 0.96 },
+  { id: "relay-west", name: "Relay", own: "relay-west", shown: "relay-west", fit: 0.02 },
+];
+
+function madeCheck({ id, name, own, shown, fit }: (typeof SELLERS)[number], i: number): Check {
+  const fits = fit > 0.5;
+  const like = fits ? CHECKED : INSTEAD;
+  const reading = {
+    verdict: fits ? ("match" as const) : ("differs" as const),
+    candidates: [
+      { model: like, name: like, confidence: fits ? fit : 0.95 },
+      { model: "claude-sonnet-5.5", name: "claude-sonnet-5.5", confidence: fits ? 1 - fit : 0.03 },
+    ],
+    distance: null,
+    fit,
+    used: 3,
+  };
+  const round = { state: "done" as const, ended: 3, requests: 3, tokens: 2400, reading };
+  return {
+    id: `c${i}`,
+    run: "demo",
+    at: new Date(NOW - 4 * 60_000).toISOString(),
+    detector: DETECTOR.id,
+    model: CHECKED,
+    asked: `${id}/${CHECKED}`,
+    account: `${id}/${own}`,
+    owner: { id: `${id}/${own}`, name: shown, provider: name },
+    effort: "",
+    via: "api",
+    plan: 0,
+    state: "done",
+    rounds: Array(fits ? 1 : 3).fill(round),
+    reading,
+    habits: HABITS[like].map((n) => Math.round(n * (30 + rnd() * 14))),
+  };
+}
+
+/** The checks of `CHECKED` at each seller, all of which fit but the last one's. */
+function makeChecks(tmp: string, magpie: Magpie): FingerprintChecks {
+  const file = path.join(tmp, "model-checks.json");
+  fs.writeFileSync(file, JSON.stringify({ checks: SELLERS.map(madeCheck), references: [], clients: {} }));
+  const offered = [
+    ...SELLERS.map((x) => ({ ...x, models: [CHECKED, "claude-sonnet-5-5"] })),
+    ...[CAROL, DAN].map((a) => ({ id: a.provider, name: a.name, own: a.user, shown: a.user, models: a.models })),
+  ];
+  magpie.accountModels = async () =>
+    offered.map(({ id, name, own, shown, models }) => ({
+      pin: `${id}/${own}`,
+      provider: name,
+      asks: id,
+      account: `${id}/${own}`,
+      name: shown,
+      on: true,
+      served: true,
+      models: models.map((model) => ({ id: model, levels: ["low", "medium", "high", "max"] })),
+    }));
+  magpie.latest = () => null;
+  return new FingerprintChecks({ file, magpie, detectors: [DETECTOR] });
+}
+
 /* ------------------------------ The service, Chrome and CDP ------------------------------ */
 
 /** The plugin's service on the demo data, as the browser suite starts it; `serve` restarts it with a threads file. */
@@ -731,6 +827,7 @@ async function startService(tmp: string) {
   const cli = writeFakeMagpie(path.join(tmp, "magpie-cli"), {
     [`claude:${FEATURED.id}`]: { title: FEATURED.title, cwd: FEATURED.cwd, parts: featuredParts() },
   });
+  const checks = makeChecks(tmp, magpie);
   const configStore = new ConfigStore({ file: path.join(tmp, "config.json"), defaults: { aiModel: AI_MODEL } });
   const aiFile = path.join(tmp, "ai-threads.json");
   const probe = http.createServer();
@@ -755,6 +852,7 @@ async function startService(tmp: string) {
       source: "demo",
       aiModel: AI_MODEL,
       configStore,
+      checks,
       aiFile,
       apiToken: "d".repeat(32),
       sessions: {
@@ -936,9 +1034,26 @@ async function capture(page: Page, port: number, lang: Lang, shot: Shot): Promis
 
 const SESSION_ROW = `document.querySelector('[data-sess-row="${FEATURED.id}"]')`;
 
+const CHECKS_READY = `Boolean(document.querySelector(".ck-models .pick-chip.on"))`;
+/** Leaves only the model that was checked picked. */
+const PICK_CHECKED = `(async () => {
+    const chips = () => [...document.querySelectorAll(".ck-models .pick-chip:not(.menu)")];
+    const settle = () => new Promise((r) => setTimeout(r, 200));
+    chips().find((c) => c.textContent === "${CHECKED}" && !c.classList.contains("on"))?.click();
+    await settle();
+    for (const c of chips()) if (c.classList.contains("on") && c.textContent !== "${CHECKED}") c.click(), await settle();
+  })()`;
+
 const SHOTS: Shot[] = [
   { name: "overview", query: "overview", height: 830 },
   { name: "usage", query: "usage&period=30d", height: 1000 },
+  {
+    name: "checks",
+    query: "checks",
+    height: 560,
+    ready: CHECKS_READY,
+    prepare: PICK_CHECKED,
+  },
   { name: "analysis", query: "analysis&period=30d&rows=hourOfDay&cols=weekday&metric=calls", height: 1000 },
   { name: "accounts", query: "accounts&period=7d", height: 710 },
   {
@@ -962,28 +1077,16 @@ const SHOTS: Shot[] = [
   },
   { name: "overview-dark", query: "overview", height: 830, dark: true },
   { name: "phone", query: "overview", height: 844, width: 390, mobile: true },
-  // For the hero only: the end of the AI answer and its card, with the conversation list folded.
+  // For the hero only: what the checks came to.
   {
-    name: "ai-card",
-    query: `ai&thread=${DEMO_THREAD}&sb=0`,
-    height: 1600,
-    width: 820,
-    ready: `Boolean(document.querySelector(".ai-action"))`,
-    // The composer stays out of the clip, which would otherwise show it over the page.
-    prepare: `(() => {
-      const s = document.createElement("style");
-      s.textContent = ".ai-dock { visibility: hidden !important; }";
-      document.head.appendChild(s);
-    })()`,
+    name: "checks-card",
+    query: "checks",
+    height: 900,
+    ready: CHECKS_READY,
+    prepare: PICK_CHECKED,
     clip: `(() => {
-      const answer = [...document.querySelectorAll(".ai-stream p")].find((p) => p.textContent.startsWith("Two keys"));
-      const [a, c] = [answer.getBoundingClientRect(), document.querySelector(".ai-action").getBoundingClientRect()];
-      // Chrome draws a clip that starts outside the page at the wrong place and scale, so it stays within the viewport.
-      const x = Math.max(0, Math.min(a.left, c.left) - 16);
-      const right = Math.min(innerWidth, Math.max(a.right, c.right) + 16);
-      const above = answer.previousElementSibling?.getBoundingClientRect().bottom ?? 0;
-      const y = Math.max(a.top - 18, above + 2) + scrollY;
-      return { x: x + scrollX, y, width: right - x, height: c.bottom + 18 + scrollY - y };
+      const r = document.querySelector(".ck-results").getBoundingClientRect();
+      return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height };
     })()`,
   },
 ];
@@ -1124,12 +1227,12 @@ const taglineIn = (lang: Lang): string => {
 
 /**
  * The hero: the plugin's icon, name and what it does over a gradient in the icon's colours, and Overview in a window
- * with the AI assistant's card and the phone layout in front of it.
+ * with what the model checks came to and the phone layout in front of it.
  */
 async function hero(page: Page, shots: Map<string, Buffer>, lang: Lang): Promise<Buffer> {
   const [W, H] = [1600, 900];
   const overview = shots.get(`overview-${lang}`) as Buffer;
-  const card = shots.get(`ai-card-${lang}`) as Buffer;
+  const card = shots.get(`checks-card-${lang}`) as Buffer;
   const phone = shots.get(`phone-${lang}`) as Buffer;
   const title = lang === "en" ? `${MANIFEST.page.title} for magpie` : `magpie ${titleIn(lang)}`;
   const scaled = (png: Buffer, width: number) => {
@@ -1137,7 +1240,7 @@ async function hero(page: Page, shots: Map<string, Buffer>, lang: Lang): Promise
     return { width, height: Math.round((h * width) / w) };
   };
   const ov = scaled(overview, 960);
-  const ai = scaled(card, 560);
+  const front = scaled(card, 860);
   const ph = scaled(phone, 228);
   const ground = [
     "radial-gradient(900px 520px at 82% 6%, rgba(165,180,252,0.55), rgba(165,180,252,0) 70%)",
@@ -1153,7 +1256,7 @@ async function hero(page: Page, shots: Map<string, Buffer>, lang: Lang): Promise
       <p style="margin:20px 0 0;max-width:1080px;text-align:center;text-wrap:balance;font-size:21px;line-height:1.5;color:rgba(255,255,255,0.86)">${escapeHtml(taglineIn(lang))}</p>
     </div>
     <div style="position:absolute;left:${(W - ov.width) / 2}px;top:236px">${windowHtml(overview, lang, false, ov.width)}</div>
-    <div style="position:absolute;left:84px;top:${H - ai.height - 32 - 52}px">${windowHtml(card, lang, false, ai.width)}</div>
+    <div style="position:absolute;left:84px;top:${H - front.height - 32 - 52}px">${windowHtml(card, lang, false, front.width)}</div>
     <div class="phone" style="position:absolute;right:112px;top:${H - ph.height - 22 - 58}px;border-radius:34px;padding:8px">
       <img src="${dataUrl(phone)}" style="width:${ph.width}px;border-radius:27px">
     </div>
@@ -1168,11 +1271,11 @@ async function writePictures(page: Page, shots: Map<string, Buffer>): Promise<vo
     process.stdout.write(`wrote docs/screenshots/${name}.webp (${Math.round(webp.length / 1024)} KB)\n`);
   };
   for (const lang of LANGS) {
-    if (["overview", "ai-card", "phone"].every((n) => shots.has(`${n}-${lang}`)))
+    if (["overview", "checks-card", "phone"].every((n) => shots.has(`${n}-${lang}`)))
       write(`hero-${lang}`, await hero(page, shots, lang));
     for (const [key, png] of shots) {
       const [name, at] = [key.slice(0, key.lastIndexOf("-")), key.slice(key.lastIndexOf("-") + 1)];
-      if (at !== lang || name === "ai-card") continue;
+      if (at !== lang || name === "checks-card") continue;
       let kind: "window" | "dark" | "phone" = "window";
       if (name === "phone") kind = "phone";
       else if (name.endsWith("-dark")) kind = "dark";

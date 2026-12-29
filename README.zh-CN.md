@@ -4,7 +4,7 @@
 
 **账号有没有被换模型、钱花在哪、额度还能撑多久，打开就知道。**
 
-<p align="center"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/hero-zh.webp" alt="magpie 洞察：总览、等待确认的 AI 修改和手机布局" width="100%"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/hero-zh.webp" alt="magpie 洞察：总览、查出换了模型的账号和手机布局" width="100%"></p>
 
 ## 装上就能
 
@@ -17,6 +17,7 @@
 - **晒一份 AI 成绩单**：像音乐 App 的年度总结，有称号、有成就墙、有配乐，存成图就能分享。
 
 <table>
+<tr><td colspan="2"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/checks-zh.webp" alt="指纹检测"></td></tr>
 <tr><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/overview-zh.webp" alt="总览"></td><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/usage-zh.webp" alt="用量"></td></tr>
 <tr><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/analysis-zh.webp" alt="多维分析"></td><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/requests-zh.webp" alt="明细与会话"></td></tr>
 <tr><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/accounts-zh.webp" alt="账号与限额"></td><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/ai-zh.webp" alt="AI 助手"></td></tr>

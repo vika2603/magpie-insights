@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 **Which model really answers you, where your money goes and how long your quota lasts: open it and see.**
 
-<p align="center"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/hero-en.webp" alt="Insights for magpie: the Overview, an AI change waiting for confirmation, and the phone layout" width="100%"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/hero-en.webp" alt="Insights for magpie: the Overview, an account found to answer with another model, and the phone layout" width="100%"></p>
 
 ## What you get
 
@@ -17,6 +17,7 @@ English | [简体中文](README.zh-CN.md)
 - **Show off your report card**: like a music app's yearly recap, with a title you earned, a wall of achievements and music, saved as pictures to share.
 
 <table>
+<tr><td colspan="2"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/checks-en.webp" alt="Model checks"></td></tr>
 <tr><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/overview-en.webp" alt="Overview"></td><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/usage-en.webp" alt="Usage"></td></tr>
 <tr><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/analysis-en.webp" alt="Analysis"></td><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/requests-en.webp" alt="Requests &amp; sessions"></td></tr>
 <tr><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/accounts-en.webp" alt="Accounts &amp; limits"></td><td width="50%" valign="top"><img src="https://raw.githubusercontent.com/vika2603/magpie-insights/main/docs/screenshots/ai-en.webp" alt="AI assistant"></td></tr>
