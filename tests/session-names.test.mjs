@@ -66,7 +66,7 @@ test("a name is the first line that says something, without its marks and cut to
 });
 
 test("a session is called by the file its task is in, a path by its file, and a line that is only a tag by nothing", () => {
-  const dir = "/private/tmp/claude-502/s/1/work";
+  const dir = "/private/tmp/agent/work";
   assert.deepEqual(taskFiles(`Read ${dir}/common.md first, then ${dir}/mend-net.md. See ${dir}/shot.png and ${dir}`), [
     "common.md",
     "mend-net.md",

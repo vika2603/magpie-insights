@@ -14,7 +14,7 @@ import { debugLog, maskKeys } from "../util.ts";
 import { ownWords } from "./asked.ts";
 import type { MagpieSession, MagpieSessions } from "./magpie.ts";
 import { readFirst } from "./recording.ts";
-import { isAside } from "./replay.ts";
+import { isCheck } from "./replay.ts";
 import { readTasks } from "./subagents.ts";
 import { sessionTurns } from "./turns.ts";
 
@@ -51,8 +51,6 @@ const RECAP_ASK = /^The user stepped away and is coming back/;
 /** What stands before the words asked: a line of Claude Code's, or the files Codex's app lists. */
 const HARNESS =
   /^(?:\[Workflow harness\b[^\n]*\n|The coordinator sent a message[^\n]*\n|# Files mentioned by the user:[\s\S]*?\n## My request[^\n]*:)\s*/;
-/** The kinds magpie gives a request for a title. */
-const TITLE = /title/;
 /** A link as Markdown writes it, of which a name has the words. */
 const LINK = /\[([^\]\n]+)\]\([^)\s]*\)/g;
 /** Claude Code's own request for a title of the session, around what the user said. */
@@ -116,7 +114,7 @@ const recapIn = (rec: RawRecord): string =>
 
 /** What a recorded request says of its session: the title it was given, else what the user asked in it. */
 export function saidIn(rec: RawRecord): { title: string; text: string } {
-  if (isAside(rec) && !TITLE.test(rec.kind)) return { title: "", text: "" };
+  if (isCheck(rec)) return { title: "", text: "" };
   for (const p of rec.parts) {
     const text = !p.output && p.role === "user" && p.kind === "text" ? askedText(p.text) : "";
     if (!text) continue;

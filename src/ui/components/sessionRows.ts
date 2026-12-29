@@ -98,7 +98,7 @@ export function showsPlace({ part, result }: Row, { at, question }: Place): bool
 
 /** What an agent puts in the user's place around what they said: its instructions and where it runs. */
 const INSTRUCTIONS =
-  /(?:# AGENTS\.md instructions[^\n]*\s*)?<(system-reminder|environment_context|user_instructions|skills_instructions|INSTRUCTIONS)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/g;
+  /(?:# AGENTS\.md instructions[^\n]*\s*)?<(system-reminder|tools-used-before-summary|environment_context|user_instructions|skills_instructions|INSTRUCTIONS)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/g;
 
 /** A user's message as they wrote it, and what the agent put around it. */
 export function splitMessage(text: string): { own: string; put: string } {

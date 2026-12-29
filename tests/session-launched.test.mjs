@@ -14,7 +14,7 @@ import { atNoon, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 import { recordLine, writeMagpieSettings } from "./session-fixture.ts";
 
 const MIN = 60_000;
-const WORK = "/private/tmp/claude-502/s/1/work";
+const WORK = "/private/tmp/agent/work";
 const said = (text) => ({ role: "user", kind: "text", text });
 const ran = (command) => ({ role: "assistant", kind: "tool_use", name: "Bash", text: JSON.stringify({ command }) });
 

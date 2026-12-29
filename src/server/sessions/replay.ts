@@ -8,14 +8,21 @@ const BACK = 16;
 /** Requests kept as read: a page of them and those before it. */
 const KEPT = 80;
 
-/** Requests an agent makes for itself that say nothing to the user: whether a command may run, a title, a quota. */
-const ASIDE = /^(?:auto_mode_check|guardian|title|thread_title|auxiliary)/;
+/** The kinds magpie gives a request that asks whether a command may run, or how much quota is left. */
+const CHECK = /^(?:auto_mode_check|guardian|auxiliary)/;
 /** How Claude Code gives the conversation to the model that judges a command, where magpie noted no kind. */
 const TRANSCRIPT = /^\s*<transcript>/;
+/** The kinds of a request for a title, and what Claude Code asks with one. */
+const TITLE = /^(?:title|thread_title)/;
+const TITLE_ASK = /^\s*(?:<([a-z-]+)>[^<]*<\/\1>\s*)*<session>[\s\S]*<\/session>\s*(?:Write the title\b|$)/;
+
+const asks = (rec: RawRecord, what: RegExp): boolean => rec.parts.some((p) => !p.output && what.test(p.text));
+
+/** Whether a request is a check of the agent's own, which tells nothing of what its session is about. */
+export const isCheck = (rec: RawRecord): boolean => CHECK.test(rec.kind) || asks(rec, TRANSCRIPT);
 
 /** Whether a request is the agent's own business, its input often the conversation again. */
-export const isAside = (rec: RawRecord): boolean =>
-  ASIDE.test(rec.kind) || rec.parts.some((p) => !p.output && TRANSCRIPT.test(p.text));
+export const isAside = (rec: RawRecord): boolean => isCheck(rec) || TITLE.test(rec.kind) || asks(rec, TITLE_ASK);
 
 /** What Claude Code puts before the user's words, with every request or wherever the newest ones are. */
 const REMINDER = /<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)/g;

@@ -118,6 +118,10 @@ test("a request the agent made for itself is told by magpie's kind, or by the tr
     [true, true, true, false, false, false, false],
   );
   assert.equal(of({}, "<transcript>\n"), true);
+  const title = "<session>\nMend the net\n</session>\n\nWrite the title in the language of the session.";
+  assert.equal(of({}, title), true);
+  assert.equal(of({}, `<tools-used-before-summary>none</tools-used-before-summary>\n${title}`), true);
+  assert.equal(of({}, "What does <session>1</session> mean in this file?"), false);
 });
 
 test("the same words asked again, by an agent that sends only what is new, stay", () => {
