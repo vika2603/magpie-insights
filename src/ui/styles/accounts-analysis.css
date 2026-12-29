@@ -408,8 +408,15 @@ td[tabindex] {
 }
 /* A window over time: every row's plot has the same place, so that one axis and one cross-hair serve them all. */
 .course-meter > .wm-name {
+  display: -webkit-box;
   flex: none;
   width: 4.4em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .course-meter > .wm-n {
   width: 3em;
