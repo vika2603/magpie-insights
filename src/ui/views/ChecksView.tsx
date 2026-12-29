@@ -9,6 +9,7 @@ import {
   effortsFor,
   type LiveChecks,
   sameWay,
+  USUAL_PARALLEL,
   waysFor,
 } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
@@ -102,7 +103,7 @@ export function ChecksView({
     efforts: lastRun.length ? lastRun.map((c) => c.effort) : [""],
     speeds: lastRun.length ? [...new Set(lastRun.map((c) => Boolean(c.fast)))] : [false],
     rounds: last?.plan ?? AUTO_ROUNDS,
-    parallel: 3,
+    parallel: last?.parallel ?? USUAL_PARALLEL,
     api: false,
   });
   /** The accounts picked; none stands for all that are on. */
@@ -204,6 +205,7 @@ export function ChecksView({
             how={{ ...how, efforts, speeds: fast ? how.speeds : [false] }}
             levels={levels}
             fast={fast}
+            several={columns.length * asking.length > 1}
             clients={agents}
             detectors={detectors}
             detector={by}

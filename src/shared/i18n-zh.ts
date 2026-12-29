@@ -3134,7 +3134,7 @@ export const ZH: Record<string, string> = {
   Through: "方式",
   Interface: "接口",
   "{name} not found · Set up": "未找到 {name} · 设置",
-  "At once": "并发",
+  "At once": "同时检测",
   "{n} rounds": "{n} 轮",
   "One more round": "再测一轮",
   "Compares with a library of known models": "和已知型号的参考库比较",
@@ -3152,4 +3152,6 @@ export const ZH: Record<string, string> = {
   "Like {model}": "像 {model}",
   "{name} did not ask for fast mode": "{name} 没有发出 Fast",
   Fast: "Fast",
+  "Rate limited until {time}": "限流中，{time} 恢复",
+  "Rate limited, try again later": "限流中，稍后再试",
 };

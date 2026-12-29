@@ -2,6 +2,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import timers from "node:timers/promises";
 import {
   type AccountToCheck,
   AUTO_ROUNDS,
@@ -12,16 +13,18 @@ import {
   type ClientId,
   clientOf,
   type LiveChecks,
-  MAX_PARALLEL,
   MAX_ROUNDS,
   type ModelToCheck,
+  PARALLEL,
   type Reading,
   type Round,
   sameWay,
   spelled,
+  USUAL_PARALLEL,
   type Way,
   waysFor,
 } from "../../shared/fingerprint.ts";
+import { fmtClock } from "../../shared/format.ts";
 import { msg } from "../../shared/i18n.ts";
 import { ApiError, FAST_TIER, type Magpie, TextError } from "../magpie.ts";
 import { safeErrorMessage } from "../util.ts";
@@ -29,8 +32,14 @@ import { type Clients, claudeSignIn } from "./clients.ts";
 import type { Answer, Detector, Question } from "./detector.ts";
 
 const MAX_CHECKS = 200;
-const ACCOUNTS_AT_ONCE = 4;
-const PARALLEL = 3;
+/** Requests of one check under way at once. */
+const REQUESTS_AT_ONCE = 3;
+/** From one request to an account to the next. */
+const GAP_MS = 500;
+/** How long an account that is rate limited is left alone where nothing says when it answers again. */
+const REST_MS = 10_000;
+/** One limited for longer is not waited for. */
+const LONGEST_REST_MS = 60_000;
 const REQUEST_MINUTES = 4;
 /** A request is asked again once it takes this many times as long as the slowest answered of its round, and a minute. */
 const SLOWER = 3;
@@ -58,9 +67,18 @@ interface Kept {
 
 type Send = <T>(task: () => Promise<T>) => Promise<T>;
 
+/** An account's rate limit, met at `since`. */
+interface Rest {
+  since: number;
+  ends: Promise<{ until: number; why: unknown }>;
+}
+
 interface Run {
   signal: AbortSignal;
-  sendTo(account: string): Send;
+  sendFor(check: Check): Send;
+  resting: Map<string, Rest>;
+  /** From when on each account may be sent the next request. */
+  nextAt: Map<string, number>;
   trusted: Map<string, Promise<Answer[]>>;
   /** The trusted account's id of each model. */
   referenceAsked: ReadonlyMap<string, string>;
@@ -124,13 +142,28 @@ export async function together(detector: Detector, model: string, readings: Read
 }
 
 function settled({ rounds, reading }: Check): boolean {
-  if (rounds.length >= AUTO_MOST || rounds.at(-1)?.state !== "done") return true;
+  if (rounds.length >= AUTO_MOST || rounds.slice(-2).every((r) => r.state !== "done")) return true;
   if (rounds.length < AUTO_CLEAR) return rounds.length === 1 && reading?.verdict === "match";
   return reading?.verdict === "match" || reading?.verdict === "differs";
 }
 
+/** Each account's first check, then each one's second, and so on. */
+function inTurns(checks: readonly Check[]): Check[] {
+  const had = new Map<string, number>();
+  const turnOf = new Map<Check, number>();
+  for (const c of checks) {
+    const n = had.get(c.account) ?? 0;
+    turnOf.set(c, n);
+    had.set(c.account, n + 1);
+  }
+  return [...checks].sort((a, b) => (turnOf.get(a) ?? 0) - (turnOf.get(b) ?? 0));
+}
+
+const statusOf = (e: unknown): number | undefined =>
+  e instanceof ApiError || e instanceof TextError ? e.status : undefined;
+
 const passing = (e: unknown): boolean => {
-  const status = e instanceof ApiError || e instanceof TextError ? e.status : 0;
+  const status = statusOf(e);
   return !status || status >= 500 || status === 429 || status === 408;
 };
 
@@ -141,6 +174,7 @@ export class FingerprintChecks {
   private readonly uses: () => ReadonlyMap<string, number>;
   private readonly clients: Clients | null;
   private readonly signIn: () => string[];
+  private readonly gapMs: number;
   private kept: Kept = { checks: [], references: [], clients: {} };
   private stopper: AbortController | null = null;
   private current: Check[] = [];
@@ -153,6 +187,7 @@ export class FingerprintChecks {
     uses = () => new Map(),
     clients,
     signIn = claudeSignIn,
+    gapMs = GAP_MS,
   }: {
     file?: string;
     magpie: Magpie;
@@ -160,12 +195,14 @@ export class FingerprintChecks {
     uses?: () => ReadonlyMap<string, number>;
     clients?: (named: Partial<Record<ClientId, string>>) => Clients;
     signIn?: () => string[];
+    gapMs?: number;
   }) {
     this.file = file;
     this.magpie = magpie;
     this.detectors = detectors;
     this.uses = uses;
     this.signIn = signIn;
+    this.gapMs = gapMs;
     this.kept = this.load();
     for (const c of this.kept.checks) if (c.state === "running") this.end(c, true);
     this.clients = clients?.(this.kept.clients) ?? null;
@@ -279,7 +316,8 @@ export class FingerprintChecks {
   start({ detector: id, targets, ...how }: ToCheck): Promise<void> {
     const detector = this.detector(id);
     const plan = Math.min(MAX_ROUNDS, Math.max(AUTO_ROUNDS, Math.floor(how.rounds || AUTO_ROUNDS)));
-    return this.begin(how.parallel, async () => {
+    const parallel = Math.min(Math.max(...PARALLEL), Math.max(1, Math.floor(how.parallel || USUAL_PARALLEL)));
+    return this.begin(parallel, async () => {
       if (!detector.needsReference && !(await detector.library())) await detector.download();
       const { models, accounts: listed, clients } = await this.answer();
       const library = await detector.library();
@@ -310,6 +348,7 @@ export class FingerprintChecks {
               ...(fast ? { fast } : {}),
               via,
               plan,
+              parallel,
               ...(detector.needsReference ? { reference } : {}),
               ...(library ? { libraryAt: library.builtAt } : {}),
               state: "running",
@@ -325,7 +364,7 @@ export class FingerprintChecks {
   }
 
   more(id: string): Promise<void> {
-    return this.begin(PARALLEL, async () => {
+    return this.begin(1, async () => {
       const check = this.kept.checks.find((c) => c.id === id);
       if (!check) throw new TextError(msg("This check is no longer kept"), {}, 404);
       const detector = this.detector(check.detector);
@@ -349,34 +388,30 @@ export class FingerprintChecks {
     return Boolean((await this.clients?.list())?.find((c) => c.id === agent)?.bin);
   }
 
-  private async begin(parallel = PARALLEL, prepare: () => Promise<Task>): Promise<void> {
+  private async begin(parallel: number, prepare: () => Promise<Task>): Promise<void> {
     if (this.stopper) throw new TextError(msg("A check is already running"), {}, 409);
     const stopper = new AbortController();
     this.stopper = stopper;
     try {
       const { checks, referenceAsked, auto, own } = await prepare();
-      const most = Math.min(MAX_PARALLEL, Math.max(1, Math.floor(parallel) || PARALLEL));
       const gates = new Map<string, Send>();
       const run: Run = {
         signal: stopper.signal,
         referenceAsked,
         own,
         trusted: new Map(),
-        sendTo: (account) => {
-          const send = gates.get(account) ?? gate(most);
-          gates.set(account, send);
+        resting: new Map(),
+        nextAt: new Map(),
+        sendFor: ({ id }) => {
+          const send = gates.get(id) ?? gate(REQUESTS_AT_ONCE);
+          gates.set(id, send);
           return send;
         },
       };
       this.current = checks;
       this.save();
-      const inTurn = gate(ACCOUNTS_AT_ONCE);
-      const accounts = [...new Set(checks.map((c) => c.account))];
-      void Promise.all(
-        accounts.map((pin) =>
-          inTurn(() => Promise.all(checks.filter((c) => c.account === pin).map((c) => this.check(c, run, auto)))),
-        ),
-      ).finally(() => {
+      const inTurn = gate(parallel);
+      void Promise.all(inTurns(checks).map((c) => inTurn(() => this.check(c, run, auto)))).finally(() => {
         this.stopper = null;
         this.hearing.clear();
         this.save();
@@ -399,9 +434,11 @@ export class FingerprintChecks {
     let spare = !auto && untold() > before;
     while (!run.signal.aborted && (auto ? !settled(check) : spare)) {
       spare = false;
-      const next = newRound(detector.requests);
-      check.rounds.push(next);
-      await this.round(detector, check, next, run);
+      // One that does not fit takes this many rounds in any case.
+      const more = auto ? Math.max(1, AUTO_CLEAR - check.rounds.length) : 1;
+      const next = Array.from({ length: more }, () => newRound(detector.requests));
+      check.rounds.push(...next);
+      await Promise.all(next.map((r) => this.round(detector, check, r, run)));
     }
     this.end(check, run.signal.aborted);
     this.save();
@@ -464,9 +501,9 @@ export class FingerprintChecks {
     round: Round,
     model: string,
     account: string,
-    { signal, sendTo, own: signedIn }: Run,
+    { signal, sendFor, resting, nextAt, own: signedIn }: Run,
   ): Promise<Answer[]> {
-    const send = sendTo(account);
+    const send = sendFor(check);
     const answers: Answer[] = [];
     const own = account === check.account;
     let failures = 0;
@@ -480,6 +517,16 @@ export class FingerprintChecks {
     const askOnce = async (question: Question, last: boolean): Promise<boolean> => {
       if (signal.aborted || failures >= MAX_FAILURES) return false;
       this.begun(check, round);
+      const rest = await resting.get(account)?.ends;
+      if (rest && rest.until - Date.now() > LONGEST_REST_MS) {
+        failure = rest.why;
+        return false;
+      }
+      const from = Math.max(Date.now(), rest?.until ?? 0, nextAt.get(account) ?? 0);
+      nextAt.set(account, from + this.gapMs);
+      const wait = from - Date.now();
+      if (wait > 0) await timers.setTimeout(wait, undefined, { signal }).catch(() => {});
+      if (signal.aborted) return false;
       const again = Boolean(detector.usable) && !last;
       const began = Date.now();
       const late = new AbortController();
@@ -516,7 +563,15 @@ export class FingerprintChecks {
         return false;
       } catch (e) {
         failure = late.signal.aborted ? new TextError(msg("No answer within {n} minutes"), { n: REQUEST_MINUTES }) : e;
-        failures += 1;
+        const limited = statusOf(e) === 429;
+        // Requests sent together meet a limit together, which counts as one failure.
+        const met = limited && (resting.get(account)?.since ?? 0) >= began;
+        if (!met) failures += 1;
+        if (limited && !met) {
+          const ends = this.limitOf(e, model, account, check.via !== "api", signal);
+          resting.set(account, { since: Date.now(), ends });
+          failure = (await ends).why;
+        }
         return again && passing(e);
       } finally {
         clearInterval(watch);
@@ -533,6 +588,30 @@ export class FingerprintChecks {
     signal.throwIfAborted();
     if (!answers.length) throw failure;
     return answers;
+  }
+
+  /** Until when an account is rate limited, and why: magpie tells both, but an agent passes neither on. */
+  private async limitOf(
+    e: unknown,
+    model: string,
+    account: string,
+    byAgent: boolean,
+    signal: AbortSignal,
+  ): Promise<{ until: number; why: unknown }> {
+    let told = e;
+    if (byAgent) {
+      const messages = [{ role: "user" as const, content: "Hi" }];
+      told = await this.magpie.chatStream({ model, account, maxTokens: 16, messages, signal, onDelta: () => {} }).then(
+        () => null,
+        (x) => x,
+      );
+    }
+    const seconds = told instanceof ApiError && told.status === 429 ? told.retryAfter : 0;
+    const until = Date.now() + (seconds * 1000 || REST_MS);
+    const why = seconds
+      ? new TextError(msg("Rate limited until {time}"), { time: fmtClock(new Date(until).toISOString()) }, 429)
+      : new TextError(msg("Rate limited, try again later"), {}, 429);
+    return { until, why };
   }
 
   private async send(

@@ -17,6 +17,7 @@ const say = (o) => console.log(JSON.stringify(o));
 const prompt = process.argv.at(-1);
 if (prompt === "wait") return setInterval(() => {}, 1000);
 if (prompt === "refuse") return say({ type: "turn.failed", error: { message: "unexpected status 404 Not Found: no account" } });
+if (prompt === "limited") return say({ type: "turn.failed", error: { message: "exceeded retry limit, last status: 429 Too Many Requests" } });
 if (prompt === "omit") say({ type: "item.completed", item: { type: "error", message: "Configured service tier priority is not advertised and will be omitted from requests." } });
 if (prompt === "tool") say({ type: "item.completed", item: { type: "command_execution" } });
 say({ type: "item.completed", item: { type: "agent_message", text: "1, 2" } });
@@ -69,6 +70,7 @@ test("Codex runs with settings of its own that pin the account, in an empty fold
   assert.equal(fs.existsSync(run.home), false);
   await assert.rejects(ask("codex", "refuse"), { status: 404 });
   await assert.rejects(ask("codex", "tool"), { status: 502 });
+  await assert.rejects(ask("codex", "limited"), { status: 429 });
 });
 
 test("Codex is given magpie's entry of the model, so that it asks for fast mode, and a run without it does not count", async (t) => {

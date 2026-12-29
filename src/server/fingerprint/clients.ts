@@ -109,7 +109,7 @@ function codexSettings({ model, effort, fast, magpie }: ClientQuestion, catalog:
 
 function failureOf(message: string): ApiError {
   const refused = /issue with the selected model/i.test(message) ? 404 : 502;
-  const status = Number(message.match(/\b(?:status|error:?)\s+(\d{3})\b/i)?.[1]) || refused;
+  const status = Number(message.match(/\b(?:status|error):?\s+(\d{3})\b/i)?.[1]) || refused;
   return new ApiError(status, message.slice(0, ERROR_CHARS));
 }
 

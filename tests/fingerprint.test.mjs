@@ -6,13 +6,19 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { FingerprintChecks, together } from "../src/server/fingerprint/checks.ts";
+import { FingerprintChecks as Checks, together } from "../src/server/fingerprint/checks.ts";
 import { verdictOf } from "../src/server/fingerprint/dubias.ts";
 import { divergence, OneWord } from "../src/server/fingerprint/oneWord.ts";
 import { modelUses } from "../src/server/fingerprint/uses.ts";
 import { ApiError, Magpie } from "../src/server/magpie.ts";
 import { spelled } from "../src/shared/fingerprint.ts";
 import { DAY, HOUR, ledgerOf, req } from "./fixtures.mjs";
+
+class FingerprintChecks extends Checks {
+  constructor(options) {
+    super({ gapMs: 0, ...options });
+  }
+}
 
 const MODEL = "claude-opus-5.5";
 const models = (...ids) => ids.map((id) => ({ id, levels: ["low", "high"] }));
@@ -200,17 +206,82 @@ test("an answer too short is asked for again, a refused request is not", async (
   assert.match(refused.answer.checks[0].error, /not served/);
 });
 
-test("no more requests are under way to an account than allowed", async () => {
-  let now = 0;
-  let most = 0;
-  const reply = async () => {
-    most = Math.max(most, ++now);
+test("no more checks run at once than allowed, and the next begins as soon as one ends", async () => {
+  const under = new Map();
+  const seen = [];
+  const reply = async ({ account, effort }) => {
+    const check = `${account} ${effort}`;
+    under.set(check, (under.get(check) ?? 0) + 1);
+    if (!seen.includes(check)) seen.push(check);
+    assert.ok([...under.values()].filter(Boolean).length <= 2);
+    // The first takes until every other check has begun.
+    if (check === seen[0]) while (seen.length < 4) await new Promise((r) => setTimeout(r, 1));
     await new Promise((r) => setTimeout(r, 2));
-    now -= 1;
+    under.set(check, under.get(check) - 1);
     return "right";
   };
-  await checked(reply, { efforts: ["", "low"], rounds: 3, parallel: 2 });
-  assert.equal(most, 2);
+  const { answer } = await checked(reply, { accounts: ["claude/1", "relay/k"], efforts: ["", "low"], parallel: 2 });
+  assert.ok(answer.checks.every((c) => c.reading.verdict === "match"));
+  assert.deepEqual(seen, ["claude/1 ", "relay/k ", "claude/1 low", "relay/k low"]);
+});
+
+const settle = async () => {
+  for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
+};
+
+test("a rate-limited account is left alone a while, then asked again", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const magpie = stubMagpie((_, n) => (n <= 3 ? Promise.reject(new ApiError(429, "slow down")) : "right"));
+  const checks = new FingerprintChecks({ magpie, detectors: [detector({ usable: () => true })] });
+  await checks.start(on({ rounds: 1 }));
+  await settle();
+  t.mock.timers.tick(9000);
+  await settle();
+  assert.equal(magpie.asked.length, 3);
+  t.mock.timers.tick(1000);
+  await settle();
+  const [check] = checks.live().checks;
+  assert.deepEqual([magpie.asked.length, check.reading?.verdict, checks.live().running], [6, "match", false]);
+});
+
+test("an account is sent its requests one after another, whatever runs at once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const sent = [];
+  const magpie = stubMagpie(({ account }) => {
+    sent.push([account, Date.now() - 1_000_000]);
+    return "right";
+  });
+  const checks = new FingerprintChecks({ magpie, detectors: [detector()], gapMs: 500 });
+  await checks.start(on({ accounts: ["claude/1", "relay/k"], rounds: 1 }));
+  for (let i = 0; i < 4; i++) {
+    await settle();
+    t.mock.timers.tick(500);
+  }
+  await settle();
+  for (const pin of ["claude/1", "relay/k"])
+    assert.deepEqual(
+      sent.filter(([account]) => account === pin).map(([, at]) => at),
+      [0, 500, 1000],
+    );
+});
+
+test("a check through an agent asks magpie until when an account is limited, and gives up one that is for long", async () => {
+  const refused = Object.assign(new ApiError(429, "at its cap"), { retryAfter: 3600 });
+  const magpie = stubMagpie(() => Promise.reject(refused));
+  let asked = 0;
+  const clients = () => ({
+    list: async () => [{ id: "claude", bin: "/claude", version: "1", named: false }],
+    ask: async () => {
+      asked += 1;
+      throw new ApiError(429, "exceeded retry limit, last status: 429 Too Many Requests");
+    },
+  });
+  const detectors = [detector({ clients: true, usable: () => true })];
+  const checks = new FingerprintChecks({ magpie, detectors, clients, signIn: () => [] });
+  await checks.start(on({ rounds: 1, efforts: ["", "low"], parallel: 1 }));
+  const answer = await ended(checks);
+  assert.deepEqual([asked, magpie.asked.length], [3, 1]);
+  for (const c of answer.checks) assert.match(c.error, /^限流中，\d\d-\d\d \d\d:\d\d 恢复$/);
 });
 
 test("an account whose every request fails shows why, and the others still end", async () => {
@@ -227,15 +298,15 @@ test("an account whose every request fails shows why, and the others still end",
 const silent = ({ signal }) =>
   new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted"))));
 
-test("several models are checked at once, each at its own accounts, and one waits while its account is busy", async () => {
+test("several models are checked at once, each at its own accounts, and the rest wait", async () => {
   const magpie = stubMagpie(silent);
   const checks = new FingerprintChecks({ magpie, detectors: [detector({ knownAs: async (m) => m })] });
   const targets = [
     { model: MODEL, accounts: ["claude/1", "relay/k"] },
     { model: "other", accounts: ["relay/k", "claude/1"] },
   ];
-  await checks.start({ detector: "stub", targets, parallel: 1 });
-  while (magpie.asked.length < 2) await new Promise((r) => setTimeout(r, 1));
+  await checks.start({ detector: "stub", targets, parallel: 2 });
+  while (magpie.asked.length < 6) await new Promise((r) => setTimeout(r, 1));
   const { checks: made } = checks.live();
   assert.deepEqual(
     made.map((c) => [c.model, c.asked, c.rounds[0].state]),

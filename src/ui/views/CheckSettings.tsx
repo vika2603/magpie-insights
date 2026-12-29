@@ -7,6 +7,7 @@ import {
   type ClientId,
   type ClientInfo,
   type DetectorInfo,
+  PARALLEL,
 } from "../../shared/fingerprint";
 import { msg, t } from "../../shared/i18n";
 import { accountLabel } from "../accountNames";
@@ -26,7 +27,6 @@ export interface HowToCheck {
 }
 
 const ROUNDS = [AUTO_ROUNDS, 1, 3, 5, 10];
-const PARALLEL = [1, 3, 6];
 
 const EXPLAINED: Record<string, string> = {
   dubias: msg("Compares with a library of known models"),
@@ -61,6 +61,7 @@ export function CheckSettings({
   how,
   levels,
   fast,
+  several,
   clients,
   detectors,
   detector,
@@ -77,6 +78,8 @@ export function CheckSettings({
   levels: readonly string[];
   /** Whether any has a fast mode. */
   fast: boolean;
+  /** Whether more than one check is to run. */
+  several: boolean;
   /** The agents the models are made for; none where only the interface can ask. */
   clients: readonly ClientInfo[];
   detectors: readonly DetectorInfo[];
@@ -142,6 +145,17 @@ export function CheckSettings({
           onSelect={(n) => onChange({ rounds: Number(n) })}
         />
       </div>
+      {several && (
+        <div className="ck-set">
+          <span>{t("At once")}</span>
+          <SegGroup
+            items={PARALLEL.map((n) => [String(n), String(n)])}
+            current={String(how.parallel)}
+            label={t("At once")}
+            onSelect={(n) => onChange({ parallel: Number(n) })}
+          />
+        </div>
+      )}
       <div className="ck-set">
         <span>{t("Detector")}</span>
         <SegGroup
@@ -202,15 +216,6 @@ export function CheckSettings({
                 />
               </div>
             )}
-            <div className="ck-set">
-              <span>{t("At once")}</span>
-              <SegGroup
-                items={PARALLEL.map((n) => [String(n), String(n)])}
-                current={String(how.parallel)}
-                label={t("At once")}
-                onSelect={(n) => onChange({ parallel: Number(n) })}
-              />
-            </div>
           </div>
         </MenuPop>
       )}

@@ -625,6 +625,8 @@ export class ApiError extends Error {
   status: number;
   /** The code magpie gives the error, such as context_length_exceeded; empty when it gives none. */
   code: string;
+  /** Seconds until magpie takes the request again; 0 when it does not say. */
+  retryAfter = 0;
 
   constructor(status: number, message: string, code = "") {
     super(message);
@@ -1189,7 +1191,11 @@ export class Magpie {
         if (code < 200 || code >= 300) {
           const chunks: Buffer[] = [];
           res.on("data", (c: Buffer) => chunks.push(c));
-          res.on("end", () => finish(apiErrorOf(code, Buffer.concat(chunks).toString("utf8"))));
+          res.on("end", () => {
+            const refused = apiErrorOf(code, Buffer.concat(chunks).toString("utf8"));
+            refused.retryAfter = Number(res.headers["retry-after"]) || 0;
+            finish(refused);
+          });
           return;
         }
         let buf = "";

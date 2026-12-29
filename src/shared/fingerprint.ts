@@ -92,7 +92,9 @@ export interface Round {
 
 export const AUTO_ROUNDS = 0;
 export const MAX_ROUNDS = 10;
-export const MAX_PARALLEL = 6;
+/** How many checks may run at once, and how many do unless the reader picks. */
+export const PARALLEL = [1, 2, 3, 5];
+export const USUAL_PARALLEL = 3;
 
 export const HABIT_BINS = 71;
 export const HABIT_STEP = 5;
@@ -109,6 +111,7 @@ export interface Check {
   fast?: true;
   via: Route;
   plan: number;
+  parallel?: number;
   reference?: string;
   libraryAt?: string;
   state: CheckState;
