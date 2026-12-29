@@ -49,6 +49,8 @@ export type NeedKind =
   | "keyRunsOut"
   /** A gateway key's limit 80% or more used. */
   | "keyNear"
+  /** An account whose newest model checks say that it answers with another model (`like`). */
+  | "otherModel"
   /** An AI thread with action cards waiting for the reader's decision. */
   | "aiCards"
   /** One wording of the last day's failures (`failures`), once the AI judged it to be a problem. */
@@ -80,7 +82,7 @@ export interface NeedItem {
   kind: NeedKind;
   /**
    * 1: a Failures item of a fix cause; 2: a window or key limit used up; 3: a run-out within 24 hours; 4: a Failures
-   * item of a failing account; 5: failed tries or a cooldown; 6: a window or key limit 80% used; 7: AI cards waiting.
+   * item of a failing account, or one that answers with another model; 5: failed tries or a cooldown; 6: a window or key limit 80% used; 7: AI cards waiting.
    * An `errors` or `event` item is a 4 when the AI judged that the reader has to act, else a 6.
    */
   rank: 1 | 2 | 3 | 4 | 5 | 6 | 7;
@@ -92,8 +94,10 @@ export interface NeedItem {
   scope: HubScope;
   /** A Failures item's cause. */
   cause?: CauseId;
-  /** A key's Failures item's requested model. */
+  /** A key's Failures item's requested model, or those an account does not answer with. */
   model?: string;
+  /** The models an account's answers are like (otherModel). */
+  like?: string;
   /** The quota window's name as magpie sends it, or the key limit's period ("day", "week", "month", "total"). */
   window?: string;
   /** When the item's state changes: the run-out (runsOut, keyRunsOut), the reset (usedUp, keySpent), the cooldown's end. */

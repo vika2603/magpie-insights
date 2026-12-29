@@ -107,14 +107,17 @@ function main(): void {
   };
   let review = makeReview(eff.url);
   const detectors = [new Dubias(path.join(cacheDir(), "dubias.bin")), new OneWord()];
-  const makeChecks = (targetUrl: string): FingerprintChecks =>
-    new FingerprintChecks({
+  const makeChecks = (targetUrl: string): FingerprintChecks => {
+    const made = new FingerprintChecks({
       file: `${cachePath(targetUrl, "model-checks")}.json`,
       magpie,
       detectors,
       uses: () => modelUses(ledger),
       clients: (named) => new Clients({ folder: path.join(cacheDir(), "model-check"), named }),
     });
+    made.watch();
+    return made;
+  };
   let checks = makeChecks(eff.url);
   const server = createServer({
     magpie,
@@ -139,7 +142,7 @@ function main(): void {
       keepHistoryOf(next.url);
       review.stop();
       review = makeReview(next.url);
-      checks.stop();
+      checks.close();
       checks = makeChecks(next.url);
       return { ledger, aiStore, review, checks };
     },

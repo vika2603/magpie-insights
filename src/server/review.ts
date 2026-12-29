@@ -153,7 +153,8 @@ export class Review {
     }
     const order = (x: NeedItem): number => x.rank + (asksReader(x) ? 0 : 10);
     const today = this.saved.day === this.today();
-    const attention = needs.filter((x) => x.scope.kind === "account" && asksReader(x)).length;
+    const asking = needs.filter((x) => x.scope.kind === "account" && asksReader(x));
+    const attention = new Set(asking.map((x) => x.scope.id)).size;
     return {
       ...d,
       needs: needs.sort((a, b) => order(a) - order(b)),

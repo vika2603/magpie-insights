@@ -14,7 +14,11 @@ const SHOWN = 6;
 function PastCheck({ check: c, answer }: { check: Check; answer: ChecksAnswer }) {
   const [open, setOpen] = useState(false);
   const a = answer.accounts.find((x) => x.pin === c.account);
-  const how = [c.via === "api" ? t("Interface") : CLIENT_NAMES[c.via], (c.effort || c.fast) && wayName(c)];
+  const how = [
+    c.via === "api" ? t("Interface") : CLIENT_NAMES[c.via],
+    (c.effort || c.fast) && wayName(c),
+    c.scheduled && t("Scheduled"),
+  ];
   return (
     <li>
       <button type="button" className="ck-line" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -51,7 +55,13 @@ function PastRun({ checks, answer }: { checks: readonly Check[]; answer: ChecksA
         <span className="ck-main">
           <b>{[...new Set(checks.map((c) => c.model))].join(", ")}</b>
           <span className="ck-by">
-            {[t("{n} {n:account|accounts}", { n: new Set(checks.map((c) => c.account)).size }), ...vias].join(" · ")}
+            {[
+              t("{n} {n:account|accounts}", { n: new Set(checks.map((c) => c.account)).size }),
+              ...vias,
+              first.scheduled && t("Scheduled"),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
         </span>
         <span className="ck-name ck-first">{[...counts].map(([text, n]) => `${text} ${n}`).join(" · ")}</span>

@@ -8,9 +8,11 @@ import type { CacheLoss } from "../shared/cacheLoss.ts";
 import type { ViewId } from "../shared/constants.ts";
 import { CARD_CHAT, FILTERS, REVIEW_CHAT, VIEW_IDS } from "../shared/constants.ts";
 import { filterValueOf } from "../shared/filters.ts";
+import type { ToCheck } from "../shared/fingerprint.ts";
 import { fmtRangeName } from "../shared/format.ts";
 import type { HubData } from "../shared/hub.ts";
 import { currentLang, localeTag, msg, t } from "../shared/i18n.ts";
+import { unfitNeeds } from "../shared/needs.ts";
 import { resolveView, viewDataKey } from "../shared/params.ts";
 import { ART_THEMES, CARD_PERIODS, type CardAnswer, type ReportCard, WORD_STYLES } from "../shared/reportCard.ts";
 import type { RequestContent } from "../shared/requestContent.ts";
@@ -67,7 +69,7 @@ import { FingerprintChecks } from "./fingerprint/checks.ts";
 import type { LastSeen } from "./lastSeen.ts";
 import type { Ledger } from "./ledger.ts";
 import { currentNames, loadLookup } from "./lookup.ts";
-import type { MagpieSource } from "./magpie.ts";
+import type { AccountRecord, AccountsResponse, MagpieSource } from "./magpie.ts";
 import { ApiError, Magpie, TextError } from "./magpie.ts";
 import { uiBuild } from "./page.ts";
 import { RecordingIndex } from "./recordings.ts";
@@ -545,7 +547,15 @@ export function createOps(options: OpsOptions): Ops {
 
   /** A view's data with what the AI made of what went wrong, and without what the reader marked resolved. */
   const reviewed = (view: ViewId, data: ViewState["data"]): ViewState["data"] => {
-    if (view === "overview") return review.overview(data as HubData);
+    if (view === "overview") {
+      const d = data as HubData;
+      const unfit = checks.unfit();
+      if (!unfit.length) return review.overview(d);
+      const listed = magpie.latest<AccountsResponse>("accounts")?.data ?? [];
+      const idOf = (a: AccountRecord) => `${a.provider}/${(a.kind !== "key" && a.user) || a.id}`;
+      const off = new Set(listed.filter((a) => a.on === false).map(idOf));
+      return review.overview({ ...d, needs: [...unfitNeeds(unfit.filter((a) => !off.has(a.id))), ...d.needs] });
+    }
     return view === "anomalies" ? review.failures(data as FailuresData) : data;
   };
 
@@ -1142,13 +1152,16 @@ export function createOps(options: OpsOptions): Ops {
     // Starts or stops a check, adds a round to one, or downloads a detector's library: requests the reader asked for.
     check: async (input) => {
       const act = arg(input, "checkAct");
+      const alerts = { notify: arg(input, "checkNotify") === "1", webhook: arg(input, "checkWebhook") };
       try {
         if (act === "stop") checks.stop();
         else if (act === "download") await checks.download(arg(input, "checkBy"));
         else if (act === "more") await checks.more(arg(input, "checkId"));
         else if (act === "client") await checks.nameClient(arg(input, "checkClient"), arg(input, "checkPath"));
-        else
-          await checks.start({
+        else if (act === "unschedule") checks.clearSchedule();
+        else if (act === "alert") await checks.testAlert(alerts);
+        else {
+          const what: ToCheck = {
             detector: arg(input, "checkBy"),
             // A line a model: its name, the account it is compared with, and those to check.
             targets: arg(input, "checkTargets")
@@ -1167,7 +1180,10 @@ export function createOps(options: OpsOptions): Ops {
             rounds: Number(arg(input, "checkRounds")),
             parallel: Number(arg(input, "checkParallel")) || undefined,
             api: arg(input, "checkVia") === "api",
-          });
+          };
+          if (act === "schedule") checks.setSchedule(what, Number(arg(input, "checkEvery")), alerts);
+          else await checks.start(what);
+        }
         return ok(await checks.answer());
       } catch (e) {
         return ok({ error: safeErrorMessage(e) }, (e instanceof TextError && e.status) || 502);

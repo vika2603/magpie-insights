@@ -15,7 +15,6 @@ import {
 import { t } from "../../shared/i18n";
 import type { LoadedPage } from "../../shared/types";
 import { Card } from "../components/Primitives";
-import { fmtCount } from "../format";
 import { usePoll } from "../poll";
 import "../styles/checks.css";
 import { call, failureMessage, mode, pageToken } from "../transport";
@@ -24,6 +23,7 @@ import type { ShowToast } from "../useToast";
 import { CheckAccounts } from "./CheckAccounts";
 import { CheckModels } from "./CheckModels";
 import { CheckResults, type Column, canAsk } from "./CheckResults";
+import { type CheckCost, CheckSchedule, costText, type ScheduleChoice, ScheduleLine } from "./CheckSchedule";
 import { CheckSettings, type HowToCheck } from "./CheckSettings";
 import { outcomeOf, worstOf } from "./CheckTile";
 import { PastChecks } from "./PastChecks";
@@ -34,7 +34,7 @@ const AUTO_MOST = 5;
 /** A detector with more requests a round starts with one account. */
 const MANY_REQUESTS = 20;
 
-type Act = "start" | "stop" | "download" | "more" | "client";
+type Act = "start" | "stop" | "download" | "more" | "client" | "schedule" | "unschedule" | "alert";
 
 const toneOf = (checks: readonly Check[]): string => {
   const worst = worstOf(checks);
@@ -44,6 +44,15 @@ const toneOf = (checks: readonly Check[]): string => {
 function lastOf(checks: readonly Check[], detector: string, model: string): Check[] {
   const own = checks.filter((c) => c.detector === detector && c.model === model);
   return own.filter((c) => c.run === own[0].run);
+}
+
+/** What a request of the detector took on average, of the checks kept, at the models given if any of them was checked. */
+function tokensEach(checks: readonly Check[], detector: string, models: readonly string[]): number {
+  const own = checks.filter((c) => c.detector === detector && c.reading);
+  const same = own.filter((c) => models.includes(c.model));
+  const rounds = (same.length ? same : own).flatMap((c) => c.rounds).filter((r) => r.tokens > 0);
+  const ended = rounds.reduce((n, r) => n + r.ended, 0);
+  return ended ? rounds.reduce((n, r) => n + r.tokens, 0) / ended : 0;
 }
 
 const reached = (a: AccountToCheck): boolean => a.served || a.signedIn === true;
@@ -74,6 +83,7 @@ function useChecks(given: ChecksAnswer, onGo: (c: UrlChanges) => void, onNotice:
     setBusy(act);
     try {
       setAnswer(await call<ChecksAnswer>("model-check", {}, { body }));
+      if (act === "alert") onNotice(t("Alert sent"));
     } catch (e) {
       const message = failureMessage(e);
       if (message) onNotice(message);
@@ -147,29 +157,34 @@ export function ChecksView({
   const latest = (pin: string, col: Column) =>
     checks.find((c) => c.detector === by && c.model === col.model.model && c.account === pin && sameWay(c, col));
 
-  const fewest = targets.reduce(
-    (n, m) =>
-      columns
-        .filter((x) => x.model.model === m.model)
-        .map((x) => m.pins.filter((pin) => canAsk(x, pin)).length)
-        .reduce((sum, pins) => sum + pins * (how.rounds || 1) + (trusted && pins ? 1 : 0), n),
-    0,
-  );
-  const each = detector?.requests ?? 0;
-  const requests =
-    how.rounds === AUTO_ROUNDS && fewest
-      ? `${fmtCount(each * fewest)}–${fmtCount(each * fewest * AUTO_MOST)}`
-      : fmtCount(each * fewest);
-  const start = () =>
-    void run("start", {
-      checkBy: by,
-      checkTargets: targets.map((m) => [m.model, trusted?.pin ?? "", ...m.pins].join("\t")).join("\n"),
-      checkEfforts: efforts.map((x) => x || "default").join(","),
-      checkSpeeds: how.speeds.map((x) => (x ? "fast" : "default")).join(","),
-      checkRounds: String(how.rounds),
-      checkParallel: String(how.parallel),
-      ...(how.api ? { checkVia: "api" } : {}),
-    });
+  const roundsOf = (each: number) =>
+    targets.reduce(
+      (n, m) =>
+        columns
+          .filter((x) => x.model.model === m.model)
+          .map((x) => m.pins.filter((pin) => canAsk(x, pin)).length)
+          .reduce((sum, pins) => sum + pins * each + (trusted && pins ? 1 : 0), n),
+      0,
+    );
+  const tokens = tokensEach(checks, by, names);
+  const costOf = (rounds: number): CheckCost => {
+    const each = detector?.requests ?? 0;
+    return { requests: [each * roundsOf(rounds || 1), each * roundsOf(rounds || AUTO_MOST)], tokens };
+  };
+  const what = (): Record<string, string> => ({
+    checkBy: by,
+    checkTargets: targets.map((m) => [m.model, trusted?.pin ?? "", ...m.pins].join("\t")).join("\n"),
+    checkEfforts: efforts.map((x) => x || "default").join(","),
+    checkSpeeds: how.speeds.map((x) => (x ? "fast" : "default")).join(","),
+    checkRounds: String(how.rounds),
+    checkParallel: String(how.parallel),
+    ...(how.api ? { checkVia: "api" } : {}),
+  });
+  const start = () => void run("start", what());
+  const alerts = ({ notify, webhook }: ScheduleChoice) => ({
+    checkNotify: notify ? "1" : "",
+    checkWebhook: webhook,
+  });
   let go = t("Check");
   if (busy === "start") go = noLibrary ? t("Downloading…") : t("Starting…");
 
@@ -231,9 +246,21 @@ export function ChecksView({
                 {go}
               </button>
             )}
-            {!running && <span className="ck-note">{t("{n} requests", { n: requests })}</span>}
+            <CheckSchedule
+              schedule={answer.schedule}
+              canNotify={answer.canNotify}
+              models={targets.map((m) => m.model)}
+              accounts={new Set(targets.flatMap((m) => m.pins)).size}
+              cost={costOf(AUTO_ROUNDS)}
+              busy={busy !== ""}
+              onSave={(x) => void run("schedule", { ...what(), ...alerts(x), checkEvery: String(x.every) })}
+              onTest={(x) => void run("alert", alerts(x))}
+              onClear={() => void run("unschedule")}
+            />
+            {!running && <span className="ck-note">{costText(costOf(how.rounds))}</span>}
           </div>
         </div>
+        {answer.schedule && <ScheduleLine schedule={answer.schedule} />}
       </Card>
       <CheckResults
         answer={answer}

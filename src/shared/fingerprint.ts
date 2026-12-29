@@ -103,10 +103,14 @@ export interface Check {
   id: string;
   run: string;
   at: string;
+  /** It ran by itself, as the reader scheduled it. */
+  scheduled?: true;
   detector: string;
   model: string;
   asked: string;
   account: string;
+  /** The account's id in the records, its name and its provider's. */
+  owner?: { id: string; name: string; provider: string };
   effort: string;
   fast?: true;
   via: Route;
@@ -122,6 +126,45 @@ export interface Check {
   error?: string;
 }
 
+/** What to check and how, as the reader chose it. */
+export interface ToCheck {
+  detector: string;
+  targets: { model: string; accounts: string[]; reference?: string }[];
+  efforts?: string[];
+  /** Whether in fast mode, or both ways. */
+  speeds?: boolean[];
+  rounds?: number;
+  parallel?: number;
+  api?: boolean;
+  scheduled?: true;
+}
+
+/** How often a check may run by itself. */
+export const EVERY_HOURS = [6, 12, 24, 168];
+
+/** The check that runs by itself, once the reader set one. */
+export interface ScheduledCheck {
+  everyHours: number;
+  models: string[];
+  accounts: number;
+  notify: boolean;
+  /** Where alerts go besides, without the part that lets others send there; "" for nowhere. */
+  webhook: string;
+  nextAt: string;
+  lastAt: string | null;
+  error: string;
+}
+
+/** An account whose newest checks say that it answers with other models than those asked for. */
+export interface UnfitAccount {
+  id: string;
+  name: string;
+  provider: string;
+  models: string[];
+  like: string[];
+  at: string;
+}
+
 export interface LiveChecks {
   checks: Check[];
   running: boolean;
@@ -134,6 +177,9 @@ export interface ChecksAnswer extends LiveChecks {
   accounts: AccountToCheck[];
   models: ModelToCheck[];
   habits: Record<string, number[]>;
+  schedule: ScheduledCheck | null;
+  /** Whether this computer can show a notification. */
+  canNotify: boolean;
 }
 
 export const spelled = (model: string): string =>

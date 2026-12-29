@@ -17,6 +17,7 @@ import {
   topWindow,
   windowRunOut,
 } from "./accountState.ts";
+import type { UnfitAccount } from "./fingerprint.ts";
 import type { HubScope, NeedItem, NeedKind } from "./hub.ts";
 import type { AiThreadSummary } from "./types.ts";
 import type { AccountKeyRow, AccountRow, Attention } from "./views.ts";
@@ -149,6 +150,17 @@ function causeItem(a: Attention): NeedItem {
     failures: { message: a.message, failed: a.failed, rescued: a.rescued, accounts: [], keys: [], models: [] },
   };
 }
+
+/** The accounts that model checks say answer with other models than those asked for. */
+export const unfitNeeds = (accounts: readonly UnfitAccount[]): NeedItem[] =>
+  accounts.map(({ id, name, provider, models, like, at }) =>
+    item(
+      "otherModel",
+      4,
+      { kind: "account", id, name, provider },
+      { model: models.join(", "), like: like.join(", "), last: at },
+    ),
+  );
 
 /** AI threads with cards waiting for the reader, in the order given (newest first in AiStore.list). */
 export function threadNeeds(threads: readonly NeedThread[] | undefined): NeedItem[] {

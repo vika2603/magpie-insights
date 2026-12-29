@@ -20,6 +20,8 @@ import {
   type Round,
   sameWay,
   spelled,
+  type ToCheck,
+  type UnfitAccount,
   USUAL_PARALLEL,
   type Way,
   waysFor,
@@ -28,8 +30,10 @@ import { fmtClock } from "../../shared/format.ts";
 import { msg } from "../../shared/i18n.ts";
 import { ApiError, FAST_TIER, type Magpie, TextError } from "../magpie.ts";
 import { safeErrorMessage } from "../util.ts";
+import { type AlertTo, canNotify, type sendAlert } from "./alert.ts";
 import { type Clients, claudeSignIn } from "./clients.ts";
 import type { Answer, Detector, Question } from "./detector.ts";
+import { type KeptSchedule, Schedule } from "./schedule.ts";
 
 const MAX_CHECKS = 200;
 /** Requests of one check under way at once. */
@@ -50,6 +54,9 @@ const AUTO_MOST = 5;
 const AUTO_CLEAR = 3;
 const REFERENCE_MS = 7 * 86_400_000;
 const CANDIDATES = 5;
+const TICK_MS = 60_000;
+/** How long a result stands for how the account answers now. */
+const STANDS_MS = 7 * 86_400_000;
 
 interface Reference extends Way {
   detector: string;
@@ -63,6 +70,7 @@ interface Kept {
   checks: Check[];
   references: Reference[];
   clients: Partial<Record<ClientId, string>>;
+  schedule?: KeptSchedule;
 }
 
 type Send = <T>(task: () => Promise<T>) => Promise<T>;
@@ -89,17 +97,6 @@ type Task = Pick<Run, "referenceAsked" | "own"> & { checks: Check[]; auto: boole
 
 const ownOf = (accounts: readonly AccountToCheck[]): ReadonlySet<string> =>
   new Set(accounts.filter((a) => a.signedIn && !a.served).map((a) => a.pin));
-
-export interface ToCheck {
-  detector: string;
-  targets: { model: string; accounts: string[]; reference?: string }[];
-  efforts?: string[];
-  /** Whether in fast mode, or both ways. */
-  speeds?: boolean[];
-  rounds?: number;
-  parallel?: number;
-  api?: boolean;
-}
 
 function gate(most: number): Send {
   let free = most;
@@ -177,6 +174,9 @@ export class FingerprintChecks {
   private readonly gapMs: number;
   private kept: Kept = { checks: [], references: [], clients: {} };
   private stopper: AbortController | null = null;
+  private ending: Promise<void> = Promise.resolve();
+  private readonly schedule: Schedule;
+  private timer: NodeJS.Timeout | null = null;
   private current: Check[] = [];
   private readonly hearing = new Map<string, Map<string, string>>();
 
@@ -188,6 +188,7 @@ export class FingerprintChecks {
     clients,
     signIn = claudeSignIn,
     gapMs = GAP_MS,
+    alert,
   }: {
     file?: string;
     magpie: Magpie;
@@ -196,6 +197,7 @@ export class FingerprintChecks {
     clients?: (named: Partial<Record<ClientId, string>>) => Clients;
     signIn?: () => string[];
     gapMs?: number;
+    alert?: typeof sendAlert;
   }) {
     this.file = file;
     this.magpie = magpie;
@@ -206,6 +208,66 @@ export class FingerprintChecks {
     this.kept = this.load();
     for (const c of this.kept.checks) if (c.state === "running") this.end(c, true);
     this.clients = clients?.(this.kept.clients) ?? null;
+    this.schedule = new Schedule({
+      kept: this.kept.schedule,
+      run: async (what) => {
+        const before = this.kept.checks;
+        await this.start(what);
+        const checks = this.current;
+        await this.ending;
+        return { checks, before };
+      },
+      save: () => this.save(),
+      send: alert,
+    });
+  }
+
+  /** Runs the check the reader scheduled as it comes due, until close(). */
+  watch(): void {
+    this.timer = setInterval(() => void this.tick(), TICK_MS);
+    this.timer.unref?.();
+  }
+
+  async tick(): Promise<void> {
+    if (!this.stopper) await this.schedule.tick();
+  }
+
+  close(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.stop();
+  }
+
+  setSchedule(what: ToCheck, everyHours: number, to: AlertTo): void {
+    this.detector(what.detector);
+    this.schedule.set(what, everyHours, to);
+  }
+
+  clearSchedule(): void {
+    this.schedule.clear();
+  }
+
+  testAlert(to: AlertTo): Promise<void> {
+    return this.schedule.test(to);
+  }
+
+  /** The accounts that the newest check of a model at them does not fit. */
+  unfit(now = Date.now()): UnfitAccount[] {
+    const seen = new Set<string>();
+    const unfit = new Map<string, UnfitAccount>();
+    for (const c of this.kept.checks) {
+      const verdict = c.reading?.verdict;
+      if (verdict !== "match" && verdict !== "differs") continue;
+      const key = [c.detector, c.model, c.account, c.effort, c.fast].join("|");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (verdict === "match" || !c.owner || now - Date.parse(c.at) > STANDS_MS) continue;
+      const had = unfit.get(c.owner.id) ?? { ...c.owner, models: [], like: [], at: c.at };
+      const like = c.reading?.candidates[0]?.name ?? "";
+      if (!had.models.includes(c.model)) had.models.push(c.model);
+      if (like && !had.like.includes(like)) had.like.push(like);
+      unfit.set(c.owner.id, had);
+    }
+    return [...unfit.values()];
   }
 
   private load(): Kept {
@@ -279,6 +341,8 @@ export class FingerprintChecks {
       habits: Object.assign({}, ...habits),
       checks: this.kept.checks.map((c) => this.heard(c)),
       running: this.stopper !== null,
+      schedule: this.schedule.view(),
+      canNotify,
     };
   }
 
@@ -334,16 +398,19 @@ export class FingerprintChecks {
         const agent = detector.clients && !how.api ? clientOf(entry.model) : "";
         const via = agent && clients.find((c) => c.id === agent)?.bin ? agent : "api";
         for (const account of accounts.filter((pin) => entry.asked[pin] && pin !== reference)) {
+          const who = listed.find((a) => a.pin === account);
           for (const { effort, fast } of waysFor(entry, how.efforts ?? [], how.speeds ?? [])) {
             if (fast && !entry.fast.includes(account)) continue;
             checks.push({
               id: crypto.randomUUID(),
               run,
               at,
+              ...(how.scheduled ? { scheduled: true as const } : {}),
               detector: id,
               model: entry.model,
               asked: entry.asked[account],
               account,
+              ...(who ? { owner: { id: who.account, name: who.name, provider: who.provider } } : {}),
               effort,
               ...(fast ? { fast } : {}),
               via,
@@ -411,11 +478,13 @@ export class FingerprintChecks {
       this.current = checks;
       this.save();
       const inTurn = gate(parallel);
-      void Promise.all(inTurns(checks).map((c) => inTurn(() => this.check(c, run, auto)))).finally(() => {
-        this.stopper = null;
-        this.hearing.clear();
-        this.save();
-      });
+      this.ending = Promise.all(inTurns(checks).map((c) => inTurn(() => this.check(c, run, auto))))
+        .then(() => {})
+        .finally(() => {
+          this.stopper = null;
+          this.hearing.clear();
+          this.save();
+        });
     } catch (e) {
       this.stopper = null;
       throw e;
@@ -671,7 +740,7 @@ export class FingerprintChecks {
     if (!this.file) return;
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const tmp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(this.kept), { mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify({ ...this.kept, schedule: this.schedule.kept }), { mode: 0o600 });
     fs.renameSync(tmp, this.file);
   }
 }

@@ -594,9 +594,28 @@
   display: flex;
   gap: 8px;
 }
-.ck-path input {
+/* over .pop input, which draws a picker's search field without a box */
+.ck-path > .cfg-input {
   flex: 1;
+  width: auto;
   min-width: 0;
+  height: 32px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--muted);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.ck-path > .cfg-input:focus {
+  border-color: var(--accent);
+}
+.ck-extra .cfg-check {
+  font-size: 12.5px;
+}
+.ck-extra .cfg-check input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
 }
 .ck-go {
   display: flex;
@@ -609,6 +628,35 @@
   min-width: 108px;
   height: 36px;
   font-size: 13.5px;
+}
+.ck-schedule {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.ck-schedule.on {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.ck-scheduled {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.ck-scheduled svg {
+  flex: none;
+  color: var(--accent);
+}
+.ck-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ck-acts .text {
+  margin-right: auto;
 }
 .ck-library {
   display: flex;

@@ -79,6 +79,8 @@ export function needText(
       return t("Gateway key {name}: {period} limit runs out in {when}", { name, period, when });
     case "keyNear":
       return t("Gateway key {name}: {period} limit {pct}% used", { name, period, pct: Math.round(x.pct ?? 0) });
+    case "otherModel":
+      return t("{who}: {model} answers like {like}", { who, model: x.model ?? "", like: x.like ?? "" });
     case "aiCards":
       return t("AI: {n} {n:change waits|changes wait} for you · {title}", { n: x.n ?? 0, title: name });
     case "errors": {
@@ -117,6 +119,8 @@ export function needAdvice(x: NeedItem, { clock = fmtClock }: HubTextOptions = {
       return t("Its requests are blocked until then; raise the limit in magpie to go on sooner");
     case "keyRunsOut":
       return t("Raise the limit in magpie, or its requests are blocked once it is used up");
+    case "otherModel":
+      return t("Check it again, or stop using this account for the model");
     case "aiCards":
       return t("Open the chat to confirm or cancel");
     default:
@@ -196,6 +200,7 @@ export function needLink(x: NeedItem): EventLink {
   if (x.event) return eventLink(x.event);
   if (x.kind === "cause") return { view: "anomalies", fi: x.id };
   if (x.kind === "aiCards") return { view: "ai", thread: x.scope.id };
+  if (x.kind === "otherModel") return { view: "checks" };
   return { view: "accounts", row: `${x.scope.kind === "key" ? "k" : "a"}:${x.scope.id}` };
 }
 
