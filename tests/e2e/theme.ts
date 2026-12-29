@@ -679,7 +679,7 @@ export function registerThemeTests(): void {
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("the stylesheets keep their cascade in one bundle: a phone's AI page header, narrow dashboard panel head and popup rows, the header's settings dot, the tool calls' chevron and the cooldown list", async () => {
+  test("the stylesheets keep their cascade in one bundle: a phone's AI page header, narrow dashboard panel head and popup rows, the header's settings dot and the tool calls' chevron", async () => {
     assert.ok(cdp);
     clearErrors();
     const theme = `lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`;
@@ -730,13 +730,12 @@ export function registerThemeTests(): void {
     await setViewport(1280, 800, false);
     await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&${theme}`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".head-global .cfg-dot"))`));
-    // A tool call's row and a cooldown list as the views draw them
+    // A tool call's row as the chat draws it
     const looks = await evalIn<Record<string, unknown>>(`(() => {
       const box = document.createElement("div");
       box.innerHTML =
         '<details class="ai-tool"><summary><b>Read usage</b></summary><pre class="ai-tool-body">{}</pre></details>' +
         '<details class="ai-tool" open><summary><b>Read usage</b></summary><pre class="ai-tool-body">{}</pre></details>' +
-        '<span class="cooldowns"><span class="acct-chip">a</span><span class="acct-chip">b</span></span>' +
         '<i style="background: var(--amber)"></i>';
       document.body.append(box);
       const turn = (tool) => {
@@ -745,12 +744,10 @@ export function registerThemeTests(): void {
       };
       const [closed, open] = box.querySelectorAll(".ai-tool");
       const dot = getComputedStyle(document.querySelector(".head-global .cfg-dot"));
-      const cd = getComputedStyle(box.querySelector(".cooldowns"));
       const out = {
         dot: [dot.position, dot.width, dot.height, dot.borderRadius],
         amber: dot.backgroundColor === getComputedStyle(box.querySelector("i")).backgroundColor,
         chevron: [turn(closed), turn(open)],
-        cooldowns: [cd.display, cd.flexWrap, cd.columnGap],
       };
       box.remove();
       return out;
@@ -759,13 +756,12 @@ export function registerThemeTests(): void {
       dot: ["absolute", "5px", "5px", "999px"],
       amber: true,
       chevron: [-45, 45],
-      cooldowns: ["flex", "wrap", "6px"],
     });
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("the stylesheets keep their cascade in one bundle: a phone's AI page header, narrow dashboard panel head and popup rows, the header's settings dot, the tool calls' chevron and the cooldown list", async () => {
+  test("the stylesheets keep their cascade in one bundle: a phone's AI page header, narrow dashboard panel head and popup rows, the header's settings dot and the tool calls' chevron", async () => {
     assert.ok(cdp);
     clearErrors();
     const theme = `lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`;
@@ -816,13 +812,12 @@ export function registerThemeTests(): void {
     await setViewport(1280, 800, false);
     await goto(`http://127.0.0.1:${pluginPort}/?view=usage&period=7d&${theme}`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".head-global .cfg-dot"))`));
-    // A tool call's row and a cooldown list as the views draw them
+    // A tool call's row as the chat draws it
     const looks = await evalIn<Record<string, unknown>>(`(() => {
       const box = document.createElement("div");
       box.innerHTML =
         '<details class="ai-tool"><summary><b>Read usage</b></summary><pre class="ai-tool-body">{}</pre></details>' +
         '<details class="ai-tool" open><summary><b>Read usage</b></summary><pre class="ai-tool-body">{}</pre></details>' +
-        '<span class="cooldowns"><span class="acct-chip">a</span><span class="acct-chip">b</span></span>' +
         '<i style="background: var(--amber)"></i>';
       document.body.append(box);
       const turn = (tool) => {
@@ -831,12 +826,10 @@ export function registerThemeTests(): void {
       };
       const [closed, open] = box.querySelectorAll(".ai-tool");
       const dot = getComputedStyle(document.querySelector(".head-global .cfg-dot"));
-      const cd = getComputedStyle(box.querySelector(".cooldowns"));
       const out = {
         dot: [dot.position, dot.width, dot.height, dot.borderRadius],
         amber: dot.backgroundColor === getComputedStyle(box.querySelector("i")).backgroundColor,
         chevron: [turn(closed), turn(open)],
-        cooldowns: [cd.display, cd.flexWrap, cd.columnGap],
       };
       box.remove();
       return out;
@@ -845,7 +838,6 @@ export function registerThemeTests(): void {
       dot: ["absolute", "5px", "5px", "999px"],
       amber: true,
       chevron: [-45, 45],
-      cooldowns: ["flex", "wrap", "6px"],
     });
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);

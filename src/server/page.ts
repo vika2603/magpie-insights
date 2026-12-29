@@ -12,6 +12,7 @@ import zlib from "node:zlib";
 import { THEME_TOKENS } from "../shared/constants.ts";
 import { currentLang, localeTag, t } from "../shared/i18n.ts";
 import { ZH } from "../shared/i18n-zh.ts";
+import { ENTER_PARAM } from "../shared/params.ts";
 import type { PageState } from "../shared/types.ts";
 import { safeErrorMessage } from "./util.ts";
 
@@ -145,7 +146,34 @@ function scriptTag(name: string): string {
   return `<script src="${name}" onload="this.dataset.ran||this.onerror()" onerror="${inline}"></script>`;
 }
 
-export function renderPage(state: unknown, base = "", theme = "", tokens = "", external = false): string {
+/** Over the page's own styles, which come after it: the boot page's drawing where it was, and finished. */
+const OPENING_CSS = `
+#app main { position: fixed; inset: 0; align-content: center; font: 13px/1.5 var(--magpie-font, system-ui, sans-serif); color: var(--magpie-muted, GrayText); }
+#app p { margin: 0; }
+#app :is(.line, p) { animation: none; }
+@media (prefers-reduced-motion: no-preference) { #app .star { animation: twinkle 2.6s ease-in-out infinite; } }
+`;
+
+/**
+ * What the boot page shows (page/index.html), for the page that follows it to go on with until its script has arrived,
+ * which takes seconds over a slow link. The first render of the page takes it away, styles and all.
+ */
+function openingMark(): string {
+  const boot = readFileCached("../page/index.html");
+  const [css, drawn] = [/<style>([\s\S]*?)<\/style>/, /<main>[\s\S]*?<\/main>/].map((x) => x.exec(boot));
+  if (!css || !drawn) return "";
+  const said = drawn[0].replace(/(<p\b[^>]*>)[^<]*/, (_, p: string) => p + t("Opening Insights…"));
+  return `<style>${css[1]}${OPENING_CSS}</style>${said}`;
+}
+
+export function renderPage(
+  state: unknown,
+  base = "",
+  theme = "",
+  tokens = "",
+  external = false,
+  opening = false,
+): string {
   let htmlAttrs = ` lang="${localeTag()}"`;
   if (theme === "dark") htmlAttrs += ' data-theme="dark" style="color-scheme:dark"';
   else if (theme === "light") htmlAttrs += ' data-theme="light" style="color-scheme:light only"';
@@ -153,6 +181,7 @@ export function renderPage(state: unknown, base = "", theme = "", tokens = "", e
     const parts: Record<string, string> = {
       "/*HTML_ATTRS*/": htmlAttrs,
       "/*BASE*/": `${tokens}${base}`,
+      "/*OPENING*/": opening ? openingMark() : "",
       "/*MAGPIE*/": readFileCached("magpie.css"),
       "/*STYLE*/": readFileCached("ui.css"),
       "/*SCRIPT*/": external ? scriptTag(pageScript().name) : `<script>${readFileCached("ui.js")}</script>`,
@@ -162,7 +191,7 @@ export function renderPage(state: unknown, base = "", theme = "", tokens = "", e
     const html = readFileCached("index.html");
     // Split on the placeholders once, so placeholder text inside the data is never replaced.
     return html
-      .split(/(\/\*(?:HTML_ATTRS|BASE|MAGPIE|STYLE|SCRIPT|DATA|I18N)\*\/)/)
+      .split(/(\/\*(?:HTML_ATTRS|BASE|OPENING|MAGPIE|STYLE|SCRIPT|DATA|I18N)\*\/)/)
       .map((x) => (Object.hasOwn(parts, x) ? parts[x] : x))
       .join("");
   } catch (e) {
@@ -176,7 +205,14 @@ export function renderPage(state: unknown, base = "", theme = "", tokens = "", e
 
 /** The page's own query parameters for the theme and the script, as renderPage takes them. */
 export function renderPageFor(state: PageState, q: URLSearchParams): string {
-  return renderPage(state, baseCss(q.get("bc")), q.get("theme") || "", tokenCss(q.get("tk")), q.get("ext") === "1");
+  return renderPage(
+    state,
+    baseCss(q.get("bc")),
+    q.get("theme") || "",
+    tokenCss(q.get("tk")),
+    q.get("ext") === "1",
+    q.has(ENTER_PARAM),
+  );
 }
 
 export function policyFor(port: number): string {

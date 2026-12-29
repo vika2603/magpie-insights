@@ -365,6 +365,11 @@ export function registerOpeningTests(): void {
       await goto(`${url}&enter=1`);
       await shown();
       await waitFor(async () => (await entered()) >= 5);
+      assert.equal(
+        await evalIn<boolean>(`Boolean(document.querySelector("#app .tube"))`),
+        false,
+        "the opening is left",
+      );
       assert.equal(await evalIn<string | null>(`new URLSearchParams(location.search).get("enter")`), null);
       await done();
 

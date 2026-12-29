@@ -90,6 +90,7 @@ export const ZH: Record<string, string> = {
   "Local ({addr})": "本机 ({addr})",
   "Local magpie": "本机 magpie",
   Insights: "洞察",
+  "Opening Insights…": "正在打开洞察…",
   "Run {command} in the plugin directory first, then refresh the page. ({error})":
     "请先在插件目录执行 {command} 后刷新页面。（{error}）",
   "Request body too large": "请求体过大",

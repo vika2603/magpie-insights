@@ -45,6 +45,18 @@ async function withService(fn, magpie = stubMagpie()) {
   }
 }
 
+test("the page that follows the boot page goes on with its drawing, before its own styles and script; any other opens without", async () => {
+  await withService(async (get) => {
+    const boot = fs.readFileSync(new URL("../page/index.html", import.meta.url), "utf8");
+    const tube = boot.match(/<path class="line tube"[^>]*>/)[0];
+    const followed = (await get("/?view=usage&lang=zh&enter=1")).body.toString();
+    const app = followed.match(/<div id="app">([\s\S]*?)<\/div>/)[1];
+    assert.ok(app.includes(tube) && app.includes(">正在打开洞察…</p>"), app.slice(0, 400));
+    assert.ok(followed.indexOf(tube) < 20_000, "it comes with the first of the page");
+    assert.match((await get("/?view=usage&lang=en")).body.toString(), /<div id="app"><\/div>/);
+  });
+});
+
 test("a page loaded with ext=1 asks for its bundle by content, which the service serves for a year; other pages carry it inline", async () => {
   await withService(async (get, port) => {
     const page = await get("/?view=usage&lang=en&ext=1");
