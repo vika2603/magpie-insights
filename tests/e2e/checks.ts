@@ -18,7 +18,7 @@ const open = async (width = 1316) => {
   await goto(`http://127.0.0.1:${pluginPort}/?view=checks&lang=en&theme=light`);
   await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ck-tile"))`));
 };
-const chosen = () => evalIn<string>(`document.querySelector(".ck-chip.on").textContent`);
+const chosen = () => evalIn<string[]>(`[...document.querySelectorAll(".ck-chip.on")].map((x) => x.textContent)`);
 
 export function registerChecksTests(): void {
   test("model checks: a model and the accounts in use are picked from the start, one click checks them, what the model says shows as it comes, and the result stays on the account's tile and among the past checks", async () => {
@@ -36,7 +36,7 @@ export function registerChecksTests(): void {
     );
     assert.equal(await evalIn(`document.querySelector(".ck-past")`), null);
     await evalIn(`document.querySelector(".ck-go .cfg-btn-pri").click()`);
-    await waitFor(() => evalIn<boolean>(`/12, 47/.test(document.querySelector(".ck-heard")?.textContent ?? "")`));
+    await waitFor(() => evalIn<boolean>(`Number(document.querySelector(".ck-heard")?.dataset.n) >= 2`));
     // Nothing can be picked meanwhile, and the check can be stopped.
     assert.deepEqual(
       await evalIn(`[
@@ -46,19 +46,19 @@ export function registerChecksTests(): void {
       [true, "Stop"],
     );
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ck-tile .ck-verdict.match"))`));
+    await waitFor(() => evalIn<boolean>(`document.querySelector(".ck-tile .ck-score b").textContent === "90"`));
     assert.deepEqual(
       await evalIn(`[
-        document.querySelector(".ck-tile .ck-score b").textContent,
         document.querySelector(".ck-heard"),
         document.querySelectorAll(".ck-past > li").length,
         document.querySelector(".ck-go .cfg-btn-pri").textContent,
       ]`),
-      ["90", null, 1, "Check"],
+      [null, 1, "Check"],
     );
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 
-  test("model checks: a model without a chip is found by its name in the list of all, and takes a chip", async () => {
+  test("model checks: a model without a chip is found by its name in the list of all, takes a chip, and is checked beside the one picked before", async () => {
     assert.ok(cdp);
     clearErrors();
     await open();
@@ -71,9 +71,12 @@ export function registerChecksTests(): void {
     await cdp.send("Input.insertText", { text: "qwen4" }, pageSession);
     await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-all [role=option]").length === 1`));
     await evalIn(`document.querySelector(".ck-all [role=option]").click()`);
-    await waitFor(async () => (await chosen()) === "qwen4-max");
-    assert.deepEqual(await chips(), [...before.slice(0, -1), "qwen4-max"]);
-    assert.equal(await evalIn(`document.querySelector(".ck-all")`), null);
+    await waitFor(async () => (await chosen()).length === 2);
+    assert.deepEqual(await chips(), [...before, "qwen4-max"]);
+    assert.deepEqual(
+      await evalIn(`[...new Set([...document.querySelectorAll(".ck-tile .ck-who b")].map((x) => x.textContent))]`),
+      await chosen(),
+    );
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 
@@ -107,7 +110,7 @@ export function registerChecksTests(): void {
     const seen = await waitFor(() =>
       evalIn<{ left: number; right: number } | null>(`(() => {
         const strip = document.querySelector(".ck-models").getBoundingClientRect();
-        const on = document.querySelector(".ck-chip.on").getBoundingClientRect();
+        const on = [...document.querySelectorAll(".ck-chip.on")].at(-1).getBoundingClientRect();
         return on.left >= strip.left && on.right <= strip.right ? { left: on.left, right: on.right } : null;
       })()`),
     );

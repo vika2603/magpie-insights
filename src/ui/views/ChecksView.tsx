@@ -3,8 +3,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   type AccountToCheck,
   AUTO_ROUNDS,
+  type Check,
   type ChecksAnswer,
   clientOf,
+  effortsFor,
   type LiveChecks,
 } from "../../shared/fingerprint";
 import { msg, t } from "../../shared/i18n";
@@ -22,6 +24,7 @@ import { CheckSettings, type HowToCheck } from "./CheckSettings";
 import { CheckTile, outcomeOf } from "./CheckTile";
 import { PastChecks } from "./PastChecks";
 
+const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
 const POLL_MS = 400;
 const AUTO_MOST = 5;
 /** From this many requests a round, only one account is picked from the start. */
@@ -34,7 +37,17 @@ const EXPLAINED: Record<string, string> = {
 
 type Act = "start" | "stop" | "download" | "more" | "client";
 
-const rank = (a: AccountToCheck): number => (a.served || a.signedIn ? 2 : 0) + (a.on ? 1 : 0);
+/** What a model's chip tells of its accounts' last check, the first of these that any has. */
+const TONES = ["running", "waiting", "differs", "suspect", "failed", "unusable", "unsure", "none", "match"];
+
+function toneOf(checks: readonly Check[], detector: string, model: string): string {
+  const own = checks.filter((c) => c.detector === detector && c.model === model);
+  const tones = own.filter((c) => c.run === own[0].run).map((c) => outcomeOf(c).tone);
+  return TONES.find((x) => tones.includes(x)) ?? "";
+}
+
+const reached = (a: AccountToCheck): boolean => a.served || a.signedIn === true;
+const rank = (a: AccountToCheck): number => (reached(a) ? 2 : 0) + (a.on ? 1 : 0);
 
 function useChecks(given: ChecksAnswer, onGo: (c: UrlChanges) => void, onNotice: ShowToast) {
   const [answer, setAnswer] = useState(given);
@@ -85,16 +98,21 @@ export function ChecksView({
   const { detectors, clients, accounts, models, habits, checks, running } = answer;
   const [last] = checks;
   const [by, setBy] = useState(last?.detector ?? detectors[0]?.id ?? "");
-  const [model, setModel] = useState(last?.model ?? "");
+  const lastRun = checks.filter((c) => c.run === last?.run);
+  const [names, setNames] = useState<readonly string[]>([...new Set(lastRun.map((c) => c.model))]);
   const [how, setHow] = useState<HowToCheck>({
-    efforts: last ? checks.filter((c) => c.run === last.run).map((c) => c.effort) : [""],
+    efforts: lastRun.length ? lastRun.map((c) => c.effort) : [""],
     rounds: last?.plan ?? AUTO_ROUNDS,
     parallel: 3,
     api: false,
   });
-  /** Null while those picked from the start stand. */
-  const [picks, setPicks] = useState<readonly string[] | null>(null);
-  const [reference, setReference] = useState(checks.find((c) => c.reference)?.reference ?? "");
+  /** By model; those picked from the start stand for a model that is not here. */
+  const [picks, setPicks] = useState<Readonly<Record<string, readonly string[]>>>({});
+  /** By model, too: the account it is compared with, and for one that is not here the last one chosen. */
+  const [references, setReferences] = useState<Readonly<Record<string, string>>>(() =>
+    Object.fromEntries(checks.flatMap((c) => (c.reference ? [[c.model, c.reference]] : [])).reverse()),
+  );
+  const [all, setAll] = useState(false);
 
   const detector = detectors.find((d) => d.id === by);
   const compares = detector?.needsReference ?? false;
@@ -103,36 +121,48 @@ export function ChecksView({
     () => models.filter((m) => (noLibrary || m.known[by]) && (!compares || Object.keys(m.asked).length > 1)),
     [models, by, noLibrary, compares],
   );
-  const chosen = offered.find((m) => m.model === model) ?? offered[0];
-  const levels = chosen?.efforts ?? [];
-  const efforts = how.efforts.filter((x, i, all) => all.indexOf(x) === i && (!x || levels.includes(x)));
-  if (!efforts.length) efforts.push("");
-  const client = detector?.clients && chosen ? clients.find((c) => c.id === clientOf(chosen.model)) : undefined;
+  const chosen = names.flatMap((name) => offered.find((m) => m.model === name) ?? []);
+  if (!chosen.length) chosen.push(...offered.slice(0, 1));
+  const levels = [...new Set(chosen.flatMap((m) => m.efforts))].sort((a, b) => EFFORTS.indexOf(a) - EFFORTS.indexOf(b));
+  const efforts = effortsFor({ efforts: levels }, how.efforts);
+  const agents = detector?.clients ? clients.filter((c) => chosen.some((m) => clientOf(m.model) === c.id)) : [];
 
-  const having = chosen ? accounts.filter((a) => chosen.asked[a.pin]).sort((a, b) => rank(b) - rank(a)) : [];
-  const trusted = compares ? having.find((a) => a.pin === reference) : undefined;
   const each = detector?.requests ?? 0;
-  const preset = having
-    .filter((a) => a.on && (a.served || a.signedIn) && a !== trusted)
-    .slice(0, each > MANY_REQUESTS ? 1 : undefined);
-  const asking = picks ? having.filter((a) => picks.includes(a.pin) && a !== trusted) : preset;
+  const latest = (model: string, pin: string, effort: string) =>
+    checks.find((c) => c.detector === by && c.model === model && c.account === pin && c.effort === effort);
+  const groups = chosen.map((m) => {
+    const having = accounts.filter((a) => m.asked[a.pin]).sort((a, b) => rank(b) - rank(a));
+    const reference = references[m.model] ?? Object.values(references).at(-1);
+    const trusted = compares ? having.find((a) => a.pin === reference) : undefined;
+    const preset = having
+      .filter((a) => a.on && reached(a) && a !== trusted)
+      .slice(0, each > MANY_REQUESTS ? 1 : undefined);
+    const picked = picks[m.model];
+    const asking = picked ? having.filter((a) => picked.includes(a.pin) && a !== trusted) : preset;
+    const own = effortsFor(m, efforts);
+    const seen = having.filter((a) => reached(a) || asking.includes(a) || own.some((x) => latest(m.model, a.pin, x)));
+    return { ...m, having, trusted, asking, efforts: own, seen: seen.length ? seen : having };
+  });
+  const away = new Set(groups.flatMap((g) => g.having.filter((a) => !g.seen.includes(a)))).size;
+  const ready = groups.filter((g) => g.asking.length > 0 && (!compares || g.trusted));
   const locked = running || busy === "start" || busy === "more";
-  const latest = (pin: string, effort: string) =>
-    checks.find((c) => c.detector === by && c.model === chosen?.model && c.account === pin && c.effort === effort);
 
-  const fewest = each * asking.length * efforts.length * (how.rounds || 1) + (trusted ? each * efforts.length : 0);
+  const fewest = ready.reduce(
+    (n, g) => n + each * g.efforts.length * (g.asking.length * (how.rounds || 1) + (g.trusted ? 1 : 0)),
+    0,
+  );
   const requests =
     how.rounds === AUTO_ROUNDS && fewest ? `${fmtCount(fewest)}–${fmtCount(fewest * AUTO_MOST)}` : fmtCount(fewest);
   const start = () =>
     void run("start", {
       checkBy: by,
-      checkModel: chosen?.model ?? "",
-      checkAccount: asking.map((a) => a.pin).join("\n"),
+      checkTargets: ready
+        .map((g) => [g.model, g.trusted?.pin ?? "", ...g.asking.map((a) => a.pin)].join("\t"))
+        .join("\n"),
       checkEfforts: efforts.map((x) => x || "default").join(","),
       checkRounds: String(how.rounds),
       checkParallel: String(how.parallel),
       ...(how.api ? { checkVia: "api" } : {}),
-      ...(trusted ? { checkRef: trusted.pin } : {}),
     });
   let go = t("Check");
   if (busy === "start") go = noLibrary ? t("Downloading…") : t("Starting…");
@@ -141,17 +171,15 @@ export function ChecksView({
     <>
       <Card className="ck">
         <div className="ck-top">
-          {chosen && (
+          {chosen.length > 0 && (
             <CheckModels
               models={offered}
-              current={chosen.model}
-              toneOf={(m) => {
-                const c = checks.find((x) => x.detector === by && x.model === m);
-                return c ? outcomeOf(c).tone : "";
-              }}
-              onPick={(m) => {
-                setModel(m);
-                setPicks(null);
+              chosen={chosen.map((m) => m.model)}
+              toneOf={(m) => toneOf(checks, by, m)}
+              onPick={(name) => {
+                const now = chosen.map((m) => m.model);
+                const next = now.includes(name) ? now.filter((x) => x !== name) : [...now, name];
+                if (next.length) setNames(next);
               }}
             />
           )}
@@ -161,44 +189,59 @@ export function ChecksView({
             label={t("Detector")}
             onSelect={(id) => {
               setBy(id);
-              setPicks(null);
+              setPicks({});
             }}
           />
         </div>
-        {!chosen && <p className="ck-note">{t("No model to check.")}</p>}
-        {chosen && (
+        {!chosen.length && <p className="ck-note">{t("No model to check.")}</p>}
+        {chosen.length > 0 && (
           <>
             <div className="ck-tiles">
-              {having.flatMap((a) =>
-                efforts.map((effort) => {
-                  const c = latest(a.pin, effort);
-                  const fits = c?.reading?.verdict === "match" ? c.reading.candidates[0]?.model : undefined;
-                  return (
-                    <CheckTile
-                      key={`${chosen.model}|${a.pin}|${effort}`}
-                      account={a}
-                      check={c}
-                      effort={efforts.length > 1 || effort ? effort : undefined}
-                      habits={habits[fits ?? chosen.known[by] ?? ""]}
-                      picked={asking.includes(a)}
-                      trusted={a === trusted}
-                      locked={locked}
-                      onPick={(on) => {
-                        const now = asking.map((x) => x.pin);
-                        setPicks(on ? [...now, a.pin] : now.filter((pin) => pin !== a.pin));
-                      }}
-                      onTrust={compares ? () => setReference(a === trusted ? "" : a.pin) : undefined}
-                      onMore={() => c && void run("more", { checkId: c.id })}
-                    />
-                  );
-                }),
+              {groups.flatMap((g) =>
+                (all ? g.having : g.seen).flatMap((a) =>
+                  g.efforts.map((effort) => {
+                    const c = latest(g.model, a.pin, effort);
+                    const fits = c?.reading?.verdict === "match" ? c.reading.candidates[0]?.model : undefined;
+                    return (
+                      <CheckTile
+                        key={`${g.model}|${a.pin}|${effort}`}
+                        model={groups.length > 1 ? g.model : undefined}
+                        account={a}
+                        check={c}
+                        effort={efforts.length > 1 || effort ? effort : undefined}
+                        habits={habits[fits ?? g.known[by] ?? ""]}
+                        picked={g.asking.includes(a)}
+                        trusted={a === g.trusted}
+                        locked={locked}
+                        onPick={(on) => {
+                          const now = g.asking.map((x) => x.pin);
+                          setPicks({
+                            ...picks,
+                            [g.model]: on ? [...now, a.pin] : now.filter((pin) => pin !== a.pin),
+                          });
+                        }}
+                        onTrust={
+                          compares
+                            ? () => setReferences({ ...references, [g.model]: a === g.trusted ? "" : a.pin })
+                            : undefined
+                        }
+                        onMore={() => c && void run("more", { checkId: c.id })}
+                      />
+                    );
+                  }),
+                ),
               )}
             </div>
+            {away > 0 && (
+              <button type="button" className="text ck-away" aria-expanded={all} onClick={() => setAll(!all)}>
+                {t("{n} unavailable", { n: away })}
+              </button>
+            )}
             <div className="ck-bar">
               <CheckSettings
                 how={{ ...how, efforts }}
                 levels={levels}
-                client={client}
+                clients={agents}
                 locked={locked}
                 onChange={(patch) => setHow({ ...how, ...patch })}
                 onClient={(id, bin) => void run("client", { checkClient: id, checkPath: bin })}
@@ -209,12 +252,7 @@ export function ChecksView({
                     {t("Stop")}
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    className="cfg-btn-pri"
-                    disabled={!asking.length || (compares && !trusted) || busy !== ""}
-                    onClick={start}
-                  >
+                  <button type="button" className="cfg-btn-pri" disabled={!ready.length || busy !== ""} onClick={start}>
                     {go}
                   </button>
                 )}

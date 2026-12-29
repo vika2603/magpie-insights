@@ -31,6 +31,8 @@ export interface Detector {
   knownAs(model: string): Promise<string | null>;
   questions(): Question[];
   usable?(answer: Answer): boolean;
+  /** Whether what was said so far is more than was asked for. */
+  enough?(answer: Answer): boolean;
   habits?(replies: string[]): number[];
   habitsOf?(): Promise<Record<string, number[]>>;
   read(model: string, answers: Answer[], reference?: Answer[]): Promise<Reading>;

@@ -11,6 +11,7 @@ import {
   CLIENT_NAMES,
   type ClientId,
   clientOf,
+  effortsFor,
   type LiveChecks,
   MAX_PARALLEL,
   MAX_ROUNDS,
@@ -29,6 +30,9 @@ const MAX_CHECKS = 200;
 const ACCOUNTS_AT_ONCE = 4;
 const PARALLEL = 3;
 const REQUEST_MINUTES = 4;
+/** A request is asked again once it takes this many times as long as the slowest answered of its round, and a minute. */
+const SLOWER = 3;
+const PATIENCE_MS = 60_000;
 const MAX_FAILURES = 5;
 const MAX_ASKS = 3;
 const AUTO_MOST = 5;
@@ -64,7 +68,8 @@ interface Run {
   signal: AbortSignal;
   sendTo(account: string): Send;
   trusted: Map<string, Promise<Answer[]>>;
-  referenceAsked: string;
+  /** The trusted account's id of each model. */
+  referenceAsked: ReadonlyMap<string, string>;
   own: ReadonlySet<string>;
 }
 
@@ -75,9 +80,7 @@ const ownOf = (accounts: readonly AccountToCheck[]): ReadonlySet<string> =>
 
 export interface ToCheck {
   detector: string;
-  model: string;
-  accounts: string[];
-  reference?: string;
+  targets: { model: string; accounts: string[]; reference?: string }[];
   efforts?: string[];
   rounds?: number;
   parallel?: number;
@@ -271,46 +274,49 @@ export class FingerprintChecks {
     this.stopper?.abort();
   }
 
-  start({ detector: id, model, accounts, reference = "", ...how }: ToCheck): Promise<void> {
+  start({ detector: id, targets, ...how }: ToCheck): Promise<void> {
     const detector = this.detector(id);
     const plan = Math.min(MAX_ROUNDS, Math.max(AUTO_ROUNDS, Math.floor(how.rounds || AUTO_ROUNDS)));
     return this.begin(how.parallel, async () => {
       if (!detector.needsReference && !(await detector.library())) await detector.download();
-      const { models, accounts: listed } = await this.answer();
-      const entry = models.find((m) => m.model === spelled(model));
-      if (!entry?.known[id]) throw new TextError(msg("This detector does not know the model"), {}, 400);
-      const pins = accounts.filter((pin) => entry.asked[pin] && pin !== reference);
-      if (!pins.length) throw new TextError(msg("Choose at least one account that has the model"), {}, 400);
-      if (detector.needsReference && !entry.asked[reference])
-        throw new TextError(msg("Choose an account to compare with"), {}, 400);
-      const efforts = [...new Set(how.efforts ?? [])].filter((x) => !x || entry.efforts.includes(x));
+      const { models, accounts: listed, clients } = await this.answer();
       const library = await detector.library();
-      const agent = detector.clients && !how.api ? clientOf(entry.model) : "";
-      const via = agent && (await this.has(agent)) ? agent : "api";
       const run = crypto.randomUUID();
       const at = new Date().toISOString();
-      const checks = pins.flatMap((account) =>
-        (efforts.length ? efforts : [""]).map(
-          (effort): Check => ({
-            id: crypto.randomUUID(),
-            run,
-            at,
-            detector: id,
-            model: entry.model,
-            asked: entry.asked[account],
-            account,
-            effort,
-            via,
-            plan,
-            ...(detector.needsReference ? { reference } : {}),
-            ...(library ? { libraryAt: library.builtAt } : {}),
-            state: "running",
-            rounds: Array.from({ length: plan || 1 }, () => newRound(detector.requests)),
-          }),
-        ),
-      );
+      const checks: Check[] = [];
+      const referenceAsked = new Map<string, string>();
+      for (const { model, accounts, reference = "" } of targets) {
+        const entry = models.find((m) => m.model === spelled(model));
+        if (!entry?.known[id]) throw new TextError(msg("This detector does not know the model"), {}, 400);
+        if (detector.needsReference && !entry.asked[reference])
+          throw new TextError(msg("Choose an account to compare with"), {}, 400);
+        referenceAsked.set(entry.model, entry.asked[reference] ?? "");
+        const agent = detector.clients && !how.api ? clientOf(entry.model) : "";
+        const via = agent && clients.find((c) => c.id === agent)?.bin ? agent : "api";
+        for (const account of accounts.filter((pin) => entry.asked[pin] && pin !== reference)) {
+          for (const effort of effortsFor(entry, how.efforts ?? [])) {
+            checks.push({
+              id: crypto.randomUUID(),
+              run,
+              at,
+              detector: id,
+              model: entry.model,
+              asked: entry.asked[account],
+              account,
+              effort,
+              via,
+              plan,
+              ...(detector.needsReference ? { reference } : {}),
+              ...(library ? { libraryAt: library.builtAt } : {}),
+              state: "running",
+              rounds: Array.from({ length: plan || 1 }, () => newRound(detector.requests)),
+            });
+          }
+        }
+      }
+      if (!checks.length) throw new TextError(msg("Choose at least one account that has the model"), {}, 400);
       this.kept.checks = [...checks, ...this.kept.checks].slice(0, MAX_CHECKS);
-      return { checks, referenceAsked: entry.asked[reference] ?? "", auto: plan === AUTO_ROUNDS, own: ownOf(listed) };
+      return { checks, referenceAsked, auto: plan === AUTO_ROUNDS, own: ownOf(listed) };
     });
   }
 
@@ -331,7 +337,7 @@ export class FingerprintChecks {
       check.state = "running";
       check.at = new Date().toISOString();
       delete check.error;
-      return { checks: [check], referenceAsked: asked, auto: false, own: ownOf(listed) };
+      return { checks: [check], referenceAsked: new Map([[check.model, asked]]), auto: false, own: ownOf(listed) };
     });
   }
 
@@ -402,7 +408,6 @@ export class FingerprintChecks {
   }
 
   private async round(detector: Detector, check: Check, round: Round, run: Run): Promise<void> {
-    round.state = "running";
     try {
       const trusted = check.reference ? await this.referenceOf(detector, check, round, run) : undefined;
       const answers = await this.ask(detector, check, round, check.asked, check.account, run);
@@ -417,21 +422,30 @@ export class FingerprintChecks {
     this.save();
   }
 
+  private begun(check: Check, round: Round): void {
+    if (round.state !== "waiting") return;
+    if (check.rounds.every((r) => r.state === "waiting")) check.at = new Date().toISOString();
+    round.state = "running";
+  }
+
   private referenceOf(detector: Detector, check: Check, round: Round, run: Run): Promise<Answer[]> {
     const { model, effort, reference: account = "" } = check;
-    const asked = run.trusted.get(effort);
+    const key = `${model}|${effort}`;
+    const asked = run.trusted.get(key);
     if (asked) return asked;
     const same = (r: Reference) =>
       r.detector === detector.id && r.model === model && r.effort === effort && r.account === account;
     const had = this.kept.references.find(same);
     if (had && Date.now() - Date.parse(had.at) < REFERENCE_MS) return Promise.resolve(had.answers);
     round.requests += detector.requests;
-    const taken = this.ask(detector, check, round, run.referenceAsked, account, run).then((answers) => {
-      const kept = { detector: detector.id, model, effort, account, at: new Date().toISOString(), answers };
-      this.kept.references = [kept, ...this.kept.references.filter((r) => !same(r))];
-      return answers;
-    });
-    run.trusted.set(effort, taken);
+    const taken = this.ask(detector, check, round, run.referenceAsked.get(model) ?? "", account, run).then(
+      (answers) => {
+        const kept = { detector: detector.id, model, effort, account, at: new Date().toISOString(), answers };
+        this.kept.references = [kept, ...this.kept.references.filter((r) => !same(r))];
+        return answers;
+      },
+    );
+    run.trusted.set(key, taken);
     return taken;
   }
 
@@ -448,11 +462,24 @@ export class FingerprintChecks {
     const own = account === check.account;
     let failures = 0;
     let failure: unknown = null;
+    let slowest: number | undefined;
+    const patience = (again: boolean): number =>
+      again && slowest !== undefined
+        ? Math.min(REQUEST_MINUTES * 60_000, Math.max(PATIENCE_MS, SLOWER * slowest))
+        : REQUEST_MINUTES * 60_000;
 
     const askOnce = async (question: Question, last: boolean): Promise<boolean> => {
       if (signal.aborted || failures >= MAX_FAILURES) return false;
-      const late = AbortSignal.timeout(REQUEST_MINUTES * 60_000);
+      this.begun(check, round);
+      const again = Boolean(detector.usable) && !last;
+      const began = Date.now();
+      const late = new AbortController();
+      const watch = setInterval(() => {
+        if (Date.now() - began >= patience(again)) late.abort();
+      }, 1000);
       const key = crypto.randomUUID();
+      const full = new AbortController();
+      let heard = "";
       try {
         const { text, tokens } = await this.send(
           check,
@@ -460,12 +487,18 @@ export class FingerprintChecks {
           model,
           account,
           check.via === "claude" && signedIn.has(account),
-          AbortSignal.any([signal, late]),
+          AbortSignal.any([signal, late.signal, full.signal]),
           (d) => {
             if (own) this.hear(check.id, key, d);
+            heard += d;
+            if (detector.enough?.({ question, text: heard })) full.abort();
           },
-        );
+        ).catch((e) => {
+          if (!full.signal.aborted || signal.aborted) throw e;
+          return { text: heard, tokens: 0 };
+        });
         failures = 0;
+        slowest = Math.max(slowest ?? 0, Date.now() - began);
         round.tokens += tokens;
         const answer = { question, text };
         if (detector.usable && !detector.usable(answer) && !last) return true;
@@ -473,10 +506,11 @@ export class FingerprintChecks {
         if (own) await this.count(detector, check, answers, text);
         return false;
       } catch (e) {
-        failure = late.aborted ? new TextError(msg("No answer within {n} minutes"), { n: REQUEST_MINUTES }) : e;
+        failure = late.signal.aborted ? new TextError(msg("No answer within {n} minutes"), { n: REQUEST_MINUTES }) : e;
         failures += 1;
-        return Boolean(detector.usable) && !last && passing(e);
+        return again && passing(e);
       } finally {
+        clearInterval(watch);
         round.ended += 1;
         this.unhear(check.id, key);
       }

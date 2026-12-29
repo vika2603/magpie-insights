@@ -137,3 +137,9 @@ export const spelled = (model: string): string =>
     .replace(/^.*\//, "")
     .replace(/-20\d{6}$/, "")
     .replace(/(\d)-(?=\d{1,2}(?!\d))/g, "$1.");
+
+/** The efforts to check a model at, of those picked: its own where it takes none of them. */
+export function effortsFor({ efforts }: Pick<ModelToCheck, "efforts">, picked: readonly string[]): string[] {
+  const taken = [...new Set(picked)].filter((x) => !x || efforts.includes(x));
+  return taken.length ? taken : [""];
+}

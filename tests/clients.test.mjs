@@ -147,7 +147,7 @@ test("a check asks through the model's agent where it is here, else through the 
       clients: () => clients,
       signIn: () => ["a@x.com"],
     });
-    await checks.start({ detector: "stub", model, accounts: [account], rounds: 1, ...how });
+    await checks.start({ detector: "stub", targets: [{ model, accounts: [account] }], rounds: 1, ...how });
     while (checks.live().running) await new Promise((r) => setTimeout(r, 5));
     const [c] = checks.live().checks;
     return [c.via, c.state];

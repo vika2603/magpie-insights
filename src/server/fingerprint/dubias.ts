@@ -29,9 +29,6 @@ const CANDIDATES = 5;
 /** Models the library holds under another's name, as their answers cannot be told apart. */
 const SAME_AS: Record<string, string> = { "gpt-6.1-sol": "gpt-6-astra" };
 
-/** Other GPT models are often taken for this one. */
-const CATCH_ALL = "gpt-5.6-luna";
-
 const undated = (model: string): string => model.replace(/-\d{4}$/, "");
 
 export function verdictOf(asked: string, told: string): Verdict {
@@ -93,6 +90,10 @@ function readCache(file: string): { models: Library["models"]; habits: Record<st
   } catch {}
   return { models: head.models.map((m) => ({ id: m.id, name: m.display_name })), habits };
 }
+
+/** Times the numbers asked for at which a model that does not stop is cut off. */
+const RUNS_ON = 1.3;
+const MOST_NUMBERS = 330;
 
 const countOf = (question: Question): number => Number.parseInt(question.id, 10);
 
@@ -157,9 +158,13 @@ export class Dubias implements Detector {
     return parseNumbers(text).length >= Math.max(80, Math.ceil(countOf(question) * 0.55));
   }
 
+  enough({ question, text }: Answer): boolean {
+    return parseNumbers(text).length > countOf(question) * RUNS_ON;
+  }
+
   habits(replies: string[]): number[] {
     const habits = noHabits();
-    for (const text of replies) for (const value of parseNumbers(text)) countInto(habits, value);
+    for (const text of replies) for (const value of parseNumbers(text).slice(0, MOST_NUMBERS)) countInto(habits, value);
     return habits;
   }
 
@@ -185,11 +190,10 @@ export class Dubias implements Detector {
     const fit = all
       .filter((c) => verdictOf(asked, c.model) === "match")
       .reduce((sum, c) => sum + (c.confidence ?? 0), 0);
-    const misled = all[0].model === CATCH_ALL && asked !== CATCH_ALL && asked.startsWith("gpt-");
     const figures = {
       candidates: all.slice(0, CANDIDATES),
       distance: null,
-      fit: all[0].confidence === null || misled ? null : fit,
+      fit: all[0].confidence === null ? null : fit,
       used: said.used_outputs,
     };
     return { ...figures, verdict: await this.verdict(model, figures) };

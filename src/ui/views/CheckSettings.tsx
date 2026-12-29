@@ -18,10 +18,11 @@ export interface HowToCheck {
 const ROUNDS = [AUTO_ROUNDS, 1, 3, 5, 10];
 const PARALLEL = [1, 3, 6];
 
-function ClientPath({ client, onSave }: { client: ClientInfo; onSave: (bin: string) => void }) {
+function ClientPath({ client, named, onSave }: { client: ClientInfo; named: boolean; onSave: (bin: string) => void }) {
   const [bin, setBin] = useState(client.bin);
   return (
     <div className="ck-path">
+      {named && <span>{CLIENT_NAMES[client.id]}</span>}
       <input
         type="text"
         className="cfg-input"
@@ -44,16 +45,16 @@ function ClientPath({ client, onSave }: { client: ClientInfo; onSave: (bin: stri
 export function CheckSettings({
   how,
   levels,
-  client,
+  clients,
   locked,
   onChange,
   onClient,
 }: {
   how: HowToCheck;
-  /** The efforts the model takes. */
+  /** The efforts the models take. */
   levels: readonly string[];
-  /** The agent the model is made for; absent where only the interface can ask. */
-  client?: ClientInfo;
+  /** The agents the models are made for; none where only the interface can ask. */
+  clients: readonly ClientInfo[];
   locked: boolean;
   onChange: (patch: Partial<HowToCheck>) => void;
   onClient: (id: ClientId, bin: string) => void;
@@ -65,7 +66,9 @@ export function CheckSettings({
       : ["", ...levels].filter((x) => x === effort || how.efforts.includes(x));
     if (next.length) onChange({ efforts: next });
   };
-  const name = client ? CLIENT_NAMES[client.id] : "";
+  const name = clients.map((c) => CLIENT_NAMES[c.id]).join(" / ");
+  const found = clients.some((c) => c.bin);
+  const missing = clients.find((c) => !c.bin);
   return (
     <fieldset className="ck-how" disabled={locked}>
       {levels.length > 0 && (
@@ -89,7 +92,7 @@ export function CheckSettings({
           onSelect={(n) => onChange({ rounds: Number(n) })}
         />
       </div>
-      {client && (
+      {clients.length > 0 && (
         <div className="ck-set">
           <span>{t("Through")}</span>
           <SegGroup
@@ -97,21 +100,26 @@ export function CheckSettings({
               ["client", name],
               ["api", t("Interface")],
             ]}
-            current={how.api || !client.bin ? "api" : "client"}
+            current={how.api || !found ? "api" : "client"}
             label={t("Through")}
             onSelect={(x) => {
-              if (x === "api" || client.bin) onChange({ api: x === "api" });
+              if (x === "api" || found) onChange({ api: x === "api" });
             }}
           />
           <button
             type="button"
-            className={client.bin ? "ck-find" : "ck-find missing"}
+            className={missing ? "ck-find missing" : "ck-find"}
             aria-haspopup="dialog"
             aria-label={t("Path of {name}", { name })}
-            title={client.bin || undefined}
+            title={
+              clients
+                .map((c) => c.bin)
+                .filter(Boolean)
+                .join("\n") || undefined
+            }
             onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}
           >
-            {client.bin ? <SettingsIcon /> : t("{name} not found · Set up", { name })}
+            {missing ? t("{name} not found · Set up", { name: CLIENT_NAMES[missing.id] }) : <SettingsIcon />}
           </button>
         </div>
       )}
@@ -124,7 +132,7 @@ export function CheckSettings({
           onSelect={(n) => onChange({ parallel: Number(n) })}
         />
       </div>
-      {anchor && client && (
+      {anchor && (
         <MenuPop
           anchor={anchor}
           label={t("Path of {name}", { name })}
@@ -132,13 +140,17 @@ export function CheckSettings({
           width={380}
           onClose={() => setAnchor(null)}
         >
-          <ClientPath
-            client={client}
-            onSave={(bin) => {
-              onClient(client.id, bin);
-              setAnchor(null);
-            }}
-          />
+          {clients.map((c) => (
+            <ClientPath
+              key={c.id}
+              client={c}
+              named={clients.length > 1}
+              onSave={(bin) => {
+                onClient(c.id, bin);
+                setAnchor(null);
+              }}
+            />
+          ))}
         </MenuPop>
       )}
     </fieldset>

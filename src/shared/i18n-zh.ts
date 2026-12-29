@@ -3143,4 +3143,6 @@ export const ZH: Record<string, string> = {
   "Compares with an account you trust": "和信得过的账号比较",
   "{n} requests": "{n} 个请求",
   "This account": "这个账号",
+  Waiting: "等待中",
+  "{n} unavailable": "{n} 个不可用",
 };

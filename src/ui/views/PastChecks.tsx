@@ -3,6 +3,7 @@ import { useState } from "react";
 import { type Check, type ChecksAnswer, CLIENT_NAMES, HABIT_BINS, HABIT_STEP } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
 import { accountLabel } from "../accountNames";
+import { deviations } from "../checkLines";
 import { ExpandCaret } from "../components/Icons";
 import { Card } from "../components/Primitives";
 import { fmtAgo, fmtCompact, fmtPct } from "../format";
@@ -10,21 +11,29 @@ import { effortName, firstOf, Rounds, Verdict } from "./CheckTile";
 
 const SHOWN = 8;
 const HEIGHT = 72;
-const FULL = 3;
+const WIDTH = 8;
+/** Times as often as even, either way, that the height stands for. */
+const FULL = 0.8;
+
+const lineOf = (values: readonly number[]): string =>
+  deviations(values)
+    .map((d, i) => `${(i + 0.5) * WIDTH} ${(0.5 - Math.max(-1, Math.min(1, d / FULL)) / 2) * HEIGHT}`)
+    .join("L");
 
 function Spread({ habits, reference }: { habits: readonly number[]; reference?: readonly number[] }) {
-  const even = habits.reduce((sum, n) => sum + n, 0) / HABIT_BINS || 1;
-  const y = (times: number) => HEIGHT - (Math.min(FULL, times) / FULL) * HEIGHT;
-  const line = reference?.map((x, i) => `${i ? "L" : "M"}${i * 8} ${y(x)}h8`).join("");
+  const own = lineOf(habits);
+  const wide = HABIT_BINS * WIDTH;
   return (
     <div className="ck-spread">
-      <svg viewBox={`0 0 ${HABIT_BINS * 8} ${HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
+      <svg viewBox={`0 0 ${wide} ${HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
+        <path className="under" d={`M${WIDTH / 2} ${HEIGHT}L${own}L${wide - WIDTH / 2} ${HEIGHT}Z`} />
+        {reference && <path d={`M${lineOf(reference)}`} />}
+        <path className="own" d={`M${own}`} />
         {habits.map((n, i) => (
-          <rect key={i} x={i * 8 + 1} y={y(n / even)} width="6" height={HEIGHT - y(n / even)}>
+          <rect key={i} x={i * WIDTH} width={WIDTH} height={HEIGHT}>
             <title>{`${i * HABIT_STEP + 1}–${(i + 1) * HABIT_STEP}: ${n}`}</title>
           </rect>
         ))}
-        {line && <path d={line} />}
       </svg>
       <div className="ck-axis">
         <span>1</span>

@@ -1,4 +1,5 @@
 // An account to check: picked with a click, it draws its answers as they come and keeps what they came to.
+import { useEffect, useState } from "react";
 import {
   type AccountToCheck,
   type Check,
@@ -14,10 +15,15 @@ import { PlusIcon } from "../components/Icons";
 import { fmtAgo, fmtDuration, fmtPct } from "../format";
 import { useTicking } from "../ticker";
 import { CheckDial } from "./CheckDial";
+import { NumberLine } from "./NumberLine";
 
 export const effortName = (effort: string): string => effort || t("Default");
 
+/** Its account is still busy with other checks. */
+const waits = (c: Check): boolean => c.state === "running" && c.rounds.every((r) => r.state === "waiting");
+
 export function outcomeOf(c: Check): { text: string; tone: string } {
+  if (waits(c)) return { text: t("Waiting"), tone: "waiting" };
   if (c.state === "running") return { text: t("Checking"), tone: "running" };
   if (c.reading) return { text: t(VERDICT_NAMES[c.reading.verdict]), tone: c.reading.verdict };
   return c.state === "stopped" ? { text: t("Stopped"), tone: "none" } : { text: t("Failed"), tone: "failed" };
@@ -49,17 +55,43 @@ export function Rounds({ check: c }: { check: Check }) {
   );
 }
 
+const progressOf = (c: Check | undefined): number => {
+  const all = c?.rounds.reduce((n, r) => n + r.requests, 0) ?? 0;
+  return all ? (c?.rounds.reduce((n, r) => n + r.ended, 0) ?? 0) / all : 0;
+};
+
+const COUNT_MS = 900;
+
+/** Counts from 0 where the result came while it was looked at, which is when it is drawn anew. */
+function CountUp({ to }: { to: number }) {
+  const [shown, setShown] = useState(to);
+  useEffect(() => {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return setShown(to);
+    const began = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      const u = Math.min(1, Math.max(0, now - began) / COUNT_MS);
+      setShown(Math.round(to * (1 - (1 - u) ** 3)));
+      if (u < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [to]);
+  return <b>{shown}</b>;
+}
+
 function Elapsed({ since }: { since: string }) {
   return <b className="going">{useTicking((now) => fmtDuration(Math.max(1000, now - Date.parse(since))))}</b>;
 }
 
 function Score({ check: c }: { check?: Check }) {
-  if (c?.reading?.fit != null) return <b>{Math.round(c.reading.fit * 100)}</b>;
-  if (c?.state !== "running") return <TabIcon id="checks" />;
-  return <Elapsed since={c.at} />;
+  if (c?.state === "running" && !waits(c)) return <Elapsed since={c.at} />;
+  if (c?.reading?.fit != null) return <CountUp to={Math.round(c.reading.fit * 100)} />;
+  return <TabIcon id="checks" />;
 }
 
 export function CheckTile({
+  model,
   account: a,
   check: c,
   effort,
@@ -71,9 +103,10 @@ export function CheckTile({
   onTrust,
   onMore,
 }: {
+  /** Shown where several are checked, as is `effort`. */
+  model?: string;
   account: AccountToCheck;
   check?: Check;
-  /** Shown where several are checked. */
   effort?: string;
   /** Of the model it is held against. */
   habits?: readonly number[];
@@ -87,6 +120,7 @@ export function CheckTile({
   const running = c?.state === "running";
   const reached = a.served || a.signedIn;
   const via = c && c.via !== "api" ? CLIENT_NAMES[c.via] : "";
+  const who = accountLabel(a.account, a.name, true);
   const told = running ? c.leads : c?.reading?.candidates[0]?.name;
   return (
     <div className={`ck-tile${picked ? " on" : ""}${trusted ? " trusted" : ""}${reached ? "" : " away"}`}>
@@ -97,14 +131,14 @@ export function CheckTile({
           disabled={locked || trusted}
           onChange={(e) => onPick(e.target.checked)}
         />
-        <CheckDial habits={c?.habits} reference={habits} tone={c ? outcomeOf(c).tone : ""}>
+        <CheckDial habits={c?.habits} reference={habits} tone={c ? outcomeOf(c).tone : ""} progress={progressOf(c)}>
           <Score check={c} />
         </CheckDial>
         <span className="ck-body">
           <span className="ck-who">
-            <b>{accountLabel(a.account, a.name, true)}</b>
+            <b>{model ?? who}</b>
             <span className="ck-note">
-              {[a.provider, via, effort !== undefined && effortName(effort), !reached && t("Unavailable")]
+              {[model && who, a.provider, via, effort !== undefined && effortName(effort), !reached && t("Unavailable")]
                 .filter(Boolean)
                 .join(" · ")}
             </span>
@@ -115,11 +149,7 @@ export function CheckTile({
               {c.error}
             </span>
           )}
-          {running && c.heard && (
-            <span className="ck-heard" aria-hidden="true">
-              <span>{c.heard}</span>
-            </span>
-          )}
+          {running && !waits(c) && <NumberLine said={c.heard ?? ""} />}
         </span>
       </label>
       <div className="ck-foot">

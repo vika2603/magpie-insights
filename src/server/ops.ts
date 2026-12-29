@@ -1150,9 +1150,14 @@ export function createOps(options: OpsOptions): Ops {
         else
           await checks.start({
             detector: arg(input, "checkBy"),
-            model: arg(input, "checkModel"),
-            accounts: arg(input, "checkAccount").split("\n").filter(Boolean),
-            reference: arg(input, "checkRef"),
+            // A line a model: its name, the account it is compared with, and those to check.
+            targets: arg(input, "checkTargets")
+              .split("\n")
+              .filter(Boolean)
+              .map((line) => {
+                const [model, reference, ...accounts] = line.split("\t");
+                return { model, reference, accounts };
+              }),
             efforts: arg(input, "checkEfforts")
               .split(",")
               .map((x) => (x === "default" ? "" : x)),

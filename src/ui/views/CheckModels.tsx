@@ -1,4 +1,4 @@
-// The model to check.
+// The models to check.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ModelToCheck } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
@@ -12,11 +12,11 @@ const CHIPS = 7;
 
 function AllModels({
   models,
-  current,
+  chosen,
   onPick,
 }: {
   models: readonly ModelToCheck[];
-  current: string;
+  chosen: readonly string[];
   onPick: (model: string) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -51,14 +51,20 @@ function AllModels({
           }}
         />
       </div>
-      <ul className="cfg-picker-list ck-all" role="listbox" aria-label={t("Model")} ref={listRef}>
+      <ul
+        className="cfg-picker-list ck-all"
+        role="listbox"
+        aria-multiselectable="true"
+        aria-label={t("Model")}
+        ref={listRef}
+      >
         {rows.map(({ name, uses }, i) => (
           <li
             key={name}
             role="option"
-            aria-selected={name === current}
+            aria-selected={chosen.includes(name)}
             data-i={i}
-            className={`cfg-picker-opt${name === current ? " cur" : ""}${i === active ? " sel" : ""}`}
+            className={`cfg-picker-opt${chosen.includes(name) ? " cur" : ""}${i === active ? " sel" : ""}`}
             onMouseEnter={() => setActive(i)}
             onClick={() => onPick(name)}
           >
@@ -78,25 +84,26 @@ function AllModels({
 
 export function CheckModels({
   models,
-  current,
+  chosen,
   toneOf,
   onPick,
 }: {
   models: readonly ModelToCheck[];
-  current: string;
+  chosen: readonly string[];
   toneOf: (model: string) => string;
+  /** Takes a model in, or out again. */
   onPick: (model: string) => void;
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
+  const last = chosen.at(-1);
   useEffect(() => {
     const strip = stripRef.current;
-    const on = strip?.querySelector<HTMLElement>(".ck-chip.on");
-    if (!strip || !on || !current) return;
-    strip.scrollLeft = on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2;
-  }, [current]);
+    const on = [...(strip?.querySelectorAll<HTMLElement>(".ck-chip.on") ?? [])].find((x) => x.dataset.model === last);
+    if (strip && on) strip.scrollLeft = on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2;
+  }, [last]);
   const top = models.slice(0, CHIPS).map((m) => m.model);
-  const chips = !current || top.includes(current) ? top : [...top.slice(0, CHIPS - 1), current];
+  const chips = [...top, ...chosen.filter((m) => !top.includes(m))];
   return (
     <div className="ck-models" role="group" aria-label={t("Model")} ref={stripRef}>
       {chips.map((model) => {
@@ -105,8 +112,9 @@ export function CheckModels({
           <button
             key={model}
             type="button"
-            className={`ck-chip${model === current ? " on" : ""}`}
-            aria-pressed={model === current}
+            data-model={model}
+            className={`ck-chip${chosen.includes(model) ? " on" : ""}`}
+            aria-pressed={chosen.includes(model)}
             onClick={() => onPick(model)}
           >
             {tone && <i className={`ck-dot ${tone}`} aria-hidden="true" />}
@@ -128,14 +136,7 @@ export function CheckModels({
       )}
       {anchor && (
         <MenuPop anchor={anchor} label={t("Model")} role="dialog" width={320} onClose={() => setAnchor(null)}>
-          <AllModels
-            models={models}
-            current={current}
-            onPick={(model) => {
-              onPick(model);
-              setAnchor(null);
-            }}
-          />
+          <AllModels models={models} chosen={chosen} onPick={onPick} />
         </MenuPop>
       )}
     </div>
