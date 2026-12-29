@@ -5,7 +5,7 @@ import { QUESTION_COLUMNS, type QuestionColumn } from "../../shared/constants.ts
 import { costliest } from "../../shared/session.ts";
 import { sortingOf } from "../../shared/sorting.ts";
 import type { QuestionRow, QuestionsData } from "../../shared/views.ts";
-import { type Asked, questionFinder } from "../sessions/asked.ts";
+import { type Asked, questionFinder, readsQuestions } from "../sessions/asked.ts";
 import type { MagpieSession } from "../sessions/magpie.ts";
 import { eachRow, finish, isUsage, select } from "../stats.ts";
 import { localStamp } from "../util.ts";
@@ -54,6 +54,10 @@ function sessionsIn({ ledger, ui, win }: ViewContext, listed: Listed): MagpieSes
   for (let k = 0; k < idx.length; k++) if (isUsage(tb, idx[k])) ids.add(tb.session.at(idx[k]));
   return [...ids].flatMap((id) => listed.byId.get(id) ?? []);
 }
+
+/** Whether the range has a session whose questions can be read. */
+export const hasQuestions = (ctx: ViewContext, listed: Listed): boolean =>
+  sessionsIn(ctx, listed).some((s) => readsQuestions(s.agent));
 
 async function readSessions(
   sessions: readonly MagpieSession[],

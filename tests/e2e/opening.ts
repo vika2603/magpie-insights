@@ -338,4 +338,51 @@ export function registerOpeningTests(): void {
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
   });
+
+  test("followed from the boot page, the page comes in part by part once and drops the asking from its address; a reload does not, nor does it for a reader who wants less motion", async () => {
+    assert.ok(cdp);
+    clearErrors();
+    await setViewport(1280, 800, false);
+    const { identifier } = await cdp.send(
+      "Page.addScriptToEvaluateOnNewDocument",
+      {
+        source: `window.__entered = 0; addEventListener("animationstart", (e) => { if (e.animationName === "enter") window.__entered++; });`,
+      },
+      pageSession,
+    );
+    const motion = (value: string) =>
+      cdp?.send(
+        "Emulation.setEmulatedMedia",
+        { features: value ? [{ name: "prefers-reduced-motion", value }] : [] },
+        pageSession,
+      );
+    const url = `http://127.0.0.1:${pluginPort}/?view=overview&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`;
+    const shown = () => waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".hub .hub-cell"))`));
+    const entered = () => evalIn<number>("window.__entered");
+    const done = () => waitFor(() => evalIn<boolean>(`!document.documentElement.classList.contains("entering")`));
+    try {
+      await motion("no-preference");
+      await goto(`${url}&enter=1`);
+      await shown();
+      await waitFor(async () => (await entered()) >= 5);
+      assert.equal(await evalIn<string | null>(`new URLSearchParams(location.search).get("enter")`), null);
+      await done();
+
+      await goto(await evalIn<string>("location.href"));
+      await shown();
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(await entered(), 0, "played again");
+
+      await motion("reduce");
+      await goto(`${url}&enter=1`);
+      await shown();
+      await done();
+      assert.equal(await entered(), 0, "played with less motion wanted");
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      await motion("");
+      await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }, pageSession);
+    }
+  });
 }

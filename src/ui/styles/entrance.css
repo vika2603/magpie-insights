@@ -1,0 +1,30 @@
+/* The page's entrance as the plugin opens (entrance.ts): the header, then the parts of the view from the top down. */
+@media (prefers-reduced-motion: no-preference) {
+  .entering :is(.page-head, .view-stage > :not(.hub), .hub > :not(.hub-grid), .hub-grid > * > *) {
+    animation: enter 0.5s calc(var(--nth, 0) * 45ms) cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+}
+.entering :is(.view-stage, .hub) > :nth-child(1) {
+  --nth: 1;
+}
+.entering :is(.view-stage, .hub) > :nth-child(2) {
+  --nth: 2;
+}
+.entering :is(.view-stage, .hub) > :nth-child(n + 3) {
+  --nth: 3;
+}
+.entering .hub-grid > * > :nth-child(1) {
+  --nth: 4;
+}
+.entering .hub-grid > * > :nth-child(2) {
+  --nth: 6;
+}
+.entering .hub-grid > * > :nth-child(n + 3) {
+  --nth: 8;
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}

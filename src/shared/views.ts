@@ -751,7 +751,7 @@ interface RequestsBase {
   shownTotal: number;
   /** Requests still running according to magpie's trace. */
   liveCount: number;
-  /** Whether what was asked in any session can be read here, for the list of questions. */
+  /** Whether what was asked in a session of the range can be read here, for the list of questions. */
   asks: boolean;
 }
 

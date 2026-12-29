@@ -23,7 +23,9 @@ import "./styles/floating-ai.css";
 import "./styles/loading.css";
 import "./styles/hub.css";
 import "./styles/report-card.css";
+import "./styles/entrance.css";
 import { App } from "./App";
+import { playEntrance } from "./entrance";
 import { applyThemeFromQuery } from "./theme";
 
 class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: string }> {
@@ -58,6 +60,7 @@ applyThemeFromQuery(new URLSearchParams(window.location.search));
 const pageLang = resolveLang(document.documentElement.lang);
 setLangSource(() => pageLang);
 document.title = t("Insights");
+playEntrance();
 
 createRoot(document.getElementById("app")!).render(
   <AppErrorBoundary>

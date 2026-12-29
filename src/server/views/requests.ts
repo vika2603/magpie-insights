@@ -14,7 +14,6 @@ import { type LedgerReader, type RowTable, UNPRICED } from "../ledger.ts";
 import type { AccountLookup } from "../lookup.ts";
 import { buildAccountLookup, traceAccount } from "../lookup.ts";
 import type { TraceResponse, TraceRoute } from "../magpie.ts";
-import { readsQuestions } from "../sessions/asked.ts";
 import type { Filters, Rows } from "../stats.ts";
 import {
   add,
@@ -33,7 +32,7 @@ import { maskKeys } from "../util.ts";
 import type { TraceNames } from "./common.ts";
 import { cleanMessage, fetchAccounts, fetchTrace, nameOrder, oneOf, PAGE_SIZE, rowBase, traceNames } from "./common.ts";
 import { filtersOf } from "./filter.ts";
-import { questionsList } from "./questions.ts";
+import { hasQuestions, questionsList } from "./questions.ts";
 import {
   briefSessions,
   countSessions,
@@ -686,7 +685,7 @@ export async function requestsView(
   const brief = briefSessions(ctx.ledger, listed);
   const base = {
     liveCount: trace.filter((r) => !r.done).length,
-    asks: !listed.why && Boolean(source?.asked) && [...listed.byId.values()].some((s) => readsQuestions(s.agent)),
+    asks: !listed.why && Boolean(source?.asked) && hasQuestions(ctx, listed),
   };
   if (questions)
     return { ...(await questionsList(ctx, { sort, q: words, page, whole, listed, brief, source })), ...base };

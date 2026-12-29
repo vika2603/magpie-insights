@@ -57,6 +57,8 @@
     /* Without the bridge, use the page's own default appearance */
   }
 
+  // The page plays its entrance once, as it follows this one (src/ui/entrance.ts).
+  params.set("enter", "1");
   // Straight from 127.0.0.1 the page may load its script from the service, where WebKit keeps it cached;
   // through magpie web it carries the script inline (src/server/page.ts).
   if (!service) params.set("ext", "1");

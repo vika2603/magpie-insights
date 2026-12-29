@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DEFAULT_VIEW, type ViewId } from "../shared/constants";
 import { currentLang, t } from "../shared/i18n";
-import { resolveView } from "../shared/params";
+import { ENTER_PARAM, resolveView } from "../shared/params";
 import type { LedgerStatus, LoadedPage, PageState, VersionResponse } from "../shared/types";
 import type { DayOption } from "../shared/views";
 import { setAccountNames } from "./accountNames";
@@ -69,6 +69,8 @@ function nameView(q: URLSearchParams): boolean {
 /** The page's address as it opens, naming the view it shows (nameView). */
 function openingAddress(): URLSearchParams {
   const q = new URLSearchParams(window.location.search);
+  // A frame that refuses to have its address changed still has it.
+  q.delete(ENTER_PARAM);
   if (nameView(q)) writeUrl(q);
   return q;
 }

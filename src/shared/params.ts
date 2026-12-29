@@ -75,6 +75,9 @@ export const UI_PARAMS = [
  */
 const AI_PARAMS = ["coai", "thread", "am", "shareVision", "showPacket", "card"] as const;
 
+/** Asks a page document for its entrance, as page/boot.js does; the page takes it out of its address. */
+export const ENTER_PARAM = "enter";
+
 /**
  * Request mechanics: `ls`, `dv`, `av` and `nv` are the versions of the filter option lists, the date
  * picker's days, the AI models and threads and the account names the page has (a view leaves each
@@ -82,7 +85,20 @@ const AI_PARAMS = ["coai", "thread", "am", "shareVision", "showPacket", "card"] 
  * `version` operation), `export` asks a page document for its view's full table, and `nf` is still
  * sent by pages of earlier builds.
  */
-const TRANSPORT_PARAMS = ["format", "token", "ls", "dv", "av", "nv", "lv", "mv", "sync", "export", "nf"] as const;
+const TRANSPORT_PARAMS = [
+  "format",
+  "token",
+  "ls",
+  "dv",
+  "av",
+  "nv",
+  "lv",
+  "mv",
+  "sync",
+  "export",
+  "nf",
+  ENTER_PARAM,
+] as const;
 
 const NON_DATA = new Set<string>([...APPEARANCE_PARAMS, ...UI_PARAMS, ...AI_PARAMS, ...TRANSPORT_PARAMS]);
 

@@ -120,6 +120,7 @@ test("sessions list: magpie's sessions and the ledger's are one list by recent a
     ["gone", "both", "never"],
   );
   assert.equal((await view("period=today&sort=cost")).sessionTotal, 2, "the same are counted in any order");
+  assert.equal((await view("period=yesterday")).asks, false, "no session of that day has questions to read");
   // A range that ended goes on into what was before it, not after.
   assert.deepEqual(
     (await view(`period=yesterday`)).sessions.map((s) => [s.id, s.cost]),
