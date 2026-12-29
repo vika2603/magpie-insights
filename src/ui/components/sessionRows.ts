@@ -49,6 +49,7 @@ export function buildRows(
     }
     k = p.at === lastAt ? k + 1 : 0;
     lastAt = p.at;
+    if (p.role === "user" && p.kind === "text" && IMAGE_MARK.test(p.text)) continue;
     if (p.kind === "tool_result" && pending.length) {
       const j = pending.shift() as number;
       out[j] = { ...out[j], result: p };
@@ -116,6 +117,9 @@ export const isContext = (p: SessionPart): boolean =>
   (p.kind === "context" && p.name !== SUMMARY_NAME) ||
   p.role === "system" ||
   (p.role === "user" && p.kind === "text" && sentAlone(p.text));
+
+/** What Codex puts before and after an image, each a text of its own. */
+const IMAGE_MARK = /^\s*<\/?image\b[^>]*>\s*$/;
 
 export type Run = "steps" | "contexts" | "subagents";
 /** A row on its own, or a run of rows of a kind: tool calls and thinking, contexts, or subagents. */

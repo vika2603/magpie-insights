@@ -121,6 +121,12 @@ test("session rows: what an agent puts before a message and the subagents begun 
     own: "Mend the net",
     put: "<system-reminder>today</system-reminder>",
   });
+  const image = { at: 0, role: "user", kind: "image", text: "" };
+  const shown = [says(0, "See this"), says(0, '<image name=[Image #1] path="/tmp/a.png">'), image, says(0, "</image>")];
+  assert.deepEqual(
+    buildRows({ parts: shown }).map((r) => r.part.kind),
+    ["text", "image"],
+  );
   assert.deepEqual(splitMessage("Is <b>this</b> bold?"), { own: "Is <b>this</b> bold?", put: "" });
 });
 
