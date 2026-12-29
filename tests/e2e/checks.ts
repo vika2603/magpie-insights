@@ -148,27 +148,6 @@ export function registerChecksTests(): void {
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 
-  test("model checks: none runs by itself until a schedule is turned on, which shows when the next one is due", async () => {
-    clearErrors();
-    await open();
-    const press = (selector: string, text: string) =>
-      evalIn(`[...document.querySelectorAll("${selector}")].find((x) => x.textContent === "${text}").click()`);
-    const line = () => evalIn<string | null>(`document.querySelector(".ck-scheduled")?.textContent ?? null`);
-    const dialog = async () => {
-      await evalIn(`document.querySelector(".ck-schedule").click()`);
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ck-acts"))`));
-    };
-    assert.equal(await line(), null);
-    await dialog();
-    await press(".ck-extra button", "Weekly");
-    await press(".ck-acts button", "Turn on");
-    assert.match((await waitFor(line)) ?? "", /^Weekly · .+ · 1 account · next /);
-    await dialog();
-    await press(".ck-acts button", "Turn off");
-    await waitFor(async () => (await line()) === null);
-    assert.deepEqual([...pageErrors, ...consoleErrors], []);
-  });
-
   test("model checks: an account picked is the only one checked until it is let go, and several with several models are a table", async () => {
     clearErrors();
     await open();

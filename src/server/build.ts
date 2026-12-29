@@ -183,8 +183,6 @@ export async function build(
             habits: {},
             checks: [],
             running: false,
-            schedule: null,
-            canNotify: false,
           };
       break;
     case "ai":

@@ -33,11 +33,9 @@ import { fmtClock } from "../../shared/format.ts";
 import { msg } from "../../shared/i18n.ts";
 import { ApiError, FAST_TIER, type Magpie, TextError } from "../magpie.ts";
 import { debugFallback, debugLog, safeErrorMessage } from "../util.ts";
-import { type AlertTo, canNotify, type sendAlert } from "./alert.ts";
 import { type ClientAnswer, type Clients, claudeSignIn } from "./clients.ts";
 import type { Answer, Detector, Question } from "./detector.ts";
 import { Refusals, statusOf } from "./refusals.ts";
-import { type KeptSchedule, Schedule } from "./schedule.ts";
 
 /** Those kept, unless the newest run alone has more. */
 const MAX_CHECKS = 200;
@@ -59,7 +57,6 @@ const AUTO_MOST = 5;
 const AUTO_CLEAR = 3;
 const REFERENCE_MS = 7 * 86_400_000;
 const CANDIDATES = 5;
-const TICK_MS = 60_000;
 /** How long a result stands for how the account answers now. */
 const STANDS_MS = 7 * 86_400_000;
 
@@ -75,7 +72,6 @@ interface Kept {
   checks: Check[];
   references: Reference[];
   clients: Partial<Record<ClientId, string>>;
-  schedule?: KeptSchedule;
 }
 
 type Send = <T>(task: () => Promise<T>) => Promise<T>;
@@ -189,8 +185,6 @@ export class FingerprintChecks {
   private kept: Kept = { checks: [], references: [], clients: {} };
   private stopper: AbortController | null = null;
   private ending: Promise<void> = Promise.resolve();
-  private readonly schedule: Schedule;
-  private timer: NodeJS.Timeout | null = null;
   private current: Check[] = [];
   /** The checks as they were before the last deletion. */
   private deleted: Check[] | null = null;
@@ -204,7 +198,6 @@ export class FingerprintChecks {
     clients,
     signIn = claudeSignIn,
     gapMs = GAP_MS,
-    alert,
     recorded,
   }: {
     file?: string;
@@ -214,7 +207,6 @@ export class FingerprintChecks {
     clients?: (named: Partial<Record<ClientId, string>>) => Clients;
     signIn?: () => string[];
     gapMs?: number;
-    alert?: typeof sendAlert;
     recorded?: RecordedOf;
   }) {
     this.file = file;
@@ -227,33 +219,10 @@ export class FingerprintChecks {
     this.kept = this.load();
     for (const c of this.kept.checks) if (c.state === "running") this.end(c, true);
     this.clients = clients?.(this.kept.clients) ?? null;
-    this.schedule = new Schedule({
-      kept: this.kept.schedule,
-      run: async (what) => {
-        const before = this.kept.checks;
-        await this.start(what);
-        const checks = this.current;
-        await this.ending;
-        return { checks, before };
-      },
-      save: () => this.save(),
-      send: alert,
-    });
-  }
-
-  /** Runs the check the reader scheduled as it comes due, until close(). */
-  watch(): void {
-    this.timer = setInterval(() => void this.tick(), TICK_MS);
-    this.timer.unref?.();
-  }
-
-  async tick(): Promise<void> {
-    if (!this.stopper) await this.schedule.tick();
   }
 
   /** Resolves once the check under way, if any, has ended. */
   close(): Promise<void> {
-    if (this.timer) clearInterval(this.timer);
     this.stop();
     return this.ending;
   }
@@ -273,19 +242,6 @@ export class FingerprintChecks {
     this.kept.checks = [...this.kept.checks.filter((c) => !deleted.includes(c)), ...deleted];
     this.deleted = null;
     this.save();
-  }
-
-  setSchedule(what: ToCheck, everyHours: number, to: AlertTo): void {
-    this.detector(what.detector);
-    this.schedule.set(what, everyHours, to);
-  }
-
-  clearSchedule(): void {
-    this.schedule.clear();
-  }
-
-  testAlert(to: AlertTo): Promise<void> {
-    return this.schedule.test(to);
   }
 
   /** The accounts that the newest check of a model at them does not fit. */
@@ -379,8 +335,6 @@ export class FingerprintChecks {
       habits: Object.assign({}, ...habits),
       checks: this.kept.checks.map((c) => this.heard(c)),
       running: this.stopper !== null,
-      schedule: this.schedule.view(),
-      canNotify,
     };
   }
 
@@ -443,7 +397,6 @@ export class FingerprintChecks {
               id: crypto.randomUUID(),
               run,
               at,
-              ...(how.scheduled ? { scheduled: true as const } : {}),
               detector: id,
               model: entry.model,
               asked: entry.asked[account],
@@ -822,7 +775,7 @@ export class FingerprintChecks {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
       const tmp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ ...this.kept, schedule: this.schedule.kept }), { mode: 0o600 });
+      fs.writeFileSync(tmp, JSON.stringify(this.kept), { mode: 0o600 });
       fs.renameSync(tmp, this.file);
     } catch (e) {
       // The checks go on, and are kept while the service runs.

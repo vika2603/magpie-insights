@@ -72,7 +72,6 @@ function PastRun({
   const about = [
     (ways.length > 1 || checks[0].effort || checks[0].fast) && ways.join(" / "),
     ...new Set(checks.map((c) => (c.via === "api" ? t("Interface") : CLIENT_NAMES[c.via]))),
-    checks[0].scheduled && t("Scheduled"),
   ];
   const accounts = worstFirst(checks)
     .map((c) => c.account)

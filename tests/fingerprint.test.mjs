@@ -6,12 +6,10 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { messageFor, sendAlert } from "../src/server/fingerprint/alert.ts";
 import { FingerprintChecks as Checks, together } from "../src/server/fingerprint/checks.ts";
 import { closeOf, Dubias, verdictOf } from "../src/server/fingerprint/dubias.ts";
 import { divergence, OneWord } from "../src/server/fingerprint/oneWord.ts";
 import { recordedOf } from "../src/server/fingerprint/recorded.ts";
-import { alertOf } from "../src/server/fingerprint/schedule.ts";
 import { modelUses } from "../src/server/fingerprint/uses.ts";
 import { withLang } from "../src/server/lang.ts";
 import { ApiError, Magpie } from "../src/server/magpie.ts";
@@ -537,98 +535,6 @@ test("accounts' models come with their efforts, and an account is served when ma
   assert.deepEqual(await listed(), [["relay/k", true, [{ id: "x/m", levels: [] }]]]);
 });
 
-/** Checks with a schedule due now, whose alerts are kept, and its file to start it again from. */
-async function scheduled(t, reply, { everyHours = 6 } = {}) {
-  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-29T00:00:00Z") });
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "insights-schedule-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const magpie = stubMagpie(reply);
-  const alerts = [];
-  const make = () =>
-    new FingerprintChecks({
-      file: path.join(dir, "checks.json"),
-      magpie,
-      detectors: [detector()],
-      alert: async (alert, to) => void alerts.push([alert, to]),
-    });
-  const checks = make();
-  checks.setSchedule(on({ accounts: ["claude/1", "relay/k"], rounds: 5 }), everyHours, {
-    notify: false,
-    webhook: "https://hooks.example.com/services/secret-1234",
-  });
-  const later = (hours) => t.mock.timers.tick(hours * HOUR);
-  return { magpie, alerts, checks, make, later };
-}
-
-test("nothing is asked until the reader's schedule is due, then once an interval, and again no more once it is off", async (t) => {
-  const { magpie, checks, make, later } = await scheduled(t, () => "right");
-  await checks.tick();
-  later(5);
-  await checks.tick();
-  assert.equal(magpie.asked.length, 0);
-  // Due since long, as after a night asleep, it runs once; one round is enough where it fits.
-  later(20);
-  const again = make();
-  await again.tick();
-  await again.tick();
-  assert.equal(magpie.asked.length, 6);
-  const { schedule } = await again.answer();
-  assert.deepEqual(
-    [schedule.everyHours, schedule.models, schedule.accounts, schedule.nextAt, schedule.error],
-    [6, [MODEL], 2, "2026-12-30T07:00:00.000Z", ""],
-  );
-  assert.equal(schedule.webhook, "https://hooks.example.com/…1234");
-  again.clearSchedule();
-  later(7);
-  await make().tick();
-  assert.equal(magpie.asked.length, 6);
-});
-
-test("an alert goes out when an account stops fitting and when it fits again, not each time between", async (t) => {
-  let relay = "right";
-  const { alerts, checks, later } = await scheduled(t, ({ account }) => (account === "relay/k" ? relay : "right"));
-  const next = async (answer) => {
-    relay = answer;
-    later(6);
-    await checks.tick();
-    return alerts.length;
-  };
-  assert.equal(await next("right"), 0);
-  assert.equal(await next("wrong"), 1);
-  assert.equal(await next("wrong"), 1);
-  assert.equal(await next("right"), 2);
-  assert.match(alerts[0][0].title, /1 项不符/);
-  assert.match(alerts[0][0].text, /^relay · k：claude-opus-5\.5 的回答像/);
-  assert.match(alerts[1][0].text, /恢复相符$/);
-  assert.equal(alerts[0][1].webhook, "https://hooks.example.com/services/secret-1234");
-});
-
-test("a scheduled check that cannot begin says why and is tried again in an hour", async (t) => {
-  const { magpie, checks, later } = await scheduled(t, () => "right");
-  const { accountModels } = magpie;
-  magpie.accountModels = async () => {
-    throw new Error("magpie is not running");
-  };
-  later(6);
-  await checks.tick();
-  magpie.accountModels = accountModels;
-  const { schedule } = await checks.answer();
-  assert.deepEqual([schedule.error, schedule.nextAt], ["magpie is not running", "2026-12-29T07:00:00.000Z"]);
-  later(1);
-  await checks.tick();
-  assert.deepEqual([magpie.asked.length, (await checks.answer()).schedule.error], [6, ""]);
-});
-
-test("a schedule keeps its address when it is saved with the hidden one, and takes no other interval", async (t) => {
-  const { alerts, checks } = await scheduled(t, () => "right");
-  const { webhook } = (await checks.answer()).schedule;
-  await checks.testAlert({ notify: false, webhook });
-  assert.equal(alerts[0][1].webhook, "https://hooks.example.com/services/secret-1234");
-  assert.throws(() => checks.setSchedule(on(), 1, { notify: false, webhook: "" }), { status: 400 });
-  assert.throws(() => checks.setSchedule(on(), 24, { notify: false, webhook: "file:///etc/passwd" }), /http/);
-  await assert.rejects(checks.testAlert({ notify: false, webhook: "" }), { status: 400 });
-});
-
 test("an account is named on Overview while its newest check does not fit", async () => {
   let reply = "wrong";
   const { checks } = await checked(() => reply, { efforts: ["low"] });
@@ -641,35 +547,6 @@ test("an account is named on Overview while its newest check does not fit", asyn
   await checks.start(on({ efforts: ["low"] }));
   await ended(checks);
   assert.deepEqual(checks.unfit(), []);
-});
-
-test("an alert is written as the service behind the address reads it, without the names of mail accounts", async (t) => {
-  const alert = { title: "T", text: "x" };
-  assert.deepEqual(messageFor("https://discord.com/api/webhooks/1/a", alert), { content: "T\nx" });
-  assert.deepEqual(messageFor("https://open.feishu.cn/open-apis/bot/v2/hook/a", alert), {
-    msg_type: "text",
-    content: { text: "T\nx" },
-  });
-  assert.deepEqual(messageFor("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=a", alert), {
-    msgtype: "text",
-    text: { content: "T\nx" },
-  });
-  const got = [];
-  let answer = "{}";
-  const server = http.createServer((rq, res) => {
-    let body = "";
-    rq.on("data", (d) => (body += d)).on("end", () => {
-      got.push(JSON.parse(body));
-      res.end(answer);
-    });
-  });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  t.after(() => server.close());
-  const to = { notify: false, webhook: `http://127.0.0.1:${server.address().port}/hook` };
-  await sendAlert({ title: "T", text: "ChatGPT · someone@example.com: m" }, to);
-  assert.equal(got[0].body, "ChatGPT · so***@example.com: m");
-  answer = '{"errcode":310000,"errmsg":"keywords not in content"}';
-  await assert.rejects(sendAlert(alert, to), /keywords not in content/);
 });
 
 test("the AI reads the newest check of each account, by the name the page shows", async () => {
@@ -767,16 +644,6 @@ test("a round added is recorded apart from those before it", async () => {
   await checks.more(c.id);
   assert.equal((await ended(checks)).checks[0].recorded.requests, 6);
   assert.equal(new Set(asked.flat()).size, 2);
-});
-
-test("an alert of many changes names the first and counts the rest", () => {
-  const checks = Array.from({ length: 30 }, (_, i) => ({
-    model: `m${i}`,
-    account: "a/1",
-    reading: { verdict: "differs", candidates: [{ name: "x" }] },
-  }));
-  const lines = alertOf(checks).text.split("\n");
-  assert.deepEqual([lines.length, lines.at(-1)], [13, "另有 18 项"]);
 });
 
 /** How often relay/k was asked, and its checks, when each of its requests fails with `e`; claude/1 answers. */

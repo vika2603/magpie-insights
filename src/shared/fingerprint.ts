@@ -115,8 +115,6 @@ export interface Check {
   id: string;
   run: string;
   at: string;
-  /** It ran by itself, as the reader scheduled it. */
-  scheduled?: true;
   detector: string;
   model: string;
   asked: string;
@@ -158,23 +156,6 @@ export interface ToCheck {
   rounds?: number;
   parallel?: number;
   api?: boolean;
-  scheduled?: true;
-}
-
-/** How often a check may run by itself. */
-export const EVERY_HOURS = [6, 12, 24, 168];
-
-/** The check that runs by itself, once the reader set one. */
-export interface ScheduledCheck {
-  everyHours: number;
-  models: string[];
-  accounts: number;
-  notify: boolean;
-  /** Where alerts go besides, without the part that lets others send there; "" for nowhere. */
-  webhook: string;
-  nextAt: string;
-  lastAt: string | null;
-  error: string;
 }
 
 /** An account whose newest checks say that it answers with other models than those asked for. */
@@ -199,9 +180,6 @@ export interface ChecksAnswer extends LiveChecks {
   accounts: AccountToCheck[];
   models: ModelToCheck[];
   habits: Record<string, number[]>;
-  schedule: ScheduledCheck | null;
-  /** Whether this computer can show a notification. */
-  canNotify: boolean;
 }
 
 export const spelled = (model: string): string =>

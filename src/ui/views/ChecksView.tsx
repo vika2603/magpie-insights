@@ -12,10 +12,12 @@ import {
   USUAL_PARALLEL,
   waysFor,
 } from "../../shared/fingerprint";
+import { fmtTokens } from "../../shared/format";
 import { t } from "../../shared/i18n";
 import type { LoadedPage } from "../../shared/types";
 import { type Column, canAsk } from "../checkCells";
 import { Card } from "../components/Primitives";
+import { fmtCount } from "../format";
 import { usePoll } from "../poll";
 import "../styles/checks.css";
 import { call, failureMessage, mode, pageToken } from "../transport";
@@ -24,7 +26,6 @@ import type { ShowToast } from "../useToast";
 import { CheckAccounts } from "./CheckAccounts";
 import { CheckModels } from "./CheckModels";
 import { CheckResults } from "./CheckResults";
-import { type CheckCost, CheckSchedule, costText, type ScheduleChoice, ScheduleLine } from "./CheckSchedule";
 import { CheckReference, CheckSettings, CheckWays, type HowToCheck } from "./CheckSettings";
 import { outcomeOf, worstOf } from "./CheckTile";
 import { PastChecks } from "./PastChecks";
@@ -38,17 +39,15 @@ const MANY_REQUESTS = 20;
 /** A run of more requests has its cost stand out. */
 const PLENTY = 500;
 
-type Act =
-  | "start"
-  | "stop"
-  | "download"
-  | "more"
-  | "client"
-  | "schedule"
-  | "unschedule"
-  | "alert"
-  | "delete"
-  | "restore";
+type Act = "start" | "stop" | "download" | "more" | "client" | "delete" | "restore";
+
+/** What a check takes, from its fewest rounds to its most; `tokens` a request's, 0 when unknown. */
+function costText(requests: readonly [number, number], tokens: number): string {
+  const range = (text: (n: number) => string): string => [...new Set(requests.map(text))].join("–");
+  const n = range(fmtCount);
+  if (!tokens) return t("{n} requests", { n });
+  return t("{n} requests · about {tokens} tokens", { n, tokens: range((x) => fmtTokens(x * tokens)) });
+}
 
 /** The outcomes a chip has a dot for. */
 const SAYING = new Set(["running", "match", "differs", "suspect", "failed"]);
@@ -101,7 +100,6 @@ function useChecks(given: ChecksAnswer, onGo: (c: UrlChanges) => void, onNotice:
     setBusy(act);
     try {
       setAnswer(await call<ChecksAnswer>("model-check", {}, { body }));
-      if (act === "alert") onNotice(t("Alert sent"));
       if (act === "delete")
         onNotice(t("Past checks deleted"), { label: t("Undo"), run: () => void run("restore") }, UNDO_MS);
     } catch (e) {
@@ -190,24 +188,18 @@ export function ChecksView({
       0,
     );
   const tokens = tokensEach(checks, by, picked);
-  const costOf = (rounds: number): CheckCost => {
-    const each = detector?.requests ?? 0;
-    return { requests: [each * roundsOf(rounds || 1), each * roundsOf(rounds || AUTO_MOST)], tokens };
-  };
-  const what = (): Record<string, string> => ({
-    checkBy: by,
-    checkTargets: targets.map((m) => [m.model, trusted?.pin ?? "", ...m.pins].join("\t")).join("\n"),
-    checkEfforts: efforts.map((x) => x || "default").join(","),
-    checkSpeeds: how.speeds.map((x) => (x ? "fast" : "default")).join(","),
-    checkRounds: String(how.rounds),
-    checkParallel: String(how.parallel),
-    ...(how.api ? { checkVia: "api" } : {}),
-  });
-  const start = () => void run("start", what());
-  const alerts = ({ notify, webhook }: ScheduleChoice) => ({
-    checkNotify: notify ? "1" : "",
-    checkWebhook: webhook,
-  });
+  const each = detector?.requests ?? 0;
+  const requests = [each * roundsOf(how.rounds || 1), each * roundsOf(how.rounds || AUTO_MOST)] as const;
+  const start = () =>
+    void run("start", {
+      checkBy: by,
+      checkTargets: targets.map((m) => [m.model, trusted?.pin ?? "", ...m.pins].join("\t")).join("\n"),
+      checkEfforts: efforts.map((x) => x || "default").join(","),
+      checkSpeeds: how.speeds.map((x) => (x ? "fast" : "default")).join(","),
+      checkRounds: String(how.rounds),
+      checkParallel: String(how.parallel),
+      ...(how.api ? { checkVia: "api" } : {}),
+    });
   let go = t("Check");
   if (busy === "start") go = noLibrary ? t("Downloading…") : t("Starting…");
 
@@ -290,25 +282,11 @@ export function ChecksView({
                 {go}
               </button>
             )}
-            <CheckSchedule
-              schedule={answer.schedule}
-              canNotify={answer.canNotify}
-              models={targets.map((m) => m.model)}
-              accounts={new Set(targets.flatMap((m) => m.pins)).size}
-              cost={costOf(AUTO_ROUNDS)}
-              busy={busy !== ""}
-              onSave={(x) => void run("schedule", { ...what(), ...alerts(x), checkEvery: String(x.every) })}
-              onTest={(x) => void run("alert", alerts(x))}
-              onClear={() => void run("unschedule")}
-            />
             {!running && (
-              <span className={costOf(how.rounds).requests[1] > PLENTY ? "ck-note much" : "ck-note"}>
-                {costText(costOf(how.rounds))}
-              </span>
+              <span className={requests[1] > PLENTY ? "ck-note much" : "ck-note"}>{costText(requests, tokens)}</span>
             )}
           </div>
         </div>
-        {answer.schedule && <ScheduleLine schedule={answer.schedule} />}
       </Card>
       {chosen.length > 0 && (
         <CheckResults

@@ -786,35 +786,6 @@ button.ck-cell:hover {
   height: 36px;
   font-size: 13.5px;
 }
-.ck-schedule {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-.ck-schedule.on {
-  border-color: var(--accent);
-  color: var(--accent-ink);
-}
-.ck-scheduled {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
-}
-.ck-scheduled svg {
-  flex: none;
-  color: var(--accent);
-}
-.ck-acts {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.ck-acts .text {
-  margin-right: auto;
-}
 .ck-library {
   display: flex;
   align-items: center;

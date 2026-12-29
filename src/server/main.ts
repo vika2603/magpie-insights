@@ -109,7 +109,7 @@ function main(): void {
   let review = makeReview(eff.url);
   const detectors = [new Dubias(path.join(cacheDir(), "dubias.bin")), new OneWord()];
   const makeChecks = (targetUrl: string): FingerprintChecks => {
-    const made = new FingerprintChecks({
+    return new FingerprintChecks({
       file: `${cachePath(targetUrl, "model-checks")}.json`,
       magpie,
       detectors,
@@ -117,8 +117,6 @@ function main(): void {
       recorded: (sessions, since, account) => recordedOf(ledger, sessions, since, account),
       clients: (named) => new Clients({ folder: path.join(cacheDir(), "model-check"), named }),
     });
-    made.watch();
-    return made;
   };
   let checks = makeChecks(eff.url);
   const server = createServer({

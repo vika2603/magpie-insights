@@ -1156,16 +1156,13 @@ export function createOps(options: OpsOptions): Ops {
     // Starts or stops a check, adds a round to one, or downloads a detector's library: requests the reader asked for.
     check: async (input) => {
       const act = arg(input, "checkAct");
-      const alerts = { notify: arg(input, "checkNotify") === "1", webhook: arg(input, "checkWebhook") };
       try {
         if (act === "stop") checks.stop();
         else if (act === "download") await checks.download(arg(input, "checkBy"));
         else if (act === "more") await checks.more(arg(input, "checkId"));
         else if (act === "client") await checks.nameClient(arg(input, "checkClient"), arg(input, "checkPath"));
-        else if (act === "unschedule") checks.clearSchedule();
         else if (act === "delete") checks.delete(arg(input, "checkRun"));
         else if (act === "restore") checks.restore();
-        else if (act === "alert") await checks.testAlert(alerts);
         else {
           const what: ToCheck = {
             detector: arg(input, "checkBy"),
@@ -1187,8 +1184,7 @@ export function createOps(options: OpsOptions): Ops {
             parallel: Number(arg(input, "checkParallel")) || undefined,
             api: arg(input, "checkVia") === "api",
           };
-          if (act === "schedule") checks.setSchedule(what, Number(arg(input, "checkEvery")), alerts);
-          else await checks.start(what);
+          await checks.start(what);
         }
         return ok(await checks.answer());
       } catch (e) {
