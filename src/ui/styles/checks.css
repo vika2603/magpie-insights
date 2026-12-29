@@ -19,8 +19,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Models: the most used as chips */
-.ck-models {
+/* Models, the most used of them, and accounts as chips */
+.ck-models,
+.ck-accounts {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -45,6 +46,12 @@
     border-color 0.15s,
     color 0.15s,
     transform 0.15s var(--ease);
+}
+.ck-chip > span {
+  overflow: hidden;
+  max-width: 260px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ck-chip:hover {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
@@ -626,7 +633,8 @@
   .ck-top > .ck-models {
     order: 2;
   }
-  .ck-models {
+  .ck-models,
+  .ck-accounts {
     position: relative;
     flex-wrap: nowrap;
     margin: 0 -12px;

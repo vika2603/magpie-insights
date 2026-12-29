@@ -18,7 +18,8 @@ const open = async (width = 1316) => {
   await goto(`http://127.0.0.1:${pluginPort}/?view=checks&lang=en&theme=light`);
   await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ck-tile"))`));
 };
-const chosen = () => evalIn<string[]>(`[...document.querySelectorAll(".ck-chip.on")].map((x) => x.textContent)`);
+const chosen = () =>
+  evalIn<string[]>(`[...document.querySelectorAll(".ck-models .ck-chip.on")].map((x) => x.textContent)`);
 
 export function registerChecksTests(): void {
   test("model checks: a model and the accounts in use are picked from the start, one click checks them, and the result stays on the account's tile and among the past checks", async () => {
@@ -62,10 +63,10 @@ export function registerChecksTests(): void {
     clearErrors();
     await open();
     const chips = () =>
-      evalIn<string[]>(`[...document.querySelectorAll(".ck-chip:not(.more)")].map((x) => x.textContent)`);
+      evalIn<string[]>(`[...document.querySelectorAll(".ck-models .ck-chip:not(.more)")].map((x) => x.textContent)`);
     const before = await chips();
     assert.ok(!before.includes("qwen4-max"), `${before}`);
-    await evalIn(`document.querySelector(".ck-chip.more").click()`);
+    await evalIn(`document.querySelector(".ck-models .ck-chip.more").click()`);
     await waitFor(() => evalIn<boolean>(`document.activeElement?.type === "search"`));
     await cdp.send("Input.insertText", { text: "qwen4" }, pageSession);
     await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-all [role=option]").length === 1`));
@@ -102,14 +103,39 @@ export function registerChecksTests(): void {
     assert.deepEqual([...pageErrors, ...consoleErrors], []);
   });
 
+  test("model checks: an account picked is the only one checked, until it is let go", async () => {
+    clearErrors();
+    await open();
+    const tiles = () =>
+      evalIn(`[...document.querySelectorAll(".ck-tile")].map((x) => [
+        x.querySelector(".ck-who .ck-note").textContent.split(" · ")[0],
+        x.querySelector("input").checked,
+      ])`);
+    const click = (i: number) => evalIn(`document.querySelectorAll(".ck-accounts .ck-chip")[${i}].click()`);
+    const pressed = () =>
+      evalIn(`[...document.querySelectorAll(".ck-accounts .ck-chip")].map((x) => x.getAttribute("aria-pressed"))`);
+    const all = [
+      ["Relay", true],
+      ["Claude", false],
+    ];
+    assert.deepEqual([await pressed(), await tiles()], [["true", "false", "false"], all]);
+    await click(2);
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-tile").length === 1`));
+    assert.deepEqual([await pressed(), await tiles()], [["false", "false", "true"], [["Claude", true]]]);
+    await click(2);
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-tile").length === 2`));
+    assert.deepEqual([await pressed(), await tiles()], [["true", "false", "false"], all]);
+    assert.deepEqual([...pageErrors, ...consoleErrors], []);
+  });
+
   test("model checks on a phone: the page does not scroll sideways, and the strip of models shows the one picked", async () => {
     clearErrors();
     await open(390);
-    await evalIn(`[...document.querySelectorAll(".ck-chip:not(.more)")].at(-1).click()`);
+    await evalIn(`[...document.querySelectorAll(".ck-models .ck-chip:not(.more)")].at(-1).click()`);
     const seen = await waitFor(() =>
       evalIn<{ left: number; right: number } | null>(`(() => {
         const strip = document.querySelector(".ck-models").getBoundingClientRect();
-        const on = [...document.querySelectorAll(".ck-chip.on")].at(-1).getBoundingClientRect();
+        const on = [...document.querySelectorAll(".ck-models .ck-chip.on")].at(-1).getBoundingClientRect();
         return on.left >= strip.left && on.right <= strip.right ? { left: on.left, right: on.right } : null;
       })()`),
     );
