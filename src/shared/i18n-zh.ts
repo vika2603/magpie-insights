@@ -3186,4 +3186,5 @@ export const ZH: Record<string, string> = {
   "{n} {n:request|requests} went to another account": "{n} 个请求走了别的账号",
   "Speed served: {tier}": "实际档位：{tier}",
   "Cannot download the reference library. Check the network and try again.": "参考库下载失败，请检查网络后重试",
+  "and {n} more": "另有 {n} 项",
 };

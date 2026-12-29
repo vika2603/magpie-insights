@@ -32,7 +32,7 @@ import {
 import { fmtClock } from "../../shared/format.ts";
 import { msg } from "../../shared/i18n.ts";
 import { ApiError, FAST_TIER, type Magpie, TextError } from "../magpie.ts";
-import { debugFallback, safeErrorMessage } from "../util.ts";
+import { debugFallback, debugLog, safeErrorMessage } from "../util.ts";
 import { type AlertTo, canNotify, type sendAlert } from "./alert.ts";
 import { type ClientAnswer, type Clients, claudeSignIn } from "./clients.ts";
 import type { Answer, Detector, Question } from "./detector.ts";
@@ -249,9 +249,11 @@ export class FingerprintChecks {
     if (!this.stopper) await this.schedule.tick();
   }
 
-  close(): void {
+  /** Resolves once the check under way, if any, has ended. */
+  close(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     this.stop();
+    return this.ending;
   }
 
   setSchedule(what: ToCheck, everyHours: number, to: AlertTo): void {
@@ -499,10 +501,11 @@ export class FingerprintChecks {
       this.ending = Promise.all(
         inTurns(checks).map((c) => inTurn(() => this.check(c, run, auto)).then(() => this.finish(c, run))),
       )
-        .then(() => {})
-        .finally(() => {
+        .then(() => {}, debugFallback("run model checks", undefined))
+        .then(() => {
           this.stopper = null;
           this.hearing.clear();
+          for (const c of checks) if (c.state === "running") this.end(c, true);
           this.save();
         });
     } catch (e) {
@@ -613,6 +616,7 @@ export class FingerprintChecks {
   ): Promise<Answer[]> {
     const send = sendFor(check);
     const answers: Answer[] = [];
+    const session = `model-check-${crypto.randomUUID()}`;
     const own = account === check.account;
     /** Asked with Claude Code's own sign-in, past magpie. */
     const direct = check.via === "claude" && signedIn.has(account);
@@ -647,11 +651,12 @@ export class FingerprintChecks {
       const full = new AbortController();
       let heard = "";
       try {
-        const { text, tokens, session } = await this.send(
+        const answered = await this.send(
           check,
           question,
           model,
           account,
+          session,
           direct,
           AbortSignal.any([signal, late.signal, full.signal]),
           (d) => {
@@ -663,7 +668,9 @@ export class FingerprintChecks {
           if (!full.signal.aborted || signal.aborted) throw e;
           return { text: heard, tokens: 0, session: "" };
         });
-        if (own && session && !direct) sessions.set(check.id, (sessions.get(check.id) ?? new Set()).add(session));
+        const { text, tokens } = answered;
+        if (own && answered.session && !direct)
+          sessions.set(check.id, (sessions.get(check.id) ?? new Set()).add(answered.session));
         failures = 0;
         slowest = Math.max(slowest ?? 0, Date.now() - began);
         round.tokens += tokens;
@@ -679,7 +686,7 @@ export class FingerprintChecks {
         const met = limited && (resting.get(account)?.since ?? 0) >= began;
         if (!met) failures += 1;
         if (limited && !met) {
-          const ends = this.limitOf(e, model, account, check.via !== "api", signal);
+          const ends = this.limitOf(e, model, account, check.via !== "api" && !direct, signal);
           resting.set(account, { since: Date.now(), ends });
           failure = (await ends).why;
         }
@@ -730,13 +737,13 @@ export class FingerprintChecks {
     question: Question,
     model: string,
     account: string,
+    session: string,
     own: boolean,
     signal: AbortSignal,
     onDelta: (text: string) => void,
   ): Promise<ClientAnswer> {
     const { effort, fast, via } = check;
     if (via === "api" || !this.clients) {
-      const session = `model-check-${check.id}`;
       const { text, usage } = await this.magpie.chatStream({
         model,
         account,
@@ -782,9 +789,14 @@ export class FingerprintChecks {
 
   private save(): void {
     if (!this.file) return;
-    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ ...this.kept, schedule: this.schedule.kept }), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+      const tmp = `${this.file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ ...this.kept, schedule: this.schedule.kept }), { mode: 0o600 });
+      fs.renameSync(tmp, this.file);
+    } catch (e) {
+      // The checks go on, and are kept while the service runs.
+      debugLog("save the model checks", e);
+    }
   }
 }

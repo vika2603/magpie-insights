@@ -19,6 +19,8 @@ import { type Alert, type AlertTo, canNotify, sendAlert } from "./alert.ts";
 
 /** The wait after a check that could not begin. */
 const AGAIN_MS = HOUR;
+/** WeCom takes 2,048 bytes and Discord 2,000 characters. */
+const MAX_LINES = 12;
 
 export interface KeptSchedule extends AlertTo {
   what: ToCheck;
@@ -46,7 +48,7 @@ export function changesOf(checks: readonly Check[], before: readonly Check[]): C
 }
 
 export function alertOf(changes: readonly Check[]): Alert {
-  const lines = changes.map((c) => {
+  const all = changes.map((c) => {
     const who = c.owner ? `${c.owner.provider} · ${c.owner.name}` : c.account;
     const like = likeOf(c);
     return verdictOf(c) === "differs"
@@ -57,7 +59,12 @@ export function alertOf(changes: readonly Check[]): Alert {
   const title = n
     ? t("Model checks: {n} {n:does|do} not fit", { n })
     : t("Model checks: {n} {n:fits|fit} again", { n: changes.length });
-  return { title, text: [...new Set(lines)].join("\n") };
+  const lines = [...new Set(all)];
+  const more = lines.length - MAX_LINES;
+  return {
+    title,
+    text: [...lines.slice(0, MAX_LINES), ...(more > 0 ? [t("and {n} more", { n: more })] : [])].join("\n"),
+  };
 }
 
 /** An address without what lets others send to it. */

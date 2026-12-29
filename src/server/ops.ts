@@ -553,8 +553,11 @@ export function createOps(options: OpsOptions): Ops {
       if (!unfit.length) return review.overview(d);
       const listed = magpie.latest<AccountsResponse>("accounts")?.data ?? [];
       const idOf = (a: AccountRecord) => `${a.provider}/${(a.kind !== "key" && a.user) || a.id}`;
-      const off = new Set(listed.filter((a) => a.on === false).map(idOf));
-      return review.overview({ ...d, needs: [...unfitNeeds(unfit.filter((a) => !off.has(a.id))), ...d.needs] });
+      const used = new Set(listed.filter((a) => a.on !== false).map(idOf));
+      return review.overview({
+        ...d,
+        needs: [...unfitNeeds(unfit.filter((a) => !listed.length || used.has(a.id))), ...d.needs],
+      });
     }
     return view === "anomalies" ? review.failures(data as FailuresData) : data;
   };

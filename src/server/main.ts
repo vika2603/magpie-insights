@@ -144,7 +144,7 @@ function main(): void {
       keepHistoryOf(next.url);
       review.stop();
       review = makeReview(next.url);
-      checks.close();
+      void checks.close();
       checks = makeChecks(next.url);
       return { ledger, aiStore, review, checks };
     },
@@ -157,7 +157,7 @@ function main(): void {
     // The rows synced since the last save are written, so the next start reads less of magpie, and
     // threads saved while running are shown as interrupted after it. The process exits once both
     // are written, or after EXIT_MS, as the host may not wait for it.
-    const saved = Promise.allSettled([ledger.close(Date.now() + CLOSE_MS), aiStore.flush()]);
+    const saved = Promise.allSettled([ledger.close(Date.now() + CLOSE_MS), aiStore.flush(), checks.close()]);
     const exit = (): void => void saved.finally(() => process.exit(code));
     server.close(exit);
     // SSE and streamed HTML responses would keep close() waiting.

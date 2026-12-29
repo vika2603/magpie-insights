@@ -11,6 +11,7 @@ import { FingerprintChecks as Checks, together } from "../src/server/fingerprint
 import { verdictOf } from "../src/server/fingerprint/dubias.ts";
 import { divergence, OneWord } from "../src/server/fingerprint/oneWord.ts";
 import { recordedOf } from "../src/server/fingerprint/recorded.ts";
+import { alertOf } from "../src/server/fingerprint/schedule.ts";
 import { modelUses } from "../src/server/fingerprint/uses.ts";
 import { withLang } from "../src/server/lang.ts";
 import { ApiError, Magpie } from "../src/server/magpie.ts";
@@ -732,4 +733,48 @@ test("a check's records are found by their sessions, failed tries and other sess
     elsewhere: 1,
   });
   assert.equal(polls, 1);
+});
+
+test("a check goes on and ends where it cannot be saved, and a shutdown ends one under way", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "insights-unsaved-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "file"), "");
+  const make = (reply) =>
+    new FingerprintChecks({
+      file: path.join(dir, "file", "checks.json"),
+      magpie: stubMagpie(reply),
+      detectors: [detector()],
+    });
+  const checks = make(() => "right");
+  await checks.start(on({ rounds: 1 }));
+  assert.equal((await ended(checks)).checks[0].reading.verdict, "match");
+  const going = make(silent);
+  await going.start(on({ rounds: 1 }));
+  await going.close();
+  const { checks: made, running } = await going.answer();
+  assert.deepEqual([made[0].state, running], ["stopped", false]);
+});
+
+test("a round added is recorded apart from those before it", async () => {
+  const asked = [];
+  const recorded = async (sessions) => {
+    asked.push([...sessions]);
+    return { requests: 3, others: {}, tiers: {}, elsewhere: 0 };
+  };
+  const checks = new FingerprintChecks({ magpie: stubMagpie(() => "right"), detectors: [detector()], recorded });
+  await checks.start(on({ rounds: 1 }));
+  const [c] = (await ended(checks)).checks;
+  await checks.more(c.id);
+  assert.equal((await ended(checks)).checks[0].recorded.requests, 6);
+  assert.equal(new Set(asked.flat()).size, 2);
+});
+
+test("an alert of many changes names the first and counts the rest", () => {
+  const checks = Array.from({ length: 30 }, (_, i) => ({
+    model: `m${i}`,
+    account: "a/1",
+    reading: { verdict: "differs", candidates: [{ name: "x" }] },
+  }));
+  const lines = alertOf(checks).text.split("\n");
+  assert.deepEqual([lines.length, lines.at(-1)], [13, "另有 18 项"]);
 });
