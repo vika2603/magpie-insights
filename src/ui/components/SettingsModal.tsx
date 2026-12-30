@@ -1,13 +1,14 @@
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
-import type {
-  ConfigPublicView,
-  ConfigSource,
-  SettingsFetchResponse,
-  SettingsSaveResponse,
-  SettingsTestResponse,
-  TestChecks,
+import {
+  type ConfigPublicView,
+  type ConfigSource,
+  KEEP_SIZES,
+  type SettingsFetchResponse,
+  type SettingsSaveResponse,
+  type SettingsTestResponse,
+  type TestChecks,
 } from "../../shared/types";
 import { callMagpie, magpieOrigin } from "../magpieBridge";
 import { call, HttpError, mode } from "../transport";
@@ -21,6 +22,12 @@ function SourceLabel({ src }: { src: ConfigSource | undefined }) {
   return (
     <span className="cfg-source">{src === "file" ? t("Set on this page") : t("Set in magpie's plugin options")}</span>
   );
+}
+
+/** How much is kept of sessions, or that a save with none picked deletes it. */
+function keptText(bytes: number, keepGb: number): string {
+  const size = bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.ceil(bytes / 1024 ** 2)} MB`;
+  return keepGb ? t("{size} kept now.", { size }) : t("Saving deletes the {size} kept.", { size });
 }
 
 /** This plugin's npm name, by which magpie opens its sheet. */
@@ -232,6 +239,8 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
   const [showConversation, setShowConversation] = useState(true);
   const [autoCompact, setAutoCompact] = useState(true);
   const [webTools, setWebTools] = useState(false);
+  const [keepGb, setKeepGb] = useState(0);
+  const [kept, setKept] = useState<SettingsFetchResponse["kept"]>();
   const [review, setReview] = useState(false);
   const [reviewModel, setReviewModel] = useState("");
 
@@ -270,6 +279,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
       setShowConversation(initCfg.showConversation !== false);
       setAutoCompact(initCfg.autoCompact !== false);
       setWebTools(initCfg.webTools === true);
+      setKeepGb(initCfg.keepGb || 0);
       setReview(initCfg.review === true);
       setReviewModel(initCfg.reviewModel || "");
     }
@@ -297,6 +307,8 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
       setShowConversation(data.config.showConversation !== false);
       setAutoCompact(data.config.autoCompact !== false);
       setWebTools(data.config.webTools === true);
+      setKeepGb(data.config.keepGb || 0);
+      setKept(data.kept);
       setReview(data.config.review === true);
       setReviewModel(data.config.reviewModel || "");
     } catch (e) {
@@ -391,6 +403,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
         webTools,
         review,
         reviewModel,
+        keepGb,
         key: keySet ? keyInput.trim() : (current.key ?? ""),
         savedAt: now,
         ...(keySet ? { keySavedAt: now } : {}),
@@ -433,6 +446,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             webTools,
             review,
             reviewModel,
+            keepGb,
           },
         },
       );
@@ -668,6 +682,38 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
             )}
           </p>
         </div>
+
+        {!urlInput.trim() && (
+          <div className="cfg-field">
+            <div className="cfg-label-row">
+              <span className="cfg-label" id="cfg-keep">
+                {t("Keep tool results and pictures of sessions")}
+              </span>
+              <SourceLabel src={config?.source.keep} />
+            </div>
+            <div className="cfg-sizes" role="radiogroup" aria-labelledby="cfg-keep">
+              {[0, ...KEEP_SIZES].map((n) => (
+                <label key={n} className={n === keepGb ? "on" : undefined}>
+                  <input
+                    type="radio"
+                    name="keep"
+                    checked={n === keepGb}
+                    onChange={() => setKeepGb(n)}
+                    disabled={loading || saving}
+                  />
+                  {n ? `${n} GB` : t("Don't keep")}
+                </label>
+              ))}
+            </div>
+            <p className="cfg-help">
+              {t(
+                "magpie has them only until its request archive is full. Kept here, on this computer, a session read later still shows them; once full, the oldest go first.",
+              )}
+              {kept && !kept.archived && ` ${t('For this, turn on "Request archive" in magpie.')}`}
+              {kept !== undefined && kept.bytes > 0 && ` ${keptText(kept.bytes, keepGb)}`}
+            </p>
+          </div>
+        )}
 
         <div className="cfg-field">
           <div className="cfg-label-row">

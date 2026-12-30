@@ -35,7 +35,12 @@ export interface ConfigValues {
   review: string;
   /** The model it asks; empty for the assistant's. */
   reviewModel: string;
+  /** How many GB of what sessions had may be kept (KEEP_SIZES); empty for none. */
+  keep: string;
 }
+
+/** The sizes offered for what is kept of sessions, GB. */
+export const KEEP_SIZES = [1, 5, 20] as const;
 
 /** Body of a settings save. An empty `key` keeps the stored key; `clearKey` removes it. */
 export interface ConfigPatch {
@@ -48,6 +53,7 @@ export interface ConfigPatch {
   webTools?: boolean;
   review?: boolean;
   reviewModel?: string;
+  keepGb?: number;
 }
 
 /** Settings as shown to the page; the key itself is never included. */
@@ -65,6 +71,8 @@ export interface ConfigPublicView {
   /** The setting "Have the AI judge errors and events by itself", and the model it asks. */
   review: boolean;
   reviewModel: string;
+  /** The setting "Keep tool results and pictures of sessions", GB; 0 for none. */
+  keepGb: number;
   source: Record<keyof ConfigValues, ConfigSource>;
   configPath: string;
 }
@@ -75,6 +83,8 @@ export interface SettingsFetchResponse {
   models: string[];
   localAddr: string;
   canWrite: boolean;
+  /** The bytes kept of sessions, and whether magpie's request archive, which they are taken from, is on. */
+  kept?: { bytes: number; archived: boolean };
 }
 
 /** What a settings test found at the address and with the key it was given. */

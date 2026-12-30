@@ -58,7 +58,7 @@ import {
 } from "./ai/index.ts";
 import type { Started, TurnContext } from "./ai/turn.ts";
 import { AnalysisTabStore } from "./analysisTabs.ts";
-import { requestContent } from "./archive.ts";
+import { archiveOn, requestContent } from "./archive.ts";
 import type { ViewState } from "./build.ts";
 import { build, ledgerSpans } from "./build.ts";
 import { cacheLoss } from "./cacheLoss.ts";
@@ -82,6 +82,7 @@ import { createAskedReader } from "./sessions/asked.ts";
 import { createLaunches } from "./sessions/launched.ts";
 import { createMagpieSessions } from "./sessions/magpie.ts";
 import { createNamer, type Ids } from "./sessions/names.ts";
+import { SessionStore } from "./sessions/store.ts";
 import { headOf, sessionTurns } from "./sessions/turns.ts";
 import { UnnamedTalks } from "./sessions/unnamed.ts";
 import { createSessionReader, defaultSessionSources, type SessionSources } from "./sessions.ts";
@@ -396,6 +397,7 @@ export function createOps(options: OpsOptions): Ops {
           webTools: false,
           review: false,
           reviewModel: "",
+          keepGb: 0,
           source: {
             url: "none",
             key: "none",
@@ -405,6 +407,7 @@ export function createOps(options: OpsOptions): Ops {
             webTools: "none",
             review: "none",
             reviewModel: "none",
+            keep: "none",
           },
           configPath: "",
         };
@@ -427,7 +430,25 @@ export function createOps(options: OpsOptions): Ops {
   const launches = createLaunches({ ledger: () => ledger, magpie, showText, index, settingsFile });
   const sessionsSource = { sessions, showText, chatTitle, asked: createAskedReader(), talks, launches };
   const name = (ids: Ids): boolean => namer.want(ids);
-  const readSession = createSessionReader({ magpie, ledger: () => ledger, sources, index, name, ...sessionsSource });
+  const store = sources.kept
+    ? new SessionStore({
+        dir: sources.kept,
+        archive: sources.archive,
+        ledger: () => ledger,
+        may: () => showText() && !magpie.remote,
+        limit: () => Number(configStore?.effective().keep) * 1024 ** 3 || 0,
+      })
+    : null;
+  store?.start();
+  const readSession = createSessionReader({
+    magpie,
+    ledger: () => ledger,
+    sources,
+    store,
+    index,
+    name,
+    ...sessionsSource,
+  });
   const namer = createNamer({
     ledger: () => ledger,
     magpie,
@@ -1069,6 +1090,9 @@ export function createOps(options: OpsOptions): Ops {
         models: await listModels(magpie),
         localAddr: magpie.localAddr,
         canWrite: canWrite(),
+        ...(store && !magpie.remote
+          ? { kept: { bytes: await store.used(), archived: await archiveOn(settingsFile) } }
+          : {}),
       } satisfies SettingsFetchResponse),
 
     "test-settings": async ({ body = {} }) => {
@@ -1137,7 +1161,9 @@ export function createOps(options: OpsOptions): Ops {
           webTools: typeof body.webTools === "boolean" ? body.webTools : undefined,
           review: typeof body.review === "boolean" ? body.review : undefined,
           reviewModel: body.reviewModel === undefined ? undefined : str(body.reviewModel),
+          keepGb: typeof body.keepGb === "number" ? body.keepGb : undefined,
         });
+        void store?.run();
         if (typeof magpie.configure === "function") magpie.configure({ url: eff.url, key: eff.key });
         else magpie.clear?.();
         sessions.refresh();

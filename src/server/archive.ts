@@ -136,6 +136,9 @@ async function whyNone(settingsFile: string): Promise<NoContentReason> {
   }
 }
 
+/** Whether magpie keeps the archive on this computer. */
+export const archiveOn = async (settingsFile: string): Promise<boolean> => (await whyNone(settingsFile)) === "missing";
+
 /** An archived call: what was sent, as it is and parsed, and what came back. */
 export interface ArchivedCall {
   request: Archived;

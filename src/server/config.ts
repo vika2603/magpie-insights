@@ -11,7 +11,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { t } from "../shared/i18n.ts";
-import type { ConfigPatch, ConfigPublicView, ConfigSource, ConfigValues } from "../shared/types.ts";
+import {
+  type ConfigPatch,
+  type ConfigPublicView,
+  type ConfigSource,
+  type ConfigValues,
+  KEEP_SIZES,
+} from "../shared/types.ts";
 
 export function defaultConfigPath(): string {
   if (process.env.MAGPIE_INSIGHTS_CONFIG) return process.env.MAGPIE_INSIGHTS_CONFIG;
@@ -51,6 +57,7 @@ const KEYS = [
   "webTools",
   "review",
   "reviewModel",
+  "keep",
 ] as const satisfies readonly (keyof ConfigValues)[];
 
 /** When the settings form last saved the options through magpie's window: all of them, and the key. */
@@ -58,6 +65,9 @@ export interface FormSaves {
   all: string;
   key: string;
 }
+
+/** A size the settings offer, as they keep it; "" for any other. */
+const keepSize = (v: unknown): string => (KEEP_SIZES.some((n) => String(n) === String(v)) ? String(v) : "");
 
 type Fingerprints = Record<keyof ConfigValues, string> & { savedAt?: string; keySavedAt?: string };
 
@@ -74,6 +84,7 @@ function fingerprints(v: ConfigValues, saves: FormSaves): Fingerprints {
     webTools: digest(v.webTools),
     review: digest(v.review),
     reviewModel: digest(v.reviewModel),
+    keep: digest(v.keep),
     savedAt: saves.all,
     keySavedAt: saves.key,
   };
@@ -108,6 +119,7 @@ export class ConfigStore {
       webTools: defaults.webTools === "on" ? "on" : "",
       review: defaults.review === "on" ? "on" : "",
       reviewModel: String(defaults.reviewModel || "").trim(),
+      keep: keepSize(defaults.keep),
     };
     this.load();
   }
@@ -131,6 +143,7 @@ export class ConfigStore {
     if (typeof src.webTools === "string") next.webTools = src.webTools === "on" ? "on" : "";
     if (typeof src.review === "string") next.review = src.review === "on" ? "on" : "";
     if (typeof src.reviewModel === "string") next.reviewModel = src.reviewModel.trim();
+    if (typeof src.keep === "string") next.keep = keepSize(src.keep);
     const seen = src.optionsSeen as Partial<Fingerprints> | undefined;
     const now = fingerprints(this.defaults, this.formSaves);
     let changed = !seen;
@@ -164,6 +177,7 @@ export class ConfigStore {
       webTools: pick("webTools"),
       review: pick("review"),
       reviewModel: pick("reviewModel"),
+      keep: pick("keep"),
     };
   }
 
@@ -185,6 +199,7 @@ export class ConfigStore {
       webTools: eff.webTools === "on",
       review: eff.review === "on",
       reviewModel: eff.reviewModel,
+      keepGb: Number(eff.keep),
       source: Object.fromEntries(KEYS.map((k) => [k, this.sourceOf(k)])) as Record<keyof ConfigValues, ConfigSource>,
       configPath: this.file || "",
     };
@@ -206,6 +221,7 @@ export class ConfigStore {
     if (patch.webTools !== undefined) next.webTools = patch.webTools ? "on" : "";
     if (patch.review !== undefined) next.review = patch.review ? "on" : "";
     if (patch.reviewModel !== undefined) next.reviewModel = patch.reviewModel.trim().slice(0, 120);
+    if (patch.keepGb !== undefined) next.keep = keepSize(patch.keepGb);
     const hasNewKey = typeof patch.key === "string" && patch.key.trim() !== "";
     // The stored key belongs to the stored address; never carry it over to a different one.
     const urlChanged = patch.url !== undefined && next.url !== prevUrl;

@@ -317,6 +317,7 @@ export function registerFramesTests(): void {
         webTools: false,
         review: false,
         reviewModel: "",
+        keepGb: 0,
         savedAt: first.savedAt,
         keySavedAt: first.savedAt,
       });

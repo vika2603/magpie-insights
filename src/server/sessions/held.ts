@@ -20,6 +20,22 @@ export const keyOf = (text: string): string => saidKey(maskKeys(text.slice(0, KE
 /** What a place in a conversation is told by, short enough to keep many. */
 const hashed = (text: string): string => createHash("sha1").update(text).digest("base64url").slice(0, 16);
 
+/** What tells a picture from others, by what it holds. */
+export const pictureHash = (picture: string): string =>
+  createHash("sha1").update(picture).digest("base64url").slice(0, 20);
+/** The names of pictures, `<where it is>-<pictureHash>`, without where, as two copies have the same ones. */
+const samePictures = (names: readonly string[]): string => names.map((x) => x.slice(x.indexOf("-") + 1)).join();
+
+/** Of an agent's archived requests, oldest first, those that send the conversation as a whole: the newest does. */
+export function wholeCopies<T extends { size: number }>(calls: readonly T[]): T[] {
+  const most = Math.max(0, ...calls.map((x) => x.size));
+  // A small one is a request beside the conversation, such as for a title.
+  const newest = calls.findLast((x) => x.size > most / 5);
+  // One much larger before it holds what has been summed up since.
+  const before = newest && calls.find((x) => x.size === most && x.size > 2 * newest.size);
+  return [before, newest].filter((x) => x !== undefined);
+}
+
 /** A thing one copy of a conversation has that another may lack, told by what was said around it. */
 export interface Note {
   /** What a tool answered, what was asked, or the pictures of a message of the user's. */
@@ -79,11 +95,11 @@ const TOLD_CHARS = 6;
 /** What is known of a conversation from other copies of it. */
 export class Held {
   /** What a tool answered, by its call. */
-  readonly answers = new Lookup<Answer>((x) => `${x.text}${x.more}${x.pictures}`);
+  readonly answers = new Lookup<Answer>((x) => `${x.text}${x.more}${samePictures(x.pictures)}`);
   /** What was asked, by what the model said next: "" where nobody asked anything. */
   readonly asked = new Lookup<string>((x) => x);
   /** The pictures of a message of the user's, by its words. */
-  readonly pictures = new Lookup<string[]>(String);
+  readonly pictures = new Lookup<string[]>(samePictures);
   /** The first thing asked. */
   opened = "";
   private readonly ids = new Set<string>();
@@ -91,7 +107,12 @@ export class Held {
 
   has = (id: string): boolean => this.ids.has(id);
 
-  put(note: Note): void {
+  get empty(): boolean {
+    return this.ids.size === 0;
+  }
+
+  /** Notes a thing; the whole of a long one is left out where it can be read again (`again`). */
+  put(note: Note, again = false): void {
     const { what, id, near, text, pictures } = note;
     if (this.ids.has(id)) return;
     this.ids.add(id);
@@ -100,7 +121,7 @@ export class Held {
       this.asked.put(note, text);
     } else if (what === "pictures") this.pictures.put(note, pictures);
     else {
-      if (text.length > START_CHARS) this.wholes.set(near, { text, pictures });
+      if (text.length > START_CHARS && !again) this.wholes.set(near, { text, pictures });
       const more = Math.max(0, text.length - START_CHARS);
       this.answers.put(note, { text: text.slice(0, START_CHARS), more, pictures, ref: `${HELD}${near}` });
     }
@@ -109,10 +130,22 @@ export class Held {
   /** The whole of an answer a page has the start of; null when it is gone. */
   whole(ref: string): Omit<SessionPart, "at"> | null {
     const got = this.wholes.get(ref.slice(HELD.length));
-    if (!got) return null;
-    const { text, pictures } = got;
-    return { role: "tool", kind: "tool_result", text, ...(pictures.length ? { pictures } : {}) };
+    return got ? wholeAnswer(got) : null;
   }
+}
+
+const wholeAnswer = ({ text, pictures }: Pick<Note, "text" | "pictures">): Omit<SessionPart, "at"> => ({
+  role: "tool",
+  kind: "tool_result",
+  text,
+  ...(pictures.length ? { pictures } : {}),
+});
+
+/** The whole of the answer `ref` names among `notes`; null when it is not there. */
+export function wholeAmong(notes: readonly Note[], ref: string): Omit<SessionPart, "at"> | null {
+  const near = ref.slice(HELD.length);
+  const note = notes.find((x) => x.what === "answer" && x.near === near);
+  return note ? wholeAnswer(note) : null;
 }
 
 /** What agents put in place of an old answer of a tool's to make room. */
@@ -141,7 +174,7 @@ export class Telling {
   private note(what: Note["what"], before: string, key: string, text: string, pictures: string[]): void {
     if (!key) return;
     const near = hashed(`${before}\n${key}`);
-    const id = `${what[0]}${what[1]}${near}${text.length.toString(36)}${pictures.length ? hashed(pictures.join()) : ""}`;
+    const id = `${what[0]}${what[1]}${near}${text.length.toString(36)}${pictures.length ? hashed(samePictures(pictures)) : ""}`;
     if (this.known(id)) return;
     const masked = maskKeys(text.slice(0, WHOLE_CHARS));
     this.tell({ what, id, near, alone: hashed(key), text: masked, pictures });

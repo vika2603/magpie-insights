@@ -1915,6 +1915,13 @@ export const ZH: Record<string, string> = {
   "{n} {n:character was|characters were} not recorded": "有 {n} 个字符没有被记录",
   "Show less": "只显示开头",
   "Show the JSON": "看 JSON 原文",
+  "Keep tool results and pictures of sessions": "保存会话里的工具结果和图片",
+  "Don't keep": "不保存",
+  "magpie has them only until its request archive is full. Kept here, on this computer, a session read later still shows them; once full, the oldest go first.":
+    "magpie 的请求存档满了就会删掉它们。在这台电脑上另存一份，以后打开会话还能看到；存满后先删最早的。",
+  'For this, turn on "Request archive" in magpie.': "需要先在 magpie 里开启“请求存档”。",
+  "{size} kept now.": "已存 {size}。",
+  "Saving deletes the {size} kept.": "保存设置后会删除已存的 {size}。",
   "Show laid out": "排版显示",
   "Show more": "展开全文",
   "in {n}": "入 {n}",

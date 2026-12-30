@@ -2102,6 +2102,7 @@ test("a saved setting and magpie's plugin option: the later one wins, value by v
       webTools: "",
       review: "",
       reviewModel: "",
+      keep: "",
     });
     assert.ok(!fs.readFileSync(file, "utf8").includes("mstats-hostA1234"), "the options' key is not written down");
 
@@ -2117,6 +2118,7 @@ test("a saved setting and magpie's plugin option: the later one wins, value by v
       webTools: "",
       review: "",
       reviewModel: "",
+      keep: "",
     });
     assert.equal(later.sourceOf("aiModel"), "plugin-options");
     // and stays the winner when the option goes back: the file no longer holds the old save
@@ -2154,6 +2156,7 @@ test("a save through magpie's window wins over the file for the address and the 
       webTools: "",
       review: "",
       reviewModel: "",
+      keep: "",
     });
 
     // The form cleared the key, though the key option was already empty.
@@ -2167,6 +2170,7 @@ test("a save through magpie's window wins over the file for the address and the 
       webTools: "",
       review: "",
       reviewModel: "",
+      keep: "",
     });
 
     // A start with the same options keeps what the last save made.
@@ -2179,6 +2183,7 @@ test("a save through magpie's window wins over the file for the address and the 
       webTools: "",
       review: "",
       reviewModel: "",
+      keep: "",
     });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

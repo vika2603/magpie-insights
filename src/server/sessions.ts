@@ -57,6 +57,7 @@ import {
   recordParts,
 } from "./sessions/recording.ts";
 import { isCheck, Replays } from "./sessions/replay.ts";
+import type { SessionStore } from "./sessions/store.ts";
 import { readTasks } from "./sessions/subagents.ts";
 import {
   agentsOf,
@@ -96,6 +97,8 @@ export interface SessionSources {
   archive: string;
   /** magpie's settings, which turn the recordings (`gatewayConversations`) and the archive on. */
   settingsFile: string;
+  /** Where this plugin keeps what the archive has only for a while (sessions/store.ts); "" for nowhere. */
+  kept: string;
 }
 
 export function defaultSessionSources(bin: string): SessionSources {
@@ -105,10 +108,13 @@ export function defaultSessionSources(bin: string): SessionSources {
     recordings: path.join(dir, "gateway-conversations"),
     archive: path.join(dir, "request-archive"),
     settingsFile: path.join(dir, "settings.json"),
+    kept: "",
   };
 }
 
 export interface SessionReaderOptions {
+  /** What this plugin keeps of the conversations. */
+  store?: SessionStore | null;
   magpie: Pick<Magpie, "remote" | "page">;
   ledger: () => Ledger;
   /** The plugin setting "Show conversation content", which the page and the AI's tools follow. */
@@ -272,7 +278,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
   const index = o.index ?? new RecordingIndex(o.sources.recordings);
   const joins: JoinCache = new Map();
   const archive = { archive: o.sources.archive ?? "", settingsFile: o.sources.settingsFile };
-  const copies = new HeldReader(archive);
+  const copies = new HeldReader(archive, o.store);
   const heard = new HeardQuestions(index, joins, archive, (id, turns) => copies.archived(id, turns));
   const readAsked = o.asked ?? createAskedReader();
   const { talks } = o;
@@ -487,11 +493,8 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
         let parts: SessionPart[] | null = null;
         if (want === "cli" && !agent) parts = await wholePart(o.sessions, id, agentId, partRef);
         else if (isHeldRef(partRef) && !o.magpie.remote) {
-          const held = await copies.archived(
-            id,
-            turns.filter((x) => x.subagent === agent),
-          );
-          const part = held?.whole(partRef);
+          const own = turns.filter((x) => x.subagent === agent);
+          const part = await copies.whole(id, own, partRef);
           parts = part ? [{ at: 0, ...part }] : null;
         } else if (want === "recording" && !o.magpie.remote && o.sources.recordings)
           parts = await recordedPart(index, joins, turns, id, agent, partRef);
@@ -634,7 +637,9 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     if (!id || !ledger.ready || !o.showText() || o.magpie.remote) return none;
     const name = q.get("name") || "";
     const listed = name.startsWith("f") ? await listedAs(id) : undefined;
-    const url = await copies.read(name, await turnsOf(ledger, id), listed).catch(debugFallback("read a picture", null));
+    const url = await copies
+      .read(id, name, await turnsOf(ledger, id), listed)
+      .catch(debugFallback("read a picture", null));
     return url ? { status: 200, body: { url } } : none;
   };
 

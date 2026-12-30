@@ -193,9 +193,9 @@ test("the newest archived request of a session is read, not a small one beside i
   const [asked, ls] = parts;
   assert.deepEqual([asked.pictures.length, ls.result.text], [1, "a boat"]);
   const [name] = asked.pictures;
-  assert.equal(await reader.read(name, turns, undefined), `data:image/png;base64,${PNG}`);
-  assert.equal(await reader.read(`${name.slice(0, -1)}_`, turns, undefined), null);
-  assert.equal(await reader.read(name, turns.slice(0, 1), undefined), null, "of another session's request");
+  assert.equal(await reader.read("s", name, turns, undefined), `data:image/png;base64,${PNG}`);
+  assert.equal(await reader.read("s", `${name.slice(0, -1)}_`, turns, undefined), null);
+  assert.equal(await reader.read("s", name, turns.slice(0, 1), undefined), null, "of another session's request");
   assert.equal((await reader.archived("s", turns)).opened, "Mend this [Image #1]");
   const other = [call(1, { command: "pwd" })];
   const none = await new HeldReader({ archive: "", settingsFile: "" }).fill("s", other, turns);
@@ -233,9 +233,9 @@ test("a transcript's pictures are read from the agent's file, each by where its 
     [1, 2, 1],
   );
   for (const name of names.slice(0, 2).flat())
-    assert.equal(await reader.read(name, [], s), `data:image/png;base64,${PNG}`);
-  assert.equal(await reader.read(names[2][0], [], s), null, "what is no picture is not given");
-  assert.equal(await reader.read("f999999.0", [], s), null);
+    assert.equal(await reader.read("s", name, [], s), `data:image/png;base64,${PNG}`);
+  assert.equal(await reader.read("s", names[2][0], [], s), null, "what is no picture is not given");
+  assert.equal(await reader.read("s", "f999999.0", [], s), null);
   const plain = [part(0, "user", "text", "Mend it")];
   assert.equal(await reader.picture(plain, { ...s, file: "/nowhere" }), plain, "the file is read for pictures alone");
 });

@@ -63,6 +63,7 @@ function main(): void {
       webTools: (process.env.MAGPIE_INSIGHTS_WEB_TOOLS || "").trim(),
       review: (process.env.MAGPIE_INSIGHTS_REVIEW || "").trim(),
       reviewModel: (process.env.MAGPIE_INSIGHTS_REVIEW_MODEL || "").trim(),
+      keep: (process.env.MAGPIE_INSIGHTS_KEEP_GB || "").trim(),
     },
     formSaves: {
       all: (process.env.MAGPIE_INSIGHTS_SAVED_AT || "").trim(),
@@ -132,6 +133,7 @@ function main(): void {
     checks,
     tabs: new AnalysisTabStore(path.join(path.dirname(configStore.file), "analysis-tabs.json")),
     lastSeen: new LastSeen(path.join(cacheDir(), "last-seen.json")),
+    sessions: { kept: path.join(cacheDir(), "sessions") },
     // Kept across restarts; replaced at start once 7 days old or readable by other users (token.ts).
     apiToken: loadToken(path.join(cacheDir(), "token")),
     // Ledger and AI threads belong to one magpie address; switching addresses starts fresh ones.

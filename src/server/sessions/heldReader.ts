@@ -1,7 +1,6 @@
 // Reads other copies of a session's conversation (held.ts) and their pictures: the newest archived requests of a session
 // shown from its recording, and the file an agent keeps of its own. A copy is kept for as long as its session is looked
 // at, without its pictures, which are read again one by one.
-import { createHash } from "node:crypto";
 import fsp from "node:fs/promises";
 import type { SessionPart } from "../../shared/session.ts";
 import { type ArchiveSource, archivedCalls, readCall } from "../archive.ts";
@@ -10,8 +9,18 @@ import { messagesOf } from "../requestOutline.ts";
 import type { Said } from "./exchange.ts";
 import { FORMATS } from "./exchangeFormats.ts";
 import { lineAt, linesOf } from "./files.ts";
-import { type Filled, filledFrom, Held, hasPictureMark, Telling } from "./held.ts";
+import {
+  type Filled,
+  filledFrom,
+  Held,
+  hasPictureMark,
+  pictureHash,
+  Telling,
+  wholeAmong,
+  wholeCopies,
+} from "./held.ts";
 import type { MagpieSession } from "./magpie.ts";
+import type { SessionStore } from "./store.ts";
 import type { LedgerTurn } from "./turns.ts";
 
 /** How far before a session's last request its archived ones are looked for, and how many of the newest are weighed. */
@@ -36,20 +45,22 @@ interface Copy {
 }
 
 /** What a picture of an archived request goes by: the request, and its own bytes. */
-const pictureName = (route: number, picture: string): string =>
-  `${route}-${createHash("sha1").update(picture).digest("base64url").slice(0, 20)}`;
+const pictureName = (route: number, picture: string): string => `${route}-${pictureHash(picture)}`;
 
 const imagesIn = (messages: readonly { parts: Said[] }[]): string[] =>
   messages.flatMap((m) => m.parts.flatMap((p) => p.images ?? []));
 
 export class HeldReader {
   private readonly archive: ArchiveSource;
+  /** What this plugin kept of the conversations. */
+  private readonly store: Pick<SessionStore, "notes" | "picture"> | null;
   private readonly copies = new Map<string, Copy>();
   private images: { route: number; list: Promise<string[]> } | null = null;
   private timer: NodeJS.Timeout | null = null;
 
-  constructor(archive: ArchiveSource) {
+  constructor(archive: ArchiveSource, store: Pick<SessionStore, "notes" | "picture"> | null = null) {
     this.archive = archive;
+    this.store = store;
   }
 
   /** `parts` of a recording with what the archive has of them; `turns` are the requests of the agent that is shown. */
@@ -72,10 +83,16 @@ export class HeldReader {
     return files.has(last.routeId);
   }
 
-  /** What the newest archived requests among `turns` have, with what was read of those before them. */
+  /** The whole of an answer of the agent that made `turns`, by the ref a page has of its start; null when it is gone. */
+  async whole(id: string, turns: readonly LedgerTurn[], ref: string): Promise<Omit<SessionPart, "at"> | null> {
+    const held = await this.archived(id, turns);
+    return held?.whole(ref) ?? wholeAmong((await this.store?.notes(id, turns.at(-1)?.subagent ?? "")) ?? [], ref);
+  }
+
+  /** What the newest archived requests among `turns` have, with what was read of those before them and what is kept. */
   async archived(id: string, turns: readonly LedgerTurn[]): Promise<Held | null> {
     const last = turns.at(-1);
-    if (!last || !this.archive.archive) return null;
+    if (!last || !(this.archive.archive || this.store)) return null;
     const key = `${id} ${last.subagent}`;
     const known = this.copies.get(key);
     if (known && (known.route === last.routeId || Date.now() - known.at < LOOK_AGAIN_MS)) return this.keep(key, known);
@@ -87,15 +104,11 @@ export class HeldReader {
         return { routeId, file, size: (await fsp.stat(file).catch(() => null))?.size ?? 0 };
       }),
     );
-    const most = Math.max(0, ...sized.map((x) => x.size));
-    // A small one is a request beside the conversation, such as for a title.
-    const newest = sized.findLast((x) => x.size > most / 5);
-    if (!newest) return known?.held ?? null;
-    // One much larger before it holds what has been summed up since.
-    const before = sized.find((x) => x.size === most && x.size > 2 * newest.size);
-    const picked = before ? [before, newest] : [newest];
+    const picked = wholeCopies(sized);
     const now = { of: picked.map((x) => x.file).join(" "), at: Date.now(), route: found.at(-1)?.routeId };
     const held = known?.held ?? new Held();
+    if (!known) for (const x of (await this.store?.notes(id, last.subagent)) ?? []) held.put(x, true);
+    if (!picked.length && held.empty) return null;
     if (known?.of !== now.of)
       for (const { file, routeId } of picked) {
         const call = await readCall(file);
@@ -137,8 +150,14 @@ export class HeldReader {
     return copy.held;
   }
 
-  /** The picture a part names (SessionPart.pictures), as an address that holds it; null when it is gone. */
-  async read(name: string, turns: readonly LedgerTurn[], s: MagpieSession | undefined): Promise<string | null> {
+  /** The picture a part of session `id` names (SessionPart.pictures), as an address that holds it; null when it is gone. */
+  async read(
+    id: string,
+    name: string,
+    turns: readonly LedgerTurn[],
+    s: MagpieSession | undefined,
+  ): Promise<string | null> {
+    if (name.startsWith("kept-")) return pictureUrl(await this.store?.picture(id, name));
     const [, from] = /^(\d{1,15})-[\w-]{20}$/.exec(name) ?? [];
     if (from) {
       const turn = turns.find((x) => x.routeId === Number(from));

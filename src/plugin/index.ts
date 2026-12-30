@@ -26,6 +26,8 @@ interface PluginOptions {
   /** The setting "Have the AI judge errors and events by itself": true (or "on") turns it on. */
   review?: unknown;
   reviewModel?: unknown;
+  /** The setting "Keep tool results and pictures of sessions": how many GB; anything else keeps none. */
+  keepGb?: unknown;
   port?: unknown;
   savedAt?: unknown;
   keySavedAt?: unknown;
@@ -115,6 +117,7 @@ export function serviceProcess(
       MAGPIE_INSIGHTS_WEB_TOOLS: options?.webTools === true || options?.webTools === "on" ? "on" : "",
       MAGPIE_INSIGHTS_REVIEW: options?.review === true || options?.review === "on" ? "on" : "",
       MAGPIE_INSIGHTS_REVIEW_MODEL: option(options?.reviewModel),
+      MAGPIE_INSIGHTS_KEEP_GB: String(options?.keepGb || ""),
       MAGPIE_INSIGHTS_SAVED_AT: option(options?.savedAt),
       MAGPIE_INSIGHTS_KEY_SAVED_AT: option(options?.keySavedAt),
     };
