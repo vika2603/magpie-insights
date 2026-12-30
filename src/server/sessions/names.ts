@@ -201,6 +201,10 @@ export function askedName(text: string, max = NAME_CHARS): string {
   );
 }
 
+/** Of sessions that were asked `texts`, those that begin like others, by what follows where they part. */
+export const partedNames = (texts: ReadonlyMap<string, string>): Map<string, string> =>
+  new Map([...namesOf(texts)].filter(([, name]) => name.startsWith("…")));
+
 /** Where an id's first row is: its time and its session, with the session's agent and gateway key. */
 export interface Start {
   t: number;
@@ -237,20 +241,31 @@ export function createNamer(o: NamerOptions): Namer {
   let run: Promise<void> = Promise.resolve();
   /** What the subagents named by a recording were asked, by id. */
   const tasks = new Map<string, { session: string; text: string }>();
+  /** What the sessions named by their first question were asked, by id. */
+  const asked = new Map<string, string>();
 
-  /** Notes names, those of sessions whole. */
+  /** Notes names, those of sessions whole; a list has those that begin alike by where they part. */
   const publish = (sessions: ReadonlyMap<string, string>, subagents: ReadonlyMap<string, string>): void => {
     if ((!sessions.size && !subagents.size) || !o.showText()) return;
     const merged = (known: ReadonlyMap<string, string>, more: ReadonlyMap<string, string>) =>
       new Map([...known, ...more].slice(-MAX_NAMES));
-    const listed = new Map([...sessions].map(([id, name]) => [id, cutTo(name, NAME_CHARS)]));
+    const parted = partedNames(asked);
+    const listed = new Map([...sessions, ...parted].map(([id, name]) => [id, cutTo(name, NAME_CHARS)]));
     const cut = new Map([...sessions].filter(([, name]) => name.length > NAME_CHARS));
+    for (const id of parted.keys()) cut.set(id, askedName(asked.get(id) ?? "", WHOLE_CHARS));
     titles = {
       sessions: merged(titles.sessions, listed),
       subagents: merged(titles.subagents, subagents),
       whole: merged(titles.whole ?? new Map(), cut),
     };
     o.ledger().noteTitles(titles);
+  };
+
+  /** What to call session `id` by what it was asked first, which is kept to tell it from others that begin alike. */
+  const byQuestion = (id: string, text: string): string => {
+    if (text && taskFiles(text.split("\n", 1)[0]).length < 2) asked.set(id, text.slice(0, ASKED_CHARS));
+    for (const old of [...asked.keys()].slice(0, Math.max(0, asked.size - MAX_TASKS))) asked.delete(old);
+    return askedName(text, WHOLE_CHARS);
   };
 
   /** What magpie lists of sessions on this machine, by id; none where it cannot be asked. */
@@ -322,7 +337,7 @@ export function createNamer(o: NamerOptions): Namer {
     const names = new Map<string, string>();
     for (const [id, start] of own) {
       const { title, text, recap } = await recorded(start, "");
-      const name = title || askedName(text, WHOLE_CHARS) || nameOf(recap, WHOLE_CHARS);
+      const name = title || byQuestion(id, text) || nameOf(recap, WHOLE_CHARS);
       if (name) names.set(id, name);
     }
     const touched = new Set<string>();
@@ -343,7 +358,7 @@ export function createNamer(o: NamerOptions): Namer {
   const byCopies = async (sessions: ReadonlySet<string>): Promise<void> => {
     for (const id of sessions) {
       if (titles.sessions.has(id) || !o.opened) continue;
-      const name = askedName(await o.opened(id), WHOLE_CHARS);
+      const name = byQuestion(id, await o.opened(id));
       if (name) publish(new Map([[id, name]]), new Map());
     }
   };
@@ -396,6 +411,7 @@ export function createNamer(o: NamerOptions): Namer {
     forget() {
       titles = { sessions: new Map(), subagents: new Map() };
       tasks.clear();
+      asked.clear();
       for (const kind of ["sessions", "subagents"] as const) {
         tried[kind].clear();
         queued[kind].clear();

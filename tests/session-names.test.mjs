@@ -140,7 +140,8 @@ function namerOver(dir, rows, { list = async () => ({ ok: false }), chatTitle, r
     sessions: Object.fromEntries(ledger.titles.sessions),
     subagents: Object.fromEntries(ledger.titles.subagents),
   });
-  return { ledger, namer, read, named, asked: () => asked, show: (on) => (shown = on) };
+  const whole = (id) => ledger.titles.whole?.get(id);
+  return { ledger, namer, read, named, whole, asked: () => asked, show: (on) => (shown = on) };
 }
 
 test("names come from magpie's titles, the assistant's chats and Claude Code's notes, and are read once", async (t) => {
@@ -253,6 +254,27 @@ test("a session is not called by what its subagent was asked, but by a recap whe
     sessions: { s3: "Mending the nets; the sails are next." },
     subagents: { a3: "Find the leak in the net" },
   });
+});
+
+test("sessions asked by one template go by where they part, in a list alone, and one asked something else as before", async (t) => {
+  const dir = tempDir(t);
+  const at = Date.now() - 2 * HOUR;
+  const rules = "Check the boats before they leave, one by one, and write down each fault.\n\nThe rules follow.\n";
+  const asks = { s5: `${rules}Boat: Gull`, s6: `${rules}Boat: Tern`, s7: "Where is the lighthouse?" };
+  const ids = Object.keys(asks);
+  writeRecordings(
+    dir,
+    ids.map((id, k) => [id, at + k * MIN, [asks[id]], ["Looking"]]),
+  );
+  const n = namerOver(
+    dir,
+    ids.map((id, k) => req(at + k * MIN + 2, { agent: "claude", session: id, req: "claude/m1" })),
+  );
+  await n.read(["s5"], []);
+  assert.match(n.named().sessions.s5, /^Check the boats/, "none like it yet");
+  await n.read(["s6", "s7"], []);
+  assert.deepEqual(n.named().sessions, { s5: "…Boat: Gull", s6: "…Boat: Tern", s7: "Where is the lighthouse?" });
+  assert.match(n.whole("s6"), /^Check the boats before they leave/);
 });
 
 test("with conversations hidden no name is read or kept, one being read included, and they come back once shown", async (t) => {
