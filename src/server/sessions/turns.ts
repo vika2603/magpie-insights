@@ -1,7 +1,7 @@
 // A session's requests as the ledger has them, and what they say of the session as a whole.
 import type { CauseId } from "../../shared/causes.ts";
 import { NONE_KEY } from "../../shared/constants.ts";
-import { filterValueOf } from "../../shared/filters.ts";
+import { filterValueOf, formatFilterValue } from "../../shared/filters.ts";
 import type { SessionAgents, SessionHead, SessionQuestions, SessionTurn } from "../../shared/session.ts";
 import type { TimeWindow } from "../../shared/types.ts";
 import type { Ledger, RowTable } from "../ledger.ts";
@@ -89,10 +89,29 @@ export function turnsWhere(
   eachRow(ledger, win, filters, (tb, i) => {
     if (!isProbe(tb, i) && keep(tb, i)) out.push(turnOf(tb, i));
   });
-  out.sort((a, b) => a.time - b.time);
-  out.forEach((x, k) => {
+  return inOrder(out);
+}
+
+function inOrder(turns: LedgerTurn[]): LedgerTurn[] {
+  turns.sort((a, b) => a.time - b.time);
+  turns.forEach((x, k) => {
     x.at = k;
   });
+  return turns;
+}
+
+/** Every request of each of the sessions `ids` that has any, oldest first, from one pass over the ledger. */
+export function turnsBySession(ledger: Ledger, ids: readonly string[]): Map<string, LedgerTurn[]> {
+  const out = new Map<string, LedgerTurn[]>();
+  if (!ids.length) return out;
+  eachRow(ledger, EVERY, { session: formatFilterValue(ids) }, (tb, i) => {
+    if (isProbe(tb, i)) return;
+    const id = tb.session.at(i);
+    const known = out.get(id);
+    if (known) known.push(turnOf(tb, i));
+    else out.set(id, [turnOf(tb, i)]);
+  });
+  for (const turns of out.values()) inOrder(turns);
   return out;
 }
 

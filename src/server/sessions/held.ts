@@ -17,10 +17,25 @@ const KEYED_CHARS = 4000;
 
 export const keyOf = (text: string): string => saidKey(maskKeys(text.slice(0, KEYED_CHARS)));
 
-/** Values by what was said, and by what the model had said before it where the same was said more than once. */
+/** What a place in a conversation is told by, short enough to keep many. */
+const hashed = (text: string): string => createHash("sha1").update(text).digest("base64url").slice(0, 16);
+
+/** A thing one copy of a conversation has that another may lack, told by what was said around it. */
+export interface Note {
+  /** What a tool answered, what was asked, or the pictures of a message of the user's. */
+  what: "answer" | "asked" | "pictures";
+  /** Tells the note from others of its place. */
+  id: string;
+  /** What it goes with after what the model had said before it; and that alone. */
+  near: string;
+  alone: string;
+  text: string;
+  pictures: string[];
+}
+
+/** Values by their place, and by what they go with alone where that was said once or had the same value each time. */
 class Lookup<T> {
-  private readonly near = new Map<string, T>();
-  /** Null where what was said more than once had another value each time. */
+  private readonly near = new Map<string, T | null>();
   private readonly alone = new Map<string, T | null>();
   private readonly textOf: (value: T) => string;
 
@@ -28,16 +43,20 @@ class Lookup<T> {
     this.textOf = textOf;
   }
 
-  add(before: string, key: string, value: T): void {
-    if (!key) return;
-    this.near.set(`${before}\n${key}`, value);
-    const known = this.alone.get(key);
-    const again = known === undefined || (known !== null && this.textOf(known) === this.textOf(value));
-    this.alone.set(key, again ? value : null);
+  put(note: Pick<Note, "near" | "alone">, value: T): void {
+    for (const [map, key] of [
+      [this.near, note.near],
+      [this.alone, note.alone],
+    ] as const) {
+      const known = map.get(key);
+      const same = known === undefined || (known !== null && this.textOf(known) === this.textOf(value));
+      // Which of several it was is not known.
+      map.set(key, same ? value : null);
+    }
   }
 
   get(before: string, key: string): T | undefined {
-    return this.near.get(`${before}\n${key}`) ?? this.alone.get(key) ?? undefined;
+    return this.near.get(hashed(`${before}\n${key}`)) ?? this.alone.get(hashed(key)) ?? undefined;
   }
 }
 
@@ -50,39 +69,97 @@ interface Answer {
   ref: string;
 }
 
+const HELD = "held-";
 /** Whether a part's ref is of an answer another copy has. */
-export const isHeldRef = (ref: string): boolean => ref.startsWith("held-");
+export const isHeldRef = (ref: string): boolean => ref.startsWith(HELD);
 
-/** A copy of a conversation, taken in a message at a time. */
+/** The shortest question a session is called by, while it has a longer one. */
+const TOLD_CHARS = 6;
+
+/** What is known of a conversation from other copies of it. */
 export class Held {
   /** What a tool answered, by its call. */
-  readonly answers = new Lookup<Answer>((x) => `${x.text}${x.pictures}`);
-  private readonly byRef = new Map<string, { text: string; pictures: string[] }>();
+  readonly answers = new Lookup<Answer>((x) => `${x.text}${x.more}${x.pictures}`);
   /** What was asked, by what the model said next: "" where nobody asked anything. */
   readonly asked = new Lookup<string>((x) => x);
   /** The pictures of a message of the user's, by its words. */
   readonly pictures = new Lookup<string[]>(String);
-  private readonly calls = new Map<string, { before: string; key: string }>();
+  /** The first thing asked. */
+  opened = "";
+  private readonly ids = new Set<string>();
+  private readonly wholes = new Map<string, { text: string; pictures: string[] }>();
+
+  has = (id: string): boolean => this.ids.has(id);
+
+  put(note: Note): void {
+    const { what, id, near, text, pictures } = note;
+    if (this.ids.has(id)) return;
+    this.ids.add(id);
+    if (what === "asked") {
+      if (text && this.opened.length < TOLD_CHARS) this.opened = text;
+      this.asked.put(note, text);
+    } else if (what === "pictures") this.pictures.put(note, pictures);
+    else {
+      if (text.length > START_CHARS) this.wholes.set(near, { text, pictures });
+      const more = Math.max(0, text.length - START_CHARS);
+      this.answers.put(note, { text: text.slice(0, START_CHARS), more, pictures, ref: `${HELD}${near}` });
+    }
+  }
+
+  /** The whole of an answer a page has the start of; null when it is gone. */
+  whole(ref: string): Omit<SessionPart, "at"> | null {
+    const got = this.wholes.get(ref.slice(HELD.length));
+    if (!got) return null;
+    const { text, pictures } = got;
+    return { role: "tool", kind: "tool_result", text, ...(pictures.length ? { pictures } : {}) };
+  }
+}
+
+/** What agents put in place of an old answer of a tool's to make room. */
+const CLEARED = /^\s*\[Old tool result content cleared\]\s*$/;
+
+/** Goes through a copy of a conversation, a message at a time, and notes what it has. */
+export class Telling {
+  private readonly tell: (note: Note) => void;
+  private readonly known: (id: string) => boolean;
   private readonly picturesOnly: boolean;
+  private readonly calls = new Map<string, { before: string; key: string }>();
   private before = "";
   private given: Said[] = [];
+  private shown: string[] = [];
 
-  constructor({ picturesOnly = false } = {}) {
+  /** What is `known` by its id is not noted again. */
+  constructor(
+    tell: (note: Note) => void,
+    { known = () => false, picturesOnly = false }: { known?: (id: string) => boolean; picturesOnly?: boolean } = {},
+  ) {
+    this.tell = tell;
+    this.known = known;
     this.picturesOnly = picturesOnly;
   }
 
-  /** Takes in a message, whose pictures go by the names `nameNext` gives, in their order. */
-  take({ parts }: Pick<Message, "parts">, nameNext: () => string): void {
+  private note(what: Note["what"], before: string, key: string, text: string, pictures: string[]): void {
+    if (!key) return;
+    const near = hashed(`${before}\n${key}`);
+    const id = `${what[0]}${what[1]}${near}${text.length.toString(36)}${pictures.length ? hashed(pictures.join()) : ""}`;
+    if (this.known(id)) return;
+    const masked = maskKeys(text.slice(0, WHOLE_CHARS));
+    this.tell({ what, id, near, alone: hashed(key), text: masked, pictures });
+  }
+
+  /** Takes in a message, whose pictures go by the names `nameOf` gives, asked in their order. */
+  take({ parts }: Pick<Message, "parts">, nameOf: (picture: string) => string): void {
     /** Pictures by the text they came with: the one before them, else the one after. */
     const withText = new Map<string, string[]>();
     let early: string[] = [];
     let text = "";
     for (const p of parts) {
-      const pictures = (p.images ?? []).map(nameNext);
+      const pictures = (p.images ?? []).map((x) => nameOf(x));
       if (p.role === "assistant") this.said(p);
       else if (p.kind === "tool_result") this.answered(p, pictures);
       else {
         if (!this.picturesOnly) this.given.push(p);
+        this.shown.push(...pictures);
         if (p.role === "user" && p.kind === "text" && keyOf(p.text)) {
           text = keyOf(p.text);
           withText.set(text, [...(withText.get(text) ?? []), ...early]);
@@ -92,7 +169,7 @@ export class Held {
         else early.push(...pictures);
       }
     }
-    for (const [key, pictures] of withText) if (pictures.length) this.pictures.add(this.before, key, pictures);
+    for (const [key, pictures] of withText) if (pictures.length) this.note("pictures", this.before, key, "", pictures);
   }
 
   private said(p: Said): void {
@@ -104,46 +181,46 @@ export class Held {
         .map((x) => askedText(x.text))
         .filter(Boolean);
       // A conversation that was summed up starts with all that was asked in it.
-      if (this.before || words.length < 2) this.asked.add(this.before, key, words.join("\n\n"));
-      this.given = [];
+      if (this.before || words.length < 2) {
+        const asked = words.join("\n\n");
+        this.note("asked", this.before, key, asked, []);
+        // Messages sent one after another are shown as one, with the pictures of all.
+        if (words.length > 1 && this.shown.length) this.note("pictures", this.before, keyOf(asked), "", this.shown);
+      }
     }
+    this.given = [];
+    this.shown = [];
     if (p.call) this.calls.set(p.call, { before: this.before, key });
     this.before = key;
   }
 
   private answered(p: Said, pictures: string[]): void {
     const call = p.call ? this.calls.get(p.call) : undefined;
-    if (!call || (this.picturesOnly && !pictures.length)) return;
-    const text = this.picturesOnly ? "" : maskKeys(p.text.slice(0, WHOLE_CHARS));
-    // Told by its place in what was said, it is found again in a later copy.
-    const ref = `held-${createHash("sha1").update(`${call.before}\n${call.key}`).digest("hex").slice(0, 16)}`;
-    if (text.length > START_CHARS) this.byRef.set(ref, { text, pictures });
-    const more = Math.max(0, text.length - START_CHARS);
-    this.answers.add(call.before, call.key, { text: text.slice(0, START_CHARS), more, pictures, ref });
-  }
-
-  /** The whole of an answer a page has the start of; null when it is gone. */
-  whole(ref: string): Omit<SessionPart, "at"> | null {
-    const got = this.byRef.get(ref);
-    if (!got) return null;
-    const { text, pictures } = got;
-    return { role: "tool", kind: "tool_result", text, ...(pictures.length ? { pictures } : {}) };
+    if (!call || (this.picturesOnly && !pictures.length) || CLEARED.test(p.text)) return;
+    this.note("answer", call.before, call.key, this.picturesOnly ? "" : p.text, pictures);
   }
 }
 
 const says = (p: SessionPart): boolean => p.role === "assistant" && (p.kind === "text" || p.kind === "tool_use");
 
-/** The parts of a page with what `held` has of them, and whether an answer or a picture is still missing. */
-export function filledFrom(parts: readonly SessionPart[], held: Held): { parts: SessionPart[]; lacks: boolean } {
+/** Parts of a page with what another copy has of them. */
+export interface Filled {
+  parts: SessionPart[];
+  /** Where the first of them is that still misses an answer or a picture; null when none does. */
+  lacks: number | null;
+}
+
+/** The parts of a page with what `held` has of them. */
+export function filledFrom(parts: readonly SessionPart[], held: Held): Filled {
   const out = [...parts];
   let before = "";
   let left = PAGE_CHARS;
-  let lacks = false;
+  let lacks: number | null = null;
   /** The calls whose answers have not come yet. */
   let open: { i: number; answer: Answer | undefined }[] = [];
   const close = (): void => {
     for (const { i, answer } of open) {
-      if (!answer || answer.text.length > left) lacks = true;
+      if (!answer || answer.text.length > left) lacks ??= out[i].at;
       else {
         const { text, more, pictures, ref } = answer;
         left -= text.length;
@@ -168,7 +245,7 @@ export function filledFrom(parts: readonly SessionPart[], held: Held): { parts: 
     } else if (p.role === "user" && p.kind === "text") {
       const pictures = held.pictures.get(before, saidKey(p.text));
       if (pictures) out[i] = { ...p, pictures };
-      else if (hasPictureMark(p)) lacks = true;
+      else if (hasPictureMark(p)) lacks ??= p.at;
     }
   });
   close();

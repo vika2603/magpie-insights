@@ -8,7 +8,7 @@ import { t } from "../../shared/i18n.ts";
 import type { NoTextReason, SessionPart } from "../../shared/session.ts";
 import type { IndexProgress, SessionPassage } from "../../shared/views.ts";
 import { runMagpieCli } from "../tools/cli.ts";
-import { maskKeys } from "../util.ts";
+import { debugFallback, maskKeys } from "../util.ts";
 import { FULL_CHARS, PART_CHARS, partOf, str } from "./parts.ts";
 
 /** A session as magpie lists it, from the transcript its agent keeps. Its title and folder have keys masked. */
@@ -64,8 +64,12 @@ export type Answer<T> = { ok: true; value: T } | { ok: false; why: NoTextReason;
 export interface MagpieSessions {
   /** Every session, newest first, at most LIST_MS old. */
   list(): Promise<Answer<MagpieSession[]>>;
+  /** The list there is, `older` than that while the next one is on its way; the first is waited for. */
+  latest(): Promise<{ answer: Answer<MagpieSession[]>; older: boolean }>;
   /** The sessions last listed, however long ago, without asking magpie; none before the first list. */
   kept(): readonly MagpieSession[];
+  /** Whether a session at work since `since` is missing from a list made well after, so that magpie has nothing of it. */
+  lacks(id: string, since: number): boolean;
   /** Searches what was said, waiting up to `waitMs` for magpie to index what is new in it. */
   search(words: string, waitMs?: number): Promise<Answer<SaidResult>>;
   /** Reads session `id`; `agent` as the ledger has it, when it does. */
@@ -76,6 +80,8 @@ export interface MagpieSessions {
 
 /** How long a list is given again before magpie is asked anew, and the last search, for the pages of its results. */
 const LIST_MS = 10_000;
+/** An agent may write its session's file this long after the session's first request. */
+const WRITTEN_MS = 60_000;
 const SEARCH_MS = 60_000;
 /** Sessions of one list at most, far more than an agent keeps. */
 const LIST_LIMIT = 100_000;
@@ -183,6 +189,7 @@ export function createMagpieSessions({
   const running = new Map<string, Promise<Answer<unknown>>>();
   let listed: { at: number; answer: Answer<MagpieSession[]> } | null = null;
   let kept: MagpieSession[] = [];
+  let keptAt = 0;
   let searched: { at: number; words: string; answer: Answer<SaidResult> } | null = null;
   /** The sessions indexed when a search last ran out of time, and how long the next one waits. */
   const index = { done: -1, waitMs: indexWaitMs };
@@ -286,18 +293,32 @@ export function createMagpieSessions({
     }
   };
 
+  const list = async (): Promise<Answer<MagpieSession[]>> => {
+    if (listed && Date.now() - listed.at < LIST_MS) return listed.answer;
+    const at = Date.now();
+    const r = await run(["--limit", String(LIST_LIMIT), "--json"], 256);
+    if (listed && listed.at >= at) return listed.answer;
+    if (r.ok) {
+      kept = (Array.isArray(r.value) ? r.value : []).map(sessionOf).filter((s) => s.id);
+      keptAt = at;
+    }
+    listed = { at, answer: r.ok ? { ok: true, value: kept } : r };
+    return listed.answer;
+  };
+
   return {
-    async list() {
-      if (listed && Date.now() - listed.at < LIST_MS) return listed.answer;
-      const at = Date.now();
-      const r = await run(["--limit", String(LIST_LIMIT), "--json"], 256);
-      if (listed && listed.at >= at) return listed.answer;
-      if (r.ok) kept = (Array.isArray(r.value) ? r.value : []).map(sessionOf).filter((s) => s.id);
-      listed = { at, answer: r.ok ? { ok: true, value: kept } : r };
-      return listed.answer;
+    list,
+
+    async latest() {
+      const had = listed;
+      if (!had?.answer.ok || Date.now() - had.at < LIST_MS) return { answer: await list(), older: false };
+      list().catch(debugFallback("list magpie's sessions", null));
+      return { answer: had.answer, older: true };
     },
 
     kept: () => (magpie.remote ? [] : kept),
+
+    lacks: (id, since) => !magpie.remote && keptAt > since + WRITTEN_MS && !kept.some((s) => s.id === id),
 
     async search(words, waitMs = index.waitMs) {
       if (searched?.words === words && Date.now() - searched.at < SEARCH_MS) return searched.answer;

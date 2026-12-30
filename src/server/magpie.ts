@@ -302,7 +302,9 @@ export interface TraceRoute {
   provider?: string;
   folder?: string;
   session?: string;
+  /** About how many tokens a reply under way has written, and the time from its first to its last content, ms. */
   estTok?: number;
+  liveMs?: number;
   error?: string;
   /** The routing group asked for: `ref` is group/<id>, `members` its models as provider/model. */
   group?: { id?: string; ref?: string; name?: string; routing?: string; members?: string[] } | null;
@@ -721,7 +723,7 @@ const SOURCES: Record<MagpieSource, { admin?: boolean; ttlMs: number }> = {
   quotas: { ttlMs: 60000 },
   "quotas/history": { ttlMs: 120000 },
   accounts: { ttlMs: 60000 },
-  trace: { ttlMs: 5000 },
+  trace: { ttlMs: 2000 },
   "admin/gateway-keys": { admin: true, ttlMs: 30000 },
   "admin/account-groups": { admin: true, ttlMs: 300000 },
 };

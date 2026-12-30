@@ -331,7 +331,11 @@ test("sessions list: magpie is asked once for some seconds, by the sessions and 
   );
   assert.equal(calls().length, 1);
   t.mock.timers.tick(30_000);
-  await view("period=today");
+  // The list there is comes at once, and the page asks again for the newer one.
+  const body = async () => (await other("requests")).body;
+  const first = await body();
+  assert.deepEqual([first.partial, first.data.sessions.length > 0], [true, true]);
+  while ((await body()).partial) await new Promise((r) => setTimeout(r, 10));
   assert.equal(calls().length, 2);
   await ops.table.sync({ q: new URLSearchParams() });
   await view("period=today");

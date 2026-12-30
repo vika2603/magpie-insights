@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { messagesOf } from "../src/server/requestOutline.ts";
-import { filledFrom, Held } from "../src/server/sessions/held.ts";
+import { filledFrom, Held, Telling } from "../src/server/sessions/held.ts";
 import { HeldReader } from "../src/server/sessions/heldReader.ts";
 import { saidKey, textInput } from "../src/shared/session.ts";
 
@@ -20,9 +20,10 @@ const says = (...content) => ({ role: "assistant", content });
 const asks = (...content) => ({ role: "user", content });
 
 function heldOf(messages, o) {
-  const held = new Held(o);
+  const held = new Held();
+  const telling = new Telling((note) => held.put(note), { known: held.has, ...o });
   let n = 0;
-  for (const m of messagesOf({ messages })) held.take(m, () => `a7.${n++}`);
+  for (const m of messagesOf({ messages })) telling.take(m, () => `a7.${n++}`);
   return held;
 }
 
@@ -52,13 +53,9 @@ test("a recorded call gets what its tool answered, told by its input and by what
     [undefined, "a boat", "torn, sk-***\n[image]", undefined, "a net"],
   );
   assert.deepEqual(parts[2].result.pictures, ["a7.0"]);
-  assert.equal(lacks, false);
+  assert.equal(lacks, null);
   const alone = filledFrom([call(4, { command: "ls" })], held);
-  assert.deepEqual(
-    [alone.parts[0].result, alone.lacks],
-    [undefined, true],
-    "said twice, with another answer each time",
-  );
+  assert.deepEqual([alone.parts[0].result, alone.lacks], [undefined, 4], "said twice, with another answer each time");
 });
 
 test("an answer the recording has stays, and one too long says how much is left out", () => {
@@ -108,17 +105,57 @@ test("a conversation summed up starts with all that was asked in it, which is no
   assert.equal(looped.asked.get("elsewhere", saidKey('{"command":"leaks"}')), "Look for leaks");
 });
 
+test("messages sent one after another are one question, which has the pictures of all of them", () => {
+  const held = heldOf([
+    asks(text("Mend the net")),
+    says(use("t1", { command: "ls" })),
+    asks(result("t1", "a boat"), text("[Image #1] It is slow"), image(), text("And it leaks")),
+    says(text("Looking")),
+  ]);
+  const both = held.asked.get(saidKey('{"command":"ls"}'), "Looking");
+  assert.equal(both, "[Image #1] It is slow\n\nAnd it leaks");
+  const { parts, lacks } = filledFrom(
+    [call(0, { command: "ls" }), part(1, "user", "text", both), part(1, "assistant", "text", "Looking")],
+    held,
+  );
+  assert.deepEqual([parts[1].pictures, lacks], [["a7.0"], null]);
+});
+
+test("an answer the agent cleared to make room keeps what an earlier copy had of it, and one of several is not guessed", () => {
+  const held = new Held();
+  const round = (answer) => [
+    says(text("Look")),
+    says(use("t1", { command: "ls" })),
+    asks(result("t1", answer)),
+    says(text("Done")),
+  ];
+  for (const answer of ["a boat", "[Old tool result content cleared]"]) {
+    const telling = new Telling((note) => held.put(note));
+    for (const m of messagesOf({ messages: round(answer) })) telling.take(m, () => "");
+  }
+  const page = [part(0, "assistant", "text", "Look"), call(1, { command: "ls" })];
+  assert.equal(filledFrom(page, held).parts[1].result.text, "a boat");
+  const polled = heldOf([
+    ...["a", "b"].flatMap((id) => [says(use(id, { command: "ps" })), asks(result(id, `${id} runs`))]),
+    says(use("c", { command: "ps" })),
+    asks(result("c", "nothing runs")),
+  ]);
+  const again = [call(0, { command: "ps" }), call(1, { command: "ps" })];
+  assert.equal(filledFrom(again, polled).parts[1].result, undefined, "asked the same twice after the same");
+});
+
 test("Codex's calls are recorded as JSON around the text they were given", () => {
   assert.equal(textInput('{"input":"say(\\"hi\\")\\n"}'), 'say("hi")\n');
   assert.equal(textInput('{"input":"say(\\"hi\\'), 'say("hi', "cut within an escape");
   assert.equal(textInput('{"input":"say(1); go'), "say(1); go", "cut short");
   assert.equal(textInput('{"input":"a","mode":"b"}'), '{"input":"a","mode":"b"}');
   const held = new Held();
+  const telling = new Telling((note) => held.put(note));
   const input = [
     { type: "custom_tool_call", name: "exec", call_id: "c1", input: 'say("hi")\n' },
     { type: "custom_tool_call_output", call_id: "c1", output: [{ type: "input_text", text: "hi" }] },
   ];
-  for (const m of messagesOf({ input })) held.take(m, () => "");
+  for (const m of messagesOf({ input })) telling.take(m, () => "");
   assert.equal(filledFrom([call(0, { input: 'say("hi")\n' })], held).parts[0].result.text, "hi");
 });
 
@@ -148,17 +185,21 @@ test("the newest archived request of a session is read, not a small one beside i
     put(3, 3000, [asks(text("A title?"))]),
   ];
   const reader = new HeldReader({ archive: dir, settingsFile: "" });
-  const [asked, ls] = await reader.fill(
+  const { parts } = await reader.fill(
     "s",
     [part(0, "user", "text", "Mend this [Image #1]"), call(1, { command: "ls" })],
     turns,
   );
-  assert.deepEqual([asked.pictures, ls.result.text], [["a2.0"], "a boat"]);
-  assert.equal(await reader.read("a2.0", turns, undefined), `data:image/png;base64,${PNG}`);
-  assert.equal(await reader.read("a2.9", turns, undefined), null);
-  assert.equal(await reader.read("a2.0", turns.slice(0, 1), undefined), null, "of another session's request");
+  const [asked, ls] = parts;
+  assert.deepEqual([asked.pictures.length, ls.result.text], [1, "a boat"]);
+  const [name] = asked.pictures;
+  assert.equal(await reader.read(name, turns, undefined), `data:image/png;base64,${PNG}`);
+  assert.equal(await reader.read(`${name.slice(0, -1)}_`, turns, undefined), null);
+  assert.equal(await reader.read(name, turns.slice(0, 1), undefined), null, "of another session's request");
+  assert.equal((await reader.archived("s", turns)).opened, "Mend this [Image #1]");
   const other = [call(1, { command: "pwd" })];
-  assert.deepEqual(await new HeldReader({ archive: "", settingsFile: "" }).fill("s", other, turns), other);
+  const none = await new HeldReader({ archive: "", settingsFile: "" }).fill("s", other, turns);
+  assert.deepEqual(none, { parts: other, lacks: null });
 });
 
 test("a transcript's pictures are read from the agent's file, each by where its line begins", async (t) => {

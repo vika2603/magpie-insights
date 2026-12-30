@@ -1,10 +1,11 @@
 // The sessions list: by recent activity under the day of each, or by a column of figures (ReadingList.tsx opens them).
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { NONE_KEY, type SessionColumn } from "../../shared/constants";
 import { t } from "../../shared/i18n";
-import { type NoTextReason, termsOf } from "../../shared/session";
+import { type NoTextReason, type SessionLive, type SessionsLive, termsOf } from "../../shared/session";
 import type { IndexProgress, SessionPassage, SessionRow, SessionsData } from "../../shared/views";
 import { KeyIcon } from "../components/Icons";
+import { speedText } from "../components/LiveLine";
 import { CardNote, ErrCount, HitRate } from "../components/Primitives";
 import { launchedText } from "../components/SessionAgents";
 import { folderName, type SessionNamed, sessionName } from "../components/SessionHead";
@@ -12,12 +13,17 @@ import { EmptyRow, SortTh, sortedBy, TableScroll } from "../components/Table";
 import type { SessionPlace } from "../components/useSession";
 import { fmtAgo, fmtClock, fmtCompact, fmtCount, fmtDayName, fmtMoney, magpieDate } from "../format";
 import { patternOf } from "../foundWords";
+import { usePoll } from "../poll";
 import { useTicking } from "../ticker";
+import { call } from "../transport";
+import { useFetchMode } from "../useFetchMode";
 import { CostCell, ListTop, ModelsCell, mostOf, ReadingList, type ReadingProps, type RowProps } from "./ReadingList";
 
 /** A session is marked active for this long after its last activity. */
 const ACTIVE_MS = 2 * 60_000;
 const HOUR_MS = 3600_000;
+/** How often the replies under way are read. */
+const LIVE_MS = 3000;
 const COLS = 10;
 
 /** The day over a part of the list. */
@@ -25,6 +31,13 @@ function dayText(day: string): string {
   if (day === magpieDate()) return t("Today");
   if (day === magpieDate(Date.now() - 24 * HOUR_MS)) return t("Yesterday");
   return day ? fmtDayName(day) : t("Time unknown");
+}
+
+/** The replies under way of the sessions listed, by id, kept current while the page is in view; null until read. */
+function useLive(): Record<string, SessionLive> | null {
+  const [live, setLive] = useState<Record<string, SessionLive> | null>(null);
+  usePoll(useFetchMode(), LIVE_MS, async () => setLive((await call<SessionsLive>("sessions-live")).sessions));
+  return live;
 }
 
 /** When a session was last active: how long ago within the hour, else the time, with its date unless `day` is above it. */
@@ -78,7 +91,7 @@ function KeyName({ name }: { name: string }) {
   );
 }
 
-function SessionFacts({ s, dated }: { s: SessionRow; dated: boolean }) {
+function SessionFacts({ s, dated, speed }: { s: SessionRow; dated: boolean; speed: string }) {
   const key = keyOf(s);
   const agent = s.title ? s.agent : "";
   // Each comes with the dot before it, so the first to get a column is last.
@@ -100,8 +113,8 @@ function SessionFacts({ s, dated }: { s: SessionRow; dated: boolean }) {
       </span>
       <span className="narrow in-parts">
         {key && <KeyName name={key} />}
-        {agent && <span title={agent}>{agent}</span>}
-        <LastActive s={s} dated={dated} />
+        {!speed && agent && <span title={agent}>{agent}</span>}
+        {speed ? <span>{speed}</span> : <LastActive s={s} dated={dated} />}
       </span>
     </div>
   );
@@ -163,7 +176,14 @@ function placeOf(s: SessionRow | undefined, search: string, at: string): Session
 }
 
 export function SessionsBrowser({ data: d, stats, sorting, sid, at, ...rest }: ReadingProps & { data: SessionsData }) {
-  const rows = d.sessions;
+  const live = useLive();
+  const rows = live
+    ? d.sessions.map((s) => (Boolean(live[s.id]) === Boolean(s.atWork) ? s : { ...s, atWork: Boolean(live[s.id]) }))
+    : d.sessions;
+  const speedOf = (s: SessionRow): string => {
+    const now = live?.[s.id];
+    return now ? speedText(now) : "";
+  };
   // The figure a narrow list keeps: that of the column it is sorted by, else the cost.
   const ranked = (["calls", "maxContext", "hitRate", "errors"] as const).find((c) => c === d.sort) ?? "cost";
   const figure = (col: string, leaves = "") => `n ${col === ranked ? "ranked" : leaves}`.trimEnd();
@@ -270,7 +290,7 @@ export function SessionsBrowser({ data: d, stats, sorting, sid, at, ...rest }: R
                 <td>
                   <div className="sess-cell">
                     <SessionName s={s} />
-                    <SessionFacts s={s} dated={!byDay} />
+                    <SessionFacts s={s} dated={!byDay} speed={speedOf(s)} />
                     {s.passage && <Passage said={s.passage} search={d.search} />}
                   </div>
                 </td>
@@ -298,6 +318,7 @@ export function SessionsBrowser({ data: d, stats, sorting, sid, at, ...rest }: R
                 </td>
                 <td className="n faint">
                   <LastActive s={s} dated={!byDay} />
+                  {speedOf(s) && <div className="sess-speed">{speedOf(s)}</div>}
                 </td>
               </tr>
             </Fragment>

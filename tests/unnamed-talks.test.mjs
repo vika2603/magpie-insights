@@ -187,11 +187,11 @@ test("such a conversation is read like a session: from its start, at a request, 
   assert.ok(!JSON.stringify(questions).includes(SECRET));
   assert.deepEqual([(await read({ id, find: "buoy-2" })).hit, (await read({ id, find: "whale" })).found], [6, false]);
   const mark = async () => (await sessions.mark(new URLSearchParams({ id }))).body.mark;
-  assert.equal(await mark(), "3:0:0");
+  assert.equal(await mark(), "3:0:0:0");
   send(5, { messages: [user("Paint the buoys red"), ...works(1), ...works(2), user("And the mast")] });
   ledger.merge(rows.slice(-1));
   t.mock.timers.tick(2000);
-  assert.equal(await mark(), "4:0:0");
+  assert.equal(await mark(), "4:0:0:0");
   // Read on from where the newest answer began, which this harness did not send back as it was.
   const on = await read({ id, src: "archive", from: String(page.answerAt) });
   assert.deepEqual([page.answerAt, on.start, on.answerAt], [10, 10, 10]);

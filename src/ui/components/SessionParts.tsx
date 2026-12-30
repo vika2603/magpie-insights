@@ -2,7 +2,7 @@
 // between them folded into a line, a request's figures and where a subagent began.
 import type React from "react";
 import type { ReactNode } from "react";
-import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { requestsText } from "../../shared/causes";
 import { t } from "../../shared/i18n";
 import {
@@ -18,6 +18,7 @@ import { fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtMs, fmtTtft }
 import { useFoundWords } from "../foundWords";
 import { AccountName } from "./AccountName";
 import { ArrowRightIcon, ExpandCaret } from "./Icons";
+import { JsonView } from "./JsonView";
 import { MarkdownView } from "./MarkdownView";
 import { RemotePicture } from "./Picture";
 import { kindLabel, pressable } from "./Primitives";
@@ -26,11 +27,14 @@ import {
   answerText,
   askedWords,
   isContext,
+  jsonOf,
   LONG_CHARS,
+  marksIn,
   type Row,
   type Run,
   showsPlace,
   splitMessage,
+  startsJson,
   toolSummary,
   toolsOf,
   withoutMarks,
@@ -90,10 +94,18 @@ export function useKeptOpen(...keys: string[]): [boolean, () => void] {
   return [open, toggle];
 }
 
-/** What is left of a part, and the button that loads it. */
-function PartTail({ part, onLoad }: { part: SessionPart; onLoad: (ref: string) => void }) {
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setBusy(false), [part]);
+/** What is left of a part, and the button that loads it; with `now` it is loaded as the part comes on screen. */
+function PartTail({ part, onLoad, now = false }: { part: SessionPart; onLoad: (ref: string) => void; now?: boolean }) {
+  const [busy, setBusy] = useState(now);
+  const drawnRef = useRef(part);
+  useEffect(() => {
+    if (drawnRef.current !== part) setBusy(false);
+    drawnRef.current = part;
+  }, [part]);
+  const rest = now && part.cut ? part.ref : undefined;
+  useEffect(() => {
+    if (rest) onLoad(rest);
+  }, [rest, onLoad]);
   if (!part.cut && !part.gone) return null;
   return (
     <div className="sp-tail">
@@ -324,7 +336,7 @@ function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void 
   if (part.unheard) return <UnheardTurn q={q} dated={dated} spent={spent} />;
   const pictures = part.pictures ?? [];
   // Those that could not be found, which only their marks or names tell of.
-  const missing = pictures.length ? 0 : (row.images ?? 0);
+  const missing = Math.max(0, (row.images ?? marksIn(own)) - pictures.length);
   const listed = pictures.length || missing ? files.filter((f) => !CLIPPED.test(f.name)) : files;
   return (
     <div className="sp-user">
@@ -334,7 +346,7 @@ function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void 
           {spent}
         </div>
       )}
-      <LongText className="sp-plain" text={withoutMarks(own, pictures.length)} keyOf={row.key} />
+      <LongText className="sp-plain" text={withoutMarks(own, pictures.length + missing)} keyOf={row.key} />
       <PartTail part={part} onLoad={onLoad} />
       {pictures.length > 0 && <Pictures names={pictures} />}
       {listed.length + missing > 0 && (
@@ -363,13 +375,30 @@ const COMPACTED = /^This session is being continued from a previous conversation
 /** A tool's answer that is a picture and nothing else. */
 const ONLY_IMAGES = /^(?:\s*\[image\])+\s*$/;
 
+/** What the model said, as Markdown, or laid out where it is JSON. */
+function Answer({ part, onLoad }: { part: SessionPart; onLoad: (ref: string) => void }) {
+  const text = answerText(part.text);
+  const json = useMemo(() => jsonOf(text), [text]);
+  return (
+    <div className="sp-answer ai-output">
+      {json ? <JsonView of={json} /> : <MarkdownView text={text} />}
+      {/* JSON is laid out once it is whole. */}
+      <PartTail part={part} onLoad={onLoad} now={Boolean(part.cut) && startsJson(text)} />
+    </div>
+  );
+}
+
 /** What a tool answered: its words, and the pictures among it. */
 function Answered({ part, onLoad }: { part: SessionPart; onLoad: (ref: string) => void }) {
   const pictures = part.pictures ?? [];
+  const text = useMemo(() => {
+    const json = jsonOf(part.text);
+    return json ? JSON.stringify(json, null, 2) : part.text;
+  }, [part.text]);
   return (
     <>
-      {!(pictures.length && ONLY_IMAGES.test(part.text)) && <pre className="sp-pre">{part.text || t("(empty)")}</pre>}
-      <PartTail part={part} onLoad={onLoad} />
+      {!(pictures.length && ONLY_IMAGES.test(part.text)) && <pre className="sp-pre">{text || t("(empty)")}</pre>}
+      <PartTail part={part} onLoad={onLoad} now />
       {pictures.length > 0 && <Pictures names={pictures} />}
     </>
   );
@@ -483,12 +512,7 @@ export const PartRow = memo(function PartRow({ row, onLoad }: { row: Row; onLoad
   } else if (p.role === "user") {
     body = <UserMessage row={row} onLoad={onLoad} />;
   } else if (p.kind === "text") {
-    body = (
-      <div className="sp-answer ai-output">
-        <MarkdownView text={answerText(p.text)} />
-        <PartTail part={p} onLoad={onLoad} />
-      </div>
-    );
+    body = <Answer part={p} onLoad={onLoad} />;
   } else {
     body = (
       <>

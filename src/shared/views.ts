@@ -597,7 +597,7 @@ export interface SessionRow {
   overheadShare: number | null;
   first: string;
   /** A request of it is under way, which its figures count once it has ended. */
-  atWork?: true;
+  atWork?: boolean;
   /** Its last activity, through the gateway or not, and magpie's date of it. */
   last: string;
   lastMs: number;
@@ -743,6 +743,8 @@ export interface LiveRoute {
 }
 
 interface RequestsBase {
+  /** magpie's list of sessions is an earlier one, the next being on its way (PageState.partial). */
+  older?: true;
   search: string;
   kpi: Stat;
   totalRecords: number;

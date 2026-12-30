@@ -127,7 +127,12 @@ test("rollup: the questions list has each question's requests of rolled-up days 
     at: k,
   }));
   const source = {
-    sessions: { list: async () => ({ ok: true, value: sessions }), kept: () => sessions },
+    sessions: {
+      list: async () => ({ ok: true, value: sessions }),
+      latest: async () => ({ answer: { ok: true, value: sessions }, older: false }),
+      kept: () => sessions,
+      lacks: () => false,
+    },
     showText: () => true,
     asked: async () => asked,
   };

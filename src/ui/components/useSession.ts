@@ -19,6 +19,7 @@ import { usePoll } from "../poll";
 import { keepFor, restoredFor } from "../stepMemory";
 import { useTicking } from "../ticker";
 import { call, failureMessage, mode } from "../transport";
+import type { LiveSince } from "./LiveLine";
 import { buildRows, LONG_CHARS, type Place, showsPlace } from "./sessionRows";
 
 /** The pane a session's conversation scrolls in. */
@@ -32,6 +33,8 @@ const WORK_MS = 2 * 60_000;
 /** How often one read to its end is asked for more, at work and at rest. */
 const AT_WORK_MS = 2000;
 const AT_REST_MS = 10_000;
+/** How long the rest of a part is waited for: the service has it in a moment, so a longer wait is a lost connection. */
+const PART_MS = 15_000;
 /** Pixels from the pane's end that count as being at it. */
 const AT_END = 40;
 
@@ -94,10 +97,25 @@ function readOnFrom(v: Loaded): number | null {
   return last ? last.at + 1 : null;
 }
 
-/** `v` with the page after it. */
+/** Whether `had` shows all that `now`, the same part read again, does; the rest of it may have been loaded since. */
+const covers = (had: SessionPart | undefined, now: SessionPart | undefined): boolean =>
+  !now ||
+  (had !== undefined &&
+    had.turn === now.turn &&
+    had.text.startsWith(now.text) &&
+    String(had.pictures) === String(now.pictures) &&
+    covers(had.result, now.result));
+
+/** `v` with the page after it, which may begin with parts of `v` read again. */
 const withAfter = (v: Loaded, page: SessionPage): Loaded => ({
   ...v,
-  parts: [...(page.answerAt === undefined ? v.parts : v.parts.filter((p) => p.at < page.start)), ...page.parts],
+  parts: [
+    ...v.parts.filter((p) => p.at < page.start),
+    ...page.parts.map((p) => {
+      const had = p.ref && v.parts.find((x) => x.ref === p.ref);
+      return had && covers(had, p) ? had : p;
+    }),
+  ],
   turns: new Map([...v.turns, ...joinedTurns(page)]),
   timeline: [...v.timeline, ...timelineOf(page)],
   next: page.next,
@@ -342,15 +360,15 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
   // A session read to its end goes on here as it does at the agent: its new part is read once its mark has changed.
   const [movedAt, setMovedAt] = useState(0);
   const lastAt = Math.max(movedAt, Date.parse(view?.head.last ?? "") || 0);
-  const [running, setRunning] = useState(false);
+  const [live, setLive] = useState<LiveSince | null>(null);
   const lately = useTicking((now) => now - lastAt < WORK_MS);
-  const atWork = running || lately;
+  const atWork = live !== null || lately;
   const markRef = useRef("");
   const follow = async () => {
     const from = view && readOnFrom(view);
     if (!view || from === null) return;
-    const { mark, atWork: isRunning = false } = await call<SessionMark>("session-mark", { id });
-    setRunning(isRunning);
+    const { mark, live: now } = await call<SessionMark>("session-mark", { id });
+    setLive(now ? { ...now, since: Date.now() - now.ms } : null);
     if (mark === markRef.current) return;
     const [page, costs] = await Promise.all([
       call<SessionPage>("session", { id, src: view.source, from }),
@@ -495,7 +513,7 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
         setLoaded((v) => v && { ...v, parts: v.parts.flatMap((p) => (p.ref === ref ? to(p) : [p])) });
       try {
         const what = { id, ...(agent ? { agent } : {}), src: source, part: ref };
-        const { parts } = await call<SessionPartPage>("session", what);
+        const { parts } = await call<SessionPartPage>("session", what, { signal: AbortSignal.timeout(PART_MS) });
         setLoaded(
           (v) =>
             v && {
@@ -510,8 +528,12 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
         });
       } catch (e) {
         setFailed({ what: "place", why: failureMessage(e) || t("Failed to read the session") });
-        // The part keeps its button.
-        load((p) => [{ ...p }]);
+        // A part drawn anew has its button back.
+        const again = (p: SessionPart): SessionPart => (p.ref === ref ? { ...p } : p);
+        setLoaded(
+          (v) =>
+            v && { ...v, parts: v.parts.map((p) => (p.result ? { ...again(p), result: again(p.result) } : again(p))) },
+        );
       }
     },
     [id, agent, source],
@@ -547,6 +569,8 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     listRef,
     /** Whether it moves on now, which shows here by itself. */
     atWork: atWork && view?.next === null && !agent && !nav,
+    /** Its replies under way. */
+    live,
     newer,
     /** Whether the newest part is far below, or not loaded. */
     away: view !== null && !nav && (view.next !== null || away),
@@ -572,6 +596,6 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
       },
     },
     goTo: (k: number) => void goTo(k),
-    loadPart: (ref: string) => void loadPart(ref),
+    loadPart,
   };
 }

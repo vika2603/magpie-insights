@@ -705,6 +705,53 @@ button.sp-agent:hover .so-name,
 .sp-answer.ai-output > :last-child {
   margin-bottom: 0;
 }
+/* An answer that is JSON (JsonView.tsx): names in the muted shade, a line between the things of a list */
+.jv-short {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  margin: 0;
+  font-size: 13px;
+}
+.jv-short > div {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.jv-short dd {
+  min-width: 0;
+  margin: 0;
+}
+.jv :is(dt, .jv-name) {
+  flex: none;
+  color: var(--muted);
+}
+.jv-name {
+  font-size: 12px;
+}
+.jv-long:not(:first-child) {
+  margin-top: 10px;
+}
+.sp-answer .jv-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sp-answer .jv-list > li {
+  margin: 0;
+}
+.sp-answer .jv-list:not(.plain) > li + li {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line-2);
+}
+.jv-list + .sp-toggle,
+.jv > .sp-toggle {
+  margin-top: 8px;
+}
+.jv :is(.jv-long, .jv-list > li) > p {
+  margin: 0;
+}
 .sp-model,
 .sp-meta {
   font-family: var(--magpie-code, ui-monospace, Menlo, monospace);

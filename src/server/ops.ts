@@ -16,7 +16,7 @@ import { unfitNeeds } from "../shared/needs.ts";
 import { resolveView, viewDataKey } from "../shared/params.ts";
 import { ART_THEMES, CARD_PERIODS, type CardAnswer, type ReportCard, WORD_STYLES } from "../shared/reportCard.ts";
 import type { RequestContent } from "../shared/requestContent.ts";
-import { chatSession } from "../shared/session.ts";
+import { chatSession, type SessionMark, type SessionsLive } from "../shared/session.ts";
 import type {
   AiChatSpend,
   AiImageRef,
@@ -160,6 +160,7 @@ export type OpName =
   | "agents"
   | "overview"
   | "mark"
+  | "live"
   | "losses"
   | "picture"
   | "sessionPicture"
@@ -427,7 +428,16 @@ export function createOps(options: OpsOptions): Ops {
   const sessionsSource = { sessions, showText, chatTitle, asked: createAskedReader(), talks, launches };
   const name = (ids: Ids): boolean => namer.want(ids);
   const readSession = createSessionReader({ magpie, ledger: () => ledger, sources, index, name, ...sessionsSource });
-  const namer = createNamer({ ledger: () => ledger, magpie, sessions, showText, chatTitle, index, settingsFile });
+  const namer = createNamer({
+    ledger: () => ledger,
+    magpie,
+    sessions,
+    showText,
+    chatTitle,
+    index,
+    settingsFile,
+    opened: readSession.opened,
+  });
   /** Has the sessions and subagents of a view named; whether a name of one it shows may follow shortly. */
   const nameShown = (view: ViewId, built: ViewState): boolean => {
     if (view !== "usage" && view !== "analysis" && view !== "requests") return false;
@@ -971,7 +981,12 @@ export function createOps(options: OpsOptions): Ops {
       await ledger.freshen(FRESH_MS, FRESH_WAIT_MS);
       const [answer, trace] = await Promise.all([readSession.mark(q), fetchTrace(magpie, ledger)]);
       if (!("mark" in answer.body)) return answer;
-      return ok({ ...answer.body, atWork: sessionsAtWork(trace).has(q.get("id") || "") });
+      const live = sessionsAtWork(trace, null, ledger).get(q.get("id") || "");
+      return ok({ ...answer.body, ...(live ? { live } : {}) } satisfies SessionMark);
+    },
+    live: async () => {
+      const working = sessionsAtWork(await fetchTrace(magpie, ledger), launches, ledger);
+      return ok({ sessions: Object.fromEntries(working) } satisfies SessionsLive);
     },
     // What the range's sessions paid to send again what a cache had held.
     losses: async ({ q }) => ok(await losses(q)),

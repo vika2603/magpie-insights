@@ -1657,6 +1657,145 @@ export function registerSessionsTests(): void {
       fs.writeFileSync(store, was);
     }
   });
+  test("what the user asked last comes in by itself once magpie's archive has it, after its request was recorded without the words", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const { recordLine } = await import("../session-fixture.ts");
+    const recordings = path.join(tmpDir, "gateway-conversations");
+    const settingsFile = path.join(tmpDir, "magpie-settings.json");
+    const archive = path.join(tmpDir, "request-archive");
+    fs.writeFileSync(settingsFile, JSON.stringify({ gatewayConversations: true }));
+    const base = Date.now() - 5 * 60_000;
+    const ask = { role: "user", kind: "text", text: "Mend the net" } as const;
+    const says = (text: string) => [{ role: "assistant", kind: "text", text }] as const;
+    // The recorder cut the second question off, after an answer that had ended its turn.
+    const sent = [
+      { input: [ask], output: says("The net is mended") },
+      {
+        input: [ask, { role: "tool", kind: "tool_result", text: "to", cut: 2 }],
+        cut: true,
+        output: says("The boat is painted"),
+      },
+    ];
+    const template = makeMockRows()[0];
+    ledger.merge(
+      sent.map((_, k) => ({
+        ...template,
+        t: new Date(base + k * 60_000 + 2).toISOString(),
+        route_id: 9970 + k,
+        session: "sess-late-01",
+      })),
+    );
+    for (const [k, x] of sent.entries()) {
+      const time = base + k * 60_000;
+      const file = path.join(recordings, new Date(time).toISOString().slice(0, 10), "late", "turns.jsonl");
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.appendFileSync(
+        file,
+        recordLine({ session: "sess-late-01", time, ...x } as unknown as Parameters<typeof recordLine>[0]),
+      );
+    }
+    const items = () =>
+      evalIn<string[]>(`[...document.querySelectorAll(".sp-convo > .sp-item")].map((li) => li.textContent)`);
+    try {
+      await openSession("sess-late-01");
+      await waitFor(async () => (await items()).some((x) => x.includes("The boat is painted")));
+      const before = await items();
+      assert.ok(!before.some((x) => x.includes("Paint the boat")), before.join("|"));
+
+      const at = new Date(base + 60_002).toISOString();
+      fs.mkdirSync(path.join(archive, at.slice(0, 10)), { recursive: true });
+      const text = (role: string, words: string) => ({ role, content: [{ type: "text", text: words }] });
+      const messages = [text("user", "Mend the net"), text("assistant", "The net is mended")];
+      fs.writeFileSync(
+        path.join(archive, at.slice(0, 10), `${at.slice(11, 19).replaceAll(":", "")}-9971.json`),
+        JSON.stringify({
+          call: { id: 1, route: 9971 },
+          request: { body: JSON.stringify({ messages: [...messages, text("user", "Paint the boat")] }) },
+          response: {},
+        }),
+      );
+      await waitFor(async () => (await items()).some((x) => x.includes("Paint the boat")), 15_000);
+      const after = await items();
+      assert.equal(after.length, before.length, "in its place, with nothing shown twice");
+      assert.deepEqual([...pageErrors, ...consoleErrors], []);
+    } finally {
+      ledger.drop(base - 60_000, base + 120_000, routeIn(9970, 9972));
+      for (const x of [recordings, archive, settingsFile]) fs.rmSync(x, { recursive: true, force: true });
+    }
+  });
+
+  test("an answer in JSON is laid out by its names, in one order for every thing of a list, and a tool's result whose rest could not be read has its button back", async () => {
+    assert.ok(sessionCli);
+    clearErrors();
+    const store = path.join(path.dirname(sessionCli.bin), "sessions.json");
+    const was = fs.readFileSync(store, "utf8");
+    const long = "The rope chafes where it passes over the rail, and parts under load. ".repeat(2).trim();
+    const findings = [
+      { file: "net.ts", line: 3, fix: "Splice it", problem: long },
+      { file: "sail.ts", line: 9, fix: long, problem: long },
+    ];
+    const data = JSON.parse(was);
+    data.sessions["claude:sess-alpha-01"].parts.push(
+      { role: "user", kind: "text", text: "Look it over" },
+      { role: "assistant", kind: "tool_use", name: "Bash", text: '{"command":"cat log"}' },
+      { role: "tool", kind: "tool_result", text: `${"knot ".repeat(3000)}the end` },
+      { role: "assistant", kind: "text", text: JSON.stringify({ findings }), model: "m-fixture" },
+    );
+    fs.writeFileSync(store, JSON.stringify(data));
+    const last = `[...document.querySelectorAll(".sp-fold.tool")].at(-1)`;
+    try {
+      await openSession();
+      const names = await evalIn<string[][]>(
+        `[...document.querySelectorAll(".jv-list > li")].map((li) => [...li.querySelectorAll("dt, .jv-name")].map((x) => x.textContent))`,
+      );
+      assert.deepEqual(names, [
+        ["file", "line", "fix", "problem"],
+        ["file", "line", "fix", "problem"],
+      ]);
+      await evalIn(`${named(".jv", "Show the JSON")}.click()`);
+      await waitFor(() => evalIn<boolean>(`document.querySelector(".jv .sp-pre")?.textContent.includes('"line": 9')`));
+
+      await holdingPages(async ({ fail, letGo }) => {
+        await evalIn(`${last}.querySelector(".sp-fold-line").click()`);
+        const tail = () => evalIn<string>(`${last}.querySelector(".sp-tail button")?.textContent ?? ""`);
+        await waitFor(async () => /^Loading/.test(await tail()));
+        fail();
+        await waitFor(async () => /^Show|^Load more/.test(await tail()));
+        await evalIn(`${last}.querySelector(".sp-tail button").click()`);
+        await waitFor(async () => /^Loading/.test(await tail()));
+        letGo();
+        await waitFor(() => evalIn<boolean>(`${last}.textContent.includes("the end")`));
+      });
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      fs.writeFileSync(store, was);
+    }
+  });
+
+  test("on a phone the sessions list moves neither sideways nor its header row with the reader", async () => {
+    clearErrors();
+    await setViewport(390, 420, true);
+    await goto(listUrl());
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll("[data-sess-row]").length > 3`));
+    const at = () =>
+      evalIn<{ left: number; cue: boolean; head: number }>(`(() => {
+        const tbl = document.querySelector(".sess-list .tbl"), box = tbl.querySelector(":scope > .scroll");
+        box.scrollLeft = 99;
+        const first = tbl.querySelector("[data-sess-row]").getBoundingClientRect().top;
+        const cue = tbl.matches(".more-left, .more-right");
+        return { left: box.scrollLeft, cue, head: Math.round(first - tbl.querySelector(".tbl-head").getBoundingClientRect().top) };
+      })()`);
+    const top = await at();
+    assert.deepEqual([top.left, top.cue], [0, false]);
+    await evalIn(`document.querySelector(".sess-list [data-sess-row]").scrollIntoView({ block: "start" })`);
+    await waitFor(() =>
+      evalIn<boolean>(`document.querySelector(".sess-list [data-sess-row]").getBoundingClientRect().top < 100`),
+    );
+    assert.deepEqual(await at(), top, "the header row went with the rows");
+    assert.deepEqual(pageErrors, []);
+  });
+
   test("a conversation draws its diagrams, links its files and shows its pictures, each of which opens to the window's size", async () => {
     clearErrors();
     assert.ok(sessionCli);

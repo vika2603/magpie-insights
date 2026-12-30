@@ -38,6 +38,27 @@ export interface RowSource {
   goesBack?: boolean;
 }
 
+/** What the model told the user between its steps, by the thinking it came as (toldBetween). */
+const told = new WeakMap<SessionPart, SessionPart>();
+
+/**
+ * The part as what the model said, where it is that: some upstreams send the words before a call as a second block of
+ * thinking after the first.
+ */
+function toldBetween(p: SessionPart, before: SessionPart | undefined, after: SessionPart | undefined): SessionPart {
+  const isTold =
+    p.kind === "thinking" &&
+    before?.kind === "thinking" &&
+    p.at - before.at <= 1 &&
+    after?.kind === "tool_use" &&
+    after.at - p.at <= 1 &&
+    /\S/.test(p.text);
+  if (!isTold) return p;
+  const as = told.get(p) ?? { ...p, kind: "text" };
+  told.set(p, as);
+  return as;
+}
+
 /**
  * The rows of a conversation; one whose content did not change keeps its object from `prev`, so it is not drawn again.
  * A row's key stays as parts are loaded whole or in place of a part of kind "more", so that a fold open stays open.
@@ -53,7 +74,8 @@ export function buildRows(
   let lastModel = (goesBack && parts.find((p) => p.role === "assistant" && p.kind === "text" && p.model)?.model) || "";
   let lastAt = -1;
   let k = 0;
-  for (const p of parts) {
+  for (const [i, sent] of parts.entries()) {
+    const p = toldBetween(sent, parts[i - 1], parts[i + 1]);
     if (p.kind === "subagent" && p.sub) {
       out.push({ key: `sub:${p.sub.id}`, part: p });
       continue;
@@ -118,10 +140,11 @@ const IMAGE_REACH = 8;
 
 /** A message's words without the marks that stand for its pictures, for one shown with all of them. */
 export const withoutMarks = (text: string, shown: number): string => {
-  const marks = text.match(PICTURE_MARK)?.length ?? 0;
+  const marks = marksIn(text);
   return marks && marks <= shown ? text.replace(PICTURE_MARK, "").trim() : text;
 };
 const PICTURE_MARK = /\[Image #\d+\][^\S\n]*/g;
+export const marksIn = (text: string): number => text.match(PICTURE_MARK)?.length ?? 0;
 
 /** A message's words where its pictures do not show, on one line; of one with pictures alone, that it is one. */
 export const askedWords = (text: string): string =>
@@ -260,6 +283,26 @@ export function toolsOf(steps: readonly Row[]): { name: string; n: number }[] {
 const TOOL_KEYS = ["command", "cmd", "file_path", "path", "pattern", "query", "url", "description", "prompt", "skill"];
 
 /** A tool call's input in a line: its first telling value, or the input itself, shortened. */
+/** JSON in a fence of its own, as a model may give what it was asked to give plain. */
+const FENCED = /^\s*```(?:json)?\s*\n([\s\S]*?)\n?\s*```\s*$/;
+/** A number of more digits than one read from JSON keeps. */
+const LONG_NUMBER = /[:,[\s]-?\d{16,}/;
+
+/** The object or list a text is, as JSON and nothing else; null for any other text, and for one with nothing in it. */
+export function jsonOf(text: string): object | null {
+  const body = FENCED.exec(text)?.[1] ?? text;
+  if (!/^\s*[[{]/.test(body) || LONG_NUMBER.test(body)) return null;
+  try {
+    const v: object = JSON.parse(body);
+    return Object.keys(v).length ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a text cut short looks like the start of JSON. */
+export const startsJson = (text: string): boolean => /^\s*(?:```(?:json)?\s*)?[[{]\s*["{[]/.test(text);
+
 export function toolSummary(input: string): string {
   const text = textInput(input);
   let line = "";

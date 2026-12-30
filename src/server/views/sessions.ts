@@ -67,6 +67,8 @@ export interface Listed {
   launches: Launches | null;
   /** Why there are no titles: magpie could not be asked, or conversation content is off. */
   why?: NoTextReason;
+  /** A newer list is on its way. */
+  older?: true;
 }
 
 const namedIn = (tb: RowTable, i: number): string => tb.session.at(i);
@@ -94,11 +96,12 @@ function listedOf(
 }
 
 /**
- * The sessions magpie lists now. The ledger takes the folder of each of its sessions whose folder it does not know, as
+ * The sessions magpie lists now, or `soon`, for a view that is then built again. The ledger takes the folder of each of its sessions whose folder it does not know, as
  * magpie's trace names only recent ones, so that a filter on a folder finds them too.
  */
-export async function listSessions(ledger: LedgerReader, source: SessionsSource): Promise<Listed> {
-  const [r] = await Promise.all([source.sessions.list(), source.talks?.look(ledger)]);
+export async function listSessions(ledger: LedgerReader, source: SessionsSource, soon = false): Promise<Listed> {
+  const asked = soon ? source.sessions.latest() : source.sessions.list().then((answer) => ({ answer, older: false }));
+  const [{ answer: r, older }] = await Promise.all([asked, source.talks?.look(ledger)]);
   const names = ledger.titles.sessions;
   if (!r.ok) return { ...listedOf([], source, names), why: r.why };
   const { session } = ledger.rowsFor([]);
@@ -107,7 +110,7 @@ export async function listSessions(ledger: LedgerReader, source: SessionsSource)
       .filter((s) => s.cwd && session.has(s.id) && !ledger.folders.has(s.id))
       .map((s) => ({ session: s.id, folder: folderName(s.cwd) })),
   );
-  return listedOf(r.value, source, names);
+  return { ...listedOf(r.value, source, names), ...(older ? { older } : {}) };
 }
 
 interface SessionAcc extends Tally {

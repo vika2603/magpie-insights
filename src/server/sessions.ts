@@ -68,6 +68,7 @@ import {
   questionsOf,
   sent,
   sessionTurns,
+  turnsBySession,
   turnsWhere,
 } from "./sessions/turns.ts";
 import type { UnnamedTalks } from "./sessions/unnamed.ts";
@@ -79,6 +80,9 @@ import { folderName } from "./views/sessions.ts";
 const TALK_MS = 8 * 86_400_000;
 /** Requests of the timeline on one page. */
 const TIMELINE_PAGE = 100;
+/** Recorded requests read again as a session goes on: what came with one is in the archive later than its recording. */
+const REREAD = 4;
+const REREAD_LACKING = 12;
 /** Before it is everything a conversation has. */
 const END = Number.MAX_SAFE_INTEGER;
 
@@ -196,6 +200,8 @@ export type SessionReader = ((q: URLSearchParams) => Promise<Answer>) & {
   mark(q: URLSearchParams): Promise<{ status: number; body: SessionMark } | Failure>;
   /** What a request added to its session and what it answered (format=request-content). */
   exchange(r: NamedRequest): Promise<ExchangeAnswer>;
+  /** The first thing asked in session `id`, as far as other copies of its conversation have it; "" without one. */
+  opened(id: string): Promise<string>;
 };
 
 const badRequest = (error: string, code = "bad_request"): Failure => ({ status: 400, body: { error, code } });
@@ -281,12 +287,10 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
 
   /** The sessions `id` launched, with what each came to. */
   const launchedBy = (ledger: Ledger, id: string): SessionLaunched[] =>
-    (o.launches?.under(id) ?? [])
-      .flatMap((x): SessionLaunched[] => {
-        const turns = sessionTurns(ledger, x);
-        if (!turns.length) return [];
+    [...turnsBySession(ledger, o.launches?.under(id) ?? [])]
+      .map(([x, turns]): SessionLaunched => {
         const { agent, first, calls, cost } = headOf(turns, "");
-        return [{ id: x, title: titleOf(x), agent, t: first, requests: calls, cost }];
+        return { id: x, title: titleOf(x), agent, t: first, requests: calls, cost };
       })
       .sort((a, b) => b.cost - a.cost);
 
@@ -344,11 +348,11 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     }
   };
 
-  /** What magpie lists of session `id`, the agent's file of it among that. */
-  const listedAs = async (id: string): Promise<MagpieSession | undefined> => {
+  /** What magpie lists of session `id`, at work since `since`, the agent's file of it among that. */
+  const listedAs = async (id: string, since = Number.POSITIVE_INFINITY): Promise<MagpieSession | undefined> => {
     const itsOwn = (x: MagpieSession): boolean => x.id === id;
     const kept = o.sessions.kept().find(itsOwn);
-    if (kept) return kept;
+    if (kept || o.sessions.lacks(id, since)) return kept;
     const listed = await o.sessions.list();
     return listed.ok ? listed.value.find(itsOwn) : undefined;
   };
@@ -554,7 +558,9 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       turns.length && (want === "" || want === "recording")
         ? readRecorded(index, joins, o.sources.settingsFile, id, turns, agent, part, (of) => heard.session(id, of))
         : Promise.resolve(null);
-    if ((want === "" || want === "cli") && !agent) {
+    const unlisted = want === "" && turns.length > 0 && o.sessions.lacks(id, turns[0].time);
+    const onlyRecorded = unlisted && "parts" in ((await recorded) ?? {});
+    if ((want === "" || want === "cli") && !agent && !onlyRecorded) {
       let there = await placeAsked(q, question, id, agentId);
       let what: ReadWhat = { from: from ?? 0 };
       if (before !== null) what = { before };
@@ -598,10 +604,14 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     const rec = await recorded;
     if (rec && "parts" in rec) {
       const own = turns.filter((x) => x.subagent === agent);
-      const parts = await copies
+      const { parts, lacks } = await copies
         .fill(id, rec.parts, own)
-        .catch(debugFallback("read a session's archived requests", rec.parts));
+        .catch(debugFallback("read a session's archived requests", { parts: rec.parts, lacks: null }));
       const page: SessionPage = { ...base("recording"), ...rec, parts };
+      if (rec.next === null) {
+        const since = (n: number): number => Math.max(rec.start, rec.total - n);
+        page.answerAt = Math.min(since(REREAD), Math.max(since(REREAD_LACKING), lacks ?? rec.total));
+      }
       return { status: 200, body: capPage(page, until === null) };
     }
     if (agent && !rec) return timeline("unkept");
@@ -649,8 +659,9 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     if (!id) return badRequest(t("Missing or invalid session ID"));
     const ledger = o.ledger();
     if (!ledger.ready) return { status: 503, body: { error: t("Local copy of request records is not ready yet") } };
-    const of = agentsOf(await turnsOf(ledger, id));
-    const s = o.showText() ? await listedAs(id) : undefined;
+    const turns = await turnsOf(ledger, id);
+    const of = agentsOf(turns);
+    const s = o.showText() ? await listedAs(id, turns[0]?.time) : undefined;
     const tasks = s && (await readTasks(s.agent, s.file, new Set(of.agents.map((x) => x.id))));
     const launched = launchedBy(ledger, id);
     const { subagents: names } = ledger.titles;
@@ -677,10 +688,20 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     const id = idOf(q);
     if (!id) return badRequest(t("Missing or invalid session ID"));
     const ledger = o.ledger();
-    const requests = ledger.ready ? (await turnsOf(ledger, id)).length : 0;
+    const turns = ledger.ready ? await turnsOf(ledger, id) : [];
+    const archived = o.showText() && !o.magpie.remote && (await copies.hasLast(turns));
     const file = o.showText() ? o.sessions.kept().find((x) => x.id === id)?.file : "";
     const kept = file ? await fs.stat(file).catch(() => null) : null;
-    return { status: 200, body: { mark: [requests, kept?.size ?? 0, kept?.mtimeMs ?? 0].join(":") } };
+    return {
+      status: 200,
+      body: { mark: [turns.length, archived ? 1 : 0, kept?.size ?? 0, kept?.mtimeMs ?? 0].join(":") },
+    };
+  };
+
+  const opened: SessionReader["opened"] = async (id) => {
+    if (!o.showText() || o.magpie.remote) return "";
+    const turns = sessionTurns(o.ledger(), id).filter((x) => !x.subagent);
+    return (await copies.archived(id, turns))?.opened ?? "";
   };
 
   const { showText: showsText, chatTitle, sessions: local } = o;
@@ -696,7 +717,13 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     overview,
     picture,
     mark,
-    exchange: createExchangeReader({ ledger: o.ledger, magpie: o.magpie, listed: listedAs, recorded: openRecorded }),
+    opened,
+    exchange: createExchangeReader({
+      ledger: o.ledger,
+      magpie: o.magpie,
+      listed: (id) => listedAs(id, sessionTurns(o.ledger(), id)[0]?.time),
+      recorded: openRecorded,
+    }),
   });
 }
 

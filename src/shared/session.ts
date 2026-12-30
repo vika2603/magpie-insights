@@ -207,8 +207,8 @@ export interface SessionPage {
   /** How many positions there are, when the source tells. */
   total?: number;
   /**
-   * Where the newest answer begins, from which the conversation is read again once it goes on: an agent may send its
-   * answer back without a part of it.
+   * From where the conversation is read again once it goes on: an agent may send its newest answer back without a part
+   * of it, and what came with a recorded request is known a moment later.
    */
   answerAt?: number;
   /** Whether `find` works with this source. */
@@ -337,9 +337,25 @@ export interface SessionOverview {
   loss: { cost: number; requests: number; causes: { cause: LossCause; cost: number; requests: number }[] };
 }
 
+/** The replies of a session under way, as magpie counts them. */
+export interface SessionLive {
+  /** How long the first of them has run. */
+  ms: number;
+  /** About how many tokens they have written, and how many a second; absent while that is not known. */
+  tokens?: number;
+  perSecond?: number;
+  /** How many a second those that ended lately wrote. */
+  average?: number;
+}
+
+/** The sessions with a request under way (format=sessions-live), by id. */
+export interface SessionsLive {
+  sessions: Record<string, SessionLive>;
+}
+
 /** How far a session has got (format=session-mark): the mark changes once there is more of it to read. */
 export interface SessionMark {
   mark: string;
-  /** Whether a request of it is under way. */
-  atWork?: boolean;
+  /** Its requests under way. */
+  live?: SessionLive;
 }

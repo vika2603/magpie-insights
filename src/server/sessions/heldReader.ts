@@ -1,6 +1,7 @@
 // Reads other copies of a session's conversation (held.ts) and their pictures: the newest archived requests of a session
 // shown from its recording, and the file an agent keeps of its own. A copy is kept for as long as its session is looked
 // at, without its pictures, which are read again one by one.
+import { createHash } from "node:crypto";
 import fsp from "node:fs/promises";
 import type { SessionPart } from "../../shared/session.ts";
 import { type ArchiveSource, archivedCalls, readCall } from "../archive.ts";
@@ -9,25 +10,34 @@ import { messagesOf } from "../requestOutline.ts";
 import type { Said } from "./exchange.ts";
 import { FORMATS } from "./exchangeFormats.ts";
 import { lineAt, linesOf } from "./files.ts";
-import { filledFrom, Held, hasPictureMark } from "./held.ts";
+import { type Filled, filledFrom, Held, hasPictureMark, Telling } from "./held.ts";
 import type { MagpieSession } from "./magpie.ts";
 import type { LedgerTurn } from "./turns.ts";
 
 /** How far before a session's last request its archived ones are looked for, and how many of the newest are weighed. */
 const LOOKED_MS = 60 * 60_000;
 const WEIGHED = 12;
-/** A copy is read again no sooner, as the archived requests of a long session take a tenth of a second each. */
-const AGAIN_MS = 15_000;
+/** A request may have waited this long in magpie before the try its record is of. */
+const NEAR_MS = 10 * 60_000;
+/** How soon the archive is looked at again for a request it does not have yet, and a file an agent goes on writing. */
+const LOOK_AGAIN_MS = 1500;
+const FILE_AGAIN_MS = 15_000;
 const KEPT_MS = 3 * 60_000;
 const KEPT_COPIES = 4;
 const MAX_FILE_BYTES = 400 << 20;
 
 interface Copy {
   held: Held;
-  /** What it was read from. */
+  /** What it was read from last. */
   of: string;
   at: number;
+  /** The newest request it takes account of. */
+  route?: number;
 }
+
+/** What a picture of an archived request goes by: the request, and its own bytes. */
+const pictureName = (route: number, picture: string): string =>
+  `${route}-${createHash("sha1").update(picture).digest("base64url").slice(0, 20)}`;
 
 const imagesIn = (messages: readonly { parts: Said[] }[]): string[] =>
   messages.flatMap((m) => m.parts.flatMap((p) => p.images ?? []));
@@ -43,30 +53,32 @@ export class HeldReader {
   }
 
   /** `parts` of a recording with what the archive has of them; `turns` are the requests of the agent that is shown. */
-  async fill(id: string, parts: SessionPart[], turns: readonly LedgerTurn[]): Promise<SessionPart[]> {
-    return this.filled(parts, (again) => this.archived(id, turns, again));
+  async fill(id: string, parts: SessionPart[], turns: readonly LedgerTurn[]): Promise<Filled> {
+    const held = await this.archived(id, turns);
+    return held ? filledFrom(parts, held) : { parts, lacks: null };
   }
 
   /** `parts` of a transcript with the pictures the agent's file has of them. */
   async picture(parts: SessionPart[], s: MagpieSession): Promise<SessionPart[]> {
-    return parts.some(hasPictureMark) ? this.filled(parts, () => this.fromFile(s)) : parts;
+    const held = parts.some(hasPictureMark) ? await this.fromFile(s) : null;
+    return held ? filledFrom(parts, held).parts : parts;
   }
 
-  private async filled(parts: SessionPart[], read: (again: boolean) => Promise<Held | null>): Promise<SessionPart[]> {
-    const held = await read(false);
-    if (!held) return parts;
-    const got = filledFrom(parts, held);
-    const newer = got.lacks ? await read(true) : held;
-    return newer && newer !== held ? filledFrom(parts, newer).parts : got.parts;
+  /** Whether the archive has the last of `turns` by now, which it gets a moment after magpie records the request. */
+  async hasLast(turns: readonly LedgerTurn[]): Promise<boolean> {
+    const last = turns.at(-1);
+    if (!last || !this.archive.archive) return false;
+    const { files } = await archivedCalls(this.archive.archive, last.time - NEAR_MS, last.time);
+    return files.has(last.routeId);
   }
 
-  /** What the newest archived requests among `turns` have; one read already is given unless `again` asks for a newer. */
-  async archived(id: string, turns: readonly LedgerTurn[], again = false): Promise<Held | null> {
+  /** What the newest archived requests among `turns` have, with what was read of those before them. */
+  async archived(id: string, turns: readonly LedgerTurn[]): Promise<Held | null> {
     const last = turns.at(-1);
     if (!last || !this.archive.archive) return null;
     const key = `${id} ${last.subagent}`;
     const known = this.copies.get(key);
-    if (known && (!again || Date.now() - known.at < AGAIN_MS)) return this.keep(key, known);
+    if (known && (known.route === last.routeId || Date.now() - known.at < LOOK_AGAIN_MS)) return this.keep(key, known);
     const { files } = await archivedCalls(this.archive.archive, last.time - LOOKED_MS, Date.now());
     const found = turns.filter((x) => files.has(x.routeId)).slice(-WEIGHED);
     const sized = await Promise.all(
@@ -82,15 +94,16 @@ export class HeldReader {
     // One much larger before it holds what has been summed up since.
     const before = sized.find((x) => x.size === most && x.size > 2 * newest.size);
     const picked = before ? [before, newest] : [newest];
-    const of = picked.map((x) => x.file).join(" ");
-    if (known?.of === of) return this.keep(key, { ...known, at: Date.now() });
-    const held = new Held();
-    for (const { file, routeId } of picked) {
-      const call = await readCall(file);
-      let n = 0;
-      if (!("why" in call)) for (const m of messagesOf(call.json)) held.take(m, () => `a${routeId}.${n++}`);
-    }
-    return this.keep(key, { held, of, at: Date.now() });
+    const now = { of: picked.map((x) => x.file).join(" "), at: Date.now(), route: found.at(-1)?.routeId };
+    const held = known?.held ?? new Held();
+    if (known?.of !== now.of)
+      for (const { file, routeId } of picked) {
+        const call = await readCall(file);
+        if ("why" in call) continue;
+        const telling = new Telling((note) => held.put(note), { known: held.has });
+        for (const m of messagesOf(call.json)) telling.take(m, (x) => pictureName(routeId, x));
+      }
+    return this.keep(key, { held, ...now });
   }
 
   private async fromFile(s: MagpieSession): Promise<Held | null> {
@@ -99,13 +112,14 @@ export class HeldReader {
     if (!stat || stat.size > MAX_FILE_BYTES) return null;
     const of = `${stat.size}:${stat.mtimeMs}`;
     const known = this.copies.get(s.file);
-    if (known && (known.of === of || Date.now() - known.at < AGAIN_MS)) return this.keep(s.file, known);
-    const held = new Held({ picturesOnly: true });
+    if (known && (known.of === of || Date.now() - known.at < FILE_AGAIN_MS)) return this.keep(s.file, known);
+    const held = new Held();
+    const telling = new Telling((note) => held.put(note), { picturesOnly: true });
     for await (const { at, line } of linesOf(s.file)) {
       const step = format.read(line);
       const parts = step?.given ?? step?.said;
       let n = 0;
-      if (parts) held.take({ parts }, () => `f${at}.${n++}`);
+      if (parts) telling.take({ parts }, () => `f${at}.${n++}`);
     }
     return this.keep(s.file, { held, of, at: Date.now() });
   }
@@ -125,14 +139,14 @@ export class HeldReader {
 
   /** The picture a part names (SessionPart.pictures), as an address that holds it; null when it is gone. */
   async read(name: string, turns: readonly LedgerTurn[], s: MagpieSession | undefined): Promise<string | null> {
-    const [, from, place, nth] = /^([af])(\d{1,15})\.(\d{1,6})$/.exec(name) ?? [];
-    if (from === "a") {
-      const route = Number(place);
-      const turn = turns.find((x) => x.routeId === route);
-      return turn ? pictureUrl((await this.imagesOf(turn))[Number(nth)]) : null;
+    const [, from] = /^(\d{1,15})-[\w-]{20}$/.exec(name) ?? [];
+    if (from) {
+      const turn = turns.find((x) => x.routeId === Number(from));
+      return turn ? pictureUrl((await this.imagesOf(turn)).find((x) => pictureName(turn.routeId, x) === name)) : null;
     }
+    const [, place, nth] = /^f(\d{1,15})\.(\d{1,6})$/.exec(name) ?? [];
     const format = s && FORMATS[s.agent];
-    if (from !== "f" || !format) return null;
+    if (!place || !format) return null;
     const line = await lineAt(s.file, Number(place)).catch(() => null);
     const step = line && format.read(line);
     return step ? pictureUrl(imagesIn([{ parts: step.given ?? step.said ?? [] }])[Number(nth)]) : null;

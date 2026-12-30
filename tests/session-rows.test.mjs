@@ -9,8 +9,11 @@ import {
   askedWords,
   buildRows,
   foldRuns,
+  jsonOf,
+  marksIn,
   showsPlace,
   splitMessage,
+  startsJson,
   toolSummary,
   toolsOf,
   withoutMarks,
@@ -207,4 +210,30 @@ test("session rows: a message told of without its pictures leaves out their mark
   assert.equal(askedWords("[Image #2] why is\n  it cut? [Image #3]"), "why is it cut?");
   assert.equal(askedWords("[Image #27]"), t("Image"));
   assert.equal(askedWords(""), "");
+});
+
+test("session rows: a second block of thinking before a call is what the model told the user, and no other is", () => {
+  const think = (at, words) => part(at, "assistant", "thinking", { text: words });
+  const parts = [think(0, "Hm"), think(0, "I look at the net"), call(0, "Bash"), think(1, "Alone"), call(1, "Bash")];
+  const kinds = (of) => buildRows({ parts: of }).map((r) => r.part.kind);
+  assert.deepEqual(kinds(parts), ["thinking", "text", "tool_use", "thinking", "tool_use"]);
+  assert.deepEqual(kinds([think(0, "Hm"), think(0, "Still"), answer(0)]), ["thinking", "thinking", "text"]);
+  const was = new Map(buildRows({ parts }).map((r) => [r.key, r]));
+  assert.ok(
+    buildRows({ parts }, was).every((r) => r === was.get(r.key)),
+    "drawn once",
+  );
+});
+
+test("an answer that is JSON and nothing else is read as such, whole or in a fence, but not where a number would change", () => {
+  assert.deepEqual(jsonOf(' {"findings":[{"line":3}]}\n'), { findings: [{ line: 3 }] });
+  assert.deepEqual(jsonOf('```json\n["a"]\n```'), ["a"]);
+  for (const text of ["{}", "[]", "[1] See the net", '{"cut":"sho', '{"id":12345678901234567890}', "plain", "3"])
+    assert.equal(jsonOf(text), null, text);
+  assert.deepEqual(['{"cut":"sho', '[{"a":1', "[1] See", "{x}"].map(startsJson), [true, true, false, false]);
+});
+
+test("the marks of a message's pictures are counted, for one whose pictures are gone", () => {
+  assert.equal(marksIn("[Image #1] [Image #12] Mend this"), 2);
+  assert.equal(withoutMarks("[Image #1] Mend this", marksIn("[Image #1] Mend this")), "Mend this");
 });

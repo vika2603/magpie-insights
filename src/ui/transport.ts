@@ -32,7 +32,8 @@ export class NetworkError extends Error {}
 export function failureMessage(e: unknown): string {
   if ((e as { name?: string } | null)?.name === "AbortError") return "";
   if (e instanceof HttpError) return e.code === "token_expired" ? "" : e.message;
-  if (e instanceof NetworkError) return t("Could not reach the Insights service. Try again in a moment.");
+  if (e instanceof NetworkError || (e as { name?: string } | null)?.name === "TimeoutError")
+    return t("Could not reach the Insights service. Try again in a moment.");
   return e instanceof Error ? e.message : String(e);
 }
 

@@ -4,6 +4,7 @@ import type { AccountNames } from "../../shared/accountNames.ts";
 import type { RecordColumn, RecordKind, RecordSort } from "../../shared/constants.ts";
 import { DAY, FILTERS, RECORD_COLUMNS, RECORD_MESSAGE_CHARS, RECORD_SORTS } from "../../shared/constants.ts";
 import { filterMatcher, onlyFilterValue } from "../../shared/filters.ts";
+import type { SessionLive } from "../../shared/session.ts";
 import { type Sorting, sortingOf } from "../../shared/sorting.ts";
 import type { FilterState, Stat, TimeWindow } from "../../shared/types.ts";
 import { CostSum, costInto } from "../cost.ts";
@@ -17,6 +18,7 @@ import type { TraceResponse, TraceRoute } from "../magpie.ts";
 import type { Launches } from "../sessions/launched.ts";
 import type { Filters, Rows } from "../stats.ts";
 import {
+  type Acc,
   add,
   addLatency,
   DIMENSIONS,
@@ -647,10 +649,53 @@ function diskRows(
 /** Characters of a search magpie is asked to look for in what was said. */
 const SAID_WORDS_CHARS = 200;
 
-/** The sessions with a request under way, and those that launched them. */
-export function sessionsAtWork(trace: TraceResponse | null, launches: Launches | null = null): Set<string> {
-  const ids = (trace?.routes ?? []).flatMap((r) => (r.done === false && r.session ? [r.session] : []));
-  return new Set(ids.flatMap((id) => [id, launches?.topOf(id) ?? id]));
+/** A speed is told of a reply once it has written this long, as a second of it may come at any; none is above the most. */
+const SPEED_MS = 2000;
+const MOST_PER_SECOND = 10_000;
+/** The replies that ended within this long tell a session's average speed. */
+const AVERAGE_MS = 10 * 60_000;
+
+const speedOf = ({ estTok = 0, liveMs = 0 }: TraceRoute): number => {
+  const perSecond = liveMs >= SPEED_MS ? (estTok * 1000) / liveMs : 0;
+  return perSecond <= MOST_PER_SECOND ? perSecond : 0;
+};
+
+/** The sessions with a request under way, and those that launched them, with what their replies have come to. */
+export function sessionsAtWork(
+  trace: TraceResponse | null,
+  launches: Launches | null = null,
+  ledger: LedgerReader | null = null,
+  now = Date.now(),
+): Map<string, SessionLive> {
+  const out = new Map<string, SessionLive>();
+  const partsOf = (id: string): Set<string> => new Set([id, launches?.topOf(id) || id]);
+  for (const r of trace?.routes ?? []) {
+    if (r.done !== false || !r.session) continue;
+    for (const id of partsOf(r.session)) {
+      const known = out.get(id);
+      const tokens = (known?.tokens ?? 0) + (r.estTok ?? 0);
+      const perSecond = (known?.perSecond ?? 0) + Math.round(speedOf(r));
+      out.set(id, {
+        ms: Math.max(known?.ms ?? 0, now - (Date.parse(r.time ?? "") || now)),
+        ...(tokens ? { tokens } : {}),
+        ...(perSecond ? { perSecond } : {}),
+      });
+    }
+  }
+  if (!ledger || !out.size) return out;
+  const win = { start: now - AVERAGE_MS, end: now + 1 };
+  const { tb, idx } = select(ledger.rowsFor([win]), win, {});
+  const totals = new Map([...out.keys()].map((id) => [id, emptyAcc()]));
+  for (let k = 0; k < idx.length; k++) {
+    const of = [...partsOf(tb.session.at(idx[k]))].flatMap((id) => totals.get(id) ?? []);
+    if (of.length) add(of, tb, idx[k]);
+  }
+  for (const [id, x] of out) {
+    const { decOut, decMs } = totals.get(id) as Acc;
+    const average = decMs ? Math.round((decOut * 1000) / decMs) : 0;
+    if (average && average <= MOST_PER_SECOND) x.average = average;
+  }
+  return out;
 }
 
 /** Sessions, questions or records. */
@@ -679,7 +724,7 @@ export async function requestsView(
   const [tr, accList, listed, said] = await Promise.all([
     fetchTrace(ctx.magpie, ctx.ledger),
     fetchAccounts(ctx.magpie),
-    source ? listSessions(ctx.ledger, source) : NOT_LISTED,
+    source ? listSessions(ctx.ledger, source, !whole) : NOT_LISTED,
     source && searched ? source.sessions.search(words) : null,
   ]);
   const trace = traceRoutes(
@@ -693,6 +738,7 @@ export async function requestsView(
   const base = {
     liveCount: trace.filter((r) => !r.done).length,
     asks: !listed.why && Boolean(source?.asked) && hasQuestions(ctx, listed),
+    ...(listed.older ? { older: true as const } : {}),
   };
   if (questions)
     return { ...(await questionsList(ctx, { sort, q: words, page, whole, listed, brief, source })), ...base };

@@ -4,6 +4,7 @@ import type React from "react";
 import { type RefObject, useEffect, useRef } from "react";
 import { t } from "../../shared/i18n";
 import { ArrowIcon } from "./Icons";
+import { LiveLine } from "./LiveLine";
 import { type Failed, SESSION_SCROLL, type SessionRead } from "./useSession";
 
 /** How far before an end the page past it is read: panes, as most of a page's parts fold into few lines. */
@@ -118,12 +119,7 @@ export function SessionFoot({ s, children }: { s: SessionRead; children?: React.
         />
       )}
       {view.next === null && children}
-      {s.atWork && (
-        <span className="sp-src sp-live">
-          <i className="live-pulse" aria-hidden="true" />
-          {t("At work")}
-        </span>
-      )}
+      {s.atWork && <LiveLine live={s.live} />}
     </div>
   );
 }

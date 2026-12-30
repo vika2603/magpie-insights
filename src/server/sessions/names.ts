@@ -154,6 +154,8 @@ export interface NamerOptions {
   index: RecordingIndex;
   /** magpie's settings, which turn its recordings on. */
   settingsFile: string;
+  /** The first thing asked in a session as other copies of its conversation have it; "" without one. */
+  opened?: (id: string) => Promise<string>;
 }
 
 /** Ids of sessions and subagents to name. */
@@ -337,6 +339,15 @@ export function createNamer(o: NamerOptions): Namer {
     publish(names, new Map(named));
   };
 
+  /** Names of the sessions still without one, whose recordings lack what was asked. */
+  const byCopies = async (sessions: ReadonlySet<string>): Promise<void> => {
+    for (const id of sessions) {
+      if (titles.sessions.has(id) || !o.opened) continue;
+      const name = askedName(await o.opened(id), WHOLE_CHARS);
+      if (name) publish(new Map([[id, name]]), new Map());
+    }
+  };
+
   const readQueued = async (): Promise<void> => {
     while (queued.sessions.size || queued.subagents.size) {
       const now = {
@@ -353,6 +364,7 @@ export function createNamer(o: NamerOptions): Namer {
         for (const { session } of starts.values()) if (session && !titles.sessions.has(session)) sessions.add(session);
         await byFiles(sessions, starts);
         await byRecordings(sessions, starts);
+        await byCopies(sessions);
       } catch (e) {
         debugLog("name sessions", e);
       }
