@@ -120,6 +120,8 @@ export function serviceProcess(
       MAGPIE_INSIGHTS_KEEP_GB: String(options?.keepGb || ""),
       MAGPIE_INSIGHTS_SAVED_AT: option(options?.savedAt),
       MAGPIE_INSIGHTS_KEY_SAVED_AT: option(options?.keySavedAt),
+      // Bun's allocator gives freed memory back at once.
+      MIMALLOC_PURGE_DELAY: "0",
     };
     const proc = spawn(process.execPath, [script], { stdio: ["pipe", "ignore", "inherit"], env });
     child = proc;
