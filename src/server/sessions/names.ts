@@ -300,7 +300,7 @@ export function createNamer(o: NamerOptions): Namer {
     for (const id of parted.keys()) cut.set(id, askedName(asked.get(id) ?? "", WHOLE_CHARS));
     titles = {
       sessions: merged(titles.sessions, listed),
-      subagents: new Map([...subagents, ...titles.subagents].slice(-MAX_NAMES)),
+      subagents: merged(titles.subagents, new Map([...subagents].filter(([id]) => !titles.subagents.has(id)))),
       whole: merged(titles.whole ?? new Map(), cut),
     };
     o.ledger().noteTitles(titles);

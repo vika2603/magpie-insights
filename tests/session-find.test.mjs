@@ -21,7 +21,7 @@ const rules = { role: "system", kind: "context", name: "Rules", text: "Never pai
 const TALK = [
   ["Paint the lighthouse", "ls lighthouse", "The LightHouse is white now."],
   ["And the pier?", "cat pier", `The pier is "blue & green", its key is ${KEY}`],
-  ["Which was first?", "git log", "The lighthouse\nwas first."],
+  ["Which was first?", "git log", "The lighthouse\nwas first, says the Маяк log."],
 ];
 
 const exchange = ([ask, step, answer]) => [
@@ -163,6 +163,11 @@ test("the list's search finds what was said in every session, and by which subag
     kept: ["lighthouse", undefined],
     [talk]: ["lighthouse", undefined],
   });
+  assert.deepEqual(
+    Object.keys(await found("маяк")).sort(),
+    ["filed", "kept", talk].sort(),
+    "in any case of any script",
+  );
   assert.deepEqual(await found("heron"), { kept: ["heron", SUB] });
   assert.deepEqual(await found("never paint"), {}, "the rules are nobody's words");
   const { kept, [talk]: other } = await found(KEY.slice(0, 30));

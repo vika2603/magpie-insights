@@ -35,8 +35,8 @@ const SAID_FROM = [
   { mark: Buffer.from('"output":['), input: "]," },
 ];
 
-/** What JSON may write otherwise than it is, and the space between words. */
-const REWRITTEN = /[\s"\\<>&\p{Cc}]+/u;
+/** What JSON may write otherwise than it is, the space between words, and letters whose bytes tell no case. */
+const REWRITTEN = /[\s"\\<>&\p{Cc}]+|(?![a-z])\p{LC}/u;
 /** The longest piece of a term that stands in a line of JSON as it is. */
 const pieceOf = (term: string): string =>
   term.split(REWRITTEN).reduce((most, x) => (x.length > most.length ? x : most), "");
