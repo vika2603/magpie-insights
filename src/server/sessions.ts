@@ -109,6 +109,8 @@ export interface SessionSources {
   kept: string;
   /** Where the names of sessions are kept over a restart (sessions/names.ts); "" for nowhere. */
   names: string;
+  /** Where the conversations of requests that name no session are noted over a restart; in memory alone without it. */
+  talks: string;
 }
 
 export function defaultSessionSources(bin: string): SessionSources {
@@ -120,6 +122,7 @@ export function defaultSessionSources(bin: string): SessionSources {
     settingsFile: path.join(dir, "settings.json"),
     kept: "",
     names: "",
+    talks: "",
   };
 }
 
@@ -327,7 +330,9 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     if (!talks || !isTalkId(id)) return sessionTurns(ledger, id);
     await talks.look(ledger);
     const win = { start: Date.now() - TALK_MS, end: Number.POSITIVE_INFINITY };
-    return turnsWhere(ledger, win, {}, (tb, i) => !tb.session.at(i) && talks.idOf(tb.routeId[i]) === id);
+    // An address may have the id of what came after a summary.
+    const own = talks.get(id)?.id;
+    return turnsWhere(ledger, win, {}, (tb, i) => !tb.session.at(i) && talks.idOf(tb.routeId[i]) === own);
   };
 
   const openRecorded = async (id: string): Promise<RecordedSession | { why: RecordedWhy; error?: string }> => {

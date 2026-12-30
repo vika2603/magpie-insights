@@ -75,24 +75,28 @@ function shapedMessages(body: Json): Message[] {
   });
 }
 
-/** Lines DeepSeek Harness puts before a summary of the conversation, which ends in a tag, and before another agent's message. */
-const SUMMARY_LINE = /^\s*This is an automatically generated checkpoint[^\n]*\s*$/;
+/** Lines DeepSeek Harness puts before a summary of the conversation, which stands between tags, and before another agent's message. */
+const SUMMARY_LINE = /^\s*This is an automatically generated checkpoint[^\n]*\s*(?:<compacted-summary>\s*)?$/;
 const SUMMARY_END = /^\s*<\/compacted-summary>\s*$/;
 const SENT_BY = /^\s*Agent (\S{1,80}) sent a message:\s*([\s\S]*)$/;
 /** A summary that is one text: Claude Code's, and that of the harness since it sends both as one. */
 const SUMMARY =
   /^\s*(?:This session is being continued from a previous conversation|This is an automatically generated checkpoint)/;
+/** What Codex and the harness ask for a summary of the conversation with. */
+const SUMMARY_ASK = /^\s*You are performing a CONTEXT CHECKPOINT COMPACTION\b/;
+export const asksForSummary = (text: string): boolean => SUMMARY_ASK.test(text);
 /** What the harness and magpie's masking put in the user's place, and Codex over a subagent's message, each a text of its own. */
 const PUT_THERE =
   /^\s*(?:Your final answer is delivered automatically|Values written like \{\{|Image "[^"\n]*" \(sha256:|background job \S+ \([\s\S]* finished \[status|Background subagent \S+ (?:finished|failed)\b|It left no closing message\.\s*$|Current runtime context\. This snapshot|Time sampled while preparing turn \d|\[model changed: |Message Type: [A-Z_]+\n)/;
 
 /** Whether a text in the user's place was put there by the agent's harness. */
-export const isPutThere = (text: string): boolean => PUT_THERE.test(text);
+export const isPutThere = (text: string): boolean => PUT_THERE.test(text) || asksForSummary(text);
 
 /** The parts of a message in the user's place, with what the user did not write told apart: summaries, other agents. */
 function notTheUsers(parts: readonly Said[]): Said[] {
   let next: Partial<Said> = {};
   return parts.flatMap((p, k) => {
+    if (p.role === "user" && SUMMARY_END.test(p.text)) return [];
     if (p.role !== "user" || p.kind !== "text") return [p];
     const [, by, message] = SENT_BY.exec(p.text) ?? [];
     const said = { ...p, ...next, ...(message ? { by, text: message } : {}) };
@@ -102,9 +106,8 @@ function notTheUsers(parts: readonly Said[]): Said[] {
       else if (SUMMARY_LINE.test(p.text)) next = { kind: "context", name: SUMMARY_NAME };
       if (next.by || next.name) return [];
     }
-    if (SUMMARY_END.test(p.text)) return [];
     if (SUMMARY.test(p.text)) return [{ ...p, kind: "context", name: SUMMARY_NAME }];
-    return [PUT_THERE.test(p.text) ? { ...p, kind: "context" } : said];
+    return [isPutThere(p.text) ? { ...p, kind: "context" } : said];
   });
 }
 

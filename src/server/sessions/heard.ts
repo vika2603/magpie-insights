@@ -216,8 +216,8 @@ export class HeardQuestions {
 }
 
 /** The questions of a conversation read whole from the request archive, whose times are not known. */
-export const heardIn = (parts: readonly Pick<SessionPart, "role" | "kind" | "text">[]): Heard[] =>
+export const heardIn = (parts: readonly Pick<SessionPart, "at" | "role" | "kind" | "text">[]): Heard[] =>
   parts.flatMap((p, at) => {
     const text = p.role === "user" && p.kind === "text" ? askedText(p.text).slice(0, ASKED_CHARS) : "";
-    return text ? [{ time: 0, text, at, ref: String(at) }] : [];
+    return text ? [{ time: 0, text, at, ref: String(p.at) }] : [];
   });

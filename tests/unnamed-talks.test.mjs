@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { withLang } from "../src/server/lang.ts";
 import { messagesOf } from "../src/server/requestOutline.ts";
+import { joinedParts } from "../src/server/sessions/joined.ts";
 import { createMagpieSessions } from "../src/server/sessions/magpie.ts";
 import { UnnamedTalks } from "../src/server/sessions/unnamed.ts";
 import { createSessionReader } from "../src/server/sessions.ts";
@@ -56,7 +57,7 @@ function setup(t, { show = () => true, settings = { requestArchiveLocal: true } 
   const times = new Map();
   let route = 500;
   /** A request `ago` seconds ago, archived when it has a body. */
-  const send = (ago, body, o = {}) => {
+  const send = (ago, body, o = {}, answer = ANSWER) => {
     const at = now - ago * 1000;
     times.set(++route, new Date(Math.floor(at / 1000) * 1000).toISOString());
     rows.push(req(at, { route_id: route, agent: "dsh", agentName: "Harness", session: "", cost: 1, ...o }));
@@ -71,16 +72,16 @@ function setup(t, { show = () => true, settings = { requestArchiveLocal: true } 
           id: "x",
           call: { id: 1, route },
           request: { method: "POST", path: "/v1/messages", headers: {}, body: text, size: text.length },
-          response: { status: 200, headers: {}, body: ANSWER },
+          response: { status: 200, headers: {}, body: answer },
         }),
       );
     }
     return route;
   };
-  const start = () => {
+  const start = (file) => {
     const ledger = ledgerOf(rows);
     const magpie = stubMagpie();
-    const talks = new UnnamedTalks({ source, readable: show });
+    const talks = new UnnamedTalks({ source, readable: show, file });
     const local = createMagpieSessions({ bin: "", magpie });
     const sources = { recordings: "", ...source };
     const sessions = createSessionReader({
@@ -96,6 +97,7 @@ function setup(t, { show = () => true, settings = { requestArchiveLocal: true } 
       magpie,
       ledger,
       sessions,
+      talks,
       tool: (args) => withLang("en", () => executeReadTool("read_request_content", args, ctx)),
       list: (q = "period=all", more = {}) =>
         requestsView(viewContext(magpie, ledger, new URLSearchParams(q)), {
@@ -106,7 +108,13 @@ function setup(t, { show = () => true, settings = { requestArchiveLocal: true } 
       read: async (q) => (await withLang("en", () => sessions(new URLSearchParams(q)))).body,
     };
   };
-  return { send, start, rows, times };
+  /** Drops the archived copy of a request, as magpie does with old ones. */
+  const drop = (id) => {
+    for (const day of fs.readdirSync(source.archive))
+      for (const f of fs.readdirSync(path.join(source.archive, day)))
+        if (f.endsWith(`-${String(id).padStart(16, "0")}.json`)) fs.rmSync(path.join(source.archive, day, f));
+  };
+  return { send, start, drop, rows, times, dir };
 }
 
 /** Two conversations, a call on its own, and requests of which no copy is kept. */
@@ -251,7 +259,7 @@ test("what a harness puts in the user's place is not taken for the user's words:
   const main = s.send(30, {
     messages: [
       texts(
-        "This is an automatically generated checkpoint of it",
+        "This is an automatically generated checkpoint of it.\n\n<compacted-summary>",
         "The harbour is half painted.",
         "</compacted-summary>",
       ),
@@ -332,6 +340,160 @@ test("the pictures of such a conversation are shown, by names that hold as it go
   const later = start();
   await later.list();
   assert.deepEqual(namesIn(await read(later)), names);
+});
+
+const SUMMARY = "The user wants the pier painted blue. Planks 1 to 3 are done, and the rail is still to do.";
+const ASK = "You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM.";
+const said = (text) =>
+  streamed(
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
+  );
+/** As DeepSeek Harness sends it. */
+const summed = (text = SUMMARY) => ({
+  role: "user",
+  content: [
+    "This is an automatically generated checkpoint condensing an earlier span.\n\n<compacted-summary>",
+    text,
+    "</compacted-summary>",
+  ].map((x) => ({ type: "text", text: x })),
+});
+const plank = (k, id = `toolu_01Plank${String(k).padStart(12, "0")}`) => [
+  { role: "assistant", content: [{ type: "tool_use", id, name: "bash", input: { command: `paint plank-${k}` } }] },
+  { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: `plank ${k} is blue` }] },
+];
+const PIER = [user("Paint the pier blue"), ...plank(1), ...plank(2), ...plank(3)];
+const told = (parts) =>
+  parts.map((p) => (p.name === "compaction" ? "summary" : /plank[- ]?\d/.exec(p.text)?.[0] || p.text.slice(0, 20)));
+
+test("a conversation its agent sums up goes on as the same session, read through from its start", async (t) => {
+  const { send, start, drop, times } = setup(t);
+  const early = send(300, { messages: PIER.slice(0, 5) });
+  const asked = send(200, { messages: [...PIER, user(ASK)] }, {}, said(SUMMARY));
+  const before = await start().list();
+  const { id } = before.sessions[0];
+  // The agent keeps the last call beside the summary.
+  send(100, { messages: [summed(), ...plank(3), user("And the rail"), ...plank(4)] }, {}, said("The rail is blue."));
+  const { list, read, sessions } = start();
+  const d = await list();
+  assert.deepEqual(
+    d.sessions.map((x) => [x.id, x.title, x.calls, x.cost]),
+    [[id, "Paint the pier blue", 3, 3]],
+  );
+  const page = await read({ id });
+  const whole = ["Paint the pier blue", "plank-1", "plank 1", "plank-2", "plank 2", "plank-3", "plank 3"];
+  const after = ["And the rail", "plank-4", "plank 4", "The rail is blue."];
+  assert.deepEqual(told(page.parts), [...whole, "summary", ...after]);
+  assert.deepEqual([page.start, page.next, page.head.calls], [0, null, 3]);
+  assert.equal(new Set(page.parts.map((p) => p.at)).size, page.parts.length);
+  assert.deepEqual(
+    page.parts.map((p) => p.at),
+    page.parts.map((p) => p.at).toSorted((a, b) => a - b),
+  );
+
+  const { questions } = (await sessions.questions(new URLSearchParams({ id, src: "archive" }))).body;
+  assert.deepEqual(
+    questions.map((q) => q.text),
+    ["Paint the pier blue", "And the rail"],
+  );
+  const placeOf = (text) => page.parts.find((p) => p.text === text).at;
+  assert.equal((await read({ id, src: "archive", from: questions[1].ref })).parts[0].text, "And the rail");
+  assert.equal((await read({ id, find: "rail blue" })).hit, placeOf("The rail is blue."));
+  assert.equal((await read({ id, time: times.get(early) })).hit, page.parts[4].at, "what the first request held");
+  const back = await read({ id, src: "archive", before: String(placeOf("And the rail")) });
+  assert.deepEqual([told(back.parts), back.start], [[...whole, "summary"], 0]);
+
+  // Once the archive has dropped what was before, the rest is where it was.
+  drop(asked);
+  const left = await read({ id });
+  assert.deepEqual(told(left.parts), ["summary", "plank-3", "plank 3", ...after]);
+  assert.deepEqual([left.start, left.parts.at(-1).at], [0, page.parts.at(-1).at]);
+});
+
+test("a summary alone ties what follows it to the conversation it is of", async (t) => {
+  const { send, start } = setup(t);
+  const done = [{ role: "assistant", content: "All planks are blue." }, user("Good")];
+  send(200, { messages: [...PIER, ...done, user(ASK)] }, {}, said(SUMMARY));
+  // Of what was before, the agent keeps the last words.
+  send(100, { messages: [summed(), ...done, user("And the rail"), ...plank(4)] });
+  const { list, read } = start();
+  const { sessions } = await list();
+  assert.deepEqual([sessions.length, sessions[0].title, sessions[0].calls], [1, "Paint the pier blue", 2]);
+  assert.deepEqual(told((await read({ id: sessions[0].id })).parts).slice(6, 12), [
+    "plank 3",
+    "All planks are blue.",
+    "Good",
+    "summary",
+    "And the rail",
+    "plank-4",
+  ]);
+});
+
+test("of calls made at once, a new one is kept where the answer to another is in both", () => {
+  const id = (k) => `toolu_01Plank${String(k).padStart(12, "0")}`;
+  const use = (k) => ({ role: "assistant", kind: "tool_use", call: id(k), text: `use ${k}` });
+  const got = (k) => ({ role: "tool", kind: "tool_result", call: id(k), text: `got ${k}` });
+  const text = (said, kind = "text") => ({ role: "assistant", kind, text: said });
+  const at = (from, parts) => parts.map((part, k) => ({ at: from + k, part }));
+  const joined = joinedParts([
+    at(0, [text("start"), use(1), got(1), text("hm", "thinking"), text("so far")]),
+    at(100, [text("sum"), use(1), use(2), got(1), text("so far"), got(2), text("so far")]),
+  ]);
+  assert.deepEqual(
+    joined.map((x) => x.part.text),
+    ["start", "use 1", "got 1", "hm", "so far", "use 2", "got 2", "so far"],
+  );
+});
+
+test("what is kept through one summary after another is shown once", () => {
+  const text = (said, more = {}) => ({ role: "assistant", kind: "text", text: said, ...more });
+  const sum = (k) => text(`sum ${k}`, { kind: "context", name: "compaction" });
+  const at = (from, parts) => parts.map((part, k) => ({ at: from + k, part }));
+  const joined = joinedParts([
+    at(0, [text("start"), text("kept")]),
+    at(100, [sum(1), text("kept")]),
+    at(200, [sum(2), text("kept"), text("on")]),
+  ]);
+  assert.deepEqual(
+    joined.map((x) => x.part.text),
+    ["start", "kept", "sum 1", "sum 2", "on"],
+  );
+});
+
+test("conversations that share no more than a numbered call, or are of two keys, stay apart", async (t) => {
+  const { send, start } = setup(t);
+  send(400, { messages: [user("Paint the pier blue"), ...plank(1, "call_0")] });
+  send(300, { messages: [user("Mend the nets by the shed"), ...plank(1, "call_0")] });
+  send(200, { messages: [user("Oil the winch"), ...plank(2)] });
+  send(100, { messages: [summed(), ...plank(2)] }, { callerKeyId: "k2", callerKeyName: "K2" });
+  assert.equal((await start().list()).sessions.length, 4);
+});
+
+test("conversations are noted over a restart, with the requests the archive has dropped, until conversations are hidden", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  let show = true;
+  const { send, start, drop, dir } = setup(t, { show: () => show });
+  const file = path.join(dir, "cache", "talks.json");
+  const old = [send(300, { messages: PIER.slice(0, 3) }), send(200, { messages: PIER })];
+  const { id } = (await start(file).list()).sessions[0];
+  t.mock.timers.tick(5000);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  for (const route of old) drop(route);
+  const last = send(100, { messages: [summed(), ...plank(3), user("And the rail")] });
+  const { list, talks } = start(file);
+  assert.deepEqual(
+    (await list()).sessions.map((x) => [x.id, x.title, x.calls]),
+    [[id, "Paint the pier blue", 3]],
+  );
+  assert.deepEqual([talks.get(id).routeId, talks.get(talks.get(id).stretches[1].id).id], [last, id]);
+  t.mock.timers.tick(5000);
+  talks.forget();
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(talks.get(id), undefined);
+  fs.writeFileSync(file, "[]");
+  show = false;
+  start(file);
+  assert.equal(fs.existsSync(file), false);
 });
 
 test("a long conversation is paged to its end without a gap", async (t) => {

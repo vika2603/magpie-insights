@@ -442,7 +442,12 @@ export function createOps(options: OpsOptions): Ops {
     if (id === chatSession(REVIEW_CHAT)) return t("Automatic review");
     return id === chatSession(CARD_CHAT) ? t("Report card") : aiStore.titleOf(id);
   };
-  const talks = new UnnamedTalks({ source: sources, readable: () => showText() && !magpie.remote });
+  const talks = new UnnamedTalks({
+    source: sources,
+    readable: () => showText() && !magpie.remote,
+    file: sources.talks,
+  });
+  talks.start(() => ledger);
   const index = new RecordingIndex(sources.recordings);
   const { settingsFile } = sources;
   const launches = createLaunches({ ledger: () => ledger, magpie, showText, index, settingsFile });
@@ -1206,6 +1211,7 @@ export function createOps(options: OpsOptions): Ops {
         sessions.refresh();
         if (!showText()) {
           namer.forget();
+          talks.forget();
           launches.forget();
         }
         viewCache.clear();

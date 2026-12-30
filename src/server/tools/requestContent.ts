@@ -390,6 +390,9 @@ async function conversations(args: ToolArgs, ctx: ToolContext, reader: SessionRe
       ...(talk ? { conversation: s.id } : { session: s.id }),
       routeId: talk?.routeId ?? kept.get(s.id),
       ...(talk ? { opened: talk.opened, lastAsked: talk.lastAsked || undefined } : { title: s.title || undefined }),
+      ...(talk && talk.stretches.length > 1
+        ? { beforeSummaries: talk.stretches.slice(0, -1).map((x) => x.routeId) }
+        : {}),
       key: s.keyName || undefined,
       agent: s.agent || undefined,
       folder: s.folder || undefined,
@@ -438,7 +441,7 @@ const FILTERED: Record<string, string> = {
 const DESCRIPTION = [
   "Read what requests carried, from magpie's request archive: what a user of a gateway key or an agent was doing, and the system prompt, tools, messages and answer of any one request, also of agents that name no session. A request holds its whole conversation up to then, often millions of characters: read it step by step, and only as far as the question needs.",
   "Modes:",
-  "- conversations: start here for what a key, agent, account or folder did in a period. Lists the conversations, newest first, with their title or the user's first and last words, requests, cost and routeId.",
+  "- conversations: start here for what a key, agent, account or folder did in a period. Lists the conversations, newest first, with their title or the user's first and last words, requests, cost and routeId. beforeSummaries has the routeId of what came before each summary of the conversation.",
   "- outline (routeId): its parameters, the sizes of its system prompt and tools, how many messages it has, how often each tool was called, the starts of the user's texts, what the request added last and the start of the answer.",
   `- user_text (routeId): only what the user wrote, or another agent sent in the user's place (from), in order, each cut to ${USER_CHARS} characters.`,
   `- page (routeId): messages with tool calls and results from from on, each part cut to ${PART_CHARS} characters; without from the last 10.`,

@@ -1844,6 +1844,101 @@ export function registerSessionsTests(): void {
     }
   });
 
+  test("a conversation that names no session and was summed up is one session, read from its newest part back to its first question", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const settingsFile = path.join(tmpDir, "magpie-settings.json");
+    const archive = path.join(tmpDir, "request-archive");
+    fs.writeFileSync(settingsFile, JSON.stringify({ requestArchiveLocal: true }));
+    const base = Date.now() - 5 * 60_000;
+    const text = (role: string, ...words: string[]) => ({
+      role,
+      content: words.map((x) => ({ type: "text", text: x })),
+    });
+    const step = (k: number) => {
+      const id = `toolu_01Knot${String(k).padStart(12, "0")}`;
+      return [
+        text("user", `Tie knot ${k}. ${"Pull it tight. ".repeat(12)}`),
+        { role: "assistant", content: [{ type: "tool_use", id, name: "bash", input: { command: `tie ${k}` } }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: `tied ${k}` }] },
+        text("assistant", `Knot ${k} holds.`),
+      ];
+    };
+    const steps = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, k) => step(from + k)).flat();
+    const summary = "Sixty knots are asked for. All of them are tied so far, and each was pulled tight.";
+    const sent = [
+      {
+        messages: [...steps(1, 60), text("user", "You are performing a CONTEXT CHECKPOINT COMPACTION.")],
+        answer: summary,
+      },
+      {
+        messages: [
+          text(
+            "user",
+            "This is an automatically generated checkpoint of it.\n\n<compacted-summary>",
+            summary,
+            "</compacted-summary>",
+          ),
+          ...steps(59, 62),
+          text("user", "Now coil the rope"),
+        ],
+        answer: "The rope is coiled.",
+      },
+    ];
+    const template = makeMockRows()[0];
+    const { session: _, ...row } = template;
+    ledger.merge(
+      sent.map((__, k) => ({
+        ...row,
+        t: new Date(base + k * 60_000 + 2).toISOString(),
+        route_id: 9980 + k,
+        agent: "dsh",
+      })),
+    );
+    for (const [k, { messages, answer }] of sent.entries()) {
+      const at = new Date(base + k * 60_000).toISOString();
+      fs.mkdirSync(path.join(archive, at.slice(0, 10)), { recursive: true });
+      const block = { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } };
+      const delta = { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: answer } };
+      fs.writeFileSync(
+        path.join(archive, at.slice(0, 10), `${at.slice(11, 19).replaceAll(":", "")}-${9980 + k}.json`),
+        JSON.stringify({
+          call: { id: 1, route: 9980 + k },
+          request: { body: JSON.stringify({ messages }) },
+          response: { body: [block, delta].map((x) => `data: ${JSON.stringify(x)}`).join("\n\n") },
+        }),
+      );
+    }
+    const asked = () =>
+      evalIn<string[]>(
+        `[...document.querySelectorAll(".sp-convo .sp-user")].map((x) => /Tie knot \\d+|Now coil the rope/.exec(x.textContent)?.[0] ?? x.textContent)`,
+      );
+    try {
+      await goto(`${listUrl()}&agent=dsh`);
+      await waitFor(async () => (await evalIn<number>(`document.querySelectorAll("tr.req-row").length`)) > 0);
+      const rows = await evalIn<string[]>(`[...document.querySelectorAll("tr.req-row")].map((x) => x.textContent)`);
+      assert.equal(rows.filter((x) => x.includes("Tie knot")).length, 1, rows.join("|"));
+      assert.equal(rows.filter((x) => x.includes("knots are asked for")).length, 0, "the summary names no session");
+      await evalIn(
+        `[...document.querySelectorAll("tr.req-row")].find((x) => x.textContent.includes("Tie knot 1.")).click()`,
+      );
+      await waitFor(() =>
+        evalIn<boolean>(`document.querySelector(".sp-convo")?.textContent.includes("The rope is coiled.")`),
+      );
+      await waitFor(async () => {
+        await evalIn(`${PANE}.scrollTop = 0`);
+        return (await asked())[0] === "Tie knot 1";
+      });
+      const whole = [...Array.from({ length: 62 }, (___, k) => `Tie knot ${k + 1}`), "Now coil the rope"];
+      assert.deepEqual(await asked(), whole);
+      assert.equal(await evalIn<number>(`document.querySelectorAll(".sp-rail > i").length`), whole.length);
+      assert.deepEqual([...pageErrors, ...consoleErrors], []);
+    } finally {
+      ledger.drop(base - 60_000, base + 120_000, routeIn(9980, 9982));
+      for (const x of [archive, settingsFile]) fs.rmSync(x, { recursive: true, force: true });
+    }
+  });
+
   test("an answer in JSON is laid out by its names, in one order for every thing of a list, and a tool's result whose rest could not be read has its button back", async () => {
     assert.ok(sessionCli);
     clearErrors();
