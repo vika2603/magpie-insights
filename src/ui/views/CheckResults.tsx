@@ -23,13 +23,18 @@ const MOST_NAMED = 4;
 const NAMES_WIDTH = 120;
 const COLUMN_WIDTH = 238;
 
-function outcome(checks: readonly Check[]): { text: string; tone: string } {
+/** What the checks came to in a line, and for one that tells of accounts that do not fit, how many are doubtful besides. */
+function outcome(checks: readonly Check[]): { text: string; tone: string; doubtful?: number } {
   const all = checks.length;
   const count = (tone: string) => checks.filter((c) => outcomeOf(c).tone === tone).length;
   const going = checks.filter((c) => c.state === "running").length;
   if (going) return { text: `${t("Checking")} ${all - going}/${all}`, tone: "running" };
   if (count("differs"))
-    return { text: t("{n} of {all} {n:does|do} not fit", { n: count("differs"), all }), tone: "differs" };
+    return {
+      text: t("{n} of {all} {n:does|do} not fit", { n: count("differs"), all }),
+      tone: "differs",
+      doubtful: count("suspect"),
+    };
   if (count("suspect"))
     return { text: t("{n} of {all} {n:is|are} doubtful", { n: count("suspect"), all }), tone: "suspect" };
   if (count("failed")) return { text: t("{n} of {all} failed", { n: count("failed"), all }), tone: "failed" };
@@ -57,10 +62,14 @@ function Headline({
   only: string;
   onOnly: (tone: string) => void;
 }) {
-  const { text, tone } = outcome(checks);
-  const about = tone === "running" ? "differs" : tone;
-  const bad = about === "differs" || about === "suspect" ? checks.filter((c) => outcomeOf(c).tone === about) : [];
-  const who = [...new Set(bad.map((c) => c.account))].map((pin) => names.get(pin) ?? pin);
+  const { text, tone, doubtful } = outcome(checks);
+  /** The accounts told of, each by the worst of its checks. */
+  const bad = new Map<string, string>();
+  for (const c of worstFirst(checks)) {
+    const of = outcomeOf(c).tone;
+    if ((of === "differs" || of === "suspect") && !bad.has(c.account)) bad.set(c.account, of);
+  }
+  const who = [...bad].map(([pin, of]) => ({ name: names.get(pin) ?? pin, of }));
   const counts = countsOf(checks);
   const rounds = checks.flatMap((c) => c.rounds);
   const sum = (of: "ended" | "requests") => rounds.reduce((n, r) => n + r[of], 0);
@@ -68,12 +77,13 @@ function Headline({
     <header className="ck-head">
       <h2 className={tone} aria-live="polite">
         {text}
+        {doubtful ? <span className="suspect"> · {t("{n} doubtful", { n: doubtful })}</span> : null}
       </h2>
       {names.size > 1 && who.length > 0 && (
-        <span className="ck-bad" title={who.join("\n")}>
-          {who.slice(0, MOST_NAMED).map((name) => (
+        <span className="ck-bad" title={who.map((x) => x.name).join("\n")}>
+          {who.slice(0, MOST_NAMED).map(({ name, of }) => (
             <span key={name}>
-              <i className={`ck-dot ${about}`} />
+              <i className={`ck-dot ${of}`} />
               {name}
             </span>
           ))}

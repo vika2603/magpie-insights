@@ -1,6 +1,15 @@
 // A model at an account: its answers drawn as they come, and what they came to.
 import { useEffect, useRef, useState } from "react";
-import { type Check, likeOf, namedOther, type Reading, type Round, VERDICT_NAMES } from "../../shared/fingerprint";
+import {
+  type Check,
+  likeOf,
+  namedOther,
+  type Reading,
+  ROUNDS_TO_TELL,
+  type Round,
+  roundsTold,
+  VERDICT_NAMES,
+} from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
 import { TabIcon } from "../components/Controls";
 import { PlusIcon } from "../components/Icons";
@@ -117,6 +126,7 @@ export function CheckTile({
   onMore: () => void;
 }) {
   const running = c?.state === "running";
+  const few = c?.reading?.verdict === "suspect" && !running && roundsTold(c) < ROUNDS_TO_TELL ? roundsTold(c) : 0;
   const ran = useRef(running);
   if (running) ran.current = true;
   const { tone } = c ? outcomeOf(c) : { tone: "" };
@@ -146,6 +156,11 @@ export function CheckTile({
         <div className="ck-foot">
           <Verdict check={c} />
           <Rounds check={c} />
+          {few > 0 && !compact && (
+            <span className="ck-note" title={t("It takes {n} rounds to tell", { n: ROUNDS_TO_TELL })}>
+              {t("only {n} {n:round|rounds} done", { n: few })}
+            </span>
+          )}
           {!running && !compact && (
             <button
               type="button"

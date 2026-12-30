@@ -20,6 +20,7 @@ import {
   PARALLEL,
   type Reading,
   type Recorded,
+  ROUNDS_TO_TELL,
   type Round,
   sameWay,
   spelled,
@@ -54,7 +55,6 @@ const PATIENCE_MS = 60_000;
 const MAX_FAILURES = 5;
 const MAX_ASKS = 3;
 const AUTO_MOST = 5;
-const AUTO_CLEAR = 3;
 const REFERENCE_MS = 7 * 86_400_000;
 const CANDIDATES = 5;
 /** How long a result stands for how the account answers now. */
@@ -139,12 +139,12 @@ export async function together(detector: Detector, model: string, readings: Read
     used: told.reduce((n, r) => n + r.used, 0),
   };
   const verdict = await detector.verdict(model, sum);
-  return { ...sum, verdict: verdict === "differs" && told.length < AUTO_CLEAR ? "suspect" : verdict };
+  return { ...sum, verdict: verdict === "differs" && told.length < ROUNDS_TO_TELL ? "suspect" : verdict };
 }
 
 function settled({ rounds, reading }: Check): boolean {
   if (rounds.length >= AUTO_MOST || rounds.slice(-2).every((r) => r.state !== "done")) return true;
-  if (rounds.length < AUTO_CLEAR) return rounds.length === 1 && reading?.verdict === "match";
+  if (rounds.length < ROUNDS_TO_TELL) return rounds.length === 1 && reading?.verdict === "match";
   return reading?.verdict === "match" || reading?.verdict === "differs";
 }
 
@@ -507,7 +507,7 @@ export class FingerprintChecks {
     while (!run.signal.aborted && !refused() && (auto ? !settled(check) : spare)) {
       spare = false;
       // One that does not fit takes this many rounds in any case.
-      const more = auto ? Math.max(1, AUTO_CLEAR - check.rounds.length) : 1;
+      const more = auto ? Math.max(1, ROUNDS_TO_TELL - check.rounds.length) : 1;
       const next = Array.from({ length: more }, () => newRound(detector.requests));
       check.rounds.push(...next);
       await Promise.all(next.map((r) => this.round(detector, check, r, run)));

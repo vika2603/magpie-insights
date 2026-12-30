@@ -95,6 +95,11 @@ export interface Round {
   error?: string;
 }
 
+/** Rounds with a result that it takes for a check to say that an account does not fit; fewer leave it doubtful. */
+export const ROUNDS_TO_TELL = 3;
+/** How many of a check's rounds told something. */
+export const roundsTold = (c: Pick<Check, "rounds">): number => c.rounds.filter((r) => r.reading?.fit != null).length;
+
 export const AUTO_ROUNDS = 0;
 export const MAX_ROUNDS = 10;
 /** How many checks may run at once, and how many do unless the reader picks. */
