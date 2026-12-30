@@ -64,10 +64,11 @@ function overlap(before: readonly Placed[], next: readonly Placed[]): number {
 function addedBy(next: readonly Placed[], before: readonly Placed[]): Placed[] {
   const places = new Map(before.map((x, k) => [keyOf(x), k]));
   const isShared = (x: Placed): boolean => keyOf(x) !== "" && places.has(keyOf(x));
+  const isNewSummary = (x: Placed): boolean => isSummary(x) && !before.some((y) => isAlike(y.part, x.part));
   let last = next.findLastIndex(isShared);
   if (last < 0) {
     const rest = next.slice(next.findLastIndex(isSummary) + 1);
-    return [...next.filter(isSummary), ...rest.slice(overlap(before, rest))];
+    return [...next.filter(isNewSummary), ...rest.slice(overlap(before, rest))];
   }
   // What was said after the last of the calls is in both as well.
   for (let k = (places.get(keyOf(next[last])) as number) + 1; ; k++) {
@@ -75,7 +76,7 @@ function addedBy(next: readonly Placed[], before: readonly Placed[]): Placed[] {
     else if (!mayGo(before[k])) break;
   }
   // Of calls made at once, a new one may stand before the answer to one that both have.
-  return next.filter((x, k) => k > last || isSummary(x) || (keyOf(x) !== "" && !isShared(x)));
+  return next.filter((x, k) => k > last || isNewSummary(x) || (keyOf(x) !== "" && !isShared(x)));
 }
 
 /** The parts of a conversation from those of its stretches, each of them as one request holds it. */

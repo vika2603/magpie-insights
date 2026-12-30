@@ -453,10 +453,11 @@ test("what is kept through one summary after another is shown once", () => {
     at(0, [text("start"), text("kept")]),
     at(100, [sum(1), text("kept")]),
     at(200, [sum(2), text("kept"), text("on")]),
+    at(300, [sum(2), text("kept"), text("on"), text("and on")]),
   ]);
   assert.deepEqual(
     joined.map((x) => x.part.text),
-    ["start", "kept", "sum 1", "sum 2", "on"],
+    ["start", "kept", "sum 1", "sum 2", "on", "and on"],
   );
 });
 
