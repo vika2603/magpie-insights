@@ -791,8 +791,9 @@ export function registerSessionsTests(): void {
     const many = Number((await found()).note.split(" / ")[1]);
     assert.ok(many > 2, `${many}`);
     await press("Enter");
+    // The count moves on before the page does.
     await waitFor(async () => (await found()).note === `${many - 1} / ${many}`);
-    assert.notEqual((await found()).step, last);
+    await waitFor(async () => ![last, ""].includes((await found()).step));
     for (const at of [many, 1]) {
       await evalIn(`document.querySelector('.sp-find [aria-label="The one after"]').click()`);
       await waitFor(async () => (await found()).note === `${at} / ${many}`);
