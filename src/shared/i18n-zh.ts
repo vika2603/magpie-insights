@@ -2078,9 +2078,6 @@ export const ZH: Record<string, string> = {
   "Changed model": "换了模型",
   "Went to another account": "换了账号",
   "Not read, though nothing changed": "账号和模型没变，也没命中",
-  "The connection to Insights was lost as the page opened, so only a part of the conversation is here.":
-    "打开页面时和洞察的连接断了，这里只有对话的一部分。",
-  "Load the page again": "重新加载",
   "To the newest": "回到最新",
   "magpie has no transcript of this session: its agent kept none, or has deleted it.":
     "magpie 没有这个会话的对话记录：Agent 没有保留，或已经删除。",

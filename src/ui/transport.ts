@@ -45,7 +45,6 @@ let pageHref: () => string = () => window.location.href;
 let decided: Mode | null = null;
 let modeReady: Promise<Mode> = Promise.resolve("navigate");
 let reloading = false;
-let lost = false;
 
 function urlFor(format: string, params: Params | URLSearchParams, withToken = true): string {
   const q = new URLSearchParams();
@@ -59,18 +58,26 @@ function urlFor(format: string, params: Params | URLSearchParams, withToken = tr
 
 /** A proxy refuses a fetch at once; one that fails later than this lost its connection, and is sent again. */
 const REFUSED_MS = 2000;
-const PINGS = 3;
+const PING_MS = 5000;
+const PINGS = 2;
 
-/** Any answer, even one of an error, proves that fetch reaches the service. */
+/**
+ * Any answer, even one of an error, proves that fetch reaches the service. A lost connection proves nothing: the page
+ * fetches then, as a fetch that fails is told of in the page, where a page load that fails takes the page away.
+ */
 async function ping(): Promise<Mode> {
   for (let n = 1; ; n++) {
     const sent = performance.now();
     try {
-      await fetch(urlFor("ping", {}), { credentials: "include", cache: "no-store" });
+      await fetch(urlFor("ping", {}), {
+        credentials: "include",
+        cache: "no-store",
+        signal: AbortSignal.timeout(PING_MS),
+      });
       return "fetch";
     } catch {
-      lost = performance.now() - sent >= REFUSED_MS;
-      if (n === PINGS || !lost) return "navigate";
+      if (performance.now() - sent < REFUSED_MS) return "navigate";
+      if (n === PINGS) return "fetch";
     }
   }
 }
@@ -99,11 +106,6 @@ export function pageToken(): string {
   return token;
 }
 
-/** Whether the page loads documents as its connection was lost while it opened, which another try may mend. */
-export const lostLink = (): boolean => decided === "navigate" && lost;
-
-export const reloadPage = (): void => window.location.replace(pageHref());
-
 /** The mode once known; operations started earlier wait for it. */
 export function mode(): Promise<Mode> {
   return modeReady;
@@ -118,7 +120,7 @@ export function knownMode(): Mode | null {
 function reloadForToken(): void {
   if (reloading) return;
   reloading = true;
-  reloadPage();
+  window.location.replace(pageHref());
 }
 
 interface CallInit {

@@ -40,10 +40,20 @@ test("the startup ping is sent again when its connection was lost, not when it w
   assert.deepEqual(
     await found(t, [
       [4000, false],
-      [4000, false],
       [600, true],
     ]),
-    ["fetch", 3],
+    ["fetch", 2],
   );
-  assert.deepEqual(await found(t, Array(3).fill([4000, false])), ["navigate", 3]);
+  assert.deepEqual(
+    await found(t, [
+      [4000, false],
+      [40, false],
+    ]),
+    ["navigate", 2],
+    "refused once connected",
+  );
+});
+
+test("a page whose connection is lost keeps fetching, as a page load that fails would take it away", async (t) => {
+  assert.deepEqual(await found(t, Array(2).fill([4000, false])), ["fetch", 2]);
 });

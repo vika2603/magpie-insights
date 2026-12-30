@@ -7,7 +7,6 @@ import { flushSync } from "react-dom";
 import { t } from "../../shared/i18n";
 import type { NoTextReason, SessionAgentCost, SessionPage } from "../../shared/session";
 import { fmtMoney } from "../format";
-import { lostLink, reloadPage } from "../transport";
 import { SegGroup } from "./Controls";
 import { ArrowLeftIcon } from "./Icons";
 import { imeKey } from "./Primitives";
@@ -181,17 +180,8 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
 
       {nav && view && (view.start > 0 || view.next !== null) && (
         <p className="sp-note">
-          {lostLink() ? (
-            <>
-              {t("The connection to Insights was lost as the page opened, so only a part of the conversation is here.")}{" "}
-              <button type="button" className="text" onClick={reloadPage}>
-                {t("Load the page again")}
-              </button>
-            </>
-          ) : (
-            t(
-              "Here the page reaches Insights only by loading again, so it shows one part of a conversation; open Insights in magpie's desktop window to read the rest.",
-            )
+          {t(
+            "Here the page reaches Insights only by loading again, so it shows one part of a conversation; open Insights in magpie's desktop window to read the rest.",
           )}
         </p>
       )}
