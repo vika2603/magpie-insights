@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import type { PopAnchor } from "./components/Popovers";
+import type { PopAnchor } from "./components/pop";
 
 export type CopyFallback = { text: string; rect: DOMRect };
 

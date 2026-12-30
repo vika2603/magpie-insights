@@ -35,7 +35,14 @@ import type {
   VersionResponse,
 } from "../shared/types.ts";
 import { buildViewportContext } from "../shared/viewport.ts";
-import type { DayOption, FailuresData, RecordsData, RequestsData, ViewData } from "../shared/views.ts";
+import type {
+  DayOption,
+  FailuresData,
+  FilterValuesAnswer,
+  RecordsData,
+  RequestsData,
+  ViewData,
+} from "../shared/views.ts";
 import { cardArt } from "./ai/cardArt.ts";
 import { cardWords } from "./ai/cardWords.ts";
 import { factsOf, modelEntries } from "./ai/context.ts";
@@ -90,7 +97,16 @@ import { MAX_PANELS, panelFigures, parsePageQuery, showDashboard } from "./tools
 import { debugFallback, errorCode, localDate, safeErrorMessage } from "./util.ts";
 import { fetchTrace } from "./views/common.ts";
 import { within } from "./views/hub.ts";
-import { buildCopyPacket, dayOptions, filterOptions, filtersOf, parseFilter, viewContext } from "./views/index.ts";
+import {
+  buildCopyPacket,
+  dayOptions,
+  filterOptions,
+  filtersOf,
+  isListFilter,
+  parseFilter,
+  valuesIn,
+  viewContext,
+} from "./views/index.ts";
 import { sessionsAtWork } from "./views/requests.ts";
 import { folderName, listSessions } from "./views/sessions.ts";
 import { listedIds, shownIds } from "./views/shown.ts";
@@ -162,6 +178,7 @@ export type OpName =
   | "overview"
   | "mark"
   | "live"
+  | "values"
   | "losses"
   | "picture"
   | "sessionPicture"
@@ -1008,6 +1025,12 @@ export function createOps(options: OpsOptions): Ops {
     live: async () => {
       const working = sessionsAtWork(await fetchTrace(magpie, ledger), launches, ledger);
       return ok({ sessions: Object.fromEntries(working) } satisfies SessionsLive);
+    },
+    // What a filter's menu offers.
+    values: async ({ q }) => {
+      const key = q.get("dim") || "";
+      if (!isListFilter(key)) return ok({ error: "no such filter" }, 404);
+      return ok({ values: valuesIn(viewContext(magpie, ledger, q), key) } satisfies FilterValuesAnswer);
     },
     // What the range's sessions paid to send again what a cache had held.
     losses: async ({ q }) => ok(await losses(q)),

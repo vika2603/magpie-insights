@@ -30,7 +30,7 @@ export function registerFiltersTests(): void {
     assert.deepEqual(titles, ["From 18:00 yesterday until now", "从昨天 18:00 到现在"]);
   });
 
-  test("filter bar: a filter picker closed with Escape or Apply gives focus back to its button, and the clear control is a button of its own", async () => {
+  test("filter bar: a pick in a filter's menu takes effect at once and leaves it open, closing it gives focus back to its button, and the clear control is a button of its own", async () => {
     await setViewport(1280, 800, false);
     clearErrors();
     await goto(
@@ -49,13 +49,14 @@ export function registerFiltersTests(): void {
 
     await evalIn(`${btn}.click()`);
     await waitFor(() => evalIn<boolean>(`document.activeElement?.closest(".filter-pop") !== null`));
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".filter-pop li[role=option]").length > 1`));
     await key("Enter");
-    await key("Enter", true);
     await waitFor(() =>
       evalIn<boolean>(`new URLSearchParams(location.search).has("model") && Boolean(${btn}.classList.contains("on"))`),
     );
-    await new Promise((r) => setTimeout(r, 300));
-    assert.equal(await evalIn<boolean>(`document.activeElement === ${btn}`), true, "focus after Apply");
+    assert.equal(await evalIn<number>(`document.querySelectorAll(".filter-pop li[aria-selected=true]").length`), 1);
+    await key("Escape");
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".filter-pop") && document.activeElement === ${btn}`));
     const clear = await evalIn<{ tag: string; nested: boolean; tab: number; label: string }>(`(() => {
       const x = document.querySelector(".view-bar .filter-clear-x");
       return { tag: x.tagName, nested: Boolean(x.parentElement.closest("button")), tab: x.tabIndex, label: x.getAttribute("aria-label") };
@@ -155,11 +156,10 @@ export function registerFiltersTests(): void {
       const model = `document.querySelector('.view-bar [data-filter="model"]')`;
       await evalIn(`${model}.click()`);
       await waitFor(() => evalIn<boolean>(`document.activeElement?.closest(".filter-pop") != null`));
-      for (const ctrlKey of [false, true]) {
-        await evalIn(
-          `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: ${ctrlKey}, bubbles: true }))`,
-        );
-      }
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".filter-pop li[role=option]").length > 1`));
+      await evalIn(
+        `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`,
+      );
       await sleep(300);
       // The URL takes the filter when its view arrives; until then the button already shows it.
       assert.deepEqual(
@@ -200,7 +200,9 @@ export function registerFiltersTests(): void {
     const btn = `document.querySelector('.view-bar [data-filter="model"]')`;
     await waitFor(() => evalIn<boolean>(`Boolean(${btn})`));
     await evalIn(`${btn}.click()`);
-    await waitFor(() => evalIn<boolean>(`document.activeElement?.closest(".filter-pop") != null`));
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".filter-pop li[role=option]").length > 1`));
+    await evalIn(`document.querySelectorAll(".filter-pop li[role=option]")[1].click()`);
+    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".filter-pop .pick-foot"))`));
     const tab = async (shift = false) => {
       for (const type of ["rawKeyDown", "keyUp"]) {
         await client.send(
@@ -210,13 +212,10 @@ export function registerFiltersTests(): void {
         );
       }
       return evalIn<string>(
-        `(() => { const a = document.activeElement; return a.closest(".filter-pop") ? a.getAttribute("aria-label") || a.textContent : "outside: " + a.tagName; })()`,
+        `document.activeElement.closest(".filter-pop") ? document.activeElement.className : "outside: " + document.activeElement.tagName`,
       );
     };
-    const forward: string[] = [];
-    for (let i = 0; i < 5; i++) forward.push(await tab());
-    assert.deepEqual(forward, ["Only selected", "All except selected", "Apply", "Search Model", "Only selected"]);
-    assert.deepEqual([await tab(true), await tab(true)], ["Search Model", "Apply"]);
+    assert.deepEqual([await tab(), await tab(), await tab(true)], ["pick-foot", "pick-foot", "pick-foot"]);
     assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".filter-pop"))`), true);
     await evalIn(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
     assert.deepEqual(pageErrors, []);

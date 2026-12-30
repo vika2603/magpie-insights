@@ -1,16 +1,17 @@
 // A small menu at the button that opens it.
 import type React from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../shared/i18n";
 import { PickChip } from "./Controls";
 import { CheckIcon } from "./Icons";
-import { keepTabInside, popStyle } from "./Popovers";
+import { fitPop, keepTabInside, popStyle } from "./pop";
 
 /**
  * A popover menu at `anchor`, drawn over the page so no table box clips it. A press outside, Escape or a resize
- * closes it; Escape goes no further, so it does not also close the details under it. One with something to type in is a
- * `dialog`, which stays when only the height changes, as when a phone's keyboard comes up.
+ * closes it; Escape goes no further, so it does not also close the details under it. It is as wide as its items, `width`
+ * at most. One with something to type in is a `dialog`, `width` wide, which stays when only the height changes, as when a
+ * phone's keyboard comes up.
  */
 export function MenuPop({
   anchor,
@@ -57,13 +58,18 @@ export function MenuPop({
       window.removeEventListener("resize", resize);
     };
   }, [anchor, role]);
+  const fit = role === "menu";
+  const rect = anchor.getBoundingClientRect();
+  useLayoutEffect(() => {
+    if (fit) fitPop(ref.current, anchor.getBoundingClientRect());
+  }, [anchor, fit]);
   return createPortal(
     <div
       ref={ref}
       className="pop menu-pop"
       role={role}
       aria-label={label}
-      style={popStyle(anchor.getBoundingClientRect(), width)}
+      style={popStyle(rect, width, { fit })}
       onKeyDown={(e) => keepTabInside(e.currentTarget, e)}
     >
       <div className="menu-body">{children}</div>

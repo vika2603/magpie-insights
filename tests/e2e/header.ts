@@ -983,7 +983,7 @@ export function registerHeaderTests(): void {
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("on a phone the header's menu opened while a refresh loads stays open as its answer lands, and its item then does its action; a filter's picker, which shows the old data, closes", async () => {
+  test("on a phone the header's menu opened while a refresh loads stays open as its answer lands, and its item then does its action; a filter's menu stays open too", async () => {
     assert.ok(cdp);
     clearErrors();
     await setViewport(390, 844, true);
@@ -1063,7 +1063,6 @@ export function registerHeaderTests(): void {
         }
       }
 
-      // A filter's picker lists the data it was opened over, and closes when a refresh's answer replaces it
       await openMenu();
       await pick("Refresh");
       await waitFor(() => evalIn<boolean>(`window.__held.length === 1`));
@@ -1073,9 +1072,7 @@ export function registerHeaderTests(): void {
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".pop ul.opts li"))`));
       await evalIn(`window.__held.shift()()`);
       await waitFor(() => evalIn<boolean>(`window.__shown === 3`));
-      await waitFor(() => evalIn<boolean>(`!document.querySelector(".pop")`)).catch(() =>
-        assert.fail("the picker stayed open"),
-      );
+      assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".filter-pop"))`), true);
       assert.deepEqual(pageErrors, []);
       assert.deepEqual(consoleErrors, []);
     } finally {

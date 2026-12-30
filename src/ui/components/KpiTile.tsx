@@ -3,8 +3,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../shared/i18n";
 import { ChevronIcon } from "./Icons";
-import { keepTabInside, popStyle } from "./Popovers";
 import { Card, imeKey } from "./Primitives";
+import { keepTabInside, popStyle } from "./pop";
 
 /**
  * A Usage tile: its figure, then `children` (label, one sub-line and the comparison's foot), and a chevron button that

@@ -1,7 +1,7 @@
 import { type RefObject, useCallback, useEffect } from "react";
 import { t } from "../shared/i18n";
 import type { AiAssistantItem, AiUserItem, TableExport } from "../shared/types";
-import type { PopAnchor } from "./components/Popovers";
+import type { PopAnchor } from "./components/pop";
 import { fmtCount } from "./format";
 import { call, failureMessage, mode } from "./transport";
 import { jsonParams, scopeParams } from "./urlState";

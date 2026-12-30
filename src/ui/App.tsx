@@ -6,6 +6,7 @@ import { useFileDropGuard } from "./components/AiAttach";
 import { ContextMenu } from "./components/AiContext";
 import { CalendarPop } from "./components/CalendarPop";
 import { FloatingAiDock } from "./components/FloatingAiDock";
+import { isFilter } from "./components/filterSlots";
 import { CopyText } from "./components/MarkdownView";
 import { PAGE_MENU, PageFooter, PageHeader, PageMenu } from "./components/PageChrome";
 import { CopyFallbackPop, PickerPop } from "./components/Popovers";
@@ -69,8 +70,9 @@ export function App() {
     onShow: (next, q, sameStep) => {
       setLocalUi(readLocalUi(q));
       // The header's menu holds the steps and the page's actions, none of them the data, so a fresh answer for its step
-      // leaves it open under the reader's finger; any other pop-up shows what the answer replaces.
-      setPopAnchor((prev) => (sameStep && prev?.name === PAGE_MENU ? prev : null));
+      // leaves it open under the reader's finger, and a filter's menu stays while its picks change the page; any other
+      // pop-up shows what the answer replaces.
+      setPopAnchor((prev) => (prev && (isFilter(prev.name) || (sameStep && prev.name === PAGE_MENU)) ? prev : null));
       setCopyFallback(null);
       hideTip();
       aiRef.current?.syncFromPage(next, q);

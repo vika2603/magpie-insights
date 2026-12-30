@@ -8,7 +8,7 @@ import type { StepAvailability } from "../navHistory";
 import { ledgerLoading } from "../usePageNav";
 import { NavTabs } from "./Controls";
 import { ArrowIcon, CompactIcon, CopyIcon, MedalIcon, MoreIcon, RefreshIcon, SettingsIcon } from "./Icons";
-import { keepTabInside, type PopAnchor, popStyle } from "./Popovers";
+import { keepTabInside, type PopAnchor, popStyle } from "./pop";
 
 export const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 /** The id of the shown view's panel, which the view tabs control. */

@@ -914,6 +914,9 @@ export function registerTablesTests(): void {
       cache_write: 0,
       cost: 0,
     });
+    // Enough accounts for the filter's menu to have a search field.
+    for (let i = 0; i < 9; i++)
+      rows.push({ ...rows[0], route_id: 72020 + i, providerAccount: `e2e-other-${i}@example.com`, cost: 0.01 });
     /** Page expression: the visible elements showing `name` whole, with their tooltips. */
     const shownAs = (sel: string, name: string) =>
       evalIn<{ text: string; title: string }[]>(`[...document.querySelectorAll(${JSON.stringify(sel)})]
@@ -996,7 +999,7 @@ export function registerTablesTests(): void {
           await evalIn(
             `[...document.querySelectorAll(".pop li[role=option]")].find((li) => li.querySelector(".name")?.textContent === ${JSON.stringify(dim)}).click()`,
           );
-          await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".filter-pop input"))`));
+          await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".filter-pop li[role=option]").length > 1`));
           const only = [{ name: "Ann desk", title: `Ann desk · ${RAW}` }];
           const listed = async (query: string) => {
             await setValue(".filter-pop input", query);
@@ -1008,7 +1011,6 @@ export function registerTablesTests(): void {
           assert.deepEqual(await listed("e2e-ann"), only, `${at} by its own name`);
           assert.deepEqual(await listed("ann d"), only, `${at} by its alias`);
           await evalIn(`document.querySelector(".filter-pop li[role=option]").click()`);
-          await evalIn(`document.querySelector(".filter-pop .fp-apply").click()`);
           await waitFor(() =>
             evalIn<boolean>(`new URLSearchParams(location.search).get("account") === ${JSON.stringify(ID)}`),
           );

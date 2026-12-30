@@ -7,8 +7,8 @@ import type { AiThreadSummary } from "../../shared/types";
 import { fmtAgo } from "../format";
 import { useTicking } from "../ticker";
 import { PlusIcon, SearchIcon, TrashIcon } from "./Icons";
-import { keepTabInside } from "./Popovers";
 import { imeKey } from "./Primitives";
+import { keepTabInside } from "./pop";
 
 /** Below this width the list is a drawer over the chat (ai-sidebar.css). */
 const PHONE = "(max-width: 599.98px)";

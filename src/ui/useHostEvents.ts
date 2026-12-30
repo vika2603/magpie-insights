@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useLayoutEffect } from "react";
 import { filterValueOf } from "../shared/filters";
 import { currentLang, resolveLang } from "../shared/i18n";
-import type { PopAnchor } from "./components/Popovers";
+import type { PopAnchor } from "./components/pop";
 import { setHostShown } from "./poll";
 import { applyTheme } from "./theme";
 import { hideTip } from "./tooltip";

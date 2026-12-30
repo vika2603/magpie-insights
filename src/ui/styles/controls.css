@@ -454,17 +454,19 @@ td.sess-cell .folder-tag {
 .menu-body {
   display: flex;
   flex-direction: column;
-  padding: 6px;
+  gap: 1px;
+  padding: 4px;
   overflow-y: auto;
 }
 .menu-item {
   display: flex;
   align-items: center;
   flex: none;
-  height: 32px;
-  padding: 0 9px;
+  height: 28px;
+  padding: 0 8px;
   border-radius: 7px;
   font-size: 12.5px;
+  font-weight: 500;
   text-align: left;
   color: var(--fg);
   cursor: pointer;

@@ -1,121 +1,23 @@
-import type React from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { accountName } from "../../shared/accountNames";
+import { useEffect, useMemo, useRef } from "react";
 import { type Share, sortFitsPage } from "../../shared/analysisTable";
 import type { Metric } from "../../shared/constants";
 import { API_DIMS, FILTERS, METRIC_GROUPS, METRIC_NAMES, RATIO_METRICS } from "../../shared/constants";
-import { filterText, formatFilterValue, optionsOf, parseFilterValue } from "../../shared/filters";
+import { filterText } from "../../shared/filters";
 import { fmtTokens } from "../../shared/format";
 import { t } from "../../shared/i18n";
 import type { AiModelFacts, AiThreadSummary, PageState } from "../../shared/types";
 import type { UrlChanges } from "../urlState";
 import { SegGroup } from "./Controls";
+import { FilterPicker } from "./FilterPicker";
 import { dimLabel, filterParam, isFilter, useFilterSlots, valueName } from "./filterSlots";
-import { CheckIcon, SearchIcon } from "./Icons";
-import { imeKey, isTouch } from "./Primitives";
-import "../styles/filter-picker.css";
-
-export interface PopAnchor {
-  name: string;
-  rect: DOMRect;
-  width?: number;
-  preferAbove?: boolean;
-}
-
-export interface PickerItem {
-  value: string;
-  name: string;
-  sub?: string;
-  /** Another name the search finds the item by, shown in its tooltip: an account's own name beside its alias. */
-  also?: string;
-  /** The heading the item is listed under. */
-  group?: string;
-}
+import { type PickerItem, PickList } from "./PickList";
+import { type PopAnchor, popStyle } from "./pop";
 
 /** An AI model's window and whether it reasons, as its picker row shows them: "1M · reasoning". */
 export function modelFactsText(facts: AiModelFacts | undefined): string | undefined {
   if (!facts) return undefined;
   const parts = [facts.window ? fmtTokens(facts.window) : "", facts.reasoning ? t("reasoning") : ""].filter(Boolean);
   return parts.length ? parts.join(" · ") : undefined;
-}
-
-/** Focuses the search box of a picker that just opened, except on touch screens where it raises a keyboard. */
-function focusSearch(input: HTMLInputElement | null): void {
-  const coarse = isTouch() || window.innerWidth <= 680;
-  if (coarse) return;
-  try {
-    input?.focus({ preventScroll: true });
-  } catch {
-    input?.focus();
-  }
-}
-
-/**
- * Tab and Shift+Tab go round the controls of an open dialog or picker, so focus never sits behind it on the
- * page. From anywhere else, Tab goes to its first control and Shift+Tab to its last.
- */
-export function keepTabInside(box: HTMLElement, e: { key: string; shiftKey: boolean; preventDefault(): void }): void {
-  if (e.key !== "Tab") return;
-  const stops = [...box.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], [tabindex]")].filter(
-    (x) => x.tabIndex >= 0 && !x.matches(":disabled") && x.getClientRects().length > 0,
-  );
-  if (!stops.length) return;
-  const at = stops.indexOf(document.activeElement as HTMLElement);
-  if (e.shiftKey ? at <= 0 : at === -1 || at === stops.length - 1) {
-    e.preventDefault();
-    stops[e.shiftKey ? stops.length - 1 : 0].focus();
-  }
-}
-
-/** The items whose name or note holds `query`, in any case. */
-export function matchItems<T extends { name: string; sub?: string; also?: string }>(items: T[], query: string): T[] {
-  const q = query.trim().toLowerCase();
-  return q ? items.filter((x) => [x.name, x.sub, x.also].some((v) => (v || "").toLowerCase().includes(q))) : items;
-}
-
-/**
- * The active row of a picker's list of `count` rows, which ArrowDown and ArrowUp move and keep in view.
- * `listRef` goes on the list, whose rows carry their index as `data-i`.
- */
-export function useActiveRow(count: number, initial: number) {
-  const [active, setActive] = useState(initial);
-  const listRef = useRef<HTMLUListElement | null>(null);
-  /** Moves the row on an arrow key; false for any other key. */
-  const onArrow = (e: React.KeyboardEvent): boolean => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return false;
-    e.preventDefault();
-    const next = e.key === "ArrowDown" ? Math.min(count - 1, active + 1) : Math.max(0, active - 1);
-    setActive(next);
-    listRef.current?.querySelector(`li[data-i="${next}"]`)?.scrollIntoView({ block: "nearest" });
-    return true;
-  };
-  return { active, setActive, listRef, onArrow };
-}
-
-export function popStyle(rect: DOMRect, width: number, preferAbove = false): React.CSSProperties {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const w = Math.min(width, Math.max(220, vw - 16));
-  const left = Math.max(8, Math.min(rect.left, vw - w - 8));
-  const below = Math.max(0, vh - rect.bottom - 16);
-  const above = Math.max(0, rect.top - 16);
-  const ox = rect.left + rect.width / 2 - left;
-  if (preferAbove || (below < 220 && above > below)) {
-    return {
-      width: w,
-      left,
-      bottom: Math.max(8, vh - rect.top + 6),
-      maxHeight: Math.max(140, Math.min(340, above)),
-      ["--ox" as string]: `${ox}px`,
-    };
-  }
-  return {
-    width: w,
-    left,
-    top: Math.max(8, rect.bottom + 6),
-    maxHeight: Math.max(140, Math.min(360, below)),
-    ["--ox" as string]: `${ox}px`,
-  };
 }
 
 /* ------------------------------ Searchable dropdown picker ------------------------------ */
@@ -147,19 +49,11 @@ type PickerPopProps = {
 
 /** A filter dimension gets the multi-select picker; dimensions, metrics, models and threads pick one. */
 export function PickerPop(props: PickerPopProps) {
-  const { anchor } = props;
-  if (isFilter(anchor.name)) {
-    return (
-      <FilterPickerPop
-        key={anchor.name}
-        anchor={anchor}
-        state={props.state}
-        onClose={props.onClose}
-        onGo={props.onGo}
-      />
-    );
-  }
-  return <ListPickerPop {...props} />;
+  const { anchor, state, onClose, onGo } = props;
+  const { name } = anchor;
+  if (isFilter(name))
+    return <FilterPicker key={name} anchor={anchor} name={name} state={state} onClose={onClose} onGo={onGo} />;
+  return <ListPickerPop key={name} {...props} />;
 }
 
 function ListPickerPop({
@@ -338,51 +232,29 @@ function ListPickerPop({
     return { placeholder: t("Select filter dimension"), current: "", items, pick: null };
   }, [name, state, slots, aiModel, aiModels, aiFacts, aiModelInUse, aiEffort, aiThreads, activeThreadId]);
 
-  const [query, setQuery] = useState("");
-  const shown = useMemo(() => matchItems(spec.items, query), [query, spec.items]);
-  const currentIndex = Math.max(
-    0,
-    spec.items.findIndex((x) => x.value === spec.current),
-  );
-  const { active, setActive, listRef, onArrow } = useActiveRow(shown.length, currentIndex);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    setQuery("");
-    setActive(currentIndex);
-    focusSearch(inputRef.current);
-    // The current item a third down the list, with the items after it in its group in view; the page stays put.
-    const list = listRef.current;
-    const item = list?.querySelector(`li[data-i="${currentIndex}"]`);
-    if (list && item)
-      list.scrollTop += item.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 3;
-  }, [name]);
-
-  const commit = (idx: number) => {
-    const item = shown[idx];
-    if (!item) return;
+  const commit = (value: string) => {
     if (name === "more") {
-      onSwitchPicker(item.value);
+      onSwitchPicker(value);
       return;
     }
-    if (name === "vs" && item.value === "custom") {
+    if (name === "vs" && value === "custom") {
       onSwitchPicker("vsCalendar");
       return;
     }
     onClose();
     if (name === "aiModel") {
-      onPickAiModel(item.value);
+      onPickAiModel(value);
       return;
     }
     if (name === "aiEffort") {
-      onPickAiEffort?.(item.value);
+      onPickAiEffort?.(value);
       return;
     }
     if (name === "aiThreads" && onPickAiThread) {
-      onPickAiThread(item.value);
+      onPickAiThread(value);
       return;
     }
-    if (spec.pick) onGo(spec.pick(item.value), spec.replace ? { replace: true } : undefined);
+    if (spec.pick) onGo(spec.pick(value), spec.replace ? { replace: true } : undefined);
   };
 
   // With a column split, the metric picker's foot shows cells as values or as shares of their row or column. A sort
@@ -399,83 +271,34 @@ function ListPickerPop({
     if (moved !== by) onGo({ sort: `${desc ? "-" : ""}${moved}` });
   };
 
-  const width = name === "model" || name === "account" || name === "aiModel" || name === "aiThreads" ? 360 : 300;
-  const style = popStyle(anchor.rect, width, name === "aiModel" || name === "aiEffort");
-
   return (
-    <div
-      className="pop"
-      style={style}
-      role="dialog"
-      aria-label={spec.placeholder}
-      onMouseDown={(e) => e.stopPropagation()}
-      onKeyDown={(e) => keepTabInside(e.currentTarget, e)}
+    <PickList
+      anchor={anchor}
+      label={spec.placeholder}
+      items={spec.items}
+      isOn={(v) => v === spec.current}
+      onPick={commit}
+      onClose={onClose}
+      above={name === "aiModel" || name === "aiEffort"}
+      itemEnd={
+        name === "aiThreads"
+          ? (x) => (
+              <button
+                type="button"
+                className="pop-del"
+                title={t("Delete this conversation")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClose();
+                  onDeleteThread(x.value);
+                }}
+              >
+                ×
+              </button>
+            )
+          : undefined
+      }
     >
-      <div className="search">
-        <SearchIcon />
-        <input
-          ref={inputRef}
-          placeholder={spec.placeholder}
-          autoComplete="off"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setActive(0);
-          }}
-          onKeyDown={(e) => {
-            if (imeKey(e.nativeEvent) || onArrow(e)) return;
-            if (e.key === "Escape") {
-              e.preventDefault();
-              onClose();
-            } else if (e.key === "Enter") {
-              e.preventDefault();
-              commit(active);
-            }
-          }}
-        />
-      </div>
-      <ul className="opts" role="listbox" ref={listRef}>
-        {shown.length === 0 ? (
-          <li className="empty">{t("No matches")}</li>
-        ) : (
-          shown.flatMap((x, i) => [
-            ...(x.group && x.group !== shown[i - 1]?.group
-              ? [
-                  <li key={`group|${x.group}`} className="pop-group" role="presentation">
-                    {x.group}
-                  </li>,
-                ]
-              : []),
-            <li
-              key={`${x.value}|${i}`}
-              role="option"
-              aria-selected={x.value === spec.current}
-              data-i={i}
-              className={i === active ? "sel" : ""}
-              onMouseEnter={() => setActive(i)}
-              onClick={() => commit(i)}
-            >
-              <span className="check">{x.value === spec.current && <CheckIcon />}</span>
-              <span className="name">{x.name}</span>
-              {x.sub && <span className="n">{x.sub}</span>}
-              {name === "aiThreads" && (
-                <button
-                  type="button"
-                  className="pop-del"
-                  title={t("Delete this conversation")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onClose();
-                    onDeleteThread(x.value);
-                  }}
-                >
-                  ×
-                </button>
-              )}
-            </li>,
-          ])
-        )}
-      </ul>
       {shares && (
         <div className="pop-foot">
           <span>{t("Show cells as")}</span>
@@ -490,169 +313,7 @@ function ListPickerPop({
           />
         </div>
       )}
-    </div>
-  );
-}
-
-/* ------------------------------ Filter picker ------------------------------ */
-
-/**
- * Values of one filter dimension: any number of them, either the only ones shown or the ones left
- * out. Choices are staged and take effect on Apply, since a new page closes the picker.
- */
-function FilterPickerPop({
-  anchor,
-  state,
-  onClose,
-  onGo,
-}: {
-  anchor: PopAnchor;
-  state: PageState;
-  onClose: () => void;
-  onGo: (changes: UrlChanges) => void;
-}) {
-  const name = anchor.name;
-  const lists = state.lists;
-  const current = filterParam(state.filter, name);
-  const initial = useMemo(() => parseFilterValue(current), [current]);
-  const [picked, setPicked] = useState<string[]>(() => initial?.values || []);
-  const [exclude, setExclude] = useState(Boolean(initial?.exclude));
-  const [query, setQuery] = useState("");
-  const inputRef = useRef<HTMLInputElement | null>(null);
-
-  // Values in the filter but not among the options (older than the lists' 90 days, or typed into the
-  // URL) are listed first so that they can be taken out. An account is listed by its alias and found
-  // by its own name too.
-  const { names, named: heldNames } = state;
-  const items = useMemo((): PickerItem[] => {
-    const named = (x: PickerItem): PickerItem => {
-      const shown = name === "account" ? accountName(names, x.value, x.name, Boolean(x.sub)) : x.name;
-      return shown === x.name ? x : { ...x, name: shown, also: x.name };
-    };
-    const listed: PickerItem[] = optionsOf(lists, name).map((x) =>
-      named({ value: x.id, name: x.name, sub: x.extra || "" }),
-    );
-    const known = new Set(listed.map((x) => x.value));
-    const nameOf = valueName({ lists, named: heldNames }, name);
-    // Not listed, an account has no name but its id.
-    const extra = (initial?.values || [])
-      .filter((v) => !known.has(v))
-      .map((v) => named({ value: v, name: name === "account" ? v : nameOf(v) }));
-    return [...extra, ...listed];
-  }, [lists, name, initial, names, heldNames]);
-
-  const shown = useMemo(() => matchItems(items, query), [query, items]);
-  const { active, setActive, listRef, onArrow } = useActiveRow(shown.length, 0);
-
-  useEffect(() => focusSearch(inputRef.current), []);
-
-  const toggle = (value: string) =>
-    setPicked((prev) => (prev.includes(value) ? prev.filter((x) => x !== value) : [...prev, value]));
-  const apply = () => {
-    const next = formatFilterValue(picked, exclude);
-    onClose();
-    if (next !== current) onGo({ [name]: next || null, open: null, cell: null, group: null });
-  };
-
-  const dim = dimLabel(name);
-  let count = t("All {dim}", { dim });
-  if (picked.length) {
-    count = exclude ? t("{n} left out", { n: picked.length }) : t("{n} selected", { n: picked.length });
-  }
-  const listId = `fp-list-${name}`;
-  const optionId = (i: number) => `fp-opt-${name}-${i}`;
-  const width = name === "model" || name === "account" || name === "upstreamKey" ? 360 : 320;
-
-  return (
-    <div
-      className={`pop filter-pop${exclude ? " is-exclude" : ""}`}
-      style={popStyle(anchor.rect, width, false)}
-      role="dialog"
-      aria-label={t("Filter by {dim}", { dim })}
-      onMouseDown={(e) => e.stopPropagation()}
-      onKeyDown={(e) => keepTabInside(e.currentTarget, e)}
-    >
-      <div className="search">
-        <SearchIcon />
-        <input
-          ref={inputRef}
-          role="combobox"
-          aria-expanded="true"
-          aria-controls={listId}
-          aria-activedescendant={shown.length ? optionId(active) : undefined}
-          aria-label={t("Search {dim}", { dim })}
-          placeholder={t("Search {dim}", { dim })}
-          autoComplete="off"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setActive(0);
-          }}
-          onKeyDown={(e) => {
-            if (imeKey(e.nativeEvent) || onArrow(e)) return;
-            if (e.key === "Escape") {
-              e.preventDefault();
-              onClose();
-            } else if (e.key === "Enter") {
-              e.preventDefault();
-              if (e.ctrlKey || e.metaKey) apply();
-              else if (shown[active]) toggle(shown[active].value);
-            }
-          }}
-        />
-      </div>
-      <div className="fp-mode">
-        <SegGroup
-          items={[
-            ["in", t("Only selected")],
-            ["out", t("All except selected")],
-          ]}
-          current={exclude ? "out" : "in"}
-          onSelect={(id) => setExclude(id === "out")}
-        />
-      </div>
-      <ul className="opts" role="listbox" id={listId} aria-multiselectable="true" ref={listRef}>
-        {shown.length === 0 ? (
-          <li className="empty">{t("No matches")}</li>
-        ) : (
-          shown.map((x, i) => {
-            const on = picked.includes(x.value);
-            return (
-              <li
-                key={x.value}
-                id={optionId(i)}
-                role="option"
-                aria-selected={on}
-                data-i={i}
-                className={`${i === active ? "sel" : ""}${on ? " on" : ""}`}
-                onMouseEnter={() => setActive(i)}
-                onClick={() => toggle(x.value)}
-              >
-                <span className="check fp-box">{on && <CheckIcon />}</span>
-                <span className="name" title={x.also ? `${x.name} · ${x.also}` : undefined}>
-                  {x.name}
-                </span>
-                {x.sub && <span className="n">{x.sub}</span>}
-              </li>
-            );
-          })
-        )}
-      </ul>
-      <div className="fp-foot">
-        <span className="fp-count">{count}</span>
-        <button type="button" className="text" disabled={!picked.length} onClick={() => setPicked([])}>
-          {t("Clear")}
-        </button>
-        <button
-          type="button"
-          className="fp-apply"
-          title={t("Or press Ctrl+Enter (⌘+Enter) in the search box")}
-          onClick={apply}
-        >
-          {t("Apply")}
-        </button>
-      </div>
-    </div>
+    </PickList>
   );
 }
 
@@ -668,7 +329,7 @@ export function CopyFallbackPop({ text, rect, onClose }: { text: string; rect: D
   return (
     <div
       className="pop"
-      style={popStyle(rect, 520, false)}
+      style={popStyle(rect, 520)}
       onMouseDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         if (e.key === "Escape") {

@@ -25,8 +25,8 @@ import { cardText, type Owner } from "../reportCardText";
 import { call, failureMessage } from "../transport";
 import { CardDeck, motionReduced } from "./CardDeck";
 import { ArrowLeftIcon, ArrowRightIcon } from "./Icons";
-import { keepTabInside } from "./Popovers";
 import { imeKey } from "./Primitives";
+import { keepTabInside } from "./pop";
 
 /** Marked with msg(); pass through t() where shown. */
 const PAGE_NAMES: Record<PageId, string> = {

@@ -10,7 +10,7 @@ export { analysis } from "./analysis.ts";
 export { anomalies } from "./anomalies.ts";
 export { previousWindow } from "./baseline.ts";
 export { pace, quotaBurn, quotaCourse } from "./common.ts";
-export { dayOptions, filterOptions, filtersOf, parseFilter, viewContext } from "./filter.ts";
+export { dayOptions, filterOptions, filtersOf, isListFilter, parseFilter, valuesIn, viewContext } from "./filter.ts";
 export { buildCopyPacket } from "./packet.ts";
 export { requestsView, traceRoutes } from "./requests.ts";
 export type { SessionsSource } from "./sessions.ts";

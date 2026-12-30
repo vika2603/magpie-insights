@@ -11,7 +11,7 @@ import type { AiChatSpend } from "../../shared/types";
 import { call } from "../transport";
 import type { AiContextMeter } from "../types";
 import { ArrowIcon, CompactIcon } from "./Icons";
-import { keepTabInside, type PopAnchor, popStyle } from "./Popovers";
+import { keepTabInside, type PopAnchor, popStyle } from "./pop";
 
 /** What the meter says of the chat's history, as its tooltip and its menu put it. */
 function meterText({ tokens, budget, auto, counted }: AiContextMeter): string {
@@ -111,7 +111,7 @@ export function ContextMenu({
       className="pop page-menu ai-ctx-menu"
       role="menu"
       aria-label={t("Context")}
-      style={popStyle(anchor.rect, 300, true)}
+      style={popStyle(anchor.rect, 300, { above: true })}
       onMouseDown={(e) => e.stopPropagation()}
       onKeyDown={(e: React.KeyboardEvent<HTMLDivElement>) => keepTabInside(e.currentTarget, e)}
     >

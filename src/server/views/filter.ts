@@ -11,7 +11,7 @@ import type { FilterState } from "../../shared/types.ts";
 import { addParts, CostSum, costInto } from "../cost.ts";
 import type { LedgerReader, RowTable } from "../ledger.ts";
 import type { Magpie } from "../magpie.ts";
-import { DIMENSIONS, isRequest, isUsage, windowOf } from "../stats.ts";
+import { DIMENSIONS, isRequest, isUsage, select, windowOf } from "../stats.ts";
 import type { DayClock } from "../util.ts";
 import { localDate, wallDate, wallTime } from "../util.ts";
 import type {
@@ -27,6 +27,8 @@ import type {
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const LIST_FILTERS = FILTERS.filter((d): d is ListFilterKey => d !== "session");
+
+export const isListFilter = (s: string): s is ListFilterKey => (LIST_FILTERS as readonly string[]).includes(s);
 
 const isPreset = (s: string): s is (typeof API_PERIODS)[number] => (API_PERIODS as readonly string[]).includes(s);
 
@@ -104,7 +106,7 @@ const LIST_DAYS = 90;
 /** Subagents listed: the newest first, as each runs a short while and their ids are many. */
 const SUBAGENT_OPTIONS = 200;
 
-/** A value of an option list while its rows are read. */
+/** A value of an option list while its rows are read, named as its newest row names it. */
 interface OptionSum {
   id: string;
   name: string;
@@ -113,8 +115,10 @@ interface OptionSum {
   calls: number;
 }
 
-/** Values of each list (LIST_FILTERS order) in order of their first row. */
-type ValueSums = Map<string, OptionSum>[];
+/** The values of one filter, in order of their first row. */
+type ValueSum = Map<string, OptionSum>;
+/** Those of each list, in LIST_FILTERS order. */
+type ValueSums = ValueSum[];
 
 /** Totals of one UTC day's rows by magpie date, and its values when the day lies wholly in the lists' window. */
 interface DaySums {
@@ -146,31 +150,39 @@ const DAYS_MEMO = "filter.days";
 
 const emptyValues = (): ValueSums => LIST_FILTERS.map(() => new Map());
 
-/** Adds the rows lo ≤ i < hi of `tb` with start ≤ t < end to `values`. */
-function addValues(tb: RowTable, lo: number, hi: number, start: number, end: number, values: ValueSums): void {
-  for (let i = lo; i < hi; i++) {
-    if (tb.t[i] < start || tb.t[i] >= end) continue;
-    const usage = isUsage(tb, i);
-    const call = isRequest(tb, i) ? tb.weight(i) : 0;
-    for (let j = 0; j < LIST_FILTERS.length; j++) {
-      const dim = DIMENSIONS[LIST_FILTERS[j]];
-      const id = dim.id(tb, i);
-      if (!id) continue;
-      let entry = values[j].get(id);
-      if (!entry) {
-        entry = { id, name: dim.name(tb, i), extra: dim.extra?.(tb, i) || "", cost: new CostSum(), calls: 0 };
-        values[j].set(id, entry);
-      }
-      if (usage) costInto(entry.cost, tb, i);
-      entry.calls += call;
-    }
-  }
+/** Adds row i's value of filter `key` to `into`. */
+function addValue(tb: RowTable, i: number, key: ListFilterKey, into: ValueSum): void {
+  const dim = DIMENSIONS[key];
+  const id = dim.id(tb, i);
+  if (!id) return;
+  let entry = into.get(id);
+  if (!entry) into.set(id, (entry = { id, name: "", extra: "", cost: new CostSum(), calls: 0 }));
+  entry.name = dim.name(tb, i);
+  entry.extra = dim.extra?.(tb, i) || "";
+  if (isUsage(tb, i)) costInto(entry.cost, tb, i);
+  if (isRequest(tb, i)) entry.calls += tb.weight(i);
+}
+
+/** Adds the rows lo ≤ i < hi of `tb` to `values`. */
+function addValues(tb: RowTable, lo: number, hi: number, values: ValueSums): void {
+  for (let i = lo; i < hi; i++)
+    for (let j = 0; j < LIST_FILTERS.length; j++) addValue(tb, i, LIST_FILTERS[j], values[j]);
+}
+
+/** A filter's options from the sums of its values: the most costly first, but subagents newest first. */
+function listOf(key: ListFilterKey, values: ValueSum): FilterOption[] {
+  const all = [...values.values()];
+  const ordered =
+    key === "subagent"
+      ? all.reverse().slice(0, SUBAGENT_OPTIONS)
+      : all.map((x) => ({ ...x, value: x.cost.value() })).sort((a, b) => b.value - a.value || b.calls - a.calls);
+  return ordered.map(({ id, name, extra }) => ({ id, name, extra }));
 }
 
 /** Sums of UTC day d's rows, lo ≤ i < hi, with its values when `whole`, the day lying wholly in the window. */
 function sumDay(tb: RowTable, lo: number, hi: number, whole: boolean): DaySums {
   const values = whole ? emptyValues() : null;
-  if (values) addValues(tb, lo, hi, -Infinity, Infinity, values);
+  if (values) addValues(tb, lo, hi, values);
   return { dates: sumDates(tb, lo, hi), values };
 }
 
@@ -237,22 +249,19 @@ function optionsMemo(ledger: LedgerReader, now: number): OptionsMemo {
         for (const [id, x] of sums.values[j]) {
           let entry = values[j].get(id);
           if (!entry) values[j].set(id, (entry = { ...x, cost: new CostSum(), calls: 0 }));
+          entry.name = x.name;
+          entry.extra = x.extra;
           addParts(entry.cost, x.cost.costHi, x.cost.costMid, x.cost.costLo);
           entry.calls += x.calls;
         }
       }
-    } else if ((d + 1) * DAY > start && d * DAY < end) addValues(tb, lo, hi, start, end, values);
+    } else addValues(tb, Math.max(lo, tb.lowerBound(start)), Math.min(hi, tb.lowerBound(end)), values);
     lo = hi;
   }
 
   const lists: Record<string, FilterOption[]> = {};
   LIST_FILTERS.forEach((key, j) => {
-    const all = [...values[j].values()];
-    const ordered =
-      key === "subagent"
-        ? all.reverse().slice(0, SUBAGENT_OPTIONS)
-        : all.map((x) => ({ ...x, value: x.cost.value() })).sort((a, b) => b.value - a.value || b.calls - a.calls);
-    lists[key] = ordered.map(({ id, name, extra }) => ({ id, name, extra }));
+    lists[key] = listOf(key, values[j]);
   });
   const version = crypto.createHash("sha256").update(JSON.stringify(lists)).digest("hex").slice(0, 16);
   const dayList = dayListOf(dates);
@@ -269,6 +278,17 @@ function optionsMemo(ledger: LedgerReader, now: number): OptionsMemo {
  */
 export function filterOptions(ledger: LedgerReader, now = Date.now()): FilterOptions {
   return optionsMemo(ledger, now).lists;
+}
+
+/** The options of filter `key` that the view's window has under its other filters. */
+export function valuesIn(
+  { ledger, ui, win }: Pick<ViewContext, "ledger" | "ui" | "win">,
+  key: ListFilterKey,
+): FilterOption[] {
+  const { tb, idx } = select(ledger.rowsFor([win]), win, { ...filtersOf(ui), [key]: undefined });
+  const values: ValueSum = new Map();
+  for (let k = 0; k < idx.length; k++) addValue(tb, idx[k], key, values);
+  return listOf(key, values);
 }
 
 /**

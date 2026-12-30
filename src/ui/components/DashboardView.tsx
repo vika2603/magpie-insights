@@ -24,8 +24,8 @@ import { ChartBody, useChartHover } from "./ChartView";
 import { SegGroup } from "./Controls";
 import { ExpandIcon, OpenIcon } from "./Icons";
 import { PanelError } from "./PanelBodies";
-import { keepTabInside } from "./Popovers";
 import { Card, CardNote, imeKey } from "./Primitives";
+import { keepTabInside } from "./pop";
 
 /** A row unit of a panel's height, which fits a panel of key figures, in px. */
 export const ROW_UNIT = 104;

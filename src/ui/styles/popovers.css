@@ -1,0 +1,45 @@
+/* Pop-ups (pop.ts): hints, the calendar's marks and the filter buttons' own */
+
+.range-menu .rm-time {
+  border-color: var(--muted);
+}
+.pop .hint {
+  padding: 8px 12px 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.pop textarea.export {
+  margin: 8px 12px 12px;
+  height: 220px;
+  font: 11px / 1.45 var(--magpie-code, ui-monospace, monospace);
+  resize: vertical;
+}
+/* a range's end keeps the ink on its accent fill when it is today */
+.range-menu .rm-day.today:not(.end) {
+  color: var(--accent-ink);
+}
+/* magpie draws the calendar's weekday letters and the dash between its times in --faint, 1.9-3.5:1; they are text */
+.range-menu .rm-wd,
+.range-menu .rm-dash {
+  color: var(--muted);
+}
+
+/* Over the screen-sharing AI window (620), whose history and model pickers are pop-ups too */
+.pop {
+  z-index: 660;
+}
+/* The button's gap already spaces a leading arrow from its label. */
+.filter-btn > .arrow-icon {
+  margin-left: 0;
+}
+
+/* A filter that leaves values out reads apart from one that keeps them. */
+.filter-btn.on.is-exclude {
+  border-style: dashed;
+}
+
+@media (max-width: 720px) {
+  .pop {
+    max-width: calc(100vw - 16px);
+  }
+}

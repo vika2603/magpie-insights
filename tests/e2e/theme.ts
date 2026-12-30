@@ -112,7 +112,7 @@ export function registerThemeTests(): void {
     // Each control's text or mark against its own fill.
     const inks = `(() => {
       ${COLOR_FNS}
-      return [...document.querySelectorAll(".filter-pop .fp-apply, .range-menu .rm-day.end, .btn-primary")]
+      return [...document.querySelectorAll(".range-menu .rm-day.end, .btn-primary")]
         .filter((el) => el.getClientRects().length)
         .map((el) => [el.className, ratio(parse(getComputedStyle(el).color), ground(el)), getComputedStyle(el).color]);
     })()`;
@@ -121,12 +121,7 @@ export function registerThemeTests(): void {
         `http://127.0.0.1:${pluginPort}/?${q}&lang=en&theme=${theme}&tk=${encodeURIComponent(tk)}`;
       const found: [string, number, string][] = [];
       await goto(url(`view=usage&period=custom&from=${today}&to=${today}`));
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector('.view-bar [data-filter="model"]'))`));
-      await evalIn(`document.querySelector('.view-bar [data-filter="model"]').click()`);
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".filter-pop .fp-apply"))`));
-      found.push(...(await evalIn<[string, number, string][]>(inks)));
-      await pressEscape();
-      await waitFor(() => evalIn<boolean>(`!document.querySelector(".filter-pop")`));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-bar .range-opt"))`));
       await evalIn(`document.querySelector(".view-bar .range-opt").click()`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".range-menu .rm-day.end"))`));
       found.push(...(await evalIn<[string, number, string][]>(inks)));
@@ -144,11 +139,7 @@ export function registerThemeTests(): void {
       ["dark", withTokens(DARK_TK, { accent: "#8b5cf6" })],
     ]) {
       const found = await measure(theme, tk);
-      assert.deepEqual(
-        found.map(([c]) => c.split(" ")[0]).sort(),
-        ["btn-primary", "fp-apply", "rm-day"],
-        JSON.stringify(found),
-      );
+      assert.deepEqual(found.map(([c]) => c.split(" ")[0]).sort(), ["btn-primary", "rm-day"], JSON.stringify(found));
       for (const [c, r] of found) assert.ok(r >= 4.5, `${theme} ${c}: ${r.toFixed(2)}`);
     }
     // magpie sends the ink with its accent; the page takes it as sent.
@@ -272,12 +263,12 @@ export function registerThemeTests(): void {
         );
         seen.push(...(await evalIn<[string, number][]>(placeholders)));
       }
-      await goto(pageUrl("view=usage&period=7d", theme));
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector('.view-bar [data-filter="model"]'))`));
-      await evalIn(`document.querySelector('.view-bar [data-filter="model"]').click()`);
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".filter-pop input"))`));
+      await goto(pageUrl("view=analysis&period=7d", theme));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-pick=metric]"))`));
+      await evalIn(`document.querySelector("[data-pick=metric]").click()`);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".pick-list .search input"))`));
       seen.push(...(await evalIn<[string, number][]>(placeholders)));
-      assert.ok(seen.length >= 5, JSON.stringify(seen));
+      assert.ok(seen.length >= 4, JSON.stringify(seen));
       for (const [what, r] of seen) assert.ok(r >= 4.5, `${theme} ${what}: ${r.toFixed(2)}`);
     }
 
@@ -470,17 +461,6 @@ export function registerThemeTests(): void {
         );
       }
       assert.ok(ratio(rgb(got["--ctl-fg"]), rgb(got["--pill"])) >= 4.5, `${theme} control text on a pill`);
-
-      await evalIn(
-        `[...document.querySelectorAll(".view-bar .filter-btn")].find((b) => b.textContent.includes("Model")).click()`,
-      );
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".filter-pop li:not(.on) .fp-box"))`));
-      const box = await evalIn<{ border: string; ground: string }>(`({
-        border: getComputedStyle(document.querySelector(".filter-pop li:not(.on) .fp-box")).borderTopColor,
-        ground: getComputedStyle(document.querySelector(".filter-pop")).backgroundColor,
-      })`);
-      assert.ok(ratio(rgb(box.border), rgb(box.ground)) >= 3, `${theme} empty checkbox: ${JSON.stringify(box)}`);
-      await evalIn(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
     }
   });
 
@@ -521,15 +501,6 @@ export function registerThemeTests(): void {
         `${theme}: the custom range is drawn apart from the other periods`,
       );
 
-      await evalIn(`document.querySelector('.view-bar [data-filter="model"]').click()`);
-      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".filter-pop .search input"))`));
-      await evalIn(`document.querySelector(".filter-pop .search input").focus()`);
-      fields.push(["picker search, focused", await border(".filter-pop .search")]);
-      await evalIn(`document.querySelector(".filter-pop .fp-apply").focus()`);
-      fields.push(["picker search", await border(".filter-pop .search")]);
-      await pressEscape();
-      await waitFor(() => evalIn<boolean>(`!document.querySelector(".filter-pop")`));
-
       await evalIn(`document.querySelector(".view-bar .range-opt").click()`);
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".range-menu .rm-wd"))`));
       await blur();
@@ -552,6 +523,14 @@ export function registerThemeTests(): void {
       fields.push(["settings field", await border(".cfg-modal .cfg-input")]);
       await evalIn(`document.querySelector(".cfg-close").click()`);
       await waitFor(() => evalIn<boolean>(`!document.querySelector(".cfg-modal")`));
+
+      await goto(pageUrl("view=analysis", theme));
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector('[data-pick="metric"]'))`));
+      await evalIn(`document.querySelector('[data-pick="metric"]').click()`);
+      await waitFor(() => evalIn<boolean>(`document.activeElement?.closest(".pick-list .search") != null`));
+      fields.push(["picker search, focused", await border(".pick-list .search")]);
+      await blur();
+      fields.push(["picker search", await border(".pick-list .search")]);
 
       await goto(pageUrl("view=ai", theme));
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".ai-stage .ai-box"))`));

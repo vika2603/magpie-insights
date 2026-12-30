@@ -5,7 +5,7 @@ import { t } from "../../shared/i18n";
 import { PickChip } from "../components/Controls";
 import { CheckIcon, SearchIcon } from "../components/Icons";
 import { MenuPop } from "../components/Menu";
-import { matchItems, useActiveRow } from "../components/Popovers";
+import { matchItems, useActiveRow } from "../components/PickList";
 import { imeKey } from "../components/Primitives";
 import { fmtCompact } from "../format";
 

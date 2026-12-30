@@ -7,7 +7,7 @@ import { AiStore } from "../src/server/ai/index.ts";
 import { withLang } from "../src/server/lang.ts";
 import { Ledger } from "../src/server/ledger.ts";
 import { createOps } from "../src/server/ops.ts";
-import { dayOptions, filterOptions } from "../src/server/views/filter.ts";
+import { dayOptions, filterOptions, valuesIn, viewContext } from "../src/server/views/filter.ts";
 import { DAY, HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 
 const opsOf = (ledger) =>
@@ -84,6 +84,29 @@ test("lists: subagents are listed newest first", () => {
       ["sub-old", "sub-old"],
     ],
   );
+});
+
+test("lists: a filter's menu has the values of the shown range under the other filters, the most costly first", () => {
+  const now = Date.now();
+  const l = ledgerOf([
+    req(now - 3 * DAY, { model: "m-old", callerKeyId: "k1", cost: 9 }),
+    req(now - 3 * HOUR, { model: "m1", callerKeyId: "k1", cost: 1 }),
+    req(now - 2 * HOUR, { model: "m2", callerKeyId: "k2", cost: 2 }),
+    req(now - HOUR, { model: "m1", callerKeyId: "k2", cost: 3 }),
+  ]);
+  const ids = (query, key) => valuesIn(viewContext({}, l, new URLSearchParams(query), now), key).map((x) => x.id);
+  assert.deepEqual(ids("period=24h", "model"), ["m1", "m2"]);
+  assert.deepEqual(ids("period=7d", "model"), ["m-old", "m1", "m2"]);
+  assert.deepEqual(ids("period=24h&callerKey=k1", "model"), ["m1"]);
+  assert.deepEqual(ids("period=24h&callerKey=k1", "callerKey"), ["k2", "k1"], "its own pick leaves the others in");
+  assert.deepEqual(ids("period=24h&model=!m1", "callerKey"), ["k2"]);
+});
+
+test("lists: a value renamed since is listed by its newest name", () => {
+  const now = Date.now();
+  const key = (at, callerKeyName) => req(at, { callerKeyId: "k1", callerKeyName });
+  const l = ledgerOf([key(now - 3 * DAY, "Harbour"), key(now - 2 * HOUR, "Quay"), key(now - HOUR, "Pier")]);
+  assert.deepEqual(filterOptions(l).callerKey, [{ id: "k1", name: "Pier", extra: "" }]);
 });
 
 /** A ledger without a past: the same rows read at once. */

@@ -7,7 +7,7 @@ import type { DayOption } from "../../shared/views";
 import { dayKey, dayShift, fmtCount, fmtMoney, magpieDate } from "../format";
 import type { UrlChanges } from "../urlState";
 import { ArrowLeftIcon, ArrowRightIcon, ClockIcon } from "./Icons";
-import { keepTabInside, type PopAnchor, popStyle } from "./Popovers";
+import { keepTabInside, type PopAnchor, popStyle } from "./pop";
 
 export function CalendarPop({
   anchor,
@@ -120,7 +120,7 @@ export function CalendarPop({
   }
 
   const style: React.CSSProperties = {
-    ...popStyle(anchor.rect, 252, false),
+    ...popStyle(anchor.rect, 252),
     maxHeight: "none",
   };
 

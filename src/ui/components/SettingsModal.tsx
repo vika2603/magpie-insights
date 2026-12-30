@@ -12,9 +12,10 @@ import {
 } from "../../shared/types";
 import { callMagpie, magpieOrigin } from "../magpieBridge";
 import { call, HttpError, mode } from "../transport";
-import { CheckIcon, ChevronIcon, SearchIcon } from "./Icons";
-import { keepTabInside, matchItems, popStyle, useActiveRow } from "./Popovers";
+import { ChevronIcon } from "./Icons";
+import { PickList } from "./PickList";
 import { BrandDot, imeKey } from "./Primitives";
+import { keepTabInside } from "./pop";
 
 /** Where a setting's value was set; nothing for one at its default. */
 function SourceLabel({ src }: { src: ConfigSource | undefined }) {
@@ -93,7 +94,7 @@ function renderTestBody(r: TestResult): React.ReactNode {
   );
 }
 
-/** The default model's picker: a searchable list whose first row, without a search, picks automatically (""). */
+/** The models to pick from, the first row picking automatically (""). */
 function ModelPickerMenu({
   rect,
   models,
@@ -109,103 +110,38 @@ function ModelPickerMenu({
   onPick: (model: string) => void;
   onClose: () => void;
 }) {
-  const [query, setQuery] = useState("");
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  const searchRef = useRef<HTMLInputElement | null>(null);
-  const matched = useMemo(
-    () =>
-      matchItems(
-        models.map((m) => ({ value: m, name: m })),
-        query,
-      ),
-    [models, query],
+  const items = useMemo(
+    () => [
+      { value: "", name: t("Auto-select (by available gateway model priority)") },
+      ...models.map((m) => ({ value: m, name: m, icon: <BrandDot name={m} /> })),
+    ],
+    [models],
   );
-  const rows = query.trim()
-    ? matched
-    : [{ value: "", name: t("Auto-select (by available gateway model priority)") }, ...matched];
-  const { active, setActive, listRef, onArrow } = useActiveRow(
-    rows.length,
-    Math.max(
-      0,
-      rows.findIndex((x) => x.value === current),
-    ),
-  );
-
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (menuRef.current?.contains(target) || buttonRef.current?.contains(target)) return;
-      onClose();
+      const target = e.target as Element;
+      if (!target.closest(".pick-list") && !buttonRef.current?.contains(target)) onClose();
     };
     document.addEventListener("mousedown", onDown);
     window.addEventListener("resize", onClose);
-    requestAnimationFrame(() => searchRef.current?.focus());
     return () => {
       document.removeEventListener("mousedown", onDown);
       window.removeEventListener("resize", onClose);
     };
   }, [buttonRef, onClose]);
-
-  const pick = (row: { value: string } | undefined) => {
-    if (!row) return;
-    onPick(row.value);
-    onClose();
-  };
-
   return (
-    <div
-      ref={menuRef}
-      className="cfg-picker-menu"
-      role="listbox"
-      style={popStyle(rect, rect.width)}
-      onMouseDown={(e) => e.stopPropagation()}
-    >
-      <div className="cfg-picker-search">
-        <SearchIcon />
-        <input
-          ref={searchRef}
-          type="search"
-          placeholder={t("Search model name…")}
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setActive(0);
-          }}
-          onKeyDown={(e) => {
-            if (imeKey(e.nativeEvent) || onArrow(e)) return;
-            if (e.key === "Enter") {
-              e.preventDefault();
-              pick(rows[active]);
-            }
-          }}
-        />
-      </div>
-      <ul className="cfg-picker-list" ref={listRef}>
-        {rows.map((row, i) => {
-          const cur = row.value === current;
-          return (
-            <li
-              key={row.value || "auto"}
-              role="option"
-              aria-selected={cur}
-              data-i={i}
-              className={`cfg-picker-opt${cur ? " cur" : ""}${i === active ? " sel" : ""}`}
-              onMouseEnter={() => setActive(i)}
-              onClick={() => pick(row)}
-            >
-              {row.value && <BrandDot name={row.value} />}
-              <span className={row.value ? "label mono" : "label"}>{row.name}</span>
-              {cur && (
-                <span className="chk">
-                  <CheckIcon />
-                </span>
-              )}
-            </li>
-          );
-        })}
-        {!matched.length && <li className="cfg-picker-empty">{t("No matching models")}</li>}
-      </ul>
-    </div>
+    <PickList
+      anchor={{ name: "model", rect }}
+      label={t("Search model name…")}
+      items={items}
+      isOn={(v) => v === current}
+      onPick={(model) => {
+        onPick(model);
+        onClose();
+      }}
+      onClose={onClose}
+      className="over-dialog"
+    />
   );
 }
 

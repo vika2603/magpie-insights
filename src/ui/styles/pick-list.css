@@ -1,0 +1,167 @@
+/* The list to pick from (PickList.tsx), in the measures of magpie's own menus (.proto-menu .pm-item, .sess-menu) */
+.pop.pick-list {
+  min-width: 168px;
+}
+.pick-list .search {
+  margin: 4px 4px 0;
+  padding: 0 8px;
+  border-color: var(--muted);
+  border-radius: 7px;
+  background: var(--pill);
+}
+.pick-list .search:focus-within {
+  border-color: var(--accent);
+}
+.pick-list .search input {
+  min-width: 0;
+  height: 26px;
+  font-size: 12.5px;
+}
+.pick-list ul.opts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 1px;
+  padding: 4px;
+  outline: none;
+}
+.pick-list li,
+.pick-list .pick-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.pop.pick-list .check {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 14px;
+  margin: 0;
+  color: inherit;
+}
+.pick-list .name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pick-list li .n {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
+  margin-left: 10px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+}
+.pick-list li .pop-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+}
+.pick-list li:hover .pop-del,
+.pick-list li.sel .pop-del {
+  opacity: 1;
+}
+.pick-list li .pop-del:hover {
+  background: var(--red-soft);
+  color: var(--red-ink);
+}
+/* A heading over a group of options, such as the metric picker's */
+.pick-list li.pop-group {
+  height: 24px;
+  padding-top: 5px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  cursor: default;
+}
+.pick-list li.empty {
+  color: var(--muted);
+  cursor: default;
+}
+/* Shown only where the values take a moment to come */
+.pick-list li.reading::before {
+  content: "";
+  width: 96px;
+  height: 8px;
+  margin-left: 21px;
+  border-radius: 4px;
+  background: var(--pill);
+  animation: pop-fade 0.2s 0.2s ease-out backwards;
+}
+/* A setting under the list that applies to whatever is picked */
+.pick-list .pick-foot {
+  flex: none;
+  height: 34px;
+  border-top: 1px solid var(--line-2);
+  border-radius: 0;
+  padding: 0 12px;
+  color: var(--fg-2);
+  text-align: left;
+}
+.pick-list .pick-foot:hover,
+.pick-list .pick-foot:focus-visible {
+  background: var(--pop-hover);
+}
+.pop-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line-2);
+  color: var(--fg-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.filter-pop.is-exclude li[aria-selected="true"] .name {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+@media (hover: none), (pointer: coarse) {
+  .pick-list li .pop-del {
+    opacity: 0.75;
+  }
+}
+@media (max-width: 720px) {
+  /* 16px keeps iOS from zooming the page in */
+  .pick-list .search input {
+    height: 34px;
+    font-size: 16px;
+  }
+  .pick-list li,
+  .pick-list .pick-foot {
+    height: 38px;
+    font-size: 13.5px;
+  }
+  .pick-list li.pop-group {
+    height: 26px;
+    font-size: 11.5px;
+  }
+  .pick-list li .pop-del {
+    width: 28px;
+    height: 28px;
+    font-size: 15px;
+  }
+}

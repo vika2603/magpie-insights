@@ -63,6 +63,11 @@ export interface FilterOption {
   extra: string;
 }
 
+/** A filter's options that the shown range has (format=filter-values), its menu's list. */
+export interface FilterValuesAnswer {
+  values: FilterOption[];
+}
+
 export interface DayOption {
   date: string;
   cost: number;

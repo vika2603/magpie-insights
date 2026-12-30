@@ -168,9 +168,10 @@ export function registerOpeningTests(): void {
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".view-bar .filter-btn"))`));
     await openModelPicker();
     await waitFor(() => evalIn<boolean>(`document.activeElement?.closest(".filter-pop") !== null`));
-    const names = await evalIn<string[]>(
-      `[...document.querySelectorAll(".filter-pop li[role=option] .name")].map((x) => x.textContent)`,
-    );
+    const listed = `[...document.querySelectorAll(".filter-pop li[role=option] .name")].map((x) => x.textContent)`;
+    await waitFor(async () => (await evalIn<string[]>(listed)).length > 1);
+    const [all, ...names] = await evalIn<string[]>(listed);
+    assert.equal(all, "All Model");
     assert.ok(names.length >= 2, `model options: ${names.length}`);
     await key("Enter");
     await key("ArrowDown");
@@ -178,14 +179,11 @@ export function registerOpeningTests(): void {
     await waitFor(() =>
       evalIn<boolean>(`document.querySelectorAll(".filter-pop li[aria-selected=true]").length === 2`),
     );
-    await evalIn(`(() => {
-      const btn = [...document.querySelectorAll(".filter-pop .fp-mode button")].find((b) => b.textContent === "All except selected");
-      btn.click();
-      document.querySelector(".filter-pop input").focus();
-    })()`);
-    await key("Enter", true);
-    await waitFor(() => evalIn<boolean>(`!document.querySelector(".filter-pop")`));
+    await evalIn(`document.querySelector(".filter-pop .pick-foot").click()`);
     await waitFor(() => evalIn<boolean>(`new URLSearchParams(location.search).get("model")?.startsWith("!") === true`));
+    assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".filter-pop.is-exclude"))`), true);
+    await key("Escape");
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".filter-pop")`));
     const model = await evalIn<string>(`new URLSearchParams(location.search).get("model")`);
     assert.equal(model, `!${[names[0], names[1]].sort().join(",")}`);
     const pill = await evalIn<string>(
@@ -194,7 +192,9 @@ export function registerOpeningTests(): void {
     assert.match(pill, /^Modelnot /);
 
     await openModelPicker();
-    await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".filter-pop.is-exclude"))`));
+    await waitFor(() =>
+      evalIn<boolean>(`document.querySelectorAll(".filter-pop.is-exclude li[aria-selected=true]").length === 2`),
+    );
     const kept = await evalIn<string[]>(
       `[...document.querySelectorAll(".filter-pop li[aria-selected=true] .name")].map((x) => x.textContent)`,
     );

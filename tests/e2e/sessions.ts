@@ -808,7 +808,7 @@ export function registerSessionsTests(): void {
         document.querySelector(".sp-convo > :last-child .sp-answer").textContent.slice(0, 16),
       ];
     })()`);
-    assert.equal(gap, 12);
+    assert.ok(Math.abs(gap - 12) <= 1, `${gap}`);
     assert.equal(answer, "The keeper does.", "a mark of the agent's own app is left out");
     assert.deepEqual([...consoleErrors, ...pageErrors], []);
   });

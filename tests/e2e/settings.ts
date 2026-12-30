@@ -61,12 +61,12 @@ export function registerSettingsTests(): void {
     // The picker opens once the dialog has loaded the settings.
     await waitFor(() => evalIn<boolean>(`document.getElementById("cfg-model-picker")?.disabled === false`));
     await evalIn(`document.getElementById("cfg-model-picker").click()`);
-    await waitFor(() => evalIn<boolean>(`document.activeElement?.closest(".cfg-picker-menu") != null`));
+    await waitFor(() => evalIn<boolean>(`document.activeElement?.closest(".pick-list") != null`));
     const rows = await evalIn<{ names: string[]; cur: number; sel: number }>(`(() => {
-      const opts = [...document.querySelectorAll(".cfg-picker-menu .cfg-picker-opt")];
+      const opts = [...document.querySelectorAll(".pick-list li[role=option]")];
       return {
         names: opts.map((li) => li.textContent.trim()),
-        cur: opts.findIndex((li) => li.classList.contains("cur")),
+        cur: opts.findIndex((li) => li.getAttribute("aria-selected") === "true"),
         sel: opts.findIndex((li) => li.classList.contains("sel")),
       };
     })()`);
@@ -79,11 +79,11 @@ export function registerSettingsTests(): void {
     await key("ArrowDown");
     await waitFor(() =>
       evalIn<boolean>(
-        `document.querySelector(".cfg-picker-menu .cfg-picker-opt.sel")?.textContent.trim() === ${JSON.stringify(rows.names[rows.cur + 1])}`,
+        `document.querySelector(".pick-list li.sel")?.textContent.trim() === ${JSON.stringify(rows.names[rows.cur + 1])}`,
       ),
     );
     await key("Enter");
-    await waitFor(() => evalIn<boolean>(`!document.querySelector(".cfg-picker-menu")`));
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".pick-list")`));
     assert.equal(
       await evalIn<string>(`document.querySelector(".cfg-picker-val").textContent.trim()`),
       rows.names[rows.cur + 1],
