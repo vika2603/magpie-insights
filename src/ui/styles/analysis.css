@@ -420,54 +420,60 @@ td.aa-cell {
 
 /* Name, total and change stay in view as the cells scroll sideways: they stick only while columns lie to their
    left, as TableScroll's first column does, at offsets AnalysisView measures from the header cells. The rule on the
-   pinned block's edge moves from the first column to the last pinned one. */
-:where(
-    .tbl.aa-pinned.more-left > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold),
-    .tbl.aa-pinned.more-left > .tbl-head > .tbl-head-view > table > thead > tr
-  )
-  > :nth-child(2),
-:where(
-    .tbl.aa-pin3.more-left > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold),
-    .tbl.aa-pin3.more-left > .tbl-head > .tbl-head-view > table > thead > tr
-  )
-  > :nth-child(3) {
-  position: sticky;
-  z-index: 1;
-  left: var(--aa-pin1, 0px);
-  background-color: var(--cell-bg, var(--card));
-}
-:where(
-    .tbl.aa-pin3.more-left > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold),
-    .tbl.aa-pin3.more-left > .tbl-head > .tbl-head-view > table > thead > tr
-  )
-  > :nth-child(3) {
-  left: var(--aa-pin2, 0px);
-}
-.tbl.aa-pinned.more-left > .scroll > table > * > tr > :first-child,
-.tbl.aa-pinned.more-left > .tbl-head > .tbl-head-view > table > thead > tr > :first-child {
-  box-shadow: none;
-}
-:where(
-    .tbl.aa-pinned:not(.aa-pin3).more-left > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold),
-    .tbl.aa-pinned:not(.aa-pin3).more-left > .tbl-head > .tbl-head-view > table > thead > tr
-  )
-  > :nth-child(2),
-:where(
-    .tbl.aa-pin3.more-left > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold),
-    .tbl.aa-pin3.more-left > .tbl-head > .tbl-head-view > table > thead > tr
-  )
-  > :nth-child(3) {
-  box-shadow: inset -1px 0 0 var(--line);
+   pinned block's edge moves from the first column to the last pinned one. On a phone the name alone stays, as the
+   others would take half of the screen from the cells. */
+@media (min-width: 720.02px) {
+  :where(
+      .tbl.aa-pinned.more-left > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold),
+      .tbl.aa-pinned.more-left > .tbl-head > .tbl-head-view > table > thead > tr
+    )
+    > :nth-child(2),
+  :where(
+      .tbl.aa-pin3.more-left > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold),
+      .tbl.aa-pin3.more-left > .tbl-head > .tbl-head-view > table > thead > tr
+    )
+    > :nth-child(3) {
+    position: sticky;
+    z-index: 1;
+    left: var(--aa-pin1, 0px);
+    background-color: var(--cell-bg, var(--card));
+  }
+  :where(
+      .tbl.aa-pin3.more-left > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold),
+      .tbl.aa-pin3.more-left > .tbl-head > .tbl-head-view > table > thead > tr
+    )
+    > :nth-child(3) {
+    left: var(--aa-pin2, 0px);
+  }
+  .tbl.aa-pinned.more-left > .scroll > table > * > tr > :first-child,
+  .tbl.aa-pinned.more-left > .tbl-head > .tbl-head-view > table > thead > tr > :first-child {
+    box-shadow: none;
+  }
+  :where(
+      .tbl.aa-pinned:not(.aa-pin3).more-left > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold),
+      .tbl.aa-pinned:not(.aa-pin3).more-left > .tbl-head > .tbl-head-view > table > thead > tr
+    )
+    > :nth-child(2),
+  :where(
+      .tbl.aa-pin3.more-left > .scroll > table > * > tr:not(.sub, .empty-row, .aa-fold),
+      .tbl.aa-pin3.more-left > .tbl-head > .tbl-head-view > table > thead > tr
+    )
+    > :nth-child(3) {
+    box-shadow: inset -1px 0 0 var(--line);
+  }
 }
 
 /* ---- The fold: the rows past the first ones, opened in place ---- */
 .tbl.aa-table tr.aa-fold > td {
   padding: 0;
 }
+/* as wide as the table's box, where it stays while the columns scroll */
 .aa-fold-btn {
+  position: sticky;
+  left: 0;
   display: flex;
   align-items: center;
-  width: 100%;
+  width: min(100%, 100cqw);
   height: 32px;
   padding: 0;
   border: 0;

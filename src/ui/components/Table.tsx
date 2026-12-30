@@ -180,8 +180,8 @@ const follow = (from: HTMLElement | null, ...to: (HTMLElement | null)[]) => {
 /**
  * Every table in a card, laid out one way. Its first column stays in place while the others scroll sideways in the
  * card, with a cue on each side that has columns out of view. A copy of its header row lies over the table's own
- * and sticks under the page's header while the rows scroll by. A table wider than its card hides its box's bar and,
- * as magpie's ledger does (.led-hscroll), shows one on the window's bottom edge instead.
+ * and sticks under the page's header while the rows scroll by, on a phone only over a table wider than its card. Such a
+ * table hides its box's bar and, as magpie's ledger does (.led-hscroll), shows one on the window's bottom edge instead.
  * A first column of `names` has a switch in the header row, on its right edge, that narrows it for every table at
  * once, so more columns fit beside it on a phone. It shows while the column is held in view and while the column is
  * narrowed; a ranking table on a phone, which never scrolls, has none.
@@ -213,9 +213,9 @@ export function TableScroll({
   const foldable = names && Boolean(thead) && !(rankingPhone && className.split(" ").includes("phone-list"));
   const cut = foldable && narrow;
 
-  const edges = (box: HTMLElement) => {
-    const left = box.scrollLeft > 1;
-    const right = box.scrollLeft + box.clientWidth < box.scrollWidth - 1;
+  const edges = (box: HTMLElement, scrolls = wide > 0) => {
+    const left = scrolls && box.scrollLeft > 1;
+    const right = scrolls && box.scrollLeft + box.clientWidth < box.scrollWidth - 1;
     // The first column sticks only under more-left, so the classes go on in the frame of the scroll itself; the
     // render the state brings comes a frame or more later, and the column would slide away and snap back meanwhile.
     box.parentElement?.classList.toggle("more-left", left);
@@ -244,8 +244,9 @@ export function TableScroll({
     const width = Math.round(
       table.getBoundingClientRect().width + parseFloat(pad.paddingLeft) + parseFloat(pad.paddingRight),
     );
-    setWide(width > box.clientWidth + 1 ? width : 0);
-    edges(box);
+    const scrolls = width > box.clientWidth + 1;
+    setWide(scrolls ? width : 0);
+    edges(box, scrolls);
     // a column a narrow box leaves out (.opt-col) is left out of the copy too, which lies in the same container
     const shown = headCells(box).filter((th) => th.getClientRects().length > 0);
     const cols = shown.map((th) => th.getBoundingClientRect().width);

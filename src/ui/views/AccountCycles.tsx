@@ -125,11 +125,20 @@ export function AccountCycles({ a, now }: { a: AccountRow; now: number }) {
                   </span>
                 )}
               </td>
-              <td className="n acct-use">
-                <i style={{ ["--from" as string]: r.from, ["--to" as string]: r.to }} />
-                <span>{r.from ? `${r.from}% → ${r.to}%` : `${r.to}%`}</span>
+              <td className="n">
+                <div className="acct-use">
+                  <i style={{ ["--from" as string]: r.from, ["--to" as string]: r.to }} />
+                  <span>{r.from ? `${r.from}% → ${r.to}%` : `${r.to}%`}</span>
+                </div>
               </td>
-              <td className="n">{fmtMoney(r.cost)}</td>
+              <td className="n">
+                {fmtMoney(r.cost)}
+                {r.perPoint !== null && (
+                  <small className="acct-per-under">
+                    {t("Per 1%")} {fmtMoney(r.perPoint)}
+                  </small>
+                )}
+              </td>
               <td className="n acct-per">
                 {r.perPoint !== null && top > 0 && <i style={{ width: `${(100 * r.perPoint) / top}%` }} />}
                 <span>{r.perPoint === null ? "—" : fmtMoney(r.perPoint)}</span>

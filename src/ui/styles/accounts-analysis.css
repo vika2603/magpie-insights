@@ -775,14 +775,16 @@ td[tabindex] {
 }
 /* How much of the window a cycle used, from where a refill left it. */
 .acct-use {
-  min-width: 11em;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .acct-use > i {
   position: relative;
-  float: left;
+  flex: none;
   width: 72px;
   height: 6px;
-  margin: 6px 8px 0 14px;
   border-radius: 3px;
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
@@ -908,6 +910,9 @@ button.share-row:hover .share-name,
   position: relative;
   padding-right: 5px;
 }
+.acct-per-under {
+  display: none;
+}
 .acct-outside {
   margin-top: 6px;
   color: var(--amber-ink);
@@ -1018,6 +1023,31 @@ button.share-row:hover .share-name,
     grid-template-areas:
       "name bar n"
       "notes notes notes";
+  }
+  /* The cycles take the panel's width: an early end goes under its dates, and what 1% was worth under the cost. */
+  .acct-cycles {
+    width: 100%;
+  }
+  .acct-cycles th,
+  .acct-cycles td {
+    padding: 5px 0 5px 12px;
+    vertical-align: top;
+  }
+  .acct-cycles :is(th, td):nth-child(4) {
+    display: none;
+  }
+  .acct-early {
+    display: block;
+    width: fit-content;
+    margin: 2px 0 0;
+  }
+  .acct-use > i {
+    width: 44px;
+  }
+  .acct-per-under {
+    display: block;
+    font-size: 11px;
+    color: var(--muted);
   }
   /* Links as a 2×2 grid of finger-sized buttons, collapse on its own line */
   .acct-links {

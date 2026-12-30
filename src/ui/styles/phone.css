@@ -206,6 +206,11 @@
     --box-pad: 4px;
     margin: 0 calc(-1 * var(--box-pad));
   }
+  /* Only a table with columns to scroll to keeps its header row in view; a list of a name and a figure needs none. */
+  .tbl:not(.wide) > :is(.tbl-head, .name-fold-bar) {
+    position: relative;
+    top: auto;
+  }
   .scroll {
     -webkit-overflow-scrolling: touch;
   }

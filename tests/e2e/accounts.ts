@@ -566,7 +566,8 @@ export function registerAccountsTests(): void {
             over: document.documentElement.scrollWidth - innerWidth,
           }))()`);
           assert.equal(panel.rows.length, 1);
-          const [span, used, cost, per] = panel.rows[0];
+          // On a phone what a percent was worth is under the cost.
+          const [span, used, cost, per] = panel.rows[0].flatMap((x) => x.split(/\s*Per 1%\s*/)).filter(Boolean);
           assert.match(span, / – now$/);
           assert.equal(used, "18%");
           const dollars = (x: string) => Number(x.replace(/[$,]/g, ""));

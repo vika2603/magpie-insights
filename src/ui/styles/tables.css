@@ -179,6 +179,13 @@ tfoot td {
 .scroll,
 .tbl-head-view {
   overflow-x: auto;
+  /* a bounce at either end would part the rows from the header's copy */
+  overscroll-behavior-x: none;
+}
+/* A table that fits its box does not scroll by what its headers' touch targets reach past the edge. */
+.tbl:not(.wide) > .scroll,
+.tbl:not(.wide) > .tbl-head > .tbl-head-view {
+  overflow-x: clip;
 }
 /* Neither box shows a bar of its own, wide or not: WebKit keeps the scroll bar style a box had when its bar was
    made, so hiding it once the table turns out wide would leave both bars. */
