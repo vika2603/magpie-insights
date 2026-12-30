@@ -175,6 +175,16 @@ test("such a conversation is read like a session: from its start, at a request, 
 
   const there = await read({ id, time: times.get(early) });
   assert.equal(there.hit, 4, "what the request had asked last");
+  // Its questions are known by their places alone.
+  const { questions } = (await sessions.questions(new URLSearchParams({ id, src: "archive" }))).body;
+  assert.deepEqual(
+    questions.map((q) => [q.text.slice(0, 19), q.ref, q.t, q.requests]),
+    [
+      ["Paint the buoys red", "0", "", 0],
+      ["Now the green ones,", "9", "", 0],
+    ],
+  );
+  assert.ok(!JSON.stringify(questions).includes(SECRET));
   assert.deepEqual([(await read({ id, find: "buoy-2" })).hit, (await read({ id, find: "whale" })).found], [6, false]);
   const mark = async () => (await sessions.mark(new URLSearchParams({ id }))).body.mark;
   assert.equal(await mark(), "3:0:0");

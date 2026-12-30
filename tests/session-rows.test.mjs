@@ -65,9 +65,10 @@ test("session rows: a message sent during the reply parts the steps, and leaves 
 
 test("session rows: answers name their model at the first and where it changes, in a session of several only", () => {
   const parts = [answer(0, { model: "a" }), answer(1, { model: "a" }), answer(2, { model: "b" })];
-  const labels = (all) => buildRows({ parts, labels: all }).map((r) => r.label);
+  const labels = (all, goesBack) => buildRows({ parts, labels: all, goesBack }).map((r) => r.label);
   assert.deepEqual(labels(true), ["a", undefined, "b"]);
   assert.deepEqual(labels(false), [undefined, undefined, undefined]);
+  assert.deepEqual(labels(true, true), [undefined, undefined, "b"], "the first may go on with the model before it");
 });
 
 test("session rows: the steps between two messages fold into one item, a step alone stays a row", () => {

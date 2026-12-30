@@ -87,7 +87,7 @@ export const backFromSessionRequests = async (sid: string) => {
       sid,
     );
   await waitFor(async () => {
-    await evalIn(`${pane}.scrollTop = ${pane}.scrollHeight`, sid);
+    await evalIn(`${pane}.scrollTop = 0`, sid);
     const { items, busy } = await shown();
     return items === 240 && busy === "false";
   }, 15_000);

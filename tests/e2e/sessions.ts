@@ -57,8 +57,11 @@ const listUrl = (query = "", theme = "light") =>
   `http://127.0.0.1:${pluginPort}/?view=requests&period=7d&mode=sessions&brief=1&lang=en&theme=${theme}&tk=${encodeURIComponent(theme === "dark" ? DARK_TK : LIGHT_TK)}${query}`;
 
 /** The sessions list at `width`, with the session `id` open beside it, or over it on a narrow page. */
-const openSession = async (id = "sess-alpha-01", { width = 1316, theme = "light", query = "" } = {}): Promise<void> => {
-  await setViewport(width, 900, width < 600);
+const openSession = async (
+  id = "sess-alpha-01",
+  { width = 1316, height = 900, theme = "light", query = "" } = {},
+): Promise<void> => {
+  await setViewport(width, height, width < 600);
   await goto(listUrl(query, theme));
   await waitFor(() => evalIn<boolean>(`Boolean(${rowOf(id)})`));
   await evalIn(`(${rowOf(id)}.scrollIntoView({ block: "center" }), ${rowOf(id)}.click())`);
@@ -130,14 +133,24 @@ const holdingPages = async (fn: (held: { letGo: () => void; fail: () => void }) 
   }
 };
 
-/** Which question the strip marks, and how far under what sticks to the pane's top its message is. */
+/** How far the pane is from the end of what it shows. */
+const leftBelow = () => evalIn<number>(`${PANE}.scrollHeight - ${PANE}.scrollTop - ${PANE}.clientHeight`);
+/** Goes up until the conversation is read from its start. */
+const toStart = () =>
+  waitFor(async () => {
+    await evalIn(`${PANE}.scrollTop = 0`);
+    return evalIn<boolean>(`!document.querySelector(".sp-lead")`);
+  });
+/** The rail once it has a line for each of the 30 questions. */
+const railShown = () => waitFor(() => evalIn<boolean>(`document.querySelectorAll(".sp-rail > i").length === 30`));
+
+/** Which question the rail marks, and how far under the pane's top its message is. */
 const atQuestion = (k: number) =>
   evalIn<{ here: number; under: number | null }>(`(() => {
     const el = document.querySelector('[data-question="${k}"]');
-    const strip = document.querySelector(".sp-asked").getBoundingClientRect();
     return {
-      here: [...document.querySelectorAll(".sp-bars > i")].findIndex((x) => x.classList.contains("here")),
-      under: el && Math.round(el.getBoundingClientRect().top - strip.bottom),
+      here: [...document.querySelectorAll(".sp-rail > i")].findIndex((x) => x.classList.contains("here")),
+      under: el && Math.round(el.getBoundingClientRect().top - ${PANE}.getBoundingClientRect().top),
     };
   })()`);
 
@@ -318,19 +331,20 @@ export function registerSessionsTests(): void {
         return {
           lines: [rect(".sp-top").bottom, rect(".sess-table thead th").bottom],
           corner: [card.right - close.right, close.top - card.top],
-          scrolls: [box.getBoundingClientRect().top, rect(".sp-top").bottom],
+          scrolls: [box.getBoundingClientRect().top, rect(".sp-head").bottom, rect(".sp-head").top, rect(".sp-top").bottom],
           past: [".sp-user", ".sp-answer"].map((x) => Math.round(edge - rect(x).right)),
         };
       })()`);
       assert.equal(lines[0], lines[1], `${width}: the lines under the title and the list's header`);
       assert.ok(Math.abs(corner[0] - corner[1]) <= 1 && corner[0] < 12, `${width}: the close button, ${corner}`);
-      assert.equal(scrolls[0], scrolls[1], `${width}: what scrolls starts under the title row`);
+      assert.equal(scrolls[0], scrolls[1], `${width}: what scrolls starts under the head`);
+      assert.equal(scrolls[2], scrolls[3], `${width}: the head stands under the title row`);
       assert.deepEqual(past, [20, 20], `${width}: room right of a message and an answer`);
     }
     assert.deepEqual([...consoleErrors, ...pageErrors], []);
   });
 
-  test("a session opens beside the list, which narrows to titles: what it is and came to, the question, the answer in Markdown, thinking folded, a tool call that opens to its input and result, and the next page as the end is neared", async () => {
+  test("a session opens beside the list, which narrows to titles, at its newest part: what it is and came to, the question, the answer in Markdown, thinking folded, a tool call that opens to its input and result, and the page before as its start is neared", async () => {
     clearErrors();
     await openSession();
     const shown = await evalIn<Record<string, unknown>>(`(() => {
@@ -341,14 +355,15 @@ export function registerSessionsTests(): void {
         current: ${rowOf("sess-alpha-01")}.getAttribute("aria-current"),
         label: sp.getAttribute("aria-label"),
         title: document.querySelector(".sp-title").textContent,
-        facts: [...sp.querySelectorAll(".sp-facts > span")].slice(0, 3).map((x) => x.textContent),
-        figs: [...sp.querySelectorAll(".sp-figs > span")].map((x) => x.textContent),
+        facts: [...document.querySelectorAll(".sp-facts > span")].slice(0, 3).map((x) => x.textContent),
+        figs: [...document.querySelectorAll(".sp-figs > span")].map((x) => x.textContent),
         question: sp.querySelector(".sp-user .sp-plain").textContent,
+        newest: [...sp.querySelectorAll(".sp-user .sp-plain")].at(-1).textContent,
         bold: sp.querySelector(".sp-answer strong").textContent,
         thinking: sp.querySelector(".sp-fold.think .sp-fold-line").textContent,
         open: sp.querySelectorAll(".sp-fold.open").length,
         tool: sp.querySelector(".sp-fold.tool .sp-fold-line").textContent,
-        earlier: Boolean(${named(".sp", "Load earlier")}),
+        more: Boolean(sp.querySelector(".sp-foot.more")),
       };
     })()`);
     assert.deepEqual(shown, {
@@ -358,13 +373,15 @@ export function registerSessionsTests(): void {
       title: "Fixture session",
       facts: ["Claude Code", "fixture", "claude-opus-5-5 +1"],
       figs: ["Whole session $0.42", "2 requests", "80.5% cache hit", "1 failed"],
-      question: "Question 0: what does step 0 change?",
-      bold: "Answer 0.",
-      thinking: "Thinking22 characters",
+      question: "Question 20: what does step 20 change?",
+      newest: "Question 39: what does step 39 change?",
+      bold: "Answer 20.",
+      thinking: "Thinking23 characters",
       open: 0,
-      tool: "Bashls step-0",
-      earlier: false,
+      tool: "Bashls step-20",
+      more: false,
     });
+    assert.ok((await leftBelow()) <= 1, "at its end");
     assert.deepEqual(
       sessionCli
         ?.calls()
@@ -379,75 +396,89 @@ export function registerSessionsTests(): void {
     const pres = await evalIn<string[]>(
       `[...document.querySelectorAll(".sp-fold.tool.open .sp-pre")].map((p) => p.textContent)`,
     );
-    assert.ok(pres[0].includes('"command": "ls step-0"'), pres[0]);
-    assert.equal(pres[1], "step-0/a\nstep-0/b");
+    assert.ok(pres[0].includes('"command": "ls step-20"'), pres[0]);
+    assert.equal(pres[1], "step-20/a\nstep-20/b");
 
-    // A page of 100 parts is 20 exchanges of 4 rows; the second and last comes while the reader is still in the first.
+    // A page of 100 parts is 20 exchanges of 4 rows; the one before comes while the reader is still in the last.
     const items = `document.querySelectorAll(".sp-convo > .sp-item").length`;
     assert.equal(await evalIn<number>(items), 80);
-    await evalIn(`${PANE}.scrollTop = ${PANE}.scrollHeight - ${PANE}.clientHeight - 700`);
-    const top = `Math.round(document.querySelector(".sp-convo > .sp-item:nth-child(78)").getBoundingClientRect().top)`;
+    const third = `[...document.querySelectorAll(".sp-convo > .sp-item")].at(-78)`;
+    await evalIn(
+      `${PANE}.scrollTop += ${third}.getBoundingClientRect().top - ${PANE}.getBoundingClientRect().top - 100`,
+    );
+    const top = `Math.round(${third}.getBoundingClientRect().top)`;
     const was = await evalIn<number>(top);
     await waitFor(() => evalIn<boolean>(`${items} === 160`));
     assert.equal(await evalIn<number>(top), was, "nothing on screen moves");
-    assert.equal(await evalIn<boolean>(`Boolean(${named(".sp", "Load more")})`), false);
+    assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".sp-lead"))`), false);
+    // From up there a button leads to the end.
+    await evalIn(`document.querySelector(".sp-newer button").click()`);
+    await waitFor(async () => (await leftBelow()) <= 1);
+    await waitFor(() => evalIn<boolean>(`!document.querySelector(".sp-newer")`));
     assert.equal(await evalIn<string>(`document.querySelector(".sp-src").textContent`), "From the local transcript");
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("the strip has a bar per question as high as its cost, says how few took how much, and goes to a question by a click or the keys, loaded or not", async () => {
+  test("the rail has a line per question, the longest where the reader is and those that took most of the cost in a color; it tells of the one pointed at and goes to it by a click or the keys, loaded or not", async () => {
     clearErrors();
     await withQuestions(async () => {
       await openSession("sess-asked-01");
-      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".sp-bars > i").length === 30`));
-      const strip = await evalIn<{ line: string; high: number[]; head: string[]; role: (string | null)[] }>(`(() => {
-        const bars = [...document.querySelectorAll(".sp-bars > i > b")].map((b) => b.getBoundingClientRect().height);
-        const slider = document.querySelector(".sp-bars");
+      await railShown();
+      await new Promise((r) => setTimeout(r, 300));
+      const rail = await evalIn<{ dear: number[]; long: number[]; head: string[]; role: (string | null)[] }>(`(() => {
+        const lines = [...document.querySelectorAll(".sp-rail > i")];
+        const widths = lines.map((x) => x.firstChild.getBoundingClientRect().width);
+        const box = document.querySelector(".sp-rail");
         return {
-          line: document.querySelector(".sp-asked-line").textContent,
-          high: bars.flatMap((h, k) => (h > 10 ? [k] : [])),
-          head: [...document.querySelector('[data-question="0"] .sp-who').children].map((x) => x.textContent),
-          role: ["role", "aria-valuenow", "aria-valuemax"].map((x) => slider.getAttribute(x)),
+          dear: lines.flatMap((x, k) => (x.classList.contains("dear") ? [k] : [])),
+          long: widths.flatMap((w, k) => (w === Math.max(...widths) ? [k] : [])),
+          head: [...document.querySelector('[data-question="29"] .sp-who').children].map((x) => x.textContent),
+          role: ["role", "aria-valuenow", "aria-valuemax"].map((x) => box.getAttribute(x)),
         };
       })()`);
-      assert.deepEqual(strip, {
-        line: "30 questions, 2 of them 76% of the cost",
-        high: [3, 20],
-        head: [`You · ${await clock(askedAt[0])}`, "$0.10 · 1 request · 24s"],
-        role: ["slider", "1", "30"],
+      assert.deepEqual(rail, {
+        dear: [3, 20],
+        long: [29],
+        head: [`You · ${await clock(askedAt[29])}`, "$0.10 · 1 request · 24s"],
+        role: ["slider", "30", "30"],
       });
+      await shot("session-rail");
 
-      // The question under the pointer is told of in the strip's line.
-      const bar = (k: number) =>
+      const line = (k: number) =>
         evalIn<{ x: number; y: number }>(`(() => {
-          const r = document.querySelectorAll(".sp-bars > i")[${k}].getBoundingClientRect();
-          return { x: r.left + r.width / 2, y: r.top + 4 };
+          const r = document.querySelectorAll(".sp-rail > i")[${k}].getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
         })()`);
       const mouse = async (type: string, k: number) =>
         cdp?.send(
           "Input.dispatchMouseEvent",
-          { type, ...(await bar(k)), button: type === "mouseMoved" ? "none" : "left", clickCount: 1 },
+          { type, ...(await line(k)), button: type === "mouseMoved" ? "none" : "left", clickCount: 1 },
           pageSession,
         );
-      await mouse("mouseMoved", 20);
-      await waitFor(async () =>
-        (await evalIn<string>(`document.querySelector(".sp-asked-line").textContent`)).startsWith(
-          `Question 21 · ${await clock(askedAt[20])} · $4.00 · 1 request · 24s · Asked 20: how do the nets`,
-        ),
+      await mouse("mouseMoved", 3);
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sp-card"))`));
+      assert.deepEqual(
+        await evalIn<string[]>(`[...document.querySelector(".sp-card").children].map((x) => x.textContent)`),
+        ["Asked 3: how do the nets hold in wind 3?", `4/30 · ${await clock(askedAt[3])} · $5.00 · 1 request · 24s`],
       );
 
-      // Question 21 is on a page not read yet.
-      assert.equal(await evalIn<boolean>(`Boolean(document.querySelector('[data-question="20"]'))`), false);
-      await mouse("mousePressed", 20);
-      await mouse("mouseReleased", 20);
-      await waitFor(async () => (await atQuestion(20)).here === 20);
-      assert.deepEqual(await atQuestion(20), { here: 20, under: 12 });
+      // Question 4 is on a page not read yet.
+      assert.equal(await evalIn<boolean>(`Boolean(document.querySelector('[data-question="3"]'))`), false);
+      await mouse("mousePressed", 3);
+      await mouse("mouseReleased", 3);
+      await waitFor(async () => (await atQuestion(3)).here === 3);
+      assert.deepEqual(await atQuestion(3), { here: 3, under: 12 });
+      // And stays where it is as the page before comes.
+      await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector('[data-question="0"]'))`));
+      assert.deepEqual(await atQuestion(3), { here: 3, under: 12 });
+      await cdp?.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 500 }, pageSession);
+      await waitFor(() => evalIn<boolean>(`!document.querySelector(".sp-card")`));
 
-      await evalIn(`document.querySelector(".sp-bars").focus()`);
-      await press("ArrowRight");
-      await waitFor(async () => (await atQuestion(21)).here === 21);
-      assert.equal((await atQuestion(21)).under, 12);
+      await evalIn(`document.querySelector(".sp-rail").focus()`);
+      await press("ArrowDown");
+      await waitFor(async () => (await atQuestion(4)).here === 4);
+      assert.equal((await atQuestion(4)).under, 12);
       await press("End");
       await waitFor(async () => (await atQuestion(29)).here === 29);
       await press("Home");
@@ -455,7 +486,7 @@ export function registerSessionsTests(): void {
 
       // Reading on moves the mark.
       await evalIn(
-        `${PANE}.scrollTop += document.querySelector('[data-question="2"]').getBoundingClientRect().top - ${PANE}.getBoundingClientRect().top - 60`,
+        `${PANE}.scrollTop += document.querySelector('[data-question="2"]').getBoundingClientRect().top - ${PANE}.getBoundingClientRect().top - 6`,
       );
       await waitFor(async () => (await atQuestion(2)).here === 2);
     });
@@ -529,47 +560,41 @@ export function registerSessionsTests(): void {
     assert.deepEqual(consoleErrors, []);
   });
 
-  test("a strip with more questions than fit keeps its bars wide enough to point at, scrolls to the question gone to, and marks the costliest on its scrollbar", async () => {
+  test("a rail with more lines than fit scrolls to the question the reader is at, and fades where it goes on", async () => {
     clearErrors();
     await withQuestions(async () => {
-      await openSession("sess-asked-01");
-      await setViewport(320, 800, false);
-      const strip = () =>
-        evalIn<{ bar: number; left: number; inView: number[]; marks: string[] }>(`(() => {
-          const box = document.querySelector(".sp-bars");
+      await setViewport(1316, 420, false);
+      await openSession("sess-asked-01", { height: 420 });
+      await railShown();
+      const rail = () =>
+        evalIn<{ top: number; inView: number[]; cut: string[] }>(`(() => {
+          const box = document.querySelector(".sp-rail");
           const room = box.getBoundingClientRect();
-          const bars = [...box.children].map((x) => x.getBoundingClientRect());
           return {
-            bar: bars[0].width,
-            left: box.scrollLeft,
-            inView: bars.flatMap((r, k) => (r.left >= room.left - 1 && r.right <= room.right + 1 ? [k] : [])),
-            marks: [...document.querySelectorAll(".sp-dearest > i")].map((x) => x.style.left).slice(0, 2),
+            top: box.scrollTop,
+            inView: [...box.children].map((x) => x.getBoundingClientRect())
+              .flatMap((r, k) => (r.top >= room.top - 1 && r.bottom <= room.bottom + 1 ? [k] : [])),
+            cut: [...box.classList].filter((x) => x.startsWith("cut")),
           };
         })()`);
-      await waitFor(async () => (await strip()).marks.length > 0);
-      const start = await strip();
-      assert.deepEqual([start.bar, start.left, start.inView[0], start.inView.includes(29)], [10, 0, 0, false]);
-      assert.deepEqual(
-        start.marks,
-        [`${(3.5 / 30) * 100}%`, `${(20.5 / 30) * 100}%`].map((x) => `${Number.parseFloat(x).toFixed(4)}%`),
-      );
+      await waitFor(async () => (await rail()).inView.includes(29));
+      const end = await rail();
+      assert.ok(end.top > 0 && !end.inView.includes(0), JSON.stringify(end));
+      assert.deepEqual(end.cut, ["cut-top"]);
 
-      await evalIn(`document.querySelector(".sp-bars").focus()`);
-      await press("End");
-      await waitFor(async () => (await strip()).inView.includes(29));
-      await waitFor(async () => (await atQuestion(29)).here === 29);
-
-      // A bar is found by its place on screen, wherever the strip is scrolled to.
+      // A line is found by its place on screen, wherever the rail is scrolled to.
       const at = await evalIn<{ x: number; y: number }>(`(() => {
-        const r = document.querySelectorAll(".sp-bars > i")[25].getBoundingClientRect();
+        const r = document.querySelectorAll(".sp-rail > i")[25].getBoundingClientRect();
         return { x: r.left + r.width / 2, y: r.top + 4 };
       })()`);
       for (const type of ["mousePressed", "mouseReleased"])
         await cdp?.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 }, pageSession);
       await waitFor(async () => (await atQuestion(25)).here === 25);
-      await evalIn(`document.querySelector(".sp-bars").focus()`);
+      await cdp?.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 300 }, pageSession);
+      await evalIn(`document.querySelector(".sp-rail").focus()`);
       await press("Home");
-      await waitFor(async () => (await strip()).left === 0);
+      await waitFor(async () => (await rail()).top === 0);
+      await waitFor(async () => (await rail()).cut.join() === "cut-end");
     });
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
@@ -589,18 +614,21 @@ export function registerSessionsTests(): void {
         await evalIn<string[]>(`[...${steps}.querySelectorAll(".sp-steps .sp-fold-line")].map((x) => x.textContent)`),
         ["Thinking26 characters", "Bashmake 21", "Bashmake test 21", "Bashls nets 21", "Readcat knots.txt 21"],
       );
-      const first = `document.querySelector(".sp-convo > .sp-item")`;
-      const was = await evalIn<{ at: number; top: number }>(
-        `({ at: Number(${first}.dataset.at), top: Math.round(${steps}.getBoundingClientRect().top) })`,
-      );
-      await evalIn(`${named(".sp", "Load earlier")}.click()`);
-      await waitFor(() => evalIn<boolean>(`Number(${first}.dataset.at) < ${was.at}`));
+      // Pages before it are read until enough is above, and the rest as the reader goes up.
+      const top = await evalIn<number>(`Math.round(${steps}.getBoundingClientRect().top)`);
+      await waitFor(() => evalIn<boolean>(`document.querySelector(".sp").getAttribute("aria-busy") === "false"`));
+      await new Promise((r) => setTimeout(r, 300));
       assert.deepEqual(
         await evalIn(
           `[${steps}.querySelector(".sp-fold").classList.contains("open"), Math.round(${steps}.getBoundingClientRect().top)]`,
         ),
-        [true, was.top],
+        [true, top],
       );
+      await waitFor(async () => {
+        await evalIn(`${PANE}.scrollTop = Math.min(${PANE}.scrollTop, 200)`);
+        return evalIn<boolean>(`!document.querySelector(".sp-lead")`);
+      });
+      assert.equal(await evalIn<boolean>(`${steps}.querySelector(".sp-fold").classList.contains("open")`), true);
     });
     assert.deepEqual(pageErrors, []);
   });
@@ -704,7 +732,7 @@ export function registerSessionsTests(): void {
           marks: [...new Set([...(CSS.highlights.get("found-words") || [])].map((r) => r.toString()))],
           hits: document.querySelectorAll(".sp-item.hit").length,
           step: hit?.querySelector(".sp-fold-line, .sp-plain")?.textContent ?? "",
-          under: hit && Math.round(hit.getBoundingClientRect().top - document.querySelector(".sp-top").getBoundingClientRect().bottom),
+          under: hit && Math.round(hit.getBoundingClientRect().top - ${PANE}.getBoundingClientRect().top),
           box: document.querySelector(".sp-top input")?.value ?? null,
           note: document.querySelector(".sp-miss")?.textContent ?? "",
         };
@@ -773,9 +801,8 @@ export function registerSessionsTests(): void {
       evalIn<boolean>(`document.querySelector(".sp-convo").textContent.includes("The keeper does.")`),
     );
     const [gap, answer] = await evalIn<[number, string]>(`(() => {
-      const stuck = (${PANE}.querySelector(".sp-asked") ?? document.querySelector(".sp-top")).getBoundingClientRect().bottom;
       return [
-        Math.round(document.querySelector(".sp-item.hit").getBoundingClientRect().top - stuck),
+        Math.round(document.querySelector(".sp-item.hit").getBoundingClientRect().top - ${PANE}.getBoundingClientRect().top),
         document.querySelector(".sp-convo > :last-child .sp-answer").textContent.slice(0, 16),
       ];
     })()`);
@@ -815,7 +842,7 @@ export function registerSessionsTests(): void {
         turns: document.querySelectorAll(".sp .sp-turn").length,
         source: document.querySelector(".sp-src").textContent,
         find: Boolean(document.querySelector('.sp-top [aria-label="Find words in the conversation"]')),
-        strip: Boolean(document.querySelector(".sp-asked")),
+        rail: Boolean(document.querySelector(".sp-rail")),
       })`),
       {
         title: "Codex · sess-bet",
@@ -823,7 +850,7 @@ export function registerSessionsTests(): void {
         turns: 1,
         source: "No text, only the request timeline",
         find: false,
-        strip: false,
+        rail: false,
       },
     );
     assert.deepEqual(pageErrors, []);
@@ -980,7 +1007,7 @@ export function registerSessionsTests(): void {
       await openSession("sess-asked-01");
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sp-shows"))`));
       assert.equal(await evalIn<string>(`${opt(1)}.innerText`), "Requests 30");
-      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".sp-bars > i").length === 30`));
+      await railShown();
       await evalIn(`${opt(1)}.click()`);
       await waitFor(() => evalIn<boolean>(`${visible(".sp-turn")}.length === 30`));
       const listed = await evalIn<{ over: number; first: string; said: number }>(`({
@@ -1020,10 +1047,14 @@ export function registerSessionsTests(): void {
       assert.equal(await evalIn<number>(`${visible(".sp-turn-more")}.length`), 2);
       await evalIn(`${opt(0)}.click()`);
       await evalIn(`document.querySelector('[data-question="20"] button.sp-spent').click()`);
-      await waitFor(() => evalIn<boolean>(`${visible(".sp-turn")}.length === 10`));
-      assert.match(await evalIn<string>(`${visible(".sp-for")}[0].textContent`), /^Question 21/);
-      await evalIn(`${named(".sp-requests", "Load earlier")}.click()`);
+      // The question's own are in view, with those before it read above.
+      const own = `${visible(".sp-for")}.find((x) => x.textContent.startsWith("Question 21"))`;
+      const pane = `${visible(".sess-scroll")}[0]`;
       await waitFor(() => evalIn<boolean>(`${visible(".sp-turn")}.length === 30`));
+      const [under, height] = await evalIn<number[]>(
+        `[Math.round(${own}.getBoundingClientRect().top - ${pane}.getBoundingClientRect().top), ${pane}.clientHeight]`,
+      );
+      assert.ok(under >= 0 && under < height, `${under}px under the pane's top`);
 
       await setViewport(390, 844, true);
       await evalIn(`${visible(".sp-turn")}[3].click()`);
@@ -1043,7 +1074,7 @@ export function registerSessionsTests(): void {
     const room = () =>
       evalIn<{ lines: number; says: string; inView: boolean }>(`(() => {
         const pane = ${PANE}.getBoundingClientRect();
-        const next = document.querySelector(".sp-next");
+        const next = document.querySelector(".sp-lead > .sp-next");
         const r = next?.getBoundingClientRect();
         return {
           lines: [...document.querySelectorAll(".sp-awaited > .skeleton")].filter((x) => {
@@ -1056,14 +1087,14 @@ export function registerSessionsTests(): void {
       })()`);
     await openSession("sess-long-01");
     await holdingPages(async ({ letGo, fail }) => {
-      await evalIn(`${PANE}.scrollTop = ${PANE}.scrollHeight`);
-      await waitFor(async () => (await room()).says === "Reading on…");
+      await evalIn(`${PANE}.scrollTop = 0`);
+      await waitFor(async () => (await room()).says === "Reading back…");
       const waits = await room();
       assert.ok(waits.lines > 10 && waits.inView, JSON.stringify(waits));
       await evalIn(`(() => {
         window.saidNext = new Set();
         new MutationObserver(() => window.saidNext.add(document.querySelector(".sp-next")?.textContent ?? "")).observe(
-          document.querySelector(".sp-foot"),
+          document.querySelector(".sp-lead"),
           { childList: true, subtree: true, characterData: true, attributes: true },
         );
       })()`);
@@ -1071,22 +1102,22 @@ export function registerSessionsTests(): void {
       // It says so before the page is asked for.
       await waitFor(async () => {
         fail();
-        return /Load more$/.test((await room()).says);
+        return /Load earlier$/.test((await room()).says);
       });
       assert.ok((await room()).inView, "the failure is said where the reader is");
       const rows = await evalIn<number>(`document.querySelectorAll(".sp-item").length`);
-      await evalIn(`${named(".sp-next", "Load more")}.click()`);
-      await waitFor(async () => (await room()).says === "Reading on…");
+      await evalIn(`${named(".sp-next", "Load earlier")}.click()`);
+      await waitFor(async () => (await room()).says === "Reading back…");
       await evalIn(`window.saidNext.clear()`);
       await waitFor(async () => {
         letGo();
         return evalIn<boolean>(`(() => {
-          ${PANE}.scrollTop = ${PANE}.scrollHeight;
+          ${PANE}.scrollTop = 0;
           return document.querySelector(".sp-next") === null;
         })()`);
       });
       assert.deepEqual(
-        await evalIn<string[]>(`[...window.saidNext].filter((x) => x && x !== "Reading on…")`),
+        await evalIn<string[]>(`[...window.saidNext].filter((x) => x && x !== "Reading back…")`),
         [],
         "it says one thing from page to page",
       );
@@ -1095,27 +1126,29 @@ export function registerSessionsTests(): void {
     // A question whose page is still being read is marked at once.
     await withQuestions(async () => {
       await openSession("sess-asked-01");
-      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".sp-bars > i").length === 30`));
+      await railShown();
       await waitFor(() => evalIn<boolean>(`document.querySelector(".sp").getAttribute("aria-busy") === "false"`));
-      await evalIn(`${PANE}.scrollTop = 0`);
       await holdingPages(async ({ letGo }) => {
-        const unread = await evalIn<number>(
-          `[...document.querySelectorAll(".sp-bars > i")].findIndex((_, k) => !document.querySelector('[data-question="' + k + '"]'))`,
-        );
-        assert.ok(unread > 0, "some of it is not read yet");
-        await evalIn(`document.querySelector(".sp-bars").focus()`);
-        await press("End");
+        assert.equal(await evalIn<boolean>(`Boolean(document.querySelector('[data-question="0"]'))`), false);
+        await evalIn(`document.querySelector(".sp-rail").focus()`);
+        await press("Home");
         await waitFor(() =>
-          evalIn<boolean>(`document.querySelector(".sp-asked-line").textContent === "Opening question 30…"`),
+          evalIn<boolean>(`document.querySelector(".sp-card > span")?.textContent === "Opening question 1…"`),
         );
         assert.equal(
           await evalIn<number>(
-            `[...document.querySelectorAll(".sp-bars > i")].findIndex((x) => x.classList.contains("going"))`,
+            `[...document.querySelectorAll(".sp-rail > i")].findIndex((x) => x.classList.contains("going"))`,
           ),
-          29,
+          0,
         );
         letGo();
-        await waitFor(async () => (await atQuestion(29)).here === 29);
+        await waitFor(async () => (await atQuestion(0)).here === 0);
+        // Its end is not loaded any more, and the button reads it again.
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sp-newer"))`));
+      });
+      await waitFor(async () => {
+        await evalIn(`document.querySelector(".sp-newer button")?.click()`);
+        return (await leftBelow()) <= 1 && (await atQuestion(29)).here === 29;
       });
     });
     assert.deepEqual(pageErrors, []);
@@ -1319,8 +1352,11 @@ export function registerSessionsTests(): void {
   test("Back to the step a session was open on shows it as it was left, and coming to it by the tabs reads it again", async () => {
     clearErrors();
     await openSession();
+    /** Where each read of it began. */
     const reads = () =>
-      (sessionCli?.calls() || []).filter((c) => c[1] === "show" && c[2] === "claude:sess-alpha-01").length;
+      (sessionCli?.calls() || [])
+        .filter((c) => c[1] === "show" && c[2] === "claude:sess-alpha-01")
+        .map((c) => c[c.indexOf("--from") + 1]);
     const tab = async (name: string, view: string) => {
       await evalIn(
         `[...document.querySelectorAll(".ptabs button")].find((b) => b.textContent.includes(${JSON.stringify(name)})).click()`,
@@ -1333,6 +1369,7 @@ export function registerSessionsTests(): void {
           (await param("view")) === view && (await evalIn<boolean>(`!document.querySelector("[aria-busy=true]")`)),
       );
     const tool = `document.querySelector(".sp-fold.tool .sp-fold-line")`;
+    await toStart();
     await evalIn(`${tool}.click()`);
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sp-fold.tool.open"))`));
     await evalIn(`${PANE}.scrollTop = 500`);
@@ -1345,15 +1382,20 @@ export function registerSessionsTests(): void {
     await idle();
     assert.deepEqual(
       [await evalIn(`[${tool}.getAttribute("aria-expanded"), Math.round(${PANE}.scrollTop)]`), reads()],
-      [["true", 500], before],
-      "with its fold open, where it was scrolled, without reading it again",
+      [
+        ["true", 500],
+        [...before, "200"],
+      ],
+      "with its fold open, where it was scrolled, reading only what came after its end",
     );
 
     // A visit by the tabs is a new step, at the same session.
     await tab("Usage", "usage");
     await tab("Requests", "requests");
     await idle();
-    assert.deepEqual([reads(), await evalIn(`${tool}.getAttribute("aria-expanded")`)], [before + 1, "false"]);
+    assert.ok(reads().length > before.length + 1);
+    assert.equal(await evalIn(`${tool}.getAttribute("aria-expanded")`), "false");
+    assert.ok((await leftBelow()) <= 1, "at its newest part");
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
   });
@@ -1374,7 +1416,7 @@ export function registerSessionsTests(): void {
       await waitFor(() => evalIn<boolean>(`!document.querySelector("[aria-busy=true]")`));
     };
     await openSession();
-    assert.match(await evalIn<string>(`document.querySelector(".sp").textContent`), /Question 0/);
+    assert.match(await evalIn<string>(`document.querySelector(".sp").textContent`), /Question 39/);
     await evalIn(`document.querySelector(".sp-figs button").click()`);
     await waitFor(async () => (await param("mode")) === "records");
     try {
@@ -1488,6 +1530,8 @@ export function registerSessionsTests(): void {
         evalIn<string[]>(
           `${main}.map((li) => li.querySelector(".sp-fold-line, .sp-plain, .sp-answer")?.textContent || "")`,
         );
+      // The newest request is read first, and those before it as the reader goes up.
+      await toStart();
       const first = await items();
       assert.deepEqual(first.slice(0, 3), ["Main question", "Main answer one", "Taskinspect the fixture"]);
       // It goes by its id until what it was asked is read.
@@ -1520,8 +1564,7 @@ export function registerSessionsTests(): void {
       await evalIn(`${named(".sp-sub-top", "Back to the session")}.click()`);
       await waitFor(() => evalIn<boolean>(`document.querySelector(".sp-sub") === null`));
 
-      // The main agent's next request, read as the end is near: its Task call gets its result, and the request's parts
-      // past the answer's size come on demand.
+      // The Task call has its result, of the next request, whose parts past the answer's size come on demand.
       await waitFor(() =>
         evalIn<boolean>(
           `[...document.querySelectorAll(".sp button")].some((b) => /^Show \\d+ more parts$/.test(b.textContent))`,
@@ -1583,15 +1626,11 @@ export function registerSessionsTests(): void {
     const place = () =>
       evalIn<{ top: number; left: number; button: boolean }>(`(() => {
         const p = ${PANE};
-        const button = Boolean(p.querySelector(".sp-newer"));
+        const button = p.querySelector(".sp-newer")?.textContent === "New below";
         return { top: p.scrollTop, left: p.scrollHeight - p.scrollTop - p.clientHeight, button };
       })()`);
     try {
       await openSession();
-      await waitFor(async () => {
-        await evalIn(`${PANE}.scrollTop = ${PANE}.scrollHeight`);
-        return evalIn<boolean>(`!${PANE}.querySelector(".sp-next")`);
-      }, 20_000);
       say("something new");
       await waitFor(() => shows("something new"), 15_000);
       const end = await place();

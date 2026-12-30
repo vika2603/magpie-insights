@@ -182,16 +182,17 @@ export function listedHead(s: MagpieSession, agent: string, clock: DayClock): Se
 /** Puts each request under the question it was made for. */
 export function questionsOf(
   turns: readonly LedgerTurn[],
-  asked: readonly Asked[],
+  asked: readonly (Asked & { ref?: string })[],
   clock: DayClock,
 ): Pick<SessionQuestions, "questions" | "before"> {
   const questions = asked.map((q, at) => ({
     at,
-    t: localStamp(q.time, clock),
+    t: q.time ? localStamp(q.time, clock) : "",
     text: q.text,
     cost: 0,
     requests: 0,
     durationMs: 0,
+    ...(q.ref ? { ref: q.ref } : {}),
   }));
   const before = { cost: 0, requests: 0 };
   const find = questionFinder(asked);

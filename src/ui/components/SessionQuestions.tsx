@@ -1,26 +1,24 @@
-// The questions of a session as a strip of bars, the higher the more the question cost: the reader sees at once which of
-// them the money went to, and goes to one with a click or the arrow keys. Heights go by the square root of the cost, so
-// that beside one question of $50 those of $0.10 and $1 still differ. A strip with more questions than fit scrolls
-// sideways, along with the conversation, and marks the costliest on its scrollbar.
+// The questions of a session as a rail of lines beside its conversation, one a question: the longer, darker one is where
+// the reader is, and those that took most of the cost have a color of their own. A line leads to its question by a click
+// or the arrow keys, and tells its words, time and cost under the pointer. A rail of more lines than fit scrolls along
+// with the conversation.
 import type React from "react";
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { costliest, type SessionQuestion, type SessionQuestions } from "../../shared/session";
-import { fmtCount, fmtPct } from "../format";
-import { useSize } from "../useSize";
+import { fmtCount } from "../format";
 import { askedAt, spentOn } from "./SessionParts";
-import { type Loaded, SESSION_SCROLL, SESSION_STRIP, topOf } from "./useSession";
-
-/** Questions marked on the scrollbar of a strip that scrolls. */
-const DEAREST = 10;
+import { SESSION_SCROLL, TOP_GAP } from "./useSession";
 
 /**
- * The question whose part of the conversation is at the pane's top, or -1; `shown` changes with what the conversation
- * holds. A question gone to (`gone`) counts as there where the conversation ends too soon after it to reach the top.
+ * The question whose part of the conversation is at the pane's top, or -1; the last one at the conversation's end.
+ * `shown` changes with what the conversation holds, and what of it no question comes before is of question `last`. A
+ * question gone to (`gone`) counts as there where the conversation ends too soon after it to reach the top.
  */
 export function useQuestionInView(
   listRef: RefObject<HTMLElement | null>,
   shown: unknown,
+  last: number,
 ): [here: number, gone: (k: number) => void] {
   const [here, setHere] = useState(-1);
   const goneRef = useRef(-1);
@@ -31,22 +29,15 @@ export function useQuestionInView(
     let frame = 0;
     const look = () => {
       frame = 0;
-      const pane = box.getBoundingClientRect();
       // A few pixels more, for a message scrolled there to count as there.
-      const top = pane.top + topOf(box) + 8;
-      let at = -1;
-      for (const el of list.querySelectorAll<HTMLElement>("[data-question]")) {
-        const k = Number(el.dataset.question);
-        const y = el.getBoundingClientRect().top;
-        if (y > top) {
-          if (at < 0) at = y < pane.bottom ? k : k - 1;
-          break;
-        }
-        at = k;
-      }
+      const top = box.getBoundingClientRect().top + TOP_GAP + 8;
+      const marks = [...list.querySelectorAll<HTMLElement>("[data-question]")];
+      const over = marks.filter((el) => el.getBoundingClientRect().top <= top).at(-1);
       const ended = box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
       if (!ended) goneRef.current = -1;
-      setHere(Math.max(at, goneRef.current));
+      if (goneRef.current >= 0) setHere(goneRef.current);
+      else if (ended || !marks.length) setHere(last);
+      else setHere(over ? Number(over.dataset.question) : Math.max(0, Number(marks[0].dataset.question) - 1));
     };
     const onScroll = () => {
       frame ||= requestAnimationFrame(look);
@@ -57,7 +48,7 @@ export function useQuestionInView(
       cancelAnimationFrame(frame);
       box.removeEventListener("scroll", onScroll);
     };
-  }, [listRef, shown]);
+  }, [listRef, shown, last]);
   return [
     here,
     (k) => {
@@ -66,36 +57,33 @@ export function useQuestionInView(
   ];
 }
 
-const lineOf = (q: SessionQuestion, dated: boolean): string =>
-  [t("Question {n}", { n: q.at + 1 }), askedAt(q, dated), spentOn(q), q.text.replace(/\s+/g, " ")].join(" · ");
+const factsOf = (q: SessionQuestion, dated: boolean): string =>
+  [q.t && askedAt(q, dated), q.requests > 0 && spentOn(q)].filter(Boolean).join(" · ");
 
-/** How many questions there are, and where the cost went when few of them make up much of it. */
-function summaryOf(asked: SessionQuestions): string {
-  const n = fmtCount(asked.questions.length);
-  const costs = asked.questions.map((q) => q.cost);
-  const top = costliest(
-    costs,
-    costs.reduce((a, b) => a + b, asked.before.cost),
-  );
-  if (!top) return t("{n} {n:question|questions}", { n });
-  return t("{n} questions, {top} of them {share} of the cost", {
-    n,
-    top: fmtCount(top.n),
-    share: fmtPct(top.share, 0),
+/** The few questions that came to half of the session's cost; none where it took many. */
+function dearOf({ questions, before }: SessionQuestions): Set<number> {
+  const costs = questions.map((q) => q.cost);
+  const total = costs.reduce((a, b) => a + b, before.cost);
+  const n = costliest(costs, total)?.n ?? 0;
+  const down = [...questions].sort((a, b) => b.cost - a.cost);
+  return new Set(down.slice(0, n).map((q) => q.at));
+}
+
+/** Scrolls `box` to have its line `k` in the middle when it is out of view or about to be. */
+function follow(box: HTMLElement, k: number, smooth: boolean): void {
+  const line = box.children[k]?.getBoundingClientRect();
+  if (!line) return;
+  const top = line.top - box.getBoundingClientRect().top;
+  const edge = 2 * line.height;
+  if (top >= edge && top + line.height <= box.clientHeight - edge) return;
+  const still = !smooth || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  box.scrollTo({
+    top: box.scrollTop + top - (box.clientHeight - line.height) / 2,
+    behavior: still ? "instant" : "smooth",
   });
 }
 
-/**
- * Whether there is a strip: of more than one question, with requests to tell apart. Until the questions are known
- * (`asked` null) it keeps its room where the page read tells of several, so that it moves nothing as they come.
- */
-export function hasStrip(view: Loaded, asked: SessionQuestions | null): boolean {
-  if (asked) return asked.questions.length > 1 && asked.questions.some((q) => q.requests > 0);
-  const marked = view.parts.filter((p) => p.question !== undefined).length;
-  return Boolean(view.head.calls) && marked + Number(view.start > 0 || view.next !== null) > 1 && marked > 0;
-}
-
-interface QuestionStripProps {
+interface QuestionRailProps {
   asked: SessionQuestions;
   /** The question in view, or -1. */
   here: number;
@@ -106,121 +94,127 @@ interface QuestionStripProps {
   onGo: (k: number) => void;
 }
 
-/** The strip's room, while the questions are read. */
-export const EmptyStrip = () => (
-  <div className={SESSION_STRIP} aria-hidden="true">
-    <div className="sp-bars" />
-    <p className="sp-asked-line" />
-  </div>
-);
-
-/** Scrolls `box` to have its bar `k` in the middle when it is out of view or about to be. */
-function follow(box: HTMLElement, k: number, smooth: boolean): void {
-  const bar = box.children[k]?.getBoundingClientRect();
-  if (!bar) return;
-  const left = bar.left - box.getBoundingClientRect().left;
-  const edge = 2 * bar.width;
-  if (left >= edge && left + bar.width <= box.clientWidth - edge) return;
-  const still = !smooth || matchMedia("(prefers-reduced-motion: reduce)").matches;
-  box.scrollTo({
-    left: box.scrollLeft + left - (box.clientWidth - bar.width) / 2,
-    behavior: still ? "instant" : "smooth",
-  });
-}
-
-export function QuestionStrip({ asked, here, going, dated, onGo }: QuestionStripProps) {
-  const [box, setBox] = useState<HTMLDivElement | null>(null);
+export function QuestionRail({ asked, here, going, dated, onGo }: QuestionRailProps) {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
   /** The question under the pointer, and where the pointer is. */
   const [over, setOver] = useState(-1);
-  const xRef = useRef(0);
+  const yRef = useRef(0);
+  const [keys, setKeys] = useState(false);
+  /** Whether lines are left out of view above, and below. */
+  const [cut, setCut] = useState("");
   const { questions } = asked;
+  const dear = useMemo(() => dearOf(asked), [asked]);
   const last = questions.length - 1;
-  const most = Math.max(...questions.map((q) => q.cost)) || 1;
   const now = going >= 0 ? going : Math.max(here, 0);
+  // Of the question under the pointer, the one gone to, or the one the keys are at.
+  const picked = going >= 0 || keys ? now : -1;
+  const told = over >= 0 ? over : picked;
+  const q = told < 0 ? undefined : questions[told];
 
-  const { w } = useSize(box, false);
-  const scrolls = box !== null && w > 0 && box.scrollWidth > w;
-  const dearest = scrolls
-    ? [...questions]
-        .filter((q) => q.cost > 0)
-        .sort((a, b) => b.cost - a.cost)
-        .slice(0, DEAREST)
-    : [];
+  const look = useCallback(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const left = box.scrollHeight - box.clientHeight - box.scrollTop;
+    setCut([box.scrollTop > 1 && "cut-top", left > 1 && "cut-end"].filter(Boolean).join(" "));
+  }, []);
+  useLayoutEffect(look, [look, questions.length]);
   const placedRef = useRef(false);
+  const known = here >= 0 || going >= 0;
   useLayoutEffect(() => {
-    if (!box || !scrolls) return;
+    const box = boxRef.current;
+    if (!box || !known) return;
     if (!placedRef.current) {
       follow(box, now, false);
       placedRef.current = true;
       return;
     }
+    // Not under the reader's hand.
+    if (box.matches(":hover")) return;
     // As the page of a question gone to lands, `now` is the question left for one render. Smooth scrolls there and back
     // within a frame can stop part way, so only the place that holds by the next frame is scrolled to.
     const frame = requestAnimationFrame(() => follow(box, now, true));
     return () => cancelAnimationFrame(frame);
-  }, [box, scrolls, now]);
+  }, [now, known]);
+  useLayoutEffect(() => {
+    const line = boxRef.current?.children[told]?.getBoundingClientRect();
+    const card = cardRef.current;
+    const room = card?.parentElement?.getBoundingClientRect();
+    if (line && card && room) card.style.setProperty("--at", `${line.top + line.height / 2 - room.top}px`);
+  });
 
-  // The bars are of one width, so the one at a place is told from the place alone.
-  const under = (x: number): number => {
-    const bars = box?.children;
-    if (!bars?.length) return 0;
-    const left = bars[0].getBoundingClientRect().left;
-    const width = bars[last].getBoundingClientRect().right - left;
-    return Math.max(0, Math.min(last, Math.floor(((x - left) / width) * questions.length)));
+  // The lines are of one height, so the one at a place is told from the place alone.
+  const under = (y: number): number => {
+    const lines = boxRef.current?.children;
+    if (!lines?.length) return 0;
+    const { top } = lines[0].getBoundingClientRect();
+    const height = lines[last].getBoundingClientRect().bottom - top;
+    return Math.max(0, Math.min(last, Math.floor(((y - top) / height) * questions.length)));
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
-    const to = { ArrowLeft: now - 1, ArrowRight: now + 1, Home: 0, End: last }[e.key];
+    const to = { ArrowUp: now - 1, ArrowDown: now + 1, Home: 0, End: last }[e.key];
     if (to === undefined) return;
     e.preventDefault();
     if (to >= 0 && to <= last) onGo(to);
   };
 
-  let line = over >= 0 ? lineOf(questions[over], dated) : summaryOf(asked);
-  if (going >= 0) line = t("Opening question {n}…", { n: going + 1 });
+  const nth = (k: number) => `${fmtCount(k + 1)}/${fmtCount(questions.length)}`;
+  const lineOf = (x: SessionQuestion) => [nth(x.at), factsOf(x, dated), x.text.replace(/\s+/g, " ")].join(" · ");
   return (
-    <div className={SESSION_STRIP}>
+    <>
       <div
-        ref={setBox}
-        className="sp-bars"
+        ref={boxRef}
+        className={`sp-rail ${cut}`.trim()}
         role="slider"
         tabIndex={0}
-        aria-label={t("The session's questions, by what each cost")}
+        aria-orientation="vertical"
+        aria-label={t("Your messages")}
         aria-valuemin={1}
         aria-valuemax={questions.length}
         aria-valuenow={now + 1}
-        aria-valuetext={lineOf(questions[now], dated)}
+        aria-valuetext={lineOf(questions[now])}
         onPointerMove={(e) => {
-          xRef.current = e.clientX;
-          setOver(under(e.clientX));
+          yRef.current = e.clientY;
+          setOver(under(e.clientY));
         }}
         onPointerLeave={() => setOver(-1)}
-        onScroll={() => over >= 0 && setOver(under(xRef.current))}
-        onClick={(e) => onGo(under(e.clientX))}
+        onFocus={(e) => setKeys(e.currentTarget.matches(":focus-visible"))}
+        onBlur={() => setKeys(false)}
+        onScroll={() => {
+          look();
+          if (over >= 0) setOver(under(yRef.current));
+        }}
+        onClick={(e) => onGo(under(e.clientY))}
         onKeyDown={onKeyDown}
       >
-        {questions.map((q) => (
+        {questions.map((x) => (
           <i
-            key={q.at}
+            key={x.at}
             className={
-              [q.at === here && going < 0 && "here", q.at === going && "going", q.at === over && "over"]
+              [
+                dear.has(x.at) && "dear",
+                x.at === over && "over",
+                x.at === here && going < 0 && "here",
+                x.at === going && "going",
+              ]
                 .filter(Boolean)
                 .join(" ") || undefined
             }
           >
-            <b style={{ height: `${Math.sqrt(q.cost / most) * 100}%` }} />
+            <b />
           </i>
         ))}
       </div>
-      {scrolls && (
-        <div className="sp-dearest" aria-hidden="true">
-          {dearest.map((q) => (
-            <i key={q.at} style={{ left: `${((q.at + 0.5) / questions.length) * 100}%` }} />
-          ))}
+      {q && (
+        <div className="sp-card" ref={cardRef} role={going >= 0 ? "status" : undefined}>
+          <p>{q.text}</p>
+          <span>
+            {going >= 0 && over < 0
+              ? t("Opening question {n}…", { n: going + 1 })
+              : [nth(q.at), factsOf(q, dated)].filter(Boolean).join(" · ")}
+          </span>
         </div>
       )}
-      <p className="sp-asked-line" role={going >= 0 ? "status" : undefined}>
-        {line}
-      </p>
-    </div>
+    </>
   );
 }

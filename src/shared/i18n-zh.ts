@@ -2041,14 +2041,14 @@ export const ZH: Record<string, string> = {
   "No message or tool call has all of these words.": "没有消息或工具调用同时包含这些词。",
   "Question {n}": "第 {n} 问",
   "{n} {n:question|questions}": "{n} 个提问",
-  "{n} questions, {top} of them {share} of the cost": "{n} 个提问，其中 {top} 个占费用的 {share}",
-  "The session's questions, by what each cost": "会话中的提问，按费用显示",
+  "Your messages": "你的消息",
+  "To the newest": "回到最新",
   "magpie has no transcript of this session: its agent kept none, or has deleted it.":
     "magpie 没有这个会话的对话记录：Agent 没有保留，或已经删除。",
   'magpie has no transcript of this session: its agent kept none, or has deleted it. To keep conversations from now on, turn on "Record gateway conversations" in magpie\'s Sessions.':
     "magpie 没有这个会话的对话记录：Agent 没有保留，或已经删除。要从现在起保留对话，可在 magpie 的“会话”中开启“记录网关对话”。",
-  "Here the page reaches Insights only by loading again, so it reads no further than the start of a conversation; open Insights in magpie's desktop window to read the rest.":
-    "此处页面只能通过重新加载访问洞察，因此只能显示对话的开头；请在 magpie 桌面窗口中打开洞察阅读其余部分。",
+  "Here the page reaches Insights only by loading again, so it shows one part of a conversation; open Insights in magpie's desktop window to read the rest.":
+    "此处页面只能通过重新加载访问洞察，因此只能显示对话的一部分；请在 magpie 桌面窗口中打开洞察阅读其余部分。",
   "Finding…": "查找中…",
   Find: "查找",
   "Ask AI what the cost went to and what could be improved": "让 AI 说明费用花在哪里、哪些地方可以改进",
@@ -2057,6 +2057,7 @@ export const ZH: Record<string, string> = {
   "Nothing to show on this page.": "这一页没有可显示的内容。",
   "Try again": "重试",
   "Reading on…": "正在读取后面的内容…",
+  "Reading back…": "正在读取前面的内容…",
   "Opening question {n}…": "正在打开第 {n} 个提问…",
   "Load more": "加载更多",
   "Show conversation content": "显示对话内容",

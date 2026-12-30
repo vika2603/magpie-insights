@@ -1,7 +1,7 @@
-// An open session, in the pane beside the sessions list (views/SessionsBrowser.tsx): its title row, and scrolling under
-// it its head, a strip of its questions by cost, and the conversation, which reads on as its end is neared. Its subagents
-// and its requests have lists of their own beside the conversation, and a subagent's conversation takes the pane until
-// the reader goes back.
+// An open session, in the pane beside the sessions list (views/SessionsBrowser.tsx): its title row and its head, and
+// scrolling under them the conversation, which opens at its newest part and reads back or on as an end is neared, with a
+// rail of its questions beside it. Its subagents and its requests have lists of their own beside the conversation, and a
+// subagent's conversation takes the pane until the reader goes back.
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { t } from "../../shared/i18n";
@@ -11,10 +11,10 @@ import { SegGroup } from "./Controls";
 import { ArrowLeftIcon } from "./Icons";
 import { imeKey } from "./Primitives";
 import { AgentsList, agentFacts, agentName, useAgents } from "./SessionAgents";
-import { Awaited, EarlierButton, goesOn, NewerButton, SessionFoot } from "./SessionFoot";
+import { Awaited, goesOn, NewestButton, SessionFoot, SessionLead } from "./SessionFoot";
 import { SessionAbout, type SessionActions, type SessionNamed, SessionTop, sessionName } from "./SessionHead";
 import { PanelCtx, PartRow, RunRow, TurnRow } from "./SessionParts";
-import { EmptyStrip, hasStrip, QuestionStrip, useQuestionInView } from "./SessionQuestions";
+import { QuestionRail, useQuestionInView } from "./SessionQuestions";
 import { SessionRequests } from "./SessionRequests";
 import { buildRows, foldRuns, type Row } from "./sessionRows";
 import { SESSION_SCROLL, type SessionPlace, useSession } from "./useSession";
@@ -72,7 +72,7 @@ type SessionPanelProps = {
 export function SessionPanel({ id, agent = "", place, given, named, actions, paneRef }: SessionPanelProps) {
   const nested = agent !== "";
   const s = useSession({ id, agent, place, given });
-  const { view, busy, error, nav, listRef } = s;
+  const { view, busy, failed, nav, listRef } = s;
   const [shows, setShows] = useState<Shows>(() => (s.open.has(AGENTS_OPEN) ? "agents" : "said"));
   /** The subagent whose conversation takes the pane, "" for none. */
   const [sub, setSub] = useState(() => [...s.open].find((x) => x.startsWith(agentOpen("")))?.slice(6) ?? "");
@@ -82,8 +82,8 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
 
   const items = useMemo(() => {
     if (!view) return [];
-    const { parts, turns } = view;
-    const rows = buildRows({ parts, turns, labels: view.head.models.length > 1 }, prevRows.current);
+    const { parts, turns, head, start } = view;
+    const rows = buildRows({ parts, turns, labels: head.models.length > 1, goesBack: start > 0 }, prevRows.current);
     prevRows.current = new Map(rows.map((x) => [x.key, x]));
     return foldRuns(rows);
   }, [view]);
@@ -91,7 +91,7 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
   const head = view?.head ?? null;
   const dated = head !== null && head.first.slice(0, 10) !== head.last.slice(0, 10);
   const questions = s.asked?.questions;
-  const [here, gone] = useQuestionInView(listRef, items);
+  const [here, gone] = useQuestionInView(listRef, items, view?.next === null ? (questions?.length ?? 0) - 1 : -1);
   const goTo = (k: number) => {
     gone(k);
     s.goTo(k);
@@ -167,29 +167,17 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
       aria-busy={busy !== ""}
       tabIndex={-1}
     >
-      {named && actions && (
-        <SessionAbout
-          named={named}
-          head={head}
-          onAgents={agents > 0 ? () => show("agents") : null}
-          onRecords={actions.onRecords}
-          onSession={actions.onSession}
-        />
-      )}
-
       {view?.why && <p className="sp-note">{nested ? t("Its conversation was not recorded.") : whyText(view.why)}</p>}
 
-      {view &&
-        !nested &&
-        !nav &&
-        hasStrip(view, s.asked) &&
-        (s.asked ? (
-          <QuestionStrip asked={s.asked} here={here} going={s.going} dated={dated} onGo={goTo} />
-        ) : (
-          <EmptyStrip />
-        ))}
+      {nav && view && (view.start > 0 || view.next !== null) && (
+        <p className="sp-note">
+          {t(
+            "Here the page reaches Insights only by loading again, so it shows one part of a conversation; open Insights in magpie's desktop window to read the rest.",
+          )}
+        </p>
+      )}
 
-      <EarlierButton s={s} />
+      <SessionLead s={s} />
 
       {busy === "first" && !view && (
         <div className="sp-first">
@@ -222,9 +210,9 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
         <p className="sp-note">{t("Nothing to show on this page.")}</p>
       )}
 
-      {error && !goesOn(s) && (
+      {failed && failed.what !== "earlier" && !goesOn(s) && (
         <p className="sp-note bad" role="alert">
-          {error}{" "}
+          {failed.why}{" "}
           {!view && (
             <button type="button" className="text" onClick={s.first}>
               {t("Try again")}
@@ -233,18 +221,10 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
         </p>
       )}
 
-      {nav && view?.next !== null && (
-        <p className="sp-note">
-          {t(
-            "Here the page reaches Insights only by loading again, so it reads no further than the start of a conversation; open Insights in magpie's desktop window to read the rest.",
-          )}
-        </p>
-      )}
-
       <SessionFoot s={s}>
         {!nested && view && <span className="sp-src">{SOURCE_LABELS[view.source]()}</span>}
       </SessionFoot>
-      <NewerButton s={s} />
+      <NewestButton s={s} />
     </div>
   );
 
@@ -282,7 +262,21 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
               />
             )}
           </SessionTop>
-          <div {...pane("said")}>{conversation}</div>
+          {shows === "said" && !sub && (
+            <SessionAbout
+              named={named}
+              head={head}
+              onAgents={agents > 0 ? () => show("agents") : null}
+              onRecords={actions.onRecords}
+              onSession={actions.onSession}
+            />
+          )}
+          <div className="sp-said" hidden={shows !== "said" || sub !== ""}>
+            {s.asked && s.asked.questions.length > 1 && !nav && (
+              <QuestionRail asked={s.asked} here={here} going={s.going} dated={dated} onGo={goTo} />
+            )}
+            <div {...pane("said")}>{conversation}</div>
+          </div>
           {head && agents > 0 && (
             <div {...pane("agents")}>
               <AgentsList read={agentsRead} head={head} onAgent={openAgent} onSession={actions.onSession} />

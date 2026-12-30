@@ -1,6 +1,6 @@
 // The parts of a session's conversation as the rows its panel draws: a tool call with its result, and what lies between
 // two messages folded into one: the steps, what the agent put before a message, and the subagents started together.
-import { AGENT_ASK, type SessionPart, type SessionTurn, SUMMARY_NAME } from "../../shared/session.ts";
+import { AGENT_ASK, FILES_HEAD, type SessionPart, type SessionTurn, SUMMARY_NAME } from "../../shared/session.ts";
 
 /** Text past this length shows its start until opened. */
 export const LONG_CHARS = 1500;
@@ -22,6 +22,8 @@ export interface RowSource {
   turns?: ReadonlyMap<number, SessionTurn>;
   /** The session ran on more than one model, so its answers name theirs. */
   labels?: boolean;
+  /** More comes before the parts: the first answer's model may not be a change, which only that tells. */
+  goesBack?: boolean;
 }
 
 /**
@@ -29,12 +31,12 @@ export interface RowSource {
  * A row's key stays as parts are loaded whole or in place of a part of kind "more", so that a fold open stays open.
  */
 export function buildRows(
-  { parts, turns = new Map(), labels = false }: RowSource,
+  { parts, turns = new Map(), labels = false, goesBack = false }: RowSource,
   prev: ReadonlyMap<string, Row> = new Map(),
 ): Row[] {
   const out: Row[] = [];
   const pending: number[] = [];
-  let lastModel = "";
+  let lastModel = (goesBack && parts.find((p) => p.role === "assistant" && p.kind === "text" && p.model)?.model) || "";
   let lastAt = -1;
   let k = 0;
   for (const p of parts) {
@@ -102,8 +104,10 @@ const INSTRUCTIONS =
 
 /** A user's message as they wrote it, and what the agent put around it. */
 export function splitMessage(text: string): { own: string; put: string } {
-  const put = [...text.matchAll(INSTRUCTIONS)].map((m) => m[0]);
-  return put.length ? { own: text.replace(INSTRUCTIONS, "").trim(), put: put.join("\n\n") } : { own: text, put: "" };
+  const files = FILES_HEAD.exec(text)?.[0] ?? "";
+  const said = text.slice(files.length);
+  const put = [files.trim(), ...[...said.matchAll(INSTRUCTIONS)].map((m) => m[0])].filter(Boolean);
+  return put.length ? { own: said.replace(INSTRUCTIONS, "").trim(), put: put.join("\n\n") } : { own: text, put: "" };
 }
 
 /** Whether a message in the user's place has none of their words. */

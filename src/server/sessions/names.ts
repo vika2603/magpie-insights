@@ -5,7 +5,7 @@
 // kept in memory alone.
 import { DAY } from "../../shared/constants.ts";
 import { formatFilterValue } from "../../shared/filters.ts";
-import { AGENT_ASK } from "../../shared/session.ts";
+import { AGENT_ASK, FILES_HEAD } from "../../shared/session.ts";
 import type { Ledger, Titles } from "../ledger.ts";
 import type { RawRecord } from "../recorded.ts";
 import { type RecordingIndex, recordingOn } from "../recordings.ts";
@@ -48,9 +48,8 @@ const SENT_ALONE =
 const ESCAPED = /^\s*(?:<task>\s*)?&lt;[a-z]+-[a-z]+&gt;/;
 /** Claude Code's request for a line on where a session stands, for a user who was away. */
 const RECAP_ASK = /^The user stepped away and is coming back/;
-/** What stands before the words asked: a line of Claude Code's, or the files Codex's app lists. */
-const HARNESS =
-  /^(?:\[Workflow harness\b[^\n]*\n|The coordinator sent a message[^\n]*\n|# Files mentioned by the user:[\s\S]*?\n## My request[^\n]*:)\s*/;
+/** A line of Claude Code's before the words asked. */
+const HARNESS = /^(?:\[Workflow harness\b[^\n]*\n|The coordinator sent a message[^\n]*\n)\s*/;
 /** A link as Markdown writes it, of which a name has the words. */
 const LINK = /\[([^\]\n]+)\]\([^)\s]*\)/g;
 /** Claude Code's own request for a title of the session, around what the user said. */
@@ -59,7 +58,7 @@ const TITLE_ASK = /^<session>([\s\S]*?)<\/session>/;
 /** What a message says without what the agent put in it, keys masked; "" when all of it is the agent's. */
 export function askedText(said: string): string {
   const plain = ESCAPED.test(said) ? said.replaceAll("&lt;", "<").replaceAll("&gt;", ">") : said;
-  const own = ownWords(plain).replace(BLOCKS, "").trim().replace(HARNESS, "").trim();
+  const own = ownWords(plain).replace(BLOCKS, "").trim().replace(HARNESS, "").replace(FILES_HEAD, "").trim();
   return !own || SENT_ALONE.test(own) || AGENT_ASK.test(own)
     ? ""
     : maskKeys(own.slice(0, 2 * TASK_CHARS)).slice(0, TASK_CHARS);

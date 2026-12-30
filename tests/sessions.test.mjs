@@ -16,7 +16,7 @@ import { createMagpieSessions } from "../src/server/sessions/magpie.ts";
 import { capPage, FULL_CHARS, MAX_ANSWER_BYTES, PART_CHARS } from "../src/server/sessions/parts.ts";
 import { createSessionReader } from "../src/server/sessions.ts";
 import { HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
-import { conversation, recordLine, writeFakeMagpie, writeMagpieSettings } from "./session-fixture.ts";
+import { claudeSession, conversation, recordLine, writeFakeMagpie, writeMagpieSettings } from "./session-fixture.ts";
 
 const KEY = "sk-live0123456789abcdef";
 
@@ -140,6 +140,55 @@ test("sessions: the CLI's transcript is read page by page, forward, backward and
   assert.ok(!past.parts.find((p) => p.at === 30).text.includes("heron"));
 
   assert.equal((await read("id=s1&find=-rf")).status, 400, "find words are never read as an option");
+});
+
+test("sessions: with `end` a conversation opens at its last part, however well the count of its parts is known", async (t) => {
+  const start = Date.now() - 3 * HOUR;
+  const question = (k) => ({
+    time: start + k * 60_000,
+    text: `Ask ${k}`,
+    tools: [["Bash", `ls ${k}`]],
+    answer: `Told ${k}`,
+  });
+  const { parts, file } = claudeSession(Array.from({ length: 300 }, (_, k) => question(k)));
+  const dir = tempDir(t, "last");
+  const opened = async (n, ref, path) => {
+    const { bin, calls } = writeFakeMagpie(
+      fs.mkdtempSync(`${dir}/m`),
+      { [ref]: { path, parts: parts.slice(0, n) } },
+      [],
+    );
+    const read = reader({ ledger: ledgerOf([]), bin });
+    const page = await read(`id=${ref.split(":")[1]}&end=1`);
+    return { page, runs: calls().filter((x) => x[1] === "show").length, read };
+  };
+  const kept = path.join(dir, "s.jsonl");
+  fs.writeFileSync(kept, file);
+  // As many parts as the agent's file has, fewer, and of an agent whose files are not known.
+  for (const [n, ref, most] of [
+    [parts.length, "claude:s1", 2],
+    [parts.length - 400, "claude:s2", 12],
+    [parts.length, "pi:s3", 12],
+    [3, "pi:s4", 1],
+  ]) {
+    const { page, runs, read } = await opened(n, ref, kept);
+    assert.deepEqual([page.next, page.parts.at(-1).at, page.start], [null, n - 1, page.parts[0].at], ref);
+    assert.deepEqual(
+      ats(page),
+      Array.from({ length: n - page.start }, (_, k) => page.start + k),
+      `${ref}: no part is left out`,
+    );
+    assert.ok(n < 60 || ats(page).length >= 60, `${ref}: more than the last few`);
+    assert.ok(runs <= most, `${ref}: ${runs} runs of magpie`);
+    if (!page.start) continue;
+    const back = await read(`id=${ref.split(":")[1]}&src=cli&before=${page.start}`);
+    assert.equal(back.parts.at(-1).at, page.start - 1);
+  }
+  // A place named goes before the end.
+  const { read } = await opened(parts.length, "claude:s1", kept);
+  assert.equal((await read("id=s1&end=1&question=2")).question, 2);
+  assert.equal((await read("id=s1&end=1&from=0")).start, 0);
+  assert.equal((await read(`id=s1&end=1&time=${new Date(start + 5 * 60_000 + 10).toISOString()}`)).question, 5);
 });
 
 test("sessions: recordings are read from the session's day folders, filtered by session, joined to its requests and masked", async (t) => {
@@ -380,6 +429,10 @@ test("sessions: the timeline lists every request with what the ledger has, page 
   assert.deepEqual([rest.start, rest.next, rest.turns.length, rest.turns[0].at], [100, null, 30, 100]);
   const earlier = await read("id=tl&src=timeline&before=100");
   assert.deepEqual([earlier.start, earlier.next, earlier.turns.length], [0, 100, 100]);
+  const newest = await read("id=tl&end=1");
+  assert.deepEqual([newest.start, newest.next, newest.hit, newest.turns.at(-1).at], [30, null, undefined, 129]);
+  const at = await read(`id=tl&end=1&time=${encodeURIComponent(rows[70].t)}`);
+  assert.deepEqual([at.start, at.hit], [70, 70]);
 });
 
 test("sessions: an answer stays within its size, leaving out whole places from its far end, and parts of a single one", () => {
@@ -773,6 +826,77 @@ test("sessions: the first question stays where only the request for a title has 
   const texts = async (id) => (await read(`id=${id}&src=recording`)).parts.map((p) => p.text);
   assert.deepEqual(await texts("only"), ["Mend the net", "<system-reminder>rules cut sh", "Looking"]);
   assert.deepEqual(await texts("both"), ["Mend the net", "Looking"]);
+});
+
+test("sessions: a recorded session opens at its newest request or at the one made at a time, and its questions are those its requests were made for", async (t) => {
+  const { recordings, settingsFile } = recordingSetup(t, "heard");
+  const says = (text) => ({ role: "user", kind: "text", text });
+  const told = (text) => ({ role: "assistant", kind: "text", text });
+  const call = { role: "assistant", kind: "tool_use", name: "Bash", text: "{}" };
+  const result = (text) => ({ role: "tool", kind: "tool_result", text });
+  const reminder = says("<system-reminder>\nToday is a day.\n</system-reminder>");
+  const files = "# Files mentioned by the user:\n\n## net.png: /tmp/net.png\n\n## My request:\n";
+  const first = [says("Mend the net"), reminder, call, result("torn")];
+  // Each request with the conversation so far, as an agent sends it: its input, its answer and what it was made for.
+  const plan = [
+    [[says("<session>\nMend the net\n</session>\n\nWrite the title.")], told('{"title":"Net repair"}')],
+    [first.slice(0, 2), call],
+    [first, told("Mended")],
+    [[...first, told("Mended"), says(`${files}Paint the ${"long ".repeat(100)}boat with ${KEY}`)], call],
+    [[...first, told("Mended"), says("Go on"), says("[Request interrupted by user]")], told("Gone on")],
+    // The same words once more, asked again and not sent again.
+    [[...first, told("Mended"), says("Go on"), told("Gone on"), says("Go on")], told("Done")],
+  ];
+  const rows = sessionRows("s", 30);
+  const lineOf = (k) => {
+    const [input, output] = plan[k] ?? [[says(`Ask ${k}`)], told(`Told ${k} ${"at length ".repeat(700)}`)];
+    const time = Date.parse(rows[k].t);
+    return { time, line: recordLine({ session: "s", time, input, output: [output] }) };
+  };
+  writeRecordings(
+    recordings,
+    Array.from({ length: 29 }, (_, k) => lineOf(k)),
+  );
+  const magpie = { remote: false };
+  const ledger = ledgerOf(rows);
+  const read = createSessionReader({
+    magpie,
+    ledger: () => ledger,
+    showText: () => true,
+    sessions: createMagpieSessions({ bin: "", magpie }),
+    sources: { recordings, settingsFile },
+  });
+  const page = async (query) => (await read(new URLSearchParams(`id=s&src=recording&${query}`))).body;
+  const questions = async (query = "&src=recording") =>
+    (await read.questions(new URLSearchParams(`id=s${query}`))).body.questions;
+
+  const newest = await page("end=1");
+  assert.deepEqual([newest.next, newest.parts.at(-1).at, newest.hit], [null, 28, undefined]);
+  assert.ok(newest.start > 6, "only the last requests are read");
+  const at = await page(`end=1&time=${encodeURIComponent(rows[4].t)}`);
+  assert.deepEqual([at.start, at.hit], [4, 4]);
+
+  const asked = await questions();
+  assert.deepEqual(
+    asked.slice(0, 6).map((q) => [q.at, q.text.slice(0, 14), q.requests, q.ref]),
+    [
+      [0, "Mend the net", 2, "1.0"],
+      [1, "Paint the long", 1, "3.5"],
+      [2, "Go on", 1, "4.5"],
+      [3, "Go on", 1, "5.7"],
+      [4, "Ask 6", 1, "6.0"],
+      [5, "Ask 7", 1, "7.0"],
+    ],
+  );
+  assert.ok(!JSON.stringify(asked).includes(KEY));
+  // Each names the part that has its words.
+  const parts = (await page("from=0")).parts;
+  assert.ok(parts.find((p) => p.ref === "3.5").text.includes("Paint the"));
+  assert.deepEqual(await questions(""), [], "none where its agent's file is asked");
+
+  // A session that goes on has the new one too.
+  writeRecordings(recordings, [lineOf(29)]);
+  assert.deepEqual([asked.length, (await questions()).at(-1).ref], [27, "29.0"]);
 });
 
 test("sessions: a recorded request of many wide parts pages through its parts within the answer size", async (t) => {

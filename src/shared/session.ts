@@ -143,6 +143,9 @@ export const SUMMARY_NAME = "compaction";
 export const AGENT_ASK =
   /^(?:(?:quota|warmup)$|\[SUGGESTION MODE|The user stepped away and is coming back|CRITICAL: Respond with TEXT ONLY|Describe (?:your|the agent's) most recent action|Base directory for this skill:|\(Re-invocation of \/|\[SYSTEM NOTIFICATION|Perform a web search for the query:|Web page content:|\[Image: original)/i;
 
+/** What Codex's app puts before the words of a message that comes with files: the list of them. */
+export const FILES_HEAD = /^# Files mentioned by the user:[\s\S]*?\n## My request[^\n]*:\s*(?=\S)/;
+
 /** Whether an id is of a conversation whose requests name no session (src/server/sessions/unnamed.ts). */
 export const isTalkId = (id: string): boolean => id.startsWith("talk-");
 
@@ -181,9 +184,12 @@ export interface SessionPage {
 export interface SessionQuestion {
   /** Its place among the session's questions, which opens the conversation at it (`question` of the request). */
   at: number;
+  /** "" where only its place is known. */
   t: string;
   /** Its first words. */
   text: string;
+  /** For a conversation not read from its agent's file: its part, by the part's `ref`, or by its `at` without one. */
+  ref?: string;
   cost: number;
   requests: number;
   /** From the question to the end of the last request made for it; 0 without one. */
@@ -193,8 +199,9 @@ export interface SessionQuestion {
 /**
  * The questions of a session, oldest first (format=session-questions). A request belongs to the last question asked
  * before it, a subagent's to the one the subagent was started for, and one before the first to `before`, so that
- * together they come to the session's cost. None when the times are not known: another agent's file, a moved one, or
- * content turned off.
+ * together they come to the session's cost. They are read from where the conversation is (`src` of the request): its
+ * agent's file, magpie's recordings, or its request archive, which tells no times and so no costs. None for another
+ * agent's file, a moved one, or content turned off.
  */
 export interface SessionQuestions {
   id: string;

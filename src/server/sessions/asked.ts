@@ -4,6 +4,7 @@
 // ones; any other gives none. A file is read once, a chunk at a time, and again only when it changed.
 import type { Stats } from "node:fs";
 import fsp from "node:fs/promises";
+import { FILES_HEAD } from "../../shared/session.ts";
 import { maskKeys } from "../util.ts";
 import { chunksOf } from "./files.ts";
 
@@ -11,7 +12,7 @@ import { chunksOf } from "./files.ts";
 export interface Asked {
   /** When it was sent, ms. */
   time: number;
-  /** Its first words, keys masked. */
+  /** Its first words, keys masked, those after the list of its files. */
   text: string;
   /**
    * Its place among the conversation's parts as magpie counts them; a few parts off where magpie counts by other rules,
@@ -67,6 +68,12 @@ export function ownWords(said: string): string {
   return (command ? `${command[1]} ${command[2] ?? ""}` : said.replace(MARKS, "")).trim();
 }
 
+/** What a file tells: its questions, and how many parts its conversation has. */
+interface Read {
+  asked: Asked[];
+  parts: number;
+}
+
 /** Takes a file's lines in order, counting the conversation's parts and noting the questions among them. */
 class Outline {
   private readonly noted: Asked[] = [];
@@ -86,16 +93,17 @@ class Outline {
     const words = ownWords(mine);
     const t = Date.parse(text(time));
     if (!words || !Number.isFinite(t)) return;
-    const start = maskKeys(words.slice(0, 2 * ASKED_CHARS))
+    const start = maskKeys(words.replace(FILES_HEAD, "").slice(0, 2 * ASKED_CHARS))
       .trim()
       .slice(0, ASKED_CHARS);
     this.noted.push({ time: t, text: start, at, ...more });
   }
 
-  /** The questions, oldest first; one sent while the model worked, once a part follows it. */
-  asked(): Asked[] {
+  /** The questions, oldest first, one sent while the model worked once a part follows it, and the count of parts. */
+  read(): Read {
     // A resumed session's file may begin with lines copied from the one before it.
-    return this.noted.filter((q) => q.at < this.parts).sort((a, b) => a.time - b.time || a.at - b.at);
+    const asked = this.noted.filter((q) => q.at < this.parts).sort((a, b) => a.time - b.time || a.at - b.at);
+    return { asked, parts: this.parts };
   }
 }
 
@@ -198,7 +206,7 @@ const LINES: Record<string, (line: Buffer, out: Outline) => void> = {
   codex: codexLine,
 };
 
-async function readAsked(file: string, take: (line: Buffer, out: Outline) => void): Promise<Asked[]> {
+async function readFile(file: string, take: (line: Buffer, out: Outline) => void): Promise<Read> {
   const out = new Outline();
   let rest: Buffer[] = [];
   for await (const chunk of chunksOf(file)) {
@@ -212,32 +220,41 @@ async function readAsked(file: string, take: (line: Buffer, out: Outline) => voi
     if (i < chunk.length) rest.push(Buffer.from(chunk.subarray(i)));
   }
   if (rest.length) take(Buffer.concat(rest), out);
-  return out.asked();
+  return out.read();
 }
 
 /** Whether the questions in files of this agent can be read. */
 export const readsQuestions = (agent: string): boolean => Object.hasOwn(LINES, agent);
 
 /** Reads the questions of an agent's file; none where the agent's files are not known or the file cannot be read. */
-export type AskedReader = (agent: string, file: string) => Promise<Asked[]>;
+export interface AskedReader {
+  (agent: string, file: string): Promise<Asked[]>;
+  /** How many parts the file's conversation has, counted as the places of its questions are; 0 where not known. */
+  parts(agent: string, file: string): Promise<number>;
+}
+
+const NOTHING: Read = { asked: [], parts: 0 };
 
 export function createAskedReader(): AskedReader {
-  const kept = new Map<string, { size: number; mtimeMs: number; asked: Promise<Asked[]> }>();
-  return async (agent, file) => {
+  const kept = new Map<string, { size: number; mtimeMs: number; read: Promise<Read> }>();
+  const readOf = async (agent: string, file: string): Promise<Read> => {
     const take = LINES[agent];
-    if (!take || !file) return [];
+    if (!take || !file) return NOTHING;
     let st: Stats;
     try {
       st = await fsp.stat(file);
     } catch {
-      return [];
+      return NOTHING;
     }
     let known = kept.get(file);
     if (known?.size !== st.size || known.mtimeMs !== st.mtimeMs)
-      known = { size: st.size, mtimeMs: st.mtimeMs, asked: readAsked(file, take).catch(() => []) };
+      known = { size: st.size, mtimeMs: st.mtimeMs, read: readFile(file, take).catch(() => NOTHING) };
     kept.delete(file);
     kept.set(file, known);
     if (kept.size > KEPT_FILES) for (const old of [...kept.keys()].slice(0, kept.size - KEPT_FILES)) kept.delete(old);
-    return known.asked;
+    return known.read;
   };
+  return Object.assign(async (agent: string, file: string) => (await readOf(agent, file)).asked, {
+    parts: async (agent: string, file: string) => (await readOf(agent, file)).parts,
+  });
 }

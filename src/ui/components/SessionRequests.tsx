@@ -3,7 +3,7 @@
 import { Fragment, useContext } from "react";
 import { t } from "../../shared/i18n";
 import type { SessionQuestion, SessionTurn } from "../../shared/session";
-import { Awaited, EarlierButton, NewerButton, SessionFoot } from "./SessionFoot";
+import { Awaited, NewestButton, SessionFoot, SessionLead } from "./SessionFoot";
 import { askedAt, PanelCtx, spentOn, TurnRow } from "./SessionParts";
 import { useSession } from "./useSession";
 
@@ -28,12 +28,12 @@ function questionsOver(
 export function SessionRequests({ id, at }: { id: string; at: string }) {
   const { questions, dated } = useContext(PanelCtx);
   const s = useSession({ id, agent: "", src: "timeline", place: at ? { time: at } : undefined });
-  const { view, error } = s;
+  const { view, failed } = s;
   const over = view ? questionsOver(view.timeline, questions) : null;
   return (
     <div className="sp sp-requests" role="region" aria-label={t("Requests of the session")} aria-busy={s.busy !== ""}>
-      <EarlierButton s={s} />
-      {!view && !error && <Awaited />}
+      <SessionLead s={s} />
+      {!view && !failed && <Awaited />}
       {view && (
         <ol className="sp-timeline" ref={s.listRef}>
           {view.timeline.map((x) => {
@@ -53,16 +53,16 @@ export function SessionRequests({ id, at }: { id: string; at: string }) {
           })}
         </ol>
       )}
-      {error && !view && (
+      {failed && !view && (
         <p className="sp-note bad" role="alert">
-          {error}{" "}
+          {failed.why}{" "}
           <button type="button" className="text" onClick={s.first}>
             {t("Try again")}
           </button>
         </p>
       )}
       <SessionFoot s={s} />
-      <NewerButton s={s} />
+      <NewestButton s={s} />
     </div>
   );
 }

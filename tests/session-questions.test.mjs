@@ -118,7 +118,7 @@ test("session questions: each has its first words, time and duration, and the co
   assert.equal((await read("id=s1&question=1")).hit, 5);
   assert.equal((await read("id=s1&question=3")).hit, 15);
   assert.equal((await read(`id=s1&time=${encodeURIComponent(iso(start + 31 * MIN))}`)).hit, 10);
-  assert.equal((await read(`id=s1&time=${encodeURIComponent(iso(start - MIN))}`)).hit, undefined);
+  assert.equal((await read(`id=s1&time=${encodeURIComponent(iso(start - MIN))}`)).hit, 0);
   assert.deepEqual([(await read("id=s1&question=99")).start, (await read("id=s1&question=x")).status], [0, 400]);
 });
 
@@ -306,8 +306,10 @@ test("session questions: Codex's files are read too, packed or not, and again on
   assert.equal(second.hit, 6);
   assert.deepEqual([second.parts.at(-1).kind, second.parts.at(-1).text], ["text", "And the sails"]);
   assert.deepEqual(await asked("p1"), [], "a file of another agent is not guessed at");
-  fs.writeFileSync(packed, `${file}${item(user("m3", "And the masts"), start + 7 * MIN)}`);
-  assert.equal((await asked("c1")).length, 3);
+  // The list of files Codex's app puts before a message is none of the user's words.
+  const files = "# Files mentioned by the user:\n\n## mast.png: /tmp/mast.png\n\n## My request:\nAnd the masts";
+  fs.writeFileSync(packed, `${file}${item(user("m3", files), start + 7 * MIN)}`);
+  assert.deepEqual((await asked("c1")).at(-1), ["And the masts", 0]);
   fs.rmSync(packed);
   assert.deepEqual(await asked("c1"), []);
 });

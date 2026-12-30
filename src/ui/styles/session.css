@@ -1,5 +1,5 @@
-/* An open session (SessionPanel): its title row, and under it, scrolling, its head, the strip of its questions, and the
-   conversation, one column as wide as the pane with the steps between messages as one-line rows that open in place. */
+/* An open session (SessionPanel): its title row and its head, and under them, scrolling beside the rail of its questions,
+   the conversation, one column as wide as the pane with the steps between messages as one-line rows that open in place. */
 .sp-top {
   flex: none;
   display: flex;
@@ -30,7 +30,14 @@
   padding: 0 8px max(12px, min(var(--coai-room, 0px) - 12px, 40vh));
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* what is on screen is kept in place as pages come above it (useSession.ts), in every browser alike */
+  overflow-anchor: none;
   outline: none;
+}
+.sp-head {
+  flex: none;
+  padding: 7px 20px 9px;
+  border-bottom: 1px solid var(--line-2);
 }
 .sp {
   display: flex;
@@ -223,74 +230,74 @@ button.sp-agent:hover {
   color: var(--fg);
 }
 
-/* ---- The questions, each a bar as high as its cost; the strip stays in view over the conversation ---- */
-.sp-asked {
-  --sp-bar-h: 36px;
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: 8px 0 7px;
-  border-bottom: 1px solid var(--line-2);
-  background: var(--card);
-  /* it covers the marks beside the text too */
-  box-shadow:
-    -12px 0 var(--card),
-    12px 0 var(--card);
-}
-.sp-bars {
-  display: flex;
-  /* the bars, and under them the room of a scrollbar, there or not */
-  height: calc(var(--sp-bar-h) + 5px);
-  overflow: auto hidden;
-  overscroll-behavior-x: contain;
-  border-radius: 4px;
-  cursor: pointer;
-}
-.sp-bars::-webkit-scrollbar {
-  height: 5px;
-}
-.sp-bars::-webkit-scrollbar-thumb {
-  border-width: 1px 0 0;
-}
-.sp-bars > i {
-  /* wide enough to point at: more questions than fit are scrolled to */
-  flex: 1 0 10px;
-  max-width: 22px;
-  height: var(--sp-bar-h);
-  box-sizing: border-box;
-  display: flex;
-  align-items: flex-end;
-  /* the gap between bars is part of each, so that every place in the strip belongs to one */
-  padding-right: 2px;
-}
-/* On the scrollbar, where the questions that cost most are */
-.sp-dearest {
-  position: absolute;
-  inset: calc(var(--sp-bar-h) + 9px) 0 auto;
-  height: 4px;
-  pointer-events: none;
-}
-.sp-dearest > i {
-  position: absolute;
-  width: 2px;
-  height: 100%;
-  margin-left: -1px;
-  background: var(--fg-2);
-}
-.sp-bars > i > b {
+/* ---- The questions, a line each beside the conversation; more than fit scroll, and fade where they go on ---- */
+.sp-said {
+  position: relative;
   flex: 1;
-  min-height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: color-mix(in srgb, var(--fg) 24%, transparent);
+  display: flex;
+  min-height: 0;
 }
-.sp-bars > .over > b {
-  background: color-mix(in srgb, var(--fg) 48%, transparent);
+.sp-said[hidden] {
+  display: none;
 }
-.sp-bars > .here > b,
-.sp-bars > .going > b {
-  background: var(--accent);
+/* the rail's room is there before its questions are, so that nothing moves as they come */
+.sp-said > .sess-scroll {
+  padding-left: 30px;
 }
-.sp-bars > .going > b {
+.sp-rail {
+  --cut-top: 0px;
+  --cut-end: 0px;
+  position: absolute;
+  top: 50%;
+  left: 6px;
+  z-index: 3;
+  width: 30px;
+  max-height: min(100% - 48px, 420px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  border-radius: 6px;
+  outline: none;
+  cursor: pointer;
+  transform: translateY(-50%);
+  mask-image: linear-gradient(transparent, #000 var(--cut-top), #000 calc(100% - var(--cut-end)), transparent);
+}
+.sp-rail.cut-top {
+  --cut-top: 24px;
+}
+.sp-rail.cut-end {
+  --cut-end: 24px;
+}
+.sp-rail:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.sp-rail > i {
+  display: flex;
+  align-items: center;
+  height: 10px;
+  padding-left: 6px;
+}
+.sp-rail > i > b {
+  width: 10px;
+  height: 2px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--fg) 26%, transparent);
+  transition:
+    width 0.14s ease,
+    background-color 0.14s ease;
+}
+.sp-rail > .over > b {
+  width: 15px;
+  background: color-mix(in srgb, var(--fg) 55%, transparent);
+}
+.sp-rail > .dear > b {
+  background: var(--amber);
+}
+.sp-rail > :is(.here, .going) > b {
+  width: 18px;
+  background: var(--fg);
+}
+.sp-rail > .going > b {
   animation: sp-going 0.9s ease-in-out infinite alternate;
 }
 @keyframes sp-going {
@@ -298,20 +305,48 @@ button.sp-agent:hover {
     opacity: 0.35;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .sp-bars > .going > b {
-    animation: none;
+.sp-card {
+  position: absolute;
+  top: clamp(44px, var(--at, 50%), calc(100% - 44px));
+  left: 40px;
+  z-index: 3;
+  box-sizing: border-box;
+  width: min(320px, 100% - 56px);
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  line-height: 17px;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+.sp-card > p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin: 0 0 2px;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+}
+.sp-card > span {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+@media (pointer: coarse) {
+  .sp-rail > i {
+    height: 18px;
   }
 }
-.sp-asked-line {
-  margin: 0;
-  height: 16px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11.5px;
-  line-height: 16px;
-  color: var(--muted);
+@media (prefers-reduced-motion: reduce) {
+  .sp-rail > i > b {
+    transition: none;
+  }
+  .sp-rail > .going > b {
+    animation: none;
+  }
 }
 
 .sp-note {
@@ -552,24 +587,23 @@ button.sp-agent:hover {
   gap: 8px 12px;
   padding: 2px 0 4px;
 }
-/* With more to come there is room below, so that a message near the end of what is loaded still reaches the pane's top */
-.sp-foot.more {
+/* With more to come there is room at that end, so that a message near the end of what is loaded still reaches the pane's top */
+.sp-foot.more,
+.sp-lead {
   position: relative;
   align-content: flex-start;
   align-items: flex-start;
   min-height: 100vh;
 }
-/* It stays under the strip wherever in that room the reader is */
-.sp-foot.more > .sp-next {
+/* It stays at the pane's top wherever in that room the reader is */
+.sp-foot.more > .sp-next,
+.sp-lead > .sp-next {
   position: sticky;
   top: 0;
   z-index: 1;
   width: 100%;
   padding: 8px 0;
   background: var(--card);
-}
-.sp:has(> .sp-asked) > .sp-foot.more > .sp-next {
-  top: 66px;
 }
 .sp-next {
   display: flex;
@@ -592,7 +626,8 @@ button.sp-agent:hover {
 .sp-awaited > :nth-child(4n + 1):not(:first-child) {
   margin-top: 16px;
 }
-.sp-foot.more > .sp-awaited {
+.sp-foot.more > .sp-awaited,
+.sp-lead > .sp-awaited {
   position: absolute;
   inset: 44px 0 0;
   align-content: start;
@@ -633,6 +668,10 @@ button.sp-agent:hover {
   color: var(--fg);
   font: inherit;
   font-size: 12px;
+}
+.sp-newer button.bare {
+  padding: 7px;
+  color: var(--fg-2);
 }
 
 /* The timeline: one request a line, its account, stop reason and prompt sizes under its model */
@@ -759,8 +798,19 @@ button.sp-agent:hover {
   .sp-top > .text > span {
     display: none;
   }
-  .sp-asked {
-    --sp-bar-h: 44px;
+  .sp-head {
+    padding: 4px 10px 8px;
+  }
+  .sp-said > .sess-scroll {
+    padding-left: 26px;
+  }
+  .sp-rail {
+    left: 0;
+    width: 26px;
+  }
+  .sp-card {
+    left: 30px;
+    width: min(320px, 100% - 42px);
   }
   .sp-turn {
     grid-template-columns: 74px minmax(0, 1fr) auto;

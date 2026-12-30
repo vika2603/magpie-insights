@@ -162,6 +162,12 @@ export class UnnamedTalks {
     return { said: [...sent, ...answerIn(call)], answerAt: sent.length };
   }
 
+  /** Every part of the conversation, not masked; none when it is not kept. */
+  async said(id: string): Promise<Said[]> {
+    const talk = this.get(id);
+    return (talk && (await this.partsAt(talk.routeId, talk.time))?.said) ?? [];
+  }
+
   /** Part `at` of the conversation whole. */
   async part(id: string, at: number): Promise<SessionPart[] | null> {
     const talk = this.get(id);

@@ -169,7 +169,7 @@ export function ReadingList({
       const step = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[e.key];
       if (!step || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       const target = e.target as Element;
-      const inPane = paneRef.current?.parentElement?.contains(target);
+      const inPane = paneRef.current?.closest(".sess-read")?.contains(target);
       const inside = inPane || listRef.current?.contains(target);
       if ((target !== document.body && !inside) || target.closest("input, textarea, select")) return;
       // In the pane the arrows scroll the conversation.

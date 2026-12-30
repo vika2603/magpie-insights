@@ -22,13 +22,14 @@ import type {
   SessionQuestions,
   SessionSource,
 } from "../shared/session.ts";
-import { isTalkId, termsOf } from "../shared/session.ts";
+import { FILES_HEAD, isTalkId, termsOf } from "../shared/session.ts";
 import type { Ledger } from "./ledger.ts";
 import type { Magpie } from "./magpie.ts";
 import type { RawPart, RawRecord, ReadOptions } from "./recorded.ts";
 import { RecordingIndex, recordingOn } from "./recordings.ts";
 import { type Asked, type AskedReader, createAskedReader, ownWords } from "./sessions/asked.ts";
 import { createExchangeReader, type ExchangeAnswer, type NamedRequest } from "./sessions/exchangeReader.ts";
+import { HeardQuestions, heardIn } from "./sessions/heard.ts";
 import type { Launches } from "./sessions/launched.ts";
 import type {
   Answer as MagpieAnswer,
@@ -44,6 +45,7 @@ import {
   joinedLines,
   LineReader,
   type RecordedPage,
+  type RecordedWhat,
   readRecorded,
   recordedPage,
   recordedPart,
@@ -72,6 +74,8 @@ import { folderName } from "./views/sessions.ts";
 const TALK_MS = 8 * 86_400_000;
 /** Requests of the timeline on one page. */
 const TIMELINE_PAGE = 100;
+/** Before it is everything a conversation has. */
+const END = Number.MAX_SAFE_INTEGER;
 
 /** Where the sources are. */
 export interface SessionSources {
@@ -213,7 +217,7 @@ const isAsked = (p: SessionPart, q: Asked): boolean =>
   p.role === "user" &&
   q.midTurn === undefined &&
   (p.kind === "text" || (p.kind === "context" && p.at === q.at)) &&
-  plain(ownWords(p.text)).startsWith(plain(q.text));
+  plain(ownWords(p.text).replace(FILES_HEAD, "")).startsWith(plain(q.text));
 
 /**
  * `parts` with each question among them marked as such, in the user's own words: the one with its words nearest to it,
@@ -246,12 +250,13 @@ const withMidTurn = (parts: SessionPart[], asked: readonly Asked[]): SessionPart
 /**
  * Reads one session's conversation (format=session): `id`, and `src`, `agent` (a subagent's id, whose recorded
  * requests are read alone), `from`, `before`, `find` or `part`, or, to start at a question, its place `question` or
- * the `time` of a request made for it. Its `recorded` opens a session's recordings for the AI's tool, sharing the
- * index and the joins.
+ * the `time` of a request made for it; with `end`, the newest page where none of these names a place. Its `recorded`
+ * opens a session's recordings for the AI's tool, sharing the index and the joins.
  */
 export function createSessionReader(o: SessionReaderOptions): SessionReader {
   const index = o.index ?? new RecordingIndex(o.sources.recordings);
   const joins: JoinCache = new Map();
+  const heard = new HeardQuestions(index, joins);
   const readAsked = o.asked ?? createAskedReader();
   const { talks } = o;
 
@@ -336,6 +341,19 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     return s ? readAsked(s.agent, s.file) : [];
   };
 
+  /** About how many parts magpie has of session `id`; 0 where its agent's file does not tell. */
+  const partsIn = async (id: string): Promise<number> => {
+    const s = await listedAs(id);
+    return s ? readAsked.parts(s.agent, s.file) : 0;
+  };
+
+  /** The questions of session `id` from its recorded requests; none where they are not recorded or cannot be read. */
+  const heardOf = async (id: string, turns: LedgerTurn[]): Promise<Asked[]> => {
+    const { recordings, settingsFile } = o.sources;
+    if (o.magpie.remote || !recordings || !(await recordingOn(settingsFile))) return [];
+    return heard.of(id, turns).catch(() => []);
+  };
+
   /** A page of magpie's that has question `question`, and the part it is, or stands before. */
   type QuestionPage = { text: SessionText; hit: number; question: number };
 
@@ -382,7 +400,12 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     const time = Date.parse(q.get("time") || "") + 999;
     if (question === null && !Number.isFinite(time)) return null;
     const asked = await askedIn(id);
-    return readQuestion(id, agent, asked, question ?? asked.findLastIndex((x) => x.time <= time));
+    // A request made before the first question leads to that one.
+    const made = Math.max(
+      0,
+      asked.findLastIndex((x) => x.time <= time),
+    );
+    return readQuestion(id, agent, asked, question ?? made);
   };
 
   const read = async (q: URLSearchParams): Promise<Answer> => {
@@ -397,6 +420,10 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     const find = (q.get("find") || "").trim();
     if (find.length > 200 || find.startsWith("-") || CONTROL.test(find))
       return badRequest(t("Search words must not start with - or exceed 200 characters"));
+    const time = Date.parse(q.get("time") || "");
+    const atEnd = q.get("end") === "1" && from === null && before === null && question === null && !find;
+    /** Where the page is to end, unless it is to start at a place. */
+    const until = atEnd && !(time > 0) ? END : before;
     const want = q.get("src") || "";
     const agent = (q.get("agent") || "").trim();
     if (agent.length > 200 || CONTROL.test(agent)) return badRequest(t("Missing or invalid session ID"));
@@ -454,13 +481,12 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       const total = own.length;
       if (!total && !listed) return unknown;
       let first = from ?? 0;
-      const time = Date.parse(q.get("time") || "");
       if (from === null && time > 0) {
         first = own.findIndex((x) => x.time >= time);
         if (first < 0) first = Math.max(0, total - 1);
       }
-      const end = before !== null ? Math.min(before, total) : Math.min(total, first + TIMELINE_PAGE);
-      const start = before !== null ? Math.max(0, end - TIMELINE_PAGE) : Math.min(first, total);
+      const end = until !== null ? Math.min(until, total) : Math.min(total, first + TIMELINE_PAGE);
+      const start = until !== null ? Math.max(0, end - TIMELINE_PAGE) : Math.min(first, total);
       const page: SessionPage = {
         ...base("timeline", listed),
         ...(why ? { why } : {}),
@@ -469,8 +495,9 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
         start,
         next: end < total ? end : null,
         total,
+        ...(from === null && time > 0 ? { hit: start } : {}),
       };
-      return { status: 200, body: capPage(page, before === null) };
+      return { status: 200, body: capPage(page, until === null) };
     };
 
     if (!o.showText()) {
@@ -482,13 +509,11 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     if (want === "timeline") return timeline();
     if (o.magpie.remote) return timeline("remote");
     if (talks && isTalkId(id)) {
-      const time = Date.parse(q.get("time") || "");
       const asked = turns.find((x) => x.time >= time);
-      const page = turns.length
-        ? await talks.page(id, { from, before, find, asked: asked ? { route: asked.routeId, time: asked.time } : null })
-        : null;
+      const of = { from, before: until, find, asked: asked ? { route: asked.routeId, time: asked.time } : null };
+      const page = turns.length ? await talks.page(id, of) : null;
       if (!page) return timeline("none");
-      return { status: 200, body: capPage({ ...base("archive"), ...page }, before === null) };
+      return { status: 200, body: capPage({ ...base("archive"), ...page }, until === null) };
     }
     const subagent = turns.length > 0 && turns.every((x) => x.subagent);
     let why: NoTextReason = "none";
@@ -496,15 +521,20 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     // The recordings are read while magpie is asked, and used only when it has no transcript: magpie on a server keeps
     // none of its users' transcripts, and takes a moment to say so. A subagent's own requests are read only from the
     // recordings.
+    let part: RecordedWhat = { from: from ?? 0 };
+    if (until !== null) part = { before: until };
+    // The page has a request's time in whole seconds.
+    else if (from === null && time > 0) part = { time: time + 999 };
     const recorded =
       turns.length && (want === "" || want === "recording")
-        ? readRecorded(index, joins, o.sources.settingsFile, id, turns, agent, from ?? 0, before)
+        ? readRecorded(index, joins, o.sources.settingsFile, id, turns, agent, part)
         : Promise.resolve(null);
     if ((want === "" || want === "cli") && !agent) {
       let there = await placeAsked(q, question, id, agentId);
       let what: ReadWhat = { from: from ?? 0 };
       if (before !== null) what = { before };
       else if (find && from === null) what = { find };
+      else if (atEnd && !there) what = { last: await partsIn(id) };
       const r: MagpieAnswer<SessionText> = there
         ? { ok: true, value: there.text }
         : await o.sessions.read(id, agentId, what);
@@ -531,7 +561,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
           ...place,
           ...(there ? { hit: there.hit, question: there.question } : {}),
         };
-        return { status: 200, body: capPage(page, before === null) };
+        return { status: 200, body: capPage(page, !("before" in what || "last" in what)) };
       }
       // A session only magpie knows has no requests to show in place of its text.
       if (want === "cli" || (!turns.length && r.why !== "none"))
@@ -542,7 +572,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     const rec = await recorded;
     if (rec && "parts" in rec) {
       const page: SessionPage = { ...base("recording"), ...rec };
-      return { status: 200, body: capPage(page, before === null) };
+      return { status: 200, body: capPage(page, until === null) };
     }
     if (agent && !rec) return timeline("unkept");
     if (want === "recording")
@@ -562,11 +592,15 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     if (!id) return badRequest(t("Missing or invalid session ID"));
     const ledger = o.ledger();
     if (!ledger.ready) return { status: 503, body: { error: t("Local copy of request records is not ready yet") } };
-    const asked = o.showText() && !isTalkId(id) ? await askedIn(id) : [];
-    return {
-      status: 200,
-      body: { id, ...questionsOf(asked.length ? await turnsOf(ledger, id) : [], asked, ledger.clock) },
-    };
+    if (!o.showText()) return { status: 200, body: { id, ...questionsOf([], [], ledger.clock) } };
+    if (isTalkId(id)) {
+      // The archive tells when a request was made, but not which question of the conversation it was made for.
+      const asked = heardIn((await talks?.said(id)) ?? []);
+      return { status: 200, body: { id, ...questionsOf([], asked, ledger.clock) } };
+    }
+    const turns = await turnsOf(ledger, id);
+    const asked = q.get("src") === "recording" ? await heardOf(id, turns) : await askedIn(id);
+    return { status: 200, body: { id, ...questionsOf(asked.length ? turns : [], asked, ledger.clock) } };
   };
 
   const agents: SessionReader["agents"] = async (q) => {

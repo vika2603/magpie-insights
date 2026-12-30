@@ -1267,7 +1267,7 @@ export function createOps(options: OpsOptions): Ops {
       const sid = resolveView(q) === "requests" ? q.get("sid") : null;
       const [{ body, status }, session] = await Promise.all([
         state(q, NOTHING_HELD),
-        sid && ledger.ready ? readSession(new URLSearchParams({ id: sid, time: q.get("st") || "" })) : null,
+        sid && ledger.ready ? readSession(new URLSearchParams({ id: sid, time: q.get("st") || "", end: "1" })) : null,
       ]);
       const page = { ...body, token, ...(session && "id" in session.body ? { session: session.body } : {}) };
       if (q.get("export") !== "csv") return { body: page, status };

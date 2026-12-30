@@ -53,10 +53,11 @@ export interface SessionText {
 }
 
 /**
- * What to read: the parts from a position on or before one, as many as a page holds; the page words are found on, those
- * in quotes side by side; or one part whole.
+ * What to read: the parts from a position on or before one, as many as a page holds; the last ones, `last` being how
+ * many there are as far as is known, 0 where it is not; the page words are found on, those in quotes side by side; or
+ * one part whole.
  */
-export type ReadWhat = { from: number } | { before: number } | { find: string } | { part: number };
+export type ReadWhat = { from: number } | { before: number } | { last: number } | { find: string } | { part: number };
 
 export type Answer<T> = { ok: true; value: T } | { ok: false; why: NoTextReason; error: string };
 
@@ -247,6 +248,44 @@ export function createMagpieSessions({
     return { ok: true, value: { ...r.value, parts, from: parts[0]?.at ?? before, next: before } };
   };
 
+  /**
+   * The last parts. magpie tells where a conversation ends only on the page that ends it, so that page is looked for:
+   * from near the `count` of parts, ahead by longer and longer steps, and back by halves once past the end.
+   */
+  const showLast = async (ref: string, count: number): Promise<Answer<SessionText>> => {
+    let from = Math.max(0, count - BACK_PARTS);
+    /** A position known to have a part, and the lowest known to have none. */
+    let had = 0;
+    let past = Number.POSITIVE_INFINITY;
+    let step = 0;
+    /** The page read last that others follow. */
+    let lead: SessionText | null = null;
+    for (;;) {
+      const r = await show(ref, { from });
+      if (!r.ok) return r;
+      const { parts, next } = r.value;
+      if (next === null && (parts.length || !from)) {
+        if (!from || parts.length >= BACK_PARTS / 2) return r;
+        if (lead?.next !== from) {
+          const before = await showBefore(ref, from);
+          if (!before.ok) return before;
+          lead = before.value;
+        }
+        return { ok: true, value: { ...r.value, parts: [...lead.parts, ...parts], from: lead.from } };
+      }
+      if (next === null) past = from;
+      else {
+        had = next;
+        lead = r.value;
+      }
+      if (past < Number.POSITIVE_INFINITY) from = Math.floor((had + past) / 2);
+      else {
+        from = had + step;
+        step = 2 * step || BACK_PARTS;
+      }
+    }
+  };
+
   return {
     async list() {
       if (listed && Date.now() - listed.at < LIST_MS) return listed.answer;
@@ -298,6 +337,7 @@ export function createMagpieSessions({
       if (!ID_RE.test(id)) return { ok: false, why: "unread", error: "" };
       const ref = AGENT_RE.test(name) ? `${name}:${id}` : id;
       if ("before" in what) return showBefore(ref, what.before);
+      if ("last" in what) return showLast(ref, what.last);
       if ("part" in what) return show(ref, { from: what.part, whole: true });
       if ("find" in what) {
         const found = await show(ref, { find: what.find });

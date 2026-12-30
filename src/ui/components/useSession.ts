@@ -23,14 +23,8 @@ import { buildRows, LONG_CHARS, type Place, showsPlace } from "./sessionRows";
 
 /** The pane a session's conversation scrolls in. */
 export const SESSION_SCROLL = "sess-scroll";
-/** The strip of the session's questions, which sticks to the pane's top. */
-export const SESSION_STRIP = "sp-asked";
 /** Room left over a message brought to the pane's top, in pixels. */
-const TOP_GAP = 12;
-
-/** Where in the pane a message is at its top, under the strip, from the pane's own top. */
-export const topOf = (pane: HTMLElement): number =>
-  (pane.querySelector<HTMLElement>(`.${SESSION_STRIP}`)?.offsetHeight ?? 0) + TOP_GAP;
+export const TOP_GAP = 12;
 /** How long a session stays open before it is read, so that those passed over with the arrow keys are not. */
 const PASSED_MS = 100;
 /** A session is at work for this long after it last moved on. */
@@ -42,6 +36,16 @@ const AT_REST_MS = 10_000;
 const AT_END = 40;
 
 const leftUnder = (pane: HTMLElement): number => pane.scrollHeight - pane.scrollTop - pane.clientHeight;
+/** Where in what the pane scrolls an element is, however far it is scrolled. */
+const placeIn = (pane: HTMLElement, el: Element): number =>
+  el.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
+
+/** The last item of the list that begins on screen, but not its first where it has more, which may fold into another. */
+function lastSeen(pane: HTMLElement, list: HTMLElement): Element | null {
+  const { bottom } = pane.getBoundingClientRect();
+  const [first, ...rest] = list.children;
+  return rest.filter((x) => x.getBoundingClientRect().top < bottom).at(-1) ?? rest[0] ?? first ?? null;
+}
 
 /** What is read of a session, from its pages. */
 export interface Loaded {
@@ -93,6 +97,27 @@ const withAfter = (v: Loaded, page: SessionPage): Loaded => ({
   answerAt: page.answerAt,
 });
 
+/** `v` with the page before it. */
+const withBefore = (v: Loaded, page: SessionPage): Loaded => ({
+  ...v,
+  parts: [...page.parts, ...v.parts],
+  turns: new Map([...joinedTurns(page), ...v.turns]),
+  timeline: [...timelineOf(page), ...v.timeline],
+  // A page that got no further back is not asked for again.
+  start: Math.min(page.start, v.start - 1),
+});
+
+/** `v` with the questions among its parts marked, where only the list of them tells which they are. */
+function marked(v: Loaded | null, asked: SessionQuestions | null): Loaded | null {
+  const places = new Map(asked?.questions.flatMap((q) => (q.ref === undefined ? [] : [[q.ref, q.at] as const])));
+  if (!v || !places.size) return v;
+  const parts = v.parts.map((p) => {
+    const question = places.get(p.ref ?? String(p.at));
+    return question === undefined ? p : { ...p, question };
+  });
+  return { ...v, parts };
+}
+
 /** Where a find ended, and what was looked for. */
 export interface Found extends Place {
   words: string;
@@ -111,7 +136,7 @@ interface Kept {
   top: number;
 }
 
-/** Where a conversation opens, when not at its start. */
+/** Where a conversation opens, when not at its newest part. */
 export interface SessionPlace {
   /** At words said in it: these, or where they are not found, the next. */
   find?: string[];
@@ -121,6 +146,12 @@ export interface SessionPlace {
 
 /** What is being read: the first page, those before or after it, or that of a place gone to. */
 type Busy = "" | "first" | "earlier" | "more" | "place";
+
+/** What could not be read, and why. */
+export interface Failed {
+  what: Busy;
+  why: string;
+}
 
 export interface SessionToRead {
   id: string;
@@ -138,9 +169,10 @@ export type SessionRead = ReturnType<typeof useSession>;
 export function useSession({ id, agent, src = agent ? "recording" : undefined, place, given }: SessionToRead) {
   const key = `session\n${id}\n${agent}\n${src ?? ""}`;
   const [was] = useState(() => restoredFor<Kept>(key));
-  const [view, setView] = useState<Loaded | null>(was?.view ?? null);
+  const [loaded, setLoaded] = useState<Loaded | null>(was?.view ?? null);
   const [asked, setAsked] = useState<SessionQuestions | null>(was?.asked ?? null);
-  const [error, setError] = useState("");
+  const view = useMemo(() => marked(loaded, asked), [loaded, asked]);
+  const [failed, setFailed] = useState<Failed | null>(null);
   const [nav, setNav] = useState(false);
   const [busy, setBusy] = useState<Busy>(() => {
     if (!was) return "first";
@@ -157,11 +189,17 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
   const open = useMemo(() => was?.open ?? new Set<string>(), [was]);
   const listRef = useRef<HTMLOListElement | null>(null);
   const acRef = useRef<AbortController | null>(null);
-  // The first item shown before earlier pages are put above it, and where it was on screen.
-  const keepRef = useRef<{ el: Element; top: number } | null>(null);
+  // An item on screen before earlier pages are put above them all, and where it was in what the pane scrolls.
+  const keepRef = useRef<{ el: Element; y: number } | null>(null);
   /** The place to bring to the pane's top once it is drawn, and the words looked for there. */
   const bringRef = useRef<{ place: Place; terms: string[] } | null>(null);
   const topRef = useRef(was?.top ?? 0);
+  /** The pane before what came is drawn: one at its end is to be there again, one that grew has more below. */
+  const cameRef = useRef<{ atEnd: boolean; height: number } | null>(null);
+  /** Something came while the reader was further up. */
+  const [newer, setNewer] = useState(false);
+  /** The conversation's end is more than a pane below. */
+  const [away, setAway] = useState(false);
   /** Counts the places gone to: a page read for one is dropped once another is asked for. */
   const placesRef = useRef(0);
   /** Ends what `what` was busy with, unless something else was begun in its place. */
@@ -183,32 +221,34 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     for (const { text, places } of texts)
       text.scrollTop +=
         places[0].getBoundingClientRect().top - text.getBoundingClientRect().top - text.clientHeight / 3;
-    const over = topOf(box);
-    const room = box.clientHeight - over;
+    const room = box.clientHeight - TOP_GAP;
     const top = el.getBoundingClientRect().top;
     // The words come into view where the part alone would leave them below it.
     const down = texts.length ? texts[0].places[0].getBoundingClientRect().top - top : 0;
-    box.scrollTop += top - box.getBoundingClientRect().top - over + (down > room * 0.7 ? down - room / 3 : 0);
+    box.scrollTop += top - box.getBoundingClientRect().top - TOP_GAP + (down > room * 0.7 ? down - room / 3 : 0);
   }, []);
 
   const ask = useCallback(
-    async (params: Record<string, string | number>): Promise<SessionPage | null> => {
+    async (what: Busy, params: Record<string, string | number>): Promise<SessionPage | null> => {
       acRef.current?.abort();
       const ac = new AbortController();
       acRef.current = ac;
-      setError("");
+      setFailed(null);
       try {
-        const what = { id, ...(agent ? { agent } : {}), ...params };
-        return await call<SessionPage>("session", what, { signal: ac.signal });
+        const page = { id, ...(agent ? { agent } : {}), ...params };
+        return await call<SessionPage>("session", page, { signal: ac.signal });
       } catch (e) {
-        if (!ac.signal.aborted) setError(failureMessage(e) || t("Failed to read the session"));
+        if (!ac.signal.aborted) setFailed({ what, why: failureMessage(e) || t("Failed to read the session") });
         return null;
       }
     },
     [id, agent],
   );
 
-  /** Shows a page in place of those loaded, at the part asked for, which has `words` when they were looked for. */
+  /**
+   * Shows a page in place of those loaded, at the part asked for, which has `words` when they were looked for, or at
+   * its end when none was.
+   */
   const showAt = useCallback(
     (page: SessionPage, words = "") => {
       const next = loadedOf(page);
@@ -222,9 +262,11 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
         if (!m || m.index + m[0].length > LONG_CHARS) open.add(`${row.key}:all`);
       }
       bringRef.current = place && { place, terms };
+      if (!place && page.next === null) cameRef.current = { atEnd: true, height: 0 };
       setFound(place && row ? { ...place, words, terms } : null);
+      setNewer(false);
       setSeq((n) => n + 1);
-      setView((v) => ({ ...next, head: v?.head ?? next.head }));
+      setLoaded((v) => ({ ...next, head: v?.head ?? next.head }));
     },
     [open],
   );
@@ -242,19 +284,19 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
       let said = "";
       let page: SessionPage | null = null;
       for (said of phrases) {
-        page = await ask({ find: said });
+        page = await ask("first", { find: said });
         if (page?.found !== false) break;
       }
-      if (page) {
+      if (page?.found === false) {
         // Words not found are told of in the box, which is then open.
-        const lost = page.found === false;
-        setMissed(lost);
-        if (lost) setWords(said);
-        showAt(page, said);
+        setMissed(true);
+        setWords(said);
+        page = await ask("first", { src: page.source, end: 1 });
       }
+      if (page) showAt(page, said);
     } else if (!navigates) {
       const time = openAt.place?.time;
-      const page = await ask({ ...(src ? { src } : {}), ...(time ? { time } : {}) });
+      const page = await ask("first", { ...(src ? { src } : {}), ...(time ? { time } : {}), end: 1 });
       if (page) showAt(page);
     }
     done("first");
@@ -264,8 +306,8 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
   const loadAfter = useCallback(
     async (source: SessionPage["source"], from: number) => {
       setBusy("more");
-      const page = await ask({ src: source, from });
-      if (page) setView((v) => v && withAfter(v, page));
+      const page = await ask("more", { src: source, from });
+      if (page) setLoaded((v) => v && withAfter(v, page));
       done("more");
     },
     [ask, done],
@@ -287,11 +329,7 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
   const [movedAt, setMovedAt] = useState(0);
   const lastAt = Math.max(movedAt, Date.parse(view?.head.last ?? "") || 0);
   const atWork = useTicking((now) => now - lastAt < WORK_MS);
-  /** Something came while the reader was further up. */
-  const [newer, setNewer] = useState(false);
   const markRef = useRef("");
-  /** The pane before what came is drawn: one at its end is to be there again, one that grew has more below. */
-  const cameRef = useRef<{ atEnd: boolean; height: number } | null>(null);
   const follow = async () => {
     const from = view && readOnFrom(view);
     if (!view || from === null) return;
@@ -299,12 +337,12 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     if (mark === markRef.current) return;
     const [page, costs] = await Promise.all([
       call<SessionPage>("session", { id, src: view.source, from }),
-      call<SessionQuestions>("session-questions", { id }),
+      call<SessionQuestions>("session-questions", { id, src: view.source }),
     ]);
     const box = paneOf();
     if (box) cameRef.current = { atEnd: leftUnder(box) <= AT_END, height: box.scrollHeight };
     // What was shown when it was asked for may have made way for another part of the session.
-    setView((now) => (now === view ? { ...withAfter(now, page), head: page.head } : now));
+    setLoaded((now) => (now && readOnFrom(now) === from ? { ...withAfter(now, page), head: page.head } : now));
     setAsked(costs);
     // The first mark is of what was there when the session was opened.
     if (markRef.current) setMovedAt(Date.now());
@@ -312,24 +350,25 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
   };
   usePoll(view?.next === null && busy === "" && !agent && !nav, atWork ? AT_WORK_MS : AT_REST_MS, follow);
 
-  // What the questions cost comes after the conversation, and again once it holds one asked since.
+  // The questions come after the conversation, and again once it holds one asked since.
   const newest = Math.max(-1, ...(view?.parts ?? []).map((p) => p.question ?? -1));
-  const unknown = !agent && !nav && newest >= (asked?.questions.length ?? 0);
+  const known = asked !== null && newest < asked.questions.length;
+  const unread = agent || nav || known || src === "timeline" || view?.source === "timeline" ? undefined : view?.source;
   useEffect(() => {
-    if (!unknown) return;
+    if (!unread) return;
     const ac = new AbortController();
-    call<SessionQuestions>("session-questions", { id }, { signal: ac.signal }).then(setAsked, () => {
+    call<SessionQuestions>("session-questions", { id, src: unread }, { signal: ac.signal }).then(setAsked, () => {
       if (!ac.signal.aborted) setAsked((had) => had ?? { id, questions: [], before: { cost: 0, requests: 0 } });
     });
     return () => ac.abort();
-  }, [unknown, id]);
+  }, [unread, id]);
 
   const keptRef = useRef<Kept | null>(null);
   useEffect(() => {
-    if (!view) return;
-    keptRef.current = { view, asked, words, found, open, top: topRef.current };
+    if (!loaded) return;
+    keptRef.current = { view: loaded, asked, words, found, open, top: topRef.current };
     keepFor(key, keptRef.current);
-  }, [key, view, asked, words, found, open]);
+  }, [key, loaded, asked, words, found, open]);
 
   // The pane opens where the panel was left, and remembers how far it is scrolled.
   const drawn = view !== null;
@@ -340,6 +379,7 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     const keep = () => {
       topRef.current = box.scrollTop;
       if (leftUnder(box) <= AT_END) setNewer(false);
+      setAway(leftUnder(box) > box.clientHeight);
       if (keptRef.current) keptRef.current.top = box.scrollTop;
     };
     box.addEventListener("scroll", keep, { passive: true });
@@ -353,20 +393,12 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
   const earlier = async () => {
     if (!view || view.start <= 0) return;
     setBusy("earlier");
-    const page = await ask({ src: view.source, before: view.start });
+    const page = await ask("earlier", { src: view.source, before: view.start });
     if (page) {
-      const el = listRef.current?.firstElementChild;
-      keepRef.current = el ? { el, top: el.getBoundingClientRect().top } : null;
-      setView(
-        (v) =>
-          v && {
-            ...v,
-            parts: [...page.parts, ...v.parts],
-            turns: new Map([...joinedTurns(page), ...v.turns]),
-            timeline: [...timelineOf(page), ...v.timeline],
-            start: page.start,
-          },
-      );
+      const box = paneOf();
+      const el = box && listRef.current && lastSeen(box, listRef.current);
+      keepRef.current = el ? { el, y: placeIn(box, el) } : null;
+      setLoaded((v) => v && withBefore(v, page));
     }
     done("earlier");
   };
@@ -375,7 +407,7 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
   const goToPage = async (params: Record<string, string | number>, show: (page: SessionPage) => void) => {
     const turn = ++placesRef.current;
     setBusy("place");
-    const page = await ask(params);
+    const page = await ask("place", params);
     if (turn !== placesRef.current) return;
     if (page) show(page);
     setGoing(-1);
@@ -402,7 +434,17 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
       return;
     }
     setGoing(k);
-    await goToPage({ question: k }, showAt);
+    const ref = asked?.questions[k]?.ref;
+    if (!view || ref === undefined) return goToPage({ question: k }, showAt);
+    const from = Number.parseInt(ref, 10);
+    await goToPage({ src: view.source, from }, (page) => showAt({ ...page, hit: from, question: k }));
+  };
+
+  const toEnd = () => {
+    setNewer(false);
+    if (view?.next !== null) return void goToPage({ src: view?.source ?? "", end: 1 }, showAt);
+    const box = paneOf();
+    if (box) box.scrollTop = box.scrollHeight;
   };
 
   const source = view?.source ?? "timeline";
@@ -410,7 +452,7 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
   const loadPart = useCallback(
     async (ref: string) => {
       const load = (to: (p: SessionPart) => SessionPart[]) =>
-        setView((v) => v && { ...v, parts: v.parts.flatMap((p) => (p.ref === ref ? to(p) : [p])) });
+        setLoaded((v) => v && { ...v, parts: v.parts.flatMap((p) => (p.ref === ref ? to(p) : [p])) });
       try {
         const what = { id, ...(agent ? { agent } : {}), src: source, part: ref };
         const { parts } = await call<SessionPartPage>("session", what);
@@ -420,7 +462,7 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
           return parts.map((x) => ({ ...x, turn: p.turn, question: p.question, model: p.model ?? x.model }));
         });
       } catch (e) {
-        setError(failureMessage(e) || t("Failed to read the session"));
+        setFailed({ what: "place", why: failureMessage(e) || t("Failed to read the session") });
         // The part keeps its button.
         load((p) => [{ ...p }]);
       }
@@ -433,7 +475,7 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     const box = paneOf();
     const keep = keepRef.current;
     keepRef.current = null;
-    if (box && keep?.el.isConnected) box.scrollTop += keep.el.getBoundingClientRect().top - keep.top;
+    if (box && keep?.el.isConnected) box.scrollTop += placeIn(box, keep.el) - keep.y;
     const came = cameRef.current;
     cameRef.current = null;
     if (box && came?.atEnd) box.scrollTop = box.scrollHeight;
@@ -448,7 +490,7 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
   return {
     view,
     asked,
-    error,
+    failed,
     nav,
     busy,
     going,
@@ -459,11 +501,9 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     /** Whether it moves on now, which shows here by itself. */
     atWork: atWork && view?.next === null && !agent && !nav,
     newer,
-    toEnd: () => {
-      const box = paneOf();
-      if (box) box.scrollTop = box.scrollHeight;
-      setNewer(false);
-    },
+    /** Whether the newest part is far below, or not loaded. */
+    away: view !== null && !nav && (view.next !== null || away),
+    toEnd,
     first: () => void first(),
     more,
     earlier: () => void earlier(),

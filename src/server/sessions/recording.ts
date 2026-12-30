@@ -230,7 +230,7 @@ export async function readFirst(
  * which agent sent a request, so the ledger row joined to it tells (its `subagent`); a request without a row is taken
  * for the main agent's.
  */
-async function agentLines(
+export async function agentLines(
   index: RecordingIndex,
   id: string,
   turns: LedgerTurn[],
@@ -275,12 +275,46 @@ async function agentLines(
   return { lines, joins, doubts, marks };
 }
 
+/**
+ * The user's words from request `k` of `total`, one for a title, where none of those around it has them: rules and tools
+ * that take all the room of a recording leave the question out of the request that asked it.
+ */
+export async function wordsOfTitle(
+  k: number,
+  rec: RawRecord,
+  total: number,
+  replays: Replays,
+): Promise<RawPart | null> {
+  const words = titledWords(rec);
+  if (!words) return null;
+  const start = words.text.slice(0, TOLD_CHARS);
+  for (let n = Math.max(0, k - TITLE_NEAR); n <= Math.min(total - 1, k + TITLE_NEAR); n++) {
+    const near = n === k ? null : await replays.record(n);
+    if (near && !isAside(near) && near.parts.some((p) => !p.output && p.role === "user" && p.text.includes(start)))
+      return null;
+  }
+  return words;
+}
+
 export interface RecordedPage {
   parts: SessionPart[];
   turns: SessionTurn[];
   start: number;
   next: number | null;
   total: number;
+  /** The request made at the time asked for. */
+  hit?: number;
+}
+
+/** What to read of the recorded requests: those from a position on, those before one, or those from a time on. */
+export type RecordedWhat = { from: number } | { before: number } | { time: number };
+
+/** The last of the requests made by `time`, or the first. */
+function requestAt({ lines, joins }: AgentLines, time: number): number {
+  return Math.max(
+    0,
+    lines.findLastIndex((x, k) => (joins[k]?.time ?? x.time) <= time),
+  );
 }
 
 /**
@@ -305,28 +339,13 @@ export async function recordedPage(
     // here; the answer's size is kept by capPage.
     const charsOf = (p: PartShape, again: boolean): number =>
       Math.min(again || p.kind === "context" ? CONTEXT_CHARS : PART_CHARS, p.chars);
-    /**
-     * The user's words from request `k`, one for a title, where none of those around it has them: rules and tools that
-     * take all the room of a recording leave the question out of the request that asked it.
-     */
-    const onlyWords = async (k: number, rec: RawRecord): Promise<RawRecord | null> => {
-      const words = titledWords(rec);
-      if (!words) return null;
-      const start = words.text.slice(0, TOLD_CHARS);
-      for (let n = Math.max(0, k - TITLE_NEAR); n <= Math.min(total - 1, k + TITLE_NEAR); n++) {
-        const near = n === k ? null : await replays.record(n);
-        if (near && !isAside(near) && near.parts.some((p) => !p.output && p.role === "user" && p.text.includes(start)))
-          return null;
-      }
-      return { ...rec, parts: [words], shape: [{ kind: words.kind, chars: words.text.length, output: false }] };
-    };
     /** Reads request `k` for the page and gives its characters, without those that came with an earlier one. */
     const take = async (k: number): Promise<number> => {
       const read = await replays.record(k);
       if (read && isAside(read)) {
-        const rec = await onlyWords(k, read);
-        records.set(k, { rec, to: 0, words: true });
-        return rec?.shape[0].chars ?? 0;
+        const words = await wordsOfTitle(k, read, total, replays);
+        records.set(k, { rec: words && { ...read, parts: [words] }, to: 0, words: true });
+        return words?.text.length ?? 0;
       }
       const rec = read;
       const to = await replays.to(k, rec);
@@ -399,13 +418,16 @@ export async function readRecorded(
   id: string,
   turns: LedgerTurn[],
   agent: string,
-  from: number,
-  before: number | null,
+  what: RecordedWhat,
 ): Promise<RecordedPage | { error: string } | null> {
   try {
     if (!(await recordingOn(settingsFile))) return null;
     const lines = await agentLines(index, id, turns, agent, cache);
-    return lines.lines.length || lines.marks.length ? await recordedPage(lines, { from, before }) : null;
+    if (!lines.lines.length && !lines.marks.length) return null;
+    if ("before" in what) return await recordedPage(lines, { from: 0, before: what.before });
+    if ("from" in what) return await recordedPage(lines, { from: what.from, before: null });
+    const hit = requestAt(lines, what.time);
+    return { ...(await recordedPage(lines, { from: hit, before: null })), hit };
   } catch (e) {
     return { error: safeErrorMessage(e) };
   }
