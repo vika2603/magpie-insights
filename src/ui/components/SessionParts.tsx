@@ -29,6 +29,7 @@ import {
   jsonOf,
   LONG_CHARS,
   laidInput,
+  laidResult,
   marksIn,
   type Row,
   type Run,
@@ -398,10 +399,7 @@ function Answer({ part, ended, onLoad }: { part: SessionPart; ended: boolean; on
 /** What a tool answered: its words, and the pictures among it. */
 function Answered({ part, more = [], onLoad }: { part: SessionPart; more?: string[]; onLoad: (ref: string) => void }) {
   const pictures = [...(part.pictures ?? []), ...more];
-  const text = useMemo(() => {
-    const json = jsonOf(part.text);
-    return json ? JSON.stringify(json, null, 2) : part.text;
-  }, [part.text]);
+  const text = useMemo(() => laidResult(part.text), [part.text]);
   return (
     <>
       {!(pictures.length && ONLY_IMAGES.test(part.text)) && <pre className="sp-pre">{text || t("(empty)")}</pre>}

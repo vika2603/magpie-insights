@@ -11,6 +11,7 @@ import {
   foldRuns,
   jsonOf,
   laidInput,
+  laidResult,
   lastSaid,
   marksIn,
   showsPlace,
@@ -212,6 +213,39 @@ test("session rows: a tool's input shows its values with their own lines, also o
   assert.equal(laidInput('{"command":"ls a\\'), "ls a");
   assert.equal(laidInput('{"command":"ls a\\\\'), "ls a\\");
   for (const as of ["*** Begin Patch\n+a", "[1, 2]", "{}", ""]) assert.equal(laidInput(as), as);
+});
+
+test("session rows: a tool's answer in JSON shows its texts with their own lines, and what is no such JSON as it is", () => {
+  const ran = { exit_code: 0, output: 'one\n"two"' };
+  const head = "Script completed\nWall time 0.2 seconds\nOutput:";
+  assert.equal(laidResult(JSON.stringify(ran)), 'exit_code: 0\noutput:\none\n"two"');
+  assert.equal(laidResult(`${head}\n\n${JSON.stringify(ran)}`), `${head}\nexit_code: 0\noutput:\none\n"two"`);
+  const two = `${JSON.stringify(ran)}\n${JSON.stringify({ exit_code: 1 })}\ndone`;
+  assert.equal(laidResult(`${head}\n${two}`), `${head}\nexit_code: 0\noutput:\none\n"two"\n{"exit_code":1}\ndone`);
+  const cut = JSON.stringify({ output: "one\ntwo\nthree" }).slice(0, -4);
+  assert.equal(laidResult(`${head}\n${cut}`), `${head}\noutput:\none\ntwo\nthr`);
+  assert.equal(laidResult(JSON.stringify([{ type: "text", text: "a\nb" }])), "type: text\ntext:\na\nb");
+  assert.equal(laidResult('{"a":[1,2]}'), JSON.stringify({ a: [1, 2] }, null, 2));
+  const long = '{"id":12345678901234567890,"text":"a\\nb"}';
+  for (const as of [long, '{"a":1}\n{"a":2}', "{ return x;\n}", "[1] a\n[2] b", "a\\nb", ""])
+    assert.equal(laidResult(as), as);
+});
+
+test("session rows: the line of a script is what it runs, without the names of what it keeps", () => {
+  const lineOf = (code) => toolSummary(JSON.stringify({ input: code }));
+  assert.equal(lineOf('text(await tools.exec_command({cmd:"git  status\\nls",yield_time_ms:1000}))'), "git status ls");
+  assert.equal(
+    lineOf('const a = "x"; await tools.exec_command({"cmd": `ls`}); tools.exec_command({cmd:\'pwd\'})'),
+    "ls · pwd",
+  );
+  assert.equal(
+    lineOf('await eval(load("sh"))(7,0);\nawait eval(load("run"))("pnpm test \\"a\\"", 20)'),
+    'pnpm test "a"',
+  );
+  assert.equal(lineOf('store("dir", "/tmp/a"); await eval(load("sh"))(String.raw`ls`)'), "/tmp/a · ls");
+  const waits = 'text(await tools.write_stdin({session_id:3,chars:""}))';
+  assert.equal(lineOf(waits), waits);
+  assert.equal(lineOf('const cmd = "no script of tools"'), 'const cmd = "no script of tools"');
 });
 
 test("a find looks for each word, and for words in quotes side by side, in any case", () => {

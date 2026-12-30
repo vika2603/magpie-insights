@@ -325,16 +325,16 @@ export function toolsOf(steps: readonly Row[]): { name: string; n: number }[] {
 
 const TOOL_KEYS = ["command", "cmd", "file_path", "path", "pattern", "query", "url", "description", "prompt", "skill"];
 
-/** A tool call's input in a line: its first telling value, or the input itself, shortened. */
 /** JSON in a fence of its own, as a model may give what it was asked to give plain. */
 const FENCED = /^\s*```(?:json)?\s*\n([\s\S]*?)\n?\s*```\s*$/;
-/** A number of more digits than one read from JSON keeps. */
-const LONG_NUMBER = /[:,[\s]-?\d{16,}/;
+/** Whether JSON has a number of more digits than one read from it keeps. */
+const hasLongNumber = (json: string): boolean =>
+  /[:,[\s]-?\d{16,}/.test(json.replace(/"[^"\\]*(?:\\[\s\S][^"\\]*)*"/g, '""'));
 
 /** The object or list a text is, as JSON and nothing else; null for any other text, and for one with nothing in it. */
 export function jsonOf(text: string): object | null {
   const body = FENCED.exec(text)?.[1] ?? text;
-  if (!/^\s*[[{]/.test(body) || LONG_NUMBER.test(body)) return null;
+  if (!/^\s*[[{]/.test(body) || hasLongNumber(body)) return null;
   try {
     const v: object = JSON.parse(body);
     return Object.keys(v).length ? v : null;
@@ -346,34 +346,113 @@ export function jsonOf(text: string): object | null {
 /** Whether a text cut short looks like the start of JSON. */
 export const startsJson = (text: string): boolean => /^\s*(?:```(?:json)?\s*)?[[{]\s*["{[]/.test(text);
 
-/** The object a tool's input is, one cut short up to where it ends; null for any other. */
-function givenTo(input: string): Record<string, unknown> | null {
+/** The object or list that JSON is, one cut short up to where it ends; null for any other text. */
+function readJson(json: string): object | null {
+  if (!/^\s*[[{]/.test(json) || hasLongNumber(json)) return null;
   // A text is mostly cut within its last value, maybe within an escape of it.
-  const open = input.replace(/(?<!\\)((?:\\\\)*)\\(?:u[\da-f]{0,3})?$/i, "$1");
+  const open = json.replace(/(?<!\\)((?:\\\\)*)\\(?:u[\da-f]{0,3})?$/i, "$1");
   for (const end of ["", '"}', "}"])
     try {
-      const v: unknown = JSON.parse(end ? open + end : input);
-      return isRecord(v) ? v : null;
+      return JSON.parse(end ? open + end : json);
     } catch {}
   return null;
+}
+
+/** A value to be read: a text as it is, and JSON with texts of several lines in it as its values under their names. */
+function laid(value: unknown): string {
+  if (typeof value === "string") return value;
+  const json = JSON.stringify(value, null, 2);
+  if (typeof value !== "object" || value === null || !json.includes("\\n")) return json;
+  return Array.isArray(value) ? value.map(laid).join("\n\n") : laidFields(value);
+}
+
+function laidFields(of: object): string {
+  const shown = Object.entries(of).map(([name, v]) => {
+    const value = laid(v);
+    const ownLines = value.includes("\n") && (typeof v === "string" || JSON.stringify(v).includes("\\n"));
+    return ownLines ? `${name}:\n${value.trimEnd()}\n` : `${name}: ${value}`;
+  });
+  return shown.join("\n").trimEnd();
 }
 
 /** A tool's input to be read: each value as it is under its name, with its own lines, and one alone without. */
 export function laidInput(input: string): string {
   const text = textInput(input);
-  const given = Object.entries(givenTo(text) ?? {});
-  if (!given.length) return text;
-  const shown = given.map(([name, v]) => {
-    const value = typeof v === "string" ? v : JSON.stringify(v, null, 2);
-    if (given.length === 1 && typeof v === "string") return value;
-    return value.includes("\n") && typeof v === "string" ? `${name}:\n${value.trimEnd()}\n` : `${name}: ${value}`;
-  });
-  return shown.join("\n").trimEnd();
+  const given = readJson(text);
+  if (!given || Array.isArray(given)) return text;
+  const values: unknown[] = Object.values(given);
+  if (values.length === 1 && typeof values[0] === "string") return values[0].trimEnd();
+  return laidFields(given) || text;
 }
 
+/** Where the object or list that a text begins with ends; the text's end for one cut short. */
+function jsonEnd(text: string): number {
+  let depth = 0;
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === "\\") i++;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === "{" || c === "[") depth++;
+    else if ((c === "}" || c === "]") && --depth === 0) return i + 1;
+  }
+  return text.length;
+}
+
+/** What Codex puts before the output of a script. */
+const SCRIPT_HEAD = /^Script [^\n]*\n(?:[^\n]*\n){0,3}?Output:\s*/;
+
+/** A tool's answer to be read: the JSON in it laid out, also where a script gave one after another. */
+export function laidResult(answer: string): string {
+  const head = SCRIPT_HEAD.exec(answer)?.[0] ?? "";
+  const shown = [head.trimEnd()];
+  let rest = answer.slice(head.length);
+  const whole = jsonOf(rest);
+  if (whole) return [...shown, laid(whole)].filter(Boolean).join("\n");
+  let split = false;
+  while (/^\s*[[{]/.test(rest)) {
+    rest = rest.trimStart();
+    const json = rest.slice(0, jsonEnd(rest));
+    const value = readJson(json);
+    if (!value) break;
+    const lines = json.includes("\\n");
+    split ||= lines;
+    shown.push(lines ? laid(value) : json);
+    rest = rest.slice(json.length);
+  }
+  return split ? [...shown, rest.trim()].filter(Boolean).join("\n") : answer;
+}
+
+/** A text in a script, after what tells a command and the name of something the script keeps from other texts. */
+const SCRIPT_TEXT =
+  /(?:\b(?<kept>load|store)\(\s*|"?\b(?<cmd>cmd)"?\s*:\s*)?(?:String\.raw)?(?<quoted>"[^"\\]*(?:\\[\s\S][^"\\]*)*"|'[^'\\]*(?:\\[\s\S][^'\\]*)*'|`[^`\\]*(?:\\[\s\S][^`\\]*)*`)/g;
+
+/** What a script of Codex's gives its tools: the commands, or else its other texts; "" for any other text. */
+function scriptGives(code: string): string {
+  if (!/\btools\.\w+\(|\beval\(load\(/.test(code)) return "";
+  const texts = [...code.matchAll(SCRIPT_TEXT)].flatMap(({ groups }) => (groups && !groups.kept ? [groups] : []));
+  const cmds = texts.filter((x) => x.cmd);
+  return (cmds.length ? cmds : texts)
+    .map(({ quoted }) => {
+      const text = quoted.slice(1, -1).replace(/\\[nrt]/g, " ");
+      return text.replace(/\\([\s\S])/g, "$1").trim();
+    })
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function shortLine(text: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > 140 ? `${line.slice(0, 139)}…` : line;
+}
+
+/** A tool call's input in a line: its first telling value, or the input itself, shortened. */
 export function toolSummary(input: string): string {
   const given = textInput(input);
-  let line = "";
+  let line = scriptGives(given);
+  if (line) return shortLine(line);
   try {
     const v: unknown = JSON.parse(given);
     if (isRecord(v)) {
@@ -385,6 +464,5 @@ export function toolSummary(input: string): string {
     const m = new RegExp(`"(?:${TOOL_KEYS.join("|")})"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`).exec(given);
     line = m ? m[1].replace(/\\n/g, " ").replace(/\\(.)/g, "$1") : given;
   }
-  line = line.replace(/\s+/g, " ").trim();
-  return line.length > 140 ? `${line.slice(0, 139)}…` : line;
+  return shortLine(line);
 }
