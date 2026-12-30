@@ -13,33 +13,29 @@ const CHUNK = 1 << 20;
  * is slow to give back the memory of many: a chunk is valid until the next is asked for.
  */
 export async function* chunksOf(file: string, from = 0): AsyncGenerator<Buffer> {
-  const fh = await fsp.open(file, "r");
-  try {
-    const buf = Buffer.allocUnsafe(CHUNK);
-    let { bytesRead } = await fh.read(buf, 0, CHUNK, 0);
-    if (bytesRead >= 4 && buf.readUInt32LE(0) === ZSTD) {
-      const raw = fs.createReadStream(file, { highWaterMark: CHUNK });
-      const unpacked = zlib.createZstdDecompress();
-      // A stream's error ends the loop over what it feeds only when it is passed on.
-      raw.on("error", (e) => unpacked.destroy(e));
-      try {
-        let left = from;
-        for await (const chunk of raw.pipe(unpacked) as AsyncIterable<Buffer>) {
-          if (left < chunk.length) yield chunk.subarray(left);
-          left = Math.max(0, left - chunk.length);
-        }
-      } finally {
-        raw.destroy();
+  await using fh = await fsp.open(file, "r");
+  const buf = Buffer.allocUnsafe(CHUNK);
+  let { bytesRead } = await fh.read(buf, 0, CHUNK, 0);
+  if (bytesRead >= 4 && buf.readUInt32LE(0) === ZSTD) {
+    const raw = fs.createReadStream(file, { highWaterMark: CHUNK });
+    const unpacked = zlib.createZstdDecompress();
+    // A stream's error ends the loop over what it feeds only when it is passed on.
+    raw.on("error", (e) => unpacked.destroy(e));
+    try {
+      let left = from;
+      for await (const chunk of raw.pipe(unpacked) as AsyncIterable<Buffer>) {
+        if (left < chunk.length) yield chunk.subarray(left);
+        left = Math.max(0, left - chunk.length);
       }
-      return;
+    } finally {
+      raw.destroy();
     }
-    if (from) ({ bytesRead } = await fh.read(buf, 0, CHUNK, from));
-    for (let at = from; bytesRead > 0; { bytesRead } = await fh.read(buf, 0, CHUNK, at)) {
-      at += bytesRead;
-      yield buf.subarray(0, bytesRead);
-    }
-  } finally {
-    await fh.close();
+    return;
+  }
+  if (from) ({ bytesRead } = await fh.read(buf, 0, CHUNK, from));
+  for (let at = from; bytesRead > 0; { bytesRead } = await fh.read(buf, 0, CHUNK, at)) {
+    at += bytesRead;
+    yield buf.subarray(0, bytesRead);
   }
 }
 

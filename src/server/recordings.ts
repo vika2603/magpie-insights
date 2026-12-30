@@ -160,26 +160,20 @@ export class RecordingIndex {
       this.files.set(file, idx);
       return idx;
     }
-    let fh: fsp.FileHandle;
-    try {
-      fh = await fsp.open(file, "r");
-    } catch {
+    await using fh = await fsp.open(file, "r").catch(() => null);
+    if (!fh) {
       this.forget(file);
       return null;
     }
-    try {
-      // A file only grows while it is recorded: a larger one is read on from the last whole line, as long as that
-      // line still ends there. Anything else is read again from the start.
-      if (idx && (st.size <= idx.size || !(await endsLine(fh, idx.end)))) idx = undefined;
-      // Out of the index while it is read, so that files dropped meanwhile for other files' lines count right.
-      this.forget(file);
-      idx ??= { size: 0, mtimeMs: 0, end: 0, sessions: new Map(), lines: 0 };
-      await this.scan(fh, idx, st.size);
-      idx.size = st.size;
-      idx.mtimeMs = st.mtimeMs;
-    } finally {
-      await fh.close();
-    }
+    // A file only grows while it is recorded: a larger one is read on from the last whole line, as long as that
+    // line still ends there. Anything else is read again from the start.
+    if (idx && (st.size <= idx.size || !(await endsLine(fh, idx.end)))) idx = undefined;
+    // Out of the index while it is read, so that files dropped meanwhile for other files' lines count right.
+    this.forget(file);
+    idx ??= { size: 0, mtimeMs: 0, end: 0, sessions: new Map(), lines: 0 };
+    await this.scan(fh, idx, st.size);
+    idx.size = st.size;
+    idx.mtimeMs = st.mtimeMs;
     this.files.set(file, idx);
     this.lines += idx.lines;
     for (const [name, old] of this.files) {

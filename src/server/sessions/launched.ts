@@ -77,23 +77,19 @@ export function createLaunches(o: LaunchesOptions): Launches {
     const named = await filesOf(id, start);
     if (!named.length) return "";
     const lines = await o.index.linesIn(start.t - BEFORE_MS, start.t + AHEAD_MS, INDEX_AGE_MS);
-    const reader = new LineReader();
-    try {
-      for (const line of lines.reverse()) {
-        if (line.session === id) continue;
-        const rec = await reader.record(line);
-        const called = (rec?.parts ?? []).filter((p) => p.output && p.kind === "tool_use").map((p) => p.text);
-        const shared = named.filter((f) => called.some((c) => c.includes(f)));
-        if (!shared.length) continue;
-        const other = startsOf(o.ledger(), "session", [line.session]).get(line.session);
-        if (other?.key !== start.key) continue;
-        const its = await filesOf(line.session, other);
-        if (!shared.every((f) => its.includes(f))) return line.session;
-        const parent = found.get(line.session);
-        if (parent) return parent;
-      }
-    } finally {
-      await reader.close();
+    await using reader = new LineReader();
+    for (const line of lines.reverse()) {
+      if (line.session === id) continue;
+      const rec = await reader.record(line);
+      const called = (rec?.parts ?? []).filter((p) => p.output && p.kind === "tool_use").map((p) => p.text);
+      const shared = named.filter((f) => called.some((c) => c.includes(f)));
+      if (!shared.length) continue;
+      const other = startsOf(o.ledger(), "session", [line.session]).get(line.session);
+      if (other?.key !== start.key) continue;
+      const its = await filesOf(line.session, other);
+      if (!shared.every((f) => its.includes(f))) return line.session;
+      const parent = found.get(line.session);
+      if (parent) return parent;
     }
     return "";
   };

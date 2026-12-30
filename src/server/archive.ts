@@ -49,14 +49,10 @@ async function filesOf(dir: string, from: number, to: number, near: number): Pro
 }
 
 async function routeOf(file: string): Promise<number> {
-  const fh = await fsp.open(file).catch(() => null);
+  await using fh = await fsp.open(file).catch(() => null);
   if (!fh) return 0;
-  try {
-    const { buffer, bytesRead } = await fh.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
-    return Number(/"route":\s*(\d+)/.exec(buffer.toString("utf8", 0, bytesRead))?.[1] ?? 0);
-  } finally {
-    await fh.close();
-  }
+  const { buffer, bytesRead } = await fh.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
+  return Number(/"route":\s*(\d+)/.exec(buffer.toString("utf8", 0, bytesRead))?.[1] ?? 0);
 }
 
 /** Files whose starts are read for one map of the archive, the newest first, and routes remembered of files read. */

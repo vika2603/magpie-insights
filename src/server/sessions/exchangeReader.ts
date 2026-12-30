@@ -106,17 +106,14 @@ export function createExchangeReader(o: ExchangeReaderOptions): (r: NamedRequest
   };
 
   const fromRecording = async (id: string, x: LedgerTurn): Promise<RequestExchange | null> => {
-    const r = await o.recorded(id);
-    if ("why" in r) return null;
-    try {
-      const k = r.requests.findIndex((q) => q.turn?.at === x.at && q.turn.time === x.time);
-      const rec = k < 0 ? null : await r.read(k);
-      if (!rec) return null;
-      const side = (output: boolean) => r.parts(rec, k, { limit: FULL_CHARS, skip: (raw) => raw.output !== output });
-      return { from: "recording", added: side(false), answer: side(true) };
-    } finally {
-      await r.close();
-    }
+    const opened = await o.recorded(id);
+    if ("why" in opened) return null;
+    await using r = opened;
+    const k = r.requests.findIndex((q) => q.turn?.at === x.at && q.turn.time === x.time);
+    const rec = k < 0 ? null : await r.read(k);
+    if (!rec) return null;
+    const side = (output: boolean) => r.parts(rec, k, { limit: FULL_CHARS, skip: (raw) => raw.output !== output });
+    return { from: "recording", added: side(false), answer: side(true) };
   };
 
   return async ({ session, route, time, ms }) => {

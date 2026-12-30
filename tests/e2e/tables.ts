@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type before, test } from "node:test";
+import { test } from "node:test";
 import type { AccountRecord, RawRequestRow } from "../../src/server/magpie.ts";
 import { BC, DARK_TK, LIGHT_TK, makeMockRows } from "./fixtures.ts";
 import {

@@ -2,6 +2,13 @@
   "compilerOptions": {
     "target": "ES2022",
     "strict": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noUncheckedSideEffectImports": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "allowUnreachableCode": false,
     "noEmit": true,
     "skipLibCheck": true,
     "isolatedModules": true,

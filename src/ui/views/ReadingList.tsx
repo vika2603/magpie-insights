@@ -96,7 +96,7 @@ function useOpenRow(openKey: string, onGo: ReadingProps["onGo"]) {
     const left = leftRef.current;
     if (!openKey) {
       leftRef.current = null;
-      if (!was) return;
+      if (!was) return undefined;
       // Before the next frame is drawn, and after the page's own restore, which it takes over.
       const frame = requestAnimationFrame(() => {
         stopRestore();
@@ -111,14 +111,15 @@ function useOpenRow(openKey: string, onGo: ReadingProps["onGo"]) {
     const list = listRef.current;
     if (!list?.offsetWidth) {
       if (was !== openKey && left) paneRef.current?.focus({ preventScroll: true });
-      return;
+      return undefined;
     }
-    if (!row) return;
+    if (!row) return undefined;
     if (!was && left) list.scrollTop += row.getBoundingClientRect().top - left.rowTop;
     row.scrollIntoView({ block: was || left ? "nearest" : "center" });
     const active = document.activeElement;
     if (insideRef.current) paneRef.current?.focus({ preventScroll: true });
     else if (left && (active === document.body || list.contains(active))) row.focus({ preventScroll: true });
+    return undefined;
   }, [openKey]);
 
   return { listRef, paneRef, open };

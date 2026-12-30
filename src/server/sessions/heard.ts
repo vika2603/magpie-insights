@@ -129,57 +129,53 @@ export class HeardQuestions {
     this.kept.set(id, known);
     for (const old of [...this.kept.keys()].slice(0, Math.max(0, this.kept.size - KEPT_SESSIONS)))
       this.kept.delete(old);
-    const reader = new LineReader();
-    try {
-      const first: FirstSent = new Map();
-      const replays = new Replays((k) => reader.record(lines[k]), { first, timeOf: (k) => lines[k].time });
-      const told: (Told | null)[] = [];
-      const again = new Map<number, number>();
-      const replies = new Map<number, string>();
-      /** The question without words that the model has said nothing after yet. */
-      let unanswered = -1;
-      let ended = false;
-      /** The question the agent is at work on. */
-      let open = "";
-      /** What the model said last. */
-      let before = "";
-      let copy: Held | null | undefined;
-      for (const [k, line] of lines.entries()) {
-        const key = `${line.file}:${line.start}`;
-        let note = known.get(key);
-        if (!note) {
-          note = await this.noteOf(k, lines.length, replays, first, ended ? joins[k] : undefined);
-          // The archive may have the words of the newest a moment later.
-          if (note.told?.text !== "" || k < lines.length - 1) known.set(key, note);
-        }
-        if (note.cut && !note.told?.text && note.said) {
-          if (copy === undefined)
-            copy = await this.later(
-              id,
-              joins.filter((x) => x !== null),
-            );
-          // It has what was sent while the model worked too, which begins no turn.
-          const words = copy?.asked.get(before, note.said[0]);
-          if (words !== undefined) note.told = words ? { index: -1, text: words } : null;
-        }
-        before = note.said?.[1] ?? before;
-        for (const x of note.starts) if (!first.has(x)) first.set(x, line.time);
-        const isAgain = Boolean(note.told?.text) && note.told?.text === open;
-        if (note.told && isAgain) again.set(k, note.told.index);
-        told.push(isAgain ? null : note.told);
-        if (note.told && !isAgain) unanswered = note.told.text ? -1 : k;
-        if (unanswered >= 0 && note.reply) {
-          replies.set(unanswered, note.reply);
-          unanswered = -1;
-        }
-        open = note.told?.text || open;
-        if (note.ends !== undefined) ended = note.ends;
-        if (note.ends) open = "";
+    await using reader = new LineReader();
+    const first: FirstSent = new Map();
+    const replays = new Replays((k) => reader.record(lines[k]), { first, timeOf: (k) => lines[k].time });
+    const told: (Told | null)[] = [];
+    const again = new Map<number, number>();
+    const replies = new Map<number, string>();
+    /** The question without words that the model has said nothing after yet. */
+    let unanswered = -1;
+    let ended = false;
+    /** The question the agent is at work on. */
+    let open = "";
+    /** What the model said last. */
+    let before = "";
+    let copy: Held | null | undefined;
+    for (const [k, line] of lines.entries()) {
+      const key = `${line.file}:${line.start}`;
+      let note = known.get(key);
+      if (!note) {
+        note = await this.noteOf(k, lines.length, replays, first, ended ? joins[k] : undefined);
+        // The archive may have the words of the newest a moment later.
+        if (note.told?.text !== "" || k < lines.length - 1) known.set(key, note);
       }
-      return { told, again, first, replies };
-    } finally {
-      await reader.close();
+      if (note.cut && !note.told?.text && note.said) {
+        if (copy === undefined)
+          copy = await this.later(
+            id,
+            joins.filter((x) => x !== null),
+          );
+        // It has what was sent while the model worked too, which begins no turn.
+        const words = copy?.asked.get(before, note.said[0]);
+        if (words !== undefined) note.told = words ? { index: -1, text: words } : null;
+      }
+      before = note.said?.[1] ?? before;
+      for (const x of note.starts) if (!first.has(x)) first.set(x, line.time);
+      const isAgain = Boolean(note.told?.text) && note.told?.text === open;
+      if (note.told && isAgain) again.set(k, note.told.index);
+      told.push(isAgain ? null : note.told);
+      if (note.told && !isAgain) unanswered = note.told.text ? -1 : k;
+      if (unanswered >= 0 && note.reply) {
+        replies.set(unanswered, note.reply);
+        unanswered = -1;
+      }
+      open = note.told?.text || open;
+      if (note.ends !== undefined) ended = note.ends;
+      if (note.ends) open = "";
     }
+    return { told, again, first, replies };
   }
 
   /** Request `k` of `total`; `began` is its ledger row, if any, where the answer before it ended a turn. */

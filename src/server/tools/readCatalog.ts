@@ -93,8 +93,6 @@ async function cliLines(bin: string, args: string[]): Promise<{ lines: string[] 
   return { lines: r.stdout.split("\n").filter((l) => l.trim()) };
 }
 
-const _textOf = (r: { lines: string[] } | { err: string }): string => ("lines" in r ? r.lines.join("\n") : "");
-
 /** An address without its user information, query or fragment, which may hold credentials. */
 export function safeUrl(v: string): string {
   try {

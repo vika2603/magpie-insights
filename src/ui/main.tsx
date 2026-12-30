@@ -29,13 +29,13 @@ import { playEntrance } from "./entrance";
 import { applyThemeFromQuery } from "./theme";
 
 class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: string }> {
-  state = { error: "" };
+  override state = { error: "" };
 
   static getDerivedStateFromError(err: unknown) {
     return { error: err instanceof Error ? err.message : String(err || t("Render error")) };
   }
 
-  render() {
+  override render() {
     if (this.state.error) {
       return (
         <div style={{ padding: 24, maxWidth: 520, margin: "40px auto", fontSize: 13 }}>

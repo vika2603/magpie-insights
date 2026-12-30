@@ -738,94 +738,87 @@ async function signals(ctx: ToolContext, id: string, names: AccountNames): Promi
   const turns = sessionTurns(ctx.ledger, id);
   if (!turns.length) return { error: t(UNREADABLE.no_session) };
   const opened = await openRecorded(ctx, id);
-  let rs: RecordedSession | null = null;
   let unavailable = "";
   if ("error" in opened) unavailable = opened.error;
   else if ("why" in opened) unavailable = UNREADABLE[opened.why];
-  else rs = opened;
-  try {
-    const recordedOf = new Map<number, number>();
-    rs?.requests.forEach((r, k) => {
-      if (r.turn) recordedOf.set(r.turn.at, k);
-    });
-    const item = (x: LedgerTurn) => turnItem(x, names, recordedOf.get(x.at));
-    const refused = turns.filter((x) => x.cause === "refused");
-    const suspended = turns.filter((x) => x.cause === "blocked");
-    const refusalStops = turns.filter((x) => isRefusalStop(x.stop));
-    const causes = new Map<string, { requests: number; triesHandedOn: number }>();
-    for (const x of turns) {
-      if (!x.cause) continue;
-      const label = CAUSES[x.cause].label;
-      const c = causes.get(label) || { requests: 0, triesHandedOn: 0 };
-      if (x.handedOn) c.triesHandedOn++;
-      else c.requests++;
-      causes.set(label, c);
-    }
-    const stops: Record<string, number> = {};
-    for (const x of turns) if (x.stop) stops[x.stop] = (stops[x.stop] || 0) + 1;
-
-    let recording: Record<string, unknown> = { unavailable };
-    const recorded: { request: number; t: string; model: string; stop: string }[] = [];
-    // Refusal stops the recording notes for a request whose ledger row does not.
-    let recordedOnly = 0;
-    if (rs) {
-      const n = Math.min(rs.requests.length, STOP_REQUESTS);
-      let noted = 0;
-      for (let k = 0; k < n; k += STOP_BATCH) {
-        const batch = await Promise.all(
-          Array.from({ length: Math.min(STOP_BATCH, n - k) }, (_, j) => (rs as RecordedSession).stop(k + j)),
-        );
-        batch.forEach((stop, j) => {
-          if (stop) noted++;
-          if (!isRefusalStop(stop)) return;
-          const r = (rs as RecordedSession).requests[k + j];
-          if (!r.turn || !isRefusalStop(r.turn.stop)) recordedOnly++;
-          recorded.push({
-            request: k + j,
-            t: r.turn ? r.turn.t : localStamp(r.time, ctx.ledger.clock),
-            model: r.turn?.model || r.model,
-            stop,
-          });
-        });
-      }
-      recording = { requests: rs.requests.length, stopReasonsChecked: n, stopReasonsNoted: noted };
-    }
-    const out: SignalsResult = {
-      mode: "signals",
-      session: {
-        id,
-        requests: turns.filter((x) => !x.handedOn && x.kind !== "rejected").length,
-        first: turns[0].t,
-        last: turns[turns.length - 1].t,
-        keys: counted(turns.map((x) => x.keyName)),
-        agents: counted(turns.map((x) => x.agentName || x.agent)),
-        models: counted(turns.map((x) => x.model || x.requested)),
-        accounts: counted(turns.map((x) => accountForAi(names, x.accountId, x.account))),
-      },
-      failuresByCause: [...causes].map(([cause, c]) => ({ cause, ...c })),
-      contentRefusalCount: refused.length,
-      contentRefusals: refused.slice(0, LIST_ITEMS).map(item),
-      accountSuspendedCount: suspended.length,
-      accountSuspended: suspended.slice(0, LIST_ITEMS).map(item),
-      stopReasons: stops,
-      refusalStopCount: refusalStops.length + recordedOnly,
-      refusalStops: refusalStops.slice(0, LIST_ITEMS).map(item),
-      recordedRefusalStops: recorded.slice(0, LIST_ITEMS),
-      recording,
-      note: `Content refusals are requests the provider's safety filter refused (cause "${CAUSES.refused.label}"). Requests that failed as "${CAUSES.badRequest.label}", such as a prompt too long for the model's context or an image it could not read, are not content signals: they count only in failuresByCause. refusalStops are from the ledger, recordedRefusalStops from the recording. recordedRequest is the request mode page and find read from.`,
-    };
-    for (const [key, n] of [
-      ["contentRefusals", refused.length],
-      ["accountSuspended", suspended.length],
-      ["refusalStops", refusalStops.length],
-      ["recordedRefusalStops", recorded.length],
-    ] as const)
-      if (n > LIST_ITEMS) out[`${key}LeftOut`] = n - LIST_ITEMS;
-    fitLists(out, ["contentRefusals", "accountSuspended", "refusalStops", "recordedRefusalStops"]);
-    return out;
-  } finally {
-    await rs?.close();
+  await using rs = "error" in opened || "why" in opened ? null : opened;
+  const recordedOf = new Map<number, number>();
+  rs?.requests.forEach((r, k) => {
+    if (r.turn) recordedOf.set(r.turn.at, k);
+  });
+  const item = (x: LedgerTurn) => turnItem(x, names, recordedOf.get(x.at));
+  const refused = turns.filter((x) => x.cause === "refused");
+  const suspended = turns.filter((x) => x.cause === "blocked");
+  const refusalStops = turns.filter((x) => isRefusalStop(x.stop));
+  const causes = new Map<string, { requests: number; triesHandedOn: number }>();
+  for (const x of turns) {
+    if (!x.cause) continue;
+    const label = CAUSES[x.cause].label;
+    const c = causes.get(label) || { requests: 0, triesHandedOn: 0 };
+    if (x.handedOn) c.triesHandedOn++;
+    else c.requests++;
+    causes.set(label, c);
   }
+  const stops: Record<string, number> = {};
+  for (const x of turns) if (x.stop) stops[x.stop] = (stops[x.stop] || 0) + 1;
+
+  let recording: Record<string, unknown> = { unavailable };
+  const recorded: { request: number; t: string; model: string; stop: string }[] = [];
+  // Refusal stops the recording notes for a request whose ledger row does not.
+  let recordedOnly = 0;
+  if (rs) {
+    const n = Math.min(rs.requests.length, STOP_REQUESTS);
+    let noted = 0;
+    for (let k = 0; k < n; k += STOP_BATCH) {
+      const batch = await Promise.all(Array.from({ length: Math.min(STOP_BATCH, n - k) }, (_, j) => rs.stop(k + j)));
+      batch.forEach((stop, j) => {
+        if (stop) noted++;
+        if (!isRefusalStop(stop)) return;
+        const r = rs.requests[k + j];
+        if (!r.turn || !isRefusalStop(r.turn.stop)) recordedOnly++;
+        recorded.push({
+          request: k + j,
+          t: r.turn ? r.turn.t : localStamp(r.time, ctx.ledger.clock),
+          model: r.turn?.model || r.model,
+          stop,
+        });
+      });
+    }
+    recording = { requests: rs.requests.length, stopReasonsChecked: n, stopReasonsNoted: noted };
+  }
+  const out: SignalsResult = {
+    mode: "signals",
+    session: {
+      id,
+      requests: turns.filter((x) => !x.handedOn && x.kind !== "rejected").length,
+      first: turns[0].t,
+      last: turns[turns.length - 1].t,
+      keys: counted(turns.map((x) => x.keyName)),
+      agents: counted(turns.map((x) => x.agentName || x.agent)),
+      models: counted(turns.map((x) => x.model || x.requested)),
+      accounts: counted(turns.map((x) => accountForAi(names, x.accountId, x.account))),
+    },
+    failuresByCause: [...causes].map(([cause, c]) => ({ cause, ...c })),
+    contentRefusalCount: refused.length,
+    contentRefusals: refused.slice(0, LIST_ITEMS).map(item),
+    accountSuspendedCount: suspended.length,
+    accountSuspended: suspended.slice(0, LIST_ITEMS).map(item),
+    stopReasons: stops,
+    refusalStopCount: refusalStops.length + recordedOnly,
+    refusalStops: refusalStops.slice(0, LIST_ITEMS).map(item),
+    recordedRefusalStops: recorded.slice(0, LIST_ITEMS),
+    recording,
+    note: `Content refusals are requests the provider's safety filter refused (cause "${CAUSES.refused.label}"). Requests that failed as "${CAUSES.badRequest.label}", such as a prompt too long for the model's context or an image it could not read, are not content signals: they count only in failuresByCause. refusalStops are from the ledger, recordedRefusalStops from the recording. recordedRequest is the request mode page and find read from.`,
+  };
+  for (const [key, n] of [
+    ["contentRefusals", refused.length],
+    ["accountSuspended", suspended.length],
+    ["refusalStops", refusalStops.length],
+    ["recordedRefusalStops", recorded.length],
+  ] as const)
+    if (n > LIST_ITEMS) out[`${key}LeftOut`] = n - LIST_ITEMS;
+  fitLists(out, ["contentRefusals", "accountSuspended", "refusalStops", "recordedRefusalStops"]);
+  return out;
 }
 
 /* ------------------------------ Suspension ------------------------------ */
@@ -1130,27 +1123,24 @@ export const SESSION_CONTENT_TOOL: ReadToolSpec<Result> = {
     const opened = await openRecorded(ctx, id);
     if ("error" in opened) return opened;
     if ("why" in opened) return { error: t(UNREADABLE[opened.why]) };
-    const c: Reading = { id, rs: opened, names, clock: ctx.ledger.clock };
-    try {
-      const total = opened.requests.length;
-      const start = ref ? ref.k : from;
-      if (start >= total)
-        return {
-          error: t(
-            "Request {n} is past the end: this session has {total} recorded {total:request|requests}, numbered from 0.",
-            {
-              n: start,
-              total,
-            },
-          ),
-        };
-      if (mode === "user_text") return await userText(c, start, ref?.i ?? 0);
-      if (mode === "find") return await find(c, words, from);
-      if (!ref) return await page(c, from);
-      return ref.on ? await partsFrom(c, ref.k, ref.i) : await onePart(c, ref.k, ref.i);
-    } finally {
-      await opened.close();
-    }
+    await using rs = opened;
+    const c: Reading = { id, rs, names, clock: ctx.ledger.clock };
+    const total = rs.requests.length;
+    const start = ref ? ref.k : from;
+    if (start >= total)
+      return {
+        error: t(
+          "Request {n} is past the end: this session has {total} recorded {total:request|requests}, numbered from 0.",
+          {
+            n: start,
+            total,
+          },
+        ),
+      };
+    if (mode === "user_text") return await userText(c, start, ref?.i ?? 0);
+    if (mode === "find") return await find(c, words, from);
+    if (!ref) return await page(c, from);
+    return ref.on ? await partsFrom(c, ref.k, ref.i) : await onePart(c, ref.k, ref.i);
   },
   // Its answers keep within ANSWER_CHARS by themselves; RESULT_CHARS would cut a page or a part short.
   fit: { max: HISTORY_CHARS },

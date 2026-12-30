@@ -26,7 +26,7 @@ const RECORDS_PAGE = 60;
 const KEEP_BYTES = 400_000;
 
 /** Reads recorded requests, keeping each file open while a page is read. */
-export class LineReader {
+export class LineReader implements AsyncDisposable {
   /** Each file opened once, however many reads ask for it at the same time. */
   private open = new Map<string, Promise<fsp.FileHandle>>();
 
@@ -66,7 +66,7 @@ export class LineReader {
     }
   }
 
-  async close(): Promise<void> {
+  async [Symbol.asyncDispose](): Promise<void> {
     await Promise.allSettled([...this.open.values()].map(async (opening) => (await opening).close()));
     this.open.clear();
   }
@@ -177,15 +177,11 @@ export async function joinedLines(
   const key = [all.length, last?.file, last?.end, turns.length, turns[turns.length - 1]?.time].join("\n");
   let known = cache.get(id);
   if (known?.key !== key) {
-    const reader = new LineReader();
-    try {
-      const { rows, uncertain } = await joinRecords(all, turns, async (k) =>
-        featuresOf(await reader.record(all[k], { keepBytes: 0 })),
-      );
-      known = { key, all, joined: rows.map((x) => x?.at ?? null), uncertain };
-    } finally {
-      await reader.close();
-    }
+    await using reader = new LineReader();
+    const { rows, uncertain } = await joinRecords(all, turns, async (k) =>
+      featuresOf(await reader.record(all[k], { keepBytes: 0 })),
+    );
+    known = { key, all, joined: rows.map((x) => x?.at ?? null), uncertain };
   }
   cache.delete(id);
   cache.set(id, known);
@@ -211,24 +207,20 @@ export async function readFirst(
   most: number,
   enough: (rec: RawRecord, k: number) => boolean,
 ): Promise<void> {
-  const reader = new LineReader();
-  try {
-    let own = lines.slice(0, FIRST_LINES);
-    const until = (own.at(-1)?.time ?? 0) + JOIN_LAG_MS;
-    const near = turns.filter((x) => x.time <= until);
-    if (subagent || near.some((x) => x.subagent)) {
-      const { rows } = await joinRecords(own, near, async (k) =>
-        featuresOf(await reader.record(own[k], { keepBytes: 0 })),
-      );
-      // One without a row yet may be any agent's.
-      own = own.filter((_, k) => rows[k]?.subagent === subagent);
-    }
-    for (const [k, line] of own.slice(0, most).entries()) {
-      const rec = await reader.record(line);
-      if (rec && enough(rec, k)) return;
-    }
-  } finally {
-    await reader.close();
+  await using reader = new LineReader();
+  let own = lines.slice(0, FIRST_LINES);
+  const until = (own.at(-1)?.time ?? 0) + JOIN_LAG_MS;
+  const near = turns.filter((x) => x.time <= until);
+  if (subagent || near.some((x) => x.subagent)) {
+    const { rows } = await joinRecords(own, near, async (k) =>
+      featuresOf(await reader.record(own[k], { keepBytes: 0 })),
+    );
+    // One without a row yet may be any agent's.
+    own = own.filter((_, k) => rows[k]?.subagent === subagent);
+  }
+  for (const [k, line] of own.slice(0, most).entries()) {
+    const rec = await reader.record(line);
+    if (rec && enough(rec, k)) return;
   }
 }
 
@@ -368,92 +360,88 @@ export async function recordedPage(
   { from, before }: { from: number; before: number | null },
   heard?: HeardSession,
 ): Promise<RecordedPage> {
-  const reader = new LineReader();
-  try {
-    const total = lines.length;
-    /** Each request of the page, and for one that asks for a title, what the user had said where it alone has that. */
-    const records = new Map<number, { rec: RawRecord | null; had: Set<number>; words?: true }>();
-    const known = heard && { first: heard.first, timeOf: (k: number) => lines[k].time };
-    const replays = new Replays((k) => reader.record(lines[k]), known);
-    let start: number;
-    let end: number;
-    // A context or a reminder is mostly the one before it again, which the page leaves out, so it counts for little
-    // here; the answer's size is kept by capPage.
-    const charsOf = (p: PartShape, again: boolean): number =>
-      Math.min(again || p.kind === "context" ? CONTEXT_CHARS : PART_CHARS, p.chars);
-    /** Reads request `k` for the page and gives its characters, without those that came with an earlier one. */
-    const take = async (k: number): Promise<number> => {
-      const read = await replays.record(k);
-      if (read && isAside(read)) {
-        const words = await wordsOfTitle(k, read, total, replays);
-        records.set(k, { rec: words && { ...read, parts: [words] }, had: new Set(), words: true });
-        return words?.text.length ?? 0;
-      }
-      const rec = read;
-      const had = await replays.had(k, rec);
-      records.set(k, { rec, had });
-      const reminders = new Set(rec?.parts.filter(isReminder).map((p) => p.index));
-      return (rec?.shape ?? []).reduce((sum, p, i) => {
-        const shown = p.output || p.kind === "context" || !had.has(i);
-        return shown ? sum + charsOf(p, reminders.has(i)) : sum;
-      }, 0);
-    };
-    if (before !== null) {
-      end = Math.min(Math.max(0, before), total);
-      start = end;
-      let chars = 0;
-      while (start > 0 && end - start < RECORDS_PAGE && (start === end || chars < PAGE_CHARS)) {
-        chars += await take(start - 1);
-        start--;
-      }
-    } else {
-      start = Math.min(Math.max(0, from), total);
-      end = start;
-      let chars = 0;
-      while (end < total && end - start < RECORDS_PAGE && (end === start || chars < PAGE_CHARS)) {
-        chars += await take(end);
-        end++;
-      }
+  await using reader = new LineReader();
+  const total = lines.length;
+  /** Each request of the page, and for one that asks for a title, what the user had said where it alone has that. */
+  const records = new Map<number, { rec: RawRecord | null; had: Set<number>; words?: true }>();
+  const known = heard && { first: heard.first, timeOf: (k: number) => lines[k].time };
+  const replays = new Replays((k) => reader.record(lines[k]), known);
+  let start: number;
+  let end: number;
+  // A context or a reminder is mostly the one before it again, which the page leaves out, so it counts for little
+  // here; the answer's size is kept by capPage.
+  const charsOf = (p: PartShape, again: boolean): number =>
+    Math.min(again || p.kind === "context" ? CONTEXT_CHARS : PART_CHARS, p.chars);
+  /** Reads request `k` for the page and gives its characters, without those that came with an earlier one. */
+  const take = async (k: number): Promise<number> => {
+    const read = await replays.record(k);
+    if (read && isAside(read)) {
+      const words = await wordsOfTitle(k, read, total, replays);
+      records.set(k, { rec: words && { ...read, parts: [words] }, had: new Set(), words: true });
+      return words?.text.length ?? 0;
     }
-    // A context read whole is compared by its text; one cut, here or by the recorder, which cuts the same one at another
-    // length each time, by its whole length and its start.
-    const contextOf = (p: RawPart) => {
-      const rest = p.left + p.gone;
-      return rest ? `${p.text.length + rest}:${hashOf(p.text.slice(0, PART_CHARS))}` : p.text;
-    };
-    const lastContext = new Map<string, string>();
-    const reminders = new Set<string>();
-    const seenBefore = (raw: RawPart): boolean => {
-      if (isReminder(raw)) {
-        const text = contextOf(raw);
-        return reminders.has(text) || !reminders.add(text);
-      }
-      if (raw.kind !== "context") return false;
-      const text = contextOf(raw);
-      if (lastContext.get(raw.name) === text) return true;
-      lastContext.set(raw.name, text);
-      return false;
-    };
-    // Those just before the page tell what was given already; the last of them may be another thread's.
-    for (let k = Math.max(0, start - SEEN_BACK); k < start; k++)
-      for (const p of (await replays.record(k))?.parts ?? []) if (p.ok) seenBefore(p);
-    const marksAfter = (r: number) => marks.filter((m) => m.after === r).map((m) => m.part);
-    const parts: SessionPart[] = start === 0 ? marksAfter(-1) : [];
-    const joined: SessionTurn[] = [];
-    for (let r = start; r < end; r++) {
-      const turn = joins[r] ?? null;
-      if (turn) joined.push(doubts[r] ? { ...sent(turn), uncertain: true } : sent(turn));
-      const { rec, had, words } = records.get(r) ?? { rec: null, had: new Set() };
-      const skip = (raw: RawPart): boolean =>
-        seenBefore(raw) || (!isReminder(raw) && had.has(raw.index)) || heard?.again.get(r) === raw.index;
-      const told = heard?.told[r];
-      if (told) parts.push(...toldPart(r, told, turn));
-      parts.push(...recordParts(rec, r, words ? null : turn, { skip }), ...marksAfter(r));
+    const rec = read;
+    const had = await replays.had(k, rec);
+    records.set(k, { rec, had });
+    const reminders = new Set(rec?.parts.filter(isReminder).map((p) => p.index));
+    return (rec?.shape ?? []).reduce((sum, p, i) => {
+      const shown = p.output || p.kind === "context" || !had.has(i);
+      return shown ? sum + charsOf(p, reminders.has(i)) : sum;
+    }, 0);
+  };
+  if (before !== null) {
+    end = Math.min(Math.max(0, before), total);
+    start = end;
+    let chars = 0;
+    while (start > 0 && end - start < RECORDS_PAGE && (start === end || chars < PAGE_CHARS)) {
+      chars += await take(start - 1);
+      start--;
     }
-    return { parts, turns: joined, start, next: end < total ? end : null, total };
-  } finally {
-    await reader.close();
+  } else {
+    start = Math.min(Math.max(0, from), total);
+    end = start;
+    let chars = 0;
+    while (end < total && end - start < RECORDS_PAGE && (end === start || chars < PAGE_CHARS)) {
+      chars += await take(end);
+      end++;
+    }
   }
+  // A context read whole is compared by its text; one cut, here or by the recorder, which cuts the same one at another
+  // length each time, by its whole length and its start.
+  const contextOf = (p: RawPart) => {
+    const rest = p.left + p.gone;
+    return rest ? `${p.text.length + rest}:${hashOf(p.text.slice(0, PART_CHARS))}` : p.text;
+  };
+  const lastContext = new Map<string, string>();
+  const reminders = new Set<string>();
+  const seenBefore = (raw: RawPart): boolean => {
+    if (isReminder(raw)) {
+      const text = contextOf(raw);
+      return reminders.has(text) || !reminders.add(text);
+    }
+    if (raw.kind !== "context") return false;
+    const text = contextOf(raw);
+    if (lastContext.get(raw.name) === text) return true;
+    lastContext.set(raw.name, text);
+    return false;
+  };
+  // Those just before the page tell what was given already; the last of them may be another thread's.
+  for (let k = Math.max(0, start - SEEN_BACK); k < start; k++)
+    for (const p of (await replays.record(k))?.parts ?? []) if (p.ok) seenBefore(p);
+  const marksAfter = (r: number) => marks.filter((m) => m.after === r).map((m) => m.part);
+  const parts: SessionPart[] = start === 0 ? marksAfter(-1) : [];
+  const joined: SessionTurn[] = [];
+  for (let r = start; r < end; r++) {
+    const turn = joins[r] ?? null;
+    if (turn) joined.push(doubts[r] ? { ...sent(turn), uncertain: true } : sent(turn));
+    const { rec, had, words } = records.get(r) ?? { rec: null, had: new Set() };
+    const skip = (raw: RawPart): boolean =>
+      seenBefore(raw) || (!isReminder(raw) && had.has(raw.index)) || heard?.again.get(r) === raw.index;
+    const told = heard?.told[r];
+    if (told) parts.push(...toldPart(r, told, turn));
+    parts.push(...recordParts(rec, r, words ? null : turn, { skip }), ...marksAfter(r));
+  }
+  return { parts, turns: joined, start, next: end < total ? end : null, total };
 }
 
 /**
@@ -501,17 +489,13 @@ export async function recordedPart(
   const [r, k] = [Number(m[1]), Number(m[2])];
   const { lines, joins } = await agentLines(index, id, turns, agent, cache);
   if (r >= lines.length) return null;
-  const reader = new LineReader();
-  try {
-    const parts = m[3]
-      ? recordParts(await reader.record(lines[r], { from: k }), r, joins[r], { from: k })
-      : recordParts(await reader.record(lines[r], { only: k, keepChars: FULL_CHARS + MASK_MARGIN }), r, joins[r], {
-          from: k,
-          to: k + 1,
-          limit: FULL_CHARS,
-        });
-    return parts.length ? parts : null;
-  } finally {
-    await reader.close();
-  }
+  await using reader = new LineReader();
+  const parts = m[3]
+    ? recordParts(await reader.record(lines[r], { from: k }), r, joins[r], { from: k })
+    : recordParts(await reader.record(lines[r], { only: k, keepChars: FULL_CHARS + MASK_MARGIN }), r, joins[r], {
+        from: k,
+        to: k + 1,
+        limit: FULL_CHARS,
+      });
+  return parts.length ? parts : null;
 }

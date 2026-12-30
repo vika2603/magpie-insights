@@ -633,25 +633,21 @@ interface LogLine {
 
 /** A log's last LOG_SCAN_BYTES as lines, each with its time; a line without a stamp (a stack trace) has the one before's. */
 async function readLog(file: LogFile): Promise<{ lines: LogLine[]; partial: boolean }> {
-  const fh = await fs.promises.open(file.path, "r");
-  try {
-    const { size } = await fh.stat();
-    const start = Math.max(0, size - LOG_SCAN_BYTES);
-    const buf = Buffer.alloc(size - start);
-    await fh.read(buf, 0, buf.length, start);
-    let text = buf.toString("utf8");
-    if (start > 0) text = text.slice(text.indexOf("\n") + 1);
-    let at = 0;
-    const lines: LogLine[] = [];
-    for (const raw of text.split("\n")) {
-      if (!raw.trim()) continue;
-      at = stampOf(raw) ?? at;
-      if (at) lines.push({ t: at, text: raw, source: file.source });
-    }
-    return { lines, partial: start > 0 };
-  } finally {
-    await fh.close();
+  await using fh = await fs.promises.open(file.path, "r");
+  const { size } = await fh.stat();
+  const start = Math.max(0, size - LOG_SCAN_BYTES);
+  const buf = Buffer.alloc(size - start);
+  await fh.read(buf, 0, buf.length, start);
+  let text = buf.toString("utf8");
+  if (start > 0) text = text.slice(text.indexOf("\n") + 1);
+  let at = 0;
+  const lines: LogLine[] = [];
+  for (const raw of text.split("\n")) {
+    if (!raw.trim()) continue;
+    at = stampOf(raw) ?? at;
+    if (at) lines.push({ t: at, text: raw, source: file.source });
   }
+  return { lines, partial: start > 0 };
 }
 
 const TIME_UNITS: Record<string, number> = { m: 60000, h: HOUR, d: 24 * HOUR };

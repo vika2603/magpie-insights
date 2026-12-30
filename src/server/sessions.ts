@@ -159,7 +159,7 @@ export interface RecordedRequest {
  * through the session reader's index, joins and limits. `read` gives texts as recorded; `parts` and `page` mask and
  * cut them as the page does. Each part's ref is `<request>.<part>`, its request counted among all of them.
  */
-export interface RecordedSession {
+export interface RecordedSession extends AsyncDisposable {
   head: LedgerHead;
   requests: RecordedRequest[];
   /** Request `k` as read, its texts not masked; null when it cannot be read. */
@@ -179,8 +179,6 @@ export interface RecordedSession {
   page(from: number): Promise<RecordedPage>;
   /** The stop reason request `k` notes (recorded.ts readStop); "" when it notes none. */
   stop(k: number): Promise<string>;
-  /** Closes the files `read` opened. */
-  close(): Promise<void>;
 }
 
 /** Reads a session's conversation for the page (format=session), and its recordings for the AI's tool. */
@@ -347,7 +345,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
             { told: [], again: new Map(), first },
           ),
         stop: async (k) => (k >= 0 && k < all.length ? reader.stop(all[k]) : ""),
-        close: () => reader.close(),
+        [Symbol.asyncDispose]: () => reader[Symbol.asyncDispose](),
       };
     } catch (e) {
       return { why: "unread", error: safeErrorMessage(e) };
