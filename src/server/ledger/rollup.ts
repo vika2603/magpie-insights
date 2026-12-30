@@ -208,6 +208,8 @@ function addRow(s: Sums, tb: RowTable, i: number): void {
     }
   }
   s.queued += tb.queued[i];
+  s.decOut += tb.decOut[i];
+  s.decMs += tb.decMs[i];
   if (input + cr + cw > 0) s.contextN++;
   if (ms > 0) {
     s.ms += ms;
@@ -218,10 +220,6 @@ function addRow(s: Sums, tb: RowTable, i: number): void {
     s.ttft += ttft;
     s.ttftN++;
     s.ttftBuckets.push(tb.ttftBucket[i]);
-    if (ms > ttft && output > 0) {
-      s.decOut += output;
-      s.decMs += ms - ttft;
-    }
   }
   splitCost(cost);
   addSplit(s);
@@ -232,7 +230,21 @@ function addRow(s: Sums, tb: RowTable, i: number): void {
   if (input + cr + cw > s.maxIn) s.maxIn = input + cr + cw;
 }
 
-const SUMMED = ["in", "out", "cr", "cw", "reasoning", "upBytes", "upSys", "upTools", "ms", "ttft", "queued"] as const;
+const SUMMED = [
+  "in",
+  "out",
+  "cr",
+  "cw",
+  "reasoning",
+  "upBytes",
+  "upSys",
+  "upTools",
+  "ms",
+  "ttft",
+  "queued",
+  "decOut",
+  "decMs",
+] as const;
 
 /** Writes entry `s` over item w, whose other columns hold its first row's. */
 function writeEntry(tb: RowTable, w: number, s: Sums): void {
@@ -257,8 +269,6 @@ function writeEntry(tb: RowTable, w: number, s: Sums): void {
   r.msN.set(e, s.msN);
   r.ttftN.set(e, s.ttftN);
   r.upMeasured.set(e, s.upMeasured);
-  r.decOut.set(e, s.decOut);
-  r.decMs.set(e, s.decMs);
   r.maxCost[e] = s.maxCost;
   r.maxMs.set(e, s.maxMs);
   r.maxTtft.set(e, s.maxTtft);

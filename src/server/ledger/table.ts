@@ -15,6 +15,7 @@ import {
   BOOLS,
   callKey,
   canceledBy,
+  decodedIn,
   NUM_FIELDS,
   recordKey,
   STORED,
@@ -218,9 +219,6 @@ export class Rollups {
   ttftN = new EntryCol();
   /** Request bytes of rows whose overhead was measured. */
   upMeasured = new EntryCol();
-  /** Output tokens and ms after the first token, of rows with both a first token and output. */
-  decOut = new EntryCol();
-  decMs = new EntryCol();
   /** Largest value of a row by each value records sort by (rollup.ts RECORD_VALUES). */
   maxCost = new Float64Array(0);
   maxMs = new EntryCol();
@@ -263,8 +261,6 @@ export class Rollups {
       this.msN,
       this.ttftN,
       this.upMeasured,
-      this.decOut,
-      this.decMs,
       this.maxMs,
       this.maxTtft,
       this.maxCw,
@@ -334,6 +330,8 @@ export class RowTable {
   tries: NumArray = new Uint8Array(0);
   ms: NumArray = new Uint8Array(0);
   ttft: NumArray = new Uint8Array(0);
+  decOut: NumArray = new Uint8Array(0);
+  decMs: NumArray = new Uint8Array(0);
   queued: NumArray = new Uint8Array(0);
   priced = new Uint8Array(0);
   rejected = new Uint8Array(0);
@@ -614,10 +612,16 @@ export class RowTable {
   }
 
   /** Writes the rows of a segment at items at … at + n − 1, for which there is room; returns n. */
-  private putColumns(at: number, { n, strings, cols }: Columns): number {
+  private putColumns(at: number, c: Columns): number {
+    const { n, strings } = c;
     const end = at + n;
+    let { cols } = c;
+    if (!cols.decMs) {
+      const all = Array.from({ length: n }, (_, i) => decodedIn(c, i));
+      cols = { ...cols, decOut: all.map((x) => x.decOut), decMs: all.map((x) => x.decMs) };
+    }
     for (const f of NUM_FIELDS) {
-      const src = cols[f];
+      const src = cols[f] as ArrayLike<number>;
       let need = kindOf(this[f]);
       for (let i = 0; i < n && need < 3; i++) need = Math.max(need, kindFor(src[i]));
       // Items after `at` were moved past the new rows by insertColumns.

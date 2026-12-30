@@ -542,12 +542,12 @@ export class LedgerSync {
   }
 
   /**
-   * Reads again the recent days whose saved rows do not tell which model answered them (Ledger.servedUnknown), newest
-   * first and each as a task of its own, so that polls go on between them. Rows magpie no longer has stay as they are.
+   * Reads again the recent days whose saved rows lack what was not kept before (Ledger.lacking), newest first and each
+   * as a task of its own, so that polls go on between them. Rows magpie no longer has stay as they are.
    */
-  async fillServed(): Promise<void> {
+  async fillLacking(): Promise<void> {
     const l = this.ledger;
-    for (const day of l.servedUnknown.splice(0)) {
+    for (const day of l.lacking.splice(0)) {
       if (l.stopped) return;
       await this.queue(async () => {
         await this.refetchDay(day, false);
@@ -755,7 +755,7 @@ export class LedgerSync {
   start(): void {
     this.sweptAt = this.ledger.now();
     this.loadKeyNames();
-    void this.initial().then(() => this.fillServed());
+    void this.initial().then(() => this.fillLacking());
     this.timers.push(setInterval(() => this.tick(), POLL_MS));
     for (const t of this.timers) t.unref?.();
   }

@@ -65,6 +65,10 @@ export interface RawRequestRow {
   tries?: number;
   ms?: number;
   ttft_ms?: number;
+  /** Its first text and the first sign of its reasoning, and how long its answer's content took to come. */
+  first_text_ms?: number;
+  first_reasoning_ms?: number;
+  flow_ms?: number;
   queued_ms?: number;
 }
 

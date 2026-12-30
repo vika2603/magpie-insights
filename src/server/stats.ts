@@ -509,12 +509,12 @@ export function add(accs: readonly Acc[], tb: RowTable, i: number, n = accs.leng
   const relayed = tb.source.ids[i] === 0;
   const queued = relayed ? tb.queued[i] : 0;
   const retried = tb.tries[i] > 1;
-  // Timings count answered requests only: time to first token, total time, and output speed
-  // (tokens per second) after the first token.
+  // Timings count answered requests only: time to first token, total time and output speed.
   const answered = (flags & (CANCELED | FAILED)) === 0;
   const ms = tb.ms[i];
   const ttft = tb.ttft[i];
-  const decoding = ms > ttft && output > 0;
+  const decOut = tb.decOut[i];
+  const decMs = tb.decMs[i];
   for (let j = 0; j < n; j++) {
     const a = accs[j];
     a.tries++;
@@ -564,10 +564,8 @@ export function add(accs: readonly Acc[], tb: RowTable, i: number, n = accs.leng
     if (ttft > 0) {
       a.ttft += ttft;
       a.ttftN++;
-      if (decoding) {
-        a.decOut += output;
-        a.decMs += ms - ttft;
-      }
+      a.decOut += decOut;
+      a.decMs += decMs;
     }
   }
 }
@@ -602,8 +600,8 @@ function addEntry(accs: readonly Acc[], tb: RowTable, i: number, n: number): voi
   const msN = r.msN.a[e];
   const ttft = tb.ttft[i];
   const ttftN = r.ttftN.a[e];
-  const decOut = r.decOut.a[e];
-  const decMs = r.decMs.a[e];
+  const decOut = tb.decOut[i];
+  const decMs = tb.decMs[i];
   for (let j = 0; j < n; j++) {
     const a = accs[j];
     a.tries += count;

@@ -169,13 +169,12 @@ test("canceled is magpie's: its rule on status, error type and message, else its
     const buf = zlib.brotliDecompressSync(await fs.readFile(`${store}/${file}`));
     const headLen = buf.readUInt32LE(0);
     const head = JSON.parse(buf.subarray(4, 4 + headLen).toString("utf8"));
-    assert.deepEqual(head.cols.slice(-2), ["canceled", "served"]);
+    assert.deepEqual(head.cols.slice(-4), ["canceled", "served", "decOut", "decMs"]);
     delete head.cols;
     const oldHead = Buffer.from(JSON.stringify(head));
     const len = Buffer.alloc(4);
     len.writeUInt32LE(oldHead.length, 0);
-    // `canceled` and `served` are the last columns, one byte a row each.
-    const body = buf.subarray(4 + headLen, buf.length - 2 * rows.length);
+    const body = buf.subarray(4 + headLen, beforeLast(buf, 4 * rows.length));
     await fs.writeFile(`${store}/${file}`, zlib.brotliCompressSync(Buffer.concat([len, oldHead, body])));
     const third = new Ledger({ dir: store, source: "local", now: () => now, page: async () => ({ rows: [] }) });
     await third.restore();
@@ -187,19 +186,28 @@ test("canceled is magpie's: its rule on status, error type and message, else its
   });
 });
 
-/** Rewrites every saved segment of `store` as one from before `served` was kept, its last column. */
-async function dropServed(store, rowsOf) {
+/** Where the last `n` values of a segment begin: bytes of 128 and more go on into the next. */
+function beforeLast(buf, n) {
+  let at = buf.length;
+  for (let k = 0; k < n; k++) {
+    at--;
+    while (buf[at - 1] >= 128) at--;
+  }
+  return at;
+}
+
+/** Rewrites every saved segment of `store` as one from before its last columns were kept, `served` and those after it. */
+async function dropLater(store) {
   const zlib = await import("node:zlib");
   for (const file of (await fs.readdir(store)).filter((n) => n.endsWith(".seg"))) {
     const buf = zlib.brotliDecompressSync(await fs.readFile(`${store}/${file}`));
     const headLen = buf.readUInt32LE(0);
     const head = JSON.parse(buf.subarray(4, 4 + headLen).toString("utf8"));
-    assert.equal(head.cols.pop(), "served");
+    const dropped = head.cols.splice(head.cols.indexOf("served"));
     const old = Buffer.from(JSON.stringify(head));
     const len = Buffer.alloc(4);
     len.writeUInt32LE(old.length, 0);
-    // Few strings, so each row's is one byte.
-    const body = buf.subarray(4 + headLen, buf.length - rowsOf(head));
+    const body = buf.subarray(4 + headLen, beforeLast(buf, dropped.length * head.rows));
     await fs.writeFile(`${store}/${file}`, zlib.brotliCompressSync(Buffer.concat([len, old, body])));
   }
 }
@@ -216,7 +224,7 @@ test("the model that answered is kept where magpie says it is another, and read 
         // The newest version a name stands for is the model asked for.
         req(at("2026-12-18", 11), { route_id: 3, model: "x/jev-latest", served: "jev-4.5", swapped: true }),
       ],
-      "2026-12-10": [req(at("2026-12-10", 9), { route_id: 4, ...swapped })],
+      "2026-12-10": [req(at("2026-12-10", 9), { route_id: 4, ...swapped, first_reasoning_ms: 200 })],
       "2026-11-01": [req(at("2026-11-01", 9), { route_id: 5, ...swapped })],
     };
     // magpie no longer has this row of a day it still has.
@@ -239,20 +247,22 @@ test("the model that answered is kept where magpie says it is another, and read 
       return l;
     };
     const kept = await open();
-    assert.deepEqual([served(kept), kept.servedUnknown], [served(first), []]);
+    assert.deepEqual([served(kept), kept.lacking], [served(first), []]);
 
-    await dropServed(store, (head) => head.rows);
+    await dropLater(store);
     const old = await open();
-    assert.deepEqual(old.servedUnknown, ["2026-12-18", "2026-12-10"], "the recent days, newest first");
+    assert.deepEqual(old.lacking, ["2026-12-18", "2026-12-10"], "the recent days, newest first");
     assert.deepEqual(new Set(Object.values(served(old))), new Set(["?"]));
     old.markReady();
-    await old.sync.fillServed();
+    await old.sync.fillLacking();
     assert.deepEqual(asked, ["2026-12-18..2026-12-18", "2026-12-10..2026-12-10"]);
     const filled = await open();
     assert.deepEqual(Object.values(served(filled)).length, 6, "no row is lost");
     assert.deepEqual([served(filled)[1], served(filled)[2], served(filled)[4]], ["gpt", "", "gpt"]);
     assert.deepEqual([served(filled)[5], served(filled)[6]], ["?", "?"], "an older day, and a row magpie lacks");
-    assert.deepEqual(filled.servedUnknown, []);
+    const timed = (l) => l.records().find((r) => r.routeId === 4).decMs;
+    assert.deepEqual([timed(first), timed(old), timed(filled)], [1800, 1800, 1800]);
+    assert.deepEqual(filled.lacking, []);
   });
 });
 

@@ -1,6 +1,7 @@
 // The ledger's rows: the fields of a row, how a row of magpie's requests API becomes one, record ids,
 // and the column lists the row table and the saved copy share.
 import { SERVED_UNKNOWN } from "../../shared/constants.ts";
+import { type Decoded, decodeOf } from "../decode.ts";
 import type { RawRequestRow } from "../magpie.ts";
 import { maskKeys } from "../util.ts";
 
@@ -62,6 +63,9 @@ export interface RowRecord {
   ttft: number;
   /** Wait for a concurrency or rate slot of a key or account, ms. */
   queued: number;
+  /** Tokens written and the time they took, ms, by which its speed is told; 0 where it tells none (decode.ts). */
+  decOut: number;
+  decMs: number;
   /** The agent canceled the request before it was answered: magpie's flag, else its rule (canceledBy). */
   canceled: boolean;
   /** The model that answered where it is another than `model`, else ""; SERVED_UNKNOWN in rows saved before it was kept. */
@@ -128,11 +132,16 @@ export const STORED: readonly StoredField[] = [
   "queued",
   "canceled",
   "served",
+  "decOut",
+  "decMs",
 ];
 /** Columns kept since later than the first copies, which a saved segment may lack. */
-type LaterField = "canceled" | "served";
+const LATER = ["canceled", "served", "decOut", "decMs"] as const satisfies readonly StoredField[];
+type LaterField = (typeof LATER)[number];
 /** Columns of segments written before they named their columns. */
-export const STORED_BEFORE_NAMES: readonly StoredField[] = STORED.filter((f) => f !== "canceled" && f !== "served");
+export const STORED_BEFORE_NAMES = STORED.filter(
+  (f): f is Exclude<StoredField, LaterField> => !(LATER as readonly string[]).includes(f),
+);
 export const STRING_FIELDS = [
   "agent",
   "agentName",
@@ -168,7 +177,7 @@ export const BOOLS = new Set<StoredField>(BOOL_FIELDS);
 
 /**
  * Stored columns of some rows as a segment holds them: string columns as indexes into `strings`,
- * booleans as 0 or 1. A copy from before `canceled` or `served` was kept lacks it.
+ * booleans as 0 or 1. A copy from before a LaterField was kept lacks it.
  */
 export interface Columns {
   n: number;
@@ -177,20 +186,38 @@ export interface Columns {
   cols: { [K in Exclude<StoredField, LaterField>]: ArrayLike<number> } & { [K in LaterField]?: ArrayLike<number> };
 }
 
+/** Whether magpie is to be asked again for what the rows of `c` lack. */
+export const lacksColumns = ({ cols }: Columns): boolean => !cols.served || !cols.decMs;
+
+/** decOut and decMs of row i of a copy that lacks them, as far as its other columns tell. */
+export const decodedIn = ({ cols, strings }: Columns, i: number): Decoded =>
+  decodeOf({
+    out: cols.out[i],
+    reasoning: cols.reasoning[i],
+    ms: cols.ms[i],
+    ttft: cols.ttft[i],
+    codexLog: isCodexLog(strings[cols.source[i]], strings[cols.agent[i]]),
+  });
+
+const isCodexLog = (source: string, agent: string): boolean => source === "log" && agent === "codex";
+
 /** The rows of `c` as records. */
-export function recordsOf({ n, strings, cols }: Columns): RowRecord[] {
+export function recordsOf(c: Columns): RowRecord[] {
+  const { n, strings, cols } = c;
   const out: RowRecord[] = [];
   for (let i = 0; i < n; i++) {
     const r: Record<string, unknown> = {};
     for (const f of STORED_BEFORE_NAMES) {
-      const c = cols[f as keyof Columns["cols"]] as ArrayLike<number>;
-      if (STRINGS.has(f)) r[f] = strings[c[i]];
-      else if (BOOLS.has(f)) r[f] = c[i] === 1;
-      else r[f] = c[i];
+      const v = cols[f][i];
+      if (STRINGS.has(f)) r[f] = strings[v];
+      else if (BOOLS.has(f)) r[f] = v === 1;
+      else r[f] = v;
     }
     const rec = r as unknown as RowRecord;
     rec.canceled = cols.canceled ? cols.canceled[i] === 1 : canceledBy(rec.status, rec.errType, rec.err);
     rec.served = cols.served ? strings[cols.served[i]] : SERVED_UNKNOWN;
+    const { decOut, decMs } = cols;
+    Object.assign(rec, decOut && decMs ? { decOut: decOut[i], decMs: decMs[i] } : decodedIn(c, i));
     out.push(rec);
   }
   return out;
@@ -308,6 +335,16 @@ export function compact(row: RawRequestRow): RowRecord {
     // magpie's verdict where its API sends one (usageapi.Row.Canceled, omitted when false).
     canceled: typeof row.canceled === "boolean" ? row.canceled : canceledBy(status, errType, err),
     served: servedBy(row),
+    ...decodeOf({
+      out: row.out || 0,
+      reasoning: row.reasoning || 0,
+      ms: row.ms || 0,
+      ttft: row.ttft_ms || 0,
+      firstText: row.first_text_ms,
+      firstReasoning: row.first_reasoning_ms,
+      flow: row.flow_ms,
+      codexLog: isCodexLog(row.source || "", row.agent || ""),
+    }),
   };
 }
 

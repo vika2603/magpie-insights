@@ -49,8 +49,7 @@ export function requestRecord(
   const ms = tb.ms[i];
   const ttft = tb.ttft[i];
   const out = tb.out[i];
-  // Output speed after the first token, as the latency figures reckon it.
-  const tps = ms > ttft && out > 0 && ttft > 0 ? round(out / ((ms - ttft) / 1000), 1) : null;
+  const tps = tb.decMs[i] ? round((tb.decOut[i] * 1000) / tb.decMs[i], 1) : null;
   const unpriced = (tb.flags[i] & UNPRICED) !== 0;
   const kind = recordKind(tb, i);
   return {

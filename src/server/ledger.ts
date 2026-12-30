@@ -12,7 +12,7 @@ import { CostSum, costInto } from "./cost.ts";
 import { readClock } from "./ledger/clock.ts";
 import { ROW_DAYS, rollUp } from "./ledger/rollup.ts";
 import type { Columns, LedgerRow, RowRecord } from "./ledger/rows.ts";
-import { callOf, compact, recordsOf, same, uidOf } from "./ledger/rows.ts";
+import { callOf, compact, lacksColumns, recordsOf, same, uidOf } from "./ledger/rows.ts";
 import { dayText, SegmentStore } from "./ledger/store.ts";
 import type { DayTotals, PageFetcher, SpanTotals } from "./ledger/sync.ts";
 import { LedgerSync } from "./ledger/sync.ts";
@@ -98,8 +98,8 @@ export const KEEP_DAYS = 366;
 /** How long close() may take by default. */
 const CLOSE_MS = 2000;
 
-/** The recent days, counting today, read again when their saved rows do not tell which model answered. */
-const SERVED_DAYS = 30;
+/** The recent days, counting today, read again when their saved rows lack what was not kept before. */
+const LACKING_DAYS = 30;
 /** Rolled-up days a view had read back from their segments that stay rows after a save: see Ledger.rowsFor. */
 const OPEN_DAYS = 4;
 /**
@@ -179,8 +179,8 @@ export class Ledger implements LedgerReader {
   oldest = "";
   /** Days whose fetch failed: each sweep tries them again, and the saved copy lists them for the next start. */
   pending = new Set<string>();
-  /** magpie's days of the last SERVED_DAYS restored from a copy that did not keep which model answered, newest first. */
-  servedUnknown: string[] = [];
+  /** magpie's days of the last LACKING_DAYS restored from a copy that lacks a column kept since, newest first. */
+  lacking: string[] = [];
   syncedAt = 0;
   error = "";
   /** The error behind `error` when it is this plugin's own text; status() shows it in the reader's language. */
@@ -780,7 +780,7 @@ export class Ledger implements LedgerReader {
     const tb = this.emptyTable(this.clock);
     const names = await store.segmentNames();
     const broken: number[] = [];
-    const unserved = new Set<string>();
+    const lacking = new Set<string>();
     const frozen = new Set<number>();
     const rowFrom = this.rowFrom();
     // Days older than ROW_DAYS are rolled up as they are read, so their rows never sit in memory all at once.
@@ -794,11 +794,11 @@ export class Ledger implements LedgerReader {
       rollUp(tb, lo, hi);
       frozen.add(day);
     };
-    const servedFrom = this.date(-SERVED_DAYS);
+    const lackingFrom = this.date(-LACKING_DAYS);
     for await (const seg of store.segments(names)) {
-      if (!("error" in seg) && !seg.cols.served && seg.n)
+      if (!("error" in seg) && lacksColumns(seg) && seg.n)
         for (const day of [seg.cols.t[0], seg.cols.t[seg.n - 1]].map((t) => this.date(0, t)))
-          if (day > servedFrom) unserved.add(day);
+          if (day > lackingFrom) lacking.add(day);
       if ("error" in seg) broken.push(seg.utcDay);
       else if (seg.delta) mergeInto(tb, recordsOf(seg), () => {});
       else {
@@ -823,7 +823,7 @@ export class Ledger implements LedgerReader {
     this.clockSeen = Number(index.savedAt) || 0;
     this.oldest = index.oldest || "";
     this.pending = new Set(index.missing || []);
-    this.servedUnknown = [...unserved].sort().reverse();
+    this.lacking = [...lacking].sort().reverse();
     this.savedMeta = this.metaState();
     this.dirty = new Map();
     for (const d of broken) this.markBroken(d);
