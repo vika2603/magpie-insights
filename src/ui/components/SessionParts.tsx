@@ -17,9 +17,9 @@ import {
 import { fmtChars, fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtMs, fmtTtft } from "../format";
 import { useFoundWords } from "../foundWords";
 import { AccountName } from "./AccountName";
-import { ArrowRightIcon, ExpandCaret } from "./Icons";
+import { ArrowRightIcon, CopyIcon, ExpandCaret } from "./Icons";
 import { JsonView } from "./JsonView";
-import { MarkdownView } from "./MarkdownView";
+import { CopyText, MarkdownView } from "./MarkdownView";
 import { RemotePicture } from "./Picture";
 import { kindLabel, pressable } from "./Primitives";
 import { RequestContent } from "./RequestContent";
@@ -303,6 +303,23 @@ function UnheardTurn({ q, dated, spent }: { q: SessionQuestion | undefined; date
   );
 }
 
+/** Copies a message; none is offered for one that is not all here. */
+function CopyMessage({ part, text }: { part: SessionPart; text: string }) {
+  const copy = useContext(CopyText);
+  if (!copy || !text || part.cut || part.gone) return null;
+  return (
+    <button
+      type="button"
+      className="text icon-btn sp-copy"
+      title={t("Copy the message")}
+      aria-label={t("Copy the message")}
+      onClick={(e) => copy(text, e.currentTarget, t("the message"))}
+    >
+      <CopyIcon />
+    </button>
+  );
+}
+
 function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void }) {
   const { nested, questions, dated, showRequests } = useContext(PanelCtx);
   const { part } = row;
@@ -337,15 +354,15 @@ function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void 
   // Those that could not be found, which only their marks or names tell of.
   const missing = Math.max(0, (row.images ?? marksIn(own)) - pictures.length);
   const listed = pictures.length || missing ? files.filter((f) => !CLIPPED.test(f.name)) : files;
+  const words = withoutMarks(own, pictures.length + missing);
   return (
     <div className="sp-user">
-      {(told || spent) && (
-        <div className="sp-who">
-          <span>{told}</span>
-          {spent}
-        </div>
-      )}
-      <LongText className="sp-plain" text={withoutMarks(own, pictures.length + missing)} keyOf={row.key} />
+      <div className="sp-who">
+        <span>{told}</span>
+        {spent}
+        <CopyMessage part={part} text={words} />
+      </div>
+      <LongText className="sp-plain" text={words} keyOf={row.key} />
       <PartTail part={part} onLoad={onLoad} />
       {pictures.length > 0 && <Pictures names={pictures} />}
       {listed.length + missing > 0 && (
@@ -374,8 +391,8 @@ const COMPACTED = /^This session is being continued from a previous conversation
 /** A tool's answer that is a picture and nothing else. */
 const ONLY_IMAGES = /^(?:\s*\[image\])+\s*$/;
 
-/** What the model said, as Markdown, or laid out where it is JSON. */
-function Answer({ part, onLoad }: { part: SessionPart; onLoad: (ref: string) => void }) {
+/** What the model said, as Markdown, or laid out where it is JSON; the last it said to a message can be copied. */
+function Answer({ part, ended, onLoad }: { part: SessionPart; ended: boolean; onLoad: (ref: string) => void }) {
   const text = answerText(part.text);
   const json = useMemo(() => jsonOf(text), [text]);
   return (
@@ -383,6 +400,7 @@ function Answer({ part, onLoad }: { part: SessionPart; onLoad: (ref: string) => 
       {json ? <JsonView of={json} /> : <MarkdownView text={text} />}
       {/* JSON is laid out once it is whole. */}
       <PartTail part={part} onLoad={onLoad} now={Boolean(part.cut) && startsJson(text)} />
+      {ended && <CopyMessage part={part} text={text} />}
     </div>
   );
 }
@@ -448,7 +466,14 @@ function SubagentRow({ sub }: { sub: SessionSubagent }) {
   );
 }
 
-export const PartRow = memo(function PartRow({ row, onLoad }: { row: Row; onLoad: (ref: string) => void }) {
+interface PartRowProps {
+  row: Row;
+  /** The model said nothing after it before the user's next message. */
+  ended?: boolean;
+  onLoad: (ref: string) => void;
+}
+
+export const PartRow = memo(function PartRow({ row, ended = false, onLoad }: PartRowProps) {
   const { found, source } = useContext(PanelCtx);
   const hit = found !== null && showsPlace(row, found);
   const itemRef = useRef<HTMLLIElement | null>(null);
@@ -511,7 +536,7 @@ export const PartRow = memo(function PartRow({ row, onLoad }: { row: Row; onLoad
   } else if (p.role === "user") {
     body = <UserMessage row={row} onLoad={onLoad} />;
   } else if (p.kind === "text") {
-    body = <Answer part={p} onLoad={onLoad} />;
+    body = <Answer part={p} ended={ended} onLoad={onLoad} />;
   } else {
     body = (
       <>

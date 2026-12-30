@@ -10,6 +10,7 @@ import {
   buildRows,
   foldRuns,
   jsonOf,
+  lastSaid,
   marksIn,
   showsPlace,
   splitMessage,
@@ -93,6 +94,27 @@ test("session rows: the steps between two messages fold into one item, a step al
     { name: "Bash", n: 1 },
   ]);
   assert.deepEqual(toolsOf([...steps, steps[2]])[0], { name: "Bash", n: 2 }, "the tool that ran most is first");
+});
+
+test("session rows: the last the model said to each message is told, whatever steps came after it", () => {
+  const parts = [
+    user(0),
+    answer(1),
+    call(2, "Bash"),
+    answer(3),
+    call(4, "Edit"),
+    user(5),
+    call(6, "Read"),
+    user(7),
+    answer(8),
+  ];
+  const items = foldRuns(buildRows({ parts }));
+  const at = (goesOn) => {
+    const ends = lastSaid(items, goesOn);
+    return items.filter((x) => ends.has(x.key)).map((x) => x.row.part.at);
+  };
+  assert.deepEqual(at(false), [3, 8]);
+  assert.deepEqual(at(true), [3], "more may follow the last");
 });
 
 test("session rows: what an agent puts before a message and the subagents begun together fold into a line each", () => {

@@ -401,6 +401,18 @@ export function registerSessionsTests(): void {
     assert.ok(pres[0].includes('"command": "ls step-20"'), pres[0]);
     assert.equal(pres[1], "step-20/a\nstep-20/b");
 
+    // Each message of the user's can be copied, and what the model ended the turn with.
+    const copied = await evalIn<string[]>(`(() => {
+      const got = [];
+      const real = document.execCommand;
+      document.execCommand = () => got.push(document.activeElement.value) > 0;
+      for (const of of [".sp-user", ".sp-answer"]) [...document.querySelectorAll(of + " .sp-copy")].at(-1).click();
+      document.execCommand = real;
+      return got;
+    })()`);
+    assert.equal(copied[0], "Question 39: what does step 39 change?");
+    assert.match(copied[1], /^\*\*Answer 39\.\*\*/, "as it was written, in Markdown");
+
     // A page of 100 parts is 20 exchanges of 4 rows; the one before comes while the reader is still in the last.
     const items = `document.querySelectorAll(".sp-convo > .sp-item").length`;
     assert.equal(await evalIn<number>(items), 80);

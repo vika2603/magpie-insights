@@ -267,6 +267,19 @@ export function foldRuns(rows: readonly Row[]): Item[] {
   return out;
 }
 
+/** The keys of the last thing the model said to each of the user's messages; `goesOn` where more may follow the items. */
+export function lastSaid(items: readonly Item[], goesOn: boolean): Set<string> {
+  const out = new Set<string>();
+  let said = goesOn;
+  for (const x of items.toReversed()) {
+    if (!("row" in x) || x.row.part.kind !== "text" || isContext(x.row.part)) continue;
+    const users = x.row.part.role === "user";
+    if (!users && !said) out.add(x.key);
+    said = !users;
+  }
+  return out;
+}
+
 /** A tool's name as it is read: that of a tool an MCP server gives comes without the server's. */
 const toolName = (name: string): string => name.split("__").pop() || name;
 

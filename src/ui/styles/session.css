@@ -666,6 +666,7 @@ button.sp-agent:hover .so-name,
 .sp-who {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: 0 12px;
   margin-bottom: 4px;
@@ -675,6 +676,29 @@ button.sp-agent:hover .so-name,
 }
 .sp-spent {
   font-variant-numeric: tabular-nums;
+}
+.sp-who:not(:has(> :not(:empty))) {
+  display: none;
+}
+.sp-who > .sp-spent {
+  margin-left: auto;
+}
+.sp-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--muted);
+}
+.sp-who > .sp-copy {
+  margin: -5px -10px -5px -4px;
+}
+.sp-answer > .sp-copy {
+  display: flex;
+  margin: 4px 0 -8px -7px;
 }
 .sp-plain {
   white-space: pre-wrap;

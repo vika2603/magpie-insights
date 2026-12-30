@@ -17,7 +17,7 @@ import { SessionOverview } from "./SessionOverview";
 import { PanelCtx, PartRow, RunRow, TurnRow } from "./SessionParts";
 import { QuestionRail, useQuestionInView } from "./SessionQuestions";
 import { SessionRequests } from "./SessionRequests";
-import { buildRows, foldRuns, type Row } from "./sessionRows";
+import { buildRows, foldRuns, lastSaid, type Row } from "./sessionRows";
 import { SESSION_SCROLL, type SessionPlace, useSession } from "./useSession";
 import "../styles/session.css";
 
@@ -91,6 +91,8 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
     prevRows.current = new Map(rows.map((x) => [x.key, x]));
     return foldRuns(rows);
   }, [view]);
+  const goesOnBelow = view?.next !== null || s.atWork;
+  const ends = useMemo(() => lastSaid(items, goesOnBelow), [items, goesOnBelow]);
 
   const head = view?.head ?? null;
   const dated = head !== null && head.first.slice(0, 10) !== head.last.slice(0, 10);
@@ -203,7 +205,7 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
             "run" in x ? (
               <RunRow key={x.key} run={x.run} rows={x.rows} onLoad={s.loadPart} />
             ) : (
-              <PartRow key={x.key} row={x.row} onLoad={s.loadPart} />
+              <PartRow key={x.key} row={x.row} ended={ends.has(x.key)} onLoad={s.loadPart} />
             ),
           )}
         </ol>

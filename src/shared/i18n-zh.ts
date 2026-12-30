@@ -2023,6 +2023,8 @@ export const ZH: Record<string, string> = {
     "magpie 按对话记录估算，这个会话没有经过网关",
   "Copy the command that resumes it": "复制恢复会话的命令",
   "Copy the session ID": "复制会话 ID",
+  "Copy the message": "复制这条消息",
+  "the message": "消息",
   "Ask AI what was done in it": "让 AI 说明做了什么",
   "What was done in session {id} (agent={agent}, {from} to {to})? Read what the user asked first, then only as much of the rest as you need, and tell me by task what was done and where it stands.":
     "会话 {id}（Agent={agent}，{from} 至 {to}）里做了什么？先读用户提了什么，其余内容按需要再读，按任务告诉我做了什么、进展到哪里。",
