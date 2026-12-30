@@ -164,6 +164,23 @@ function Title({ text, full }: { text: string; full: string }) {
   );
 }
 
+/** Puts the list beside the conversation away, from the list itself, or brings it back, from the conversation's top. */
+export function ListToggle({ shut, onToggle }: SessionActions["list"]) {
+  const name = shut ? t("Show the list") : t("Hide the list");
+  return (
+    <button
+      type="button"
+      className="text icon-btn list-toggle"
+      title={name}
+      aria-label={name}
+      aria-expanded={!shut}
+      onClick={onToggle}
+    >
+      <PaneIcon />
+    </button>
+  );
+}
+
 interface SessionTopProps extends Omit<SessionActions, "onSession" | "onKey"> {
   named: SessionNamed;
   /** After the title. */
@@ -198,16 +215,7 @@ export function SessionTop({
 
   return (
     <div className="sp-top">
-      <button
-        type="button"
-        className="text icon-btn sp-list"
-        title={list.shut ? t("Show the list") : t("Hide the list")}
-        aria-label={list.shut ? t("Show the list") : t("Hide the list")}
-        aria-expanded={!list.shut}
-        onClick={list.onToggle}
-      >
-        <PaneIcon />
-      </button>
+      {list.shut && <ListToggle {...list} />}
       <Title text={sessionName(shown)} full={shown.title} />
       {children}
       {find && (
@@ -346,7 +354,7 @@ export function SessionAbout({ named, head, onSession, onKey }: SessionAboutProp
               : t("Of the whole session, whatever the range")
           }
         >
-          {head.calls === null && "≈ "}
+          <span>{t("In all")}</span> {head.calls === null && "≈ "}
           {fmtMoney(head.cost)}
         </b>
       )}

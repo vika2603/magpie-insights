@@ -187,7 +187,7 @@
   .sess-facts > .narrow {
     display: block;
   }
-  /* a long key gives way first, then the agent; when it was last at work always shows */
+  /* the agent gives way; whose it is shows up to a cap, and when it was last at work always */
   .sess-facts > .in-parts {
     display: flex;
   }
@@ -198,7 +198,8 @@
     text-overflow: ellipsis;
   }
   .sess-facts > .in-parts > .sess-key {
-    flex-shrink: 1000;
+    flex: none;
+    max-width: 7.5em;
   }
   .sess-facts > .in-parts > :last-child {
     flex: none;
@@ -266,10 +267,41 @@ body:has(.sess-browser.reading) .foot {
   --row-pad: 12px;
   flex: none;
   width: 320px;
-  padding: 10px 8px;
+  padding: 0 8px 10px;
   box-sizing: border-box;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+/* Over the rows as they scroll, as high as the conversation's top: the day of the rows under it, and the button that puts
+   the list away */
+.sess-list-top {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: var(--sess-head-h);
+  padding-right: 6px;
+  background: var(--card);
+}
+.sess-list-top:has(+ .sess-table tbody > .sess-day:first-child) {
+  margin-bottom: calc(-1 * var(--sess-head-h));
+  background: none;
+  pointer-events: none;
+}
+.sess-list-top > .list-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  pointer-events: auto;
+}
+.reading .sess-table > .scroll {
+  overflow: visible;
 }
 .reading .req-row.picked:hover td {
   background: var(--sel);
@@ -302,13 +334,21 @@ body:has(.sess-browser.reading) .foot {
 .reading :is(.cost-mini-bar, .sess-key > .key-icon) {
   display: none;
 }
-.reading .sess-table .sess-day > th {
-  padding: 18px var(--row-pad) 6px;
+.reading .cost-bar-wrap {
+  min-width: 0;
+}
+.reading .sess-table tbody > .sess-day > th {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  padding: 20px var(--row-pad) 8px;
+  line-height: 18px;
   font-weight: 400;
+  background: var(--card);
   color: var(--muted);
 }
 .reading .req-row {
-  scroll-margin: 12px 0;
+  scroll-margin: var(--sess-head-h) 0 12px;
 }
 .reading > .sess-list :is(.sess-note, .pager) {
   margin-inline: 12px;
@@ -358,7 +398,7 @@ body:has(.sess-browser.reading) .foot {
 @media (max-width: 999.98px) {
   body:has(.sess-browser.reading) :is(.view-tabs, .view-bar, .notice),
   .reading > :is(.sess-list, .sess-split),
-  .sp-top > .sp-list {
+  .sp-top > .list-toggle {
     display: none;
   }
   .sess-browser.reading {

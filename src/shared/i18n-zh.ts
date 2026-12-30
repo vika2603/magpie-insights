@@ -2050,6 +2050,7 @@ export const ZH: Record<string, string> = {
   "{n} tokens/s": "{n} token/秒",
   "{n} tokens/s on average": "平均 {n} token/秒",
   "≈ {n} tokens": "约 {n} token",
+  "In all": "共",
   "Show the list": "展开列表",
   "Hide the list": "收起列表",
   "Width of the list": "列表宽度",

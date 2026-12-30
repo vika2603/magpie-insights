@@ -11,7 +11,7 @@ import type { FilterState } from "../../shared/types";
 import type { RequestsData } from "../../shared/views";
 import { ArrowLeftIcon } from "../components/Icons";
 import { BrandDot, Card, pressable } from "../components/Primitives";
-import type { SessionNamed } from "../components/SessionHead";
+import { ListToggle, type SessionNamed } from "../components/SessionHead";
 import { SessionPanel } from "../components/SessionPanel";
 import { Pager } from "../components/Table";
 import type { SessionPlace } from "../components/useSession";
@@ -165,6 +165,19 @@ export function ReadingList({
   const [givenAt] = useState(openKey);
   const listed = rows.some((x) => x.key === openKey);
   const size = useListWidth();
+  const toggledRef = useRef(false);
+  const toggle = {
+    shut: size.shut,
+    onToggle: () => {
+      toggledRef.current = true;
+      size.set({ shut: !size.shut });
+    },
+  };
+  // The button is drawn anew where it goes to, and keeps the focus.
+  useEffect(() => {
+    if (toggledRef.current) document.querySelector<HTMLElement>(".sess-browser .list-toggle")?.focus();
+    toggledRef.current = false;
+  }, [size.shut]);
 
   useEffect(() => {
     if (!openKey) return;
@@ -224,7 +237,7 @@ export function ReadingList({
       head={!sid && head}
     >
       <div className="sess-list" ref={listRef} style={sid ? { width: size.width } : undefined}>
-        {!sid && top}
+        {sid ? <div className="sess-list-top">{!size.shut && <ListToggle {...toggle} />}</div> : top}
         {table(rowProps)}
         {!sid && end}
         {d.pages > 1 && (
@@ -255,7 +268,7 @@ export function ReadingList({
             named={named}
             actions={{
               onClose: close,
-              list: { shut: size.shut, onToggle: () => size.set({ shut: !size.shut }) },
+              list: toggle,
               onRecords,
               onSession: (to) => onGo({ sid: to, st: null }),
               onKey: (id) => onGo({ callerKey: filterValueOf(id), page: null }),

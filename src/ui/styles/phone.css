@@ -10,6 +10,7 @@
     .inline-link,
     .kpi-head .kpi-link,
     .tbl:not(.aa-table) .th-sort,
+    .sp-key,
     .acct-summary .acct-jump,
     .acct-tile-sub .acct-jump
   ) {
@@ -104,7 +105,7 @@
     padding: 0 12px;
   }
 
-  /* Filter toolbar: segmented controls scroll horizontally on their own, filter pills wrap compactly */
+  /* Filter toolbar: the segmented controls and the filters each scroll sideways in a line of their own */
   .view-tabs {
     margin-top: 8px;
   }
@@ -115,6 +116,22 @@
   }
   .usage-head .sep {
     display: none;
+  }
+  .filter-row {
+    display: flex;
+    flex: none;
+    gap: 5px;
+    width: 100%;
+    margin: -3px -12px;
+    padding: 3px 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .filter-row:empty {
+    display: none;
+  }
+  .filter-row > * {
+    flex: none;
   }
   /* Every segmented control scrolls smoothly horizontally instead of being cut off */
   .segs {

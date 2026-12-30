@@ -108,87 +108,94 @@ export function ViewBar({
           {(own.pick.length > 0 || own.more.length > 0) && <i className="sep" />}
         </>
       )}
-      {own.pick.map((name) => {
-        const active = Boolean(filterParam(f, name));
-        const excluded = Boolean(parseFilterValue(filterParam(f, name))?.exclude);
-        return (
-          <span key={name} className="filter-group">
-            <button
-              type="button"
-              className={`filter-btn${active ? " on" : ""}${excluded ? " is-exclude" : ""}`}
-              data-filter={name}
-              aria-haspopup="dialog"
-              aria-expanded={openPicker === name}
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => onOpenPicker(name, e.currentTarget)}
-            >
-              {active ? (
-                <>
-                  <span className="filter-k">{dimLabel(name)}</span>
-                  <span title={tipOf(name)}>{nameOf(name)}</span>
-                </>
-              ) : (
-                <>
-                  {dimLabel(name)}
-                  <ChevronIcon />
-                </>
-              )}
-            </button>
-            {/* Over the filter button's end, but beside it in the tab order rather than inside it. */}
-            {active && (
+      <div className="filter-row">
+        {own.pick.map((name) => {
+          const active = Boolean(filterParam(f, name));
+          const excluded = Boolean(parseFilterValue(filterParam(f, name))?.exclude);
+          return (
+            <span key={name} className="filter-group">
               <button
                 type="button"
-                className="filter-clear-x"
-                aria-label={t("Clear {dim} filter", { dim: dimLabel(name) })}
-                title={t("Clear {dim} filter", { dim: dimLabel(name) })}
+                className={`filter-btn${active ? " on" : ""}${excluded ? " is-exclude" : ""}`}
+                data-filter={name}
+                aria-haspopup="dialog"
+                aria-expanded={openPicker === name}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => onOpenPicker(name, e.currentTarget)}
+              >
+                {active ? (
+                  <>
+                    <span className="filter-k">{dimLabel(name)}</span>
+                    <span title={tipOf(name)}>{nameOf(name)}</span>
+                  </>
+                ) : (
+                  <>
+                    {dimLabel(name)}
+                    <ChevronIcon />
+                  </>
+                )}
+              </button>
+              {/* Over the filter button's end, but beside it in the tab order rather than inside it. */}
+              {active && (
+                <button
+                  type="button"
+                  className="filter-clear-x"
+                  aria-label={t("Clear {dim} filter", { dim: dimLabel(name) })}
+                  title={t("Clear {dim} filter", { dim: dimLabel(name) })}
+                  onClick={() => onGo({ [name]: null })}
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          );
+        })}
+        {rest.map((name) =>
+          filterParam(f, name) ? (
+            <span key={name} className="chip" title={tipOf(name)}>
+              {t("{dim}: {value}", { dim: dimLabel(name), value: nameOf(name) })}
+              <button
+                type="button"
+                className="x"
+                title={t("Remove this filter")}
                 onClick={() => onGo({ [name]: null })}
               >
                 ×
               </button>
-            )}
-          </span>
-        );
-      })}
-      {rest.map((name) =>
-        filterParam(f, name) ? (
-          <span key={name} className="chip" title={tipOf(name)}>
-            {t("{dim}: {value}", { dim: dimLabel(name), value: nameOf(name) })}
-            <button type="button" className="x" title={t("Remove this filter")} onClick={() => onGo({ [name]: null })}>
-              ×
-            </button>
-          </span>
-        ) : null,
-      )}
-      {own.more.length > 0 && (
-        <button
-          type="button"
-          className="filter-btn"
-          aria-haspopup="dialog"
-          aria-expanded={openPicker === "more"}
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => onOpenPicker("more", e.currentTarget)}
-        >
-          {t("More")}
-          <ChevronIcon />
-        </button>
-      )}
-      {filtered && (
-        <button
-          type="button"
-          className="filter-btn is-action"
-          style={{ color: "var(--red-ink)" }}
-          onClick={() =>
-            onGo({
-              ...Object.fromEntries(FILTERS.map((x) => [x, null])),
-              open: null,
-              cell: null,
-              group: null,
-            })
-          }
-        >
-          {t("Reset")}
-        </button>
-      )}
+            </span>
+          ) : null,
+        )}
+        {own.more.length > 0 && (
+          <button
+            type="button"
+            className="filter-btn"
+            aria-haspopup="dialog"
+            aria-expanded={openPicker === "more"}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => onOpenPicker("more", e.currentTarget)}
+          >
+            {t("More")}
+            <ChevronIcon />
+          </button>
+        )}
+        {filtered && (
+          <button
+            type="button"
+            className="filter-btn is-action"
+            style={{ color: "var(--red-ink)" }}
+            onClick={() =>
+              onGo({
+                ...Object.fromEntries(FILTERS.map((x) => [x, null])),
+                open: null,
+                cell: null,
+                group: null,
+              })
+            }
+          >
+            {t("Reset")}
+          </button>
+        )}
+      </div>
       {!hideRange && rangeLast && (
         <div className="range-last" title={t("Rows show the state now; the range sets the In range figures")}>
           <span className="faint">{t("Usage period")}</span>

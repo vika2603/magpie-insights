@@ -374,7 +374,7 @@ export function registerSessionsTests(): void {
       label: "Conversation of Fixture session",
       title: "Fixture session",
       facts: ["team-alpha", "Claude Code", "fixture"],
-      cost: "$0.42",
+      cost: "In all $0.42",
       question: "Question 20: what does step 20 change?",
       newest: "Question 39: what does step 39 change?",
       bold: "Answer 20.",
@@ -1929,7 +1929,11 @@ export function registerSessionsTests(): void {
       for (const part of [0.5, 1]) await mouse("mouseMoved", x + by * part);
       await mouse("mouseReleased", x + by);
     };
-    const toggle = (name: string) => evalIn(`document.querySelector('.sp-top [aria-label="${name}"]').click()`);
+    const toggle = async (box: string, name: string) => {
+      await evalIn(`document.querySelector('${box} [aria-label="${name}"]').click()`);
+      await waitFor(() => evalIn<boolean>(`document.activeElement.classList.contains("list-toggle")`));
+      return evalIn<string>(`document.activeElement.getAttribute("aria-label")`);
+    };
     try {
       assert.equal(await wide(), 320);
       await drag(80);
@@ -1941,7 +1945,7 @@ export function registerSessionsTests(): void {
       await drag(-200);
       await waitFor(async () => (await wide()) === 0);
       assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".sp-convo"))`), true);
-      await toggle("Show the list");
+      assert.equal(await toggle(".sp-top", "Show the list"), "Hide the list", "the button goes with the focus");
       await waitFor(async () => (await wide()) === 240);
       await evalIn(`document.querySelector(".sess-split").focus()`);
       await press("ArrowRight");
@@ -1949,7 +1953,8 @@ export function registerSessionsTests(): void {
       // Another page of the browser finds it as it was left.
       await openSession();
       assert.equal(await wide(), 256);
-      await toggle("Hide the list");
+      assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".sp-top .list-toggle"))`), false);
+      assert.equal(await toggle(".sess-list", "Hide the list"), "Show the list");
       await waitFor(async () => (await wide()) === 0);
       assert.deepEqual([...pageErrors, ...consoleErrors], []);
     } finally {

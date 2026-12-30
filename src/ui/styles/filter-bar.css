@@ -13,6 +13,9 @@
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line-2);
 }
+.filter-row {
+  display: contents;
+}
 /* What a view shows is picked over the range and the filters that narrow it down */
 .view-tabs {
   display: flex;

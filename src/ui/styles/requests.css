@@ -111,6 +111,31 @@
   align-items: center;
   gap: 5px;
 }
+@media (max-width: 720px) {
+  .list-top > .acct-stats.inline {
+    flex-wrap: nowrap;
+    width: 100%;
+    margin-inline: -12px;
+    padding-inline: 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .list-top > .acct-stats > span {
+    flex: none;
+  }
+  .list-tools {
+    flex-wrap: nowrap;
+    width: 100%;
+  }
+  .list-tools > .segs {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .list-tools > .text {
+    flex: none;
+    margin-left: auto;
+  }
+}
 .tok-cell {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

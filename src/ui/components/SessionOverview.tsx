@@ -160,8 +160,10 @@ const lasted = (ms: number): string =>
 
 /** The size of the session: the few figures that tell it from another. */
 function Figures({ head, questions }: { head: SessionHead; questions: number }) {
+  // A conversation read whole can go back to before the requests that are known.
+  const counted = questions > 0 && (head.calls === null || questions <= head.calls);
   const figures = [
-    questions > 0 && [fmtCount(questions), t("{n:Message|Messages} of yours", { n: questions })],
+    counted && [fmtCount(questions), t("{n:Message|Messages} of yours", { n: questions })],
     [fmtCount(head.calls ?? 0), t("Requests")],
     head.hitRate !== null && [fmtPct(head.hitRate), t("Cache hit")],
     [lasted(head.durationMs), t("Lasted")],
