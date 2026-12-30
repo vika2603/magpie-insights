@@ -16,7 +16,7 @@ export function standingOf(v: number, u: UsualRange | null | undefined): Standin
 }
 
 /** An amount as exact as a range is meant: cents only under $10. */
-const fmtAbout = (m: TrendMetric, v: number): string =>
+export const fmtAbout = (m: TrendMetric, v: number): string =>
   m === "cost" && v >= 10 ? `$${Math.round(v).toLocaleString("en-US")}` : fmtMetric(m, v);
 
 /** A range in words; its one value where both ends read the same. */

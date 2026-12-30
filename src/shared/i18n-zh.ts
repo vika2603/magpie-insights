@@ -1004,8 +1004,8 @@ export const ZH: Record<string, string> = {
   "Saved. magpie starts the plugin again with these settings…": "已保存，magpie 正在用新设置重启插件…",
   "In this browser the page reaches the plugin only by loading again, so the settings are saved through magpie as the plugin's options; magpie starts the plugin again to apply them, which briefly restarts its other plugins too.":
     "在这个浏览器里，页面只能通过重新加载访问插件服务，所以设置会经 magpie 保存为插件选项；magpie 会重启插件使其生效，期间其他插件也会短暂重启。",
-  "{spent} so far this month; the {left} {left:day|days} left at {rate} a day, the average of the last {days} {days:day|days}":
-    "本月至今 {spent}；剩余 {left} 天按最近 {days} 天的日均 {rate} 估算",
+  "{spent} so far this month; the {left} {left:day|days} left at {rate} a day, the average of the last {days} {days:day|days}.":
+    "本月至今 {spent}；剩余 {left} 天按最近 {days} 天的日均 {rate} 估算。",
   "{n} req": "{n} 次请求",
   "{shown} / {total} · Click a row to expand details": "{shown} / {total} 个 · 点一行展开明细",
   ", ": "、",

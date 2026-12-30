@@ -3,7 +3,7 @@ import type { ApiDim } from "../../shared/constants";
 import { filterValueOf } from "../../shared/filters";
 import { t } from "../../shared/i18n";
 import type { LoadedPage } from "../../shared/types";
-import { usualRangeText } from "../../shared/usualText";
+import { fmtAbout, usualRangeText } from "../../shared/usualText";
 import type { KeyBreakdownBrief, KeyDetail } from "../../shared/views";
 import { scopeTip } from "../accountNames";
 import { AccountName } from "../components/AccountName";
@@ -254,12 +254,12 @@ export function UsageView({
               {d.month.projected > 0 && (
                 <>
                   <PopKv label={t("Month-end")}>
-                    ≈ {fmtMoney(d.month.projected)}
+                    ≈ {fmtAbout("cost", d.month.projected)}
                     {d.month.range && ` (${usualRangeText("cost", d.month.range)})`}
                   </PopKv>
                   <PopNote>
                     {t(
-                      "{spent} so far this month; the {left} {left:day|days} left at {rate} a day, the average of the last {days} {days:day|days}",
+                      "{spent} so far this month; the {left} {left:day|days} left at {rate} a day, the average of the last {days} {days:day|days}.",
                       {
                         spent: fmtMoney(d.month.spent),
                         left: fmtDays(d.month.daysLeft),
@@ -370,7 +370,6 @@ export function UsageView({
             <>
               <PopNote>{t("Cache read ÷ total input")}</PopNote>
               <PopKv label={t("Cache read")}>{fmtCompact(k.cacheRead)}</PopKv>
-              <PopKv label={t("Avg cost per request")}>{fmtMoney(k.avgCost)}</PopKv>
             </>
           }
         >
