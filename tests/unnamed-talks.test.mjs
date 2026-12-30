@@ -550,6 +550,46 @@ test("requests the archive has dropped are put to their conversations by the cac
   assert.equal(told((await read({ id: after.sessions[0].id })).parts)[0], "Paint the pier blue");
 });
 
+test("the times an agent writes into a conversation join its parts, not those of one at work meanwhile", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { send, start, rows } = setup(t);
+  const cached = (read, written) => ({ in: 2, cache_read: read, cache_write: written });
+  const began = (ago) => {
+    const at = new Date(Date.now() - ago * 1000).toISOString().slice(0, 19);
+    return user(`<system-reminder>\nTime sampled while preparing turn 2, step 1: ${at}+00:00[UTC]\n</system-reminder>`);
+  };
+  send(9000, null, cached(0, 30_000));
+  send(8900, null, cached(30_000, 500));
+  send(5000, null, cached(0, 41_000));
+  // Another conversation, begun as the second part of this one was and still going at its last.
+  send(4999, null, cached(0, 60_000));
+  send(4900, null, cached(41_000, 300));
+  send(3000, null, cached(0, 45_000));
+  const { list, read, ledger } = start();
+  const before = await withLang("en", () => list());
+  assert.deepEqual(
+    before.sessions.map((x) => x.calls),
+    [2, 2],
+  );
+  send(100, { messages: [...PIER, began(9000), began(5000), began(3000), began(100)] }, cached(0, 50_000));
+  send(50, null, cached(60_000, 100));
+  ledger.merge(rows.slice(-2));
+  t.mock.timers.tick(2000);
+  const { sessions, noSessionCalls } = await withLang("en", () => list());
+  assert.deepEqual(
+    sessions.map((x) => [x.title.replace(/[\d:-]+ [\d:]+$/, "…"), x.calls]),
+    [
+      ["Conversation from …", 2],
+      ["Paint the pier blue", 6],
+    ],
+  );
+  assert.equal(noSessionCalls, 0);
+  const { parts, head } = await read({ id: sessions[1].id });
+  assert.deepEqual([told(parts)[0], head.calls], ["Paint the pier blue", 6]);
+  // What another part was listed as leads to it still.
+  assert.equal((await read({ id: before.sessions[0].id })).head.calls, 6);
+});
+
 test("conversations that share no more than a numbered call, or are of two keys, stay apart", async (t) => {
   const { send, start } = setup(t);
   send(400, { messages: [user("Paint the pier blue"), ...plank(1, "call_0")] });
