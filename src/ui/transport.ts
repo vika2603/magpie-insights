@@ -2,7 +2,7 @@
 // - In magpie's desktop window the page comes straight from 127.0.0.1 and fetches.
 // - Under magpie web the page comes through magpie's /_magpie/service/ proxy, sometimes behind an
 //   authenticating proxy such as Cloudflare Access that keeps its cookie from the sandboxed page's
-//   fetches (origin "null"). A ping at startup tells: if it gets no answer, every operation is a
+//   fetches (origin "null"). A ping at startup tells: if it is refused, every operation is a
 //   page load instead (see the navigation adapter in src/server/server.ts).
 // A failed request later on is reported, never taken as a reason to change mode: a service that is
 // restarting refuses requests for a moment and then answers again.
@@ -55,6 +55,23 @@ function urlFor(format: string, params: Params | URLSearchParams, withToken = tr
   return `${window.location.pathname}?${q}`;
 }
 
+/** A proxy refuses a fetch at once; one that fails later than this lost its connection, and is sent again. */
+const REFUSED_MS = 2000;
+const PINGS = 3;
+
+/** Any answer, even one of an error, proves that fetch reaches the service. */
+async function ping(): Promise<Mode> {
+  for (let n = 1; ; n++) {
+    const sent = performance.now();
+    try {
+      await fetch(urlFor("ping", {}), { credentials: "include", cache: "no-store" });
+      return "fetch";
+    } catch {
+      if (n === PINGS || performance.now() - sent < REFUSED_MS) return "navigate";
+    }
+  }
+}
+
 /** Called once before the first render. `href` gives the page's current address for a reload. */
 export function initTransport(pageToken: string, pageLang: string, href: () => string): void {
   token = pageToken;
@@ -69,11 +86,7 @@ export function initTransport(pageToken: string, pageLang: string, href: () => s
     modeReady = Promise.resolve(decided);
     return;
   }
-  // Any answer, even a refusal, proves that fetch reaches the service.
-  modeReady = fetch(urlFor("ping", {}), { credentials: "include", cache: "no-store" }).then(
-    (): Mode => "fetch",
-    (): Mode => "navigate",
-  );
+  modeReady = ping();
   void modeReady.then((m) => {
     decided = m;
   });
