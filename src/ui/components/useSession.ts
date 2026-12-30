@@ -44,7 +44,14 @@ const placeIn = (pane: HTMLElement, el: Element): number =>
 function lastSeen(pane: HTMLElement, list: HTMLElement): Element | null {
   const { bottom } = pane.getBoundingClientRect();
   const [first, ...rest] = list.children;
-  return rest.filter((x) => x.getBoundingClientRect().top < bottom).at(-1) ?? rest[0] ?? first ?? null;
+  const drawn = rest.filter((x) => x.getClientRects().length);
+  return drawn.filter((x) => x.getBoundingClientRect().top < bottom).at(-1) ?? drawn[0] ?? first ?? null;
+}
+
+/** The first item of the list that begins on screen, or below it where one item fills the pane. */
+function firstSeen(pane: HTMLElement, list: HTMLElement): Element | null {
+  const { top } = pane.getBoundingClientRect();
+  return [...list.children].find((x) => x.getClientRects().length && x.getBoundingClientRect().top >= top) ?? null;
 }
 
 /** What is read of a session, from its pages. */
@@ -276,10 +283,17 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
 
   const first = useCallback(async () => {
     setBusy("first");
+    const phrases = openAt.place?.find ?? [];
+    // What came with the page is shown at once, whichever way the rest is to be reached.
+    const shown = openAt.given && !phrases.length;
+    if (openAt.given && shown) showAt(openAt.given);
     const navigates = (await mode()) === "navigate";
     setNav(navigates);
-    const phrases = openAt.place?.find ?? [];
-    if (openAt.given && (navigates || !phrases.length)) showAt(openAt.given);
+    if (shown) {
+      done("first");
+      return;
+    }
+    if (openAt.given && navigates) showAt(openAt.given);
     else if (!navigates && phrases.length) {
       let said = "";
       let page: SessionPage | null = null;
@@ -328,12 +342,15 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
   // A session read to its end goes on here as it does at the agent: its new part is read once its mark has changed.
   const [movedAt, setMovedAt] = useState(0);
   const lastAt = Math.max(movedAt, Date.parse(view?.head.last ?? "") || 0);
-  const atWork = useTicking((now) => now - lastAt < WORK_MS);
+  const [running, setRunning] = useState(false);
+  const lately = useTicking((now) => now - lastAt < WORK_MS);
+  const atWork = running || lately;
   const markRef = useRef("");
   const follow = async () => {
     const from = view && readOnFrom(view);
     if (!view || from === null) return;
-    const { mark } = await call<SessionMark>("session-mark", { id });
+    const { mark, atWork: isRunning = false } = await call<SessionMark>("session-mark", { id });
+    setRunning(isRunning);
     if (mark === markRef.current) return;
     const [page, costs] = await Promise.all([
       call<SessionPage>("session", { id, src: view.source, from }),
@@ -350,18 +367,43 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
   };
   usePoll(view?.next === null && busy === "" && !agent && !nav, atWork ? AT_WORK_MS : AT_REST_MS, follow);
 
+  /** Has the pane, once drawn anew, show what it does now: its end where it is there, else the item `seen` picks. */
+  const hold = useCallback((seen: typeof firstSeen) => {
+    const box = paneOf();
+    const list = listRef.current;
+    if (!box || !list) return;
+    const el = seen(box, list);
+    if (leftUnder(box) <= AT_END) cameRef.current = { atEnd: true, height: box.scrollHeight };
+    else keepRef.current = el && { el, y: placeIn(box, el) };
+  }, []);
+
+  // The questions' times and costs take room at the messages.
+  const showAsked = useCallback(
+    (to: (had: SessionQuestions | null) => SessionQuestions) => {
+      if (!bringRef.current) hold(firstSeen);
+      setAsked(to);
+    },
+    [hold],
+  );
+
   // The questions come after the conversation, and again once it holds one asked since.
   const newest = Math.max(-1, ...(view?.parts ?? []).map((p) => p.question ?? -1));
   const known = asked !== null && newest < asked.questions.length;
-  const unread = agent || nav || known || src === "timeline" || view?.source === "timeline" ? undefined : view?.source;
+  const unread =
+    agent || nav || known || busy === "first" || src === "timeline" || view?.source === "timeline"
+      ? undefined
+      : view?.source;
   useEffect(() => {
     if (!unread) return;
     const ac = new AbortController();
-    call<SessionQuestions>("session-questions", { id, src: unread }, { signal: ac.signal }).then(setAsked, () => {
-      if (!ac.signal.aborted) setAsked((had) => had ?? { id, questions: [], before: { cost: 0, requests: 0 } });
-    });
+    call<SessionQuestions>("session-questions", { id, src: unread }, { signal: ac.signal }).then(
+      (costs) => showAsked(() => costs),
+      () => {
+        if (!ac.signal.aborted) showAsked((had) => had ?? { id, questions: [], before: { cost: 0, requests: 0 } });
+      },
+    );
     return () => ac.abort();
-  }, [unread, id]);
+  }, [unread, id, showAsked]);
 
   const keptRef = useRef<Kept | null>(null);
   useEffect(() => {
@@ -395,9 +437,7 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     setBusy("earlier");
     const page = await ask("earlier", { src: view.source, before: view.start });
     if (page) {
-      const box = paneOf();
-      const el = box && listRef.current && lastSeen(box, listRef.current);
-      keepRef.current = el ? { el, y: placeIn(box, el) } : null;
+      hold(lastSeen);
       setLoaded((v) => v && withBefore(v, page));
     }
     done("earlier");
@@ -456,6 +496,13 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
       try {
         const what = { id, ...(agent ? { agent } : {}), src: source, part: ref };
         const { parts } = await call<SessionPartPage>("session", what);
+        setLoaded(
+          (v) =>
+            v && {
+              ...v,
+              parts: v.parts.map((p) => (p.result?.ref === ref ? { ...p, result: { ...parts[0], at: p.at } } : p)),
+            },
+        );
         load((p) => {
           if (p.at !== parts[0]?.at) return [p];
           if (p.kind === "more") return parts;

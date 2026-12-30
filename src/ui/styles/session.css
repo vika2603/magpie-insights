@@ -7,9 +7,7 @@
   gap: 2px;
   height: var(--sess-head-h);
   box-sizing: border-box;
-  /* the last button is as far from the pane's end as from its top */
-  padding: 0 8px 0 20px;
-  border-bottom: 1px solid var(--line-2);
+  padding: 0 14px;
 }
 .sp-top > .text {
   flex: none;
@@ -40,15 +38,23 @@
 }
 .sp-head {
   flex: none;
-  padding: 7px 20px 9px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  /* under the title, past the button before it */
+  padding: 0 24px 16px 50px;
   border-bottom: 1px solid var(--line-2);
 }
 .sp {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 12px 2px;
-  font-size: 12.5px;
+  gap: 14px;
+  box-sizing: border-box;
+  max-width: var(--read-w);
+  margin: 0 auto;
+  padding: 28px 12px 2px;
+  font-size: 14px;
   white-space: normal;
 }
 .sp:focus {
@@ -62,61 +68,82 @@
   align-self: center;
   margin-right: 6px;
 }
+.sp-list {
+  margin-right: 8px;
+}
 .sp-title {
+  --cut-start: 0px;
+  --cut-end: 0px;
   flex: 1;
   min-width: 0;
-  margin: 0 10px 0 0;
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  font-size: 15px;
+  margin: 0 14px 0 0;
+  overflow: auto hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  white-space: nowrap;
+  font-size: 17px;
   font-weight: calc(600 + var(--ui-shift, 0));
-  line-height: 1.3;
-  overflow-wrap: anywhere;
+  letter-spacing: -0.01em;
+  line-height: 1.5;
   color: var(--fg);
+  mask-image: linear-gradient(90deg, transparent, #000 var(--cut-start), #000 calc(100% - var(--cut-end)), transparent);
+}
+.sp-title.cut-start {
+  --cut-start: 28px;
+}
+.sp-title.cut-end {
+  --cut-end: 28px;
 }
 .sp-title.bare {
   font-weight: 400;
   color: var(--fg-2);
 }
-.sp-facts,
-.sp-figs {
-  margin: 3px 0 0;
-  /* a line's height while the session is read, so that the conversation does not move as they come */
-  min-height: 18px;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--muted);
-}
 /* Each fact brings the dot before it; that of the first in a line lies left of the text and is cut off */
-.sp-facts,
-.sp-figs {
+.sp-facts {
   display: flex;
   flex-wrap: wrap;
-  margin-left: -15px;
+  margin: 0 0 0 -15px;
+  /* a line's height while the session is read, so that the conversation does not move as they come */
+  min-height: 18px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted);
   clip-path: inset(-4px -4px -4px 15px);
 }
-.sp-facts > *,
-.sp-figs > * {
+.sp-facts > * {
   position: relative;
   padding-left: 15px;
 }
-.sp-facts > *::before,
-.sp-figs > *::before {
+.sp-facts > *::before {
   content: "·";
   position: absolute;
   left: 6px;
 }
-.sp-figs b {
-  font-weight: calc(600 + var(--ui-shift, 0));
-  color: var(--fg);
-}
-.sp-figs .inline-link {
+.sp-facts .inline-link {
   font-size: inherit;
 }
-.sp-figs .bad {
-  color: var(--red-ink);
+.sp-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: calc(550 + var(--ui-shift, 0));
+  color: var(--fg);
+  cursor: pointer;
+}
+.sp-key:hover {
+  color: var(--accent-ink);
+}
+.sp-cost {
+  flex: none;
+  font-size: 17px;
+  font-weight: calc(600 + var(--ui-shift, 0));
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  line-height: 18px;
 }
 
 .sp-parent {
@@ -179,7 +206,6 @@
 /* ---- What each agent of the session cost ---- */
 .sp-agents {
   gap: 0;
-  max-width: 900px;
 }
 .sp-agents > ul {
   margin: 0;
@@ -187,51 +213,258 @@
   list-style: none;
 }
 .sp-agents-of {
-  margin: 18px 10px 4px;
-  font-size: 12px;
+  margin: 22px 0 4px;
+  font-size: 13px;
   font-weight: calc(600 + var(--ui-shift, 0));
-  color: var(--fg-2);
+  color: var(--fg);
 }
-.sp-agent {
+li.sp-agent {
+  padding: 12px 0;
+  color: var(--muted);
+}
+.sp-agents > ul > li {
+  border-top: 1px solid var(--line-2);
+}
+.sp-agents-of + ul > li:first-child {
+  border-top: 0;
+}
+
+/* ---- What the session came to (SessionOverview) ---- */
+.so {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 1px 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 48px 56px;
   box-sizing: border-box;
-  width: 100%;
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 7px;
-  background: none;
-  font: inherit;
+  max-width: var(--read-w);
+  margin: 0 auto;
+  padding: 32px 12px 56px;
+  font-size: 13px;
+}
+.so > section {
+  min-width: 0;
+}
+.so > :is(.wide, .so-wait, .so-figs) {
+  grid-column: 1 / -1;
+}
+.so h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0 0 14px;
+  font-size: 14px;
+  font-weight: calc(600 + var(--ui-shift, 0));
+  color: var(--fg);
+}
+.so h3 > span {
   font-size: 12px;
-  line-height: 17px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
-  text-align: left;
 }
-button.sp-agent {
+.so-figs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 56px;
+  margin: 0;
+}
+.so-figs > div {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 4px;
+}
+.so-figs dd {
+  margin: 0;
+  font-size: 26px;
+  font-weight: calc(600 + var(--ui-shift, 0));
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 32px;
+}
+.so-figs dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+.so-wait {
+  display: grid;
+  gap: 12px;
+}
+.so-wait > .skeleton {
+  height: 96px;
+  border-radius: 8px;
+}
+.so-rows,
+.so-legend {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.so-rows > li + li {
+  border-top: 1px solid var(--line-2);
+}
+.so-rows > li > *,
+:is(div, button).sp-agent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(72px, auto);
+  align-items: baseline;
+  gap: 20px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 11px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  text-align: left;
+  color: var(--fg);
+}
+button.sp-agent,
+.so-rows > li > button {
   cursor: pointer;
 }
-button.sp-agent:hover {
-  background: var(--pill);
+button.sp-agent:hover .so-name,
+.so-rows > li > button:hover .so-name {
+  color: var(--accent-ink);
 }
-.sp-agent > b {
-  font-weight: 500;
-  color: var(--fg);
+.so-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.sp-agent > :nth-child(2n) {
+.so-name > .bare,
+.so-facts {
+  color: var(--muted);
+}
+.so-facts {
+  font-size: 12px;
+}
+:is(.so-rows, .sp-agent) b {
   text-align: right;
+  font-weight: calc(600 + var(--ui-shift, 0));
 }
-.sp-agent-more {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.so-key {
+  margin-left: 12px;
 }
-.sp-agent-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.so-key > i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+.so-chart {
+  position: relative;
+  height: 176px;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.so-chart > svg {
+  display: block;
+}
+.so-base {
+  stroke: var(--line);
+}
+.so-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+}
+.so-at {
+  stroke: color-mix(in srgb, var(--fg) 30%, transparent);
+}
+.so-dot,
+.so-lost {
+  stroke: var(--card);
+  stroke-width: 2;
+  fill: var(--accent);
+}
+.so-lost {
+  fill: var(--amber);
+}
+.so-from,
+.so-to {
+  position: absolute;
+  bottom: 0;
+  font-size: 11px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.so-to {
+  right: 0;
+}
+.so-tip {
+  position: absolute;
+  top: 6px;
+  z-index: 3;
+  display: grid;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  font-size: 11.5px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  color: var(--muted);
+  pointer-events: none;
+}
+.so-tip > b {
   color: var(--fg);
+}
+.so-tip > .lost {
+  color: var(--amber-ink);
+}
+.so-stack {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  margin: 6px 0 16px;
+}
+.so-stack > i {
+  flex: 0 1 0;
+  min-width: 2px;
+  border-radius: 2px;
+}
+.so-stack > :first-child {
+  border-radius: 5px 2px 2px 5px;
+}
+.so-stack > :last-child {
+  border-radius: 2px 5px 5px 2px;
+}
+.so :is(.so-stack, .so-legend) .read {
+  background: var(--accent);
+}
+.so :is(.so-stack, .so-legend) .written {
+  background: color-mix(in srgb, var(--accent) 62%, var(--card));
+}
+.so :is(.so-stack, .so-legend) .input {
+  background: color-mix(in srgb, var(--accent) 38%, var(--card));
+}
+.so :is(.so-stack, .so-legend) .output {
+  background: color-mix(in srgb, var(--accent) 20%, var(--card));
+}
+.so-legend > li {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  line-height: 30px;
+  font-variant-numeric: tabular-nums;
+}
+.so-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.so-legend b {
+  font-weight: calc(600 + var(--ui-shift, 0));
+}
+.so-good {
+  margin: 0;
+  color: var(--muted);
 }
 
 /* ---- The questions, a line each beside the conversation; more than fit scroll, and fade where they go on ---- */
@@ -244,8 +477,8 @@ button.sp-agent:hover {
 .sp-said[hidden] {
   display: none;
 }
-/* the rail's room is there before its questions are, so that nothing moves as they come */
-.sp-said > .sess-scroll {
+/* the rail's room is there before its questions are, and beside the other tabs too, so that nothing moves */
+:is(.sp-said, .sess-read) > .sess-scroll {
   padding-left: 30px;
 }
 .sp-rail {
@@ -392,7 +625,7 @@ button.sp-agent:hover {
 .sp-convo {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 /* Another place is being read, which takes this one's; a page that comes at once dims nothing */
 .sp-convo.leaving {
@@ -404,11 +637,11 @@ button.sp-agent:hover {
   min-width: 0;
 }
 .sp-item:not(:first-child):has(> .sp-user) {
-  margin-top: 8px;
+  margin-top: 26px;
 }
 .sp-user {
-  padding: 8px 12px;
-  border-radius: 8px;
+  padding: 14px 18px 16px;
+  border-radius: 12px;
   background: var(--pill);
 }
 .sp-who,
@@ -422,7 +655,10 @@ button.sp-agent:hover {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 0 12px;
-  color: var(--fg-2);
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
 }
 .sp-spent {
   font-variant-numeric: tabular-nums;
@@ -430,11 +666,38 @@ button.sp-agent:hover {
 .sp-plain {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  line-height: 1.55;
+  line-height: 1.7;
   color: var(--fg);
 }
 .sp-answer {
   overflow-wrap: anywhere;
+}
+.sp-answer.ai-output {
+  font-size: 14px;
+  line-height: 1.8;
+}
+.sp-answer.ai-output code {
+  font-size: 12.5px;
+}
+.sp-answer.ai-output :is(h1, h2) {
+  margin: 28px 0 8px;
+  font-size: 17px;
+}
+.sp-answer.ai-output :is(h3, h4, h5, h6) {
+  margin: 22px 0 6px;
+  font-size: 14.5px;
+}
+.sp-answer.ai-output :is(p, ul, ol) {
+  margin: 10px 0;
+}
+.sp-answer.ai-output li {
+  margin: 5px 0;
+}
+.sp-answer.ai-output :is(table, .md-code, .md-diagram) {
+  margin: 16px 0;
+}
+.sp-answer.ai-output table {
+  font-size: 13px;
 }
 .sp-answer.ai-output > :first-child {
   margin-top: 0;
@@ -452,8 +715,19 @@ button.sp-agent:hover {
 .sp-model {
   margin-bottom: 2px;
 }
+/* what an answer took shows as it is pointed at; a failure at all times */
 .sp-meta {
-  margin-top: 3px;
+  margin: 4px 0 -8px;
+}
+.sp-meta:not(.bad) {
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.sp-item:is(:hover, :focus-within) > .sp-meta {
+  opacity: 1;
+}
+.sp-meta.bad {
+  color: var(--red-ink);
 }
 /* where the user stopped the model, on a line across the conversation */
 .sp-stopped {
@@ -485,7 +759,7 @@ button.sp-agent:hover {
   border-radius: 5px;
   background: none;
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   text-align: left;
   cursor: pointer;
@@ -495,8 +769,7 @@ button.sp-agent:hover {
 }
 .sp-fold-line b {
   flex: none;
-  font-weight: 500;
-  color: var(--fg-2);
+  font-weight: 400;
 }
 .sp-sent > :last-child {
   flex: none;
@@ -511,6 +784,14 @@ button.sp-agent:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* how many characters, or which tools, only as it is pointed at */
+.sp-fold:is(.think, .context, .contexts, .steps):not(.open) .sp-fold-sum {
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.sp-fold-line:is(:hover, :focus-visible) .sp-fold-sum {
+  opacity: 1;
 }
 .sp-fold.tool .sp-fold-sum {
   font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
@@ -578,6 +859,68 @@ button.sp-agent:hover {
 ::highlight(found-words) {
   background-color: color-mix(in srgb, var(--accent) 32%, transparent);
   color: var(--fg);
+}
+.sp-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.sp-files > .sp-chip {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--card);
+}
+/* as high whatever the picture, so that what is read does not move as they come */
+.sp-pics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.sp-pics .pic,
+.sp-pic-wait {
+  display: block;
+  height: 200px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--card);
+}
+.sp-pic-wait {
+  width: 260px;
+}
+.sp-pics .pic > img {
+  width: auto;
+  min-width: 48px;
+  max-width: min(420px, 100%);
+  height: 100%;
+  border-radius: 0;
+  object-fit: contain;
+}
+.sp-pics .pic:hover {
+  border-color: var(--accent);
+}
+/* A turn whose question was not recorded */
+.sp-turn-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 20px 0 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.sp-turn-line::before,
+.sp-turn-line::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line-2);
+}
+.sp-turn-line .sp-spent {
+  margin: 0;
 }
 .sp-chip {
   display: inline-block;
@@ -697,10 +1040,10 @@ button.sp-agent:hover {
 }
 .sp-turn {
   display: grid;
-  grid-template-columns: 78px 86px minmax(0, 1.6fr) minmax(0, 1fr) 72px 112px;
+  grid-template-columns: 78px max-content minmax(0, 1.3fr) minmax(0, 1fr) max-content 64px 104px;
   align-items: baseline;
-  column-gap: 12px;
-  padding: 5px 0;
+  column-gap: 14px;
+  padding: 8px 0;
   cursor: pointer;
 }
 .sp-turn:hover .sp-m {
@@ -715,7 +1058,8 @@ button.sp-agent:hover {
 /* The question the requests under it were made for */
 .sp-for {
   position: sticky;
-  top: 0;
+  /* the pane may begin between two pixels */
+  top: -1px;
   z-index: 1;
   display: flex;
   align-items: baseline;
@@ -739,6 +1083,9 @@ button.sp-agent:hover {
   white-space: nowrap;
   color: var(--fg);
 }
+.sp-for > .bare {
+  color: inherit;
+}
 .sp-t {
   color: var(--muted);
   white-space: nowrap;
@@ -757,7 +1104,13 @@ button.sp-agent:hover {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.sp-x,
+.sp-x {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
 .sp-err {
   grid-column: 3 / -1;
   font-size: 11px;
@@ -775,10 +1128,31 @@ button.sp-agent:hover {
 
 @media (max-width: 720px) {
   .sp {
-    padding: 8px 2px 2px;
+    padding: 14px 4px 2px;
+  }
+  .so {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 36px;
+    padding: 18px 4px 32px;
+  }
+  .so-rows > li > *,
+  :is(div, button).sp-agent {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 14px;
+  }
+  .so-facts {
+    grid-area: 2 / 1;
+  }
+  .so-figs {
+    justify-content: space-between;
+    gap: 18px 12px;
+  }
+  .so-figs dd {
+    font-size: 19px;
+    line-height: 26px;
   }
   .sp-top {
-    padding: 0 4px 0 10px;
+    padding: 0 4px 0 14px;
   }
   .sp-top:has(> .sp-shows) {
     flex-wrap: wrap;
@@ -813,9 +1187,9 @@ button.sp-agent:hover {
     display: none;
   }
   .sp-head {
-    padding: 4px 10px 8px;
+    padding: 6px 14px 12px;
   }
-  .sp-said > .sess-scroll {
+  :is(.sp-said, .sess-read) > .sess-scroll {
     padding-left: 26px;
   }
   .sp-rail {
@@ -826,22 +1200,43 @@ button.sp-agent:hover {
     left: 30px;
     width: min(320px, 100% - 42px);
   }
+  /* a request in two lines: when, the model and the cost, then the account, the tokens and the time it took */
   .sp-turn {
-    grid-template-columns: 74px minmax(0, 1fr) auto;
-    row-gap: 1px;
+    grid-template-columns: max-content max-content minmax(0, 1fr) max-content;
+    gap: 3px 10px;
+    padding: 10px 0;
   }
-  .sp-m,
-  .sp-x,
-  .sp-err {
-    grid-column: 2 / -1;
+  .sp-m {
+    grid-column: 3;
   }
-  .sp-n {
-    grid-column: 2;
-    text-align: left;
+  .sp-n:nth-of-type(6) {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  .sp-x {
+    grid-column: 1 / 3;
+    max-width: 110px;
+    padding-left: 16px;
   }
   .sp-n:nth-of-type(5) {
     grid-column: 3;
-    grid-row: 1;
-    text-align: right;
+    text-align: left;
+  }
+  .sp-n:nth-of-type(7) {
+    grid-column: 4;
+  }
+  .sp-n:is(:nth-of-type(5), :nth-of-type(7)) {
+    color: var(--muted);
+  }
+  .sp-err {
+    grid-column: 1 / -1;
+    padding-left: 16px;
+  }
+}
+
+@media (hover: none) {
+  .sp-meta:not(.bad),
+  .sp-fold:is(.think, .context, .contexts, .steps):not(.open) .sp-fold-sum {
+    display: none;
   }
 }

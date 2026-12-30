@@ -5,8 +5,9 @@
 //   and a missing output fails the build. The Chinese dictionary stays out of ui.js: the
 //   service inlines it into Chinese pages only (src/server/page.ts).
 // - Service and plugin entry: bundles src/server/main.ts and src/plugin/index.ts as Node ESM
-//   dist/server.mjs and dist/index.mjs. server.mjs reads the page outputs and the assistant's
-//   guides (dist/guides) from its own directory, so all of them must be in dist/.
+//   dist/server.mjs and dist/index.mjs, and what draws diagrams (src/ui/diagrams.ts) as
+//   dist/diagrams.js. server.mjs reads the page outputs and the assistant's guides (dist/guides)
+//   from its own directory, so all of them must be in dist/.
 // - The page's build id, a hash of its bundle, is written into the bundle in place of a placeholder
 //   (src/ui/uiBuild.ts); the service reads it back to name the bundle's file and to tell the page
 //   which build it serves (src/server/page.ts).
@@ -15,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
-import { CARD_MUSIC } from "../src/shared/constants.ts";
+import { CARD_MUSIC, DIAGRAMS } from "../src/shared/constants.ts";
 
 const ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const SRC_UI = path.join(ROOT, "src", "ui");
@@ -97,6 +98,18 @@ const options = {
   plugins: [pageDictionary, emitPlugin],
 };
 
+const diagramOptions = {
+  entryPoints: [path.join(SRC_UI, "diagrams.ts")],
+  outfile: path.join(DIST_DIR, DIAGRAMS),
+  bundle: true,
+  format: "iife",
+  target: "es2022",
+  minify: true,
+  // ASCII alone, as it is put in the page as text.
+  charset: "ascii",
+  legalComments: "none",
+};
+
 const nodeOptions = NODE_ENTRIES.map(([entry, out]) => ({
   entryPoints: [entry],
   outfile: path.join(DIST_DIR, out),
@@ -112,9 +125,9 @@ const nodeOptions = NODE_ENTRIES.map(([entry, out]) => ({
 }));
 
 if (watch) {
-  const contexts = await Promise.all([options, ...nodeOptions].map((o) => esbuild.context(o)));
+  const contexts = await Promise.all([options, diagramOptions, ...nodeOptions].map((o) => esbuild.context(o)));
   await Promise.all(contexts.map((ctx) => ctx.watch()));
   console.log("[build] watching src/ ...");
 } else {
-  await Promise.all([options, ...nodeOptions].map((o) => esbuild.build(o)));
+  await Promise.all([options, diagramOptions, ...nodeOptions].map((o) => esbuild.build(o)));
 }

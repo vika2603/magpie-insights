@@ -922,6 +922,99 @@ body.is-ai header.bar .page-head {
 .ai-output .md-code-bar + pre {
   padding-top: 3px;
 }
+.md-file {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--accent-ink);
+}
+button.md-file {
+  cursor: pointer;
+}
+button.md-file:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.md-file > .file-icon {
+  margin-right: 3px;
+  vertical-align: -2px;
+}
+.pic {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.pic > img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+.ai-output .pic {
+  margin: 4px 0;
+}
+.ai-output .pic > img {
+  max-height: 420px;
+  width: auto;
+}
+.md-diagram {
+  position: relative;
+  margin: 10px 0;
+  padding: 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+}
+.md-diagram > .pic {
+  display: block;
+  margin: 0 auto;
+  width: fit-content;
+}
+.ai-output .md-diagram > .pic > img {
+  max-height: 760px;
+  border-radius: 0;
+}
+.md-diagram-as {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  font-size: 11px;
+  color: var(--muted);
+}
+.md-diagram > .md-code {
+  margin-top: 14px;
+}
+.pic-view {
+  box-sizing: border-box;
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  max-height: none;
+  padding: 28px;
+  border: 0;
+  background: var(--card);
+  cursor: zoom-out;
+}
+.pic-view > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: scale-down;
+}
+.pic-view > img[src^="data:image/svg"] {
+  object-fit: contain;
+}
+.pic-view > button {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+}
 .ai-output pre code {
   padding: 0;
   background: none;

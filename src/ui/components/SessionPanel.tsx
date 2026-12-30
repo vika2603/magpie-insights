@@ -6,13 +6,15 @@ import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { t } from "../../shared/i18n";
 import type { NoTextReason, SessionAgentCost, SessionPage } from "../../shared/session";
-import { fmtCount, fmtMoney } from "../format";
+import { fmtMoney } from "../format";
+import { lostLink, reloadPage } from "../transport";
 import { SegGroup } from "./Controls";
 import { ArrowLeftIcon } from "./Icons";
 import { imeKey } from "./Primitives";
 import { AgentsList, agentFacts, agentName, useAgents } from "./SessionAgents";
 import { Awaited, goesOn, NewestButton, SessionFoot, SessionLead } from "./SessionFoot";
 import { SessionAbout, type SessionActions, type SessionNamed, SessionTop, sessionName } from "./SessionHead";
+import { SessionOverview } from "./SessionOverview";
 import { PanelCtx, PartRow, RunRow, TurnRow } from "./SessionParts";
 import { QuestionRail, useQuestionInView } from "./SessionQuestions";
 import { SessionRequests } from "./SessionRequests";
@@ -48,11 +50,12 @@ function whyText(why: NoTextReason): string {
   }
 }
 
-/** What a session shows of itself: its conversation, its agents or its requests. */
-type Shows = "said" | "agents" | "requests";
+/** What a session shows of itself: its conversation, what it came to, its agents or its requests. */
+type Shows = "said" | "overview" | "agents" | "requests";
 
 // Kept among the panel's open folds, for Back to give the session as it was left.
-const AGENTS_OPEN = "shows:agents";
+const KEPT = ["overview", "agents"] as const;
+const showsOpen = (what: Shows): string => `shows:${what}`;
 const agentOpen = (subagent: string): string => `agent:${subagent}`;
 
 type SessionPanelProps = {
@@ -73,7 +76,9 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
   const nested = agent !== "";
   const s = useSession({ id, agent, place, given });
   const { view, busy, failed, nav, listRef } = s;
-  const [shows, setShows] = useState<Shows>(() => (s.open.has(AGENTS_OPEN) ? "agents" : "said"));
+  const [shows, setShows] = useState<Shows>(() => KEPT.find((x) => s.open.has(showsOpen(x))) ?? "said");
+  /** Whether the overview has been shown, and so stays drawn. */
+  const [summed, setSummed] = useState(shows === "overview");
   /** The subagent whose conversation takes the pane, "" for none. */
   const [sub, setSub] = useState(() => [...s.open].find((x) => x.startsWith(agentOpen("")))?.slice(6) ?? "");
   /** The time the list of requests starts at, "" for the session's start; null until it is first shown. */
@@ -100,10 +105,12 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
   // The requests of a session whose conversation is not to be had stand in its place.
   const requests = nested || nav || !view || view.source === "timeline" ? 0 : (view.head.calls ?? 0);
   const agents = nested || nav || !head ? 0 : (head.subagents?.n ?? 0) + (head.launched?.n ?? 0);
+  const overview = !nested && !nav && (head?.calls ?? 0) > 0;
   const agentsRead = useAgents(id, agents, shows === "agents" && !sub);
   const show = (to: Shows) => {
-    if (to === "agents") s.open.add(AGENTS_OPEN);
-    else s.open.delete(AGENTS_OPEN);
+    for (const x of KEPT) s.open.delete(showsOpen(x));
+    if (to === "overview" || to === "agents") s.open.add(showsOpen(to));
+    if (to === "overview") setSummed(true);
     openAgent("");
     setShows(to);
   };
@@ -116,12 +123,14 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
     setRequestsAt(at);
     show("requests");
   };
-  const showSaid = (time: string) => {
-    const at = Date.parse(time);
-    const k = (questions ?? []).filter((q) => Date.parse(q.t) <= at).length - 1;
+  const showQuestion = (k: number) => {
     // A place is found in a pane that is drawn.
     flushSync(() => show("said"));
     if (k >= 0) goTo(k);
+  };
+  const showSaid = (time: string) => {
+    const at = Date.parse(time);
+    showQuestion((questions ?? []).filter((q) => Date.parse(q.t) <= at).length - 1);
   };
   const linksRef = useRef({ showRequests, showSaid, openAgent });
   linksRef.current = { showRequests, showSaid, openAgent };
@@ -129,6 +138,7 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
   const ctx = useMemo(
     () => ({
       id,
+      source: view?.source ?? ("" as const),
       nested,
       open: s.open,
       found: s.found,
@@ -143,7 +153,7 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
           }
         : {}),
     }),
-    [id, nested, nav, s.open, s.found, questions, dated, requests, tasks],
+    [id, view?.source, nested, nav, s.open, s.found, questions, dated, requests, tasks],
   );
 
   // The keys go with what takes the pane, and back to where it was opened from.
@@ -171,8 +181,17 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
 
       {nav && view && (view.start > 0 || view.next !== null) && (
         <p className="sp-note">
-          {t(
-            "Here the page reaches Insights only by loading again, so it shows one part of a conversation; open Insights in magpie's desktop window to read the rest.",
+          {lostLink() ? (
+            <>
+              {t("The connection to Insights was lost as the page opened, so only a part of the conversation is here.")}{" "}
+              <button type="button" className="text" onClick={reloadPage}>
+                {t("Load the page again")}
+              </button>
+            </>
+          ) : (
+            t(
+              "Here the page reaches Insights only by loading again, so it shows one part of a conversation; open Insights in magpie's desktop window to read the rest.",
+            )
           )}
         </p>
       )}
@@ -222,7 +241,7 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
       )}
 
       <SessionFoot s={s}>
-        {!nested && view && <span className="sp-src">{SOURCE_LABELS[view.source]()}</span>}
+        {!nested && view && !s.atWork && <span className="sp-src">{SOURCE_LABELS[view.source]()}</span>}
       </SessionFoot>
       <NewestButton s={s} />
     </div>
@@ -244,39 +263,41 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
             find={view?.canFind && !nav && shows === "said" && !sub ? s.find : null}
             {...actions}
           >
-            {(requests > 0 || agents > 0) && (
+            {(requests > 0 || agents > 0 || overview) && (
               <SegGroup
                 className="sp-shows"
                 label={t("What to show of the session")}
                 items={[
-                  ["said", t("Conversation")] as const,
-                  ...(agents > 0
-                    ? [["agents", t("Subagents {n}", { n: fmtCount(agents) }), t("Subagents")] as const]
-                    : []),
-                  ...(requests > 0
-                    ? [["requests", t("Requests {n}", { n: fmtCount(requests) }), t("Requests")] as const]
-                    : []),
+                  ["said", view?.source === "timeline" ? t("Requests") : t("Conversation")] as const,
+                  ...(overview ? [["overview", t("At a glance")] as const] : []),
+                  ...(agents > 0 ? [["agents", t("Subagents")] as const] : []),
+                  ...(requests > 0 ? [["requests", t("Requests")] as const] : []),
                 ]}
                 current={shows}
                 onSelect={(to) => (to === "requests" ? showRequests(requestsAt ?? "") : show(to))}
               />
             )}
           </SessionTop>
-          {shows === "said" && !sub && (
-            <SessionAbout
-              named={named}
-              head={head}
-              onAgents={agents > 0 ? () => show("agents") : null}
-              onRecords={actions.onRecords}
-              onSession={actions.onSession}
-            />
-          )}
+          {!sub && <SessionAbout named={named} head={head} onSession={actions.onSession} onKey={actions.onKey} />}
           <div className="sp-said" hidden={shows !== "said" || sub !== ""}>
             {s.asked && s.asked.questions.length > 1 && !nav && (
               <QuestionRail asked={s.asked} here={here} going={s.going} dated={dated} onGo={goTo} />
             )}
             <div {...pane("said")}>{conversation}</div>
           </div>
+          {head && overview && summed && (
+            <div {...pane("overview")}>
+              <SessionOverview
+                id={id}
+                shown={shows === "overview" && !sub}
+                head={head}
+                asked={s.asked}
+                dated={dated}
+                onQuestion={showQuestion}
+                onTime={showSaid}
+              />
+            </div>
+          )}
           {head && agents > 0 && (
             <div {...pane("agents")}>
               <AgentsList read={agentsRead} head={head} onAgent={openAgent} onSession={actions.onSession} />

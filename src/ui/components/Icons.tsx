@@ -252,6 +252,47 @@ export function CheckIcon() {
   );
 }
 
+/** The list beside a conversation. */
+export function PaneIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+      <path
+        d="M3.5 2.8h9a1.2 1.2 0 0 1 1.2 1.2v8a1.2 1.2 0 0 1-1.2 1.2h-9A1.2 1.2 0 0 1 2.3 12V4a1.2 1.2 0 0 1 1.2-1.2zM6.4 3v10"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function FileIcon() {
+  return (
+    <svg className="file-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+      <path
+        d="M4 1.8h5L12.5 5.3v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2.8a1 1 0 0 1 1-1zM8.8 2v3.5h3.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** magpie's own key, as the Accounts tab has it. */
+export function KeyIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg className="key-icon" viewBox="2.5 2.5 16 15" width={size} height={size} aria-hidden="true">
+      <g fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="7" cy="10" r="3" />
+        <path d="M10 10h7M14 10v3M16.5 10v2" />
+      </g>
+    </svg>
+  );
+}
+
 export function SearchIcon() {
   return (
     <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">

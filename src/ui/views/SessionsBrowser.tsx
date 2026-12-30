@@ -4,9 +4,10 @@ import { NONE_KEY, type SessionColumn } from "../../shared/constants";
 import { t } from "../../shared/i18n";
 import { type NoTextReason, termsOf } from "../../shared/session";
 import type { IndexProgress, SessionPassage, SessionRow, SessionsData } from "../../shared/views";
+import { KeyIcon } from "../components/Icons";
 import { CardNote, ErrCount, HitRate } from "../components/Primitives";
 import { launchedText } from "../components/SessionAgents";
-import { folderName, sessionName } from "../components/SessionHead";
+import { folderName, type SessionNamed, sessionName } from "../components/SessionHead";
 import { EmptyRow, SortTh, sortedBy, TableScroll } from "../components/Table";
 import type { SessionPlace } from "../components/useSession";
 import { fmtAgo, fmtClock, fmtCompact, fmtCount, fmtDayName, fmtMoney, magpieDate } from "../format";
@@ -29,6 +30,7 @@ function dayText(day: string): string {
 /** When a session was last active: how long ago within the hour, else the time, with its date unless `day` is above it. */
 function LastActive({ s, dated }: { s: SessionRow; dated: boolean }) {
   const text = useTicking((now) => {
+    if (s.atWork) return t("At work");
     if (!s.lastMs) return "—";
     if (now - s.lastMs < HOUR_MS) return fmtAgo(s.last);
     return dated ? fmtClock(s.last) : fmtClock(s.last).slice(6);
@@ -36,8 +38,9 @@ function LastActive({ s, dated }: { s: SessionRow; dated: boolean }) {
   return <span title={fmtClock(s.last)}>{text}</span>;
 }
 
-function ActiveDot({ at }: { at: number }) {
-  const active = useTicking((now) => now - at < ACTIVE_MS);
+function ActiveDot({ s }: { s: SessionRow }) {
+  const lately = useTicking((now) => now - s.lastMs < ACTIVE_MS);
+  const active = s.atWork || lately;
   return active ? <i className="live-pulse" role="img" aria-label={t("Active now")} title={t("Active now")} /> : null;
 }
 
@@ -49,7 +52,7 @@ function SessionName({ s }: { s: SessionRow }) {
   const folder = folderName(s.folder);
   return (
     <div className="sess-title" title={`${sessionName(s)}\n${s.id}`}>
-      <ActiveDot at={s.lastMs} />
+      <ActiveDot s={s} />
       {s.title ? (
         <span>{s.title}</span>
       ) : (
@@ -63,8 +66,20 @@ function SessionName({ s }: { s: SessionRow }) {
   );
 }
 
+const keyOf = (s: SessionRow): string => (s.keyId && s.keyId !== NONE_KEY ? s.keyName : "");
+
+/** The gateway key a session came with, which tells whose it is. */
+function KeyName({ name }: { name: string }) {
+  return (
+    <span className="sess-key" title={`${t("Gateway key")}: ${name}`}>
+      <KeyIcon size={12} />
+      {name}
+    </span>
+  );
+}
+
 function SessionFacts({ s, dated }: { s: SessionRow; dated: boolean }) {
-  const key = s.keyId && s.keyId !== NONE_KEY ? s.keyName : "";
+  const key = keyOf(s);
   const agent = s.title ? s.agent : "";
   // Each comes with the dot before it, so the first to get a column is last.
   const facts = [
@@ -79,18 +94,23 @@ function SessionFacts({ s, dated }: { s: SessionRow; dated: boolean }) {
         {facts.map(([className, text], i) => (
           <span key={className} className={className}>
             {i > 0 && " · "}
-            {text}
+            {text === key ? <KeyName name={key} /> : text}
           </span>
         ))}
       </span>
-      <span className="narrow">
-        {agent && `${agent} · `}
+      <span className="narrow in-parts">
+        {key && <KeyName name={key} />}
+        {agent && <span title={agent}>{agent}</span>}
         <LastActive s={s} dated={dated} />
-        {s.launched && ` · ${launchedText(s.launched)}`}
       </span>
     </div>
   );
 }
+
+const namedOf = (s: SessionRow): SessionNamed => {
+  const name = keyOf(s);
+  return { ...s, ...(name ? { key: { id: s.keyId, name } } : {}) };
+};
 
 /** Where in the conversation the words searched were said, each of them marked. */
 function Passage({ said, search }: { said: SessionPassage; search: string }) {
@@ -296,7 +316,7 @@ export function SessionsBrowser({ data: d, stats, sorting, sid, at, ...rest }: R
       sid={sid}
       openKey={sid}
       place={placeOf(picked, d.search, at)}
-      named={picked ?? { id: sid, title: "", agent: "", folder: "" }}
+      named={picked ? namedOf(picked) : { id: sid, title: "", agent: "", folder: "" }}
       head={head}
       top={<ListTop stats={!d.search && stats} sorting={sorting} notes={notes} />}
       end={

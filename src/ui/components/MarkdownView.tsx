@@ -2,6 +2,9 @@ import type React from "react";
 import { createContext, memo, useContext, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { type Block, type Cell, type Inline, type ListItem, parseMarkdown } from "../../shared/markdown";
+import { Diagram } from "./Diagram";
+import { FileIcon } from "./Icons";
+import { Picture, RemotePicture } from "./Picture";
 
 /** Copies a text for the reader, with what it is for the message that says so; null where the page offers no copy. */
 export const CopyText = createContext<((text: string, btn: HTMLElement | null, what: string) => void) | null>(null);
@@ -30,6 +33,54 @@ function Link({ href, children }: { href: string; children: React.ReactNode }) {
   );
 }
 
+/** A file on the computer the text was written on, whose path a click copies. */
+function FileLink({ path, children }: { path: string; children: React.ReactNode }) {
+  const copy = useContext(CopyText);
+  const inside = (
+    <>
+      <FileIcon />
+      {children}
+    </>
+  );
+  if (!copy)
+    return (
+      <span className="md-file" title={path}>
+        {inside}
+      </span>
+    );
+  return (
+    <button
+      type="button"
+      className="md-file"
+      title={t("{path}\nClick to copy the path", { path })}
+      onClick={(e) => copy(path, e.currentTarget, t("the path"))}
+    >
+      {inside}
+    </button>
+  );
+}
+
+const nameOf = (path: string): string => path.split(/[\\/]/).pop() || path;
+
+/** A picture in the text itself or on this computer; one on the web is a link, as the page asks nothing of the web. */
+function Image({ src, alt }: { src: string; alt: string }) {
+  if (src.startsWith("data:")) return <Picture src={src} alt={alt} />;
+  if (/^https?:/.test(src))
+    return (
+      <Link href={src}>
+        <span className="md-image">{alt || t("Image")}</span>
+      </Link>
+    );
+  return (
+    <RemotePicture
+      format="local-picture"
+      params={{ path: src }}
+      alt={alt}
+      fallback={() => <FileLink path={src}>{alt || nameOf(src)}</FileLink>}
+    />
+  );
+}
+
 const inline = (nodes: readonly Inline[]): React.ReactNode =>
   nodes.map((x, k) => {
     if (typeof x === "string") return x;
@@ -44,6 +95,14 @@ const inline = (nodes: readonly Inline[]): React.ReactNode =>
             {inline(x.children)}
           </Link>
         );
+      case "file":
+        return (
+          <FileLink key={k} path={x.path}>
+            {inline(x.children)}
+          </FileLink>
+        );
+      case "image":
+        return <Image key={k} src={x.src} alt={x.alt} />;
       default: {
         const Tag = x.type;
         return <Tag key={k}>{inline(x.children)}</Tag>;
@@ -129,9 +188,13 @@ function MdTable({ head, align, rows }: Extract<Block, { type: "table" }>) {
   );
 }
 
+/** Whether the text is still being written, so that a diagram in it may not be whole. */
+const Streaming = createContext(false);
+
 function CodeBlock({ lang, text }: { lang: string; text: string }) {
   const copy = useContext(CopyText);
-  return (
+  const streaming = useContext(Streaming);
+  const code = (
     <div className="md-code">
       {copy && text && (
         <div className="md-code-bar">
@@ -145,6 +208,12 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
         <code>{text}</code>
       </pre>
     </div>
+  );
+  if (lang.toLowerCase() !== "mermaid") return code;
+  return (
+    <Diagram text={text} streaming={streaming}>
+      {code}
+    </Diagram>
   );
 }
 
@@ -207,9 +276,9 @@ interface MarkdownViewProps {
  */
 export const MarkdownView = memo(function MarkdownView({ text, streaming = false }: MarkdownViewProps) {
   return (
-    <>
+    <Streaming.Provider value={streaming}>
       <Blocks blocks={parseMarkdown(text)} />
       {streaming && <span className="ai-cursor" />}
-    </>
+    </Streaming.Provider>
   );
 });

@@ -11,6 +11,8 @@ const line = (nodes) =>
       if (typeof x === "string") return x;
       if (x.type === "code") return `{${x.text}}`;
       if (x.type === "br") return "/";
+      if (x.type === "file") return `[${line(x.children)}]<${x.path}>`;
+      if (x.type === "image") return `![${x.alt}]<${x.src}>`;
       if (x.type === "link") return `[${line(x.children)}](${x.href})`;
       return `<${MARKS[x.type]}>${line(x.children)}</${MARKS[x.type]}>`;
     })
@@ -71,6 +73,20 @@ test("web addresses are links, without the punctuation after them; any other add
     "http://",
     "xhttps://a.dev",
   ])
+    assert.equal(inline(text), text);
+});
+
+test("a file's path is a link to it, and a picture is one by its address, its data or its path", () => {
+  assert.equal(inline("[Open **it**](/Users/ada/nets/a_b.html)"), "[Open <b>it</b>]</Users/ada/nets/a_b.html>");
+  assert.equal(inline("[a](</Users/ada/my nets/a.md>)"), "[a]</Users/ada/my nets/a.md>");
+  assert.equal(inline("[a](/Users/ada/my%20nets/a.md)"), "[a]</Users/ada/my nets/a.md>");
+  assert.equal(inline("[a](file:///Users/ada/a.md)"), "[a]<file:///Users/ada/a.md>");
+  assert.equal(inline("[a](~/a.md) [b](C:\\\\nets\\\\b.md)").startsWith("[a]<~/a.md> [b]<C:"), true);
+  assert.equal(inline("[net.ts:12](src/net.ts:12)"), "[net.ts:12]<src/net.ts:12>");
+  assert.equal(inline("![net](https://a.dev/n.png)!"), "![net]<https://a.dev/n.png>!");
+  assert.equal(inline("![](/tmp/n.png)"), "![]</tmp/n.png>");
+  assert.equal(inline("![n](data:image/png;base64,iVBO)"), "![n]<data:image/png;base64,iVBO>");
+  for (const text of ["![x](javascript:alert(1))", "![x](data:text/html;base64,eA==)", "[x](#top)", "[](/tmp/n.png)"])
     assert.equal(inline(text), text);
 });
 

@@ -1,6 +1,16 @@
 // The parts of a session's conversation as the rows its panel draws: a tool call with its result, and what lies between
 // two messages folded into one: the steps, what the agent put before a message, and the subagents started together.
-import { AGENT_ASK, FILES_HEAD, type SessionPart, type SessionTurn, SUMMARY_NAME } from "../../shared/session.ts";
+import { t } from "../../shared/i18n.ts";
+import {
+  AGENT_ASK,
+  FILES_HEAD,
+  handedOn,
+  INSTRUCTIONS,
+  type SessionPart,
+  type SessionTurn,
+  SUMMARY_NAME,
+  textInput,
+} from "../../shared/session.ts";
 
 /** Text past this length shows its start until opened. */
 export const LONG_CHARS = 1500;
@@ -10,6 +20,8 @@ export interface Row {
   key: string;
   part: SessionPart;
   result?: SessionPart;
+  /** Pictures of a user's message that are parts of their own. */
+  images?: number;
   /** The model, over the first answer and wherever it changes, in a session of more than one. */
   label?: string;
   /** The request a recorded part ended, after its last part. */
@@ -36,6 +48,8 @@ export function buildRows(
 ): Row[] {
   const out: Row[] = [];
   const pending: number[] = [];
+  /** Pictures that came before the words they go with. */
+  let images = 0;
   let lastModel = (goesBack && parts.find((p) => p.role === "assistant" && p.kind === "text" && p.model)?.model) || "";
   let lastAt = -1;
   let k = 0;
@@ -52,13 +66,25 @@ export function buildRows(
     k = p.at === lastAt ? k + 1 : 0;
     lastAt = p.at;
     if (p.role === "user" && p.kind === "text" && IMAGE_MARK.test(p.text)) continue;
+    if (p.role === "user" && p.kind === "image" && parts.some((x) => isWordsOf(x, p))) {
+      const last = out[out.length - 1];
+      if (last?.part.role === "user" && last.part.kind === "text")
+        out[out.length - 1] = { ...last, images: (last.images ?? 0) + 1 };
+      else images++;
+      continue;
+    }
+    if (p.role === "assistant" && p.kind === "text" && !p.cut && p.text && !answerText(p.text).trim()) continue;
     if (p.kind === "tool_result" && pending.length) {
       const j = pending.shift() as number;
       out[j] = { ...out[j], result: p };
       continue;
     }
     if (p.role === "user" && p.kind === "text") pending.length = 0;
-    const row: Row = { key: `${p.at}.${k}`, part: p };
+    const row: Row = { key: `${p.at}.${k}`, part: p, ...(p.result ? { result: p.result } : {}) };
+    if (images && p.role === "user" && p.kind === "text") {
+      row.images = images;
+      images = 0;
+    }
     if (
       labels &&
       p.role === "assistant" &&
@@ -71,7 +97,7 @@ export function buildRows(
       lastModel = p.model;
     }
     out.push(row);
-    if (p.kind === "tool_use") pending.push(out.length - 1);
+    if (p.kind === "tool_use" && !p.result) pending.push(out.length - 1);
   }
   for (let j = 0; j < out.length; j++) {
     const turn = out[j].part.turn;
@@ -80,11 +106,39 @@ export function buildRows(
   }
   return out.map((r) => {
     const old = prev.get(r.key);
-    return old && old.part === r.part && old.result === r.result && old.label === r.label && old.meta === r.meta
-      ? old
-      : r;
+    const same = (["part", "result", "label", "meta", "images"] as const).every((x) => old?.[x] === r[x]);
+    return old && same ? old : r;
   });
 }
+
+/** Whether `p` has the words a picture of the user's came with, a few parts before or after it. */
+const isWordsOf = (p: SessionPart, image: SessionPart): boolean =>
+  p.role === "user" && p.kind === "text" && Math.abs(p.at - image.at) <= IMAGE_REACH && !IMAGE_MARK.test(p.text);
+const IMAGE_REACH = 8;
+
+/** A message's words without the marks that stand for its pictures, for one shown with all of them. */
+export const withoutMarks = (text: string, shown: number): string => {
+  const marks = text.match(PICTURE_MARK)?.length ?? 0;
+  return marks && marks <= shown ? text.replace(PICTURE_MARK, "").trim() : text;
+};
+const PICTURE_MARK = /\[Image #\d+\][^\S\n]*/g;
+
+/** A message's words where its pictures do not show, on one line; of one with pictures alone, that it is one. */
+export const askedWords = (text: string): string =>
+  text.replace(PICTURE_MARK, "").replace(/\s+/g, " ").trim() || (text.trim() && t("Image"));
+
+/** The tags Claude Code has its summary of a conversation put in. */
+const SUMMARY_TAG = /^\s*<summary>|<\/summary>\s*$/g;
+
+/** A mark Codex's own app draws something in place of, such as a source or a chart. */
+const CODEX_MARK = /\uE200[^\uE201]*\uE201/g;
+
+/** A line of Codex's to its own app, which draws or does something for it. */
+const CODEX_LINE = /^::[\w-]+\{[^\n]*\}[^\S\n]*$/gm;
+
+/** An answer as it is read, without what its agent's own app takes out of it too. */
+export const answerText = (text: string): string =>
+  text.replace(CODEX_MARK, "").replace(CODEX_LINE, "").replace(SUMMARY_TAG, "");
 
 /** A place in the conversation: the part at `at`, or the question where one is named. */
 export interface Place {
@@ -98,16 +152,46 @@ export function showsPlace({ part, result }: Row, { at, question }: Place): bool
   return !part.midTurn && (part.at === at || result?.at === at);
 }
 
-/** What an agent puts in the user's place around what they said: its instructions and where it runs. */
-const INSTRUCTIONS =
-  /(?:# AGENTS\.md instructions[^\n]*\s*)?<(system-reminder|tools-used-before-summary|environment_context|user_instructions|skills_instructions|INSTRUCTIONS)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/g;
+/** What the user answered to questions Codex put to them, as it sends the answers on. */
+const REPLY = /^\s*<send_user_message_question_reply>\s*(\[[\s\S]*\])\s*<\/send_user_message_question_reply>\s*$/;
+
+/** The questions with what was answered, each pair a paragraph; "" of any other text. */
+function repliesIn(text: string): string {
+  const json = REPLY.exec(text)?.[1];
+  if (!json) return "";
+  try {
+    const list: unknown = JSON.parse(json);
+    if (!Array.isArray(list)) return "";
+    return list
+      .map((x) => [x?.question, x?.answer].filter((s) => typeof s === "string" && s))
+      .filter((pair) => pair.length)
+      .map((pair) => pair.join("\n→ "))
+      .join("\n\n");
+  } catch {
+    return "";
+  }
+}
+
+/** A file of the list Codex's app puts before a message: its name and path. */
+const FILE_LINE = /^## (.+?): (\/.+|[A-Z]:\\.+)$/gm;
+
+interface Message {
+  own: string;
+  put: string;
+  /** The files that came with it. */
+  files: { name: string; path: string }[];
+}
 
 /** A user's message as they wrote it, and what the agent put around it. */
-export function splitMessage(text: string): { own: string; put: string } {
-  const files = FILES_HEAD.exec(text)?.[0] ?? "";
-  const said = text.slice(files.length);
-  const put = [files.trim(), ...[...said.matchAll(INSTRUCTIONS)].map((m) => m[0])].filter(Boolean);
-  return put.length ? { own: said.replace(INSTRUCTIONS, "").trim(), put: put.join("\n\n") } : { own: text, put: "" };
+export function splitMessage(message: string): Message {
+  const text = handedOn(message);
+  const replies = repliesIn(text);
+  if (replies) return { own: replies, put: "", files: [] };
+  const head = FILES_HEAD.exec(text)?.[0] ?? "";
+  const files = [...head.matchAll(FILE_LINE)].map(([, name, path]) => ({ name, path }));
+  const said = text.slice(head.length);
+  const put = [...said.matchAll(INSTRUCTIONS)].map((m) => m[0]);
+  return { own: put.length ? said.replace(INSTRUCTIONS, "").trim() : said, put: put.join("\n\n"), files };
 }
 
 /** Whether a message in the user's place has none of their words. */
@@ -176,7 +260,8 @@ export function toolsOf(steps: readonly Row[]): { name: string; n: number }[] {
 const TOOL_KEYS = ["command", "cmd", "file_path", "path", "pattern", "query", "url", "description", "prompt", "skill"];
 
 /** A tool call's input in a line: its first telling value, or the input itself, shortened. */
-export function toolSummary(text: string): string {
+export function toolSummary(input: string): string {
+  const text = textInput(input);
   let line = "";
   try {
     const v: unknown = JSON.parse(text);

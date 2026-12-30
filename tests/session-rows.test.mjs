@@ -1,14 +1,19 @@
 // The rows a session's conversation is drawn as (src/ui/components/sessionRows.ts), and the words a find looks for.
+
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { t } from "../src/shared/i18n.ts";
 import { termsOf } from "../src/shared/session.ts";
 import {
+  answerText,
+  askedWords,
   buildRows,
   foldRuns,
   showsPlace,
   splitMessage,
   toolSummary,
   toolsOf,
+  withoutMarks,
 } from "../src/ui/components/sessionRows.ts";
 
 const part = (at, role, kind, more = {}) => ({ at, role, kind, text: `${kind} ${at}`, ...more });
@@ -121,14 +126,24 @@ test("session rows: what an agent puts before a message and the subagents begun 
   assert.deepEqual(splitMessage(parts[3].text), {
     own: "Mend the net",
     put: "<system-reminder>today</system-reminder>",
+    files: [],
   });
   const image = { at: 0, role: "user", kind: "image", text: "" };
   const shown = [says(0, "See this"), says(0, '<image name=[Image #1] path="/tmp/a.png">'), image, says(0, "</image>")];
   assert.deepEqual(
-    buildRows({ parts: shown }).map((r) => r.part.kind),
-    ["text", "image"],
+    buildRows({ parts: shown }).map((r) => [r.part.kind, r.images]),
+    [["text", 1]],
+    "a picture goes with the words it came with",
   );
-  assert.deepEqual(splitMessage("Is <b>this</b> bold?"), { own: "Is <b>this</b> bold?", put: "" });
+  assert.deepEqual(
+    buildRows({ parts: [image, image, says(1, "See these")] }).map((r) => [r.part.kind, r.images]),
+    [["text", 2]],
+  );
+  assert.deepEqual(
+    buildRows({ parts: [image, answer(1)] }).map((r) => r.part.kind),
+    ["image", "text"],
+  );
+  assert.deepEqual(splitMessage("Is <b>this</b> bold?"), { own: "Is <b>this</b> bold?", put: "", files: [] });
 });
 
 test("session rows: a call's line is the telling part of its input, also of one cut short", () => {
@@ -142,4 +157,54 @@ test("a find looks for each word, and for words in quotes side by side, in any c
   assert.deepEqual(termsOf('  Mend "The  NETS" mend'), ["mend", "the nets"]);
   assert.deepEqual(termsOf('an "open quote'), ["an", "open", "quote"]);
   assert.deepEqual(termsOf(' "" '), []);
+});
+
+test("session rows: a message shows the user's words, without what an agent hands them on in", () => {
+  const files = "\n# Files mentioned by the user:\n\n## net.png: /tmp/net.png\n\n## My request for Codex:\nMend it";
+  assert.deepEqual(splitMessage(files), {
+    own: "Mend it",
+    put: "",
+    files: [{ name: "net.png", path: "/tmp/net.png" }],
+  });
+  const reply = JSON.stringify([{ question: "Which net?", answer: "The torn one" }]);
+  assert.equal(
+    splitMessage(`<send_user_message_question_reply>\n${reply}\n</send_user_message_question_reply>`).own,
+    "Which net?\n→ The torn one",
+  );
+  const meanwhile = "The user sent a new message while you were working:\nPaint it\n\nThis is how Claude Code surfaces";
+  assert.equal(splitMessage(meanwhile).own, "Paint it");
+  assert.equal(withoutMarks("[Image #3] Mend [Image #4]", 2), "Mend");
+  assert.equal(withoutMarks("[Image #3] Mend [Image #4]", 1), "[Image #3] Mend [Image #4]", "one could not be shown");
+});
+
+test("session rows: a call with its result takes no other call's", () => {
+  const rows = buildRows({
+    parts: [{ ...call(0, "Read"), result: result(0) }, call(0, "Bash"), { ...result(1), text: "a boat" }],
+  });
+  assert.deepEqual(
+    rows.map((r) => [r.part.name, r.result.text === "a boat"]),
+    [
+      ["Read", false],
+      ["Bash", true],
+    ],
+  );
+  assert.equal(toolSummary('{"input":"say(\\"hi\\")\\n"}'), 'say("hi")');
+});
+
+test("session rows: what Codex says to its own app is left out, and an answer that is nothing else is no row", () => {
+  const line = '::browser-complete{title="Done"}';
+  assert.deepEqual(
+    buildRows({ parts: [answer(0), answer(1, { text: line }), answer(2, { text: `${line}\nMended` })] }).map(
+      (r) => r.part.at,
+    ),
+    [0, 2],
+  );
+  assert.equal(answerText(`${line}\nMended`).trim(), "Mended");
+  assert.equal(answerText("std::vector{1}"), "std::vector{1}");
+});
+
+test("session rows: a message told of without its pictures leaves out their marks, and says so where it is nothing else", () => {
+  assert.equal(askedWords("[Image #2] why is\n  it cut? [Image #3]"), "why is it cut?");
+  assert.equal(askedWords("[Image #27]"), t("Image"));
+  assert.equal(askedWords(""), "");
 });

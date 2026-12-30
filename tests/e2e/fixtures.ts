@@ -1062,6 +1062,8 @@ export const LOW_CONTRAST_TEXT = `(() => {
     let alpha = 1;
     for (let e = el; e; e = e.parentElement) alpha *= Number(getComputedStyle(e).opacity);
     const fg = parse(cs.color);
+    // What shows under the pointer alone is not there to be read yet.
+    if (!alpha) continue;
     fg[3] *= alpha;
     const bg = ground(el);
     const size = parseFloat(cs.fontSize);

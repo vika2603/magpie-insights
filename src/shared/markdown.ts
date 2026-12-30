@@ -1,12 +1,16 @@
 // Reads the Markdown of a reply into a tree. It reads what models write, not all of CommonMark, and differs from it on
-// purpose: bold works beside Chinese punctuation, a cell may hold a bar within code, and only a web address makes a
-// link. A reply is parsed again for each chunk that streams in, so what is not closed yet stays text.
+// purpose: bold works beside Chinese punctuation, a cell may hold a bar within code, and only a web address or a file
+// makes a link. A reply is parsed again for each chunk that streams in, so what is not closed yet stays text.
 
 export type Inline =
   | string
   | { type: "code"; text: string }
   | { type: "strong" | "em" | "del"; children: Inline[] }
   | { type: "link"; href: string; children: Inline[] }
+  /** A file on the computer the text was written on. */
+  | { type: "file"; path: string; children: Inline[] }
+  /** A picture, at a web address, in the text itself or in a file. */
+  | { type: "image"; src: string; alt: string }
   | { type: "br" };
 
 /** A table's cell as written, which tells a column of figures, and as read. */
@@ -44,7 +48,7 @@ const AFTER_EM = /^$|[\s)\]}"'”’）」』】》，。、：；！？—.,:;!
 const EM_START = /[\p{L}\p{N}"'“‘（「『【《`[(]/u;
 
 const LINK =
-  /\[((?:[^[\]\n]|\[[^[\]\n]*\])+)\]\(\s*<?((?:[^\s()<>]|\([^\s()<>]*\))+)>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/y;
+  /\[((?:[^[\]\n]|\[[^[\]\n]*\])*)\]\(\s*(?:<([^<>\n]+)>|((?:[^\s()<>]|\([^\s()<>]*\))+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/y;
 const URL_START = /https?:\/\//y;
 const BARE_URL =
   /https?:\/\/[^\s<>"'`|（）「」『』【】《》，。、：；！？“”‘’\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+/y;
@@ -54,6 +58,20 @@ const at = (re: RegExp, text: string, i: number): RegExpExecArray | null => {
   re.lastIndex = i;
   return re.exec(text);
 };
+
+/** A file's path: from the root or a drive, in the home folder, or by its name with an ending, a line perhaps after it. */
+const FILE =
+  /^(?:file:\/\/\/|~\/|\/[^/]+\/|[A-Za-z]:[\\/]|\.{1,2}\/)[^\n]+$|^[\w.@+-][^:?#\n]*\.\w{1,8}(?::\d+(?:[:-]\d+)?)?$/;
+const PICTURE_DATA = /^data:image\/[\w.+-]+;base64,[A-Za-z0-9+/=]+$/;
+
+function filePath(href: string): string | null {
+  if (!FILE.test(href)) return null;
+  try {
+    return decodeURIComponent(href);
+  } catch {
+    return href;
+  }
+}
 
 /** Only a web address is a link: any other, such as a script's or one within the page, stays text. */
 function webAddress(href: string): string | null {
@@ -131,12 +149,25 @@ function starred(text: string, i: number): { node: Inline; end: number } | null 
 function linkAt(text: string, i: number): { node: Inline; end: number } | null {
   if (text[i] === "[") {
     const m = at(LINK, text, i);
-    const href = m && webAddress(m[2]);
-    return href ? { node: { type: "link", href, children: parseInline(m[1], false) }, end: i + m[0].length } : null;
+    if (!m?.[1]) return null;
+    const to = m[2] ?? m[3];
+    const end = i + m[0].length;
+    const href = webAddress(to);
+    if (href) return { node: { type: "link", href, children: parseInline(m[1], false) }, end };
+    const path = filePath(to);
+    return path ? { node: { type: "file", path, children: parseInline(m[1], false) }, end } : null;
   }
   const url = trimUrl(at(BARE_URL, text, i)?.[0] ?? "x");
   const href = webAddress(url);
   return href ? { node: { type: "link", href, children: [url] }, end: i + url.length } : null;
+}
+
+/** The picture whose `!` is at `i`. */
+function imageAt(text: string, i: number): { node: Inline; end: number } | null {
+  const m = at(LINK, text, i + 1);
+  const to = m && (m[2] ?? m[3]);
+  const src = to && (PICTURE_DATA.test(to) ? to : (webAddress(to) ?? filePath(to)));
+  return src ? { node: { type: "image", src, alt: m[1] }, end: i + 1 + m[0].length } : null;
 }
 
 /** The inline parts of a text; `links` false within a link, which holds none. */
@@ -193,10 +224,8 @@ export function parseInline(text: string, links = true): Inline[] {
         const link = linkAt(text, i + 1);
         if (link) part = { node: link.node, end: link.end + (text[link.end] === ">" ? 1 : 0) };
       }
-    } else if (
-      links &&
-      (c === "[" || (c === "h" && !/[\p{L}\p{N}]/u.test(text[i - 1] ?? "") && at(URL_START, text, i)))
-    )
+    } else if (c === "!" && text[i + 1] === "[") part = imageAt(text, i);
+    else if (links && (c === "[" || (c === "h" && !/[\p{L}\p{N}]/u.test(text[i - 1] ?? "") && at(URL_START, text, i))))
       part = linkAt(text, i);
     if (part) {
       push(part.node);

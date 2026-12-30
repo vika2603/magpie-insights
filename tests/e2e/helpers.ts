@@ -71,6 +71,16 @@ export const manyKeys = (base: number, now = Date.now()): RawRequestRow[] =>
     cost: 20,
   }));
 
+/** Leaves an open session for the request log, by its menu. */
+export const openRequestLog = async (sid: string | undefined) => {
+  await evalIn(`document.querySelector('.sp-top [aria-label="More actions"]').click()`, sid);
+  await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[role=menuitem]"))`, sid));
+  await evalIn(
+    `[...document.querySelectorAll("[role=menuitem]")].find((x) => x.textContent === "View all requests in this session").click()`,
+    sid,
+  );
+};
+
 /**
  * In the page `sid`, with the long fixture session open: reads on until its four pages are loaded, scrolls to 2400,
  * views the session's requests and comes Back. What its pane showed, and what it shows once back.
@@ -96,7 +106,7 @@ export const backFromSessionRequests = async (sid: string) => {
   const left = await shown();
   assert.deepEqual(left, { items: 240, y: 2400, busy: "false" }, "four pages of 15 exchanges, 4 rows each");
 
-  await evalIn(`document.querySelector(".sp-figs button").click()`, sid);
+  await openRequestLog(sid);
   await waitFor(() =>
     evalIn<boolean>(
       `new URLSearchParams(location.search).get("mode") === "records" && !document.querySelector(".sp")`,

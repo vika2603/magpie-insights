@@ -44,6 +44,7 @@ let pageHref: () => string = () => window.location.href;
 let decided: Mode | null = null;
 let modeReady: Promise<Mode> = Promise.resolve("navigate");
 let reloading = false;
+let lost = false;
 
 function urlFor(format: string, params: Params | URLSearchParams, withToken = true): string {
   const q = new URLSearchParams();
@@ -67,7 +68,8 @@ async function ping(): Promise<Mode> {
       await fetch(urlFor("ping", {}), { credentials: "include", cache: "no-store" });
       return "fetch";
     } catch {
-      if (n === PINGS || performance.now() - sent < REFUSED_MS) return "navigate";
+      lost = performance.now() - sent >= REFUSED_MS;
+      if (n === PINGS || !lost) return "navigate";
     }
   }
 }
@@ -96,6 +98,11 @@ export function pageToken(): string {
   return token;
 }
 
+/** Whether the page loads documents as its connection was lost while it opened, which another try may mend. */
+export const lostLink = (): boolean => decided === "navigate" && lost;
+
+export const reloadPage = (): void => window.location.replace(pageHref());
+
 /** The mode once known; operations started earlier wait for it. */
 export function mode(): Promise<Mode> {
   return modeReady;
@@ -110,7 +117,7 @@ export function knownMode(): Mode | null {
 function reloadForToken(): void {
   if (reloading) return;
   reloading = true;
-  window.location.replace(pageHref());
+  reloadPage();
 }
 
 type CallInit = { body?: unknown; signal?: AbortSignal };

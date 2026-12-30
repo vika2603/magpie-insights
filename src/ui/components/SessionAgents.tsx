@@ -82,7 +82,6 @@ export function AgentsList({ read: { got, error }, head, onAgent, onSession }: A
       </p>
     );
   const dated = head.first.slice(0, 10) !== head.last.slice(0, 10);
-  const share = (cost: number): string => (head.cost > 0 ? fmtPct(cost / head.cost, 0) : "");
   const main = got?.agents.find((x) => !x.id);
   const all = got?.agents.filter((x) => x.id) ?? [];
   // One without a name has no conversation to read either: it is older than what magpie keeps.
@@ -96,7 +95,7 @@ export function AgentsList({ read: { got, error }, head, onAgent, onSession }: A
       {!got && <p className="sp-note">{t("Loading…")}</p>}
       {main && all.length > 0 && (
         <div className="sp-agent">
-          <AgentLine name={t("Main agent")} more={agentFacts(main, dated)} cost={main.cost} share={share(main.cost)} />
+          <AgentLine name={t("Main agent")} more={agentFacts(main, dated)} cost={main.cost} />
         </div>
       )}
       {all.length > 0 && (
@@ -109,7 +108,7 @@ export function AgentsList({ read: { got, error }, head, onAgent, onSession }: A
                 title={`${agentName(x)}\n${t("{n} tokens", { n: fmtCompact(x.tokens) })}`}
                 onClick={() => onAgent(x.id)}
               >
-                <AgentLine name={agentName(x)} more={agentFacts(x, dated)} cost={x.cost} share={share(x.cost)} />
+                <AgentLine name={agentName(x)} more={agentFacts(x, dated)} cost={x.cost} />
               </button>
             </li>
           ))}
@@ -155,13 +154,18 @@ const launchedName = (x: SessionLaunched): string => x.title || x.id.slice(0, 8)
 const launchedFacts = (x: SessionLaunched, dated: boolean): string =>
   [x.agent, askedAt(x, dated), requestsText(x.requests)].filter(Boolean).join(" · ");
 
-function AgentLine({ name, more, cost, share = "" }: { name: string; more: string; cost: number; share?: string }) {
+interface AgentLineProps {
+  name: string;
+  more: string;
+  cost: number;
+}
+
+function AgentLine({ name, more, cost }: AgentLineProps) {
   return (
     <>
-      <span className="sp-agent-name">{name}</span>
+      <span className="so-name">{name}</span>
+      <span className="so-facts">{more}</span>
       <b>{fmtMoney(cost)}</b>
-      <span className="sp-agent-more">{more}</span>
-      <span>{share}</span>
     </>
   );
 }

@@ -6,6 +6,7 @@ import type { NoTextReason } from "../../shared/session";
 import type { QuestionRow, QuestionsData } from "../../shared/views";
 import { CardNote, HitRate } from "../components/Primitives";
 import { folderName, type SessionNamed } from "../components/SessionHead";
+import { askedWords } from "../components/sessionRows";
 import { EmptyRow, SortTh, sortedBy, TableScroll } from "../components/Table";
 import { fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtPct } from "../format";
 import { CostCell, ListTop, ModelsCell, mostOf, ReadingList, type ReadingProps, type RowProps } from "./ReadingList";
@@ -33,7 +34,7 @@ function QuestionCell({ q }: { q: QuestionRow }) {
   return (
     <div className="sess-cell asked">
       <div className="asked-text" title={q.text}>
-        {q.text}
+        {askedWords(q.text)}
       </div>
       <div className="sess-facts" title={[where, earlier].filter(Boolean).join("\n")}>
         <span className="wide">{[earlier, where].filter(Boolean).join(" · ")}</span>

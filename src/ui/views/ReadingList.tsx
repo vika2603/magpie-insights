@@ -18,6 +18,7 @@ import type { SessionPlace } from "../components/useSession";
 import { firstDay, fmtCount, fmtMoney, lastDay, magpieDate } from "../format";
 import { stopRestore } from "../scrollRestore";
 import type { UrlChanges } from "../urlState";
+import { ListSplit, useListWidth } from "./ListSplit";
 import "../styles/session-list.css";
 
 /** What the lists beside a conversation are given by the view. */
@@ -108,7 +109,7 @@ function useOpenRow(openKey: string, onGo: ReadingProps["onGo"]) {
       return () => cancelAnimationFrame(frame);
     }
     const list = listRef.current;
-    if (!list?.getClientRects().length) {
+    if (!list?.offsetWidth) {
       if (was !== openKey && left) paneRef.current?.focus({ preventScroll: true });
       return;
     }
@@ -162,6 +163,7 @@ export function ReadingList({
   // The page the document came with is of the place it was opened at.
   const [givenAt] = useState(openKey);
   const listed = rows.some((x) => x.key === openKey);
+  const size = useListWidth();
 
   useEffect(() => {
     if (!openKey) return;
@@ -217,10 +219,10 @@ export function ReadingList({
 
   return (
     <Card
-      className={`sess-browser${sid ? " reading" : ""}${d.page > 1 && !sid ? " is-focus" : ""}`}
+      className={`sess-browser${sid ? " reading" : ""}${sid && size.shut ? " shut" : ""}${d.page > 1 && !sid ? " is-focus" : ""}`}
       head={!sid && head}
     >
-      <div className="sess-list" ref={listRef}>
+      <div className="sess-list" ref={listRef} style={sid ? { width: size.width } : undefined}>
         {!sid && top}
         {table(rowProps)}
         {!sid && end}
@@ -237,6 +239,7 @@ export function ReadingList({
           />
         )}
       </div>
+      {sid && !size.shut && <ListSplit list={listRef} size={size} />}
       {sid && (
         <div className="sess-read">
           <button type="button" className="text sess-back" onClick={close}>
@@ -249,7 +252,15 @@ export function ReadingList({
             place={place}
             given={given?.id === sid && givenAt === openKey ? given : undefined}
             named={named}
-            actions={{ onClose: close, onRecords, onSession: (to) => onGo({ sid: to, st: null }), onAskAi, onCopy }}
+            actions={{
+              onClose: close,
+              list: { shut: size.shut, onToggle: () => size.set({ shut: !size.shut }) },
+              onRecords,
+              onSession: (to) => onGo({ sid: to, st: null }),
+              onKey: (id) => onGo({ callerKey: filterValueOf(id), page: null }),
+              onAskAi,
+              onCopy,
+            }}
             paneRef={paneRef}
           />
         </div>

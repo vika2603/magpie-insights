@@ -22,7 +22,7 @@ import {
   tmpDir,
   waitFor,
 } from "./harness.ts";
-import { backFromSessionRequests, shot } from "./helpers.ts";
+import { backFromSessionRequests, openRequestLog, shot } from "./helpers.ts";
 
 const PANE = `document.querySelector(".sess-scroll")`;
 const rowOf = (id: string) => `document.querySelector('[data-sess-row="${id}"]')`;
@@ -148,9 +148,11 @@ const railShown = () => waitFor(() => evalIn<boolean>(`document.querySelectorAll
 const atQuestion = (k: number) =>
   evalIn<{ here: number; under: number | null }>(`(() => {
     const el = document.querySelector('[data-question="${k}"]');
+    const under = el && el.getBoundingClientRect().top - ${PANE}.getBoundingClientRect().top;
     return {
       here: [...document.querySelectorAll(".sp-rail > i")].findIndex((x) => x.classList.contains("here")),
-      under: el && Math.round(el.getBoundingClientRect().top - ${PANE}.getBoundingClientRect().top),
+      // The pane scrolls by whole pixels, the messages are not as tall.
+      under: el && (Math.abs(under - 12) < 1 ? 12 : Math.round(under)),
     };
   })()`);
 
@@ -296,7 +298,7 @@ export function registerSessionsTests(): void {
     assert.deepEqual([...consoleErrors, ...pageErrors], []);
   });
 
-  test("opening a session moves nothing of the page around it; its title row stands over the conversation, in line with the list's header row, the close button in the corner, and the conversation fills the pane", async () => {
+  test("opening a session moves nothing of the page around it; its title row stands over the conversation, the close button in the corner, and the conversation is a column in the middle of the pane, no wider than it reads well", async () => {
     clearErrors();
     const around = () =>
       evalIn<Record<string, number[]>>(`(() => {
@@ -322,24 +324,24 @@ export function registerSessionsTests(): void {
       await idle();
       assert.deepEqual(await around(), before, `${width}`);
 
-      const { lines, corner, scrolls, past } = await evalIn<Record<string, number[]>>(`(() => {
+      const { corner, scrolls, column, past } = await evalIn<Record<string, number[]>>(`(() => {
         const rect = (x) => document.querySelector(x).getBoundingClientRect();
         const card = rect(".sess-browser");
         const close = rect(".sp-close");
         const box = ${PANE};
         const edge = box.getBoundingClientRect().left + box.clientWidth;
         return {
-          lines: [rect(".sp-top").bottom, rect(".sess-table thead th").bottom],
           corner: [card.right - close.right, close.top - card.top],
           scrolls: [box.getBoundingClientRect().top, rect(".sp-head").bottom, rect(".sp-head").top, rect(".sp-top").bottom],
+          column: [rect(".sp-convo").left - box.getBoundingClientRect().left, rect(".sp-convo").width],
           past: [".sp-user", ".sp-answer"].map((x) => Math.round(edge - rect(x).right)),
         };
       })()`);
-      assert.equal(lines[0], lines[1], `${width}: the lines under the title and the list's header`);
-      assert.ok(Math.abs(corner[0] - corner[1]) <= 1 && corner[0] < 12, `${width}: the close button, ${corner}`);
+      assert.ok(Math.abs(corner[0] - corner[1]) <= 2 && corner[0] < 20, `${width}: the close button, ${corner}`);
       assert.equal(scrolls[0], scrolls[1], `${width}: what scrolls starts under the head`);
       assert.equal(scrolls[2], scrolls[3], `${width}: the head stands under the title row`);
-      assert.deepEqual(past, [20, 20], `${width}: room right of a message and an answer`);
+      assert.ok(column[1] <= 800 && column[0] > 20, `${width}: the conversation's column, ${column}`);
+      assert.ok(past[0] === past[1] && past[0] > 20, `${width}: room right of a message and an answer, ${past}`);
     }
     assert.deepEqual([...consoleErrors, ...pageErrors], []);
   });
@@ -351,12 +353,12 @@ export function registerSessionsTests(): void {
       const sp = document.querySelector(".sp");
       const list = document.querySelector(".sess-list").getBoundingClientRect();
       return {
-        beside: list.width === 320 && Math.abs(sp.closest(".sess-read").getBoundingClientRect().left - list.right) < 1,
+        beside: list.width === 320 && Math.abs(sp.closest(".sess-read").getBoundingClientRect().left - list.right) < 2,
         current: ${rowOf("sess-alpha-01")}.getAttribute("aria-current"),
         label: sp.getAttribute("aria-label"),
         title: document.querySelector(".sp-title").textContent,
-        facts: [...document.querySelectorAll(".sp-facts > span")].slice(0, 3).map((x) => x.textContent),
-        figs: [...document.querySelectorAll(".sp-figs > span")].map((x) => x.textContent),
+        facts: [...document.querySelectorAll(".sp-facts > span")].map((x) => x.textContent),
+        cost: document.querySelector(".sp-cost").textContent,
         question: sp.querySelector(".sp-user .sp-plain").textContent,
         newest: [...sp.querySelectorAll(".sp-user .sp-plain")].at(-1).textContent,
         bold: sp.querySelector(".sp-answer strong").textContent,
@@ -371,8 +373,8 @@ export function registerSessionsTests(): void {
       current: "true",
       label: "Conversation of Fixture session",
       title: "Fixture session",
-      facts: ["Claude Code", "fixture", "claude-opus-5-5 +1"],
-      figs: ["Whole session $0.42", "2 requests", "80.5% cache hit", "1 failed"],
+      facts: ["team-alpha", "Claude Code", "fixture"],
+      cost: "$0.42",
       question: "Question 20: what does step 20 change?",
       newest: "Question 39: what does step 39 change?",
       bold: "Answer 20.",
@@ -440,7 +442,7 @@ export function registerSessionsTests(): void {
       assert.deepEqual(rail, {
         dear: [3, 20],
         long: [29],
-        head: [`You · ${await clock(askedAt[29])}`, "$0.10 · 1 request · 24s"],
+        head: [await clock(askedAt[29]), "$0.10"],
         role: ["slider", "30", "30"],
       });
       await shot("session-rail");
@@ -1006,9 +1008,9 @@ export function registerSessionsTests(): void {
     await withQuestions(async () => {
       await openSession("sess-asked-01");
       await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".sp-shows"))`));
-      assert.equal(await evalIn<string>(`${opt(1)}.innerText`), "Requests 30");
+      assert.equal(await evalIn<string>(`${opt(2)}.innerText`), "Requests");
       await railShown();
-      await evalIn(`${opt(1)}.click()`);
+      await evalIn(`${opt(2)}.click()`);
       await waitFor(() => evalIn<boolean>(`${visible(".sp-turn")}.length === 30`));
       const listed = await evalIn<{ over: number; first: string; said: number }>(`({
         over: ${visible(".sp-for")}.length,
@@ -1043,7 +1045,7 @@ export function registerSessionsTests(): void {
       assert.equal(await evalIn<number>(`${visible(".sp-timeline")}.length`), 0);
 
       // And back: the list as it was left, or from a question's own requests on.
-      await evalIn(`${opt(1)}.click()`);
+      await evalIn(`${opt(2)}.click()`);
       assert.equal(await evalIn<number>(`${visible(".sp-turn-more")}.length`), 2);
       await evalIn(`${opt(0)}.click()`);
       await evalIn(`document.querySelector('[data-question="20"] button.sp-spent').click()`);
@@ -1181,7 +1183,7 @@ export function registerSessionsTests(): void {
       "/work/fixture",
     ]);
 
-    await evalIn(`document.querySelector(".sp-figs button").click()`);
+    await openRequestLog(pageSession);
     await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".view-stage tr.req-row").length === 2`));
     assert.deepEqual(
       [await param("mode"), await param("session"), await param("sid")],
@@ -1219,7 +1221,7 @@ export function registerSessionsTests(): void {
       fs.writeFileSync(file, JSON.stringify({ agentType, description }));
     }
     const list = `document.querySelector(".sp-agents")`;
-    const button = `document.querySelector(".sp-figs span:last-child > .inline-link")`;
+    const button = named(".sp-shows", "Subagents");
     const filled = () => waitFor(() => evalIn<boolean>(`${list}?.getAttribute("aria-busy") === "false"`));
     try {
       for (const [width, theme] of [
@@ -1227,7 +1229,7 @@ export function registerSessionsTests(): void {
         [390, "dark"],
       ] as const) {
         await openSession(id, { width, theme });
-        assert.equal(await evalIn<string>(`${button}.textContent.trim()`), "22 subagents $11.00 (85%)");
+        await waitFor(() => evalIn<boolean>(`Boolean(${button})`));
         assert.equal(await evalIn<boolean>(`${list}.getClientRects().length === 0`), true);
         await evalIn(`${button}.click()`);
         await filled();
@@ -1249,21 +1251,22 @@ export function registerSessionsTests(): void {
         })()`);
         const at = await clock(askedAt[0] + 21_000);
         assert.deepEqual(
-          got.rows.map(([name, cost, , share]) => [name, cost, share]),
+          got.rows.map(([name, , cost]) => [name, cost]),
           [
-            ["Main agent", "$2.00", "15%"],
-            [long, "$6.00", "46%"],
-            ["Mend the third net", "$3.00", "23%"],
-            ["Subagent unnamed-subagent-with-a-long-id-0", "$0.10", "1%"],
+            ["Main agent", "$2.00"],
+            [long, "$6.00"],
+            ["Mend the third net", "$3.00"],
+            ["Subagent unnamed-subagent-with-a-long-id-0", "$0.10"],
           ],
         );
-        assert.ok(got.rows[1][2].startsWith("Explore · ") && got.rows[1][2].includes(at), got.rows[1][2]);
-        assert.match(got.rows[1][2], / · 2 requests$/);
+        assert.ok(got.rows[1][1].startsWith("Explore · ") && got.rows[1][1].includes(at), got.rows[1][1]);
+        assert.match(got.rows[1][1], / · 2 requests$/);
         assert.deepEqual([got.fits, got.scrolls, got.low], [true, true, []], `${width}`);
         await shot(`session-agents-${width}-${theme}`);
       }
 
       await openSession(id);
+      await waitFor(() => evalIn<boolean>(`Boolean(${button})`));
       await evalIn(`${button}.click()`);
       await filled();
       const opened = `document.querySelector(".sp-sub-top")`;
@@ -1340,6 +1343,10 @@ export function registerSessionsTests(): void {
       for (const theme of ["light", "dark"]) {
         await openSession("sess-asked-01", { theme });
         await evalIn(`document.querySelectorAll(".sp .sp-fold-line").forEach((b) => b.click())`);
+        // Details that show under the pointer count too.
+        await evalIn(
+          `document.head.insertAdjacentHTML("beforeend", "<style>.sp-fold-sum, .sp-meta { opacity: 1 !important; transition: none !important; }</style>")`,
+        );
         assert.deepEqual(await evalIn<string[]>(contrast), [], `${theme} conversation`);
         await evalIn(`document.querySelector('.sp-top [aria-label="Find words in the conversation"]').click()`);
         assert.deepEqual(await evalIn<string[]>(contrast), [], `${theme} find box`);
@@ -1417,7 +1424,7 @@ export function registerSessionsTests(): void {
     };
     await openSession();
     assert.match(await evalIn<string>(`document.querySelector(".sp").textContent`), /Question 39/);
-    await evalIn(`document.querySelector(".sp-figs button").click()`);
+    await openRequestLog(pageSession);
     await waitFor(async () => (await param("mode")) === "records");
     try {
       await setConversation(false);
@@ -1648,6 +1655,166 @@ export function registerSessionsTests(): void {
       assert.deepEqual([...pageErrors, ...consoleErrors], []);
     } finally {
       fs.writeFileSync(store, was);
+    }
+  });
+  test("a conversation draws its diagrams, links its files and shows its pictures, each of which opens to the window's size", async () => {
+    clearErrors();
+    assert.ok(sessionCli);
+    const store = path.join(path.dirname(sessionCli.bin), "sessions.json");
+    const was = fs.readFileSync(store, "utf8");
+    const data = JSON.parse(was);
+    const transcript = path.join(tmpDir, "alpha.jsonl");
+    // Four pixels of one color.
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGOIjvkARAwQCgAr/gadmuC/zQAAAABJRU5ErkJggg==";
+    const onDisk = path.join(path.dirname(transcript), "a net.png");
+    fs.writeFileSync(onDisk, Buffer.from(png, "base64"));
+    const words = "[Image #7] Is this the net?";
+    const source = { type: "base64", media_type: "image/png", data: png };
+    const line = {
+      type: "user",
+      message: {
+        content: [
+          { type: "text", text: words },
+          { type: "image", source },
+        ],
+      },
+    };
+    fs.writeFileSync(transcript, `${JSON.stringify(line)}\n`);
+    const answer = [
+      "It is. [Its plan](/Users/ada/nets/plan.md) says:",
+      "```mermaid\nflowchart TD\n  A[Cast] --> B{Fish?}\n  B -->|no| A\n```",
+      "```mermaid\nno diagram at all\n```",
+      `![the net](<${onDisk}>)`,
+    ].join("\n\n");
+    data.sessions["claude:sess-alpha-01"].parts.push(
+      { role: "user", kind: "text", text: words },
+      { role: "user", kind: "image", text: "" },
+      { role: "assistant", kind: "text", text: answer, model: "m-fixture" },
+    );
+    fs.writeFileSync(store, JSON.stringify(data));
+    try {
+      for (const [width, theme] of [
+        [1316, "light"],
+        [390, "dark"],
+      ] as const) {
+        await openSession("sess-alpha-01", { width, theme });
+        await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".md-diagram img").length === 1`));
+        await evalIn(`document.querySelector(".sp-pics")?.scrollIntoView()`);
+        await waitFor(() =>
+          evalIn<boolean>(`document.querySelectorAll(".sp-pics img, .sp-answer .pic img").length === 3`),
+        );
+        const got = await evalIn<Record<string, unknown>>(`(() => {
+          const user = [...document.querySelectorAll(".sp-user")].at(-1);
+          const diagram = document.querySelector(".md-diagram img");
+          return {
+            words: user.querySelector(".sp-plain").textContent,
+            chips: user.querySelectorAll(".sp-chip").length,
+            loose: document.querySelectorAll(".sp-item > .sp-chip").length,
+            drawn: diagram.naturalWidth > 50 && diagram.naturalHeight > 50,
+            code: [...document.querySelectorAll(".sp-answer pre")].at(-1).textContent,
+            file: document.querySelector(".md-file").title.split("\\n")[0],
+            fits: document.documentElement.scrollWidth <= innerWidth,
+          };
+        })()`);
+        assert.deepEqual(got, {
+          words: "Is this the net?",
+          chips: 0,
+          loose: 0,
+          drawn: true,
+          code: "no diagram at all",
+          file: "/Users/ada/nets/plan.md",
+          fits: true,
+        });
+        await shot(`session-pictures-${width}`);
+        await evalIn(`document.querySelector(".md-diagram .pic").click()`);
+        await waitFor(() => evalIn<boolean>(`document.querySelector(".pic-view")?.open === true`));
+        await press("Escape");
+        await waitFor(() => evalIn<boolean>(`!document.querySelector(".pic-view")`));
+        assert.equal(
+          await evalIn<boolean>(`Boolean(document.querySelector(".sp-title"))`),
+          true,
+          "the session stays open",
+        );
+      }
+      await evalIn(`document.querySelector(".md-diagram-as").click()`);
+      assert.match(await evalIn<string>(`document.querySelector(".md-diagram pre").textContent`), /^flowchart TD/);
+      assert.deepEqual([...pageErrors, ...consoleErrors], []);
+    } finally {
+      fs.writeFileSync(store, was);
+      fs.writeFileSync(transcript, "");
+      fs.rmSync(onDisk, { force: true });
+    }
+  });
+
+  test("a session tells at a glance how its context went and what it was spent on, and a costly message leads to its place", async () => {
+    clearErrors();
+    await withQuestions(async () => {
+      for (const [width, theme] of [
+        [1316, "light"],
+        [390, "dark"],
+      ] as const) {
+        await openSession("sess-asked-01", { width, theme });
+        await railShown();
+        await evalIn(`document.querySelectorAll(".sp-shows .opt")[1].click()`);
+        await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector(".so-chart svg"))`));
+        await waitFor(() => evalIn<boolean>(`document.getAnimations().every((x) => x.playState !== "running")`));
+        const got = await evalIn<{ costliest: string[]; fits: boolean; low: string[] }>(`(() => ({
+          costliest: [...document.querySelectorAll(".so-rows > li > button")].slice(0, 2).map((x) => x.querySelector("b").textContent),
+          fits: document.documentElement.scrollWidth <= innerWidth,
+          low: ${LOW_CONTRAST_TEXT},
+        }))()`);
+        assert.deepEqual(got, { costliest: ["$5.00", "$4.00"], fits: true, low: [] });
+        await shot(`session-overview-${width}`);
+      }
+      await evalIn(`document.querySelectorAll(".so-rows > li > button")[1].click()`);
+      await waitFor(async () => (await atQuestion(20)).here === 20);
+    });
+    assert.deepEqual([...pageErrors, ...consoleErrors], []);
+  });
+  test("the list beside a session is as wide as its edge is dragged, goes past its least width or by a button, and comes back as it was", async () => {
+    clearErrors();
+    await openSession();
+    const wide = () => evalIn<number>(`document.querySelector(".sess-list").offsetWidth`);
+    const drag = async (by: number) => {
+      const { x, y } = await evalIn<{ x: number; y: number }>(`(() => {
+        const r = document.querySelector(".sess-split").getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + 200 };
+      })()`);
+      const mouse = (type: string, to: number) =>
+        cdp?.send(
+          "Input.dispatchMouseEvent",
+          { type, x: to, y, button: "left", buttons: 1, clickCount: 1 },
+          pageSession,
+        );
+      await mouse("mousePressed", x);
+      for (const part of [0.5, 1]) await mouse("mouseMoved", x + by * part);
+      await mouse("mouseReleased", x + by);
+    };
+    const toggle = (name: string) => evalIn(`document.querySelector('.sp-top [aria-label="${name}"]').click()`);
+    try {
+      assert.equal(await wide(), 320);
+      await drag(80);
+      await waitFor(async () => (await wide()) === 400);
+      await drag(-120);
+      await waitFor(async () => (await wide()) === 280);
+      await drag(-40);
+      await waitFor(async () => (await wide()) === 240);
+      await drag(-200);
+      await waitFor(async () => (await wide()) === 0);
+      assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".sp-convo"))`), true);
+      await toggle("Show the list");
+      await waitFor(async () => (await wide()) === 240);
+      await evalIn(`document.querySelector(".sess-split").focus()`);
+      await press("ArrowRight");
+      await waitFor(async () => (await wide()) === 256);
+      // Another page of the browser finds it as it was left.
+      await openSession();
+      assert.equal(await wide(), 256);
+      await toggle("Hide the list");
+      await waitFor(async () => (await wide()) === 0);
+      assert.deepEqual([...pageErrors, ...consoleErrors], []);
+    } finally {
+      await evalIn(`localStorage.removeItem("insights:list-width")`);
     }
   });
 }

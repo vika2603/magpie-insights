@@ -8,18 +8,23 @@ import { t } from "../../shared/i18n";
 import {
   type SessionPart,
   type SessionQuestion,
+  type SessionSource,
   type SessionSubagent,
   type SessionTurn,
   SUMMARY_NAME,
+  textInput,
 } from "../../shared/session";
 import { fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtMs, fmtTtft } from "../format";
 import { useFoundWords } from "../foundWords";
 import { AccountName } from "./AccountName";
 import { ArrowRightIcon, ExpandCaret } from "./Icons";
 import { MarkdownView } from "./MarkdownView";
+import { RemotePicture } from "./Picture";
 import { kindLabel, pressable } from "./Primitives";
 import { RequestContent } from "./RequestContent";
 import {
+  answerText,
+  askedWords,
   isContext,
   LONG_CHARS,
   type Row,
@@ -28,11 +33,13 @@ import {
   splitMessage,
   toolSummary,
   toolsOf,
+  withoutMarks,
 } from "./sessionRows";
 import type { Found } from "./useSession";
 
 /** A tool's input laid out as JSON where it is JSON. */
-function prettyInput(text: string): string {
+function prettyInput(input: string): string {
+  const text = textInput(input);
   try {
     return JSON.stringify(JSON.parse(text), null, 2);
   } catch {
@@ -42,6 +49,8 @@ function prettyInput(text: string): string {
 
 interface Panel {
   id: string;
+  /** Where the conversation was read from; "" before it is. */
+  source: SessionSource | "";
   /** The conversation is a subagent's. */
   nested: boolean;
   /** What a subagent was started to do, once known, and what opens its conversation. */
@@ -61,6 +70,7 @@ interface Panel {
 
 export const PanelCtx = createContext<Panel>({
   id: "",
+  source: "",
   nested: false,
   open: new Set(),
   found: null,
@@ -158,18 +168,23 @@ function FoldRow({
 }
 
 function turnLine(x: SessionTurn): string {
+  const input = x.in + x.cr + x.cw;
+  const used = input + x.out > 0;
+  let ended = "";
+  if (x.kind === "error") ended = [kindLabel(x.kind), x.status || ""].join(" ").trim();
+  else if (x.kind !== "ok") ended = kindLabel(x.kind);
   const parts = [
     x.model || x.requested,
-    t("in {n}", { n: fmtCompact(x.in + x.cr + x.cw) }),
-    t("out {n}", { n: fmtCompact(x.out) }),
-    x.unpriced ? "" : fmtMoney(x.cost),
+    used && t("in {n}", { n: fmtCompact(input) }),
+    used && t("out {n}", { n: fmtCompact(x.out) }),
+    used && !x.unpriced && fmtMoney(x.cost),
     x.ms ? fmtMs(x.ms) : "",
-    x.status && x.status !== 200 ? String(x.status) : "",
+    ended,
   ];
   // A figure stays with its unit.
   return parts
-    .filter(Boolean)
-    .map((x) => x.replaceAll(" ", "\u00a0"))
+    .filter((x) => typeof x === "string" && x !== "")
+    .map((x) => String(x).replaceAll(" ", "\u00a0"))
     .join(" · ");
 }
 
@@ -240,44 +255,98 @@ export const spentOn = (q: SessionQuestion): string =>
 export const askedAt = (q: { t: string }, dated: boolean): string => (dated ? fmtClock(q.t) : fmtClock(q.t).slice(6));
 
 /** What stands for a question whose words are not to be had. */
-export const unheardText = (): string => t("A new turn; what began it was not recorded");
+const unheardText = (): string => t("A new turn; what began it was not recorded");
+
+/** What a question goes by on one line: its words, else what the model answered. */
+export const wordsOf = ({ text, reply = "" }: SessionQuestion): string =>
+  askedWords(text) || (reply && t("Answer: {text}", { text: reply.replace(/\s+/g, " ") })) || unheardText();
+
+/** The name Codex's app gives an image pasted into it. */
+const CLIPPED = /^codex-clipboard-[\w-]+\.\w+$/;
+
+/** The pictures of a message or of what a tool answered, each read once it is near. */
+function Pictures({ names }: { names: readonly string[] }) {
+  const { id } = useContext(PanelCtx);
+  return (
+    <div className="sp-pics">
+      {names.map((name) => (
+        <RemotePicture
+          key={name}
+          format="session-picture"
+          params={{ id, name }}
+          alt={t("Image")}
+          fallback={(gone) => (gone ? <span className="sp-chip">{t("Image")}</span> : <span className="sp-pic-wait" />)}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** A turn whose question was not recorded: where it began, and what it came to. */
+function UnheardTurn({ q, dated, spent }: { q: SessionQuestion | undefined; dated: boolean; spent: ReactNode }) {
+  return (
+    <div className="sp-turn-line" title={unheardText()}>
+      <span>{q ? askedAt(q, dated) : t("New turn")}</span>
+      {spent}
+    </div>
+  );
+}
 
 function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void }) {
   const { nested, questions, dated, showRequests } = useContext(PanelCtx);
   const { part } = row;
   const q = part.question === undefined ? undefined : questions[part.question];
-  const who = part.by ? t("Agent {name}", { name: part.by }) : t("You");
-  const { own, put } = splitMessage(part.text);
+  const told = [
+    nested ? t("Prompt") : part.by && t("Agent {name}", { name: part.by }),
+    q && askedAt(q, dated),
+    part.midTurn && t("sent during the reply"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const { own, put, files } = splitMessage(part.text);
+  const spent =
+    q &&
+    q.requests > 0 &&
+    (showRequests ? (
+      <button
+        type="button"
+        className="inline-link sp-spent"
+        title={`${spentOn(q)}\n${t("Show the requests made for it")}`}
+        onClick={() => showRequests(q.t)}
+      >
+        {fmtMoney(q.cost)}
+      </button>
+    ) : (
+      <span className="sp-spent" title={spentOn(q)}>
+        {fmtMoney(q.cost)}
+      </span>
+    ));
+  if (part.unheard) return <UnheardTurn q={q} dated={dated} spent={spent} />;
+  const pictures = part.pictures ?? [];
+  // Those that could not be found, which only their marks or names tell of.
+  const missing = pictures.length ? 0 : (row.images ?? 0);
+  const listed = pictures.length || missing ? files.filter((f) => !CLIPPED.test(f.name)) : files;
   return (
     <div className="sp-user">
-      <div className="sp-who">
-        <span>
-          {[
-            nested ? t("Prompt") : !part.unheard && who,
-            q && askedAt(q, dated),
-            part.midTurn && t("sent during the reply"),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </span>
-        {q && q.requests > 0 && !showRequests && <span className="sp-spent">{spentOn(q)}</span>}
-        {q && q.requests > 0 && showRequests && (
-          <button
-            type="button"
-            className="inline-link sp-spent"
-            title={t("Show the requests made for it")}
-            onClick={() => showRequests(q.t)}
-          >
-            {spentOn(q)}
-          </button>
-        )}
-      </div>
-      {part.unheard ? (
-        <span className="sp-note">{unheardText()}</span>
-      ) : (
-        <LongText className="sp-plain" text={own} keyOf={row.key} />
+      {(told || spent) && (
+        <div className="sp-who">
+          <span>{told}</span>
+          {spent}
+        </div>
       )}
+      <LongText className="sp-plain" text={withoutMarks(own, pictures.length)} keyOf={row.key} />
       <PartTail part={part} onLoad={onLoad} />
+      {pictures.length > 0 && <Pictures names={pictures} />}
+      {listed.length + missing > 0 && (
+        <div className="sp-files">
+          {missing > 0 && <span className="sp-chip">{missing > 1 ? t("{n} images", { n: missing }) : t("Image")}</span>}
+          {listed.map((f) => (
+            <span key={f.path} className="sp-chip" title={f.path}>
+              {CLIPPED.test(f.name) ? t("Image") : f.name}
+            </span>
+          ))}
+        </div>
+      )}
       {put && (
         <FoldRow kind="context" keyOf={`${row.key}:put`} name={t("Context")} line={charsText(put.length)}>
           <div className="sp-plain">{put}</div>
@@ -291,11 +360,20 @@ function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void 
 const STOPPED = /^\[Request interrupted by user/;
 const COMPACTED = /^This session is being continued from a previous conversation/;
 
-/** The tags Claude Code has its summary of a conversation put in. */
-const SUMMARY_TAG = /^\s*<summary>|<\/summary>\s*$/g;
+/** A tool's answer that is a picture and nothing else. */
+const ONLY_IMAGES = /^(?:\s*\[image\])+\s*$/;
 
-/** A mark Codex's own app draws something in place of, such as a source or a chart. */
-const CODEX_MARK = /\uE200[^\uE201]*\uE201/g;
+/** What a tool answered: its words, and the pictures among it. */
+function Answered({ part, onLoad }: { part: SessionPart; onLoad: (ref: string) => void }) {
+  const pictures = part.pictures ?? [];
+  return (
+    <>
+      {!(pictures.length && ONLY_IMAGES.test(part.text)) && <pre className="sp-pre">{part.text || t("(empty)")}</pre>}
+      <PartTail part={part} onLoad={onLoad} />
+      {pictures.length > 0 && <Pictures names={pictures} />}
+    </>
+  );
+}
 
 /** Parts left out of a page for its size, and the button that loads them. */
 function MoreParts({ part, onLoad }: { part: SessionPart; onLoad: (ref: string) => void }) {
@@ -343,7 +421,7 @@ function SubagentRow({ sub }: { sub: SessionSubagent }) {
 }
 
 export const PartRow = memo(function PartRow({ row, onLoad }: { row: Row; onLoad: (ref: string) => void }) {
-  const { found } = useContext(PanelCtx);
+  const { found, source } = useContext(PanelCtx);
   const hit = found !== null && showsPlace(row, found);
   const itemRef = useRef<HTMLLIElement | null>(null);
   useFoundWords(itemRef, hit ? found.terms : undefined);
@@ -361,20 +439,18 @@ export const PartRow = memo(function PartRow({ row, onLoad }: { row: Row; onLoad
         <PartTail part={p} onLoad={onLoad} />
         <div className="sp-label">{t("Result")}</div>
         {row.result ? (
-          <>
-            <pre className="sp-pre">{row.result.text || t("(empty)")}</pre>
-            <PartTail part={row.result} onLoad={onLoad} />
-          </>
+          <Answered part={row.result} onLoad={onLoad} />
         ) : (
-          <div className="sp-note">{t("Its result is not on the pages loaded.")}</div>
+          <div className="sp-note">
+            {source === "recording" ? t("Not in magpie's recording") : t("Its result is not on the pages loaded.")}
+          </div>
         )}
       </FoldRow>
     );
   } else if (p.kind === "tool_result") {
     body = (
       <FoldRow kind="tool" keyOf={row.key} name={t("Tool result")} line={toolSummary(p.text)}>
-        <pre className="sp-pre">{p.text || t("(empty)")}</pre>
-        <PartTail part={p} onLoad={onLoad} />
+        <Answered part={p} onLoad={onLoad} />
       </FoldRow>
     );
   } else if (p.kind === "thinking") {
@@ -409,7 +485,7 @@ export const PartRow = memo(function PartRow({ row, onLoad }: { row: Row; onLoad
   } else if (p.kind === "text") {
     body = (
       <div className="sp-answer ai-output">
-        <MarkdownView text={p.text.replace(CODEX_MARK, "").replace(SUMMARY_TAG, "")} />
+        <MarkdownView text={answerText(p.text)} />
         <PartTail part={p} onLoad={onLoad} />
       </div>
     );
@@ -431,7 +507,7 @@ export const PartRow = memo(function PartRow({ row, onLoad }: { row: Row; onLoad
       {row.label && <div className="sp-model">{row.label}</div>}
       {body}
       {row.meta && (
-        <div className="sp-meta">
+        <div className={`sp-meta ${row.meta.kind === "ok" ? "" : "bad"}`.trim()}>
           {turnLine(row.meta)}
           {row.meta.uncertain && (
             <span
@@ -457,11 +533,15 @@ function dotOf(kind: SessionTurn["kind"]): string {
   return kind === "rejected" || kind === "retried" ? "warn-dot" : "err-dot";
 }
 
+/** How an answer ends that came to its own end, or to a tool's call. */
+const ENDED = /^(?:end_turn|tool_use|tool_calls?|stop|stop_sequence|completed|function_call)$/i;
+
 /** What a request's line leaves out, and what it carried. */
 function TurnDetail({ x }: { x: SessionTurn }) {
   const { id, questions, showSaid } = useContext(PanelCtx);
   const facts: [string, ReactNode][] = [
     [t("Route number"), x.routeId || "—"],
+    [t("Requested model"), x.requested !== x.served && x.requested !== x.model && x.requested],
     [t("Gateway key"), x.keyName],
     [t("Endpoint"), x.endpoint && <code className="mono">{x.endpoint}</code>],
     [t("Input"), fmtCount(x.in)],
@@ -469,6 +549,16 @@ function TurnDetail({ x }: { x: SessionTurn }) {
     [t("Cache write"), fmtCount(x.cw)],
     [t("Output"), fmtCount(x.out)],
     [t("Reasoning tokens"), x.reasoning > 0 && fmtCount(x.reasoning)],
+    [
+      t("Sent"),
+      x.upBytes > 0 &&
+        t("prompt {total} · system {system} · tools {tools}", {
+          total: fmtCompact(x.upBytes),
+          system: fmtCompact(x.upSys),
+          tools: fmtCompact(x.upTools),
+        }),
+    ],
+    [t("Stop reason"), x.stop],
   ];
   return (
     <div className="req-detail sp-turn-more">
@@ -496,17 +586,11 @@ export const TurnRow = memo(function TurnRow({ x }: { x: SessionTurn }) {
   const { nested } = useContext(PanelCtx);
   const [open, toggle] = useKeptOpen(`turn:${x.at}`);
   // The model asked for, the one it was sent to and the one that answered, each where it differs from the one before.
-  const model = [x.requested, x.model, x.served].filter((m, i, all) => m && m !== all[i - 1]).join(" → ");
-  const up =
-    x.upBytes > 0
-      ? t("prompt {total} · system {system} · tools {tools}", {
-          total: fmtCompact(x.upBytes),
-          system: fmtCompact(x.upSys),
-          tools: fmtCompact(x.upTools),
-        })
-      : "";
+  const models = [x.requested, x.model, x.served].filter((m, i, all) => m && m !== all[i - 1]);
+  // The one that answered; what was asked for is a click away.
+  const model = models.at(-1);
   const by = x.subagent && !nested ? t("subagent {id}", { id: x.subagent.slice(0, 12) }) : "";
-  const rest = [x.stop, by, up].filter(Boolean).join(" · ");
+  const rest = [by, x.stop && !ENDED.test(x.stop) && x.stop].filter(Boolean).join(" · ");
   return (
     <li>
       <div className={`sp-turn ${x.kind}`} aria-expanded={open} {...pressable(toggle)}>
@@ -514,12 +598,17 @@ export const TurnRow = memo(function TurnRow({ x }: { x: SessionTurn }) {
           <ExpandCaret open={open} />
           {x.t.slice(11, 19)}
         </span>
-        <span className="sp-s">
+        <span className="sp-s" title={statusText(x)}>
           <i className={dotOf(x.kind)} />
-          {statusText(x)}
+          {x.kind === "ok" ? <span className="sr-only">{statusText(x)}</span> : statusText(x)}
         </span>
-        <span className="sp-m mono" title={model}>
+        <span className="sp-m mono" title={models.join(" → ")}>
           {model}
+        </span>
+        <span className="sp-x">
+          {x.account && <AccountName id={x.accountId} raw={x.account} />}
+          {x.account && rest && " · "}
+          {rest}
         </span>
         <span className="sp-n">
           {t("in {n}", { n: fmtCompact(x.in + x.cr + x.cw) })} · {t("out {n}", { n: fmtCompact(x.out) })}
@@ -527,11 +616,6 @@ export const TurnRow = memo(function TurnRow({ x }: { x: SessionTurn }) {
         <span className="sp-n">{x.unpriced ? "—" : fmtMoney(x.cost)}</span>
         <span className="sp-n">
           {fmtTtft(x.ttft)} / {fmtMs(x.ms)}
-        </span>
-        <span className="sp-x">
-          {x.account && <AccountName id={x.accountId} raw={x.account} />}
-          {x.account && rest && " · "}
-          {rest}
         </span>
         {x.error && <span className="sp-err">{x.error}</span>}
       </div>

@@ -7,7 +7,7 @@ import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState
 import { t } from "../../shared/i18n";
 import { costliest, type SessionQuestion, type SessionQuestions } from "../../shared/session";
 import { fmtCount } from "../format";
-import { askedAt, spentOn, unheardText } from "./SessionParts";
+import { askedAt, spentOn, wordsOf } from "./SessionParts";
 import { SESSION_SCROLL, TOP_GAP } from "./useSession";
 
 /**
@@ -160,8 +160,7 @@ export function QuestionRail({ asked, here, going, dated, onGo }: QuestionRailPr
   };
 
   const nth = (k: number) => `${fmtCount(k + 1)}/${fmtCount(questions.length)}`;
-  const lineOf = (x: SessionQuestion) =>
-    [nth(x.at), factsOf(x, dated), x.text.replace(/\s+/g, " ") || unheardText()].filter(Boolean).join(" · ");
+  const lineOf = (x: SessionQuestion) => [nth(x.at), factsOf(x, dated), wordsOf(x)].filter(Boolean).join(" · ");
   return (
     <>
       <div
@@ -209,7 +208,7 @@ export function QuestionRail({ asked, here, going, dated, onGo }: QuestionRailPr
       </div>
       {q && (
         <div className="sp-card" ref={cardRef} role={going >= 0 ? "status" : undefined}>
-          <p className={q.text ? undefined : "bare"}>{q.text || unheardText()}</p>
+          <p className={q.text ? undefined : "bare"}>{wordsOf(q)}</p>
           <span>
             {going >= 0 && over < 0
               ? t("Opening question {n}…", { n: going + 1 })

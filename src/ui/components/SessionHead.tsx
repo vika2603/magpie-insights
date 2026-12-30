@@ -1,15 +1,13 @@
 // The head of an open session. Over the pane, its title row: what it is called and what can be done with it, or a box for
 // the words looked for in the conversation. Where the conversation starts: who ran it where and when, and what the whole
 // of it came to.
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { requestsText } from "../../shared/causes";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { isTalkId, type SessionHead } from "../../shared/session";
-import { fmtCount, fmtDuration, fmtMoney, fmtPct, fmtSpan } from "../format";
-import { ArrowLeftIcon, CloseIcon, MoreIcon, SearchIcon, SparkleIcon } from "./Icons";
+import { fmtCount, fmtMoney } from "../format";
+import { ArrowLeftIcon, CloseIcon, MoreIcon, PaneIcon, SearchIcon, SparkleIcon } from "./Icons";
 import { MenuItem, MenuPop } from "./Menu";
 import { imeKey } from "./Primitives";
-import { launchedText, subagentsText } from "./SessionAgents";
 
 /** What the list tells of a session, which its head shows until the session is read. */
 export interface SessionNamed {
@@ -17,6 +15,8 @@ export interface SessionNamed {
   title: string;
   agent: string;
   folder: string;
+  /** The gateway key it came with. */
+  key?: { id: string; name: string };
 }
 
 export const folderName = (folder: string): string => folder.split("/").pop() || "";
@@ -27,7 +27,9 @@ export const sessionName = (s: SessionNamed): string =>
 
 /** The session as it was read, or until then as the list tells of it. */
 const readOr = (named: SessionNamed, head: SessionHead | null): SessionNamed =>
-  head ? { id: named.id, title: head.title || named.title, agent: head.agent, folder: head.folder } : named;
+  head
+    ? { id: named.id, title: head.title || named.title, agent: head.agent, folder: head.folder, key: head.keys?.[0] }
+    : named;
 
 /** What the AI is asked about the session. */
 const askText = (id: string, head: SessionHead): string =>
@@ -51,10 +53,14 @@ const doneText = (id: string, head: SessionHead): string =>
 
 export interface SessionActions {
   onClose: () => void;
+  /** The list beside it, and what puts it away or brings it back. */
+  list: { shut: boolean; onToggle: () => void };
   /** Shows the session's requests in the request log, or those of one subagent. */
   onRecords: (head: SessionHead, subagent?: string) => void;
   /** Opens another session in this one's place. */
   onSession: (id: string) => void;
+  /** Lists the sessions of a gateway key alone, this one still open. */
+  onKey: (id: string) => void;
   onAskAi: (prompt: string) => void;
   onCopy: (text: string, btn: HTMLElement | null, what: string) => void;
 }
@@ -122,7 +128,43 @@ function FindRow({ find, focus }: { find: SessionFind; focus: boolean }) {
   );
 }
 
-interface SessionTopProps extends Omit<SessionActions, "onRecords" | "onSession"> {
+/** The session's name in one line: a longer one scrolls, and fades where it goes on. */
+function Title({ text, full }: { text: string; full: string }) {
+  const ref = useRef<HTMLHeadingElement | null>(null);
+  const [cut, setCut] = useState("");
+  const look = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const left = el.scrollWidth - el.clientWidth - el.scrollLeft;
+    setCut([el.scrollLeft > 1 && "cut-start", left > 1 && "cut-end"].filter(Boolean).join(" "));
+  }, []);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.scrollLeft = 0;
+    look();
+    const sized = new ResizeObserver(look);
+    sized.observe(el);
+    // A wheel that only turns up and down goes along it too.
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY) || el.scrollWidth <= el.clientWidth) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      sized.disconnect();
+      el.removeEventListener("wheel", onWheel);
+    };
+  }, [text, look]);
+  return (
+    <h2 ref={ref} className={`sp-title ${full ? "" : "bare"} ${cut}`.trim()} title={full || undefined} onScroll={look}>
+      {text}
+    </h2>
+  );
+}
+
+interface SessionTopProps extends Omit<SessionActions, "onSession" | "onKey"> {
   named: SessionNamed;
   /** After the title. */
   children?: ReactNode;
@@ -132,7 +174,17 @@ interface SessionTopProps extends Omit<SessionActions, "onRecords" | "onSession"
   find: SessionFind | null;
 }
 
-export function SessionTop({ named, head, find, children, onClose, onAskAi, onCopy }: SessionTopProps) {
+export function SessionTop({
+  named,
+  head,
+  find,
+  children,
+  list,
+  onClose,
+  onAskAi,
+  onCopy,
+  onRecords,
+}: SessionTopProps) {
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   // The keys go to the box the reader opens, not to one that comes with the session, for words not found.
   const [opened, setOpened] = useState(false);
@@ -146,14 +198,22 @@ export function SessionTop({ named, head, find, children, onClose, onAskAi, onCo
 
   return (
     <div className="sp-top">
-      <h2 className={`sp-title${shown.title ? "" : " bare"}`} title={shown.title || undefined}>
-        {sessionName(shown)}
-      </h2>
+      <button
+        type="button"
+        className="text icon-btn sp-list"
+        title={list.shut ? t("Show the list") : t("Hide the list")}
+        aria-label={list.shut ? t("Show the list") : t("Hide the list")}
+        aria-expanded={!list.shut}
+        onClick={list.onToggle}
+      >
+        <PaneIcon />
+      </button>
+      <Title text={sessionName(shown)} full={shown.title} />
       {children}
       {find && (
         <button
           type="button"
-          className="text"
+          className="text icon-btn"
           title={t("Find words in the conversation")}
           aria-label={t("Find words in the conversation")}
           onClick={() => {
@@ -162,20 +222,18 @@ export function SessionTop({ named, head, find, children, onClose, onAskAi, onCo
           }}
         >
           <SearchIcon />
-          <span>{t("Find")}</span>
         </button>
       )}
       {head && (
         <>
           <button
             type="button"
-            className="text"
-            title={t("Ask AI what the cost went to and what could be improved")}
+            className="text icon-btn"
+            title={t("Break down with AI")}
             aria-label={t("Break down with AI")}
             onClick={() => onAskAi(askText(id, head))}
           >
             <SparkleIcon />
-            <span>{t("Break down with AI")}</span>
           </button>
           <button
             type="button"
@@ -209,6 +267,9 @@ export function SessionTop({ named, head, find, children, onClose, onAskAi, onCo
           >
             {t("Ask AI what was done in it")}
           </MenuItem>
+          {!isTalkId(id) && head.calls !== null && (
+            <MenuItem onClick={() => onRecords(head)}>{t("View all requests in this session")}</MenuItem>
+          )}
           {head.resume && (
             <MenuItem title={head.resume} onClick={() => copy(head.resume, t("the command"))}>
               {t("Copy the command that resumes it")}
@@ -230,103 +291,65 @@ export function SessionTop({ named, head, find, children, onClose, onAskAi, onCo
   );
 }
 
-interface SessionAboutProps extends Pick<SessionActions, "onRecords" | "onSession"> {
+interface SessionAboutProps extends Pick<SessionActions, "onSession" | "onKey"> {
   named: SessionNamed;
   /** Null until the session is read. */
   head: SessionHead | null;
-  /** Shows its agents; null where they cannot be read. */
-  onAgents: (() => void) | null;
 }
 
-/** Who ran the session, where and when, and what the whole of it came to. */
-export function SessionAbout({ named, head, onAgents, onRecords, onSession }: SessionAboutProps) {
-  const { title, agent, folder } = readOr(named, head);
-  const models = head?.models ?? [];
+/** Whose session it is, by what agent and where, and what the whole of it cost. */
+export function SessionAbout({ named, head, onSession, onKey }: SessionAboutProps) {
+  const { title, agent, folder, key } = readOr(named, head);
+  const keys = head?.keys?.map((x) => x.name) ?? [];
   const facts = [
+    key && (
+      <button
+        type="button"
+        className="sp-key"
+        title={`${t("Gateway key")}: ${keys.join(", ") || key.name}\n${t("List this key's sessions alone")}`}
+        onClick={() => onKey(key.id)}
+      >
+        {key.name + (keys.length > 1 ? ` +${keys.length - 1}` : "")}
+      </button>
+    ),
     title && agent,
     title && folderName(folder) && <span title={head?.cwd || folder}>{folderName(folder)}</span>,
-    models.length > 0 && (
-      <span title={models.join(", ")}>{models[0] + (models.length > 1 ? ` +${models.length - 1}` : "")}</span>
-    ),
-    head && fmtSpan(head.first, head.last),
-    head && head.durationMs > 0 && fmtDuration(head.durationMs),
   ].filter(Boolean);
-  const kin = head && [
-    head.subagents && subagentsText(head.subagents, head.cost),
-    head.launched && launchedText(head.launched),
-  ];
   const parent = head?.parent;
   return (
     <div className="sp-head">
-      {parent && (
-        <button
-          type="button"
-          className="text sp-parent"
-          title={t("The session that launched this one")}
-          onClick={() => onSession(parent.id)}
-        >
-          <ArrowLeftIcon />
-          <span>{parent.title || parent.id.slice(0, 8)}</span>
-        </button>
-      )}
       <p className="sp-facts">
         {facts.map((x, i) => (
           // The facts keep their places as the head comes in.
           <span key={i}>{x}</span>
         ))}
-      </p>
-      <p className="sp-figs">
-        {head && <Figures head={head} onRecords={isTalkId(named.id) ? null : () => onRecords(head)} />}
-        {kin
-          ?.filter((x) => x !== undefined)
-          .map((text) => (
-            <span key={text}>
-              {onAgents ? (
-                <button type="button" className="inline-link" onClick={onAgents}>
-                  {text}
-                </button>
-              ) : (
-                text
-              )}
-            </span>
-          ))}
-      </p>
-    </div>
-  );
-}
-
-/** What the whole session came to; its requests lead to the request log, where they can be told by a session's id. */
-function Figures({ head, onRecords }: { head: SessionHead; onRecords: (() => void) | null }) {
-  if (head.calls === null)
-    return (
-      <>
-        <b>≈ {fmtMoney(head.cost)}</b>
-        <span>{t("magpie's estimate from the transcript; it did not go through the gateway")}</span>
-      </>
-    );
-  return (
-    <>
-      <span>
-        {t("Whole session")} <b>{fmtMoney(head.cost)}</b>
-      </span>
-      <span>
-        {onRecords ? (
-          <button
-            type="button"
-            className="inline-link"
-            title={t("View all requests in this session")}
-            onClick={onRecords}
-          >
-            {requestsText(head.calls)}
-          </button>
-        ) : (
-          requestsText(head.calls)
+        {parent && (
+          <span>
+            <button
+              type="button"
+              className="text sp-parent"
+              title={t("The session that launched this one")}
+              onClick={() => onSession(parent.id)}
+            >
+              <ArrowLeftIcon />
+              <span>{parent.title || parent.id.slice(0, 8)}</span>
+            </button>
+          </span>
         )}
-      </span>
-      {head.hitRate !== null && <span>{t("{pct} cache hit", { pct: fmtPct(head.hitRate) })}</span>}
-      {head.errors !== null && head.errors > 0 && (
-        <span className="bad">{t("{n} failed", { n: fmtCount(head.errors) })}</span>
+      </p>
+      {head && (
+        <b
+          className="sp-cost"
+          title={
+            head.calls === null
+              ? t("magpie's estimate from the transcript; it did not go through the gateway")
+              : t("Of the whole session, whatever the range")
+          }
+        >
+          {head.calls === null && "≈ "}
+          {fmtMoney(head.cost)}
+        </b>
       )}
-    </>
+    </div>
   );
 }

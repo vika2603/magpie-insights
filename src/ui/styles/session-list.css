@@ -36,6 +36,10 @@
 .sess-facts > .wide {
   display: block;
 }
+.sess-key > .key-icon {
+  margin-right: 3px;
+  vertical-align: -2px;
+}
 .sess-facts > .narrow {
   display: none;
 }
@@ -179,6 +183,26 @@
   .sess-facts > .narrow {
     display: block;
   }
+  /* a long key gives way first, then the agent; when it was last at work always shows */
+  .sess-facts > .in-parts {
+    display: flex;
+  }
+  .sess-facts > .in-parts > * {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sess-facts > .in-parts > .sess-key {
+    flex-shrink: 1000;
+  }
+  .sess-facts > .in-parts > :last-child {
+    flex: none;
+  }
+  .sess-facts > .in-parts > * + *::before {
+    content: " · ";
+    white-space: pre;
+  }
 }
 
 .sess-back {
@@ -222,7 +246,9 @@ body:has(.sess-browser.reading) .foot {
   margin-block: 8px 0;
 }
 .sess-browser.reading {
-  --sess-head-h: 44px;
+  --sess-head-h: 58px;
+  /* the column a conversation is read in */
+  --read-w: 800px;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -236,24 +262,49 @@ body:has(.sess-browser.reading) .foot {
   --row-pad: 12px;
   flex: none;
   width: 320px;
-  padding: 0 0 10px;
+  padding: 10px 8px;
   box-sizing: border-box;
-  border-right: 1px solid var(--line-2);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 .reading .req-row.picked:hover td {
   background: var(--sel);
 }
-/* the line under the header row goes on in the one under the open session's title (.sp-top) */
-.reading .sess-table thead th {
-  height: var(--sess-head-h);
-  box-sizing: border-box;
-  padding-block: 0;
+/* Beside a conversation the list is titles and what each cost, set apart by room alone */
+.reading .sess-table :is(.tbl-head, thead) {
+  display: none;
 }
-/* a row brought into view stays clear of the header row and the list's end */
+.reading .sess-table tbody :is(td, th) {
+  border: 0;
+}
+.reading .req-row > td {
+  padding-block: 11px;
+}
+.reading .req-row > td:first-child {
+  border-radius: 10px 0 0 10px;
+}
+.reading .req-row > .ranked {
+  border-radius: 0 10px 10px 0;
+  color: var(--fg-2);
+}
+.reading .sess-title {
+  font-size: 13px;
+  font-weight: calc(500 + var(--ui-shift, 0));
+}
+.reading .sess-facts {
+  margin-top: 3px;
+  font-size: 12px;
+}
+.reading :is(.cost-mini-bar, .sess-key > .key-icon) {
+  display: none;
+}
+.reading .sess-table .sess-day > th {
+  padding: 18px var(--row-pad) 6px;
+  font-weight: 400;
+  color: var(--muted);
+}
 .reading .req-row {
-  scroll-margin: calc(var(--sess-head-h) + 6px) 0 12px;
+  scroll-margin: 12px 0;
 }
 .reading > .sess-list :is(.sess-note, .pager) {
   margin-inline: 12px;
@@ -266,6 +317,33 @@ body:has(.sess-browser.reading) .foot {
   flex-wrap: wrap;
   justify-content: center;
 }
+/* The edge between the two: a line, wider to the pointer than to the eye */
+.sess-split {
+  position: relative;
+  z-index: 4;
+  flex: none;
+  width: 11px;
+  margin: 0 -5px;
+  outline: none;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sess-split::after {
+  content: "";
+  position: absolute;
+  inset: 0 5px;
+  background: var(--line-2);
+  transition:
+    inset 0.12s,
+    background-color 0.12s;
+}
+.sess-split:is(:hover, :focus-visible, .held)::after {
+  inset: 0 4px 0 5px;
+  background: color-mix(in srgb, var(--accent) 70%, transparent);
+}
+.reading.shut > .sess-list {
+  display: none;
+}
 .sess-read {
   flex: 1;
   min-width: 0;
@@ -275,7 +353,8 @@ body:has(.sess-browser.reading) .foot {
 
 @media (max-width: 999.98px) {
   body:has(.sess-browser.reading) :is(.view-tabs, .view-bar, .notice),
-  .reading > .sess-list {
+  .reading > :is(.sess-list, .sess-split),
+  .sp-top > .sp-list {
     display: none;
   }
   .sess-browser.reading {

@@ -121,7 +121,7 @@ export function SessionFoot({ s, children }: { s: SessionRead; children?: React.
       {s.atWork && (
         <span className="sp-src sp-live">
           <i className="live-pulse" aria-hidden="true" />
-          {t("At work: what comes next shows here")}
+          {t("At work")}
         </span>
       )}
     </div>
