@@ -427,10 +427,12 @@ export function registerSessionsTests(): void {
     await evalIn(
       `${PANE}.scrollTop += ${third}.getBoundingClientRect().top - ${PANE}.getBoundingClientRect().top - 100`,
     );
-    const top = `Math.round(${third}.getBoundingClientRect().top)`;
+    const top = `${third}.getBoundingClientRect().top`;
     const was = await evalIn<number>(top);
     await waitFor(() => evalIn<boolean>(`${items} === 160`));
-    assert.equal(await evalIn<number>(top), was, "nothing on screen moves");
+    // A pane scrolls by whole pixels, and rows may be a part of one taller.
+    const moved = (await evalIn<number>(top)) - was;
+    assert.ok(Math.abs(moved) < 1, `nothing on screen moves: ${moved}`);
     assert.equal(await evalIn<boolean>(`Boolean(document.querySelector(".sp-lead"))`), false);
     // From up there a button leads to the end.
     await evalIn(`document.querySelector(".sp-newer button").click()`);
