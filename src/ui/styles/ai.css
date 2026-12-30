@@ -431,23 +431,24 @@ body.is-ai header.bar .page-head {
   z-index: 2;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  height: 30px;
-  min-width: 30px;
-  padding: 0 9px 0 6px;
+  justify-content: center;
+  gap: 4px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0;
   transform: translateX(-50%);
   border: 1px solid var(--line);
-  border-radius: 15px;
+  border-radius: 16px;
   background: var(--card);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-low);
   color: var(--fg-2);
   font: inherit;
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
 }
-.ai-latest span {
-  padding-left: 5px;
+.ai-latest:has(span) {
+  padding: 0 10px 0 13px;
 }
 .ai-latest:hover {
   color: var(--fg);

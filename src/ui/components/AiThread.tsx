@@ -511,7 +511,7 @@ export function ToLatest({ below, running, onClick }: { below: Below; running: b
   return (
     <button type="button" className="ai-latest" aria-label={label} title={label} onClick={onClick}>
       {below === "new" && <span>{running ? t("Replying…") : t("New messages")}</span>}
-      <ArrowIcon dir="down" />
+      <ArrowIcon dir="down" size={15} />
     </button>
   );
 }

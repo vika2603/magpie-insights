@@ -102,7 +102,7 @@ tbody tr[tabindex]:hover td {
   margin-left: 3px;
   vertical-align: -1px;
 }
-.ai-quick-row-arrow .arrow-icon {
+:is(.ai-quick-row-arrow, .ai-latest, .sp-newer) .arrow-icon {
   margin-left: 0;
 }
 .th-sort:hover,

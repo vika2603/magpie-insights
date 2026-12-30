@@ -34,6 +34,10 @@
   overflow-anchor: none;
   outline: none;
 }
+/* the line at its end is as high as the AI ball, which so covers nothing said */
+.sess-scroll:has(.sp-foot) {
+  padding-bottom: 12px;
+}
 .sp-head {
   flex: none;
   padding: 7px 20px 9px;
@@ -662,19 +666,26 @@ button.sp-agent:hover {
 .sp-newer button {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 12px;
+  justify-content: center;
+  gap: 4px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0 10px 0 13px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: 16px;
   background: var(--card);
-  box-shadow: var(--shadow);
-  color: var(--fg);
+  box-shadow: var(--shadow-low);
+  color: var(--fg-2);
   font: inherit;
   font-size: 12px;
+  cursor: pointer;
 }
 .sp-newer button.bare {
-  padding: 7px;
-  color: var(--fg-2);
+  padding: 0;
+}
+.sp-newer button:hover {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
 }
 
 /* The timeline: one request a line, its account, stop reason and prompt sizes under its model */

@@ -18,6 +18,8 @@
   --seq: var(--accent);
 
   --nav-bg: var(--bg);
+  /* under a small button that floats over text; --shadow is a window's */
+  --shadow-low: 0 1px 2px rgba(0, 0, 0, 0.05), 0 3px 10px rgba(0, 0, 0, 0.08);
 
   /* Text in a semantic or accent colour. magpie's own (red #d64545, green #189a58, a chosen accent such as
      #3b82f6) reaches only 3.2-4.4:1 on white or on its soft tint; mixed toward --fg it darkens in light and

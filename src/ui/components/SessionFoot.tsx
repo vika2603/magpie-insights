@@ -135,7 +135,7 @@ export function NewestButton({ s }: { s: SessionRead }) {
     <div className="sp-newer">
       <button type="button" className={s.newer ? undefined : "bare"} title={t("To the newest")} onClick={s.toEnd}>
         {s.newer && t("New below")}
-        <ArrowIcon dir="down" />
+        <ArrowIcon dir="down" size={15} />
       </button>
     </div>
   );
