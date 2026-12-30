@@ -2082,6 +2082,9 @@ export const ZH: Record<string, string> = {
   "Went to another account": "换了账号",
   "Not read, though nothing changed": "账号和模型没变，也没命中",
   "To the newest": "回到最新",
+  "magpie's request archive has no copy of this conversation any more; its requests are listed.":
+    "magpie 的请求存档里已经没有这段对话的内容，下面列出它的请求。",
+  "Conversation from {time}": "{time} 开始的对话",
   "magpie has no transcript of this session: its agent kept none, or has deleted it.":
     "magpie 没有这个会话的对话记录：Agent 没有保留，或已经删除。",
   'magpie has no transcript of this session: its agent kept none, or has deleted it. To keep conversations from now on, turn on "Record gateway conversations" in magpie\'s Sessions.':

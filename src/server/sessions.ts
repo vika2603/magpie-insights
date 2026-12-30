@@ -313,7 +313,9 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     if (!o.showText()) return "";
     const listed = o.sessions.kept().find((x) => x.id === id)?.title;
     const { sessions, whole } = o.ledger().titles;
-    return listed || o.chatTitle?.(id) || talks?.get(id)?.title || whole?.get(id) || sessions.get(id) || "";
+    return (
+      listed || o.chatTitle?.(id) || talks?.nameOf(id, o.ledger().clock) || whole?.get(id) || sessions.get(id) || ""
+    );
   };
 
   /** The sessions `id` launched, with what each came to. */
@@ -573,7 +575,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       const asked = turns.find((x) => x.time >= time);
       const of = { from, before: until, find, asked: asked ? { route: asked.routeId, time: asked.time } : null };
       const page = turns.length ? await talks.page(id, of) : null;
-      if (!page) return timeline("none");
+      if (!page) return timeline("dropped");
       return { status: 200, body: capPage({ ...base("archive"), ...page }, until === null) };
     }
     const subagent = turns.length > 0 && turns.every((x) => x.subagent);

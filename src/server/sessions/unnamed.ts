@@ -2,13 +2,17 @@
 // a conversation sends its first message again, by which those of one conversation are put together, and the newest one
 // kept holds the conversation up to then. One that its agent sums up goes on under another first message, and is told to
 // be the same by what joined.ts finds in both. They are listed and read beside the sessions, under ids of their own,
-// which with their requests are noted over a restart, as magpie keeps its archive for a short time.
+// which with their requests are noted over a restart, as magpie keeps its archive for a short time. Requests of which it
+// has no copy are followed by their use of the provider's cache (chains.ts).
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { type DayClock, localStamp } from "../../shared/days.ts";
+import { t } from "../../shared/i18n.ts";
 import type { SessionPage, SessionPart } from "../../shared/session.ts";
 import { says, termsOf } from "../../shared/session.ts";
+import type { TimeWindow } from "../../shared/types.ts";
 import type { SessionPassage } from "../../shared/views.ts";
 import { type ArchiveSource, answerIn, archivedCalls, callOf, readCall } from "../archive.ts";
 import type { Ledger, LedgerReader, RowTable } from "../ledger.ts";
@@ -16,6 +20,7 @@ import { hasAnswer, type Message, messagesOf } from "../requestOutline.ts";
 import { DIMENSIONS, isUsage, select } from "../stats.ts";
 import { debugFallback, debugLog, maskKeys } from "../util.ts";
 import { ownWords } from "./asked.ts";
+import { chainsOf } from "./chains.ts";
 import type { Said } from "./exchange.ts";
 import { pictureHash } from "./held.ts";
 import { joinedParts, MAX_TIES, type Placed, tiesOf } from "./joined.ts";
@@ -32,6 +37,8 @@ const LOOK_EVERY_MS = 1000;
 const WATCH_MS = 5 * 60_000;
 /** How long after a change the conversations are written down. */
 const NOTE_MS = 2000;
+/** Requests followed from one to the next, the newest. */
+const FOLLOWED = 20_000;
 /** Requests written down of one stretch of a conversation, the newest. */
 const NOTED_ROUTES = 5000;
 /** Requests remembered with the conversation each is of. */
@@ -56,6 +63,7 @@ interface Stretch {
   /** Its newest request kept. */
   routeId: number;
   time: number;
+  /** 0 for one of which the archive had no request. */
   messages: number;
   /** The start of the first text of the user's that says something, and of the last; "" without one, or another. */
   opened: string;
@@ -130,6 +138,12 @@ interface UnnamedTalksOptions {
   file?: string;
 }
 
+/** The key and the agent a request is of. */
+const whoOf = (tb: RowTable, i: number): string => JSON.stringify([DIMENSIONS.callerKey.id(tb, i), tb.agent.at(i)]);
+
+const idFor = (of: readonly unknown[]): string =>
+  `talk-${createHash("sha256").update(JSON.stringify(of)).digest("hex").slice(0, 16)}`;
+
 const isAnswered = (stretches: readonly Stretch[]): boolean => stretches.some((x) => x.answered);
 
 /** A conversation as it is written down: its stretches, each with its requests. */
@@ -143,6 +157,8 @@ export class UnnamedTalks {
   private readonly byRoute = new Map<number, string>();
   /** The stretch last seen with each tie. */
   private readonly byTie = new Map<string, string>();
+  /** What was known when the requests were last followed. */
+  private followed = "";
   private looking: Promise<void> | null = null;
   private lookedAt = 0;
   private noting: NodeJS.Timeout | null = null;
@@ -230,8 +246,12 @@ export class UnnamedTalks {
     const now = Date.now();
     const win = { start: now - LOOKED_MS, end: now + 1 };
     const { files, oldest } = await archivedCalls(this.o.source.archive, win.start, now);
-    if (!files.size) return;
-    const { tb, idx } = select(ledger.rowsFor([win]), { ...win, start: Math.max(win.start, oldest) });
+    if (files.size) await this.readNew(ledger, { ...win, start: Math.max(win.start, oldest) }, files);
+    if (this.o.readable()) this.follow(ledger, win);
+  }
+
+  private async readNew(ledger: LedgerReader, win: TimeWindow, files: ReadonlyMap<number, string>): Promise<void> {
+    const { tb, idx } = select(ledger.rowsFor([win]), win);
     let left = LOOK_BYTES;
     for (let k = idx.length - 1; k >= 0 && left > 0; k--) {
       const i = idx[k];
@@ -244,6 +264,63 @@ export class UnnamedTalks {
       this.note(tb, i, "why" in call ? null : talkIn(messagesOf(call.json), () => answerIn(call)));
       this.writeSoon();
     }
+  }
+
+  /** Puts the requests the archive has no copy of to the conversations they are of, or to ones of their own. */
+  private follow(ledger: LedgerReader, win: TimeWindow): void {
+    const known = `${ledger.version} ${this.byRoute.size}`;
+    if (this.followed === known) return;
+    const { tb, idx } = select(ledger.rowsFor([win]), win);
+    const rows = Array.from(idx)
+      .filter((i) => tb.routeId[i] > 0 && !tb.session.at(i) && isUsage(tb, i))
+      .slice(-FOLLOWED)
+      .map((i) => ({
+        i,
+        who: whoOf(tb, i),
+        model: tb.model.at(i),
+        at: tb.t[i],
+        end: tb.t[i] + tb.ms[i],
+        read: tb.cr[i],
+        written: tb.cw[i],
+        sent: tb.in[i] + tb.cr[i] + tb.cw[i],
+        out: tb.out[i],
+      }));
+    for (const chain of chainsOf(rows)) {
+      if (chain.length < 2) continue;
+      const routes = chain.map((k) => tb.routeId[rows[k].i]);
+      const found = routes.map((x) => this.byId.get(this.byRoute.get(x) ?? "") && this.byRoute.get(x));
+      let id = found.find(Boolean);
+      if (!id) {
+        const { who, at } = rows[chain[0]];
+        id = idFor([who, routes[0]]);
+        const blank = { messages: 0, opened: "", lastAsked: "", title: "", answered: true, ties: [] };
+        this.byId.set(id, [{ id, who, began: at, routeId: routes[0], time: at, ...blank }]);
+      }
+      for (const [n, k] of chain.entries()) {
+        const next = found[n];
+        if (next) {
+          if (this.isBlank(id) || this.isBlank(next)) this.join(next, this.byId.get(id) ?? []);
+          id = next;
+          continue;
+        }
+        this.byRoute.set(routes[n], id);
+        const stretch = this.stretch(id);
+        if (!stretch) continue;
+        stretch.began = Math.min(stretch.began, rows[k].at);
+        if (!stretch.messages) Object.assign(stretch, { routeId: routes[n], time: rows[k].at });
+        this.writeSoon();
+      }
+      this.byId.get(id)?.sort((a, b) => a.began - b.began);
+    }
+    this.followed = `${ledger.version} ${this.byRoute.size}`;
+  }
+
+  private stretch(id: string): Stretch | undefined {
+    return this.byId.get(id)?.find((x) => x.id === id);
+  }
+
+  private isBlank(id: string): boolean {
+    return this.stretch(id)?.messages === 0;
   }
 
   private note(tb: RowTable, i: number, told: ReturnType<typeof talkIn>): void {
@@ -259,14 +336,10 @@ export class UnnamedTalks {
     }
     const { start, ties, ...what } = told;
     const time = tb.t[i];
-    const caller = [DIMENSIONS.callerKey.id(tb, i), tb.agent.at(i)];
-    const who = JSON.stringify(caller);
-    const id = `talk-${createHash("sha256")
-      .update(JSON.stringify([...caller, start]))
-      .digest("hex")
-      .slice(0, 16)}`;
+    const who = whoOf(tb, i);
+    const id = idFor([who, start]);
     this.byRoute.set(routeId, id);
-    const known = this.byId.get(id)?.find((x) => x.id === id);
+    const known = this.stretch(id);
     const stretch = known ?? { id, who, began: time, routeId, time, ...what, ties };
     if (known) {
       const answered = known.answered || what.answered;
@@ -307,21 +380,31 @@ export class UnnamedTalks {
   get(id: string): Talk | undefined {
     const stretches = this.o.readable() ? this.byId.get(id) : undefined;
     if (!stretches) return undefined;
-    const [first] = stretches;
     const { who, began, ties, ...last } = stretches[stretches.length - 1];
+    const opened = stretches.find((x) => x.opened)?.opened ?? "";
     return {
       ...last,
-      id: first.id,
-      title: first.title || last.title,
-      opened: first.opened || last.opened,
-      lastAsked: last.lastAsked || (last.opened === first.opened ? "" : last.opened),
+      id: stretches[0].id,
+      title: stretches.find((x) => x.title)?.title ?? "",
+      opened,
+      lastAsked: last.lastAsked || (last.opened === opened ? "" : last.opened),
       answered: isAnswered(stretches),
       stretches,
     };
   }
 
+  /** What a conversation is called: by the first thing asked in it, or by when it began where that is not known. */
+  nameOf(id: string, clock: DayClock): string {
+    const talk = this.get(id);
+    if (!talk || talk.title) return talk?.title ?? "";
+    const time = localStamp(talk.stretches[0].began, clock).slice(5, 16).replace("T", " ");
+    return t("Conversation from {time}", { time });
+  }
+
   /** The parts of a stretch as its newest request holds them, with the answer to it; null when it is not kept. */
-  private async partsOf({ routeId, time }: Stretch, k: number): Promise<{ parts: Placed[]; answerAt: number } | null> {
+  private async partsOf(of: Stretch, k: number): Promise<{ parts: Placed[]; answerAt: number } | null> {
+    const { routeId, time } = of;
+    if (!of.messages) return null;
     const call = await callOf(this.o.source, { route: routeId, time });
     if ("why" in call) return null;
     const sent = messagesOf(call.json).flatMap((m) => m.parts);

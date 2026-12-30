@@ -13,7 +13,7 @@ export type SessionSource = "cli" | "recording" | "archive" | "timeline";
  * magpie has no transcript of it, "unkept" when it does not record the gateway's conversations either, magpie may not
  * read the agent's sessions, or the source could not be read.
  */
-export type NoTextReason = "off" | "remote" | "subagent" | "none" | "unkept" | "denied" | "unread";
+export type NoTextReason = "off" | "remote" | "subagent" | "none" | "dropped" | "unkept" | "denied" | "unread";
 
 /** One part of the conversation, as magpie's transcripts name them. */
 export interface SessionPart {

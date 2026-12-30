@@ -80,11 +80,11 @@ export const NOT_LISTED: Listed = { byId: new Map(), titleOf: () => "", sessionO
 /** A folder as magpie's trace and records name it: the last two names of its path. */
 export const folderName = (cwd: string): string => cwd.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
 
-/** `sessions` by id, without their titles when conversation content is off; `names` are those the ledger has of any. */
+/** `sessions` by id, without their titles when conversation content is off. */
 function listedOf(
   sessions: readonly MagpieSession[],
   source: SessionsSource,
-  names: ReadonlyMap<string, string>,
+  { clock, titles }: Pick<LedgerReader, "clock" | "titles">,
 ): Listed {
   if (!source.showText())
     return { ...NOT_LISTED, byId: new Map(sessions.map((s) => [s.id, { ...s, title: "" }])), why: "off" };
@@ -92,7 +92,8 @@ function listedOf(
   const { talks } = source;
   return {
     byId,
-    titleOf: (id) => byId.get(id)?.title || source.chatTitle?.(id) || talks?.get(id)?.title || names.get(id) || "",
+    titleOf: (id) =>
+      byId.get(id)?.title || source.chatTitle?.(id) || talks?.nameOf(id, clock) || titles.sessions.get(id) || "",
     sessionOf: talks ? (tb, i) => tb.session.at(i) || talks.idOf(tb.routeId[i]) : namedIn,
     launches: source.launches ?? null,
   };
@@ -105,15 +106,14 @@ function listedOf(
 export async function listSessions(ledger: LedgerReader, source: SessionsSource, soon = false): Promise<Listed> {
   const asked = soon ? source.sessions.latest() : source.sessions.list().then((answer) => ({ answer, older: false }));
   const [{ answer: r, older }] = await Promise.all([asked, source.talks?.look(ledger)]);
-  const names = ledger.titles.sessions;
-  if (!r.ok) return { ...listedOf([], source, names), why: r.why };
+  if (!r.ok) return { ...listedOf([], source, ledger), why: r.why };
   const { session } = ledger.rowsFor([]);
   ledger.noteFolders(
     r.value
       .filter((s) => s.cwd && session.has(s.id) && !ledger.folders.has(s.id))
       .map((s) => ({ session: s.id, folder: folderName(s.cwd) })),
   );
-  return { ...listedOf(r.value, source, names), ...(older ? { older } : {}) };
+  return { ...listedOf(r.value, source, ledger), ...(older ? { older } : {}) };
 }
 
 interface SessionAcc extends Tally {

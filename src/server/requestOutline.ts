@@ -79,6 +79,9 @@ function shapedMessages(body: Json): Message[] {
 const SUMMARY_LINE = /^\s*This is an automatically generated checkpoint[^\n]*\s*(?:<compacted-summary>\s*)?$/;
 const SUMMARY_END = /^\s*<\/compacted-summary>\s*$/;
 const SENT_BY = /^\s*Agent (\S{1,80}) sent a message:\s*([\s\S]*)$/;
+/** What it says of a subagent that is done, before the last message of that. */
+const DONE_BY = /^\s*Background subagent (\S{1,80}) finished\b/;
+const CLOSING = /^\s*Its closing message:\s*([\s\S]*)$/;
 /** A summary that is one text: Claude Code's, and that of the harness since it sends both as one. */
 const SUMMARY =
   /^\s*(?:This session is being continued from a previous conversation|This is an automatically generated checkpoint)/;
@@ -95,10 +98,13 @@ export const isPutThere = (text: string): boolean => PUT_THERE.test(text) || ask
 /** The parts of a message in the user's place, with what the user did not write told apart: summaries, other agents. */
 function notTheUsers(parts: readonly Said[]): Said[] {
   let next: Partial<Said> = {};
+  let done = "";
   return parts.flatMap((p, k) => {
     if (p.role === "user" && SUMMARY_END.test(p.text)) return [];
     if (p.role !== "user" || p.kind !== "text") return [p];
-    const [, by, message] = SENT_BY.exec(p.text) ?? [];
+    done = DONE_BY.exec(p.text)?.[1] ?? done;
+    const closing = done ? CLOSING.exec(p.text) : null;
+    const [by, message] = closing ? [done, closing[1]] : (SENT_BY.exec(p.text)?.slice(1) ?? []);
     const said = { ...p, ...next, ...(message ? { by, text: message } : {}) };
     next = {};
     if (parts[k + 1]?.kind === "text") {

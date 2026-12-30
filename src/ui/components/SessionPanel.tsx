@@ -49,6 +49,8 @@ function whyText(why: NoTextReason): string {
       return t("magpie is not allowed to read this agent's sessions (magpie Settings › Sessions).");
     case "unread":
       return t("The conversation could not be read.");
+    case "dropped":
+      return t("magpie's request archive has no copy of this conversation any more; its requests are listed.");
     case "none":
       return t("magpie has no transcript of this session: its agent kept none, or has deleted it.");
     case "unkept":

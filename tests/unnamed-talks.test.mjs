@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { withLang } from "../src/server/lang.ts";
 import { messagesOf } from "../src/server/requestOutline.ts";
+import { chainsOf } from "../src/server/sessions/chains.ts";
 import { joinedParts } from "../src/server/sessions/joined.ts";
 import { createMagpieSessions } from "../src/server/sessions/magpie.ts";
 import { UnnamedTalks } from "../src/server/sessions/unnamed.ts";
@@ -288,6 +289,23 @@ test("what a harness puts in the user's place is not taken for the user's words:
   assert.equal((await tool({ mode: "text", routeId: main, of: "1.1" })).text, "The harbour is half painted.");
   const { entries } = await tool({ mode: "user_text", routeId: helper });
   assert.deepEqual(entries, [{ ref: "1.1", from: "agent lead, not the user", text: "Paint only the pier." }]);
+  const reported = messagesOf({
+    messages: [
+      texts(
+        "Background subagent pier-1 finished and will do no further work.",
+        "Its closing message:",
+        "The pier is blue.",
+      ),
+      texts("Its closing message: is what I want to read"),
+    ],
+  }).map((m) => m.parts.map((p) => [p.by ?? p.kind, p.text.slice(0, 20)]));
+  assert.deepEqual(reported, [
+    [
+      ["context", "Background subagent "],
+      ["pier-1", "The pier is blue."],
+    ],
+    [["text", "Its closing message:"]],
+  ]);
   const { parts } = await read({ id: sessions[0].id });
   assert.deepEqual([parts[0].by, parts[0].kind, parts[1].kind], ["lead", "text", "context"]);
 
@@ -459,6 +477,77 @@ test("what is kept through one summary after another is shown once", () => {
     joined.map((x) => x.part.text),
     ["start", "kept", "sum 1", "sum 2", "on", "and on"],
   );
+});
+
+test("requests are followed by the cache each read of the one before, not where two may be meant", () => {
+  let at = 0;
+  const step = (o) => {
+    at += 60_000;
+    const x = { who: "k", model: "m", at, end: at + 5000, read: 0, written: 0, out: 100, ...o };
+    return { ...x, sent: x.sent ?? x.read + x.written + 2 };
+  };
+  const told = [
+    step({ written: 30_000 }),
+    step({ written: 40_000 }),
+    step({ read: 30_000, written: 500 }),
+    step({ read: 40_000, written: 700 }),
+    step({ read: 30_500, written: 100, who: "other" }),
+    step({ read: 30_500, written: 100, model: "m2" }),
+    step({ read: 30_500, written: 100 }),
+    // One whose cache ran out, and a call that sends the same again.
+    step({ read: 9000, written: 32_000 }),
+    step({ read: 41_000 }),
+  ];
+  assert.deepEqual(chainsOf(told), [[0, 2, 6], [1, 3], [4], [5], [7], [8]]);
+
+  const blocks = [
+    step({ sent: 20_000 }),
+    step({ sent: 50_000 }),
+    step({ read: 19_456, sent: 21_000 }),
+    step({ read: 49_920, sent: 52_000 }),
+    // Two of about the same length, and what may be instructions alone.
+    step({ sent: 52_050 }),
+    step({ read: 51_968, sent: 53_000 }),
+    step({ sent: 5000 }),
+    step({ read: 4992, sent: 5600 }),
+  ];
+  assert.deepEqual(chainsOf(blocks), [[0, 2], [1, 3], [4], [5], [6], [7]]);
+  const early = step({ written: 30_000 });
+  assert.deepEqual(chainsOf([early, { ...early, at: early.at + 1000, read: 30_000 }]), [[0], [1]], "it was not done");
+});
+
+test("requests the archive has dropped are put to their conversations by the cache, and to ones named by their time", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { send, start, rows } = setup(t);
+  const cached = (read, written) => ({ in: 2, cache_read: read, cache_write: written });
+  send(900, null, cached(0, 30_000));
+  send(800, null, cached(30_000, 500));
+  send(700, null, cached(0, 80_000));
+  send(600, null, cached(80_000, 900));
+  send(500, null, cached(0, 9000));
+  const { list, read, ledger } = start();
+  const names = (d) => d.sessions.map((x) => [x.title.replace(/[\d:-]+ [\d:]+$/, "…"), x.calls]);
+  const before = await withLang("en", () => list());
+  assert.deepEqual(names(before), [
+    ["Conversation from …", 2],
+    ["Conversation from …", 2],
+  ]);
+  assert.equal(before.noSessionCalls, 1);
+  const { source, why, head } = await read({ id: before.sessions[1].id });
+  assert.deepEqual([source, why, head.calls], ["timeline", "dropped", 2]);
+
+  // The next request of the first is kept: what was asked in it names all of them.
+  send(400, { messages: PIER }, cached(30_500, 100));
+  send(300, null, cached(30_600, 100));
+  ledger.merge(rows.slice(-2));
+  t.mock.timers.tick(2000);
+  const after = await withLang("en", () => list());
+  assert.deepEqual(names(after), [
+    ["Paint the pier blue", 4],
+    ["Conversation from …", 2],
+  ]);
+  assert.equal(after.sessions[0].id, before.sessions[1].id, "under the id it had");
+  assert.equal(told((await read({ id: after.sessions[0].id })).parts)[0], "Paint the pier blue");
 });
 
 test("conversations that share no more than a numbered call, or are of two keys, stay apart", async (t) => {
