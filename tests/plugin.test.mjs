@@ -823,6 +823,17 @@ test("Usage compares each key's cost with the previous period", async () => {
   assert.equal(d.keys[0].prevCost, 4);
 });
 
+test("the share of the system prompt and tools is given only where most of what was sent came with its parts", async (ctx) => {
+  atNoon(ctx);
+  const t = recentToday();
+  const share = async (rest) => {
+    const parted = req(t, { up_bytes: 1000, up_parts: { system: 200, tools: 300 } });
+    const l = ledgerOf([parted, req(t + 1000, { up_bytes: rest })]);
+    return (await build(stubMagpie(), l, "usage", new URLSearchParams("period=7d"))).data.kpi.overheadShare;
+  };
+  assert.deepEqual([await share(0), await share(900), await share(9000)], [0.5, 0.5, null]);
+});
+
 test("records and sessions: ranks session aggregates and supports sorting by cost/cache write and search", async (ctx) => {
   atNoon(ctx);
   const t = recentToday();

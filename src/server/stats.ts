@@ -695,7 +695,8 @@ export function finish(a: Acc): Stat {
     reasoning: a.reasoning,
     tokens,
     upBytes: a.upBytes,
-    overheadShare: a.upMeasured > 0 ? Math.min(1, (a.upSys + a.upTools) / a.upMeasured) : null,
+    // Not said of all requests where only a few came with their parts.
+    overheadShare: a.upMeasured > a.upBytes / 2 ? Math.min(1, (a.upSys + a.upTools) / a.upMeasured) : null,
     hitRate: den > 0 ? a.cr / den : null,
     avgCost: priced > 0 ? cost / priced : 0,
     costPerMTok: a.pricedTokens > 0 ? (cost / a.pricedTokens) * 1e6 : null,
