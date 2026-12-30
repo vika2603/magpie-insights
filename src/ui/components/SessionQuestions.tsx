@@ -7,7 +7,7 @@ import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState
 import { t } from "../../shared/i18n";
 import { costliest, type SessionQuestion, type SessionQuestions } from "../../shared/session";
 import { fmtCount } from "../format";
-import { askedAt, spentOn } from "./SessionParts";
+import { askedAt, spentOn, unheardText } from "./SessionParts";
 import { SESSION_SCROLL, TOP_GAP } from "./useSession";
 
 /**
@@ -126,6 +126,7 @@ export function QuestionRail({ asked, here, going, dated, onGo }: QuestionRailPr
     if (!box || !known) return;
     if (!placedRef.current) {
       follow(box, now, false);
+      look();
       placedRef.current = true;
       return;
     }
@@ -135,7 +136,7 @@ export function QuestionRail({ asked, here, going, dated, onGo }: QuestionRailPr
     // within a frame can stop part way, so only the place that holds by the next frame is scrolled to.
     const frame = requestAnimationFrame(() => follow(box, now, true));
     return () => cancelAnimationFrame(frame);
-  }, [now, known]);
+  }, [now, known, look]);
   useLayoutEffect(() => {
     const line = boxRef.current?.children[told]?.getBoundingClientRect();
     const card = cardRef.current;
@@ -159,7 +160,8 @@ export function QuestionRail({ asked, here, going, dated, onGo }: QuestionRailPr
   };
 
   const nth = (k: number) => `${fmtCount(k + 1)}/${fmtCount(questions.length)}`;
-  const lineOf = (x: SessionQuestion) => [nth(x.at), factsOf(x, dated), x.text.replace(/\s+/g, " ")].join(" · ");
+  const lineOf = (x: SessionQuestion) =>
+    [nth(x.at), factsOf(x, dated), x.text.replace(/\s+/g, " ") || unheardText()].filter(Boolean).join(" · ");
   return (
     <>
       <div
@@ -207,7 +209,7 @@ export function QuestionRail({ asked, here, going, dated, onGo }: QuestionRailPr
       </div>
       {q && (
         <div className="sp-card" ref={cardRef} role={going >= 0 ? "status" : undefined}>
-          <p>{q.text}</p>
+          <p className={q.text ? undefined : "bare"}>{q.text || unheardText()}</p>
           <span>
             {going >= 0 && over < 0
               ? t("Opening question {n}…", { n: going + 1 })

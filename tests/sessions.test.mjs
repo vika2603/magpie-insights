@@ -782,6 +782,33 @@ test("sessions: a reminder Claude Code sends again with every request is given o
   assert.deepEqual(await texts("&from=2"), ["Mend the net"]);
 });
 
+test("sessions: a context the recorder cuts at another length each time is given once, and again when it is another", async (t) => {
+  const { recordings, settingsFile } = recordingSetup(t, "contexts");
+  const tools = "net, sail, oar. ".repeat(1000);
+  const cutAt = (n, text = tools) => ({
+    role: "system",
+    kind: "context",
+    name: "Tools",
+    text: text.slice(0, n),
+    cut: text.length - n,
+  });
+  const inputs = [cutAt(12_000), cutAt(12_600), cutAt(11_900), cutAt(12_000, `rope, ${tools}`)];
+  const rows = sessionRows("c1", inputs.length);
+  writeRecordings(
+    recordings,
+    inputs.map((context, k) => {
+      const time = Date.parse(rows[k].t);
+      const output = [{ role: "assistant", kind: "text", text: `Knot ${k}` }];
+      return { time, line: recordLine({ session: "c1", time, input: [context], output, cut: true }) };
+    }),
+  );
+  const { parts } = await reader({ ledger: ledgerOf(rows), recordings, settingsFile })("id=c1&src=recording");
+  assert.deepEqual(
+    parts.filter((p) => p.kind === "context").map((p) => p.at),
+    [0, 3],
+  );
+});
+
 test("sessions: what an agent asks for itself is no part of the conversation, though it is among the requests", async (t) => {
   const { recordings, settingsFile } = recordingSetup(t, "asides");
   const says = (text) => ({ role: "user", kind: "text", text });
@@ -897,6 +924,81 @@ test("sessions: a recorded session opens at its newest request or at the one mad
   // A session that goes on has the new one too.
   writeRecordings(recordings, [lineOf(29)]);
   assert.deepEqual([asked.length, (await questions()).at(-1).ref], [27, "29.0"]);
+});
+
+test("sessions: a turn whose question the recording lacks is told by the answer before it, its words from the archive", async (t) => {
+  const { recordings, settingsFile } = recordingSetup(t, "unheard");
+  const archive = path.join(path.dirname(recordings), "archive");
+  const told = (text) => ({ role: "assistant", kind: "text", text });
+  const ask = (text) => ({ role: "user", kind: "text", text });
+  const call = { role: "assistant", kind: "tool_use", name: "Bash", text: "{}" };
+  const start = [{ role: "system", kind: "context", name: "System prompt", text: "rules" }, ask("Mend the net"), call];
+  const short = { input: [...start, { role: "tool", kind: "tool_result", text: "to", cut: 2 }], cut: true };
+  const goOn = { input: [...short.input, ask("Go on")], cut: true, history: 3 };
+  const plan = [
+    { input: start.slice(0, 2), output: [call] },
+    { input: [...start, { role: "tool", kind: "tool_result", text: "torn" }], output: [told("Mended")] },
+    { ...short, output: [told("Painted")] },
+    { ...short, output: [call] },
+    { ...short, output: [told("Rowed")] },
+    // Tried twice, the first time in vain.
+    goOn,
+    { ...goOn, output: [told("Gone on")] },
+  ];
+  const rows = sessionRows("s", plan.length);
+  writeRecordings(
+    recordings,
+    plan.map((x, k) => ({
+      time: Date.parse(rows[k].t),
+      line: recordLine({ session: "s", time: Date.parse(rows[k].t), ...x }),
+    })),
+  );
+  const [day, clock] = rows[2].t.split("T");
+  fs.mkdirSync(path.join(archive, day), { recursive: true });
+  const say = (role, ...texts) => ({ role, content: texts.map((text) => ({ type: "text", text })) });
+  const messages = [
+    say("user", "Mend the net"),
+    say("assistant", "Mended"),
+    say("user", "<system-reminder>The tide is in.</system-reminder>", `Paint the boat with ${KEY}`),
+  ];
+  fs.writeFileSync(
+    path.join(archive, day, `${clock.slice(0, 8).replaceAll(":", "")}-0001.json`),
+    JSON.stringify({
+      call: { id: 1, route: rows[2].route_id },
+      request: { body: JSON.stringify({ messages }) },
+      response: { status: 200, body: "" },
+    }),
+  );
+  const magpie = { remote: false };
+  const ledger = ledgerOf(rows);
+  const read = createSessionReader({
+    magpie,
+    ledger: () => ledger,
+    showText: () => true,
+    sessions: createMagpieSessions({ bin: "", magpie }),
+    sources: { recordings, settingsFile, archive },
+  });
+  const { questions } = (await read.questions(new URLSearchParams("id=s&src=recording"))).body;
+  assert.deepEqual(
+    questions.map((q) => [q.ref, q.text.slice(0, 14), q.requests]),
+    [
+      ["0.1", "Mend the net", 2],
+      ["2.turn", "Paint the boat", 1],
+      ["3.turn", "", 2],
+      ["5.4", "Go on", 2],
+    ],
+  );
+  const { parts } = (await read(new URLSearchParams("id=s&src=recording&end=1"))).body;
+  assert.deepEqual(
+    parts.filter((p) => p.role === "user").map((p) => [p.ref, p.text.slice(0, 14), p.unheard]),
+    [
+      ["0.1", "Mend the net", undefined],
+      ["2.turn", "Paint the boat", undefined],
+      ["3.turn", "", true],
+      ["5.4", "Go on", undefined],
+    ],
+  );
+  assert.ok(!JSON.stringify([questions, parts]).includes(KEY));
 });
 
 test("sessions: a recorded request of many wide parts pages through its parts within the answer size", async (t) => {

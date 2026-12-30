@@ -239,6 +239,9 @@ export const spentOn = (q: SessionQuestion): string =>
 /** The time of a question or a subagent's start, with its date when the session ran on more than one day. */
 export const askedAt = (q: { t: string }, dated: boolean): string => (dated ? fmtClock(q.t) : fmtClock(q.t).slice(6));
 
+/** What stands for a question whose words are not to be had. */
+export const unheardText = (): string => t("A new turn; what began it was not recorded");
+
 function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void }) {
   const { nested, questions, dated, showRequests } = useContext(PanelCtx);
   const { part } = row;
@@ -249,7 +252,11 @@ function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void 
     <div className="sp-user">
       <div className="sp-who">
         <span>
-          {[nested ? t("Prompt") : who, q && askedAt(q, dated), part.midTurn && t("sent during the reply")]
+          {[
+            nested ? t("Prompt") : !part.unheard && who,
+            q && askedAt(q, dated),
+            part.midTurn && t("sent during the reply"),
+          ]
             .filter(Boolean)
             .join(" · ")}
         </span>
@@ -265,7 +272,11 @@ function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void 
           </button>
         )}
       </div>
-      <LongText className="sp-plain" text={own} keyOf={row.key} />
+      {part.unheard ? (
+        <span className="sp-note">{unheardText()}</span>
+      ) : (
+        <LongText className="sp-plain" text={own} keyOf={row.key} />
+      )}
       <PartTail part={part} onLoad={onLoad} />
       {put && (
         <FoldRow kind="context" keyOf={`${row.key}:put`} name={t("Context")} line={charsText(put.length)}>

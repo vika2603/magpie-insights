@@ -41,6 +41,7 @@ import type {
 import type { Ids } from "./sessions/names.ts";
 import { bytesOf, capPage, fitParts, MAX_ANSWER_BYTES, partOf, str } from "./sessions/parts.ts";
 import {
+  agentLines,
   type JoinCache,
   joinedLines,
   LineReader,
@@ -51,7 +52,7 @@ import {
   recordedPart,
   recordParts,
 } from "./sessions/recording.ts";
-import { isCheck, isReplayed, Replays } from "./sessions/replay.ts";
+import { isCheck, Replays } from "./sessions/replay.ts";
 import { readTasks } from "./sessions/subagents.ts";
 import {
   agentsOf,
@@ -111,7 +112,7 @@ export interface SessionReaderOptions {
   asked?: AskedReader;
   /** The conversations of requests that name no session. */
   talks?: UnnamedTalks;
-  sources: Pick<SessionSources, "recordings" | "settingsFile">;
+  sources: Pick<SessionSources, "recordings" | "settingsFile"> & { archive?: string };
   /** The index of the recordings, when others read them too. */
   index?: RecordingIndex;
   launches?: Launches;
@@ -256,7 +257,10 @@ const withMidTurn = (parts: SessionPart[], asked: readonly Asked[]): SessionPart
 export function createSessionReader(o: SessionReaderOptions): SessionReader {
   const index = o.index ?? new RecordingIndex(o.sources.recordings);
   const joins: JoinCache = new Map();
-  const heard = new HeardQuestions(index, joins);
+  const heard = new HeardQuestions(index, joins, {
+    archive: o.sources.archive ?? "",
+    settingsFile: o.sources.settingsFile,
+  });
   const readAsked = o.asked ?? createAskedReader();
   const { talks } = o;
 
@@ -300,7 +304,8 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       if (!all.length) return { why: "none" };
       const doubts = all.map((_, k) => uncertain.has(k));
       const reader = new LineReader();
-      const replays = new Replays((k) => reader.record(all[k]));
+      const { first } = await heard.session(id, await agentLines(index, id, turns, "", joins));
+      const replays = new Replays((k) => reader.record(all[k]), { first, timeOf: (k) => all[k].time });
       return {
         head: headOf(turns, ledger.folders.get(id) || ""),
         requests: all.map((x, k) => ({
@@ -314,10 +319,15 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
         parts: (rec, k, po) => recordParts(rec, k, joined[k] ?? null, po),
         replayed: async (k, rec) => {
           if (rec && isCheck(rec)) return () => true;
-          const to = await replays.to(k, rec);
-          return (raw) => isReplayed(raw, to);
+          const had = await replays.had(k, rec);
+          return (raw) => had.has(raw.index);
         },
-        page: (from) => recordedPage({ lines: all, joins: joined, doubts, marks: [] }, { from, before: null }),
+        page: (from) =>
+          recordedPage(
+            { lines: all, joins: joined, doubts, marks: [] },
+            { from, before: null },
+            { told: [], again: new Map(), first },
+          ),
         stop: async (k) => (k >= 0 && k < all.length ? reader.stop(all[k]) : ""),
         close: () => reader.close(),
       };
@@ -527,7 +537,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     else if (from === null && time > 0) part = { time: time + 999 };
     const recorded =
       turns.length && (want === "" || want === "recording")
-        ? readRecorded(index, joins, o.sources.settingsFile, id, turns, agent, part)
+        ? readRecorded(index, joins, o.sources.settingsFile, id, turns, agent, part, (of) => heard.session(id, of))
         : Promise.resolve(null);
     if ((want === "" || want === "cli") && !agent) {
       let there = await placeAsked(q, question, id, agentId);

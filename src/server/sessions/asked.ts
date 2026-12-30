@@ -4,7 +4,7 @@
 // ones; any other gives none. A file is read once, a chunk at a time, and again only when it changed.
 import type { Stats } from "node:fs";
 import fsp from "node:fs/promises";
-import { FILES_HEAD } from "../../shared/session.ts";
+import { AGENT_ASK, FILES_HEAD } from "../../shared/session.ts";
 import { maskKeys } from "../util.ts";
 import { chunksOf } from "./files.ts";
 
@@ -66,6 +66,27 @@ const COMMAND =
 export function ownWords(said: string): string {
   const command = COMMAND.exec(said);
   return (command ? `${command[1]} ${command[2] ?? ""}` : said.replace(MARKS, "")).trim();
+}
+
+/** Characters of a message that are read for what it asks. */
+const TASK_CHARS = 8000;
+/** The blocks agents put in the user's place, by their tags' names; one cut short runs to the text's end. */
+const BLOCKS = /<([a-z]+(?:[-_][a-z]+)+)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/g;
+/** What agents send by themselves: a probe of the quota, a warm-up, a summary in place of what was said before. */
+const SENT_ALONE =
+  /^(?:This session is being continued from a previous conversation|\[Request interrupted|# AGENTS\.md)/i;
+/** A message handed on by another agent, its tags escaped. */
+const ESCAPED = /^\s*(?:<task>\s*)?&lt;[a-z]+-[a-z]+&gt;/;
+/** A line of Claude Code's before the words asked. */
+const HARNESS = /^(?:\[Workflow harness\b[^\n]*\n|The coordinator sent a message[^\n]*\n)\s*/;
+
+/** What a message says without what the agent put in it, keys masked; "" when all of it is the agent's. */
+export function askedText(said: string): string {
+  const plain = ESCAPED.test(said) ? said.replaceAll("&lt;", "<").replaceAll("&gt;", ">") : said;
+  const own = ownWords(plain).replace(BLOCKS, "").trim().replace(HARNESS, "").replace(FILES_HEAD, "").trim();
+  return !own || SENT_ALONE.test(own) || AGENT_ASK.test(own)
+    ? ""
+    : maskKeys(own.slice(0, 2 * TASK_CHARS)).slice(0, TASK_CHARS);
 }
 
 /** What a file tells: its questions, and how many parts its conversation has. */

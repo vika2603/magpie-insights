@@ -43,6 +43,8 @@ export interface SessionPart {
   question?: number;
   /** For a question sent while the model worked: it stands before the part at `at`, which has that place. */
   midTurn?: true;
+  /** For a question whose words were not recorded: something was asked here. */
+  unheard?: true;
   /** For kind "more": how many parts it stands for. */
   hidden?: number;
   /** For kind "subagent": the subagent whose requests are read on their own (`agent` of the request). */
@@ -186,7 +188,7 @@ export interface SessionQuestion {
   at: number;
   /** "" where only its place is known. */
   t: string;
-  /** Its first words. */
+  /** Its first words; "" where they were not recorded. */
   text: string;
   /** For a conversation not read from its agent's file: its part, by the part's `ref`, or by its `at` without one. */
   ref?: string;

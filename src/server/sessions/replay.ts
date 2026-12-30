@@ -2,6 +2,7 @@
 // magpie records it each time as far as 64 KiB go: its start, then the new question where there is one, with `history`
 // telling how many parts stand before that (gatewayBoundHistory in magpie's internal/sessions/gateway.go).
 import type { RawPart, RawRecord } from "../recorded.ts";
+import { askedText } from "./asked.ts";
 
 /** Requests before one among which the one it goes on from is looked for, as others of the session come between. */
 const BACK = 16;
@@ -50,6 +51,22 @@ function isSame(a: RawPart, b: RawPart): boolean {
   return (a.gone > 0 && b.text.startsWith(a.text)) || (b.gone > 0 && a.text.startsWith(b.text));
 }
 
+/**
+ * From which part on a request is the question it was made for, Infinity where it has none, and whether nothing said
+ * before can stand among those parts. The recorder keeps the question of a request too long for it first, then its start
+ * as far as room goes, and counts in `history` what of that start comes before the question.
+ */
+export function ownQuestion(rec: RawRecord): { from: number; sure: boolean } {
+  const input = rec.parts.filter((p) => !p.output && p.role !== "system");
+  if (rec.history > 0) return { from: input[rec.history]?.index ?? Number.POSITIVE_INFINITY, sure: true };
+  let at = input.length;
+  while (at > 0 && input[at - 1].role === "user") at--;
+  // Where the system's parts had room to be whole, what is kept is the start alone.
+  const short = rec.parts.some((p) => !p.output && p.role === "system" && p.gone > 0);
+  if (at === input.length || (rec.cut && at === 0 && !short)) return { from: Number.POSITIVE_INFINITY, sure: true };
+  return { from: input[at].index, sure: input.slice(at).filter(isSaid).length <= 1 };
+}
+
 /** The index in `rec` before which its conversation is what the requests `before` it already had; 0 when none is. */
 export function replayedTo(rec: RawRecord, before: readonly RawRecord[]): number {
   const input = rec.parts.filter((p) => !p.output && isSaid(p));
@@ -64,23 +81,50 @@ export function replayedTo(rec: RawRecord, before: readonly RawRecord[]): number
   }
   if (!n) return 0;
   if (!whole) {
-    // What stands after the history kept is the request's own question, though the same words were said before.
-    const past = rec.parts.filter((p) => !p.output && p.role !== "system")[rec.history - 1];
-    if (past) while (n > 0 && input[n - 1].index > past.index) n--;
-    // So is the last thing said where nothing else tells: words sent again have more after them. A question is kept
-    // whole, where the history before it is cut to what room there is.
-    else if (n === input.length) while (n > 0 && input[n - 1].role === "user" && !input[n - 1].gone) n--;
+    // Its own question is new, though the same words were said before.
+    const own = ownQuestion(rec);
+    if (own.sure) while (n > 0 && input[n - 1].index >= own.from) n--;
   }
   return n ? input[n - 1].index + 1 : 0;
+}
+
+/** Characters of a text it is told by. */
+const START_CHARS = 100;
+const startOf = (p: RawPart): string => p.text.slice(0, START_CHARS);
+
+/** What Claude Code notes where the user stopped it, the same each time. */
+const STOP = /^\[Request interrupted by user/;
+
+const isWords = (p: RawPart): boolean => !p.output && p.role === "user" && p.kind === "text" && !isReminder(p);
+
+/** When a text of the user's was first sent in a session, by its start. */
+export type FirstSent = Map<string, number>;
+
+/** The starts of the user's texts in `rec` that `first` does not have. */
+export const newStarts = (rec: RawRecord, first: FirstSent): string[] => [
+  ...new Set(
+    rec.parts
+      .filter(isWords)
+      .map(startOf)
+      .filter((x) => !first.has(x)),
+  ),
+];
+
+/** What is known of a session's requests besides those read: the time of each, and when each of the user's texts came. */
+export interface Sent {
+  first: FirstSent;
+  timeOf: (k: number) => number;
 }
 
 /** Tells, for the requests of a session read one after another, what each has of those before it. */
 export class Replays {
   private readonly read: (k: number) => Promise<RawRecord | null>;
+  private readonly sent: Sent | undefined;
   private readonly kept = new Map<number, RawRecord | null>();
 
-  constructor(read: (k: number) => Promise<RawRecord | null>) {
+  constructor(read: (k: number) => Promise<RawRecord | null>, sent?: Sent) {
     this.read = read;
+    this.sent = sent;
   }
 
   /** Request `k`, read once while it is among the last ones asked for. */
@@ -105,6 +149,33 @@ export class Replays {
       if (prev && !prev.streamed && !isAside(prev)) before.push(prev);
     }
     return replayedTo(rec, before);
+  }
+
+  /**
+   * The parts of request `k`, read as `rec`, that came with an earlier one, by their index. An agent that sums up a
+   * conversation to make room sends the user's messages of all of it again, in place of the start it sent till then, and
+   * a question that was stopped before it was answered stands again before the one asked next.
+   */
+  async had(k: number, rec: RawRecord | null): Promise<Set<number>> {
+    const had = new Set<number>();
+    if (!rec) return had;
+    const to = await this.to(k, rec);
+    const own = ownQuestion(rec);
+    const asked = own.sure ? rec.parts.filter((p) => p.index >= own.from && isWords(p) && askedText(p.text)) : [];
+    const kept = asked.some((p) => !this.sentBefore(p, k)) ? undefined : asked.at(-1);
+    const old = asked.findLast((p) => p !== kept && this.sentBefore(p, k));
+    const isNewStop = (p: RawPart) =>
+      own.sure && p.index >= own.from && p.index > (old?.index ?? -1) && STOP.test(p.text);
+    for (const p of rec.parts)
+      if (isReplayed(p, to) || (p !== kept && !isNewStop(p) && this.sentBefore(p, k))) had.add(p.index);
+    return had;
+  }
+
+  private sentBefore(p: RawPart, k: number): boolean {
+    if (!this.sent || k === 0 || !isWords(p)) return false;
+    // One cut shorter than what tells it apart is of the start that was sent before.
+    if (p.gone > 0 && p.text.length < START_CHARS) return true;
+    return (this.sent.first.get(startOf(p)) ?? Number.POSITIVE_INFINITY) < this.sent.timeOf(k);
   }
 }
 

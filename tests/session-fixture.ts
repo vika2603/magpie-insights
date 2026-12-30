@@ -271,6 +271,8 @@ export function recordLine({
   status = 200,
   input = [],
   output = [],
+  cut = false,
+  history,
 }: {
   agent?: string;
   session: string;
@@ -279,8 +281,11 @@ export function recordLine({
   status?: number;
   input?: FixturePart[];
   output?: FixturePart[];
+  /** Whether the recorder left parts of the request out, and how many it kept before the question. */
+  cut?: boolean;
+  history?: number;
 }): string {
-  return `${JSON.stringify({ agent, session, time: new Date(time).toISOString(), model, status, input, output, cut: false })}\n`;
+  return `${JSON.stringify({ agent, session, time: new Date(time).toISOString(), model, status, input, output, cut, history })}\n`;
 }
 
 /** Writes magpie's settings with its recordings on or off. */

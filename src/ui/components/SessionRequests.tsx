@@ -4,7 +4,7 @@ import { Fragment, useContext } from "react";
 import { t } from "../../shared/i18n";
 import type { SessionQuestion, SessionTurn } from "../../shared/session";
 import { Awaited, NewestButton, SessionFoot, SessionLead } from "./SessionFoot";
-import { askedAt, PanelCtx, spentOn, TurnRow } from "./SessionParts";
+import { askedAt, PanelCtx, spentOn, TurnRow, unheardText } from "./SessionParts";
 import { useSession } from "./useSession";
 
 /** The question each request was made for: the last one asked before it, where that is not the one of the row before. */
@@ -43,7 +43,7 @@ export function SessionRequests({ id, at }: { id: string; at: string }) {
                 {q && (
                   <li className="sp-for" title={q.text}>
                     <b>{t("Question {n}", { n: q.at + 1 })}</b>
-                    <span className="sp-for-text">{q.text.replace(/\s+/g, " ")}</span>
+                    <span className="sp-for-text">{q.text.replace(/\s+/g, " ") || unheardText()}</span>
                     <span>{[askedAt(q, dated), spentOn(q)].join(" · ")}</span>
                   </li>
                 )}

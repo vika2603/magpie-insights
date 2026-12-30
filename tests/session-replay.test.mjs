@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { recordOf } from "../src/server/recorded.ts";
-import { isAside, isReplayed, replayedTo } from "../src/server/sessions/replay.ts";
+import { isAside, isReplayed, newStarts, Replays, replayedTo } from "../src/server/sessions/replay.ts";
 
 const user = (text) => ({ role: "user", kind: "text", text });
 const say = (text) => ({ role: "assistant", kind: "text", text });
@@ -74,8 +74,8 @@ test("a word said twice stays in a conversation too long to be kept, its questio
   // Rules and tools that take all the room leave the question alone, with no history told of.
   assert.deepEqual(
     fresh([
-      { in: [system, user("Yes")], out: [say("Done")], cut: true },
-      { in: [system, user("Yes")], out: [say("Done")], cut: true },
+      { in: [{ ...system, cut: 9 }, user("Yes")], out: [say("Done")], cut: true },
+      { in: [{ ...system, cut: 9 }, user("Yes")], out: [say("Done")], cut: true },
     ]),
     [["Yes"], ["Yes"]],
   );
@@ -131,5 +131,54 @@ test("the same words asked again, by an agent that sends only what is new, stay"
       { in: [user("Go on")], out: [say("Done")] },
     ]),
     [["Go on"], ["Go on"]],
+  );
+});
+
+/** The texts of each request's input that are new in a session whose texts are known by when they were first sent. */
+async function freshIn(requests) {
+  const read = requests.map(({ in: input, out: output = [], ...more }) => recordOf({ input, output, ...more }));
+  const first = new Map();
+  for (const [k, rec] of read.entries()) for (const x of newStarts(rec, first)) first.set(x, k);
+  const replays = new Replays(async (k) => read[k], { first, timeOf: (k) => k });
+  return Promise.all(
+    read.map(async (rec, k) => {
+      const had = await replays.had(k, rec);
+      return rec.parts.filter((p) => !p.output && p.role !== "system" && !had.has(p.index)).map((p) => p.text);
+    }),
+  );
+}
+
+const cut = (history) => ({ cut: true, history });
+
+test("the user's messages sent again after a summary of the conversation are not new, but the next question is", async () => {
+  const asks = ["Mend the net", "Go on", "Paint the boat"].map(user);
+  const start = [system, user("rules"), asks[0], call("ls")];
+  assert.deepEqual(
+    await freshIn([
+      { in: start, out: [say("Mended")] },
+      { in: [...start, asks[1]], out: [say("Gone on")], ...cut(3) },
+      { in: [...start, asks[2]], out: [say("Painted")], ...cut(3) },
+      { in: [...start, user("Sum it up")], out: [say("A net and a boat")], kind: "compact", ...cut(3) },
+      // All that was asked, and the summary, cut where the room ends or with no question of its own.
+      { in: [system, ...asks, user("Summary: a net")], out: [call("ls")], ...cut() },
+      { in: [system, ...asks, { ...user("Summ"), cut: 10 }], out: [say("Ready")], ...cut() },
+      { in: [system, ...asks, user("Summary: a net"), user("Go on")], out: [say("Done")], ...cut(4) },
+    ]),
+    [["rules", "Mend the net", "ls"], ["Go on"], ["Paint the boat"], ["Sum it up"], ["Summary: a net"], [], ["Go on"]],
+  );
+});
+
+test("a question stopped before its answer is given once, though it stands again before the next one", async () => {
+  const start = [user("Mend the net"), call("ls"), result("a b")];
+  const stop = user("[Request interrupted by user]");
+  const [sail, on] = [user("And the sail"), user("Go on")];
+  assert.deepEqual(
+    await freshIn([
+      { in: start, out: [say("Mended")] },
+      { in: [...start, sail], ...cut(3) },
+      { in: [...start, sail, stop, on], ...cut(3) },
+      { in: [...start, sail, stop, on, stop, on], out: [say("Done")], ...cut(3) },
+    ]),
+    [["Mend the net", "ls", "a b"], ["And the sail"], [stop.text, "Go on"], [stop.text, "Go on"]],
   );
 });

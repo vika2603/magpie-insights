@@ -5,13 +5,12 @@
 // kept in memory alone.
 import { DAY } from "../../shared/constants.ts";
 import { formatFilterValue } from "../../shared/filters.ts";
-import { AGENT_ASK, FILES_HEAD } from "../../shared/session.ts";
 import type { Ledger, Titles } from "../ledger.ts";
 import type { RawRecord } from "../recorded.ts";
 import { type RecordingIndex, recordingOn } from "../recordings.ts";
 import { DIMENSIONS, EVERY, select } from "../stats.ts";
 import { debugLog, maskKeys } from "../util.ts";
-import { ownWords } from "./asked.ts";
+import { askedText } from "./asked.ts";
 import type { MagpieSession, MagpieSessions } from "./magpie.ts";
 import { readFirst } from "./recording.ts";
 import { isCheck } from "./replay.ts";
@@ -24,11 +23,10 @@ const NAME_CHARS = 80;
 const MAX_NAMES = 5000;
 /** Characters of a name a list is sure to show: names that begin alike for so long look the same in it. */
 const SHOWN_CHARS = 28;
-/** Subagents whose tasks are kept, to tell apart those that begin alike, and characters of each. */
+/** Subagents whose tasks are kept, to tell apart those that begin alike. */
 const MAX_TASKS = 500;
 /** Subagents read before their names are given out: a session may have had hundreds. */
 const READ_AT_ONCE = 40;
-const TASK_CHARS = 8000;
 /** How long an id no name was found for is left alone. */
 const RETRY_MS = 10 * 60_000;
 /** Age at which the index of the recordings is good enough for many ids read one after another. */
@@ -39,30 +37,12 @@ const NEAR_MS = 60_000;
 const TITLE_READS = 8;
 const WORDS_READS = 60;
 
-/** The blocks agents put in the user's place, by their tags' names; one cut short runs to the text's end. */
-const BLOCKS = /<([a-z]+(?:[-_][a-z]+)+)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/g;
-/** What agents send by themselves: a probe of the quota, a warm-up, a summary in place of what was said before. */
-const SENT_ALONE =
-  /^(?:This session is being continued from a previous conversation|\[Request interrupted|# AGENTS\.md)/i;
-/** A message handed on by another agent, its tags escaped. */
-const ESCAPED = /^\s*(?:<task>\s*)?&lt;[a-z]+-[a-z]+&gt;/;
 /** Claude Code's request for a line on where a session stands, for a user who was away. */
 const RECAP_ASK = /^The user stepped away and is coming back/;
-/** A line of Claude Code's before the words asked. */
-const HARNESS = /^(?:\[Workflow harness\b[^\n]*\n|The coordinator sent a message[^\n]*\n)\s*/;
 /** A link as Markdown writes it, of which a name has the words. */
 const LINK = /\[([^\]\n]+)\]\([^)\s]*\)/g;
 /** Claude Code's own request for a title of the session, around what the user said. */
 const TITLE_ASK = /^<session>([\s\S]*?)<\/session>/;
-
-/** What a message says without what the agent put in it, keys masked; "" when all of it is the agent's. */
-export function askedText(said: string): string {
-  const plain = ESCAPED.test(said) ? said.replaceAll("&lt;", "<").replaceAll("&gt;", ">") : said;
-  const own = ownWords(plain).replace(BLOCKS, "").trim().replace(HARNESS, "").replace(FILES_HEAD, "").trim();
-  return !own || SENT_ALONE.test(own) || AGENT_ASK.test(own)
-    ? ""
-    : maskKeys(own.slice(0, 2 * TASK_CHARS)).slice(0, TASK_CHARS);
-}
 
 /** A line that is only a tag around what follows. */
 const TAG = /^<\/?[a-z][\w-]*>$/i;

@@ -2042,6 +2042,7 @@ export const ZH: Record<string, string> = {
   "Question {n}": "第 {n} 问",
   "{n} {n:question|questions}": "{n} 个提问",
   "Your messages": "你的消息",
+  "A new turn; what began it was not recorded": "新的一轮，开头没有录下来",
   "To the newest": "回到最新",
   "magpie has no transcript of this session: its agent kept none, or has deleted it.":
     "magpie 没有这个会话的对话记录：Agent 没有保留，或已经删除。",

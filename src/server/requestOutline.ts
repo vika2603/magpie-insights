@@ -79,9 +79,12 @@ const SUMMARY_END = /^\s*<\/compacted-summary>\s*$/;
 const SENT_BY = /^\s*Agent (\S{1,80}) sent a message:\s*$/;
 /** Claude Code's summary, which is one text. */
 const SUMMARY = /^\s*This session is being continued from a previous conversation/;
-/** What the harness and magpie's masking put in the user's place, each as a text of its own. */
+/** What the harness and magpie's masking put in the user's place, and Codex over a subagent's message, each a text of its own. */
 const PUT_THERE =
-  /^\s*(?:Your final answer is delivered automatically|Values written like \{\{|Image "[^"\n]*" \(sha256:|background job \S+ \([\s\S]* finished \[status)/;
+  /^\s*(?:Your final answer is delivered automatically|Values written like \{\{|Image "[^"\n]*" \(sha256:|background job \S+ \([\s\S]* finished \[status|Message Type: [A-Z_]+\n)/;
+
+/** Whether a text in the user's place was put there by the agent's harness. */
+export const isPutThere = (text: string): boolean => PUT_THERE.test(text);
 
 /** The parts of a message in the user's place, with what the user did not write told apart: summaries, other agents. */
 function notTheUsers(parts: readonly Said[]): Said[] {

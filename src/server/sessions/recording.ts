@@ -5,9 +5,10 @@ import type { SessionPart, SessionSubagent, SessionTurn } from "../../shared/ses
 import { JOIN_LAG_MS, joinRecords, type RecordFeatures } from "../join.ts";
 import { type PartShape, type RawPart, type RawRecord, type ReadOptions, readRecord, readStop } from "../recorded.ts";
 import { type LineRef, type RecordingIndex, recordingOn } from "../recordings.ts";
+import { isPutThere } from "../requestOutline.ts";
 import { safeErrorMessage } from "../util.ts";
 import { FULL_CHARS, MASK_MARGIN, PART_CHARS, partOf, str } from "./parts.ts";
-import { isAside, isReminder, isReplayed, Replays, titledWords } from "./replay.ts";
+import { type FirstSent, isAside, isReminder, Replays, titledWords } from "./replay.ts";
 import { type LedgerTurn, modelsByCost, sent } from "./turns.ts";
 
 /** Characters of text the recorded requests of a page hold; the one that goes over them is still read. */
@@ -51,11 +52,15 @@ export class LineReader {
   async record(ref: LineRef, o: Partial<ReadOptions> = {}): Promise<RawRecord | null> {
     try {
       const fh = await this.handle(ref.file);
-      return await readRecord(fh, ref.start, ref.end, {
+      const rec = await readRecord(fh, ref.start, ref.end, {
         keepChars: PART_CHARS + MASK_MARGIN,
         keepBytes: KEEP_BYTES,
         ...o,
       });
+      // The recorder tells the user's words from what their agent puts in their place by its role alone.
+      for (const p of rec?.parts ?? [])
+        if (!p.output && p.role === "user" && p.kind === "text" && isPutThere(p.text)) p.kind = "context";
+      return rec;
     } catch {
       return null;
     }
@@ -132,7 +137,7 @@ interface SubagentMark {
 }
 
 /** The recorded requests of one agent of the session, each with its ledger row, and for the main agent its subagents. */
-interface AgentLines {
+export interface AgentLines {
   lines: LineRef[];
   joins: (LedgerTurn | null)[];
   /** Whether the row of each is uncertain (join.ts). */
@@ -296,6 +301,37 @@ export async function wordsOfTitle(
   return words;
 }
 
+/**
+ * The question a request was made for: the index of its part, -1 where the recording has none of it, and its words, ""
+ * where nothing else has them either.
+ */
+export interface Told {
+  index: number;
+  text: string;
+}
+
+/** What names the part of a request that is its question (SessionPart.ref). */
+export const refOfTold = (r: number, told: Told): string => (told.index < 0 ? `${r}.turn` : `${r}.${told.index}`);
+
+/** The questions of a session's main agent by the request made for each, and when the user's texts were first sent. */
+export interface HeardSession {
+  told: readonly (Told | null)[];
+  /** The index of the part, by its request, that is the question the request before was made for, sent again. */
+  again: ReadonlyMap<number, number>;
+  first: FirstSent;
+}
+
+/** The part that stands for a question the recording has not. */
+function toldPart(r: number, told: Told, turn: LedgerTurn | null): SessionPart[] {
+  // Nothing loads the rest of one that is cut, as the recording does not have it.
+  const text = told.text.slice(0, PART_CHARS);
+  const part = told.index < 0 ? partOf({ role: "user", kind: "text", text }, r) : null;
+  if (!part) return [];
+  return [
+    { ...part, ref: refOfTold(r, told), ...(turn ? { turn: turn.at } : {}), ...(told.text ? {} : { unheard: true }) },
+  ];
+}
+
 export interface RecordedPage {
   parts: SessionPart[];
   turns: SessionTurn[];
@@ -326,13 +362,15 @@ function requestAt({ lines, joins }: AgentLines, time: number): number {
 export async function recordedPage(
   { lines, joins, doubts, marks }: AgentLines,
   { from, before }: { from: number; before: number | null },
+  heard?: HeardSession,
 ): Promise<RecordedPage> {
   const reader = new LineReader();
   try {
     const total = lines.length;
     /** Each request of the page, and for one that asks for a title, what the user had said where it alone has that. */
-    const records = new Map<number, { rec: RawRecord | null; to: number; words?: true }>();
-    const replays = new Replays((k) => reader.record(lines[k]));
+    const records = new Map<number, { rec: RawRecord | null; had: Set<number>; words?: true }>();
+    const known = heard && { first: heard.first, timeOf: (k: number) => lines[k].time };
+    const replays = new Replays((k) => reader.record(lines[k]), known);
     let start: number;
     let end: number;
     // A context or a reminder is mostly the one before it again, which the page leaves out, so it counts for little
@@ -344,15 +382,15 @@ export async function recordedPage(
       const read = await replays.record(k);
       if (read && isAside(read)) {
         const words = await wordsOfTitle(k, read, total, replays);
-        records.set(k, { rec: words && { ...read, parts: [words] }, to: 0, words: true });
+        records.set(k, { rec: words && { ...read, parts: [words] }, had: new Set(), words: true });
         return words?.text.length ?? 0;
       }
       const rec = read;
-      const to = await replays.to(k, rec);
-      records.set(k, { rec, to });
+      const had = await replays.had(k, rec);
+      records.set(k, { rec, had });
       const reminders = new Set(rec?.parts.filter(isReminder).map((p) => p.index));
       return (rec?.shape ?? []).reduce((sum, p, i) => {
-        const shown = p.output || p.kind === "context" || i >= to;
+        const shown = p.output || p.kind === "context" || !had.has(i);
         return shown ? sum + charsOf(p, reminders.has(i)) : sum;
       }, 0);
     };
@@ -373,8 +411,12 @@ export async function recordedPage(
         end++;
       }
     }
-    // A context read whole is compared by its text; one a long line left cut, by its length and its text's start.
-    const contextOf = (p: RawPart) => (p.left ? `${p.text.length + p.left}:${hashOf(p.text)}` : p.text);
+    // A context read whole is compared by its text; one cut, here or by the recorder, which cuts the same one at another
+    // length each time, by its whole length and its start.
+    const contextOf = (p: RawPart) => {
+      const rest = p.left + p.gone;
+      return rest ? `${p.text.length + rest}:${hashOf(p.text.slice(0, PART_CHARS))}` : p.text;
+    };
     const lastContext = new Map<string, string>();
     const reminders = new Set<string>();
     const seenBefore = (raw: RawPart): boolean => {
@@ -397,8 +439,11 @@ export async function recordedPage(
     for (let r = start; r < end; r++) {
       const turn = joins[r] ?? null;
       if (turn) joined.push(doubts[r] ? { ...sent(turn), uncertain: true } : sent(turn));
-      const { rec, to, words } = records.get(r) ?? { rec: null, to: 0 };
-      const skip = (raw: RawPart): boolean => seenBefore(raw) || (!isReminder(raw) && isReplayed(raw, to));
+      const { rec, had, words } = records.get(r) ?? { rec: null, had: new Set() };
+      const skip = (raw: RawPart): boolean =>
+        seenBefore(raw) || (!isReminder(raw) && had.has(raw.index)) || heard?.again.get(r) === raw.index;
+      const told = heard?.told[r];
+      if (told) parts.push(...toldPart(r, told, turn));
       parts.push(...recordParts(rec, r, words ? null : turn, { skip }), ...marksAfter(r));
     }
     return { parts, turns: joined, start, next: end < total ? end : null, total };
@@ -419,15 +464,17 @@ export async function readRecorded(
   turns: LedgerTurn[],
   agent: string,
   what: RecordedWhat,
+  hear: (lines: AgentLines) => Promise<HeardSession>,
 ): Promise<RecordedPage | { error: string } | null> {
   try {
     if (!(await recordingOn(settingsFile))) return null;
     const lines = await agentLines(index, id, turns, agent, cache);
     if (!lines.lines.length && !lines.marks.length) return null;
-    if ("before" in what) return await recordedPage(lines, { from: 0, before: what.before });
-    if ("from" in what) return await recordedPage(lines, { from: what.from, before: null });
+    const heard = agent ? undefined : await hear(lines);
+    if ("before" in what) return await recordedPage(lines, { from: 0, before: what.before }, heard);
+    if ("from" in what) return await recordedPage(lines, { from: what.from, before: null }, heard);
     const hit = requestAt(lines, what.time);
-    return { ...(await recordedPage(lines, { from: hit, before: null })), hit };
+    return { ...(await recordedPage(lines, { from: hit, before: null }, heard)), hit };
   } catch (e) {
     return { error: safeErrorMessage(e) };
   }

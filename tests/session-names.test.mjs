@@ -9,7 +9,8 @@ import { AiStore } from "../src/server/ai/index.ts";
 import { ConfigStore } from "../src/server/config.ts";
 import { createOps } from "../src/server/ops.ts";
 import { RecordingIndex } from "../src/server/recordings.ts";
-import { askedName, askedText, createNamer, nameOf, namesOf, saidIn, taskFiles } from "../src/server/sessions/names.ts";
+import { askedText } from "../src/server/sessions/asked.ts";
+import { askedName, createNamer, nameOf, namesOf, saidIn, taskFiles } from "../src/server/sessions/names.ts";
 import { HOUR, ledgerOf, req, stubMagpie } from "./fixtures.mjs";
 import { recordLine, writeFakeMagpie, writeMagpieSettings } from "./session-fixture.ts";
 
