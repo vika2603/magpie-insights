@@ -81,7 +81,7 @@ const VIEW_BUDGETS = {
   // By recent activity the list goes on into the sessions before the range, so this reads every day too.
   "sessions, 7 days": ["view=requests&period=7d&mode=sessions", 1.5, 50],
   "records by cost, all days": ["view=requests&period=all&mode=records&sort=cost", 1.8, 60],
-  "records, all days, page 40": ["view=requests&period=all&mode=records&page=40", 1.4, 60],
+  "records, all days, page 40": ["view=requests&period=all&mode=records&page=40&add=1", 1.4, 60],
   "records, 30 days": ["view=requests&period=30d&mode=records", 1, 65],
   // With every account paced against its quota history (stubMagpie). The account states that Accounts and the hub
   // read are worked out once per data version, minute, language and answer of magpie's (views/accountState.ts); on a

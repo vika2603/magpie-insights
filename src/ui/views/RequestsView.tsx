@@ -12,6 +12,7 @@ import { AnsweredBy, Card, CardNote, HitRate, pressable } from "../components/Pr
 import { RequestContent } from "../components/RequestContent";
 import { EmptyRow, MoreRows, PhoneFigs, SortTh, sortedBy, TableScroll, Th } from "../components/Table";
 import { fmtClock, fmtCompact, fmtCount, fmtMoney, fmtMs, fmtPct, fmtTtft } from "../format";
+import { FOLLOWED_PAGES } from "../moreRows";
 import { usePoll } from "../poll";
 import type { UrlChanges } from "../urlState";
 import { dotClass, PromptBreakdown, RunningRow } from "./LiveRoutes";
@@ -50,7 +51,7 @@ function keysOf(records: readonly RecordRow[]): string[] {
 
 export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onRefresh, onMore }: RequestsViewProps) {
   const d = state.data;
-  usePoll(d.mode === "records" && d.live, LIVE_POLL_MS, onRefresh);
+  usePoll(d.mode === "records" && d.live && d.page <= FOLLOWED_PAGES, LIVE_POLL_MS, onRefresh);
   const k = d.kpi;
   const [openReqKey, setOpenReqKey] = useState("");
   const keys = d.mode === "records" ? keysOf(d.records) : [];

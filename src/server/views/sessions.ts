@@ -234,6 +234,7 @@ interface SessionsOptions {
   q: string;
   page: number;
   /** Every session on one page, for a copy of the whole list. */
+  added: boolean;
   whole: boolean;
   listed: Listed;
   /** For a search: a passage of each session in which the words were said. */
@@ -245,7 +246,7 @@ interface SessionsOptions {
 
 export function sessionsList(
   ctx: ViewContext,
-  { sort: asked, q, page, whole, listed, said, brief, withBrief }: SessionsOptions,
+  { sort: asked, q, page, added, whole, listed, said, brief, withBrief }: SessionsOptions,
 ): Omit<SessionsData, "liveCount" | "asks" | "said" | "live"> {
   const { ledger, ui, win, clock } = ctx;
   const filters = filtersOf(ui);
@@ -362,7 +363,7 @@ export function sessionsList(
   const shortNow = short.filter((r) => !r.earlier);
   rows.sort(orderBy(COLUMN_VALUES, sorting, (a, b) => b.cost - a.cost || b.lastMs - a.lastMs));
 
-  const { shown, ...place } = pageOf(rows, { page, size: SESSION_PAGE_SIZE, whole });
+  const { shown, ...place } = pageOf(rows, { page, size: SESSION_PAGE_SIZE, added, whole });
   const found = words.length ? new Set(rows.map((r) => r.id)) : null;
   return {
     mode: "sessions",

@@ -81,6 +81,7 @@ interface QuestionsOptions {
   sort: string;
   q: string;
   page: number;
+  added: boolean;
   whole: boolean;
   listed: Listed;
   brief: ReadonlySet<string>;
@@ -89,7 +90,7 @@ interface QuestionsOptions {
 
 export async function questionsList(
   ctx: ViewContext,
-  { sort, q, page, whole, listed, brief, source }: QuestionsOptions,
+  { sort, q, page, added, whole, listed, brief, source }: QuestionsOptions,
 ): Promise<Omit<QuestionsData, "liveCount" | "asks">> {
   const { ledger, ui, win, clock } = ctx;
   const filters = filtersOf(ui);
@@ -137,7 +138,7 @@ export async function questionsList(
 
   const { noSessionCalls: _c, noSessionCost: _s, ...figures } = rangeFigures(ctx, filters, null);
   const costs = all.map((x) => x.cost);
-  const { shown, ...place } = pageOf(rows, { page, size: QUESTION_PAGE_SIZE, whole });
+  const { shown, ...place } = pageOf(rows, { page, size: QUESTION_PAGE_SIZE, added, whole });
   return {
     mode: "questions",
     ...sorting,

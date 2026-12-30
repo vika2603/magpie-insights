@@ -115,6 +115,8 @@ export async function build(
   const ctx: ViewContext = viewContext(magpie, ledger, q);
   const { ui, win } = ctx;
   const page = Number(q.get("page")) || 1;
+  // A list that is read on asks for the rows of the page alone, as it has those before.
+  const added = q.get("add") === "1";
   let data: ViewData;
   let partial = false;
   switch (view) {
@@ -153,6 +155,7 @@ export async function build(
         sort: q.get("sort") || "",
         q: q.get("q") || "",
         page,
+        added,
         whole,
         withBrief: q.get("brief") === "1",
         names,
@@ -168,6 +171,7 @@ export async function build(
     case "anomalies":
       data = await anomalies(ctx, {
         page,
+        added,
         records: q.get("records") === "1",
         cause: q.get("cause") || "",
         msg: q.get("msg") || "",

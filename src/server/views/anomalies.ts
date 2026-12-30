@@ -30,6 +30,8 @@ const MAX_MESSAGES = 5;
 
 interface FailuresOptions {
   page?: number;
+  /** Only the rows that `page` adds to those before it. */
+  added?: boolean;
   /** Whether the page has its log unfolded; `events` holds only the newest FOLDED_EVENTS while it is folded. */
   records?: boolean;
   /** The log's cause filter. */
@@ -122,7 +124,7 @@ function causeOrder(openAt: ReadonlyMap<CauseId, number>) {
 
 export async function anomalies(
   ctx: ViewContext,
-  { page = 1, records = false, cause: wanted = "", msg = "" }: FailuresOptions = {},
+  { page = 1, added = false, records = false, cause: wanted = "", msg = "" }: FailuresOptions = {},
 ): Promise<FailuresData> {
   const { magpie, ledger, ui, win } = ctx;
   const [accList, quotas] = await Promise.all([
@@ -299,11 +301,13 @@ export async function anomalies(
     cause,
     msg,
     records,
-    events: (records ? shown.slice(0, p * PAGE_SIZE) : shown.slice(0, FOLDED_EVENTS)).map((i): EventRow => {
-      const e: EventRow = { ...eventOf(tb, i), session: tb.session.at(i), cause: classify(tb, i) };
-      if (tb.handedOn[i] && !isRejected(tb, i)) e.rescued = true;
-      return e;
-    }),
+    events: (records ? shown.slice(added ? (p - 1) * PAGE_SIZE : 0, p * PAGE_SIZE) : shown.slice(0, FOLDED_EVENTS)).map(
+      (i): EventRow => {
+        const e: EventRow = { ...eventOf(tb, i), session: tb.session.at(i), cause: classify(tb, i) };
+        if (tb.handedOn[i] && !isRejected(tb, i)) e.rescued = true;
+        return e;
+      },
+    ),
     shownTotal: shown.length,
     page: p,
     pages,

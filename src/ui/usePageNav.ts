@@ -8,6 +8,7 @@ import { setAccountNames } from "./accountNames";
 import { RANGE_PARAMS } from "./constants";
 import type { AnyLoadedPage } from "./format";
 import { setPageClock } from "./format";
+import { FOLLOWED_PAGES, pagesShown, withMore } from "./moreRows";
 import {
   hrefWithPosition,
   keepScroll,
@@ -36,6 +37,9 @@ export const ledgerLoading = (l: LedgerStatus): boolean => !l.ready || l.progres
 export function isLoaded<V extends ViewId>(state: PageState, view: V): state is LoadedPage<V> {
   return state.view === view && state.data !== undefined;
 }
+
+/** How far down a page still counts as at its top. */
+const TOP_PX = 200;
 
 export const hasData = (state: PageState): state is AnyLoadedPage => state.data !== undefined;
 
@@ -609,20 +613,44 @@ export function usePageNav(hooks: PageNavHooks) {
     return done;
   }, [noteBuild]);
 
-  /** The view with its list loaded up to the end of `page`, the rest of it as it is. */
+  /** The view with the rows of `page` after those of its list (moreRows.ts), the rest of it as it is. */
   const showMore = useCallback(
     async (page: number): Promise<void> => {
       if ((await mode()) === "navigate") return go({ page }, { replace: true });
+      const search = `?${queryRef.current}`;
+      const q = jsonParams(search, held());
+      q.set("page", String(page));
+      q.set("add", "1");
+      const next = await call<PageState>("json", q).catch(() => null);
+      if (!next || noteBuild(next.build) || inflightRef.current || `?${queryRef.current}` !== search) return;
+      const more = withMore(stateRef.current, next);
+      if (!more) return;
       setUiParam("page", String(page));
-      return refreshShown();
+      setState(more);
     },
-    [go, refreshShown, setUiParam],
+    [go, noteBuild, setUiParam],
   );
+
+  // A long list is read again from its first page once the reader is back at its top; not beside an open session, where
+  // the list has a scroll box of its own.
+  const long = pagesShown(state) > FOLLOWED_PAGES;
+  useEffect(() => {
+    if (!long) return;
+    const onScroll = () => {
+      if (window.scrollY > TOP_PX || queryRef.current.get("sid") || inflightRef.current || knownMode() !== "fetch")
+        return;
+      setUiParam("page", "");
+      void refreshShown();
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [long, refreshShown, setUiParam]);
 
   // The newest requests fetch themselves; the AI view has no data of this kind. Once the service serves another build,
   // the page's data stays as it is until the reader reloads.
   const followsData =
     !newBuild &&
+    !long &&
     state.view !== "ai" &&
     !state.error &&
     !(isLoaded(state, "requests") && state.data.mode === "records" && state.data.live);

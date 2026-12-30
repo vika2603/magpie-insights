@@ -63,13 +63,13 @@ export function hasWords(facts: Facts, words: readonly string[]): boolean {
 
 export const wordsOf = (q: string): string[] => q.toLowerCase().split(/\s+/).filter(Boolean);
 
-/** `rows` up to the end of page `page`, or of the last there is; with `whole`, all of them. */
+/** `rows` up to the end of page `page`, or of the last there is, or those `added` by that page; with `whole`, all. */
 export function pageOf<R>(
   rows: readonly R[],
-  { page, size, whole }: { page: number; size: number; whole: boolean },
+  { page, size, added, whole }: { page: number; size: number; added: boolean; whole: boolean },
 ): { shown: R[]; page: number; pages: number } {
   const n = whole ? Math.max(1, rows.length) : size;
   const pages = Math.max(1, Math.ceil(rows.length / n));
   const p = Math.min(Math.max(1, page), pages);
-  return { shown: rows.slice(0, p * n), page: p, pages };
+  return { shown: rows.slice(added ? (p - 1) * n : 0, p * n), page: p, pages };
 }

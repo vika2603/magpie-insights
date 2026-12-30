@@ -1375,6 +1375,10 @@ export function registerSessionsTests(): void {
       assert.equal(await param("page"), null, "no more than is near");
       await toEnd();
       await waitFor(async () => (await rows()) >= 60);
+      const asked = await evalIn<string[]>(
+        `performance.getEntriesByType("resource").map((x) => x.name).filter((x) => x.includes("page=2"))`,
+      );
+      assert.ok(asked.length > 0 && asked[0].includes("add=1"), "the added rows alone");
       const y = await evalIn<number>("window.scrollY");
       assert.ok(y > 300, `${y}`);
       await evalIn("location.reload()");
@@ -1387,6 +1391,15 @@ export function registerSessionsTests(): void {
       await evalIn(`${list}.scrollTop = ${list}.scrollHeight`);
       await waitFor(async () => (await rows()) > before);
       assert.ok(await evalIn<boolean>(`${list}.scrollTop > 500`), "the list stays where it was scrolled");
+
+      // A long list is read again from its first page once the reader is back at its top.
+      await goto(listUrl());
+      for (const more of [30, 60, 90, 120]) {
+        await waitFor(async () => (await rows()) >= more);
+        await toEnd();
+      }
+      await evalIn("window.scrollTo(0, 0)");
+      await waitFor(async () => (await rows()) < 90 && Number((await param("page")) ?? 1) < 3);
 
       await goto(listUrl().replace("mode=sessions", "mode=records"));
       await waitFor(async () => (await rows()) >= 50);

@@ -62,6 +62,8 @@ interface RequestsOptions {
    * and what is shown of their session.
    */
   q?: string;
+  /** Only the rows that `page` adds to those before it. */
+  added?: boolean;
   /** Every row on one page, for a copy of the whole list. */
   whole?: boolean;
   /** Lists the sessions of a request or two as well (briefSessions). */
@@ -399,6 +401,7 @@ function recordsList(
     sort,
     q: search,
     page,
+    added,
     whole,
     names,
     brief,
@@ -407,6 +410,7 @@ function recordsList(
     sort: string;
     q: string;
     page: number;
+    added: boolean;
     whole: boolean;
     names: AccountNames | null;
     brief: ReadonlySet<string>;
@@ -439,17 +443,19 @@ function recordsList(
   const size = whole ? Math.max(1, n) : PAGE_SIZE;
   const pages = Math.max(1, Math.ceil(n / size));
   const p = Math.min(Math.max(1, page), pages);
-  const records = pickRows(ctx, matched, orderOf(ctx, matched, sorting), 0, p * size).map((x) => {
-    const row = recordRow(x.tb, x.i);
-    const session = listed.sessionOf(x.tb, x.i);
-    const prompt = row.routeId ? prompts.get(row.routeId) : null;
-    return {
-      ...row,
-      title: listed.titleOf(session),
-      ...(session === row.session ? {} : { talk: session }),
-      ...(prompt ? { prompt } : {}),
-    };
-  });
+  const records = pickRows(ctx, matched, orderOf(ctx, matched, sorting), added ? (p - 1) * size : 0, p * size).map(
+    (x) => {
+      const row = recordRow(x.tb, x.i);
+      const session = listed.sessionOf(x.tb, x.i);
+      const prompt = row.routeId ? prompts.get(row.routeId) : null;
+      return {
+        ...row,
+        title: listed.titleOf(session),
+        ...(session === row.session ? {} : { talk: session }),
+        ...(prompt ? { prompt } : {}),
+      };
+    },
+  );
   return {
     mode: "records",
     ...sorting,
@@ -705,6 +711,7 @@ export async function requestsView(
     sort = "",
     page = 1,
     q = "",
+    added = false,
     whole = false,
     withBrief = false,
     names = null,
@@ -741,13 +748,15 @@ export async function requestsView(
     ...(listed.older ? { older: true as const } : {}),
   };
   if (questions)
-    return { ...(await questionsList(ctx, { sort, q: words, page, whole, listed, brief, source })), ...base };
-  if (records) return { ...recordsList(ctx, { sort, q: search, page, whole, names, brief, trace }, listed), ...base };
+    return { ...(await questionsList(ctx, { sort, q: words, page, added, whole, listed, brief, source })), ...base };
+  if (records)
+    return { ...recordsList(ctx, { sort, q: search, page, added, whole, names, brief, trace }, listed), ...base };
   const found = said?.ok ? said.value : null;
   const list = sessionsList(ctx, {
     sort,
     q: words,
     page,
+    added,
     whole,
     listed,
     said: new Map([...(recorded?.hits ?? []), ...(found?.hits ?? [])]),
