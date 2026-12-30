@@ -4,7 +4,7 @@ import type http from "node:http";
 import type { AiEventName, AiEvents } from "../shared/types.ts";
 import type { AiListener, AiStore, AiThread } from "./ai/index.ts";
 
-export interface TurnWriter {
+interface TurnWriter {
   event<K extends AiEventName>(name: K, data: AiEvents[K]): void;
   ping(): void;
   end(): void;

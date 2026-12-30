@@ -4,6 +4,7 @@
 
 import type { RecordKind } from "../../shared/constants.ts";
 import { DAY, HOUR, MESSAGE_CHARS, NONE_KEY } from "../../shared/constants.ts";
+import { msOf } from "../../shared/days.ts";
 import { localeTag, t } from "../../shared/i18n.ts";
 import type { LedgerReader, RowTable } from "../ledger.ts";
 import { buildAccountLookup } from "../lookup.ts";
@@ -251,10 +252,6 @@ export function mergeQuotas(
 }
 
 export const roundPct = (v: number): number => Math.round(v * 10) / 10;
-const msOf = (iso: string | null | undefined): number | null => {
-  const v = Date.parse(iso || "");
-  return Number.isFinite(v) ? v : null;
-};
 
 /** Count of a window in its unit, without trailing zeros: "1,250 credits". */
 const countText = (n: number, unit = ""): string =>
@@ -270,7 +267,7 @@ export function pace(w: QuotaWindow, now = Date.now(), start: string | null = nu
   const used = textOnly || w.unlimited ? 0 : roundPct(Number(w.used) || 0);
   const left = roundPct(100 - used);
   const held = w.holds?.since || null;
-  const since = (msOf(start) ?? -Infinity) > (msOf(held) ?? -Infinity) ? start : held;
+  const since = (msOf(start) ?? Number.NEGATIVE_INFINITY) > (msOf(held) ?? Number.NEGATIVE_INFINITY) ? start : held;
   const startMs = msOf(since);
   const endMs = msOf(w.resetsAt);
   const elapsed =

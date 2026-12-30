@@ -1425,7 +1425,13 @@ export function registerAnalysisTests(): void {
       `http://127.0.0.1:${pluginPort}/?view=analysis&period=7d&rows=callerKey&cols=model&lang=en&theme=dark&tk=${encodeURIComponent(DARK_TK)}`,
     );
     await waitFor(() => evalIn<boolean>(`Boolean(document.querySelector("[data-pick=vs]"))`));
-    type Shown = { vs: string | null; from: string | null; to: string | null; button: string; column: string };
+    interface Shown {
+      vs: string | null;
+      from: string | null;
+      to: string | null;
+      button: string;
+      column: string;
+    }
     const shown = () =>
       evalIn<Shown>(`(() => {
         const q = new URLSearchParams(location.search);

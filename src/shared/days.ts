@@ -5,6 +5,15 @@ import { HOUR } from "./constants.ts";
 
 export const pad2 = (n: number): string => String(n).padStart(2, "0");
 
+/** The time a timestamp tells; null without one that can be read. */
+export function msOf(iso: string | null | undefined): number | null {
+  const v = Date.parse(iso || "");
+  return Number.isFinite(v) ? v : null;
+}
+
+/** The UTC date of a time. */
+export const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
 /** The date `n` days after a YYYY-MM-DD date. */
 export function addDays(day: string, n: number): string {
   const d = new Date(`${day}T00:00:00Z`);
@@ -14,6 +23,9 @@ export function addDays(day: string, n: number): string {
 
 /** Day of the week of a YYYY-MM-DD date, Monday 0. */
 export const weekdayOf = (day: string): number => (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7;
+
+/** The Monday of a YYYY-MM-DD date's week. */
+export const mondayOf = (day: string): string => addDays(day, -weekdayOf(day));
 
 /** An offset magpie's zone had before its current one: until `until` (ms, exclusive), from the end of the era before. */
 export interface ClockEra {

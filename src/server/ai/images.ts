@@ -61,7 +61,7 @@ export interface IncomingImage {
 }
 
 /** The type the file's first bytes show, when it is one the assistant takes; else "". */
-export function sniffImageType(b: Buffer): AiImageType | "" {
+function sniffImageType(b: Buffer): AiImageType | "" {
   if (b.length >= 8 && b.subarray(0, 8).equals(PNG_SIGNATURE)) return "image/png";
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
   const head = b.toString("latin1", 0, 12);
@@ -161,7 +161,7 @@ const OLDER_NOTE =
   "[The user attached an image here. It is left out of this request, which carries only the newest images; ask the user to attach it again if you need to see it.]";
 
 /** A thread's directory of images: how many bytes it holds and when an instance last changed or used it. */
-export interface ImageDir {
+interface ImageDir {
   id: string;
   bytes: number;
   changed: number;
@@ -170,7 +170,7 @@ export interface ImageDir {
 /** Kept images of the threads: on disk under `dir`, a directory per thread, or in memory when `dir` is null. */
 export class AiImages {
   readonly dir: string | null;
-  private memory = new Map<string, Map<string, Buffer>>();
+  private readonly memory = new Map<string, Map<string, Buffer>>();
 
   constructor(dir: string | null) {
     this.dir = dir;

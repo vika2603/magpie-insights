@@ -4,7 +4,7 @@
 // items and events and says where each leads. The panels are the AI dashboard's: Card on a grid of spans (rowSpans)
 // with ChartBody for the figures, the trend and the bars.
 import type React from "react";
-import { type CSSProperties, Fragment, useState, useSyncExternalStore } from "react";
+import { type CSSProperties, Fragment, useState } from "react";
 import { changeOf, fmtChangeOf } from "../../shared/analysisTable";
 import { CAUSES, countsText } from "../../shared/causes";
 import { FILTERS } from "../../shared/constants";
@@ -51,20 +51,13 @@ import {
 import { stampOf, textOptions } from "../hubWords";
 import { reviewCalls } from "../reviewCalls";
 import type { LocalUi, UrlChanges } from "../urlState";
+import { PHONE, useMedia } from "../useMedia";
 import { NeedsStrip } from "./NeedsStrip";
 
 /** Requests without a session ID are named in the Sessions panel past this share of the range's cost. */
 const NO_SESSION_SHARE = 0.05;
 
-const NARROW = "(max-width: 720px)";
-const watchNarrow = (onChange: () => void) => {
-  const query = window.matchMedia(NARROW);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-};
-const isNarrow = () => window.matchMedia(NARROW).matches;
-
-export interface HubViewProps {
+interface HubViewProps {
   state: LoadedPage<"overview">;
   /** The AI threads, whose cards waiting for the reader join what needs them. */
   threads: readonly AiThreadSummary[];
@@ -144,7 +137,7 @@ export function HubView({
   onNotice,
 }: HubViewProps) {
   const d = state.data;
-  const narrow = useSyncExternalStore(watchNarrow, isNarrow, () => false);
+  const narrow = useMedia(PHONE);
   const go = (link: EventLink) => onGo(linkChanges(link));
   const range = fmtRangeName(state.filter);
   const needs = [...d.needs, ...threadNeeds(threads)];

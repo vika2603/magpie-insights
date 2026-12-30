@@ -1,19 +1,11 @@
 // The body of a request by what it is made of: its system prompt, its tools, its messages and the rest of its fields, in
 // the shapes of Anthropic's Messages, OpenAI's Responses and Chat Completions, and Gemini.
+
+import { type Json, record, records, text } from "../shared/json.ts";
 import type { RequestOutline, SentMessage } from "../shared/requestContent.ts";
 import { type SessionPart, SUMMARY_NAME } from "../shared/session.ts";
 import type { Said } from "./sessions/exchange.ts";
-import {
-  blocks,
-  imageOf,
-  type Json,
-  laidOut,
-  list,
-  record,
-  responsesItem,
-  result,
-  text,
-} from "./sessions/exchangeFormats.ts";
+import { blocks, imageOf, laidOut, responsesItem, result } from "./sessions/exchangeFormats.ts";
 import { FULL_CHARS, partOf } from "./sessions/parts.ts";
 import { maskKeys } from "./util.ts";
 
@@ -47,14 +39,14 @@ const call = (name: unknown, args: unknown, id: unknown = ""): Said => ({
 export function messageParts(m: Json): Said[] {
   const role = text(m.role);
   if (role === "tool") return [result(m.content, m.tool_call_id)];
-  const calls = list(m.tool_calls).map((x) => call(record(x.function).name, record(x.function).arguments, x.id));
+  const calls = records(m.tool_calls).map((x) => call(record(x.function).name, record(x.function).arguments, x.id));
   const thought = text(m.reasoning_content);
   return [...(thought ? [{ role, kind: "thinking", text: thought }] : []), ...blocks(role, m.content), ...calls];
 }
 
 /** A turn of Gemini's. */
 export const turnParts = (role: string, parts: unknown): Said[] =>
-  list(parts).map((p): Said => {
+  records(parts).map((p): Said => {
     if (p.functionCall) return call(record(p.functionCall).name, record(p.functionCall).args);
     if (p.functionResponse) {
       const { name, response } = record(p.functionResponse);
@@ -71,11 +63,11 @@ export interface Message {
 
 function shapedMessages(body: Json): Message[] {
   if (Array.isArray(body.messages))
-    return list(body.messages).map((m) => ({ role: text(m.role), parts: messageParts(m) }));
+    return records(body.messages).map((m) => ({ role: text(m.role), parts: messageParts(m) }));
   if (Array.isArray(body.contents))
-    return list(body.contents).map((m) => ({ role: text(m.role), parts: turnParts(text(m.role), m.parts) }));
+    return records(body.contents).map((m) => ({ role: text(m.role), parts: turnParts(text(m.role), m.parts) }));
   if (typeof body.input === "string") return [{ role: "user", parts: blocks("user", body.input) }];
-  return list(body.input).map((p) => {
+  return records(body.input).map((p) => {
     const step = responsesItem(p);
     const parts = step?.said ?? step?.given;
     const role = text(p.role) || parts?.[0]?.role || text(p.type);
@@ -156,8 +148,8 @@ export interface Tool {
 }
 
 export const toolsOf = (raw: unknown): Tool[] =>
-  list(record(raw).tools).flatMap((x) => {
-    const declared = list(x.functionDeclarations ?? x.function_declarations);
+  records(record(raw).tools).flatMap((x) => {
+    const declared = records(x.functionDeclarations ?? x.function_declarations);
     return (declared.length ? declared : [x]).map((tool) => ({
       name: text(tool.name) || text(record(tool.function).name) || text(tool.type),
       json: JSON.stringify(tool, null, 2),

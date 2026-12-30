@@ -8,7 +8,7 @@ import { CLIENT_NAMES, type ClientId, type ClientInfo } from "../../shared/finge
 import { msg } from "../../shared/i18n.ts";
 import { ApiError, FAST_TIER, TextError } from "../magpie.ts";
 
-export interface ClientQuestion {
+interface ClientQuestion {
   model: string;
   prompt: string;
   effort: string;

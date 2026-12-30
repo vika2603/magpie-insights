@@ -689,7 +689,14 @@ export function registerShellTests(): void {
           return res;
         });
     })()`);
-    type Ask = { format: string; view: string; dv: string | null; av: string | null; days: boolean; aiMeta: boolean };
+    interface Ask {
+      format: string;
+      view: string;
+      dv: string | null;
+      av: string | null;
+      days: boolean;
+      aiMeta: boolean;
+    }
     // The tab is selected as soon as its view starts loading; the next click would cancel that request, so each view
     // is shown before the next one is asked for.
     for (const view of ["analysis", "requests", "usage"]) {

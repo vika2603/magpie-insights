@@ -31,7 +31,7 @@ function shareAt(parts: QuotaCourse["parts"], at: number): number | null {
 }
 
 /** How a window goes on, in words. */
-export function outlookText(o: Outlook | null): string {
+function outlookText(o: Outlook | null): string {
   if (!o) return "";
   if (o.used < 100) return t("≈ {pct}% used by the reset", { pct: Math.round(o.used) });
   if (o.forecast) return t("used up around {time}", { time: clockOf(o.at) });

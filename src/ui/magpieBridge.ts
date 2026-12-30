@@ -4,7 +4,7 @@
 import { t } from "../shared/i18n";
 
 /** URL parameter with the origin of magpie's window, as magpie names it in a page's address in a browser. */
-export const PARENT_ORIGIN_PARAM = "_o";
+const PARENT_ORIGIN_PARAM = "_o";
 
 const ANSWER_MS = 10_000;
 let next = 0;

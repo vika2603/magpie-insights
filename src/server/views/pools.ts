@@ -16,14 +16,14 @@ const ROOM_MARGIN = 1.2;
 
 type Span = readonly [from: number, to: number];
 
-export interface PoolMember
+interface PoolMember
   extends Pick<AccountRow, "provider" | "providerName" | "plan" | "windows" | "cycle" | "pastCycles"> {
   /** The histories of the windows that stop it when used up. */
   lines: readonly QuotaHistoryLine[];
 }
 
 /** An account no longer in use, by the histories magpie keeps of it. */
-export type PoolLeaver = Pick<PoolMember, "provider" | "lines">;
+type PoolLeaver = Pick<PoolMember, "provider" | "lines">;
 
 /** A window named after another with a model added ("7 days · Fable") stops that model alone. */
 const wholeLines = (lines: readonly QuotaHistoryLine[]): readonly QuotaHistoryLine[] =>
@@ -54,7 +54,7 @@ function usedUp(points: QuotaHistoryLine["points"], now: number): Span[] {
 
 function merged(spans: readonly Span[]): Span[] {
   const out: [number, number][] = [];
-  for (const [from, to] of [...spans].sort((a, b) => a[0] - b[0])) {
+  for (const [from, to] of spans.toSorted((a, b) => a[0] - b[0])) {
     const last = out.at(-1);
     if (last && from <= last[1]) last[1] = Math.max(last[1], to);
     else out.push([from, to]);
@@ -112,13 +112,10 @@ function rateOf(m: PoolMember, planPrice: number | null, since: number, now: num
 
 /** The mean price of a point among accounts of one plan; null while none has one. */
 function pricesOf(members: readonly PoolMember[]): (plan: string) => number | null {
-  const byPlan = new Map<string, number[]>();
-  for (const m of members)
-    for (const c of m.pastCycles)
-      if (c.perPoint !== null) byPlan.set(m.plan, [...(byPlan.get(m.plan) ?? []), c.perPoint]);
+  const byPlan = Map.groupBy(members, (m) => m.plan);
   return (plan) => {
-    const all = byPlan.get(plan);
-    return all ? all.reduce((a, b) => a + b, 0) / all.length : null;
+    const all = (byPlan.get(plan) ?? []).flatMap((m) => m.pastCycles.map((c) => c.perPoint)).filter((x) => x !== null);
+    return all.length ? all.reduce((a, b) => a + b, 0) / all.length : null;
   };
 }
 
@@ -160,9 +157,7 @@ function poolOf(members: readonly PoolMember[], leavers: readonly PoolLeaver[], 
 
 /** The pools of the accounts in use, by provider, the most used first. */
 export function poolsOf(members: readonly PoolMember[], leavers: readonly PoolLeaver[], now: number): ProviderPool[] {
-  const byProvider = new Map<string, PoolMember[]>();
-  for (const m of members) byProvider.set(m.provider, [...(byProvider.get(m.provider) ?? []), m]);
-  return [...byProvider]
+  return [...Map.groupBy(members, (m) => m.provider)]
     .map(([provider, list]) =>
       poolOf(
         list,

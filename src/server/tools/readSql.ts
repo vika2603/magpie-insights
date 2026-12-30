@@ -14,7 +14,7 @@ import type { ToolArgs, ToolContext, ToolError } from "./types.ts";
 import { toolSchema } from "./types.ts";
 
 /** Rows an answer holds at most; the model aggregates in SQL for more. */
-export const SQL_ROWS = 200;
+const SQL_ROWS = 200;
 
 /** Seconds a query may run (SqlEngine's timeoutMs). */
 const TIMEOUT_S = 5;
@@ -88,7 +88,7 @@ function engineError(e: EngineError): string {
   }
 }
 
-export interface SqlResult {
+interface SqlResult {
   columns: string[];
   rows: unknown[][];
   /** Rows the query gave in all. */
@@ -98,7 +98,7 @@ export interface SqlResult {
   nowMs: number;
 }
 
-export type DescribeResult = ReturnType<typeof describe>;
+type DescribeResult = ReturnType<typeof describe>;
 
 /** query_sql with `engine`, which tests give short limits. */
 export async function runSql(

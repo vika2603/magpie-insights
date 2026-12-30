@@ -566,7 +566,6 @@ export const ZH: Record<string, string> = {
     "不填也能看用量和明细。填写后还能看到每个网关 Key 的限额和可用账号，AI 助手也能查到更多。",
   "It is kept on this computer, in a file only you can read.": "保存在本机，只有你能读取。",
   "It is kept in the plugin's options in magpie.": "保存在 magpie 的插件选项里。",
-  "No matching models": "没有匹配的模型",
   "Testing…": "测试中…",
   "Test failed: {error}": "测试失败：{error}",
   "Test connection": "测试连接",

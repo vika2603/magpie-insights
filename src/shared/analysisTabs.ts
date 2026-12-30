@@ -2,6 +2,7 @@
 // (src/server/analysisTabs.ts). A tab keeps what makes the table and its filters, not the time range.
 import { FILTERS } from "./constants.ts";
 import { msg } from "./i18n.ts";
+import { oneLine } from "./json.ts";
 
 /** The address parameters that make a table. */
 export const TABLE_PARAMS = ["rows", "levels", "cols", "metric"] as const;
@@ -38,9 +39,9 @@ export function tabParams(given: Iterable<readonly [string, unknown]>): TabParam
 }
 
 /** A tab's name as it is kept: on one line, without spaces around it. */
-export const cleanName = (v: unknown): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "");
+export const cleanName = oneLine;
 
-export interface TabProblem {
+interface TabProblem {
   text: string;
   vars: Record<string, string | number>;
   status: number;

@@ -13,7 +13,7 @@ export const LEVEL_ROWS = 10;
 const MAX_OPENED = 40;
 
 /** The rows under one row, by their own ids. */
-export interface LevelRows {
+interface LevelRows {
   rows: AnalysisRow[];
   compare?: Pick<AnalysisCompare, "rows" | "cells">;
   trend?: AnalysisTrend["rows"];

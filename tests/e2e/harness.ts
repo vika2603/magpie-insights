@@ -369,7 +369,7 @@ export const blockedRequests: { at: number; dest: string; url: string }[] = [];
 /** Page documents the proxy served to the frame (HTML 200), to count reloads and pings per load. */
 export let frameDocLoads = 0;
 export let startPlugin: (apiToken: string) => Promise<void> = async () => {};
-export type MagpieStub = {
+export interface MagpieStub {
   hasAdmin: boolean;
   totalLimit: boolean;
   fixture: AccountsFixture | null;
@@ -388,7 +388,7 @@ export type MagpieStub = {
   lastMessages: { role?: string; content?: unknown }[];
   records: RawRequestRow[];
   chatHold: Promise<void> | null;
-};
+}
 /** The reader's own tabs over Analysis, which a test leaves empty. */
 export const tabs = new AnalysisTabStore();
 export let magpieStub: MagpieStub | null = null;

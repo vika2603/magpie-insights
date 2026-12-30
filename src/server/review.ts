@@ -54,7 +54,7 @@ interface Saved {
   lang: Lang;
 }
 
-export interface ReviewOptions {
+interface ReviewOptions {
   /** Where it is kept; empty keeps it in memory only. */
   file: string;
   magpie: Magpie;
@@ -75,7 +75,7 @@ export class Review {
   /** Changes with every judgement and mark, across restarts too, so that a page asks for its view again. */
   version = Date.now();
   private readonly options: ReviewOptions;
-  private saved: Saved;
+  private readonly saved: Saved;
   private error = "";
   private busy: Promise<void> | null = null;
   private nextAt = 0;

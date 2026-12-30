@@ -14,7 +14,7 @@ export function positionalList(v: unknown, label: string): string[] {
 }
 
 /** A gateway key a call names, and what is known of its settings now. */
-export interface KeyState extends ResolvedKey {
+interface KeyState extends ResolvedKey {
   facts: KeyFacts;
   /** The route its changes go by: the CLI for one the management API refuses to change (ListedKey.guarded). */
   route: WriteRoute;

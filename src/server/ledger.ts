@@ -32,8 +32,8 @@ export { dayStart } from "./util.ts";
  * Returns the number changed.
  */
 function mergeInto(tb: RowTable, batch: readonly RowRecord[], touch: (t: number, id: string) => void): number {
-  let lo = Infinity;
-  let hi = -Infinity;
+  let lo = Number.POSITIVE_INFINITY;
+  let hi = Number.NEGATIVE_INFINITY;
   for (const r of batch) {
     if (r.t < lo) lo = r.t;
     if (r.t > hi) hi = r.t;
@@ -94,7 +94,7 @@ function mergeInto(tb: RowTable, batch: readonly RowRecord[], touch: (t: number,
  * bound and the rollups of days older than ROW_DAYS keep the copy's memory within reach for a
  * gateway that serves thousands of requests a day.
  */
-export const KEEP_DAYS = 366;
+const KEEP_DAYS = 366;
 /** How long close() may take by default. */
 const CLOSE_MS = 2000;
 
@@ -130,7 +130,7 @@ function savedClock(c: Partial<DayClock> | undefined): DayClock {
   return before.length ? { offset, shift, before } : { offset, shift };
 }
 
-export interface LedgerOptions {
+interface LedgerOptions {
   /** Fetches one page of request rows. */
   page: PageFetcher;
   log?: (msg: string) => void;
@@ -192,7 +192,7 @@ export class Ledger implements LedgerReader {
   /** The version of the last change to every row, such as new dates or key names. */
   changedAll = 0;
   /** Rows before `expiredBefore` were dropped as expired at version `expiredAt`; their hours are no longer listed. */
-  expiredBefore = -Infinity;
+  expiredBefore = Number.NEGATIVE_INFINITY;
   expiredAt = 0;
   /** How far the pages the clock was read from reach, ms; 0 before the first. */
   clockSeen = 0;
@@ -226,10 +226,10 @@ export class Ledger implements LedgerReader {
    */
   frozen = new Set<number>();
   /** Rolled-up days put back for views (rowsFor), by when they were last needed. */
-  private opened = new Map<number, number>();
+  private readonly opened = new Map<number, number>();
   private openSeq = 0;
   /** Rows of rolled-up days read from their segments for views, at the changedAll they were dated at. */
-  private read = new Map<number, { at: number; tb: RowTable }>();
+  private readonly read = new Map<number, { at: number; tb: RowTable }>();
 
   constructor({
     page,
@@ -276,8 +276,8 @@ export class Ledger implements LedgerReader {
    * -Infinity when any may have (new dates or key names, or rows dropped as expired).
    */
   changedFrom(version: number): number {
-    if (this.changedAll > version || this.expiredAt > version) return -Infinity;
-    let from = Infinity;
+    if (this.changedAll > version || this.expiredAt > version) return Number.NEGATIVE_INFINITY;
+    let from = Number.POSITIVE_INFINITY;
     for (const [h, v] of this.changedHours) if (v > version && h * HOUR < from) from = h * HOUR;
     return from;
   }
@@ -357,8 +357,8 @@ export class Ledger implements LedgerReader {
    */
   mergeRows(batch: RowRecord[]): number {
     if (this.frozen.size && batch.length) {
-      let lo = Infinity;
-      let hi = -Infinity;
+      let lo = Number.POSITIVE_INFINITY;
+      let hi = Number.NEGATIVE_INFINITY;
       for (const r of batch) {
         if (r.t < lo) lo = r.t;
         if (r.t > hi) hi = r.t;
@@ -428,7 +428,7 @@ export class Ledger implements LedgerReader {
   /** Takes magpie's day clock: the rows get its dates and hours, and views built after cut days by it. */
   adoptClock(c: DayClock): void {
     if (this.rows.otherClock(c)) {
-      this.redate(c, -Infinity, Infinity);
+      this.redate(c, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY);
       this.changedAll = ++this.version;
     }
   }
@@ -452,7 +452,7 @@ export class Ledger implements LedgerReader {
   private redate(c: DayClock, from: number, to: number): void {
     const days = [...this.frozen].filter((d) => (d + 1) * DAY > from && d * DAY < to).sort((a, b) => a - b);
     this.read.clear();
-    if (from === -Infinity && to === Infinity) {
+    if (from === Number.NEGATIVE_INFINITY && to === Number.POSITIVE_INFINITY) {
       this.rows.setClock(c);
       for (const d of days) if (this.thaw(d)) this.freeze(d);
       return;

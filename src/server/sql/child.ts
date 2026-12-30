@@ -25,7 +25,7 @@ export type ChildReply =
   | { id: number; columns: string[]; rows: unknown[][]; total: number; ms: number }
   | { id: number; error: string; code?: "write" };
 
-export function sqlChild(): void {
+function sqlChild(): void {
   interface Stmt {
     run(...args: unknown[]): unknown;
     values(): unknown[][];

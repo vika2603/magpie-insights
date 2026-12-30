@@ -27,7 +27,7 @@ export const KIND_MEANINGS =
 export const CAUSE_MEANINGS = `cause (on every request that did not simply succeed), as query_usage's failureCauses group them: ${CAUSE_IDS.map((c) => `${c} (${CAUSES[c].label})`).join(", ")}. refused is a provider's safety filter refusing the request for its content; badRequest is a request the provider or client could not take as sent (too long for the model's context, too large, an image it could not read, parameters it does not accept)`;
 
 /** Said whenever a listed row came from an agent session file. */
-export const SESSION_FILE_NOTE =
+const SESSION_FILE_NOTE =
   "Rows marked fromSessionFile were read afterwards from an agent's session files, not served by the gateway: status 0 and no account are normal for them and do not mean a failure.";
 
 const str = (s: string): string | undefined => s || undefined;

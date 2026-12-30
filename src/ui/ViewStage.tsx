@@ -37,7 +37,7 @@ const AnalysisTabsPane = memo(AnalysisTabs);
 type Nav = ReturnType<typeof usePageNav>;
 
 /** The page's callbacks that the views take, each kept the same from one render to the next. */
-export interface ViewCallbacks {
+interface ViewCallbacks {
   onGo(c: UrlChanges, opts?: { replace?: boolean }): void;
   openPickerAt(name: string, btn: HTMLElement): void;
   handleRangeBack(): void;

@@ -88,7 +88,7 @@ export function filterArg(v: unknown): FilterSpec | null {
 }
 
 /** The `callerKey` filter of `args` with each gateway key given by name turned into its id; null without one. */
-export async function keyFilterIds(args: ToolArgs, { magpie, ledger }: Pick<ToolContext, "magpie" | "ledger">) {
+async function keyFilterIds(args: ToolArgs, { magpie, ledger }: Pick<ToolContext, "magpie" | "ledger">) {
   const keys = filterArg(args.callerKey);
   if (!keys) return null;
   const ids = await Promise.all(keys.values.map(async (v) => (await resolveKey(v, magpie, ledger)).id));
@@ -118,7 +118,7 @@ export async function toolAccountRefs(
  * id the ledger's rows and the page's filters take; null without one. Throws, naming the candidates, for a name of no
  * account or of several.
  */
-export async function accountFilterIds(args: ToolArgs, src: Pick<ToolContext, "magpie" | "ledger">) {
+async function accountFilterIds(args: ToolArgs, src: Pick<ToolContext, "magpie" | "ledger">) {
   const accounts = filterArg(args.account);
   if (!accounts) return null;
   const refs = await toolAccountRefs(src);

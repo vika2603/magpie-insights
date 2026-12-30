@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 import { SERVICE_PORT } from "../shared/constants.ts";
+import { text } from "../shared/json.ts";
 
 /**
  * Plugin options saved on magpie's plugin page, or by the settings form through magpie's window, which
@@ -52,7 +53,7 @@ export function restartDelay(lastDelayMs: number, ranMs: number): number {
  * (see answers), it kills the service, which is then restarted like one that failed. A service whose
  * event loop hangs answers nothing, not even SIGTERM.
  */
-export interface Liveness {
+interface Liveness {
   everyMs: number;
   timeoutMs: number;
   misses: number;
@@ -79,7 +80,6 @@ function answers(port: number, timeoutMs: number): Promise<boolean> {
   });
 }
 
-const option = (v: unknown): string => (typeof v === "string" ? v : "");
 /** page/boot.js reads the same option, so the page goes where the service listens. */
 const portOption = (v: unknown): number => {
   const n = Number(v);
@@ -108,18 +108,18 @@ export function serviceProcess(
     const env = {
       ...process.env,
       MAGPIE_INSIGHTS_PORT: String(port),
-      MAGPIE_INSIGHTS_URL: option(options?.url),
-      MAGPIE_INSIGHTS_KEY: option(options?.key),
-      MAGPIE_INSIGHTS_AI_MODEL: option(options?.aiModel),
+      MAGPIE_INSIGHTS_URL: text(options?.url),
+      MAGPIE_INSIGHTS_KEY: text(options?.key),
+      MAGPIE_INSIGHTS_AI_MODEL: text(options?.aiModel),
       MAGPIE_INSIGHTS_CONVERSATION:
         options?.showConversation === false || options?.showConversation === "off" ? "off" : "",
       MAGPIE_INSIGHTS_COMPACT: options?.autoCompact === false || options?.autoCompact === "off" ? "off" : "",
       MAGPIE_INSIGHTS_WEB_TOOLS: options?.webTools === true || options?.webTools === "on" ? "on" : "",
       MAGPIE_INSIGHTS_REVIEW: options?.review === true || options?.review === "on" ? "on" : "",
-      MAGPIE_INSIGHTS_REVIEW_MODEL: option(options?.reviewModel),
+      MAGPIE_INSIGHTS_REVIEW_MODEL: text(options?.reviewModel),
       MAGPIE_INSIGHTS_KEEP_GB: String(options?.keepGb || ""),
-      MAGPIE_INSIGHTS_SAVED_AT: option(options?.savedAt),
-      MAGPIE_INSIGHTS_KEY_SAVED_AT: option(options?.keySavedAt),
+      MAGPIE_INSIGHTS_SAVED_AT: text(options?.savedAt),
+      MAGPIE_INSIGHTS_KEY_SAVED_AT: text(options?.keySavedAt),
       // Bun's allocator gives freed memory back at once.
       MIMALLOC_PURGE_DELAY: "0",
     };

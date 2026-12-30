@@ -8,7 +8,7 @@ import { fmtChange, fmtCount, fmtMoney, fmtPct } from "../format";
 
 /* ------------------------------ Brand and semantic color mapping ------------------------------ */
 
-export interface BrandPalette {
+interface BrandPalette {
   /** Text in the brand's hue, readable on `soft`. */
   color: string;
   soft: string;
@@ -25,7 +25,7 @@ function brandSlot(s: string): string {
   return "rose";
 }
 
-export function brandOf(name: string | null | undefined): BrandPalette {
+function brandOf(name: string | null | undefined): BrandPalette {
   const slot = brandSlot(String(name || "").toLowerCase());
   return { color: `var(--brand-${slot}-ink)`, soft: `var(--brand-${slot}-soft)`, dot: `var(--brand-${slot})` };
 }

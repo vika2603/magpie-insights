@@ -65,7 +65,7 @@ function dearOf({ questions, before }: SessionQuestions): Set<number> {
   const costs = questions.map((q) => q.cost);
   const total = costs.reduce((a, b) => a + b, before.cost);
   const n = costliest(costs, total)?.n ?? 0;
-  const down = [...questions].sort((a, b) => b.cost - a.cost);
+  const down = questions.toSorted((a, b) => b.cost - a.cost);
   return new Set(down.slice(0, n).map((q) => q.at));
 }
 

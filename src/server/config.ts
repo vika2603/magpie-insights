@@ -19,7 +19,7 @@ import {
   KEEP_SIZES,
 } from "../shared/types.ts";
 
-export function defaultConfigPath(): string {
+function defaultConfigPath(): string {
   if (process.env.MAGPIE_INSIGHTS_CONFIG) return process.env.MAGPIE_INSIGHTS_CONFIG;
   return path.join(os.homedir(), ".config", "magpie", "magpie-insights", "config.json");
 }
@@ -61,7 +61,7 @@ const KEYS = [
 ] as const satisfies readonly (keyof ConfigValues)[];
 
 /** When the settings form last saved the options through magpie's window: all of them, and the key. */
-export interface FormSaves {
+interface FormSaves {
   all: string;
   key: string;
 }
@@ -90,7 +90,7 @@ function fingerprints(v: ConfigValues, saves: FormSaves): Fingerprints {
   };
 }
 
-export interface ConfigStoreOptions {
+interface ConfigStoreOptions {
   /** Settings file; empty keeps the settings in memory only. */
   file?: string;
   /** magpie's plugin options. */
@@ -103,7 +103,7 @@ export class ConfigStore {
   file: string;
   defaults: ConfigValues;
   overrides: Partial<ConfigValues> = {};
-  private formSaves: FormSaves;
+  private readonly formSaves: FormSaves;
 
   constructor({ file = defaultConfigPath(), defaults = {}, formSaves = {} }: ConfigStoreOptions = {}) {
     this.file = file;

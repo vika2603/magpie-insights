@@ -9,7 +9,7 @@
 import { viewKey } from "./viewCache";
 
 /** URL parameter `depth.top` that hands a navigation-mode step's position to the document it loads. */
-export const HIST_PARAM = "hist";
+const HIST_PARAM = "hist";
 const STATE_KEY = "insightsStep";
 const MAX_STEPS = 50;
 
@@ -29,7 +29,7 @@ interface Step {
 
 /** Steps of a fetch-mode page. `search` is compared without the page-only parameters. */
 export class StepStack {
-  private steps: Step[];
+  private readonly steps: Step[];
   private at = 0;
   private lastId = 0;
 

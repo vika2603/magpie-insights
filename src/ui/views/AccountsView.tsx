@@ -53,7 +53,7 @@ function OthersHealth({
   );
 }
 
-export interface AccountsViewProps {
+interface AccountsViewProps {
   state: LoadedPage<"accounts">;
   acctState: string;
   /** The open row, `a:<account id>` or `k:<key id>`. */

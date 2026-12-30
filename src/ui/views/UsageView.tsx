@@ -31,7 +31,7 @@ import type { KeySort, LocalUi, TrendMetric, UrlChanges } from "../urlState";
 import { CacheLossCard } from "./CacheLossCard";
 import { splitOf, UsageTrend } from "./UsageTrend";
 
-export interface UsageViewProps {
+interface UsageViewProps {
   state: LoadedPage<"usage">;
   trendMetric: TrendMetric;
   trendDim: LocalUi["trendDim"];

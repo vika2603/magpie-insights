@@ -23,6 +23,7 @@ import { CopyText } from "./MarkdownView";
 import { RequestRoute } from "./RequestRoute";
 import { toolSummary } from "./sessionRows";
 import "../styles/request-content.css";
+import { fmtChars } from "../format";
 
 /** Characters of a text that is shown open, of what was added and of the answer. */
 const OPEN_ADDED = 1200;
@@ -111,7 +112,6 @@ function Fold({ name, lead, size, open: opens = false, copied, code = false, chi
 }
 
 const charsOf = (p: SessionPart): number => p.text.length + (p.cut ?? 0) + (p.gone ?? 0);
-const inChars = (n: number): string => t("{n} {n:character|characters}", { n: fmtCompact(n) });
 const leadOf = (text: string): string =>
   text
     .slice(0, 4 * LEAD_CHARS)
@@ -157,7 +157,7 @@ function PartFold({ part: p, open }: { part: SessionPart; open: boolean }) {
       name={nameOf(p)}
       code={p.kind === "tool_use"}
       lead={p.kind === "tool_use" ? toolSummary(p.text) : leadOf(p.text)}
-      size={inChars(charsOf(p))}
+      size={fmtChars(charsOf(p))}
       open={open}
       copied={p.text}
     >
@@ -174,7 +174,7 @@ function Side({ title, parts, none, opens }: { title: string; parts: SessionPart
     <section className="rc-side">
       <h4>
         {title}
-        {parts.length > 0 && <span>{inChars(parts.reduce((n, p) => n + charsOf(p), 0))}</span>}
+        {parts.length > 0 && <span>{fmtChars(parts.reduce((n, p) => n + charsOf(p), 0))}</span>}
       </h4>
       {parts.length ? (
         parts.map((p) => <PartFold key={p.at} part={p} open={isOpen(p)} />)
@@ -263,7 +263,7 @@ function MessageFold({ m, of, open }: { m: SentMessage; of: Named; open: boolean
       ]
         .filter(Boolean)
         .join(" · ")}
-      size={inChars(m.chars)}
+      size={fmtChars(m.chars)}
       open={open}
     >
       {shown.parts.map((p) => (
@@ -328,7 +328,7 @@ function Outline({ o, of, open }: { o: RequestOutline; of: Named; open: boolean 
         <Fold
           name={t("System prompt")}
           lead={leadOf(o.system[0].text)}
-          size={inChars(o.system.reduce((n, p) => n + charsOf(p), 0))}
+          size={fmtChars(o.system.reduce((n, p) => n + charsOf(p), 0))}
           copied={o.system.map((p) => p.text).join("\n\n")}
         >
           {o.system.map((p) => (
@@ -340,10 +340,10 @@ function Outline({ o, of, open }: { o: RequestOutline; of: Named; open: boolean 
         <Fold
           name={t("Tools")}
           lead={o.tools.map((x) => x.name).join(", ")}
-          size={`${fmtCount(o.tools.length)} · ${inChars(o.tools.reduce((n, x) => n + x.chars, 0))}`}
+          size={`${fmtCount(o.tools.length)} · ${fmtChars(o.tools.reduce((n, x) => n + x.chars, 0))}`}
         >
           {o.tools.map((x, k) => (
-            <Fold key={`${k}:${x.name}`} code name={x.name} size={inChars(x.chars)} copied={x.text}>
+            <Fold key={`${k}:${x.name}`} code name={x.name} size={fmtChars(x.chars)} copied={x.text}>
               <pre className="rc-body">{x.text}</pre>
               {x.cut && <p className="rc-note">{t("Only its start is shown.")}</p>}
             </Fold>
@@ -366,7 +366,7 @@ function Sent({ part: p, title, children }: { part: ContentPart; title: string; 
       </h4>
       {children}
       {p.words && (
-        <Fold name={t("Its words")} lead={leadOf(p.words)} size={inChars(p.words.length)} copied={p.words}>
+        <Fold name={t("Its words")} lead={leadOf(p.words)} size={fmtChars(p.words.length)} copied={p.words}>
           <pre className="rc-body">{p.words}</pre>
         </Fold>
       )}

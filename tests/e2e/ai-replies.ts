@@ -60,7 +60,7 @@ export function registerAiRepliesTests(): void {
     );
     const thread = await waitFor(() => evalIn<string>(`new URLSearchParams(location.search).get("thread") || ""`));
 
-    type Layout = {
+    interface Layout {
       width: number;
       cols: number;
       gridWidth: number;
@@ -68,7 +68,7 @@ export function registerAiRepliesTests(): void {
       outside: string[];
       pageOver: number;
       boxOver: number;
-    };
+    }
     /** The dashboard as laid out in `scope`: its grid's columns, its panels' boxes, and what is wider than its place. */
     const layout = (scope: string) =>
       evalIn<Layout>(`(() => {
@@ -229,7 +229,12 @@ export function registerAiRepliesTests(): void {
     return scope;
   };
 
-  type AxisLabel = { text: string; left: number; right: number; top: number };
+  interface AxisLabel {
+    text: string;
+    left: number;
+    right: number;
+    top: number;
+  }
   /** The trend's axis labels in `scope` (y: right-aligned, x: centred), with their box and the trend's box. */
   const trendLabels = (scope: string) =>
     evalIn<{ box: { left: number; right: number }; y: AxisLabel[]; x: AxisLabel[] }>(`(() => {
@@ -884,8 +889,15 @@ export function registerAiRepliesTests(): void {
     const thread = await askAiPage("draw a sectioned dashboard", "The dashboard shows the day.");
     const pageAt = (lang: string, theme: string) =>
       `http://127.0.0.1:${pluginPort}/?view=ai&thread=${thread}&lang=${lang}&theme=${theme}&tk=${encodeURIComponent(theme === "light" ? LIGHT_TK : DARK_TK)}`;
-    type Box = { title: string; left: number; right: number; top: number; bottom: number; clipped: boolean };
-    type Shape = {
+    interface Box {
+      title: string;
+      left: number;
+      right: number;
+      top: number;
+      bottom: number;
+      clipped: boolean;
+    }
+    interface Shape {
       sections: string[];
       cols: number[];
       panels: Box[];
@@ -894,7 +906,7 @@ export function registerAiRepliesTests(): void {
       trendHeight: number;
       /** Space between the bottom of the trend's chart and its panel's. */
       trendGap: number;
-    };
+    }
     /** Each section's heading and grid, and every panel's box in reading order, in `scope`. */
     const shape = (scope: string) =>
       evalIn<Shape>(`(() => {

@@ -119,7 +119,7 @@ function readInitialState(): PageState {
 }
 
 /** What page navigation needs from the rest of the page. */
-export interface PageNavHooks {
+interface PageNavHooks {
   /** The AI dock's state and model, which every address carries. */
   dock: () => { dock: { open: boolean; thread: string }; model: string };
   /** Called with each page put on screen, to reset what belongs to the page it replaces; `sameStep` when it is a

@@ -1,4 +1,6 @@
 // What the report card says (reportCardImage.ts draws it).
+
+import { requestsText } from "../shared/causes";
 import { t } from "../shared/i18n";
 import type { ReportCard } from "../shared/reportCard";
 import { fmtAbout, fmtCount, fmtLarge, fmtPct } from "./format";
@@ -6,13 +8,13 @@ import { fmtAbout, fmtCount, fmtLarge, fmtPct } from "./format";
 /** Where the plugin is installed from, as the pictures print it. */
 export const CARD_LINK = "usemagpie.ai/p/magpie-insights";
 
-export interface CardFigure {
+interface CardFigure {
   label: string;
   value: string;
   note: string;
 }
 
-export interface CardText {
+interface CardText {
   main: CardFigure;
   beside: CardFigure[];
   hours: { title: string; peak: string };
@@ -44,7 +46,6 @@ export function headText(c: ReportCard, owner: Owner): { title: string; dates: s
 /** `money`: whether the picture may show costs. */
 export function cardText(c: ReportCard, money: boolean): CardText {
   const priced = money && c.cost > 0;
-  const requests = (n: number) => t("{n} {n:request|requests}", { n: fmtCount(n) });
   const tokens = { label: t("Tokens"), value: fmtLarge(c.tokens), note: "" };
   const calls = { label: t("Requests"), value: fmtCount(c.calls), note: "" };
   const tiles: CardFigure[] = [];
@@ -54,14 +55,14 @@ export function cardText(c: ReportCard, money: boolean): CardText {
       : c.costliest.agent;
     tiles.push({
       label: priced ? t("The costliest session") : t("The biggest session"),
-      value: priced ? fmtAbout(c.costliest.cost) : requests(c.costliest.calls),
+      value: priced ? fmtAbout(c.costliest.cost) : requestsText(c.costliest.calls),
       note: team,
     });
   }
   if (c.busiest)
     tiles.push({
       label: t("The hardest day"),
-      value: priced ? fmtAbout(c.busiest.cost) : requests(c.busiest.calls),
+      value: priced ? fmtAbout(c.busiest.cost) : requestsText(c.busiest.calls),
       note: dateText(c.busiest.day),
     });
   tiles.push({

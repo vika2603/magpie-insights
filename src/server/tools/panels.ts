@@ -15,9 +15,11 @@ import {
   RATIO_METRICS,
   tableColumns,
 } from "../../shared/constants.ts";
+import { mondayOf } from "../../shared/days.ts";
 import { formatFilterValue, optionsOf, parseFilterValue } from "../../shared/filters.ts";
 import { fmtRangeName } from "../../shared/format.ts";
 import { currentLang, localeTag, t } from "../../shared/i18n.ts";
+import { isRecord } from "../../shared/json.ts";
 import type {
   AiDashboardItem,
   DashboardPanel,
@@ -35,8 +37,8 @@ import type { GatewayKeysResponse, Magpie } from "../magpie.ts";
 import type { PivotRowView, Rows } from "../stats.ts";
 import { DIMENSIONS, isDimension, pivot, select, total } from "../stats.ts";
 import type { DayClock } from "../util.ts";
-import { addDays, hourKey, hourStart, localDate, safeErrorMessage, weekdayOf } from "../util.ts";
-import { baselineByRow, orderOf, shiftOf } from "../views/analysis.ts";
+import { addDays, hourKey, hourStart, localDate, safeErrorMessage } from "../util.ts";
+import { baselineByRow, metricOf, orderOf, shiftOf } from "../views/analysis.ts";
 import { previousWindow } from "../views/baseline.ts";
 import { filterOptions, filtersOf } from "../views/filter.ts";
 import { viewLink } from "../views/viewLink.ts";
@@ -72,7 +74,6 @@ const isAxis = (d: string): d is AxisDim => (AXIS_DIMS as readonly string[]).inc
 const PERCENTILES: readonly Metric[] = ["p50Ttft", "p95Ttft", "p50Ms", "p95Ms"];
 const LABEL_CHARS = 80;
 
-const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const isMetric = (v: string): v is Metric => (METRICS as readonly string[]).includes(v);
 const str = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
 const additive = (m: Metric): boolean => !RATIO_METRICS.includes(m);
@@ -196,8 +197,6 @@ export async function bindQueries(item: AiDashboardItem, src: PanelSource): Prom
 
 /* ------------------------------ Time axes ------------------------------ */
 
-const mondayOf = (day: string): string => addDays(day, -weekdayOf(day));
-
 /** The buckets of `dim` from `start` to `end` in time order, by `clock`; more than `max` stops the count. */
 function bucketIds(dim: AxisDim, start: number, end: number, clock: DayClock, max = MAX_BUCKETS): string[] {
   const out: string[] = [];
@@ -282,12 +281,6 @@ function cycleOf(dim: DimensionId): PanelAxisItem[] | null {
 }
 
 /* ------------------------------ Figures ------------------------------ */
-
-/** The metric's value of a stat; null when it has none (a ratio without data). */
-const metricOf = (s: Stat | undefined, m: Metric): number | null => {
-  const v = s?.[m];
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
-};
 
 /** A chart item's unit for a metric, as the page's charts format values (ui/format.ts fmtChartVal), and its scale. */
 function chartUnit(m: Metric): { unit: string; scale: number } {
@@ -392,7 +385,7 @@ function readFigures(kind: PanelKind, q: PanelQuery, src: PanelSource, now: numb
   } else if (kind === "trend") {
     const axis = axisOf(q.row, win, rows, clock);
     figures.view = inAnalysis(axis.dim);
-    const p = pivot(rows, axis.dim, "", { maxRows: Infinity, latency });
+    const p = pivot(rows, axis.dim, "", { maxRows: Number.POSITIVE_INFINITY, latency });
     const byId = new Map(p.rows.map((r) => [r.id, r.stat]));
     const labels = axisLabels(axis);
     figures.unit = unit;
@@ -433,8 +426,8 @@ function readFigures(kind: PanelKind, q: PanelQuery, src: PanelSource, now: numb
     const rowAxis = timeAxis(row);
     const colAxis = timeAxis(col);
     const p = pivot(rows, row, col, {
-      maxRows: rowAxis ? Infinity : q.limit,
-      maxCols: colAxis ? Infinity : HEAT_COLS,
+      maxRows: rowAxis ? Number.POSITIVE_INFINITY : q.limit,
+      maxCols: colAxis ? Number.POSITIVE_INFINITY : HEAT_COLS,
       rank: rankOf(m),
       order: rowAxis ? null : order,
       latency,
@@ -457,7 +450,7 @@ function readFigures(kind: PanelKind, q: PanelQuery, src: PanelSource, now: numb
     const cur = total(rows, latency);
     const prev = prevWin ? total(select(tb, prevWin, filters), latency) : null;
     const axis = axisOf("", win, rows, clock);
-    const p = pivot(rows, axis.dim, "", { maxRows: Infinity, latency });
+    const p = pivot(rows, axis.dim, "", { maxRows: Number.POSITIVE_INFINITY, latency });
     const byId = new Map(p.rows.map((r) => [r.id, r.stat]));
     figures.compare = prevWin?.label ?? "";
     figures.items = q.metrics.map((x) =>
@@ -501,9 +494,12 @@ function figuresOf(kind: PanelKind, q: PanelQuery, src: PanelSource): PanelFigur
   if (!map) kept.set(ledger, (map = new Map()));
   const now = Date.now();
   const hit = map.get(key);
-  if (hit && !ledger.changedSince(hit.version, hit.spans)) {
-    if (hit.moving ? now - hit.at < VIEW_TTL_MS : sameWindow(hit.win, q, src, now)) return hit.figures;
-  }
+  if (
+    hit &&
+    !ledger.changedSince(hit.version, hit.spans) &&
+    (hit.moving ? now - hit.at < VIEW_TTL_MS : sameWindow(hit.win, q, src, now))
+  )
+    return hit.figures;
   const version = ledger.version;
   const entry = readFigures(kind, q, src, now, names);
   const moving = entry.win.end >= now;
@@ -613,7 +609,7 @@ export function panelDigest(p: DashboardPanel, names: AccountNames | null): Reco
       .map((s) => [byCol(s), rounded(s.values.reduce((a, b) => a + b, 0))]);
   } else if (p.kind === "heatmap" && p.heat) {
     const { rows, cols, cells } = p.heat;
-    let top = { r: -1, c: -1, v: -Infinity };
+    let top = { r: -1, c: -1, v: Number.NEGATIVE_INFINITY };
     for (let r = 0; r < cells.length; r++)
       for (let c = 0; c < cells[r].length; c++) {
         const v = cells[r][c];

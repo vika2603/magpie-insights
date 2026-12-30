@@ -93,10 +93,10 @@ function thump(room: Room, at: number, peak: number): void {
   osc.stop(at + 0.4);
 }
 
-export type Cue = "turn" | "title" | "wall" | "copy" | "point";
+type Cue = "turn" | "title" | "wall" | "copy" | "point";
 
 /** `amount`: the achievements earned for "wall", 0–1 of the most for what is pointed at. */
-export function playCue(room: Room, cue: Cue, at: number, amount = 0): void {
+function playCue(room: Room, cue: Cue, at: number, amount = 0): void {
   if (cue === "turn") brush(room, at, 0.035, 1100, 0.3);
   else if (cue === "point") pluck(room, SCALE[Math.round(amount * (SCALE.length - 1))], at, 0.55);
   else if (cue === "copy") {
@@ -114,7 +114,7 @@ export function playCue(room: Room, cue: Cue, at: number, amount = 0): void {
 
 /** The volume that all of the sound goes through, and the room of the cues, whose limiter the piece stays out of: it
  * would flatten the piece. */
-export function openRoom(ctx: BaseAudioContext): { room: Room; volume: GainNode } {
+function openRoom(ctx: BaseAudioContext): { room: Room; volume: GainNode } {
   const volume = ctx.createGain();
   volume.connect(ctx.destination);
   const cues = ctx.createGain();
@@ -124,7 +124,7 @@ export function openRoom(ctx: BaseAudioContext): { room: Room; volume: GainNode 
 }
 
 /** Starts the piece over and over, faded in. */
-export function startPiece(ctx: BaseAudioContext, sound: AudioBuffer, to: AudioNode): void {
+function startPiece(ctx: BaseAudioContext, sound: AudioBuffer, to: AudioNode): void {
   const source = ctx.createBufferSource();
   source.buffer = sound;
   source.loop = true;

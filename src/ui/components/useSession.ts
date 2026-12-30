@@ -178,7 +178,7 @@ export interface Failed {
   why: string;
 }
 
-export interface SessionToRead {
+interface SessionToRead {
   id: string;
   /** A subagent of the session, whose recorded requests are then read alone. */
   agent: string;

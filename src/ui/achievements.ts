@@ -206,7 +206,7 @@ const RULES: readonly Rule[] = [
   },
 ];
 
-export interface Achievement {
+interface Achievement {
   id: AchievementId;
   name: string;
   badge: CardIcon;

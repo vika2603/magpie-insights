@@ -127,7 +127,7 @@ export function registerAiPageTests(): void {
   const sideRow = (title: string) =>
     `[...document.querySelectorAll(".ai-side-row")].find((r) => r.querySelector(".ai-side-title").textContent === ${JSON.stringify(title)})`;
   const threadInUrl = () => evalIn<string>(`new URLSearchParams(location.search).get("thread") || ""`);
-  type SideLayout = {
+  interface SideLayout {
     row: number[];
     toggle: number[];
     title: number[];
@@ -142,7 +142,7 @@ export function registerAiPageTests(): void {
     tipAbove: string;
     named: number;
     untitled: string[];
-  };
+  }
   /**
    * Where the AI page's sub-bar row, its toggle, its New chat and title, and the conversation list sit (left, top,
    * right, bottom); what the toggle says; the title of the toggle's nearest ancestor that has one; how many elements

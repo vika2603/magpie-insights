@@ -330,8 +330,7 @@ input:focus-visible {
   color: var(--muted);
 }
 
-/* ---- Popup picker (as in magpie: solid opaque overlay, inset rounded search box, neutral subtle highlight for
-   the selected item) ---- */
+/* ---- Pop-ups (as in magpie: a solid overlay at the button that opens it) ---- */
 .pop {
   position: fixed;
   z-index: 30;
@@ -366,21 +365,6 @@ input:focus-visible {
     animation: pop-fade 0.12s ease-out;
   }
 }
-.pop .search {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin: 8px 8px 4px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--card-2);
-  color: var(--faint);
-  transition: border-color 0.14s;
-}
-.pop .search:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-}
 .pop input {
   flex: 1;
   background: none;
@@ -390,51 +374,6 @@ input:focus-visible {
   font-size: 13px;
   color: var(--fg);
   padding: 0;
-}
-.pop ul {
-  list-style: none;
-  overflow-y: auto;
-  padding: 4px 6px 6px;
-  margin: 0;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.pop li {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 32px;
-  padding: 0 9px;
-  border-radius: 7px;
-  white-space: nowrap;
-  font-size: 12.5px;
-}
-.pop li .v {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-variant-numeric: tabular-nums;
-}
-.pop li .n {
-  flex: 1 1 0;
-  min-width: 0;
-  font-size: 11.5px;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.pop li.sel {
-  background: var(--pop-hover);
-}
-.pop li .check {
-  color: var(--accent);
-  display: none;
-  margin-left: auto;
-  flex: none;
-}
-.pop li.cur .check {
-  display: inline-flex;
 }
 
 /* ---- Subscription cards and quota windows ---- */
@@ -477,11 +416,6 @@ input:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.subscription-account .quota-alias {
-  flex: 0 1 auto;
-  color: var(--fg);
-  font-weight: calc(500 + var(--ui-shift, 0));
 }
 .subscription-account .plan,
 .subscription-head .plan {
@@ -590,22 +524,6 @@ input:focus-visible {
 }
 .usage-head > .segs {
   align-self: center;
-}
-.usage-cost {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-  font-size: 12px;
-}
-.usage-cost b {
-  font-size: 15px;
-  font-weight: calc(600 + var(--ui-shift, 0));
-  color: var(--fg);
 }
 .heat-tip {
   position: absolute;

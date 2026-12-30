@@ -33,7 +33,7 @@ import type {
   PanelLoad,
   SpendDim,
 } from "../../shared/hub.ts";
-import { asksReader, mergeNeeds } from "../../shared/needs.ts";
+import { accountScope, asksReader, mergeNeeds } from "../../shared/needs.ts";
 import type { FilterState, TimeWindow } from "../../shared/types.ts";
 import type { AnalysisCauses } from "../../shared/views.ts";
 import type { AiDecision } from "../ai/index.ts";
@@ -61,7 +61,6 @@ import {
 import type { DayClock } from "../util.ts";
 import { addDays, dayStart, debugFallback, localDate, localStamp, safeErrorMessage } from "../util.ts";
 import {
-  type AccountState,
   type AccountStates,
   accountStates,
   forecastKeys,
@@ -82,7 +81,7 @@ import { monthProjection } from "./usage.ts";
 import { rangeFrom } from "./viewLink.ts";
 
 /** How long the hub waits for each of magpie's reads, ms. */
-export const MAGPIE_WAIT = 300;
+const MAGPIE_WAIT = 300;
 /** Items the hub sends at most. */
 const MAX_NEEDS = 30;
 const MAX_BARS = 3;
@@ -185,7 +184,7 @@ async function readMagpie(ctx: ViewContext, wait: number): Promise<HubReads> {
 
 const answerOf = <T>(r: Read<T> | null, none: T): T => (r?.state === "ok" ? r.value : none);
 
-export interface HubOptions {
+interface HubOptions {
   /** AI action cards that ran, which join the events (AiStore.decisions). */
   decisions?: (since: number) => AiDecision[];
   /** How long magpie's reads are waited for, ms. */
@@ -528,13 +527,6 @@ function rangePass(
   };
 }
 
-const accountScope = (a: AccountState): HubScope => ({
-  kind: "account",
-  id: a.id,
-  name: ownName(a),
-  provider: a.providerName,
-});
-
 function accountsPanel(
   states: AccountStates | null,
   needs: readonly NeedItem[],
@@ -628,12 +620,12 @@ interface FirstModels {
  * The time of each model's first request in the ledger. Built once over every row, then only the rows of the hours
  * changed since are read again: no row before them changed, so a model first seen there keeps its time.
  */
-export function firstModels(ledger: LedgerReader): ReadonlyMap<string, number> {
+function firstModels(ledger: LedgerReader): ReadonlyMap<string, number> {
   const tb = ledger.rowsFor([]);
   const memo = ledger.memos.get(MEMO_FIRST_MODELS) as FirstModels | undefined;
-  const from = memo?.tb === tb ? ledger.changedFrom(memo.version) : -Infinity;
-  if (memo && from === Infinity) return memo.first;
-  const first = memo && from > -Infinity ? memo.first : new Map<string, number>();
+  const from = memo?.tb === tb ? ledger.changedFrom(memo.version) : Number.NEGATIVE_INFINITY;
+  if (memo && from === Number.POSITIVE_INFINITY) return memo.first;
+  const first = memo && from > Number.NEGATIVE_INFINITY ? memo.first : new Map<string, number>();
   for (const [m, t] of first) if (t >= from) first.delete(m);
   // Rows are in time order, so a model's first row read here is its first since `from`.
   const seen = new Uint8Array(tb.model.values.length);

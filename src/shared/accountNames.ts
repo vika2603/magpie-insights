@@ -21,7 +21,7 @@ export interface AccountNames {
   byId: Record<string, AccountAlias>;
 }
 
-export function aliasOf(names: AccountNames | null | undefined, id: string): AccountAlias | undefined {
+function aliasOf(names: AccountNames | null | undefined, id: string): AccountAlias | undefined {
   return id ? names?.byId[id.toLowerCase()] : undefined;
 }
 

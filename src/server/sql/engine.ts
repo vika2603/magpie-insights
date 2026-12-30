@@ -30,12 +30,12 @@ interface BunRuntime {
 }
 
 /** Bun's API when this process runs on Bun, as magpie's plugin host runs the service; null on Node. */
-export function bunRuntime(): BunRuntime | null {
+function bunRuntime(): BunRuntime | null {
   const bun = (globalThis as { Bun?: Partial<BunRuntime> }).Bun;
   return typeof bun?.spawn === "function" ? (bun as BunRuntime) : null;
 }
 
-export interface EngineOptions {
+interface EngineOptions {
   /** How long a query may run before its process is killed, ms. */
   timeoutMs?: number;
   /** How long building the copy may take, ms. */
@@ -46,7 +46,7 @@ export interface EngineOptions {
   freshMs?: number;
 }
 
-export type EngineErrorKind = "no-bun" | "timeout" | "ended" | "write" | "sqlite";
+type EngineErrorKind = "no-bun" | "timeout" | "ended" | "write" | "sqlite";
 
 export class EngineError extends Error {
   kind: EngineErrorKind;
@@ -57,7 +57,7 @@ export class EngineError extends Error {
   }
 }
 
-export interface SqlAnswer {
+interface SqlAnswer {
   columns: string[];
   rows: unknown[][];
   /** Rows the query gave in all; more than `rows` when they were cut. */
@@ -76,17 +76,17 @@ const CHILD_ENV: Record<string, string> = {};
 export class SqlEngine {
   /** Copies built, for tests. */
   builds = 0;
-  private timeoutMs: number;
-  private buildMs: number;
-  private idleMs: number;
-  private freshMs: number;
+  private readonly timeoutMs: number;
+  private readonly buildMs: number;
+  private readonly idleMs: number;
+  private readonly freshMs: number;
   private child: Subprocess | null = null;
   private copy: { ledger: LedgerReader; version: number; names: string; at: number } | null = null;
   private pending: { id: number; done(reply: ChildReply | EngineError): void } | null = null;
   private seq = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private idle: ReturnType<typeof setTimeout> | null = null;
-  private exitHook = (): void => this.close();
+  private readonly exitHook = (): void => this.close();
 
   constructor({ timeoutMs = 5000, buildMs = 60000, idleMs = 600000, freshMs = 60000 }: EngineOptions = {}) {
     this.timeoutMs = timeoutMs;

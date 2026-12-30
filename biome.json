@@ -21,8 +21,9 @@
       "correctness": {
         "noUnusedImports": "error",
         "noUnusedVariables": "error",
-        "noUnusedFunctionParameters": "warn",
-        "useExhaustiveDependencies": "off"
+        "noUnusedFunctionParameters": "error",
+        "useExhaustiveDependencies": "off",
+        "noUnusedPrivateClassMembers": "error"
       },
       "suspicious": {
         "noExplicitAny": "error",
@@ -40,12 +41,25 @@
         "useValidAnchor": "off"
       },
       "complexity": {
-        "noImportantStyles": "off"
+        "noImportantStyles": "off",
+        "noUselessUndefinedInitialization": "error",
+        "useFlatMap": "error"
       },
       "style": {
         "noNonNullAssertion": "off",
         "noDescendingSpecificity": "off",
-        "noNestedTernary": "error"
+        "noNestedTernary": "error",
+        "noInferrableTypes": "error",
+        "noUselessElse": "error",
+        "useCollapsedElseIf": "error",
+        "useCollapsedIf": "error",
+        "useConsistentArrayType": "error",
+        "useConsistentTypeDefinitions": "error",
+        "useDefaultParameterLast": "error",
+        "useNumberNamespace": "error",
+        "useReadonlyClassProperties": "error",
+        "useShorthandAssign": "error",
+        "useThrowOnlyError": "error"
       }
     }
   },

@@ -139,7 +139,7 @@ export function registerHeaderTests(): void {
         looser,
       });
     })))`;
-    type Tabs = {
+    interface Tabs {
       named: boolean;
       nameWidth: number;
       labels: boolean;
@@ -151,7 +151,7 @@ export function registerHeaderTests(): void {
       step: number;
       looks: string;
       looser: number;
-    };
+    }
     const stepLooks = [
       "24,12px,12.5px",
       "24,8px,12.5px",
@@ -346,7 +346,7 @@ export function registerHeaderTests(): void {
     });
   };
   /** Where the view tabs' strip stands: its box, how far it scrolls, its fades, and its open tab and thumb. */
-  type Strip = {
+  interface Strip {
     left: number;
     right: number;
     scroll: number;
@@ -355,7 +355,7 @@ export function registerHeaderTests(): void {
     on: { left: number; right: number; mid: number };
     thumb: { left: number; width: number };
     last: { left: number; right: number };
-  };
+  }
   const stripNow = `(() => {
     const box = document.querySelector(".ptabs-box");
     const nav = box.querySelector(".ptabs");
@@ -761,7 +761,7 @@ export function registerHeaderTests(): void {
         }),
       };
     })()`;
-    type Header = {
+    interface Header {
       step: string;
       box: string;
       scrolls: boolean;
@@ -769,7 +769,7 @@ export function registerHeaderTests(): void {
       head: number;
       tabs: string[];
       buttons: string[];
-    };
+    }
     for (const lang of ["en", "zh"] as const) {
       const tr = (k: string) => (lang === "zh" ? ZH[k] : k);
       await setViewport(1280, 800, false);
@@ -875,7 +875,13 @@ export function registerHeaderTests(): void {
         font: getComputedStyle(nav.querySelector(":scope > button")).fontFamily,
       };
     })()`;
-    type Fit = { step: number; want: number; on: number[]; thumb: number[]; font: string };
+    interface Fit {
+      step: number;
+      want: number;
+      on: number[];
+      thumb: number[];
+      font: string;
+    }
     for (const [width, phone, view] of [
       [430, true, "analysis"],
       [660, true, "usage"],

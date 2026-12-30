@@ -15,7 +15,7 @@ const CODEX_MS = 1000;
 const CODEX_TOKENS = 100;
 
 /** A reply's tokens and times, ms after it was asked for; 0 for one that is not known. */
-export interface ReplyTimes {
+interface ReplyTimes {
   out: number;
   /** Of `out`, the reasoning. */
   reasoning: number;

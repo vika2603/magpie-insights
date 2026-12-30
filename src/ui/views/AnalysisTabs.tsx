@@ -29,7 +29,10 @@ let newest: Kept = { version: -1, list: [] };
 /** The reader's own tab the table on screen comes from, though it was changed since. */
 let from: AnalysisTab | null = null;
 
-type Pop = { kind: "add" | "tab" | "rename"; anchor: HTMLElement };
+interface Pop {
+  kind: "add" | "tab" | "rename";
+  anchor: HTMLElement;
+}
 
 interface AnalysisTabsProps {
   state: LoadedPage<"analysis">;

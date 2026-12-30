@@ -53,10 +53,10 @@ export function outlookOf(w: QuotaPace, now: number): Outlook | null {
 
 /** When a window is full, by its forecast or else its cycle's pace; Infinity where it resets before that. */
 function fullAt(w: QuotaPace, now: number): number {
-  if (resetPassed(w, now)) return Infinity;
-  if (w.used >= 100) return -Infinity;
+  if (resetPassed(w, now)) return Number.POSITIVE_INFINITY;
+  if (w.used >= 100) return Number.NEGATIVE_INFINITY;
   const o = outlookOf(w, now);
-  return windowRunOut(w, now) ?? (o && o.used >= 100 ? o.at : Infinity);
+  return windowRunOut(w, now) ?? (o && o.used >= 100 ? o.at : Number.POSITIVE_INFINITY);
 }
 
 /** Whether `a` stops the account before `b` does, or is used more where neither does. */

@@ -94,7 +94,7 @@ export interface GatewayKeyLimitView {
   spent: boolean;
 }
 
-export interface GatewayKeyView {
+interface GatewayKeyView {
   id: string;
   name: string;
   masked: string;
@@ -259,20 +259,20 @@ export interface NamedStat {
 }
 
 /** A ranking row whose name has a second part, such as an account's provider. */
-export type NamedExtraStat = NamedStat & { extra: string };
+type NamedExtraStat = NamedStat & { extra: string };
 
 /** A value the usage trend ranks: with a second part of its name, and the session a subagent was started in. */
 export type TrendItem = NamedStat & { extra?: string; session?: string };
 
-export type UsageKeyRow = NamedStat &
+type UsageKeyRow = NamedStat &
   Pick<Stat, "avgCost" | "hitRate" | "rejected"> & {
     prevCost: number | null;
     deleted: boolean;
     topModel: { model: string; share: number; count: number } | null;
   };
 
-export type UsageModelRow = NamedStat & Pick<Stat, "avgCost" | "hitRate"> & { prevCost: number | null };
-export type ExtraStat = Stat & { id: string; name: string; extra: string };
+type UsageModelRow = NamedStat & Pick<Stat, "avgCost" | "hitRate"> & { prevCost: number | null };
+type ExtraStat = Stat & { id: string; name: string; extra: string };
 export type ShareStat = ExtraStat & { share: number };
 
 export interface KeyBreakdown {
@@ -306,7 +306,7 @@ export interface KeyBreakdownBrief {
   agents: { id: string; name: string; cost: number; share: number; calls: number }[];
 }
 
-export type KeyAccountRow = Stat & { id: string; account: string; providerName: string; accountCost: number };
+type KeyAccountRow = Stat & { id: string; account: string; providerName: string; accountCost: number };
 
 export interface KeyDetail {
   accounts: KeyAccountRow[];
@@ -695,21 +695,21 @@ interface LiveAccount {
   accountId: string;
 }
 
-export interface LivePick extends LiveAccount {
+interface LivePick extends LiveAccount {
   used: number | null;
   pace: number | null;
   window: string;
   renews: string | null;
 }
 
-export interface LiveSkip extends LiveAccount {
+interface LiveSkip extends LiveAccount {
   used: number | null;
   pace: number | null;
   held: boolean;
   heldBy: string;
 }
 
-export interface LivePromptPart {
+interface LivePromptPart {
   kind: string;
   tokens: number;
   topItems: { name: string; tokens: number }[];
@@ -824,7 +824,7 @@ export type RequestsData = SessionsData | QuestionsData | RecordsData;
 
 export type AccountState = "active" | "disabled" | "removed" | "";
 
-export interface AccountResets {
+interface AccountResets {
   count: number;
   /** Expiry of the soonest reset credit. */
   until: string | null;
@@ -890,7 +890,7 @@ export interface CycleValue {
   spare: number | null;
 }
 
-export type PastCycleValue = QuotaCycle &
+type PastCycleValue = QuotaCycle &
   Pick<CycleValue, "cost" | "outside" | "perPoint"> & {
     /** The reset that ended it early: one magpie recorded using, or the vendor's of several accounts at once. */
     by?: ResetWhy | "vendor";

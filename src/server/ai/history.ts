@@ -1,6 +1,7 @@
 // A thread's history as the model is sent it: how many tokens it takes, what is cut or dropped to keep it within a
 // budget, who wrote which of its user messages, and that every tool call in it parses and has a result.
 import { AI_HISTORY_TOKENS } from "../../shared/constants.ts";
+import { isRecord } from "../../shared/json.ts";
 import type { ChatMessage, ToolCall } from "../magpie.ts";
 import { userContent } from "./images.ts";
 import { SYSTEM_NOTICE, steered } from "./notices.ts";
@@ -35,12 +36,16 @@ export function roughTokens(text: string): number {
   return cjk + Math.ceil((text.length - cjk) / 3.5);
 }
 
-type HistoryMessage = { role: string; content?: unknown; tool_calls?: unknown };
+interface HistoryMessage {
+  role: string;
+  content?: unknown;
+  tool_calls?: unknown;
+}
 
 const tokensOf = new WeakMap<object, { content: unknown; tokens: number }>();
 
 /** Rough tokens of a message: its text, its tool calls' arguments and its images. */
-export function messageTokens(m: HistoryMessage): number {
+function messageTokens(m: HistoryMessage): number {
   const known = tokensOf.get(m);
   if (known && known.content === m.content) return known.tokens;
   let n = 4;
@@ -61,7 +66,7 @@ export const historyTokens = (messages: readonly HistoryMessage[]): number =>
  * Whether a message starts a turn: one the user wrote, not a system notice the loop added as a user message, nor one
  * the user sent while a turn worked, which belongs to that turn.
  */
-export function isUserMessage(m: HistoryMessage): boolean {
+function isUserMessage(m: HistoryMessage): boolean {
   if (m.role !== "user") return false;
   const text = Array.isArray(m.content) ? m.content[0]?.text : m.content;
   return !(typeof text === "string" && text.startsWith(SYSTEM_NOTICE));
@@ -148,7 +153,7 @@ export function trimMessages<T extends { role: string }>(
 export function callArgs(tc: ToolCall): Record<string, unknown> | null {
   try {
     const v: unknown = JSON.parse(tc.function.arguments?.trim() || "{}") ?? {};
-    return typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+    return isRecord(v) ? v : null;
   } catch {
     return null;
   }

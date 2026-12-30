@@ -39,7 +39,7 @@ export function makeAccountsFixture(now = Date.now()): AccountsFixture {
     holds: { since: iso(fiveReset - 5 * HOUR) },
     ...o,
   });
-  type Spec = {
+  interface Spec {
     provider: string;
     name: string;
     user: string;
@@ -50,7 +50,7 @@ export function makeAccountsFixture(now = Date.now()): AccountsFixture {
     on?: boolean;
     listed?: boolean;
     remote?: string;
-  };
+  }
   const specs: Spec[] = [
     { provider: "codex", name: "ChatGPT", user: "prolite@example.com", plan: "prolite", windows: [five(88), week(41)] },
     {

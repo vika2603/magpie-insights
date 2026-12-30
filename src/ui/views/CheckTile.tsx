@@ -36,7 +36,7 @@ export function outcomeOf(c: Check): { text: string; tone: string } {
 const TONES = ["running", "waiting", "differs", "suspect", "failed", "unusable", "unsure", "none", "match"];
 
 export const worstFirst = <T extends Check | undefined>(checks: readonly T[]): T[] =>
-  [...checks].sort((a, b) => (a && b ? TONES.indexOf(outcomeOf(a).tone) - TONES.indexOf(outcomeOf(b).tone) : 0));
+  checks.toSorted((a, b) => (a && b ? TONES.indexOf(outcomeOf(a).tone) - TONES.indexOf(outcomeOf(b).tone) : 0));
 
 export const worstOf = <T extends Check | undefined>(checks: readonly T[]): T => worstFirst(checks)[0];
 

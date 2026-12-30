@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { currentLang, msg, t } from "../../shared/i18n.ts";
+import { isRecord, text } from "../../shared/json.ts";
 import type { TrafficFigures } from "../../shared/types.ts";
 import {
   type CardDecision,
@@ -28,10 +29,6 @@ const defineReadTool = <R>(spec: ReadToolSpec<R>): ReadToolSpec<R> => spec;
 
 const NOT_LOCAL =
   "This is read with the magpie CLI, which runs only on magpie's own computer: Insights is connected to a remote magpie, or magpie is not installed here. It is unknown, not absent.";
-
-const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
-
-const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
 /** A path with the home folder written as ~. */
 export const tildify = (p: string): string => {
@@ -57,14 +54,14 @@ function ownRoot(): { dir: string; version: string } | null {
   let dir = path.dirname(fileURLToPath(import.meta.url));
   for (let i = 0; i < 5; i++) {
     const pkg = stateFile(dir, "package.json");
-    if (isRecord(pkg) && pkg.name === OWN_PACKAGE) return { dir, version: str(pkg.version) };
+    if (isRecord(pkg) && pkg.name === OWN_PACKAGE) return { dir, version: text(pkg.version) };
     dir = path.dirname(dir);
   }
   return null;
 }
 
 /** This plugin's name and version, and the folder it runs from. */
-export function ownPlugin(): { name: string; version: string; folder: string } {
+function ownPlugin(): { name: string; version: string; folder: string } {
   const root = ownRoot();
   return { name: `${OWN_PACKAGE} (Insights)`, version: root?.version ?? "", folder: root ? tildify(root.dir) : "" };
 }
@@ -114,7 +111,7 @@ export function isOwnSpec(spec: string): boolean {
 function settingValues(r: CliResult, keys: readonly string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (!Array.isArray(r.data)) return out;
-  for (const e of r.data) if (isRecord(e) && keys.includes(str(e.key))) out[str(e.key)] = e.value;
+  for (const e of r.data) if (isRecord(e) && keys.includes(text(e.key))) out[text(e.key)] = e.value;
   return out;
 }
 
@@ -136,12 +133,12 @@ interface PluginState {
 }
 
 function pluginOf(p: unknown, loaded: ReadonlySet<string>): PluginState | null {
-  if (!isRecord(p) || !str(p.spec)) return null;
+  if (!isRecord(p) || !text(p.spec)) return null;
   return {
-    spec: tildify(str(p.spec)),
+    spec: tildify(text(p.spec)),
     on: p.off !== true,
-    loaded: loaded.has(str(p.spec)),
-    ...(str(p.autoUpdate) ? { autoUpdate: str(p.autoUpdate) } : {}),
+    loaded: loaded.has(text(p.spec)),
+    ...(text(p.autoUpdate) ? { autoUpdate: text(p.autoUpdate) } : {}),
   };
 }
 
@@ -150,10 +147,10 @@ function pluginUpdates(dir: string): Record<string, unknown> | null {
   const f = stateFile(dir, "plugin-updates.json");
   if (!isRecord(f)) return null;
   const pick = (x: unknown, keys: string[]) =>
-    isRecord(x) ? Object.fromEntries(keys.flatMap((k) => (str(x[k]) ? [[k, str(x[k])]] : []))) : null;
+    isRecord(x) ? Object.fromEntries(keys.flatMap((k) => (text(x[k]) ? [[k, text(x[k])]] : []))) : null;
   // A package named by a git address may carry its credentials.
   return maskDeep({
-    lastChecked: str(f.checked) || null,
+    lastChecked: text(f.checked) || null,
     waiting: (Array.isArray(f.waiting) ? f.waiting : []).map((x) => pick(x, ["package", "version", "latest"])),
     latestUpdates: (Array.isArray(f.updated) ? f.updated : [])
       .slice(-5)
@@ -199,43 +196,43 @@ const getMagpieStatus = defineReadTool({
     ]);
     const s = isRecord(status.data) ? status.data : {};
     // gateway.json lies in magpie's state folder, wherever `magpie data` moved it.
-    const dir = str(s.file) ? path.dirname(str(s.file)) : "";
-    const started = Date.parse(str(s.started));
+    const dir = text(s.file) ? path.dirname(text(s.file)) : "";
+    const started = Date.parse(text(s.started));
     const policy = settingValues(settings, UPDATE_SETTINGS);
     const last = stateFile(dir, "whatsnew-last-update.json");
     const lists = isRecord(list.data) ? list.data : {};
     const loaded = new Set(
-      (Array.isArray(lists.loaded) ? lists.loaded : []).map((x) => (isRecord(x) ? str(x.spec) : "")),
+      (Array.isArray(lists.loaded) ? lists.loaded : []).map((x) => (isRecord(x) ? text(x.spec) : "")),
     );
     const listed = Array.isArray(lists.plugins) ? lists.plugins : [];
     const plugins = listed.flatMap((p) => pluginOf(p, loaded) ?? []);
-    const own = listed.find((p) => isRecord(p) && isOwnSpec(str(p.spec)));
+    const own = listed.find((p) => isRecord(p) && isOwnSpec(text(p.spec)));
     const onNewRelease = policy.noAutoDownload === true ? "notify" : "download";
     return {
       plugin: {
         ...plugin,
         inMagpie: Boolean(own),
-        ...(isRecord(own) ? { installedAs: tildify(str(own.spec)) } : {}),
+        ...(isRecord(own) ? { installedAs: tildify(text(own.spec)) } : {}),
       },
       magpie: status.ok
         ? {
-            version: str(s.version) || null,
+            version: text(s.version) || null,
             running: s.running !== false,
-            role: str(s.role) || null,
-            listen: str(s.addr) || null,
-            started: str(s.started) || null,
+            role: text(s.role) || null,
+            listen: text(s.addr) || null,
+            started: text(s.started) || null,
             uptimeHours: Number.isFinite(started) ? Math.round((Date.now() - started) / 360000) / 10 : null,
           }
         : { error: status.stderr || "magpie status failed" },
       gateway: health.ok ? { answers: true } : { answers: false, detail: health.stderr || health.stdout },
       update: {
-        channel: settings.ok ? str(policy.updateChannel) || "every" : null,
+        channel: settings.ok ? text(policy.updateChannel) || "every" : null,
         autoCheck: settings.ok ? policy.noAutoUpdate !== true : null,
         checkEveryMinutes: typeof policy.updateEvery === "number" ? policy.updateEvery : null,
         onNewRelease: settings.ok ? onNewRelease : null,
         autoRestart: settings.ok ? policy.autoRestart === true : null,
         lastInstalled:
-          isRecord(last) && str(last.version) ? { version: str(last.version), from: str(last.after) } : null,
+          isRecord(last) && text(last.version) ? { version: text(last.version), from: text(last.after) } : null,
         newerRelease: check
           ? {
               asked: "magpie update check asked magpie's update server just now",
@@ -332,7 +329,7 @@ interface CommitsAnswer {
 }
 
 /** A commit's subject, and the first lines of its body's first paragraph. */
-export function commitLine(sha: string, message: string): CommitLine {
+function commitLine(sha: string, message: string): CommitLine {
   const [subject = "", ...rest] = message.replace(/\r\n/g, "\n").split("\n");
   const para =
     rest
@@ -380,7 +377,7 @@ async function releaseCommits(from: string, to: string): Promise<CommitsAnswer |
   if (!isRecord(body) || !commits) return failed("its answer holds no commit list");
   const total = typeof body.total_commits === "number" ? body.total_commits : commits.length;
   const list = commits.flatMap((c) =>
-    isRecord(c) && isRecord(c.commit) ? [commitLine(str(c.sha), str(c.commit.message))] : [],
+    isRecord(c) && isRecord(c.commit) ? [commitLine(text(c.sha), text(c.commit.message))] : [],
   );
   const kept = list.slice(0, COMMITS_MAX);
   return {
@@ -406,8 +403,8 @@ async function releaseBefore(version: string): Promise<string | null> {
     });
     const body: unknown = res.ok ? await res.json() : null;
     const list = isRecord(body) && Array.isArray(body.releases) ? body.releases : [];
-    const before = list.find((r) => isRecord(r) && str(r.version) && str(r.version) !== version);
-    return isRecord(before) ? str(before.version) : null;
+    const before = list.find((r) => isRecord(r) && text(r.version) && text(r.version) !== version);
+    return isRecord(before) ? text(before.version) : null;
   } catch {
     return null;
   }
@@ -464,13 +461,13 @@ const readReleaseNotes = defineReadTool({
     },
   ),
   async execute(args, { magpie, bin }): Promise<ReleaseNotesResult | ToolError> {
-    const which = str(args.which) || "current";
+    const which = text(args.which) || "current";
     if (!(NOTES_WHICH as readonly string[]).includes(which))
       return { error: `Unknown which: ${which}. Use ${NOTES_WHICH.join(", ")}` };
-    const version = str(args.version).trim().replace(/^v/, "");
+    const version = text(args.version).trim().replace(/^v/, "");
     if (version && !/^\d+(\.\d+)*$/.test(version))
       return { error: `Not a version: ${version}. Give one such as 0.1.5655` };
-    const since = str(args.since).trim().replace(/^v/, "");
+    const since = text(args.since).trim().replace(/^v/, "");
     if (since && !/^\d+(\.\d+)*$/.test(since)) return { error: `Not a version: ${since}. Give one such as 0.1.5550` };
     const count = Math.min(NOTES_MAX, Math.max(1, Math.floor(Number(args.count) || 10)));
     const lang = currentLang();
@@ -480,9 +477,9 @@ const readReleaseNotes = defineReadTool({
     if (!magpie.remote && bin) {
       const status = await runMagpieCli(["status", "--json"], { bin, json: true });
       const s = isRecord(status.data) ? status.data : {};
-      running = str(s.version) || null;
-      const f = str(s.file) ? stateFile(path.dirname(str(s.file)), "whatsnew-last-update.json") : null;
-      if (isRecord(f) && str(f.version)) last = { version: str(f.version), from: str(f.after) };
+      running = text(s.version) || null;
+      const f = text(s.file) ? stateFile(path.dirname(text(s.file)), "whatsnew-last-update.json") : null;
+      if (isRecord(f) && text(f.version)) last = { version: text(f.version), from: text(f.after) };
     }
     const base = version || running;
     const notes: string[] = [];
@@ -524,12 +521,12 @@ const readReleaseNotes = defineReadTool({
     const list = isRecord(body) && Array.isArray(body.releases) ? body.releases : null;
     if (!list) return failed("its answer holds no release list");
     const all = list.flatMap((r) =>
-      isRecord(r) && str(r.version)
+      isRecord(r) && text(r.version)
         ? [
             {
-              version: str(r.version),
-              notes: withoutInstall(inLang(str(r.notes), lang)),
-              url: str(r.url) || releasePage(str(r.version)),
+              version: text(r.version),
+              notes: withoutInstall(inLang(text(r.notes), lang)),
+              url: text(r.url) || releasePage(text(r.version)),
             },
           ]
         : [],
@@ -853,8 +850,8 @@ const configChanges = defineReadTool({
           }
           const items: Record<string, ConfigItem> = {};
           for (const e of r.data)
-            if (isRecord(e) && readableSetting(str(e.key)))
-              items[str(e.key)] = { name: str(e.key), fields: { value: e.value } };
+            if (isRecord(e) && readableSetting(text(e.key)))
+              items[text(e.key)] = { name: text(e.key), fields: { value: e.value } };
           history.record("settings", items);
         }),
       );

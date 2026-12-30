@@ -43,7 +43,7 @@ const isTone = (v: unknown): v is VisualTone =>
 const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object";
 
 /** A finite number clamped into [min, max], or null when missing or not numeric. */
-function numberIn(v: unknown, min = -Infinity, max = Infinity): number | null {
+function numberIn(v: unknown, min = Number.NEGATIVE_INFINITY, max = Number.POSITIVE_INFINITY): number | null {
   if (v === undefined || v === null || !Number.isFinite(Number(v))) return null;
   return Math.max(min, Math.min(max, Number(v)));
 }

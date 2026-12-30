@@ -294,7 +294,7 @@ export interface PanelAxisItem {
 }
 
 /** A table panel's column: a metric's figures when query-bound, or text copied by the model. */
-export interface PanelColumn {
+interface PanelColumn {
   label: string;
   metric?: Metric;
 }
@@ -312,7 +312,7 @@ export interface PanelTableRow {
 }
 
 /** A stacked trend's figures: one value per bucket of `x` in each series, the merged rest last. */
-export interface PanelStack {
+interface PanelStack {
   /** Buckets of the range in time order, each a date, an hour (YYYY-MM-DDTHH:00) or a week's Monday. */
   x: string[];
   hourly: boolean;
@@ -320,7 +320,7 @@ export interface PanelStack {
 }
 
 /** A heatmap's figures: `cells[r][c]` is row r's value in column c, null without requests. */
-export interface PanelHeat {
+interface PanelHeat {
   rows: PanelAxisItem[];
   cols: PanelAxisItem[];
   cells: (number | null)[][];
@@ -362,7 +362,7 @@ export interface DashboardPanel extends Omit<VisualChart, "kind"> {
 }
 
 /** A heading over the next `count` panels of a dashboard, which have a grid of their own. */
-export interface DashboardSection {
+interface DashboardSection {
   title: string;
   note: string;
   count: number;

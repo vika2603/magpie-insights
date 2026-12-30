@@ -28,7 +28,7 @@ const FOLDED_EVENTS = 8;
 /** Messages a cause's panel lists; the log has the rest. */
 const MAX_MESSAGES = 5;
 
-export interface FailuresOptions {
+interface FailuresOptions {
   page?: number;
   /** Whether the page has its log unfolded; `events` holds only the newest FOLDED_EVENTS while it is folded. */
   records?: boolean;

@@ -17,13 +17,14 @@ import {
   topWindow,
   windowRunOut,
 } from "./accountState.ts";
+import { msOf } from "./days.ts";
 import type { UnfitAccount } from "./fingerprint.ts";
 import type { HubScope, NeedItem, NeedKind } from "./hub.ts";
 import type { AiThreadSummary } from "./types.ts";
 import type { AccountKeyRow, AccountRow, Attention } from "./views.ts";
 
 /** The fields of an account the needs read: an Accounts row's, or an account state's. */
-export type NeedAccount = Pick<
+type NeedAccount = Pick<
   AccountRow,
   | "id"
   | "provider"
@@ -37,10 +38,10 @@ export type NeedAccount = Pick<
   | "windows"
   | "attention"
 >;
-export type NeedKey = Pick<AccountKeyRow, "id" | "name" | "limits" | "attention">;
-export type NeedThread = Pick<AiThreadSummary, "id" | "title" | "pending">;
+type NeedKey = Pick<AccountKeyRow, "id" | "name" | "limits" | "attention">;
+type NeedThread = Pick<AiThreadSummary, "id" | "title" | "pending">;
 
-export interface NeedsInput {
+interface NeedsInput {
   /** Failures' open items, worst first (FailuresData.now.open). */
   open: readonly Attention[];
   /** The accounts listed now; null while magpie's quotas are being read. */
@@ -51,12 +52,9 @@ export interface NeedsInput {
   now: number;
 }
 
-const msOf = (iso: string | null | undefined): number | null => {
-  const v = Date.parse(iso || "");
-  return Number.isFinite(v) ? v : null;
-};
-
-const accountScope = (a: NeedAccount): HubScope => ({
+export const accountScope = (
+  a: Pick<NeedAccount, "id" | "account" | "alias" | "keyServed" | "providerName">,
+): HubScope => ({
   kind: "account",
   id: a.id,
   name: ownName(a),
@@ -170,7 +168,8 @@ export function threadNeeds(threads: readonly NeedThread[] | undefined): NeedIte
 }
 
 /** Soonest first; unknown times last. */
-const bySoonest = (a: NeedItem, b: NeedItem): number => (msOf(a.at) ?? Infinity) - (msOf(b.at) ?? Infinity) || 0;
+const bySoonest = (a: NeedItem, b: NeedItem): number =>
+  (msOf(a.at) ?? Number.POSITIVE_INFINITY) - (msOf(b.at) ?? Number.POSITIVE_INFINITY) || 0;
 
 /**
  * The order within a rank: Failures items as Failures lists them (worst cause, ongoing, latest), used-up windows by

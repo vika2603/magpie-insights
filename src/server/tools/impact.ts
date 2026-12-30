@@ -1,6 +1,8 @@
 // What a planned change would have met in recent traffic, from the plugin's own usage records: a key's spend against
 // a new limit, its peak of requests at once against a new cap, and the requests a change would leave out. Reads only
 // the last 7 or 30 days through the ledger's view reader.
+
+import { requestsText } from "../../shared/causes.ts";
 import { DAY, HOUR } from "../../shared/constants.ts";
 import { fmtCount, fmtMoney } from "../../shared/format.ts";
 import { t } from "../../shared/i18n.ts";
@@ -74,7 +76,6 @@ const line = (tone: ActionTone, text: string): ActionImpactLine => ({ tone, text
 const join = (a: string, b: string): string => t("{a}; {b}", { a, b });
 
 /** A number of requests: "1 request", "3 requests". */
-const requests = (n: number): string => t("{n} {n:request|requests}", { n: fmtCount(n) });
 
 const noTraffic = (days: number): ActionImpactLine =>
   line("ok", t("No traffic from this key in the last {days} {days:day|days}", { days }));
@@ -203,13 +204,16 @@ function concurrencyImpact(
   if (live > q.cap) aboveMs += ends[ends.length - 1 - q.cap] - since;
   if (peak <= q.cap)
     return [
-      line("ok", t("Last 7 days: at most {requests} at once, within {cap}", { requests: requests(peak), cap: q.cap })),
+      line(
+        "ok",
+        t("Last 7 days: at most {requests} at once, within {cap}", { requests: requestsText(peak), cap: q.cap }),
+      ),
     ];
   return [
     line(
       "warn",
       t("Last 7 days: up to {requests} at once; {minutes} min above {cap}, when the extra ones would wait", {
-        requests: requests(peak),
+        requests: requestsText(peak),
         minutes: Math.max(1, Math.ceil(aboveMs / 60000)),
         cap: q.cap,
       }),
@@ -239,7 +243,7 @@ function modelsImpact(q: Extract<ImpactQuery, { kind: "models" }>, ledger: Reade
     line(
       out * 2 >= all ? "danger" : "warn",
       t("Last 7 days: {requests} used models the new list leaves out: {models}", {
-        requests: requests(out),
+        requests: requestsText(out),
         models: topList(left),
       }),
     ),
@@ -279,7 +283,7 @@ function accountsImpact(
     line(
       out * 2 >= all ? "danger" : "warn",
       t("Last 7 days: {requests} ({cost}) went through accounts this change leaves out: {accounts}", {
-        requests: requests(out),
+        requests: requestsText(out),
         cost: fmtMoney(cost),
         accounts: topList(left),
       }),
@@ -302,7 +306,7 @@ function keyImpact(q: Extract<ImpactQuery, { kind: "key" }>, ledger: Reader, now
     line(
       "danger",
       t("Last 7 days: {requests} to models ({cost}); a read-only key can make none of them", {
-        requests: requests(n),
+        requests: requestsText(n),
         cost: fmtMoney(cost),
       }),
     ),
@@ -324,7 +328,7 @@ function askedImpact(q: Extract<ImpactQuery, { kind: "asked" }>, ledger: Reader,
     line(
       "warn",
       t("Last 7 days: {requests} ({cost}) asked for {model}", {
-        requests: requests(n),
+        requests: requestsText(n),
         cost: fmtMoney(cost),
         model: q.model,
       }),
@@ -352,7 +356,7 @@ function providerImpact(
     line(
       "warn",
       t("Last 7 days: {requests} ({cost}) went through {provider}", {
-        requests: requests(n),
+        requests: requestsText(n),
         cost: fmtMoney(cost),
         provider: q.name,
       }),

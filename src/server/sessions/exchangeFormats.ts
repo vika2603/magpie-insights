@@ -1,12 +1,9 @@
 // The files agents keep of their sessions, a line at a time, as the steps of a conversation (exchange.ts). The parts are
 // told apart as magpie tells them in a transcript (its internal/sessions, one reader an agent).
-import { isRecord } from "../util.ts";
+
+import { isRecord, type Json, record, records, text } from "../../shared/json.ts";
 import type { Format, Said, Step } from "./exchange.ts";
 
-export type Json = Record<string, unknown>;
-export const record = (v: unknown): Json => (isRecord(v) ? v : {});
-export const list = (v: unknown): Json[] => (Array.isArray(v) ? v.map(record) : []);
-export const text = (v: unknown): string => (typeof v === "string" ? v : "");
 /** A value as it is read: a text as it is, anything else as JSON. */
 export const shown = (v: unknown): string => (typeof v === "string" ? v : (JSON.stringify(v, null, 2) ?? ""));
 const timeOf = (v: unknown): number => (typeof v === "number" ? v : Date.parse(text(v)) || 0);
@@ -38,7 +35,7 @@ const said = (kind: string, words: string, name = "", call: unknown = ""): Said 
 });
 /** What a tool answered, with the pictures among it. */
 export function result(content: unknown, call: unknown, name = ""): Said {
-  const images = list(content).flatMap(imageOf);
+  const images = records(content).flatMap(imageOf);
   return {
     role: "tool",
     kind: "tool_result",
@@ -70,7 +67,7 @@ export function laidOut(json: string): string {
 export function answered(v: unknown): string {
   if (isRecord(v) && typeof v.text === "string") return v.text;
   if (!Array.isArray(v)) return shown(v);
-  return list(v)
+  return records(v)
     .map((b) => {
       if (b.type === "image" || b.type === "input_image") return "[image]";
       return text(b.text) || text(record(b.content).text) || shown(b);
@@ -106,7 +103,7 @@ function block(role: string, b: Json, context: boolean): Said {
 /** The parts of a message, whose content is words or blocks. */
 export function blocks(role: string, content: unknown, context = false): Said[] {
   if (typeof content === "string") return [words(role, content, context)].filter(spoken);
-  return list(content)
+  return records(content)
     .map((b) => block(role, b, context))
     .filter(spoken);
 }
@@ -145,7 +142,7 @@ export function responsesItem(p: Json, at = 0): Step | null {
         at,
         said(
           "thinking",
-          list(p.summary)
+          records(p.summary)
             .map((x) => text(x.text))
             .join("\n\n"),
         ),

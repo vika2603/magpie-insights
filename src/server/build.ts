@@ -43,7 +43,7 @@ export interface ViewState {
   partial?: true;
 }
 
-export interface BuildOptions {
+interface BuildOptions {
   /** Leaves out `lists` when the page already has their current version. */
   omitLists?: boolean;
   /** Whether this connection may run the AI assistant's write actions. */
@@ -77,11 +77,11 @@ export function ledgerSpans(
   q: URLSearchParams,
   clock: DayClock,
 ): TimeWindow[] {
-  if (view === "accounts") return [{ start: -Infinity, end: Infinity }];
+  if (view === "accounts") return [{ start: Number.NEGATIVE_INFINITY, end: Number.POSITIVE_INFINITY }];
   if (view === "usage") return usageSpans(ui, win, clock, now);
   if (view === "overview") return hubSpans(ui, win, clock, now);
   if (view === "requests" && !["questions", "records", "live"].includes(q.get("mode") || ""))
-    return [{ start: -Infinity, end: q.get("q") ? Infinity : win.end }];
+    return [{ start: Number.NEGATIVE_INFINITY, end: q.get("q") ? Number.POSITIVE_INFINITY : win.end }];
   const spans: TimeWindow[] = [{ start: win.start, end: win.end }];
   if (view === "analysis") {
     const prev = baselineWindow(baselineOf(q, clock, now), ui, win, clock, now);

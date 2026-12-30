@@ -1,6 +1,7 @@
 // The report card's pictures, drawn on a canvas: the card itself, one for each thing that stands out, and the wall of
 // achievements.
 import type { CardIcon } from "../shared/cardIcons";
+import { requestsText } from "../shared/causes";
 import { addDays, pad2, weekdayOf } from "../shared/days";
 import { t } from "../shared/i18n";
 import { HOME_NAME, type LinePage, novelsOf, type ReportCard } from "../shared/reportCard";
@@ -33,8 +34,6 @@ type Draw = (pen: Pen, c: ReportCard, words: Words, look: Look) => void;
 
 export const coverLine = (c: ReportCard): string =>
   t("{n} {n:day|days} of work, {r} {r:request|requests}", { n: fmtCount(c.activeDays), r: fmtCount(c.calls) });
-
-const requestsText = (n: number): string => t("{n} {n:request|requests}", { n: fmtCount(n) });
 
 /** What a day's bar or square says. */
 const dayTold = (day: string, n: number, most: number) => ({
@@ -491,9 +490,8 @@ const calendar: Draw = (pen, c, words) => {
     const y = top + Math.floor(i / columns) * (7 * cell + label) + label;
     const month = addDays(monday, 6).slice(0, 7);
     const before = addDays(monday, -1).slice(0, 7);
-    if (i % columns === 0 || month !== before)
-      if (i % columns === 0 || i % columns < columns - 1 || cell > 50)
-        pen.write(month.slice(i ? 5 : 2).replace("-", "."), x + 2, y - 12, 21, { color: SOFT, max: cell * 2 });
+    if ((i % columns === 0 || month !== before) && (i % columns === 0 || i % columns < columns - 1 || cell > 50))
+      pen.write(month.slice(i ? 5 : 2).replace("-", "."), x + 2, y - 12, 21, { color: SOFT, max: cell * 2 });
     for (let d = 0; d < 7; d++) {
       const date = addDays(monday, d);
       if (date < c.from || date > c.to) continue;

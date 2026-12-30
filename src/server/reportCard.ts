@@ -106,7 +106,7 @@ function longestStreak(days: readonly string[]): number {
   return best;
 }
 
-export interface CardSource {
+interface CardSource {
   /** Dollars the cache could have saved on the card's requests (cacheLoss.ts). */
   cacheLost: number;
   /** The reader's home folder, as folders are named (views/sessions.ts). */

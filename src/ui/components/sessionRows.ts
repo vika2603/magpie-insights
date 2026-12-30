@@ -1,6 +1,7 @@
 // The parts of a session's conversation as the rows its panel draws: a tool call with its result, and what lies between
 // two messages folded into one: the steps, what the agent put before a message, and the subagents started together.
 import { t } from "../../shared/i18n.ts";
+import { isRecord, text } from "../../shared/json.ts";
 import {
   AGENT_ASK,
   FILES_HEAD,
@@ -28,7 +29,7 @@ export interface Row {
   meta?: SessionTurn;
 }
 
-export interface RowSource {
+interface RowSource {
   parts: readonly SessionPart[];
   /** The requests recorded parts belong to, by their position. */
   turns?: ReadonlyMap<number, SessionTurn>;
@@ -304,19 +305,18 @@ export function jsonOf(text: string): object | null {
 export const startsJson = (text: string): boolean => /^\s*(?:```(?:json)?\s*)?[[{]\s*["{[]/.test(text);
 
 export function toolSummary(input: string): string {
-  const text = textInput(input);
+  const given = textInput(input);
   let line = "";
   try {
-    const v: unknown = JSON.parse(text);
-    if (v && typeof v === "object" && !Array.isArray(v)) {
-      const o = v as Record<string, unknown>;
-      const key = TOOL_KEYS.find((x) => typeof o[x] === "string" && o[x]);
-      line = key ? String(o[key]) : JSON.stringify(v);
+    const v: unknown = JSON.parse(given);
+    if (isRecord(v)) {
+      const key = TOOL_KEYS.find((x) => text(v[x]));
+      line = key ? String(v[key]) : JSON.stringify(v);
     } else line = typeof v === "string" ? v : JSON.stringify(v);
   } catch {
     // A cut input is not whole JSON; its first telling value may still be there.
-    const m = new RegExp(`"(?:${TOOL_KEYS.join("|")})"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`).exec(text);
-    line = m ? m[1].replace(/\\n/g, " ").replace(/\\(.)/g, "$1") : text;
+    const m = new RegExp(`"(?:${TOOL_KEYS.join("|")})"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`).exec(given);
+    line = m ? m[1].replace(/\\n/g, " ").replace(/\\(.)/g, "$1") : given;
   }
   line = line.replace(/\s+/g, " ").trim();
   return line.length > 140 ? `${line.slice(0, 139)}…` : line;

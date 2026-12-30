@@ -66,7 +66,7 @@ export interface SessionActions {
 }
 
 /** What the reader looks for in the conversation. */
-export interface SessionFind {
+interface SessionFind {
   /** The words in the box; null while it is closed. */
   words: string | null;
   busy: boolean;

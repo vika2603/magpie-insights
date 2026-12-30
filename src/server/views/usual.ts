@@ -33,7 +33,7 @@ const MAX_BUCKETS = 100;
 
 /** The value a new one of the same kind as `values` falls below with chance `p`: the quantile at (n + 1) p. */
 export function quantile(values: readonly number[], p: number): number {
-  const sorted = [...values].sort((a, b) => a - b);
+  const sorted = values.toSorted((a, b) => a - b);
   const at = Math.min(sorted.length, Math.max(1, (sorted.length + 1) * p)) - 1;
   const lo = Math.floor(at);
   const next = sorted[Math.min(lo + 1, sorted.length - 1)];
@@ -100,7 +100,7 @@ function hoursOf(win: TimeWindow, clock: DayClock): [key: string, share: number]
   return out;
 }
 
-export interface UsualOptions {
+interface UsualOptions {
   ui: FilterState;
   win: TimeWindow;
   now: number;

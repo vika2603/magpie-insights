@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { THINKING_CHARS } from "../shared/constants.ts";
 import type { AiThreadView } from "../shared/types";
 
-export interface LiveText {
+interface LiveText {
   /** The reply streamed so far. */
   text: string;
   /** What the turn is doing before its reply starts. */

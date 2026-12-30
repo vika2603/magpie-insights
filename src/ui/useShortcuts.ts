@@ -9,7 +9,7 @@ const isTextField = (el: Element | null): boolean =>
   (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.tagName === "INPUT");
 
 /** What the page's keyboard shortcuts act on, as the page is at the key press. */
-export interface ShortcutTargets {
+interface ShortcutTargets {
   view: () => string;
   query: () => URLSearchParams;
   /** A dialog holds the keyboard. */

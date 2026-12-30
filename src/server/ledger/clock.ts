@@ -48,7 +48,7 @@ interface Stretch {
 
 function stretchesOf(c: DayClock): Stretch[] {
   const out: Stretch[] = [];
-  let from = -Infinity;
+  let from = Number.NEGATIVE_INFINITY;
   for (const e of c.before || []) {
     out.push({ from, offset: e.offset });
     from = e.until;
@@ -74,12 +74,12 @@ function withStretches(c: DayClock, from: number, to: number, inner: readonly St
   const old = stretchesOf(c);
   const out = old.filter((s) => s.from < from);
   out.push(...inner);
-  if (to < Infinity) out.push({ from: to, offset: offsetAt(c, to) }, ...old.filter((s) => s.from > to));
+  if (to < Number.POSITIVE_INFINITY) out.push({ from: to, offset: offsetAt(c, to) }, ...old.filter((s) => s.from > to));
   return clockFrom(out, c.shift);
 }
 
 /** A clock read from a page, the span [from, to) whose rows it dates anew, and how far it reaches. */
-export interface ClockReading {
+interface ClockReading {
   clock: DayClock;
   from: number;
   to: number;
@@ -97,7 +97,7 @@ export interface ClockReading {
 export function readClock(c: DayClock, seen: number, series: readonly SeriesPoint[] | undefined): ClockReading | null {
   const inner: Stretch[] = [];
   let shift = c.shift;
-  let last = -Infinity;
+  let last = Number.NEGATIVE_INFINITY;
   for (const p of series || []) {
     const k = clockOf(p);
     const t = Date.parse(p.time);
@@ -110,14 +110,19 @@ export function readClock(c: DayClock, seen: number, series: readonly SeriesPoin
   const from = inner[0].from;
   const to = last + HOUR;
   const whole = (): ClockReading => ({
-    clock: clockFrom([{ from: -Infinity, offset: inner[0].offset }, ...inner.slice(1)], shift),
-    from: -Infinity,
-    to: Infinity,
+    clock: clockFrom([{ from: Number.NEGATIVE_INFINITY, offset: inner[0].offset }, ...inner.slice(1)], shift),
+    from: Number.NEGATIVE_INFINITY,
+    to: Number.POSITIVE_INFINITY,
     seen: Math.max(seen, to),
   });
   if (!seen || shift !== c.shift) return whole();
   if (to < seen) return { clock: withStretches(c, from, to, inner), from, to, seen };
   const before = offsetAt(c, from - 1);
   if (Math.abs(minutesOf(before, from) - minutesOf(inner[0].offset, from)) > 60) return whole();
-  return { clock: withStretches(c, from, Infinity, inner), from, to: Infinity, seen: to };
+  return {
+    clock: withStretches(c, from, Number.POSITIVE_INFINITY, inner),
+    from,
+    to: Number.POSITIVE_INFINITY,
+    seen: to,
+  };
 }

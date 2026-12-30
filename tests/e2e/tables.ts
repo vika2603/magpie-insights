@@ -469,7 +469,7 @@ export function registerTablesTests(): void {
       return box ? box.scrollWidth - box.clientWidth : -1;
     })()`;
     // A cut name that reaches past its cell's content edge, over the next column, and by how much
-    const spilled = `[...document.querySelectorAll("td :is(.clip, .sess-id, .folder-tag, .brand-inline, .sess-title, .sess-facts > span)")]
+    const spilled = `[...document.querySelectorAll("td :is(.clip, .sess-id, .brand-inline, .sess-title, .sess-facts > span)")]
       .filter((el) => el.offsetWidth)
       .map((el) => {
         const td = el.closest("td");
@@ -1048,7 +1048,7 @@ export function registerTablesTests(): void {
     /** The shown table whose first header reads `label`. */
     const find = (label: string) =>
       `[...document.querySelectorAll(".view-stage .tbl")].find((x) => x.offsetWidth && x.querySelector(":scope > .scroll > table > thead th")?.textContent.trim() === ${JSON.stringify(label)})`;
-    type Look = {
+    interface Look {
       cut: boolean;
       shown: boolean;
       expanded: string | null;
@@ -1061,7 +1061,7 @@ export function registerTablesTests(): void {
       copy: number;
       cells: number[];
       aligned: boolean;
-    };
+    }
     const look = (label: string) =>
       evalIn<Look>(`(() => {
         const tbl = ${find(label)};

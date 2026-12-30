@@ -3,6 +3,7 @@
 import type { Stats } from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { utcDay } from "../shared/days.ts";
 import { readRecord } from "./recorded.ts";
 
 /** One recorded request: its line in a file of a day folder. */
@@ -49,7 +50,6 @@ const jsonString = (v: string | undefined): string | undefined => {
 const DAYS_KEPT = 4;
 
 /** Day folders are named by UTC date. */
-const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 /**
  * Which lines of magpie's recordings are whose. Each file is read once, a chunk at a time, for the session and time
@@ -60,12 +60,12 @@ const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 export class RecordingIndex {
   readonly dir: string;
   private readonly maxLines: number;
-  private files = new Map<string, FileIndex>();
-  private busy = new Map<string, Promise<unknown>>();
+  private readonly files = new Map<string, FileIndex>();
+  private readonly busy = new Map<string, Promise<unknown>>();
   private lines = 0;
-  private models: string[] = [];
-  private modelIds = new Map<string, number>();
-  private looked = new Map<string, { at: number; files: { file: string; idx: FileIndex }[] }>();
+  private readonly models: string[] = [];
+  private readonly modelIds = new Map<string, number>();
+  private readonly looked = new Map<string, { at: number; files: { file: string; idx: FileIndex }[] }>();
   /** Bytes read from the files so far. */
   bytesRead = 0;
 

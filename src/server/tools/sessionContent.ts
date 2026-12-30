@@ -40,7 +40,7 @@ export const PASSAGE_CHARS = 150;
 export const MAX_HITS = 24;
 const PART_HITS = 3;
 /** Recorded requests one answer reads at most, and bytes of their lines, however little they hold. */
-export const SCAN_REQUESTS = 300;
+const SCAN_REQUESTS = 300;
 const SCAN_BYTES = 48 << 20;
 /** Characters of a part mode find searches; a line up to recorded.ts PARSE_BYTES is read whole. */
 const FIND_CHARS = 4 << 20;
@@ -54,7 +54,7 @@ const TOP_USERS = 10;
 /** Characters of an error message in a list. */
 const LIST_MESSAGE_CHARS = 200;
 /** Hours before a suspension that mode suspension looks at by default, and at most. */
-export const WINDOW_HOURS = 72;
+const WINDOW_HOURS = 72;
 const MAX_WINDOW_HOURS = 720;
 /** Requests a note of mode find names at most. */
 const NOTED_REQUESTS = 20;
@@ -80,7 +80,7 @@ const REFUSAL_STOPS: ReadonlySet<string> = new Set([
   "spii",
   "image_safety",
 ]);
-export const isRefusalStop = (stop: string): boolean => REFUSAL_STOPS.has(stop.toLowerCase());
+const isRefusalStop = (stop: string): boolean => REFUSAL_STOPS.has(stop.toLowerCase());
 
 const MODES = ["suspension", "signals", "user_text", "find", "page"] as const;
 type Mode = (typeof MODES)[number];

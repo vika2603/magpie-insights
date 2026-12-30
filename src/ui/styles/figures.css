@@ -285,8 +285,20 @@ td .brand-inline {
   text-transform: uppercase;
   color: var(--muted);
 }
-.pop .kpi-pop-lines li {
+.kpi-pop-lines {
+  margin: 0;
+  padding: 4px 6px 6px;
+  overflow-y: auto;
+  list-style: none;
+}
+.kpi-pop-lines li {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12.5px;
+  white-space: nowrap;
   color: var(--fg-2);
 }
 .kpi-pop-lines .kv {
@@ -301,7 +313,7 @@ td .brand-inline {
   font-variant-numeric: tabular-nums;
 }
 /* a line of words, such as what a figure rests on, wraps in the popover's width */
-.pop .kpi-pop-lines li:has(> .kpi-pop-note) {
+.kpi-pop-lines li:has(> .kpi-pop-note) {
   height: auto;
   padding-top: 2px;
   padding-bottom: 6px;

@@ -4,9 +4,9 @@
 // another tool plans, those that take or answer a secret, and `save`, which clears whatever it is not sent.
 
 import { t } from "../../shared/i18n.ts";
+import { isRecord } from "../../shared/json.ts";
 import type { ActionSubjectKind } from "../../shared/types.ts";
 import type { Magpie } from "../magpie.ts";
-import { isRecord } from "../util.ts";
 import { listText, onOff, rowIf } from "./change.ts";
 import type { ChangeDraft } from "./types.ts";
 
@@ -118,7 +118,7 @@ export function checkCall(call: string, body: unknown): readonly Field[] {
 }
 
 /** What a call acts on, by the name the page shows it by, and magpie's record of it now. */
-export interface CallObject {
+interface CallObject {
   kind: ActionSubjectKind;
   name: string;
   /** Null when magpie has no list to find it in. */

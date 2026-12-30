@@ -5,6 +5,7 @@ import { CARD_ICONS, type CardIcon } from "../../shared/cardIcons.ts";
 import { CARD_CHAT } from "../../shared/constants.ts";
 import { fmtCount, fmtLarge, fmtPct } from "../../shared/format.ts";
 import { currentLang, type Lang, msg, t } from "../../shared/i18n.ts";
+import { oneLine, record } from "../../shared/json.ts";
 import {
   type AiWords,
   type CardPeriod,
@@ -144,8 +145,6 @@ function trueTo(facts: string, words: string): boolean {
   return !/\b(?:hundred|thousand|million|billion|dozen)s?\b/i.test(words) && !speltOut.test(words);
 }
 
-const line = (v: unknown): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "");
-
 /** The words a reply holds: null without a title that fits; a picture's line that does not fit is left out. */
 export function parseWords(
   text: string,
@@ -160,13 +159,13 @@ export function parseWords(
     return null;
   }
   const fits = (s: string, max: number) => s !== "" && [...s].length <= max && trueTo(facts, s);
-  const name = line(raw?.name);
-  const why = line(raw?.why);
+  const name = oneLine(raw?.name);
+  const why = oneLine(raw?.why);
   if (!fits(name, NAME_CHARS[lang]) || !fits(why, LINE_CHARS[lang])) return null;
-  const given = (raw.lines && typeof raw.lines === "object" ? raw.lines : {}) as Record<string, unknown>;
+  const given = record(raw.lines);
   const lines: AiWords["lines"] = {};
   for (const p of pages) {
-    const s = line(given[p]);
+    const s = oneLine(given[p]);
     if (fits(s, LINE_CHARS[lang])) lines[p] = s;
   }
   const badge = CARD_ICONS.find((icon) => icon === raw.badge) ?? DEFAULT_BADGE;
@@ -182,7 +181,7 @@ export async function cardWords(
   const lang = currentLang();
   const facts = cardFacts(card, money);
   const pages = linePagesOf(card);
-  const used = avoid.slice(-MAX_AVOID).map((x) => line(x).slice(0, 40));
+  const used = avoid.slice(-MAX_AVOID).map((x) => oneLine(x).slice(0, 40));
   const messages: ChatMessage[] = [
     { role: "system", content: system(style, lang, pages) },
     {

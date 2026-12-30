@@ -1,8 +1,10 @@
 // What the model answered, from a reply's body as magpie's request archive keeps it: one JSON document or the events of
 // a stream, in the shapes of Anthropic's Messages, OpenAI's Responses and Chat Completions, and Gemini.
+
+import { type Json, record, records, text } from "../shared/json.ts";
 import { messageParts, turnParts } from "./requestOutline.ts";
 import type { Said } from "./sessions/exchange.ts";
-import { blocks, type Json, laidOut, list, record, responsesItem, text } from "./sessions/exchangeFormats.ts";
+import { blocks, laidOut, responsesItem } from "./sessions/exchangeFormats.ts";
 
 function jsonOf(body: string): Json | null {
   try {
@@ -14,11 +16,11 @@ function jsonOf(body: string): Json | null {
 
 /** The parts of a reply that is one JSON document. */
 function wholeAnswer(body: Json): Said[] {
-  if (Array.isArray(body.output)) return list(body.output).flatMap((p) => responsesItem(p)?.said ?? []);
+  if (Array.isArray(body.output)) return records(body.output).flatMap((p) => responsesItem(p)?.said ?? []);
   if (Array.isArray(body.content)) return blocks("assistant", body.content);
-  const [choice] = list(body.choices);
+  const [choice] = records(body.choices);
   if (choice) return messageParts({ ...record(choice.message), role: "assistant" });
-  return turnParts("assistant", record(list(body.candidates)[0]?.content).parts);
+  return turnParts("assistant", record(records(body.candidates)[0]?.content).parts);
 }
 
 /** Puts the pieces of a stream together, each part in the place it began. */
@@ -62,12 +64,12 @@ function streamedAnswer(body: string): Said[] {
       else if (delta.thinking !== undefined) kind = "thinking";
       pieces.add(place, kind, delta.partial_json ?? delta.thinking ?? delta.text);
     }
-    const said = record(list(ev.choices)[0]?.delta);
+    const said = record(records(ev.choices)[0]?.delta);
     pieces.add("thinking", "thinking", said.reasoning_content ?? said.reasoning);
     pieces.add("text", "text", said.content);
-    for (const c of list(said.tool_calls))
+    for (const c of records(said.tool_calls))
       pieces.add(`call:${c.index ?? 0}`, "tool_use", record(c.function).arguments, record(c.function).name);
-    for (const [k, p] of turnParts("assistant", record(list(ev.candidates)[0]?.content).parts).entries())
+    for (const [k, p] of turnParts("assistant", record(records(ev.candidates)[0]?.content).parts).entries())
       pieces.add(p.kind === "tool_use" ? `${p.name}:${k}:${p.text}` : p.kind, p.kind, p.text, p.name);
   }
   return items.length ? items : pieces.all();

@@ -5,12 +5,12 @@
 import type { AccountNames } from "../../shared/accountNames.ts";
 import { accountForAi } from "../../shared/accountNames.ts";
 import type { NumArray, RowTable, StrCol } from "../ledger/table.ts";
-import { DIMENSIONS } from "../stats.ts";
+import { DIMENSIONS, endpointOf } from "../stats.ts";
 import { weekdayOf } from "../util.ts";
 import type { ItemColumn, NameTable } from "./schema.ts";
 import { ITEM_COLUMNS } from "./schema.ts";
 
-export interface Snapshot {
+interface Snapshot {
   /** Items, the rows of `items`. */
   n: number;
   /**
@@ -27,7 +27,7 @@ export interface Snapshot {
 /** A name table's rows by the string each stands for, with ids in the order they are made; id 0 is "". */
 class Names<T extends unknown[]> {
   rows: [number, ...T][] = [];
-  private ids = new Map<string, number>();
+  private readonly ids = new Map<string, number>();
 
   constructor(empty: T) {
     this.rows.push([0, ...empty]);
@@ -57,7 +57,6 @@ function translator(col: StrCol, to: (s: string, i: number) => number): (i: numb
   };
 }
 
-const endpointOf = (ep: string): string => ep.split(" → ")[0];
 const NO_KEY = "(no gateway key)";
 
 /**

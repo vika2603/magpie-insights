@@ -12,9 +12,9 @@ import { HISTORY_CAP, HISTORY_TOKENS, roughTokens } from "./history.ts";
  */
 const WINDOW_SHARE = 0.85;
 /** The reply limit asked for at most: a longer reply is continued (turn.ts), and a step's room is not spent on it. */
-export const REPLY_CAP = 32_768;
+const REPLY_CAP = 32_768;
 /** The reply limit asked for when the listing names none: one most models take. */
-export const DEFAULT_REPLY = 8_192;
+const DEFAULT_REPLY = 8_192;
 /** The least room left for the conversation, however small the window. */
 const MIN_HISTORY = 8_000;
 
@@ -86,7 +86,7 @@ export function tokenRatio(counted: number | undefined, rough: number): number |
 }
 
 /** What a turn's requests are sized to. */
-export interface Sizing {
+interface Sizing {
   /** Rough tokens of history a request carries at most, which trimming, compaction and the cut-off measure. */
   budget: number;
   /** That budget in tokens as the gateway counts them, for the page's meter. */

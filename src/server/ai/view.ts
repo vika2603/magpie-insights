@@ -9,7 +9,7 @@ import type { AiStore } from "./store.ts";
 
 export type { AiViewData };
 
-export interface AiViewOptions {
+interface AiViewOptions {
   threadId?: string;
   /** Model picked on the page. */
   model?: string;

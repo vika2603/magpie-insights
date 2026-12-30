@@ -39,7 +39,7 @@ const UP_IS_GOOD: ReadonlySet<string> = new Set(["hitRate", "tps", "readWrite"])
 const STEADY = 0.05;
 
 /** A figure as the page writes it: by its metric when the ledger gave it, else in the panel's unit. */
-export function figureText(x: VisualDataPoint, unit: string): string {
+function figureText(x: VisualDataPoint, unit: string): string {
   return x.metric ? fmtMetric(x.metric, x.value) : fmtChartVal(x.value, unit, x.valueText);
 }
 

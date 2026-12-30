@@ -24,7 +24,7 @@ interface Notice {
   model?: boolean;
 }
 
-export type Attachments = ReturnType<typeof useAttachments>;
+type Attachments = ReturnType<typeof useAttachments>;
 
 const tooMany = (left: number): string =>
   t("A message takes up to {n} images; {k} not attached", { n: AI_IMAGE_MAX_COUNT, k: left });

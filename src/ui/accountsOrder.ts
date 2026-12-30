@@ -14,6 +14,7 @@ import {
   tightestLimit,
   topUsed,
 } from "../shared/accountState";
+import { msOf } from "../shared/days";
 import type { AccountKeyRow, AccountRow, IdleKey, QuotaPace } from "../shared/views";
 import { pageNames } from "./accountNames";
 
@@ -22,15 +23,11 @@ export type AccountSort = (typeof ACCOUNT_SORTS)[number];
 export const KEY_TABS = ["limited", "unlimited", "idle"] as const;
 export type KeyTab = (typeof KEY_TABS)[number];
 
-const msOf = (iso: string | null | undefined): number | null => {
-  const v = Date.parse(iso || "");
-  return Number.isFinite(v) ? v : null;
-};
-
 const byName = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: "base" });
 
 /** Soonest first; unknown times last. */
-const bySoonest = (a: number | null, b: number | null): number => (a ?? Infinity) - (b ?? Infinity) || 0;
+const bySoonest = (a: number | null, b: number | null): number =>
+  (a ?? Number.POSITIVE_INFINITY) - (b ?? Number.POSITIVE_INFINITY) || 0;
 
 /**
  * The account's name by the page's rule (shared/accountState.ts) with the names of the page state on screen.
@@ -79,7 +76,7 @@ export function nextResetWindow(a: AccountRow, now: number): QuotaPace | null {
   let soonest: QuotaPace | null = null;
   for (const w of a.windows) {
     const at = w.stops ? msOf(w.resetsAt) : null;
-    if (at !== null && at > now && at < (msOf(soonest?.resetsAt) ?? Infinity)) soonest = w;
+    if (at !== null && at > now && at < (msOf(soonest?.resetsAt) ?? Number.POSITIVE_INFINITY)) soonest = w;
   }
   return soonest;
 }

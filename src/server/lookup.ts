@@ -127,7 +127,7 @@ export function accountNames(list: readonly AccountRecord[] | null | undefined):
 }
 
 /** The parts of the magpie client account names are read through; tests may pass a stub without `latest`. */
-export interface NamesSource {
+interface NamesSource {
   accounts?: () => Promise<AccountsResponse>;
   latest?: <T>(source: "accounts") => T | undefined;
 }
@@ -286,7 +286,7 @@ export function accountRefs(
   };
 }
 
-export interface AccountInfo {
+interface AccountInfo {
   /** `provider/id`, or a pin from accountNames. */
   pin: string;
   provider: string;
@@ -437,7 +437,7 @@ export function traceAccount(
 }
 
 /** The parts of the magpie client the lookup needs; tests may pass a stub without some methods. */
-export interface LookupSource {
+interface LookupSource {
   hasAdmin?: boolean;
   accounts?: () => Promise<AccountsResponse>;
   gatewayKeys?: () => Promise<GatewayKeysResponse>;

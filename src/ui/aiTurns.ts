@@ -5,7 +5,7 @@ import type { AiAssistantItem, AiItem, AiToolItem } from "../shared/types";
 export type StepItem = AiToolItem | AiAssistantItem;
 
 /** A part of the conversation, `at` its place among the thread's items: an item, or several steps shown as one. */
-export type TurnPart =
+type TurnPart =
   | { at: number; steps: StepItem[] }
   /** `answer`: the last reply of a finished turn. */
   | { at: number; item: AiItem; answer?: true };

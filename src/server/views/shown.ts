@@ -8,7 +8,7 @@ import type { FilterState } from "../../shared/types.ts";
 import type { RowTable } from "../ledger.ts";
 import type { AnalysisData, FilterOptions, RequestsData, UsageData, ViewData } from "./types.ts";
 
-export interface ShownIds {
+interface ShownIds {
   sessions: Set<string>;
   subagents: Set<string>;
 }

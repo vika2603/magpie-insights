@@ -20,7 +20,7 @@ export function runningCycle(a: AccountRow, now: number): { c: CycleValue; w: Qu
 export const spareOf = ({ c, w }: { c: CycleValue; w: QuotaPace }, now: number): number | null =>
   windowRunOut(w, now) === null ? c.spare : null;
 
-export interface SpareQuota {
+interface SpareQuota {
   a: AccountRow;
   cost: number;
 }

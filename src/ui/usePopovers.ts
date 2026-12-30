@@ -1,7 +1,10 @@
 import { useCallback, useRef, useState } from "react";
 import type { PopAnchor } from "./components/pop";
 
-export type CopyFallback = { text: string; rect: DOMRect };
+export interface CopyFallback {
+  text: string;
+  rect: DOMRect;
+}
 
 /** The page's one popover, named by its anchor, and the box that shows text the browser would not copy. */
 export function usePopovers() {

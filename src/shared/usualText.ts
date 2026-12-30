@@ -7,7 +7,7 @@ import type { FilterState } from "./types.ts";
 import { CORE_SHARE, type UsageData, type UsualRange } from "./views.ts";
 
 /** Where a value lies against what is usual; "" where nothing says. */
-export type Standing = "above" | "below" | "within" | "";
+type Standing = "above" | "below" | "within" | "";
 
 export function standingOf(v: number, u: UsualRange | null | undefined): Standing {
   if (!u) return "";
@@ -26,7 +26,7 @@ export function usualRangeText(m: TrendMetric, u: Pick<UsualRange, "lo" | "hi">)
 }
 
 /** A value of the split shown, as the trend ranks them. */
-export interface SplitItem {
+interface SplitItem {
   id: string;
   name: string;
   value: number;

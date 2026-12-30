@@ -1,26 +1,21 @@
 // The AI page's conversation list: a column beside the chat that folds away, and on a phone a drawer over the chat.
 // The column's toggle and New chat sit in the AI page's sub-bar (App.tsx); the drawer has a head of its own.
 import type React from "react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { AiThreadSummary } from "../../shared/types";
 import { fmtAgo } from "../format";
 import { useTicking } from "../ticker";
+import { useMedia } from "../useMedia";
 import { PlusIcon, SearchIcon, TrashIcon } from "./Icons";
 import { imeKey } from "./Primitives";
 import { keepTabInside } from "./pop";
 
 /** Below this width the list is a drawer over the chat (ai-sidebar.css). */
 const PHONE = "(max-width: 599.98px)";
-const watchPhone = (fn: () => void) => {
-  const q = window.matchMedia(PHONE);
-  q.addEventListener("change", fn);
-  return () => q.removeEventListener("change", fn);
-};
-const isPhone = () => window.matchMedia(PHONE).matches;
 
 /** Whether the AI page shows its conversation list as a drawer. */
-export const useSideDrawer = (): boolean => useSyncExternalStore(watchPhone, isPhone, () => false);
+export const useSideDrawer = (): boolean => useMedia(PHONE);
 
 export const SIDE_ID = "ai-side";
 

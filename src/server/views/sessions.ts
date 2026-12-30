@@ -226,7 +226,7 @@ const COLUMN_VALUES: ColumnValues<SessionRow, SessionColumn> = {
   model: (s) => s.topModel,
 };
 
-export interface SessionsOptions {
+interface SessionsOptions {
   sort: string;
   q: string;
   page: number;

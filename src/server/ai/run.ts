@@ -26,7 +26,7 @@ const KEEP_AFTER_OVERFLOW = 0.6;
 const CUT_TO = 0.6;
 
 /** What a model step gives the loop. */
-export interface StepReply {
+interface StepReply {
   /** The reply as the page shows it. */
   text: string;
   /** As the model wrote them; the history has those whose arguments do not parse without any (keptCall). */
@@ -169,7 +169,7 @@ async function withImages(run: TurnRun, messages: ChatMessage[]): Promise<ChatMe
  * stopped. Only a request magpie never answered is sent again, once a turn: whatever it did answer, it has already
  * retried itself.
  */
-export async function askModel(
+async function askModel(
   run: TurnRun,
   stepTools: ToolDefinition[] | null,
   more: ChatMessage[] = [],

@@ -112,7 +112,7 @@ export function defaultSessionSources(bin: string): SessionSources {
   };
 }
 
-export interface SessionReaderOptions {
+interface SessionReaderOptions {
   /** What this plugin keeps of the conversations. */
   store?: SessionStore | null;
   magpie: Pick<Magpie, "remote" | "page">;
@@ -134,14 +134,17 @@ export interface SessionReaderOptions {
   name?: (ids: Ids) => boolean;
 }
 
-type Failure = { status: number; body: { error: string; code?: string } };
+interface Failure {
+  status: number;
+  body: { error: string; code?: string };
+}
 type Answer = { status: number; body: SessionPage | SessionPartPage } | Failure;
 
 /** Why the AI's tool cannot read a session's recordings. */
 export type RecordedWhy = "not_ready" | "off" | "remote" | "not_recording" | "no_session" | "none" | "unread";
 
 /** A recorded request of the session, whichever of its agents sent it. */
-export interface RecordedRequest {
+interface RecordedRequest {
   /** When magpie recorded it, ms. */
   time: number;
   /** The model it named, as the recording has it. */
@@ -381,7 +384,11 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
   };
 
   /** A page of magpie's that has question `question`, and the part it is, or stands before. */
-  type QuestionPage = { text: SessionText; hit: number; question: number };
+  interface QuestionPage {
+    text: SessionText;
+    hit: number;
+    question: number;
+  }
 
   /**
    * The page of the conversation that starts a little before a question. Its place is counted in the agent's file,

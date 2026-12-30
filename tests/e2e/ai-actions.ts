@@ -68,7 +68,12 @@ export function registerAiActionsTests(): void {
     fs.writeFileSync(file, JSON.stringify(saved));
     await startPlugin("a".repeat(32));
 
-    type Thread = { badges: string[]; bar: string; buttons: string[]; meta: string };
+    interface Thread {
+      badges: string[];
+      bar: string;
+      buttons: string[];
+      meta: string;
+    }
     const threadIn = (scope: string) =>
       evalIn<Thread>(`(() => {
         const root = document.querySelector(${JSON.stringify(scope)});
@@ -379,7 +384,7 @@ export function registerAiActionsTests(): void {
     await new Promise((r) => setTimeout(r, 250));
   };
 
-  type CardShown = {
+  interface CardShown {
     status: string;
     risk: string;
     folded: boolean;
@@ -387,7 +392,7 @@ export function registerAiActionsTests(): void {
     buttons: string[];
     undo: string;
     fits: boolean;
-  };
+  }
 
   /** Each action card in `scope` as the user sees it, and whether it keeps within its place. */
   const cardsShown = (scope: string) =>

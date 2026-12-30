@@ -46,7 +46,7 @@ export function ViewBar({
   const tipOf = (name: string): string | undefined => {
     if (name !== "account") return undefined;
     const own = filterValueName(state.lists, name, null);
-    return filterText(filterParam(f, name), (id) => accountTip(id, own(id)), Infinity);
+    return filterText(filterParam(f, name), (id) => accountTip(id, own(id)), Number.POSITIVE_INFINITY);
   };
   const rest = FILTERS.filter((k) => !own.pick.includes(k));
   const filtered = FILTERS.some((k) => f?.[k]);

@@ -381,7 +381,7 @@ tfoot td {
 div.clip {
   display: block;
 }
-/* A name cut to a cap (.clip, .sess-id, .folder-tag, a cell's .brand-inline) still sets its column's minimum width
+/* A name cut to a cap (.clip, .sess-id, a cell's .brand-inline) still sets its column's minimum width
    at that cap, so headers and figures in a wider font than the Mac's push the table past its box. Wrapped in .cut,
    it adds nothing to that minimum: it takes up to its cap while the table has room and gives way before the table
    outgrows the box. Names that share a line share one .cut, which lays them out in one row within the cell's width,
@@ -408,8 +408,7 @@ div.clip {
 tr.req-row .msg {
   contain: inline-size;
 }
-.narrow-only,
-.th-short {
+.narrow-only {
   display: none;
 }
 /* a long key name takes at most a share of the table's box, so the ranking fits its card at every width; its title
@@ -422,12 +421,8 @@ span.cell-name {
   vertical-align: bottom;
 }
 @container (max-width: 980px) {
-  .opt-col,
-  .th-full {
+  .opt-col {
     display: none;
-  }
-  .th-short {
-    display: inline;
   }
   .narrow-only {
     display: block;

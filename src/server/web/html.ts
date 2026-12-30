@@ -118,7 +118,7 @@ const NAMED: Record<string, string> = {
 };
 
 /** Text with its character references decoded; an unknown named one is kept as written. */
-export function decodeEntities(s: string): string {
+function decodeEntities(s: string): string {
   if (!s.includes("&")) return s;
   return s.replace(/&(#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);?/gi, (whole, ref: string) => {
     if (ref[0] === "#") {
@@ -180,7 +180,7 @@ interface ListLevel {
  * time linear in its size.
  */
 class Writer {
-  private parts: string[] = [];
+  private readonly parts: string[] = [];
 
   private lastChar(): string {
     for (let i = this.parts.length - 1; i >= 0; i--) {

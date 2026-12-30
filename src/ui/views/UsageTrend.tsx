@@ -23,7 +23,7 @@ const SHOWN = 8;
 /** Dimensions whose values say little without what they belong to, which then takes a line of its own. */
 const WITH_PLACE: readonly FilterKey[] = ["session", "subagent"];
 
-export interface UsageTrendProps {
+interface UsageTrendProps {
   state: LoadedPage<"usage">;
   metric: TrendMetric;
   /** The dimension picked of the five always sent; "" splits by the one that fits the filters. */

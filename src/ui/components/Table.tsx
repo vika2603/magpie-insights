@@ -16,6 +16,7 @@ import { flushSync } from "react-dom";
 import { t } from "../../shared/i18n";
 import { isNameColumn, nextSort, type Sorting } from "../../shared/sorting";
 import type { UrlChanges } from "../urlState";
+import { useMedia } from "../useMedia";
 import { ArrowIcon, ArrowLeftIcon, ArrowRightIcon } from "./Icons";
 
 /** True inside the copy of a header row that TableScroll keeps in view: its controls stay out of the Tab order. */
@@ -31,7 +32,7 @@ export function Th({ label, full, className }: { label: string; full?: string; c
 }
 
 /** One order a header offers: its name, whether the rows are in it now and which way, and how they get into it. */
-export interface SortPart {
+interface SortPart {
   label: React.ReactNode;
   active: boolean;
   desc: boolean;
@@ -157,12 +158,6 @@ const setNarrowNames = (on: boolean) => {
 
 /** Below this width a ranking table (.phone-list in tables.css) shows each row's name and ranked figure alone, unscrolled. */
 const RANKING_PHONE = "(max-width: 599.98px)";
-const watchRankingPhone = (fn: () => void) => {
-  const q = window.matchMedia(RANKING_PHONE);
-  q.addEventListener("change", fn);
-  return () => q.removeEventListener("change", fn);
-};
-const isRankingPhone = () => window.matchMedia(RANKING_PHONE).matches;
 
 /** Where the header copy and the bar were last seen or put sideways, so a scroll event that moved neither is known. */
 const placed = new WeakMap<HTMLElement, number>();
@@ -209,7 +204,7 @@ export function TableScroll({
   const [head, setHead] = useState<HeadLayout | null>(null);
   const thead = Children.toArray(children.props.children).find((c) => isValidElement(c) && c.type === "thead");
   const narrow = useSyncExternalStore(watchNarrowNames, isNarrowNames, () => false);
-  const rankingPhone = useSyncExternalStore(watchRankingPhone, isRankingPhone, () => false);
+  const rankingPhone = useMedia(RANKING_PHONE);
   const foldable = names && Boolean(thead) && !(rankingPhone && className.split(" ").includes("phone-list"));
   const cut = foldable && narrow;
 
@@ -242,7 +237,7 @@ export function TableScroll({
     // whether the table is wide, so they must not decide it.
     const pad = getComputedStyle(box);
     const width = Math.round(
-      table.getBoundingClientRect().width + parseFloat(pad.paddingLeft) + parseFloat(pad.paddingRight),
+      table.getBoundingClientRect().width + Number.parseFloat(pad.paddingLeft) + Number.parseFloat(pad.paddingRight),
     );
     const scrolls = width > box.clientWidth + 1;
     setWide(scrolls ? width : 0);
@@ -255,7 +250,7 @@ export function TableScroll({
           width: table.getBoundingClientRect().width,
           cols,
           height: shown[0].getBoundingClientRect().height,
-          edge: parseFloat(pad.paddingLeft) + cols[0],
+          edge: Number.parseFloat(pad.paddingLeft) + cols[0],
         }
       : null;
     setHead((prev) => (sameLayout(prev, next) ? prev : next));

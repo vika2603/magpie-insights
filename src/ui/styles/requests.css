@@ -221,21 +221,6 @@ a:hover {
   scroll-margin-top: 64px;
 }
 
-/* Live traffic (trace routing decisions and prompt token breakdown) */
-.folder-tag {
-  display: inline-block;
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: bottom;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--pill);
-  color: var(--fg-2);
-  font-family: var(--magpie-code, ui-monospace, Menlo, monospace);
-  font-size: 10.5px;
-}
 .prompt-bar {
   display: flex;
   height: 6px;

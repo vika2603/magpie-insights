@@ -5,7 +5,7 @@ import path from "node:path";
 import { maskKeys } from "../util.ts";
 
 /** What a subagent was started to do, in a few words, and the kind of subagent it is. */
-export interface SubagentTask {
+interface SubagentTask {
   task: string;
   type: string;
 }

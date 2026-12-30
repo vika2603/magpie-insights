@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from "react";
 import type { PendingImage } from "./aiImages";
 
-export interface Draft {
+interface Draft {
   text: string;
   images: PendingImage[];
 }

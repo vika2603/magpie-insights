@@ -67,7 +67,7 @@ export interface ModelToCheck {
   uses: number;
 }
 
-export type CheckState = "waiting" | "running" | "done" | "failed" | "stopped";
+type CheckState = "waiting" | "running" | "done" | "failed" | "stopped";
 
 export type ClientId = "codex" | "claude";
 export const CLIENT_NAMES: Record<ClientId, string> = { codex: "Codex", claude: "Claude Code" };
@@ -195,7 +195,7 @@ export interface ChecksAnswer extends LiveChecks {
 }
 
 /** The card that waits for the reader to confirm that a check's account is paused. */
-export interface PausingAccount {
+interface PausingAccount {
   checkId: string;
   item: AiActionItem;
 }

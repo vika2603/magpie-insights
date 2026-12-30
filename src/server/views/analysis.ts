@@ -110,7 +110,7 @@ export interface AnalysisOptions {
 }
 
 /** The metric's value of a stat; null when it has none (a ratio without data). */
-const metricOf = (s: Stat | undefined, m: Metric): number | null => {
+export const metricOf = (s: Stat | undefined, m: Metric): number | null => {
   const v = s?.[m];
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 };
@@ -484,8 +484,8 @@ export function analysis(
   let limits = all ? { maxRows: ALL_ROWS, maxCols: ALL_COLS } : { maxRows: TOP_ROWS, maxCols: TOP_COLS };
   let maxTimeCols = all ? ALL_COLS : MAX_TIME_COLS;
   if (whole) {
-    limits = { maxRows: Infinity, maxCols: Infinity };
-    maxTimeCols = Infinity;
+    limits = { maxRows: Number.POSITIVE_INFINITY, maxCols: Number.POSITIVE_INFINITY };
+    maxTimeCols = Number.POSITIVE_INFINITY;
   }
   let colDim = asked;
   let p = pivot(rows, rowDim, colDim, { rank, order, latency, ...limits });

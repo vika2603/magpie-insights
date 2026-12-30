@@ -37,7 +37,7 @@ export const SAFE_SETTINGS: ReadonlySet<string> = new Set([
  * gateway records and keeps, update policy, whether redaction is on (never its words), warm-ups and check-ins, and the
  * models magpie uses for its own work.
  */
-export const OPERATIONAL_SETTINGS: ReadonlySet<string> = new Set([
+const OPERATIONAL_SETTINGS: ReadonlySet<string> = new Set([
   "refusalRetries",
   "retryAfterCap",
   "groupFirstToken",

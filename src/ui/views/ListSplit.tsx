@@ -31,7 +31,7 @@ function readKept(): Kept {
   }
 }
 
-export interface ListWidth extends Kept {
+interface ListWidth extends Kept {
   set: (to: Partial<Kept>) => void;
 }
 

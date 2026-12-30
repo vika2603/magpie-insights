@@ -767,7 +767,7 @@ test("changedFrom names the earliest hour changed since a version, or every row 
   const hourOf = (t) => Math.floor(t / HOUR) * HOUR;
   const l = ledgerOf([req(now - 50 * HOUR), req(now - 30 * HOUR), req(now - 3 * HOUR)]);
   const v = l.version;
-  assert.equal(l.changedFrom(v), Infinity);
+  assert.equal(l.changedFrom(v), Number.POSITIVE_INFINITY);
   l.merge([req(now - 2 * HOUR)]);
   assert.equal(l.changedFrom(v), hourOf(now - 2 * HOUR));
   const v2 = l.version;
@@ -776,11 +776,11 @@ test("changedFrom names the earliest hour changed since a version, or every row 
   assert.equal(l.changedFrom(v), hourOf(now - 50 * HOUR));
   const v3 = l.version;
   l.applyKeyNames([{ kind: "key", id: "fp1", label: "Main", provider: "claude" }]);
-  assert.equal(l.changedFrom(v3), -Infinity);
+  assert.equal(l.changedFrom(v3), Number.NEGATIVE_INFINITY);
   const v4 = l.version;
   l.keepDays = 1;
   l.dropExpired(now);
-  assert.equal(l.changedFrom(v4), -Infinity);
+  assert.equal(l.changedFrom(v4), Number.NEGATIVE_INFINITY);
 });
 
 test("each ledger's views cut days by its own magpie's clock, whichever ledger read its clock last", async () => {
@@ -1008,7 +1008,7 @@ test("changedSince tells the hours whose rows were added, updated, dropped or ex
   const morning = { start: at("2026-12-03", 0), end: at("2026-12-03", 12) };
   const noon = { start: at("2026-12-03", 12), end: at("2026-12-03", 13) };
   const yesterday = { start: at("2026-12-02", 0), end: at("2026-12-03", 0) };
-  const everything = { start: -Infinity, end: Infinity };
+  const everything = { start: Number.NEGATIVE_INFINITY, end: Number.POSITIVE_INFINITY };
 
   let v = l.version;
   l.merge([req(at("2026-12-03", 10, 30))]);

@@ -117,7 +117,7 @@ export function sendableLimit({ since: _, ...l }: StoredLimit): StoredLimit {
  * A key as magpie's management API lists it. magpie leaves out every field that is empty, so a missing cap is none,
  * a missing list allows everything and a missing switch is off.
  */
-export interface KeyRecord extends Omit<GatewayKeyRecord, "limit" | "moreLimits"> {
+interface KeyRecord extends Omit<GatewayKeyRecord, "limit" | "moreLimits"> {
   limit?: StoredLimit | null;
   moreLimits?: StoredLimit[] | null;
   maxSessions?: number | null;
@@ -138,14 +138,14 @@ async function freshRead<T>(magpie: Reads, path: string): Promise<T | null> {
 }
 
 /** The keys as magpie has them now; null without an admin key or when the read fails. */
-export async function freshKeys(magpie: Reads & { hasAdmin: boolean }): Promise<KeyRecord[] | null> {
+async function freshKeys(magpie: Reads & { hasAdmin: boolean }): Promise<KeyRecord[] | null> {
   if (!magpie.hasAdmin) return null;
   const res = await freshRead<GatewayKeysResponse>(magpie, "gateway-keys");
   return Array.isArray(res?.keys) ? (res.keys as KeyRecord[]) : null;
 }
 
 /** How the values before a change are read: magpie's management API with the admin key, else the local magpie CLI. */
-export interface ReadContext {
+interface ReadContext {
   magpie: Reads & { hasAdmin: boolean; key?: string };
   /** Whether the local magpie CLI can run. */
   cli: boolean;
@@ -202,7 +202,7 @@ export const UNKNOWN_KEY: KeyFacts = {
 };
 
 /** A key's settings from the management API, which leaves out every field that is empty. */
-export function factsOfRecord(k: KeyRecord): KeyFacts {
+function factsOfRecord(k: KeyRecord): KeyFacts {
   let used: GatewayKeyLimit[] = [];
   if (k.usedAll?.length) used = k.usedAll;
   else if (k.used) used = [k.used];
@@ -292,7 +292,7 @@ export async function readKeys(ctx: ReadContext): Promise<ListedKey[] | null> {
 }
 
 /** A routing group as `magpie group <id>` shows it: its name, routing, stickiness, own models and patterns. */
-export interface ShownRoutingGroup {
+interface ShownRoutingGroup {
   id: string;
   name: string;
   routing: string;

@@ -1,6 +1,6 @@
 // Failures & retries: what needs the reader now, then the range's health, its failures by what they mean and whether
 // to act, and the full log, folded. The first box ignores the range and the filters; the rest follow them.
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useState } from "react";
 import type { CauseId } from "../../shared/causes";
 import {
   adviceText,
@@ -41,12 +41,13 @@ import { ANSWERED_BY_OTHER } from "../constants";
 import { fmtAgo, fmtClock, fmtCount, fmtPct, fmtRangeName } from "../format";
 import { type ReviewCalls, reviewCalls } from "../reviewCalls";
 import type { LocalUi, UrlChanges } from "../urlState";
+import { PHONE, useMedia } from "../useMedia";
 import { Told } from "./NeedsStrip";
 
 /** Open items the box lists before "more". */
 const FIRST_ITEMS = 5;
 
-export interface AnomaliesViewProps {
+interface AnomaliesViewProps {
   state: LoadedPage<"anomalies">;
   /** The open cause panel (URL `fo`), a cause id or "". */
   openCause: string;
@@ -97,14 +98,6 @@ export function AnomaliesView({
 }
 
 /* ------------------------------ Shared bits ------------------------------ */
-
-const NARROW = "(max-width: 720px)";
-const watchNarrow = (onChange: () => void) => {
-  const query = window.matchMedia(NARROW);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-};
-const isNarrow = () => window.matchMedia(NARROW).matches;
 
 /** "00:18" for a time today, else "12-04 20:53". */
 function shortStamp(iso: string): string {
@@ -337,7 +330,7 @@ function NowItem({
   calls: ReviewCalls;
   onGo: (changes: UrlChanges) => void;
 }) {
-  const narrow = useSyncExternalStore(watchNarrow, isNarrow, () => false);
+  const narrow = useMedia(PHONE);
   const [open, setOpen] = useState(focus);
   const cause = CAUSES[a.cause];
   const who = attentionWho(a, pageNames());

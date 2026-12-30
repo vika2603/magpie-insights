@@ -118,12 +118,8 @@ function sharedStart(texts: readonly string[]): number {
  * by what follows where they part; tasks the same to the end are numbered.
  */
 export function namesOf(tasks: ReadonlyMap<string, string>): Map<string, string> {
-  const alike = new Map<string, { id: string; name: string; text: string }[]>();
-  for (const [id, text] of tasks) {
-    const name = nameOf(text);
-    const start = name.slice(0, SHOWN_CHARS);
-    if (name) alike.set(start, [...(alike.get(start) ?? []), { id, name, text }]);
-  }
+  const named = [...tasks].map(([id, text]) => ({ id, name: nameOf(text), text })).filter((x) => x.name);
+  const alike = Map.groupBy(named, (x) => x.name.slice(0, SHOWN_CHARS));
   const names = new Map<string, string>();
   const used = new Map<string, number>();
   for (const group of alike.values()) {
@@ -145,7 +141,7 @@ export function namesOf(tasks: ReadonlyMap<string, string>): Map<string, string>
   return names;
 }
 
-export interface NamerOptions {
+interface NamerOptions {
   ledger: () => Ledger;
   magpie: { remote: boolean };
   sessions: MagpieSessions;
@@ -164,7 +160,7 @@ export interface Ids {
   subagents: Iterable<string>;
 }
 
-export interface Namer {
+interface Namer {
   /** Has the ids without a name read; whether any of them is still being read, so that a name may follow shortly. */
   want(ids: Ids): boolean;
   /** Drops every name, as the setting that hides conversations hides what they began with. */
@@ -202,7 +198,7 @@ export function askedName(text: string, max = NAME_CHARS): string {
 }
 
 /** Of sessions that were asked `texts`, those that begin like others, by what follows where they part. */
-export const partedNames = (texts: ReadonlyMap<string, string>): Map<string, string> =>
+const partedNames = (texts: ReadonlyMap<string, string>): Map<string, string> =>
   new Map([...namesOf(texts)].filter(([, name]) => name.startsWith("…")));
 
 /** Where an id's first row is: its time and its session, with the session's agent and gateway key. */

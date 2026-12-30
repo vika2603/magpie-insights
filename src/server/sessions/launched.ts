@@ -33,7 +33,7 @@ export interface Launches {
   idle(): Promise<void>;
 }
 
-export interface LaunchesOptions {
+interface LaunchesOptions {
   ledger: () => Ledger;
   magpie: { remote: boolean };
   showText: () => boolean;

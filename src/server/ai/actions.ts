@@ -16,7 +16,7 @@ import { safeErrorMessage } from "../util.ts";
 import { decide } from "./cards.ts";
 import type { ActionOutcome, AiAction, AiStore, AiThread, CardWait } from "./store.ts";
 
-export interface ResolveActionOptions {
+interface ResolveActionOptions {
   magpie: Magpie;
   /** The usage records, for the impact of a card planned again; none leaves it out. */
   ledger?: Pick<LedgerReader, "rowsFor">;
@@ -30,7 +30,7 @@ export interface ResolveActionOptions {
   bin: string;
 }
 
-export interface ResolveActionResult {
+interface ResolveActionResult {
   thread: AiThreadView | null;
   item: AiActionItem | undefined;
   /**
@@ -116,7 +116,7 @@ function markCanceled(store: AiStore, thread: AiThread, action: AiAction): void 
  * The fields whose value before the change differs between two plans of one card: the value the first showed (a
  * field it left out stayed as its new value) and the one the second read.
  */
-export function staleFields(shown: ActionChange, now: ActionChange): ActionStaleField[] {
+function staleFields(shown: ActionChange, now: ActionChange): ActionStaleField[] {
   const labels = [...new Set([...shown.rows, ...now.rows].map((r) => r.label))];
   const fields = labels.flatMap((label) => {
     const a = shown.rows.find((r) => r.label === label);
@@ -318,7 +318,7 @@ async function execute(
   return noted && !action.undoOf;
 }
 
-export interface ResolveBatchResult {
+interface ResolveBatchResult {
   thread: AiThreadView | null;
   /** The cards the batch covered: those pending when it was asked for. */
   count: number;
@@ -382,7 +382,7 @@ export async function resolveBatchActions({
   };
 }
 
-export type UndoActionOptions = Omit<ResolveActionOptions, "approve">;
+type UndoActionOptions = Omit<ResolveActionOptions, "approve">;
 
 /** The done cards whose undo is being planned, by thread and action id: a second request meanwhile is refused. */
 const undoing = new Set<string>();

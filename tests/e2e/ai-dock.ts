@@ -77,7 +77,12 @@ export function registerAiDockTests(): void {
     await setViewport(1280, 800, false);
     const url = `http://127.0.0.1:${pluginPort}/?view=usage&period=24h&lang=en&theme=light`;
     await goto(url);
-    type Box = { top: number; right: number; bottom: number; left: number };
+    interface Box {
+      top: number;
+      right: number;
+      bottom: number;
+      left: number;
+    }
     const box = (sel: string) =>
       evalIn<Box | null>(`(() => {
         const e = document.querySelector(${JSON.stringify(sel)});

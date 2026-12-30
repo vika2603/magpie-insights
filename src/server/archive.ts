@@ -3,6 +3,7 @@
 // the file, so a request's is looked for among those begun about when it was, by the routing number at a file's start.
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { utcDay } from "../shared/days.ts";
 import type { ContentPart, NoContentReason, RequestContent } from "../shared/requestContent.ts";
 import { answerOf, wordsOf } from "./requestAnswer.ts";
 import { addedTo, messagesOf, outlineOf } from "./requestOutline.ts";
@@ -24,14 +25,12 @@ const BODY_CHARS = 300_000;
 /** Where the archive is, and magpie's settings, which turn it on. */
 export type ArchiveSource = Pick<SessionSources, "archive" | "settingsFile">;
 
-export interface ArchivedRequest {
+interface ArchivedRequest {
   /** magpie's routing number, which all tries of a request share. */
   route: number;
   /** When the try its record is of began, ms. */
   time: number;
 }
-
-const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 /** Files of calls begun from `from` to `to`, those nearest to `near` first. */
 async function filesOf(dir: string, from: number, to: number, near: number): Promise<{ file: string; at: number }[]> {
@@ -143,7 +142,10 @@ export interface ArchivedCall {
   json: unknown;
 }
 
-export type NoCall = { why: NoContentReason; error?: string };
+export interface NoCall {
+  why: NoContentReason;
+  error?: string;
+}
 
 export async function readCall(file: string): Promise<ArchivedCall | NoCall> {
   try {

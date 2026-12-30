@@ -44,7 +44,7 @@ const GO_ON_TASK = `${SYSTEM_NOTICE} The user asks you to continue. Go on with t
  * ends on a question or on results still to be answered, or when such a line is there already.
  */
 export function goOnNotice(messages: readonly ChatMessage[]): string | null {
-  for (const { role, content } of [...messages].reverse()) {
+  for (const { role, content } of messages.toReversed()) {
     if (role !== "user" || typeof content !== "string" || !content.startsWith(SYSTEM_NOTICE)) return null;
     if (content === GO_ON_REPLY || content === GO_ON_TASK) return null;
     if (content === STOPPED_REPLY || content === BROKE_OFF) return GO_ON_REPLY;

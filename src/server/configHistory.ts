@@ -6,8 +6,9 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isRecord, text } from "../shared/json.ts";
 import type { ImpactQuery } from "./tools/impact.ts";
-import { isRecord, maskDeep } from "./util.ts";
+import { maskDeep } from "./util.ts";
 
 export type ConfigSection = "keys" | "accountGroups" | "routingGroups" | "providers" | "settings";
 
@@ -20,7 +21,7 @@ export const CONFIG_SECTIONS: readonly ConfigSection[] = [
 ];
 
 /** One reading of a section: each item by its id, as its fields describe it. */
-export interface ConfigReading {
+interface ConfigReading {
   at: number;
   items: Record<string, ConfigItem>;
 }
@@ -31,11 +32,11 @@ export interface ConfigItem {
 }
 
 /** A field of an item that differs between two readings: a list by what it gained and lost, else before and after. */
-export type FieldChange =
+type FieldChange =
   | { field: string; added: unknown[]; removed: unknown[] }
   | { field: string; before: unknown; after: unknown };
 
-export interface ConfigChange {
+interface ConfigChange {
   section: ConfigSection;
   /** The reading that saw it, and the one before, between which it happened (ms). */
   seenAt: number;
@@ -71,7 +72,6 @@ const MAX_DECISIONS = 200;
 const MAX_AGE_MS = 60 * 24 * 3600_000;
 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
-const text = (v: unknown): string => (typeof v === "string" ? v : "");
 
 /** `v`'s fields of `keys` that are set: an empty list, an empty text, null and undefined are left out. */
 function pick(v: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
@@ -175,7 +175,7 @@ function fieldChanges(a: Record<string, unknown>, b: Record<string, unknown>): F
 }
 
 /** The changes from reading `a` to reading `b` of a section. */
-export function diffReadings(section: ConfigSection, a: ConfigReading, b: ConfigReading): ConfigChange[] {
+function diffReadings(section: ConfigSection, a: ConfigReading, b: ConfigReading): ConfigChange[] {
   const out: ConfigChange[] = [];
   const base = { section, seenAt: b.at, since: a.at };
   for (const [id, item] of Object.entries(b.items)) {
@@ -196,7 +196,7 @@ export class ConfigHistory {
   readonly file: string | null;
   /** The magpie address whose configuration this is; a reading sent to another is not kept. Null takes any. */
   readonly address: string | null;
-  private data: SavedHistory = { version: 2, sections: {}, decisions: [] };
+  private readonly data: SavedHistory = { version: 2, sections: {}, decisions: [] };
 
   constructor(file: string | null, address: string | null = null) {
     this.file = file;

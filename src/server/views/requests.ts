@@ -50,7 +50,7 @@ import type { LiveRoute, RecordRow, RecordsData, RequestsData, ViewContext } fro
 /** How long ago a range may have ended for its newest records to be followed: one up to now ends as it is asked for. */
 const STILL_ON_MS = 60_000;
 
-export interface RequestsOptions {
+interface RequestsOptions {
   /** `sessions`, `questions` or `records`. With none, a filter on one session shows its records, and no such
    * filter the sessions. */
   mode?: string;
@@ -579,7 +579,7 @@ function pickRows(
   return top.slice(skip);
 }
 
-export interface FoundRecords {
+interface FoundRecords {
   sort: RecordSort;
   /** Rows that match. */
   total: number;

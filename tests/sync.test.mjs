@@ -29,7 +29,8 @@ const at = (day, hh = 12, mm = 0, ss = 0) =>
 const dayOf = (row) => localDate(0, Date.parse(row.t));
 
 /** When a range with minute ends ends, ms; -Infinity for other periods. */
-const rangeEnd = (period) => (/T\d{2}:\d{2}$/.test(period) ? new Date(period.split("..")[1]).getTime() : -Infinity);
+const rangeEnd = (period) =>
+  /T\d{2}:\d{2}$/.test(period) ? new Date(period.split("..")[1]).getTime() : Number.NEGATIVE_INFINITY;
 
 /**
  * The totals magpie gives a page and each point of its series: requests, of them the canceled and

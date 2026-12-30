@@ -807,12 +807,12 @@ export function registerUsageTests(): void {
     clearErrors();
     const now = Date.now();
     ledger.merge(prefixedRows(now));
-    type Ranking = {
+    interface Ranking {
       group: { label: string; names: string[]; on: string | null } | null;
       head: string[];
       order: string | null;
       values: number[];
-    };
+    }
     const ranking = `(() => {
       const box = document.querySelector("#key-tbody").closest(".scroll");
       const shown = (c) => c.getClientRects().length > 0;
@@ -948,7 +948,12 @@ export function registerUsageTests(): void {
     clearErrors();
     const now = Date.now();
     ledger.merge(prefixedRows(now));
-    type Sideways = { head: string[]; first: string; costCut: string[]; loose: string[] };
+    interface Sideways {
+      head: string[];
+      first: string;
+      costCut: string[];
+      loose: string[];
+    }
     // Each shown table but the key ranking: its shown headers, its first row's name cell, the rows whose cost runs
     // past the box at its start, and the rows whose name leaves the box's left edge once it is scrolled to its end.
     const sideways = `(async () => {

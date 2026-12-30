@@ -10,17 +10,17 @@ import type { DashboardPanel } from "./types.ts";
 
 /** Columns of a wide dashboard, which a panel's width counts. */
 export const WIDE_COLUMNS = 12;
-export const MEDIUM_COLUMNS = 6;
+const MEDIUM_COLUMNS = 6;
 /** Row units a panel's height counts at most. */
 export const MAX_HEIGHT = 4;
 /** Dashboard widths, in px, from which the medium and the wide layouts apply. */
-export const MEDIUM_FROM = 520;
-export const WIDE_FROM = 800;
+const MEDIUM_FROM = 520;
+const WIDE_FROM = 800;
 
 export type LayoutMode = "wide" | "medium" | "narrow";
 
 /** A panel as its layout reads it: its kind, width of 12 and height in row units. */
-export interface LayoutPanel {
+interface LayoutPanel {
   kind: string;
   w: number;
   h: number;
@@ -28,7 +28,7 @@ export interface LayoutPanel {
 }
 
 /** Where a panel goes on a grid: its first column and row (from 1), and the columns and rows it spans. */
-export interface Placement {
+interface Placement {
   col: number;
   row: number;
   w: number;

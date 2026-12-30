@@ -1,17 +1,5 @@
 /* Accounts and analysis views: the pieces the shared styles do not cover. */
 
-/* Chips, links and list items are real buttons so the keyboard reaches them; magpie's
-   bridge gives buttons a border and background, removed here. :where() keeps component rules ahead. */
-:where(button.aa-plain) {
-  border: 0;
-  background: none;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  text-align: inherit;
-  cursor: pointer;
-}
-button.aa-plain:focus-visible,
 td.aa-cell:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;

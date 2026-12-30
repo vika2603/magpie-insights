@@ -1,5 +1,5 @@
 import type React from "react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   changeOf,
   flatColumns,
@@ -54,8 +54,9 @@ import { MetricsMenu } from "./MetricsMenu";
 import { TrendLine } from "./TrendLine";
 import { usePinnedColumns } from "./usePinnedColumns";
 import "../styles/analysis.css";
+import { PHONE, useMedia } from "../useMedia";
 
-export interface AnalysisViewProps {
+interface AnalysisViewProps {
   state: LoadedPage<"analysis">;
   share: Share;
   onChangeShare: (share: Share) => void;
@@ -69,15 +70,6 @@ export interface AnalysisViewProps {
 }
 
 type MenuName = "card" | "info" | "metrics";
-
-/** The page's phone layout (phone.css). */
-const PHONE = "(max-width: 720px)";
-const watchPhone = (fn: () => void) => {
-  const q = window.matchMedia(PHONE);
-  q.addEventListener("change", fn);
-  return () => q.removeEventListener("change", fn);
-};
-const isPhone = () => window.matchMedia(PHONE).matches;
 
 export function AnalysisView({
   state,
@@ -97,7 +89,7 @@ export function AnalysisView({
   const split = Boolean(d.colDim);
   const additive = !RATIO_METRICS.includes(m);
   const cmp = d.compare;
-  const phone = useSyncExternalStore(watchPhone, isPhone, () => false);
+  const phone = useMedia(PHONE);
   const mode = shareMode(d, share);
   const mName = t(METRIC_NAMES[m]);
   const timeRows = isTimeDim(d.rowDim);
@@ -159,7 +151,7 @@ export function AnalysisView({
   if ((openId || opened.size || hoverRef.current) && kept.key === orderKey) {
     const at = new Map(kept.ids.map((id, i) => [id, i]));
     const pos = (r: AnalysisRow) => (r.id === OTHER ? Number.POSITIVE_INFINITY : (at.get(r.id) ?? kept.ids.length));
-    rows = [...d.rows].sort((a, b) => pos(a) - pos(b));
+    rows = d.rows.toSorted((a, b) => pos(a) - pos(b));
   }
   orderRef.current = { key: orderKey, ids: rows.map((r) => r.id) };
 

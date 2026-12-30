@@ -249,7 +249,7 @@ async function awaitDecisions(run: TurnRun, wait: CardWait): Promise<boolean> {
  * the turn; CONFIRM_WAIT_MS passed, and the undecided cards stay open; or a confirmed card restarted magpie, which
  * serves the turn's own requests, so no model step follows it.
  */
-export type CardsEnd = "decided" | "stopped" | "expired" | "restarted";
+type CardsEnd = "decided" | "stopped" | "expired" | "restarted";
 
 /** Waits for the user's decisions on the cards of `wait`. Only a wait whose cards are all decided is over. */
 export async function settleCards(run: TurnRun, wait: CardWait): Promise<CardsEnd> {

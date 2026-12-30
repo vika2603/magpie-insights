@@ -1,8 +1,7 @@
 // Keeping a tool's answer within what the model reads well. A long answer slows each later step of the turn, and one
 // cut at a fixed length leaves broken JSON the model cannot read; so an answer is shrunk part by part, and it says what
 // it left out, which the model can ask for with a narrower call.
-
-import { isRecord } from "../util.ts";
+import { isRecord } from "../../shared/json.ts";
 
 /** The most characters of JSON a read tool's answer takes (about 3K tokens), its note on what was left out included. */
 export const RESULT_CHARS = 12_000;
@@ -24,7 +23,7 @@ export interface FitOptions {
 }
 
 /** What an answer that was shrunk says about it, under `cut`. */
-export interface CutNote {
+interface CutNote {
   note: string;
   leftOut: string[];
 }

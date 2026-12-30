@@ -16,13 +16,13 @@ export const AI_IMAGE_MAX_BYTES = 3 * 1024 * 1024;
  * A longer edge is scaled down to this before sending. Models scale larger images down themselves, and Anthropic
  * takes no side over 2000 px once a request holds more than 20 images.
  */
-export const AI_IMAGE_MAX_EDGE = 2000;
+const AI_IMAGE_MAX_EDGE = 2000;
 
 /** Scaling to AI_IMAGE_MAX_EDGE stops short of taking the shorter edge below this, so a tall screenshot stays legible. */
-export const AI_IMAGE_MIN_SHORT_EDGE = 768;
+const AI_IMAGE_MIN_SHORT_EDGE = 768;
 
 /** No side is ever longer than this, the most Anthropic takes, even when the shorter edge then drops below 768 px. */
-export const AI_IMAGE_MAX_SIDE = 8000;
+const AI_IMAGE_MAX_SIDE = 8000;
 
 export const isAiImageType = (type: string): type is AiImageType =>
   (AI_IMAGE_TYPES as readonly string[]).includes(type);

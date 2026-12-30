@@ -23,7 +23,7 @@ import { useTicking } from "../ticker";
 import { reasonAddsTo } from "./actionReason";
 import { CheckIcon, ExpandCaret } from "./Icons";
 
-export interface ActionCardProps {
+interface ActionCardProps {
   item: AiActionItem;
   /** A turn runs: what would start another one (asking the AI, planning an undo) waits for it. */
   running: boolean;

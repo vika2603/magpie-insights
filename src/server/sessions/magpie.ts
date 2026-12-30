@@ -5,6 +5,7 @@
 // the agents the user allowed it to read, so nothing else may be read of a session it does not give.
 import os from "node:os";
 import { t } from "../../shared/i18n.ts";
+import { finite, record, text } from "../../shared/json.ts";
 import type { NoTextReason, SessionPart } from "../../shared/session.ts";
 import type { IndexProgress, SessionPassage } from "../../shared/views.ts";
 import { runMagpieCli } from "../tools/cli.ts";
@@ -33,7 +34,7 @@ export interface MagpieSession {
 }
 
 /** Sessions in which every word was said, each with a passage. */
-export interface SaidResult {
+interface SaidResult {
   hits: Map<string, SessionPassage>;
   /** Whether more sessions have the words than were given. */
   more: boolean;
@@ -101,11 +102,6 @@ const BACK_PARTS = 120;
 const AGENT_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
 
-const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-const text = (v: unknown): string => (typeof v === "string" ? v : "");
-const record = (v: unknown): Record<string, unknown> =>
-  v && typeof v === "object" ? (v as Record<string, unknown>) : {};
-
 function sessionOf(raw: unknown): MagpieSession {
   const s = record(raw);
   return {
@@ -116,11 +112,11 @@ function sessionOf(raw: unknown): MagpieSession {
     first: Date.parse(text(s.start)) || 0,
     last: Date.parse(text(s.last)) || 0,
     models: (Array.isArray(s.models) ? s.models.map(record) : [])
-      .sort((a, b) => num(b.cost) - num(a.cost))
+      .sort((a, b) => finite(b.cost) - finite(a.cost))
       .map((m) => text(m.model))
       .filter(Boolean),
-    tokens: num(s.input) + num(s.output) + num(s.cache_read) + num(s.cache_write),
-    cost: num(s.cost),
+    tokens: finite(s.input) + finite(s.output) + finite(s.cache_read) + finite(s.cache_write),
+    cost: finite(s.cost),
     resume: text(s.resume),
     file: text(s.path).replace(/^~(?=\/)/, os.homedir()),
   };
@@ -157,13 +153,13 @@ const CUT_MARKS = 2;
 function sessionTextOf(data: unknown, whole: boolean): SessionText {
   const j = record(data);
   const tr = record(j.transcript);
-  const from = num(tr.from);
+  const from = finite(tr.from);
   const raw = Array.isArray(tr.parts) ? tr.parts : [];
   const parts: SessionPart[] = [];
   raw.forEach((x, k) => {
     const p = partOf(x, from + k, whole ? FULL_CHARS : PART_CHARS + CUT_MARKS);
     if (!p) return;
-    const left = num(record(x).cut);
+    const left = finite(record(x).cut);
     if (left > 0) {
       p.cut = (p.cut || 0) + left;
       // A long part is cut around the words found in it.
@@ -329,7 +325,7 @@ export function createMagpieSessions({
       const r = await run(args, 16, waitMs + SEARCH_MARGIN_MS);
       if (!r.ok) return r;
       const j = record(r.value);
-      const progress = { done: num(j.indexed), total: num(j.total) };
+      const progress = { done: finite(j.indexed), total: finite(j.total) };
       // Sessions missing from an index magpie had the time to finish are ones it cannot read.
       const ranOut = performance.now() - began >= waitMs;
       const indexing = ranOut && (j.listing === true || progress.done < progress.total);

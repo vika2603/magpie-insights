@@ -24,7 +24,7 @@ export const cellKey = (row: string, col?: string): string => (col === undefined
 export const isOther = (r: AnalysisRow): boolean => ownIdOf(r) === OTHER;
 
 /** A row's name in its dimension. */
-export const rowText = (d: AnalysisData, r: AnalysisRow): string => dimName(rowDimOf(d, r), { ...r, id: ownIdOf(r) });
+const rowText = (d: AnalysisData, r: AnalysisRow): string => dimName(rowDimOf(d, r), { ...r, id: ownIdOf(r) });
 
 /** A row's name after those of the rows over it. */
 export const rowPathText = (d: AnalysisData, r: AnalysisRow): string =>

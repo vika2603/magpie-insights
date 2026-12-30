@@ -156,9 +156,9 @@ export function lastBy(
   // Entries are read whole, by when they end, so no rolled-up day is put back.
   const tb = ledger.rowsFor([]);
   const memo = ledger.memos.get(name) as LastTimes | undefined;
-  const from = memo?.tb === tb ? ledger.changedFrom(memo.version) : -Infinity;
-  if (memo && from === Infinity) return memo.last;
-  const last = memo && from > -Infinity ? memo.last : new Map<string, number>();
+  const from = memo?.tb === tb ? ledger.changedFrom(memo.version) : Number.NEGATIVE_INFINITY;
+  if (memo && from === Number.POSITIVE_INFINITY) return memo.last;
+  const last = memo && from > Number.NEGATIVE_INFINITY ? memo.last : new Map<string, number>();
   const stale: string[] = [];
   for (const [k, t] of last) if (t >= from) stale.push(k);
   for (const k of stale) last.delete(k);
@@ -191,14 +191,14 @@ export function lastBy(
 
 /** Separate episodes among hit times (in any order): hits within HIT_GAP of the previous one continue it. */
 function episodes(times: number[], clock: DayClock): LimitHits {
-  const sorted = [...times].sort((a, b) => a - b);
+  const sorted = times.toSorted((a, b) => a - b);
   let count = 0;
   for (let i = 0; i < sorted.length; i++) if (i === 0 || sorted[i] - sorted[i - 1] > HIT_GAP) count++;
   return { count, last: sorted.length ? localStamp(sorted[sorted.length - 1], clock) : null };
 }
 
 /** Times a window's readings reached 0% left after having some left, since `since`. */
-export function exhaustedAt(points: QuotaHistoryPoint[], since: number): number[] {
+function exhaustedAt(points: QuotaHistoryPoint[], since: number): number[] {
   const out: number[] = [];
   let prevLeft = Number.POSITIVE_INFINITY;
   for (const p of cyclePoints(points)) {
@@ -288,7 +288,7 @@ function historyOf(w: QuotaWindow, windows: readonly QuotaWindow[], points: Quot
   const lineReset = Date.parse(points[points.length - 1].resetsAt || "");
   const gap = (x: QuotaWindow) => {
     const d = Math.abs(Date.parse(x.resetsAt || "") - lineReset);
-    return Number.isNaN(d) ? Infinity : d;
+    return Number.isNaN(d) ? Number.POSITIVE_INFINITY : d;
   };
   return twins.reduce((a, b) => (gap(b) < gap(a) ? b : a)) === w ? points : undefined;
 }
@@ -334,7 +334,7 @@ function limitForecast(l: GatewayKeyLimitView, lastDayCost: number, now: number,
 }
 
 /** The magpie answers the states are worked out from; a view reads them before it reads the ledger. */
-export interface AccountReads {
+interface AccountReads {
   /** magpie's quota list (`quotas.data`); an empty one without an answer. */
   quotas: readonly QuotaEntry[];
   /** magpie's account list; null when it is unavailable. */

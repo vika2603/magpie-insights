@@ -11,6 +11,8 @@ export interface PickerItem {
   value: string;
   name: string;
   sub?: string;
+  /** What `sub` is, its tooltip. */
+  subTitle?: string;
   /** Another name the search finds the item by, shown in its tooltip: an account's own name beside its alias. */
   also?: string;
   icon?: React.ReactNode;
@@ -63,6 +65,8 @@ interface PickListProps {
   /** Over its button. */
   above?: boolean;
   className?: string;
+  /** Over the list, of the items the search has found. */
+  bar?: (shown: PickerItem[]) => React.ReactNode;
   /** What an item ends with. */
   itemEnd?: (item: PickerItem) => React.ReactNode;
   /** Under the list. */
@@ -80,6 +84,7 @@ export function PickList({
   reading = false,
   above = false,
   className = "",
+  bar,
   itemEnd,
   children,
 }: PickListProps) {
@@ -153,6 +158,7 @@ export function PickList({
           />
         </div>
       )}
+      {bar?.(shown)}
       <ul className="opts" role="listbox" aria-label={label} aria-multiselectable={multi} tabIndex={-1} ref={listRef}>
         {shown.flatMap((x, i) => [
           x.group && x.group !== shown[i - 1]?.group && (
@@ -174,7 +180,11 @@ export function PickList({
             <span className="name" title={x.also ? `${x.name} · ${x.also}` : x.name}>
               {x.name}
             </span>
-            {x.sub && <span className="n">{x.sub}</span>}
+            {x.sub && (
+              <span className="n" title={x.subTitle}>
+                {x.sub}
+              </span>
+            )}
             {itemEnd?.(x)}
           </li>,
         ])}
@@ -184,4 +194,27 @@ export function PickList({
       {children}
     </div>
   );
+}
+
+/** A list at the button `at`, which closes on Escape, on a press elsewhere and when the window changes its size. */
+export function PickMenu({ at, onClose, ...list }: Omit<PickListProps, "anchor"> & { at: HTMLElement }) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const press = (e: MouseEvent) => {
+      if (!at.contains(e.target as Node)) closeRef.current();
+    };
+    const resize = () => closeRef.current();
+    document.addEventListener("mousedown", press);
+    window.addEventListener("resize", resize);
+    return () => {
+      document.removeEventListener("mousedown", press);
+      window.removeEventListener("resize", resize);
+    };
+  }, [at]);
+  const close = () => {
+    onClose();
+    at.focus({ preventScroll: true });
+  };
+  return <PickList anchor={{ name: "", rect: at.getBoundingClientRect() }} onClose={close} {...list} />;
 }

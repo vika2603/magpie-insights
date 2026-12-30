@@ -33,7 +33,7 @@ const COMPACT_PCT_AGENTS = new Set(["codex", "claude", "grok", "qwen"]);
 const MODEL_REF = /^[A-Za-z0-9*?][A-Za-z0-9._:/*?@+-]*$/;
 
 /** The per-provider routing and limit settings, each read by `magpie provider <setting> <id>`. */
-export const PROVIDER_SETTINGS = [
+const PROVIDER_SETTINGS = [
   "account-cap",
   "pool",
   "account-weight",
@@ -153,7 +153,7 @@ export function parseDisabled(text: string): string[] {
 /* ------------------------------ inspect_provider ------------------------------ */
 
 /** One provider as `magpie provider show <id>` shows it. */
-export interface ShownProvider {
+interface ShownProvider {
   id: string;
   name: string;
   /** Each label's lines in order; a label of several lines appears once per line. */
@@ -211,7 +211,7 @@ export function parseProviderShow(text: string): ShownProvider | null {
 }
 
 /** A setting's lines without the provider's name before each, which every line of a provider-wide setting repeats. */
-export function settingLines(lines: readonly string[], name: string): string[] {
+function settingLines(lines: readonly string[], name: string): string[] {
   const lead = `${name} · `;
   return lines.map((l) => l.trim()).map((l) => (l.startsWith(lead) ? l.slice(lead.length) : l));
 }
@@ -441,7 +441,7 @@ async function providerDetail(
   ]);
 }
 
-export const inspectProvider = defineReadTool({
+const inspectProvider = defineReadTool({
   name: "inspect_provider",
   kind: "read",
   label: msg("Read a provider's state, models and routing settings"),
@@ -478,7 +478,7 @@ export const inspectProvider = defineReadTool({
 /* ------------------------------ inspect_models ------------------------------ */
 
 /** A model of the gateway's /v1/models, in the fields the assistant is given; prices in USD per 1M tokens. */
-export interface CatalogModel {
+interface CatalogModel {
   id: string;
   name?: string;
   context?: number;
@@ -833,7 +833,7 @@ async function inspectModels(args: Record<string, unknown>, ctx: ToolContext): P
   ]);
 }
 
-export const inspectModelsTool = defineReadTool({
+const inspectModelsTool = defineReadTool({
   name: "inspect_models",
   kind: "read",
   label: msg("Read models, prices and context windows"),

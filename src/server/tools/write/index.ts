@@ -57,11 +57,7 @@ export const WRITE_TOOL_SPECS: readonly WriteToolSpec[] = [
 const WRITE_BY_NAME = new Map(WRITE_TOOL_SPECS.map((s) => [s.name, s]));
 
 /** Validates a write tool call into a pending action for the user to confirm; nothing runs yet. */
-export async function planWriteAction(
-  name: string,
-  args: ToolArgs = {},
-  ctx: WritePlanContext,
-): Promise<PendingActionPlan> {
+export async function planWriteAction(name: string, args: ToolArgs, ctx: WritePlanContext): Promise<PendingActionPlan> {
   const spec = WRITE_BY_NAME.get(name);
   if (!spec) throw new Error(`Unknown write tool: ${name}`);
   const route = writeRoute(ctx);

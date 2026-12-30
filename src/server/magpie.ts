@@ -261,7 +261,7 @@ export interface GatewayKeysResponse {
   accountNames?: Record<string, string>;
 }
 
-export interface AccountGroup {
+interface AccountGroup {
   id: string;
   name: string;
   /** Account references of the group's members. */
@@ -273,7 +273,7 @@ export interface AccountGroupsResponse {
 }
 
 /** An account considered by a routing decision. */
-export interface TraceCandidate {
+interface TraceCandidate {
   provider?: string;
   id?: string;
   who?: string;
@@ -285,7 +285,7 @@ export interface TraceCandidate {
   heldBy?: string;
 }
 
-export interface TracePromptPart {
+interface TracePromptPart {
   kind?: string;
   tokens?: number;
   items?: { name?: string; tokens?: number }[];
@@ -326,7 +326,7 @@ export interface TraceResponse {
 }
 
 /** A request running now, as /v1/magpie/concurrency lists it. */
-export interface ActiveRequest {
+interface ActiveRequest {
   id?: number;
   agent?: string;
   model?: string;
@@ -348,7 +348,7 @@ export interface ConcurrencySlot {
   limit?: number;
 }
 
-export interface ConcurrencyResponse {
+interface ConcurrencyResponse {
   active?: ActiveRequest[] | null;
   /** By `provider#account`, the account named by its id. */
   data?: Record<string, ConcurrencySlot> | null;
@@ -360,7 +360,7 @@ export interface ConcurrencyResponse {
 }
 
 /** A session's latest route (/v1/magpie/route?session=). */
-export interface SessionRoute {
+interface SessionRoute {
   id?: number;
   time?: string;
   /** The model or routing group the agent asked for, and the effort. */
@@ -373,7 +373,7 @@ export interface SessionRoute {
   done?: boolean;
 }
 
-export interface SessionRouteResponse {
+interface SessionRouteResponse {
   route?: SessionRoute | null;
   session?: string;
 }
@@ -400,7 +400,7 @@ export interface RouteRecord {
 }
 
 /** A running route of /v1/magpie/route-events/snapshot. */
-export interface RouteEvent {
+interface RouteEvent {
   id?: string;
   time?: string;
   agent?: string;
@@ -413,7 +413,7 @@ export interface RouteEvent {
   ttft_ms?: number;
 }
 
-export interface RouteEventsSnapshot {
+interface RouteEventsSnapshot {
   active?: number;
   routes?: RouteEvent[] | null;
 }
@@ -446,7 +446,7 @@ const positive = (v: unknown): number => (typeof v === "number" && Number.isFini
  * `context_length` or `max_input_tokens`, the reply limit as `max_output_tokens` (`max_tokens` in Anthropic's shape),
  * and the efforts as the flat `reasoning_levels` or the objects of `supported_reasoning_levels`. Null without an id.
  */
-export function modelEntryOf(raw: unknown): ModelEntry | null {
+function modelEntryOf(raw: unknown): ModelEntry | null {
   if (!raw || typeof raw !== "object") return null;
   const m = raw as Record<string, unknown>;
   const id = typeof m.id === "string" ? m.id : "";
@@ -514,7 +514,7 @@ export type ChatMessage =
 /** The service tier that fast mode is asked for by. */
 export const FAST_TIER = "priority";
 
-export interface ChatStreamOptions {
+interface ChatStreamOptions {
   model: string;
   messages: ChatMessage[];
   tools?: ToolDefinition[] | null;
@@ -572,18 +572,13 @@ interface ChatChunk {
 
 /* ------------------------------ Client ------------------------------ */
 
-export interface HttpResult {
+interface HttpResult {
   status: number;
   text: string;
 }
 
-export type HttpGet = (url: string, headers: Record<string, string>, timeoutMs: number) => Promise<HttpResult>;
-export type HttpPost = (
-  url: string,
-  headers: Record<string, string>,
-  body: string,
-  timeoutMs: number,
-) => Promise<HttpResult>;
+type HttpGet = (url: string, headers: Record<string, string>, timeoutMs: number) => Promise<HttpResult>;
+type HttpPost = (url: string, headers: Record<string, string>, body: string, timeoutMs: number) => Promise<HttpResult>;
 
 const httpAgent = new http.Agent({ keepAlive: true, maxSockets: 16 });
 const httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 16 });
@@ -747,7 +742,7 @@ interface CacheEntry {
   refreshing: boolean;
 }
 
-export interface MagpieOptions {
+interface MagpieOptions {
   /** Gateway address; empty for the local gateway (MAGPIE_ADDR of the plugin host). */
   url?: string;
   /**

@@ -49,7 +49,7 @@ const MAX_DELTAS = 24;
 const SETTLED_MS = DAY;
 
 /** The index of the saved copy: what the segments do not hold. */
-export interface StoreIndex {
+interface StoreIndex {
   format: number;
   source: string;
   savedAt: number;
@@ -73,7 +73,7 @@ interface LegacyCopy {
 }
 
 /** Rows of a single-file copy as stored columns, and what its header says. */
-export interface LegacyRows extends Columns {
+interface LegacyRows extends Columns {
   oldest: string;
   missing: string[];
   /** 0 for a format-2 copy, which lacks the fields added since: every day is fetched again. */
@@ -225,14 +225,14 @@ interface SegmentHead {
 const headOf = (buf: Buffer): SegmentHead => JSON.parse(buf.subarray(4, 4 + buf.readUInt32LE(0)).toString("utf8"));
 
 /** Column arrays that decodeSegment fills again for each segment, by field. */
-export type ColumnBuffers = Map<string, Uint32Array | Float64Array>;
+type ColumnBuffers = Map<string, Uint32Array | Float64Array>;
 
 /**
  * A segment's rows by column; string columns index its string table. With `buffers`, the columns
  * are views of arrays reused by the next segment decoded with them, which spares a restore an array
  * per column and day.
  */
-export function decodeSegment(buf: Buffer, buffers: ColumnBuffers = new Map()): Columns & { stamp: string } {
+function decodeSegment(buf: Buffer, buffers: ColumnBuffers = new Map()): Columns & { stamp: string } {
   const head = headOf(buf);
   const n = head.rows;
   const floats = new Set(head.floats);
@@ -285,7 +285,7 @@ async function writeAtomic(file: string, body: Uint8Array | string): Promise<voi
  * A segment or delta as read: its rows by column, or why it could not be read. A day's deltas follow
  * its segment, in the order written.
  */
-export type SegmentRead = ({ utcDay: number; delta: boolean } & Columns) | { utcDay: number; error: string };
+type SegmentRead = ({ utcDay: number; delta: boolean } & Columns) | { utcDay: number; error: string };
 
 /** A day's saved files: the stamp of its segment and the deltas written after it, in order. */
 interface DayFiles {

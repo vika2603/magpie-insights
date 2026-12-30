@@ -14,7 +14,7 @@ const NAMING_MS = 3000;
 const SHOWN_MS = 15_000;
 
 /** "12 subagents $45.20 (38%)". */
-export const subagentsText = ({ n, cost }: { n: number; cost: number }, total: number): string =>
+const subagentsText = ({ n, cost }: { n: number; cost: number }, total: number): string =>
   t("{n} {n:subagent|subagents} {cost}{share}", {
     n: fmtCount(n),
     cost: fmtMoney(cost),
@@ -25,7 +25,7 @@ export const subagentsText = ({ n, cost }: { n: number; cost: number }, total: n
 export const launchedText = ({ n, cost }: { n: number; cost: number }): string =>
   t("launched {n} {n:session|sessions} {cost}", { n: fmtCount(n), cost: fmtMoney(cost) });
 
-export interface AgentsRead {
+interface AgentsRead {
   got: SessionAgents | null;
   error: string;
 }

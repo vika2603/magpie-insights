@@ -87,7 +87,7 @@ export const READ_TOOLS = namesOf("read");
 export const UI_TOOLS = namesOf("chart");
 export const WRITE_TOOLS = namesOf("write");
 /** The read tools that send what the model writes off this computer, offered only with the webTools setting on. */
-export const WEB_TOOLS: ReadonlySet<string> = new Set(WEB_TOOL_SPECS.map((s) => s.name));
+const WEB_TOOLS: ReadonlySet<string> = new Set(WEB_TOOL_SPECS.map((s) => s.name));
 
 /** Schemas offered to the model; write tools only when this connection may change magpie, web tools only when on. */
 export function getToolSchemas(canWrite: boolean, webTools = false): ToolDefinition[] {
@@ -204,7 +204,7 @@ export function noteSessionHistory(messages: readonly ChatMessage[]): void {
  * of magpie's day clock with their offset, and `now` says when the answer was built. An answer longer than
  * RESULT_CHARS, or the tool's own fit.max, is shrunk and says what it left out (fit.ts).
  */
-export async function executeReadTool(name: string, args: ToolArgs = {}, ctx: ToolContext): Promise<unknown> {
+export async function executeReadTool(name: string, args: ToolArgs, ctx: ToolContext): Promise<unknown> {
   const spec = BY_NAME.get(name);
   if (spec?.kind !== "read") throw new Error(t("Unknown read-only tool: {name}", { name }));
   if (WEB_TOOLS.has(name) && !ctx.webTools) return { error: webToolsOff() };

@@ -19,7 +19,7 @@ export interface Member {
   notServed?: string;
 }
 
-export interface GroupFacts {
+interface GroupFacts {
   id: string;
   members: Member[];
   /** magpie says that none of its members is ready. */
@@ -36,7 +36,7 @@ export interface KeyFacts {
 }
 
 /** What the checks read; a part that could not be read is null, and its checks are left out. */
-export interface ConfigFacts {
+interface ConfigFacts {
   providers: ProviderFacts[] | null;
   groups: GroupFacts[] | null;
   keys: KeyFacts[] | null;
@@ -45,7 +45,7 @@ export interface ConfigFacts {
   models: string[] | null;
 }
 
-export interface ConfigFinding {
+interface ConfigFinding {
   kind: "group" | "agent" | "key" | "provider";
   /** What it is about, as magpie's commands name it. */
   what: string;

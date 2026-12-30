@@ -23,7 +23,7 @@ const SNAPSHOT_CHARS = 1_200;
 const MESSAGE_CHARS = 12_000;
 
 /** Starts the message that holds a summary in a thread's history. */
-export const SUMMARY_MARK = `${SYSTEM_NOTICE} The conversation before this point was compacted`;
+const SUMMARY_MARK = `${SYSTEM_NOTICE} The conversation before this point was compacted`;
 
 const SUMMARY_SYSTEM =
   "You summarise a conversation between a user and Insights' AI assistant, which reads a magpie gateway's usage, quotas, accounts, routing and configuration, and proposes changes that run only once the user confirms them. Your summary replaces the conversation in the assistant's history, so it must let the assistant go on as if it had read all of it. Do not call tools.";
@@ -41,12 +41,12 @@ const SUMMARY_SHORTER = "Write at most 600 words, or 1,000 Chinese characters.";
 type Message = ChatMessage;
 
 /** The part of a history a compaction summarises: messages `start` up to `end`, which starts the kept turns. */
-export interface CompactionPlan {
+interface CompactionPlan {
   start: number;
   end: number;
 }
 
-export interface PlanOptions {
+interface PlanOptions {
   /** Turns kept as they are, the last first; fewer when they take more than half the budget, never fewer than one. */
   keep?: number;
   /** Tool call ids of write calls whose cards are undecided: their turns are kept as they are. */
@@ -164,7 +164,7 @@ export interface Compaction {
   notice: AiNoticeItem;
 }
 
-export interface CompactOptions {
+interface CompactOptions {
   magpie: Pick<Magpie, "chatStream">;
   model: string;
   /** The chat's session (chatSession), so that its summaries count as its own. */

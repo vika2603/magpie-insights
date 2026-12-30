@@ -7,6 +7,7 @@ import type { NeedItem } from "../../shared/hub.ts";
 import { hubWho, needText } from "../../shared/hubText.ts";
 import type { Lang } from "../../shared/i18n.ts";
 import { t } from "../../shared/i18n.ts";
+import { record, records } from "../../shared/json.ts";
 import { type Judgement, VERDICTS, type Verdict } from "../../shared/review.ts";
 import { chatSession } from "../../shared/session.ts";
 import type { AccountRow } from "../../shared/views.ts";
@@ -119,9 +120,7 @@ export function parseJudgements(text: string, items: readonly NeedItem[], at: st
   } catch {
     return out;
   }
-  const list = (parsed as { items?: unknown })?.items;
-  for (const raw of Array.isArray(list) ? list : []) {
-    const entry = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  for (const entry of records(record(parsed).items)) {
     const x = items[Number(entry.n) - 1];
     const what = oneLine(entry.what);
     if (!x || !what || !VERDICTS.includes(entry.verdict as Verdict)) continue;
@@ -130,7 +129,7 @@ export function parseJudgements(text: string, items: readonly NeedItem[], at: st
   return out;
 }
 
-export interface Judged {
+interface Judged {
   byId: Map<string, Judgement>;
   tokens: number;
 }

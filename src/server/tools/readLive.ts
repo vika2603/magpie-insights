@@ -589,7 +589,7 @@ const explainRouting = defineReadTool({
 /* ------------------------------ Log ------------------------------ */
 
 /** A log `magpie log` lists: the app's (and the one before it), or that of `magpie serve` as a service or left running. */
-export interface LogFile {
+interface LogFile {
   path: string;
   source: "app" | "service";
   what: string;
@@ -656,7 +656,7 @@ const TIME_UNITS: Record<string, number> = { m: 60000, h: HOUR, d: 24 * HOUR };
  * A `since` or `until`: <n>m, <n>h or <n>d before now, a date (its midnight), or a date and time, read in this
  * computer's local time unless it carries its offset (as the other tools write times). Throws when it is none of them.
  */
-export function logTimeArg(v: unknown, now = Date.now()): number | null {
+function logTimeArg(v: unknown, now = Date.now()): number | null {
   const s = String(v ?? "").trim();
   if (!s) return null;
   const ago = /^(\d{1,5})\s*([mhd])$/.exec(s);

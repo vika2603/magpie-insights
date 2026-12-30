@@ -6,6 +6,7 @@ import type { DimensionId, Metric } from "./constants.ts";
 import { METRIC_NAMES, OTHER, RATIO_METRICS, TIME_DIMS, tableColumns } from "./constants.ts";
 import { fmtChange, fmtCount, fmtMetric, fmtMsLike } from "./format.ts";
 import { msg, t } from "./i18n.ts";
+import { finite } from "./json.ts";
 import type { AnalysisCauses, AnalysisData, AnalysisRow, PivotHeader } from "./views.ts";
 
 /** Cells as their values, or as their share of their row's or column's total. */
@@ -196,8 +197,6 @@ export function sortFitsPage(d: AnalysisData, change: Partial<SortableTable>): s
 const FOLD_AFTER = 15;
 /** Rows below this share of the ranking's total fold too. */
 const FOLD_SHARE = 0.01;
-
-const finite = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
 /** The metric rows are ranked, and fold, by: the metric, or the cost under a ratio, as the service ranks them. */
 export const rankMetricOf = (m: Metric): Metric => (isAdditive(m) ? m : "cost");

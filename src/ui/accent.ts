@@ -93,7 +93,7 @@ function rgbOf(color: string): Rgb | null {
 /** The text colour on an accent fill: white or near-black, whichever contrasts more, as accentVars picks it. magpie
  * first moves its accent until text reads on it; an accent taken as sent may be a mid tone (#8b5cf6) that neither
  * reaches 4.5:1 on, and gets black. */
-export function accentInk(a: Rgb): string {
+function accentInk(a: Rgb): string {
   const dark = contrast(a, NEAR_BLACK) > contrast(a, WHITE);
   if (contrast(a, dark ? NEAR_BLACK : WHITE) >= 4.5) return dark ? "#14141a" : "#ffffff";
   return "#000000";

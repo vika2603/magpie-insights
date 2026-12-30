@@ -17,6 +17,7 @@ import zlib from "node:zlib";
 import { AI_IMAGE_MAX_BYTES, AI_IMAGE_MAX_COUNT } from "../shared/aiImages.ts";
 import { CARD_MUSIC, DIAGRAMS, TOKEN_FIELD, WRITE_FORMATS } from "../shared/constants.ts";
 import { localeTag, t } from "../shared/i18n.ts";
+import { record } from "../shared/json.ts";
 import { resolveView } from "../shared/params.ts";
 import type { ConfigValues } from "../shared/types.ts";
 import { AiStore, MAX_THREADS } from "./ai/index.ts";
@@ -96,8 +97,7 @@ function readJsonBody(req: http.IncomingMessage, limitBytes = 65536): Promise<Re
       const raw = Buffer.concat(chunks).toString("utf8").trim();
       if (!raw) return resolve({});
       try {
-        const v: unknown = JSON.parse(raw);
-        resolve(v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+        resolve(record(JSON.parse(raw)));
       } catch {
         reject(new Error(badJson));
       }
@@ -302,7 +302,7 @@ function staleSessionPage(q: URLSearchParams): string {
   return `<!doctype html><html lang="${localeTag()}"><head><meta charset="utf-8"><title>${t("Session updated")}</title></head><body style="margin:0;padding:36px 24px;background:${bg};color:${fg};font:14px/1.6 system-ui,sans-serif"><p style="margin:0 0 12px">${t("The plugin service was updated and the current page session token has expired.")}</p><a href="${href}" style="color:#3b82f6;text-decoration:none">${t("Return and refresh Insights")}</a></body></html>`;
 }
 
-export interface ServerOptions {
+interface ServerOptions {
   magpie: Magpie;
   ledger: Ledger;
   port: number;

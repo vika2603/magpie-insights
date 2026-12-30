@@ -1,14 +1,9 @@
 // The Accounts view's texts: times, run-out forecasts, plan terms and key shares as its rows and panels write them.
 import { forecastText } from "../shared/accountState";
-import { pad2 } from "../shared/days";
+import { msOf, pad2 } from "../shared/days";
 import { t } from "../shared/i18n";
 import type { AccountRow, KeyLimitForecast, QuotaPace } from "../shared/views";
 import { fmtClock, fmtUntil } from "./format";
-
-const msOf = (iso: string | null | undefined): number | null => {
-  const v = Date.parse(iso || "");
-  return Number.isFinite(v) ? v : null;
-};
 
 /** "13:40" for a time later today, else "12-07". */
 export function shortTime(iso: string | null | undefined, now: number): string {

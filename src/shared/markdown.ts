@@ -19,7 +19,7 @@ export interface Cell {
   children: Inline[];
 }
 
-export type Align = "left" | "center" | "right" | undefined;
+type Align = "left" | "center" | "right" | undefined;
 
 export interface ListItem {
   /** For an item with a box: whether it is ticked. */

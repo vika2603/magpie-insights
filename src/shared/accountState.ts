@@ -3,11 +3,12 @@
 // and the hub lists what needs the reader by them (shared/needs.ts), so the two always agree.
 import { type AccountNames, accountName as namedAccount } from "./accountNames.ts";
 import { HOUR } from "./constants.ts";
+import { msOf } from "./days.ts";
 import { t } from "./i18n.ts";
 import type { AccountKeyRow, AccountRow, KeyLimitForecast, QuotaPace } from "./views.ts";
 
 /** Errors in the last hour from which an account counts as failing. */
-export const FAILING_ERRORS = 3;
+const FAILING_ERRORS = 3;
 /** Used share of a stopping window from which its account needs attention. */
 export const NEAR_LIMIT_PCT = 80;
 /**
@@ -17,14 +18,9 @@ export const NEAR_LIMIT_PCT = 80;
 export const RUN_OUT_SOON = 24 * HOUR;
 
 /** The fields of an account the rules read. */
-export type AccountFacts = Pick<AccountRow, "state" | "cooldownUntil" | "recentErrors" | "windows" | "attention">;
+type AccountFacts = Pick<AccountRow, "state" | "cooldownUntil" | "recentErrors" | "windows" | "attention">;
 /** The fields of a gateway key the rules read. */
 export type KeyFacts = Pick<AccountKeyRow, "limits">;
-
-const msOf = (iso: string | null | undefined): number | null => {
-  const v = Date.parse(iso || "");
-  return Number.isFinite(v) ? v : null;
-};
 
 export const isInactive = (a: Pick<AccountRow, "state">): boolean => a.state === "disabled" || a.state === "removed";
 export const isCooling = (a: Pick<AccountRow, "cooldownUntil">, now: number): boolean =>
@@ -65,7 +61,8 @@ export function blockingWindow(a: Pick<AccountRow, "windows">, now: number): Quo
   let last: QuotaPace | null = null;
   for (const w of liveStops(a, now)) {
     if (w.used < 100) continue;
-    if (!last || (msOf(w.resetsAt) ?? Infinity) > (msOf(last.resetsAt) ?? Infinity)) last = w;
+    if (!last || (msOf(w.resetsAt) ?? Number.POSITIVE_INFINITY) > (msOf(last.resetsAt) ?? Number.POSITIVE_INFINITY))
+      last = w;
   }
   return last;
 }
@@ -76,14 +73,14 @@ export function blockingWindow(a: Pick<AccountRow, "windows">, now: number): Quo
  */
 export function windowRunOut(w: QuotaPace, now: number): number | null {
   const at = msOf(w.etaAt);
-  if (at === null || w.used >= 100 || now >= (msOf(w.etaUntil) ?? Infinity)) return null;
+  if (at === null || w.used >= 100 || now >= (msOf(w.etaUntil) ?? Number.POSITIVE_INFINITY)) return null;
   return Math.max(at, now);
 }
 
 /** The stopping window forecast to run out first before its reset. */
 export function runOutWindow(a: Pick<AccountRow, "windows">, now: number): QuotaPace | null {
   let first: QuotaPace | null = null;
-  let firstAt = Infinity;
+  let firstAt = Number.POSITIVE_INFINITY;
   for (const w of liveStops(a, now)) {
     const at = windowRunOut(w, now);
     if (at !== null && at < firstAt) {
@@ -164,7 +161,7 @@ export function forecastText(at: number, now: number): string {
 export const capped = (l: KeyLimitForecast): boolean => Boolean(l.costLimit || l.tokenLimit);
 
 /** A limit's used share in percent: of its cost cap, or of its token cap with `tokens`. */
-export function limitPct(l: KeyLimitForecast, tokens = false): number {
+function limitPct(l: KeyLimitForecast, tokens = false): number {
   const cap = (tokens ? l.tokenLimit : l.costLimit) || 0;
   return cap ? Math.round(((tokens ? l.tokens : l.cost) / cap) * 1000) / 10 : 0;
 }

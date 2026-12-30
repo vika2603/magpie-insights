@@ -30,7 +30,7 @@ type IdArray = Uint16Array | Uint32Array;
 const KINDS = [Uint8Array, Uint16Array, Uint32Array, Float64Array] as const;
 
 /** The narrowest kind (index into KINDS) that holds `v` exactly. */
-export function kindFor(v: number): number {
+function kindFor(v: number): number {
   if (v >= 0 && Number.isInteger(v)) {
     if (v <= 0xff) return 0;
     if (v <= 0xffff) return 1;
@@ -51,7 +51,7 @@ function copyInto(a: NumArray, src: ArrayLike<number>, at: number, n: number): v
 }
 
 /** `a` as an array of `kind` (when wider) and `cap` entries, its first `n` values kept. */
-export function resized<T extends NumArray>(a: T, n: number, cap: number, kind = kindOf(a)): T {
+function resized<T extends NumArray>(a: T, n: number, cap: number, kind = kindOf(a)): T {
   const b = new KINDS[Math.max(kind, kindOf(a))](cap) as T;
   b.set(a.subarray(0, Math.min(n, cap)));
   return b;
@@ -291,7 +291,7 @@ export class Rollups {
 }
 
 /** Names of magpie's upstream API keys by provider and fingerprint. */
-export type KeyNames = ReadonlyMap<string, ReadonlyMap<string, string>>;
+type KeyNames = ReadonlyMap<string, ReadonlyMap<string, string>>;
 
 /** Project folder of each session, by session id. */
 export type Folders = ReadonlyMap<string, string>;
@@ -378,7 +378,7 @@ export class RowTable {
   keyNames: KeyNames = new Map();
   /** Project folders of sessions; see folder(). */
   folders: Folders = new Map();
-  private folderOf = (session: string): string => this.folders.get(session) || "";
+  private readonly folderOf = (session: string): string => this.folders.get(session) || "";
   /** Names of sessions and subagents; the ids stand for those without one. */
   titles: Titles = NO_TITLES;
   /** magpie's date and hour per quarter hour: every UTC offset is a multiple of 15 minutes. */
@@ -758,7 +758,7 @@ export class RowTable {
   }
 
   /** Takes a clock and dates the rows with from ≤ t < to again by it. */
-  setClock(c: DayClock, from = -Infinity, to = Infinity): void {
+  setClock(c: DayClock, from = Number.NEGATIVE_INFINITY, to = Number.POSITIVE_INFINITY): void {
     this.clock = c;
     this.slots.clear();
     this.hourKeys = [];

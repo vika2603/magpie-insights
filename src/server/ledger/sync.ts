@@ -526,7 +526,7 @@ export class LedgerSync {
         if (l.stopped) return;
       }
       // Polls wait for the startup load anyway, so every changed day is read now.
-      await this.checkOlderDays([...days, ...l.pending], now, Infinity);
+      await this.checkOlderDays([...days, ...l.pending], now, Number.POSITIVE_INFINITY);
       if (l.stopped) return;
       l.dropExpired(now);
       l.markReady();

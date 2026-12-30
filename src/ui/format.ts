@@ -69,13 +69,6 @@ export function fmtDuration(v: number | null | undefined): string {
   return t("{n}h", { n: (v / 3600000).toFixed(1) });
 }
 
-/** When something began and ended, with the date said once when both are on one day: "12-24 09:24–11:38". */
-export function fmtSpan(from: string, to: string): string {
-  const [a, b] = [fmtClock(from), fmtClock(to)];
-  if (a === b) return a;
-  return a.slice(0, 5) === b.slice(0, 5) ? `${a}–${b.slice(6)}` : `${a} – ${b}`;
-}
-
 export function fmtChartVal(val: number | null | undefined, unit?: string, valueText?: string): string {
   if (valueText) return valueText;
   if (val === null || val === undefined || !Number.isFinite(Number(val))) return "—";
@@ -315,3 +308,6 @@ export function niceStep(raw: number): number {
 
 /** A page of any one view that has its data. */
 export type AnyLoadedPage = { [V in ViewId]: LoadedPage<V> }[ViewId];
+
+/** A length of text: "1.2K characters". */
+export const fmtChars = (n: number): string => t("{n} {n:character|characters}", { n: fmtCompact(n) });

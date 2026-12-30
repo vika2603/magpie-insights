@@ -14,7 +14,7 @@ import {
   SUMMARY_NAME,
   textInput,
 } from "../../shared/session";
-import { fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtMs, fmtTtft } from "../format";
+import { fmtChars, fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtMs, fmtTtft } from "../format";
 import { useFoundWords } from "../foundWords";
 import { AccountName } from "./AccountName";
 import { ArrowRightIcon, ExpandCaret } from "./Icons";
@@ -83,7 +83,7 @@ export const PanelCtx = createContext<Panel>({
 });
 
 /** Whether a fold is open, as the panel keeps it under any of its `keys`; toggling it keeps the new state. */
-export function useKeptOpen(...keys: string[]): [boolean, () => void] {
+function useKeptOpen(...keys: string[]): [boolean, () => void] {
   const { open: openKeys } = useContext(PanelCtx);
   const [open, setOpen] = useState(() => keys.some((k) => openKeys.has(k)));
   const toggle = () => {
@@ -217,11 +217,10 @@ const TOOLS_NAMED = 3;
 
 /** Characters of a part, those not shown among them. */
 const charsOf = (p: SessionPart): number => p.text.length + (p.cut || 0) + (p.gone || 0);
-const charsText = (n: number): string => t("{n} {n:character|characters}", { n: fmtCompact(n) });
 
 /** What stands for a run of rows: how many there are, and what tells most of them. */
 function runLine(run: Run, rows: readonly Row[]): { name: string; line: string } {
-  if (run === "contexts") return { name: t("Context"), line: charsText(rows.reduce((n, r) => n + charsOf(r.part), 0)) };
+  if (run === "contexts") return { name: t("Context"), line: fmtChars(rows.reduce((n, r) => n + charsOf(r.part), 0)) };
   if (run === "subagents")
     return {
       name: t("{n} {n:subagent|subagents}", { n: fmtCount(rows.length) }),
@@ -360,7 +359,7 @@ function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void 
         </div>
       )}
       {put && (
-        <FoldRow kind="context" keyOf={`${row.key}:put`} name={t("Context")} line={charsText(put.length)}>
+        <FoldRow kind="context" keyOf={`${row.key}:put`} name={t("Context")} line={fmtChars(put.length)}>
           <div className="sp-plain">{put}</div>
         </FoldRow>
       )}
@@ -484,7 +483,7 @@ export const PartRow = memo(function PartRow({ row, onLoad }: { row: Row; onLoad
     );
   } else if (p.kind === "thinking") {
     body = (
-      <FoldRow kind="think" keyOf={row.key} name={t("Thinking")} line={charsText(p.text.length + (p.cut || 0))}>
+      <FoldRow kind="think" keyOf={row.key} name={t("Thinking")} line={fmtChars(p.text.length + (p.cut || 0))}>
         <div className="sp-plain">{p.text}</div>
         <PartTail part={p} onLoad={onLoad} />
       </FoldRow>
@@ -501,7 +500,7 @@ export const PartRow = memo(function PartRow({ row, onLoad }: { row: Row; onLoad
         kind="context"
         keyOf={row.key}
         name={name}
-        line={[p.name !== SUMMARY_NAME && p.name, charsText(charsOf(p))].filter(Boolean).join(" · ")}
+        line={[p.name !== SUMMARY_NAME && p.name, fmtChars(charsOf(p))].filter(Boolean).join(" · ")}
       >
         <div className="sp-plain">{p.text}</div>
         <PartTail part={p} onLoad={onLoad} />

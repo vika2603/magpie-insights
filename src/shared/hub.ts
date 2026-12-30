@@ -219,7 +219,7 @@ export interface HubNow {
 }
 
 /** The range's usage, as Usage's figures (UsageData.kpi) count it, without filters. */
-export interface HubUsage {
+interface HubUsage {
   kpi: Pick<Stat, "cost" | "calls" | "tokens" | "hitRate" | "unpriced">;
   /** The previous period's figures; null when the range has none. */
   prev: ({ label: string } & Pick<Stat, "cost" | "calls" | "tokens" | "hitRate">) | null;
@@ -283,7 +283,7 @@ export interface HubFailures {
 }
 
 /** The range's sessions, as Requests counts them, without filters. */
-export interface HubSessions {
+interface HubSessions {
   count: number;
   /** At most 3, the most cost first: its id, its title and project folder ("" unknown), its agent, cost and requests. */
   top: { id: string; title: string; folder: string; agent: string; cost: number; calls: number }[];

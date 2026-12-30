@@ -33,7 +33,7 @@ const early: [string, unknown][] = [];
 let onChunk = (name: string, data: unknown): void => void early.push([name, data]);
 window.__aiEv = (name, data) => onChunk(name, data);
 
-export interface TurnHost {
+interface TurnHost {
   onEvent(event: AiEvent): void;
   /** The service has the conversation no more. */
   onGone(): void;
@@ -43,7 +43,7 @@ export interface TurnHost {
   reload(id: string): void;
 }
 
-export interface TurnFollower {
+interface TurnFollower {
   /** Whether a source is in use, if only being asked for. */
   active(): boolean;
   /** Takes the events the document carries, of the conversation it was loaded with, until the page can fetch. */

@@ -19,7 +19,7 @@ import { QuestionsBrowser } from "./QuestionsBrowser";
 import { NarrowSort, SessionsBy } from "./RequestsBar";
 import { SessionsBrowser } from "./SessionsBrowser";
 
-export interface RequestsViewProps {
+interface RequestsViewProps {
   state: LoadedPage<"requests">;
   /** The session open beside the list, or "", and the time of the request it is opened at. */
   sid: string;

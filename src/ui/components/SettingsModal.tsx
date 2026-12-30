@@ -13,7 +13,7 @@ import {
 import { callMagpie, magpieOrigin } from "../magpieBridge";
 import { call, HttpError, mode } from "../transport";
 import { ChevronIcon } from "./Icons";
-import { PickList } from "./PickList";
+import { PickMenu } from "./PickList";
 import { BrandDot, imeKey } from "./Primitives";
 import { keepTabInside } from "./pop";
 
@@ -59,7 +59,11 @@ const tokenExpired = (e: unknown): boolean => e instanceof HttpError && e.code =
 /** How long magpie takes to start the plugin again after its options change, before the page loads again. */
 const RESTART_WAIT_MS = 4000;
 
-type TestResult = { ok: boolean; checks?: TestChecks; error?: string };
+interface TestResult {
+  ok: boolean;
+  checks?: TestChecks;
+  error?: string;
+}
 
 function testBannerKind(r: TestResult): string {
   if (!r.ok) return "bad";
@@ -91,57 +95,6 @@ function renderTestBody(r: TestResult): React.ReactNode {
         </div>
       )}
     </div>
-  );
-}
-
-/** The models to pick from, the first row picking automatically (""). */
-function ModelPickerMenu({
-  rect,
-  models,
-  current,
-  buttonRef,
-  onPick,
-  onClose,
-}: {
-  rect: DOMRect;
-  models: string[];
-  current: string;
-  buttonRef: React.RefObject<HTMLButtonElement | null>;
-  onPick: (model: string) => void;
-  onClose: () => void;
-}) {
-  const items = useMemo(
-    () => [
-      { value: "", name: t("Auto-select (by available gateway model priority)") },
-      ...models.map((m) => ({ value: m, name: m, icon: <BrandDot name={m} /> })),
-    ],
-    [models],
-  );
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Element;
-      if (!target.closest(".pick-list") && !buttonRef.current?.contains(target)) onClose();
-    };
-    document.addEventListener("mousedown", onDown);
-    window.addEventListener("resize", onClose);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("resize", onClose);
-    };
-  }, [buttonRef, onClose]);
-  return (
-    <PickList
-      anchor={{ name: "model", rect }}
-      label={t("Search model name…")}
-      items={items}
-      isOn={(v) => v === current}
-      onPick={(model) => {
-        onPick(model);
-        onClose();
-      }}
-      onClose={onClose}
-      className="over-dialog"
-    />
   );
 }
 
@@ -181,13 +134,23 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
   const [reviewModel, setReviewModel] = useState("");
 
   /** Which model is being picked: the assistant's, or the automatic review's. */
-  const [picking, setPicking] = useState<"" | "assistant" | "review">("");
-  const [pickerRect, setPickerRect] = useState<DOMRect | null>(null);
+  /** The models to pick from, those set among them; the first row picks automatically. */
+  const modelItems = useMemo(
+    () => [
+      { value: "", name: t("Auto-select (by available gateway model priority)") },
+      ...[...new Set([aiModelInput, reviewModel].filter((m) => m && !models.includes(m))), ...models].map((m) => ({
+        value: m,
+        name: m,
+        icon: <BrandDot name={m} />,
+      })),
+    ],
+    [models, aiModelInput, reviewModel],
+  );
+  /** The model list that is open, at its button. */
+  const [picking, setPicking] = useState<{ which: "assistant" | "review"; at: HTMLElement } | null>(null);
   /** The button the open picker belongs to. */
-  const pickerBtnRef = useRef<HTMLButtonElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
-  const closePicker = useCallback(() => setPicking(""), []);
 
   const [loadError, setLoadError] = useState("");
   const [saveMsg, setSaveMsg] = useState<{ kind: "ok" | "bad"; text: string } | null>(null);
@@ -206,7 +169,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
     setKeyInput("");
     setClearKey(false);
     setShowKey(false);
-    setPicking("");
+    setPicking(null);
 
     if (initCfg) {
       setConfig(initCfg);
@@ -268,19 +231,12 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !imeKey(e)) {
-        if (picking) {
-          e.stopPropagation();
-          setPicking("");
-          pickerBtnRef.current?.focus();
-        } else {
-          onClose();
-        }
-      }
+      // One that closed the model list goes no further.
+      if (e.key === "Escape" && !e.defaultPrevented && !imeKey(e)) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, picking, onClose]);
+  }, [open, onClose]);
 
   // A modal dialog: it takes the focus when it opens, Tab and Shift+Tab go round its own controls, and on closing the
   // focus goes back to what held it, such as the Settings button.
@@ -407,8 +363,6 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
     ? t("It is kept in the plugin's options in magpie.")
     : t("It is kept on this computer, in a file only you can read.");
 
-  const modelOptions = [...models];
-  for (const m of [reviewModel, aiModelInput]) if (m && !modelOptions.includes(m)) modelOptions.unshift(m);
   const effectiveHasKey = clearKey ? Boolean(keyInput.trim()) : Boolean(keyInput.trim() || config?.hasKey);
   const newAddress = config !== null && urlInput.trim().replace(/\/+$/, "") !== config.url;
 
@@ -417,14 +371,12 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
     <button
       id={id}
       type="button"
-      className={`cfg-picker-btn${picking === which ? " open" : ""}`}
+      className={`cfg-picker-btn${picking?.which === which ? " open" : ""}`}
       aria-haspopup="listbox"
-      aria-expanded={picking === which}
+      aria-expanded={picking?.which === which}
       disabled={loading || saving}
       onClick={(e) => {
-        pickerBtnRef.current = e.currentTarget;
-        setPickerRect(e.currentTarget.getBoundingClientRect());
-        setPicking(picking === which ? "" : which);
+        setPicking(picking?.which === which ? null : { which, at: e.currentTarget });
       }}
     >
       {model && <BrandDot name={model} />}
@@ -434,7 +386,7 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
       </span>
     </button>
   );
-  const picked = picking === "review" ? reviewModel : aiModelInput;
+  const picked = picking?.which === "review" ? reviewModel : aiModelInput;
 
   return (
     <div
@@ -737,19 +689,21 @@ export function SettingsModal({ open, initialSettings, models: pageModels, onSav
         </div>
       </form>
 
-      {picking && pickerRect && (
-        <ModelPickerMenu
-          rect={pickerRect}
-          models={modelOptions}
-          current={picked}
-          buttonRef={pickerBtnRef}
+      {picking && (
+        <PickMenu
+          at={picking.at}
+          label={t("Search model name…")}
+          items={modelItems}
+          isOn={(m) => m === picked}
           onPick={(m) => {
-            if (picking === "review") setReviewModel(m);
+            if (picking.which === "review") setReviewModel(m);
             else setAiModelInput(m);
+            setPicking(null);
             // The menu's search field, which held the focus, goes with the menu.
-            pickerBtnRef.current?.focus();
+            picking.at.focus();
           }}
-          onClose={closePicker}
+          onClose={() => setPicking(null)}
+          className="over-dialog"
         />
       )}
     </div>

@@ -110,7 +110,7 @@ export const TREND_METRIC_NAMES: Record<TrendMetric, string> = {
   tokens: msg("Tokens"),
 };
 
-export interface BarStackPart {
+interface BarStackPart {
   id: string;
   slot: number;
   v: number;
@@ -312,7 +312,7 @@ export function BarStackChart({
           const time = s.time || "";
 
           const renderTip = () => {
-            const topParts = [...s.parts].sort((a, b) => b.v - a.v).slice(0, 10);
+            const topParts = s.parts.toSorted((a, b) => b.v - a.v).slice(0, 10);
             return (
               <>
                 <b>{hourly ? fmtClock(time) : time.slice(0, 10)}</b>

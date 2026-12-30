@@ -119,7 +119,7 @@ export interface UrlChangeResult {
   checks?: FingerprintChecks;
 }
 
-export interface OpsOptions {
+interface OpsOptions {
   magpie: Magpie;
   ledger: Ledger;
   /** magpie address shown on the page as the data source; empty for the local magpie. */
@@ -144,13 +144,13 @@ export interface OpsOptions {
 }
 
 /** Query parameters plus, for POST, the JSON body; a body field wins over the parameter of the same name. */
-export interface OpInput {
+interface OpInput {
   q: URLSearchParams;
   body?: Record<string, unknown>;
 }
 
 /** A JSON answer, or an AI thread whose turn the adapter follows until it ends. */
-export type OpResult = { status: number; body: unknown } | { follow: AiThread };
+type OpResult = { status: number; body: unknown } | { follow: AiThread };
 
 export type OpName =
   | "view"
@@ -197,7 +197,7 @@ export type OpName =
   | "ping"
   | "version";
 
-export type Operation = (input: OpInput) => Promise<OpResult>;
+type Operation = (input: OpInput) => Promise<OpResult>;
 
 const str = (v: unknown): string => (v === undefined || v === null ? "" : String(v));
 const arg = ({ q, body }: OpInput, name: string): string => str(body?.[name] ?? q.get(name));
@@ -352,7 +352,7 @@ const FRESH_MS = 3000;
 const FRESH_WAIT_MS = 1500;
 
 /** A view's state as the page gets it, and the HTTP status to send it with: 200, or 5xx when it failed to build. */
-export interface PageAnswer {
+interface PageAnswer {
   body: PageState;
   status: number;
 }

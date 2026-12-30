@@ -121,7 +121,10 @@ function reloadForToken(): void {
   reloadPage();
 }
 
-type CallInit = { body?: unknown; signal?: AbortSignal };
+interface CallInit {
+  body?: unknown;
+  signal?: AbortSignal;
+}
 
 async function request(
   format: string,

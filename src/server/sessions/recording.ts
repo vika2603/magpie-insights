@@ -28,7 +28,7 @@ const KEEP_BYTES = 400_000;
 /** Reads recorded requests, keeping each file open while a page is read. */
 export class LineReader implements AsyncDisposable {
   /** Each file opened once, however many reads ask for it at the same time. */
-  private open = new Map<string, Promise<fsp.FileHandle>>();
+  private readonly open = new Map<string, Promise<fsp.FileHandle>>();
 
   private handle(file: string): Promise<fsp.FileHandle> {
     let opening = this.open.get(file);

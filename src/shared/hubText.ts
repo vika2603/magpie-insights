@@ -4,6 +4,7 @@
 import type { AccountNames } from "./accountNames.ts";
 import { forecastText } from "./accountState.ts";
 import { attentionWho, CAUSES, countsText, itemWhenText } from "./causes.ts";
+import { msOf } from "./days.ts";
 import { fmtClock, fmtCount } from "./format.ts";
 import type { HubEvent, HubFailures, HubScope, NeedItem } from "./hub.ts";
 import { msg, t } from "./i18n.ts";
@@ -13,7 +14,7 @@ export const CHECKUP_PROMPT = msg(
   "Run a full checkup for today: find out what is driving cost spikes, which accounts are nearing their limits or cooling down, which active failures need attention, and whether the configuration points at anything that is off or gone, then give me prioritized recommendations. If anything can be adjusted directly via magpie configuration (such as setting limits on high-usage keys or rebalancing accounts), also prepare the pending actions for me to confirm.",
 );
 
-export interface HubTextOptions {
+interface HubTextOptions {
   names?: AccountNames | null;
   now?: number;
   /** A quota window's name as shown; magpie's own by default. */
@@ -27,10 +28,6 @@ export interface HubTextOptions {
 }
 
 const same = (s: string): string => s;
-const msOf = (iso: string | null | undefined): number | null => {
-  const v = Date.parse(iso || "");
-  return Number.isFinite(v) ? v : null;
-};
 
 /** Who an item or event is about: an account with its provider and alias, a gateway key, a thread or a model. */
 export function hubWho(scope: HubScope, names: AccountNames | null | undefined, model = ""): string {

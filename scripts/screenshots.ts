@@ -55,7 +55,7 @@ function random(seed: number): () => number {
   return () => {
     a = (a + 0x6d2b79f5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
@@ -639,7 +639,10 @@ const OTHER_THREADS = [
   ["Slow first tokens on Gemini", "Why is time to first token higher on Gemini this week?", 2900],
 ] as const;
 
-type Ctx = { magpie: Magpie; ledger: Ledger };
+interface Ctx {
+  magpie: Magpie;
+  ledger: Ledger;
+}
 
 /** The AI threads file: the demo question answered with real tool steps on the ledger, and a few older chats. */
 async function threadsFile(lang: Lang, ctx: Ctx, rows: Row[]): Promise<string> {

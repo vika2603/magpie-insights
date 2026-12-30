@@ -4,7 +4,7 @@ import type { GatewayKeyLimit } from "../magpie.ts";
 import { cliRead, type StoredLimit } from "./change.ts";
 
 /** A key's limits as the CLI shows them, costs to the cent, and what it used toward each. */
-export interface ShownLimits {
+interface ShownLimits {
   limits: StoredLimit[];
   used: GatewayKeyLimit[];
 }

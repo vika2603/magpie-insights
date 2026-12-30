@@ -161,7 +161,7 @@ export async function exchangeAmong(
 }
 
 /** The steps of a file of lines; with `near`, from a little before the first place that has it. */
-export async function* stepsIn(file: string, format: Format, near = ""): AsyncGenerator<Step> {
+async function* stepsIn(file: string, format: Format, near = ""): AsyncGenerator<Step> {
   const needle = Buffer.from(near);
   const kept: Buffer[] = [];
   let found = !near;

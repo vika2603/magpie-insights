@@ -162,7 +162,7 @@ export const shown = (text: string): string =>
 export const imagesDirOf = (file: string): string => `${file.replace(/\.json$/, "")}-images`;
 
 /** Thread ids are 8 hex digits (see `AiStore.create`); anything else from a request is ignored. */
-export function safeThreadId(v: unknown): string {
+function safeThreadId(v: unknown): string {
   const s = String(v ?? "").trim();
   return /^[0-9a-f]{8}$/.test(s) ? s : "";
 }
@@ -182,7 +182,7 @@ export function takePick(thread: AiThread, { model, effort }: ModelPick): void {
 }
 
 /** Whether a confirmed card of the thread runs or waits its turn under "Confirm all". */
-export const runsCard = (thread: AiThread): boolean =>
+const runsCard = (thread: AiThread): boolean =>
   [...thread.actions.values()].some((a) => a.status === "running" || a.status === "queued");
 
 /**
@@ -234,13 +234,13 @@ export class AiStore {
   /** Why the last write failed; empty once one has succeeded. */
   private saveError = "";
   /** Ids of the threads this store has held; the file's other threads were written by another service. */
-  private known = new Set<string>();
+  private readonly known = new Set<string>();
   /** The images of the threads' messages. */
   readonly images: AiImages;
   /** Threads whose images a send is saving, with how many sends are. */
-  private saving = new Map<string, number>();
+  private readonly saving = new Map<string, number>();
   /** Deleted threads restore() can still bring back, in memory only, so a restart makes a delete final. */
-  private deleted = new Map<string, { thread: AiThread; timer: NodeJS.Timeout }>();
+  private readonly deleted = new Map<string, { thread: AiThread; timer: NodeJS.Timeout }>();
   /** Resolves once the images that no thread in the file names at load are removed. */
   readonly swept: Promise<void>;
   /**

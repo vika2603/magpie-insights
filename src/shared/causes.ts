@@ -28,7 +28,7 @@ export type CauseId = (typeof CAUSE_IDS)[number];
 /** Whether a cause asks the reader to fix something, to keep an eye on its rate, or nothing. */
 export type Advice = "fix" | "watch" | "none";
 
-export interface CauseText {
+interface CauseText {
   advice: Advice;
   /** Marked with msg(); pass through t() where shown. */
   label: string;
@@ -273,7 +273,7 @@ export function failingText(
  * Tries handed on to another account, named as tries: one request may hand several on, and "Succeeded on retry"
  * counts the requests.
  */
-export const triesText = (n: number): string => t("{n} {n:try|tries} finished on another account", { n: fmtCount(n) });
+const triesText = (n: number): string => t("{n} {n:try|tries} finished on another account", { n: fmtCount(n) });
 
 /** What an item did: the requests that failed and the tries another account finished, or the requests a key blocked. */
 export function impactText(a: { scope: { kind: "account" | "key" }; failed: number; rescued: number }): string {

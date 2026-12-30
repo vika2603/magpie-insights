@@ -1,110 +1,48 @@
 // The models to check.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ModelToCheck } from "../../shared/fingerprint";
 import { t } from "../../shared/i18n";
 import { PickChip } from "../components/Controls";
-import { CheckIcon, SearchIcon } from "../components/Icons";
-import { MenuPop } from "../components/Menu";
-import { matchItems, useActiveRow } from "../components/PickList";
-import { imeKey } from "../components/Primitives";
+import { PickMenu } from "../components/PickList";
 import { fmtCompact } from "../format";
 
 const CHIPS = 7;
 /** Of the models picked that are not among those, the most shown as chips. */
 const MORE_CHIPS = 3;
 
-function AllModels({
-  models,
+/** Takes in or out every model the search has found. */
+function PickAll({
+  found,
+  all,
   chosen,
-  onPick,
   onSet,
 }: {
-  models: readonly ModelToCheck[];
+  found: readonly string[];
+  all: number;
   chosen: readonly string[];
-  onPick: (model: string) => void;
   onSet: (models: string[]) => void;
 }) {
-  const [query, setQuery] = useState("");
-  const rows = useMemo(
-    () =>
-      matchItems(
-        models.map((m) => ({ name: m.model, uses: m.uses })),
-        query,
-      ),
-    [models, query],
-  );
-  const { active, setActive, listRef, onArrow } = useActiveRow(rows.length, 0);
-  const found = rows.map((x) => x.name);
   return (
-    <>
-      <div className="cfg-picker-search ck-search">
-        <SearchIcon />
-        <input
-          type="search"
-          placeholder={t("Search model name…")}
-          aria-label={t("Search model name…")}
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setActive(0);
-          }}
-          onKeyDown={(e) => {
-            if (imeKey(e.nativeEvent) || onArrow(e)) return;
-            if (e.key === "Enter" && rows[active]) {
-              e.preventDefault();
-              onPick(rows[active].name);
-            }
-          }}
-        />
-      </div>
-      <div className="ck-pick-all">
-        <span className="ck-note">{t("{n}/{all} picked", { n: chosen.length, all: models.length })}</span>
-        <button
-          type="button"
-          className="text"
-          disabled={found.every((m) => chosen.includes(m))}
-          onClick={() => onSet([...new Set([...chosen, ...found])])}
-        >
-          {t("Select all")}
-        </button>
-        <button
-          type="button"
-          className="text"
-          disabled={!found.some((m) => chosen.includes(m))}
-          onClick={() => onSet(chosen.filter((m) => !found.includes(m)))}
-        >
-          {t("Clear")}
-        </button>
-      </div>
-      <ul
-        className="cfg-picker-list ck-all"
-        role="listbox"
-        aria-multiselectable="true"
-        aria-label={t("Model")}
-        ref={listRef}
+    <div className="ck-pick-all">
+      <span className="ck-note">{t("{n}/{all} picked", { n: chosen.length, all })}</span>
+      <button
+        type="button"
+        className="text"
+        disabled={found.every((m) => chosen.includes(m))}
+        onClick={() => onSet([...new Set([...chosen, ...found])])}
       >
-        {rows.map(({ name, uses }, i) => (
-          <li
-            key={name}
-            role="option"
-            aria-selected={chosen.includes(name)}
-            data-i={i}
-            className={i === active ? "cfg-picker-opt sel" : "cfg-picker-opt"}
-            onMouseEnter={() => setActive(i)}
-            onClick={() => onPick(name)}
-          >
-            <span className="menu-tick">{chosen.includes(name) && <CheckIcon />}</span>
-            <span className="label">{name}</span>
-            {uses > 0 && (
-              <span className="ck-uses" title={t("Requests in the last 30 days")}>
-                {fmtCompact(uses)}
-              </span>
-            )}
-          </li>
-        ))}
-        {!rows.length && <li className="cfg-picker-empty">{t("No matching models")}</li>}
-      </ul>
-    </>
+        {t("Select all")}
+      </button>
+      <button
+        type="button"
+        className="text"
+        disabled={!found.some((m) => chosen.includes(m))}
+        onClick={() => onSet(chosen.filter((m) => !found.includes(m)))}
+      >
+        {t("Clear")}
+      </button>
+    </div>
   );
 }
 
@@ -133,6 +71,16 @@ export function CheckModels({
   const top = models.slice(0, CHIPS).map((m) => m.model);
   const chips = [...top, ...chosen.filter((m) => !top.includes(m)).slice(-MORE_CHIPS)];
   const hidden = chosen.some((m) => !chips.includes(m));
+  const items = useMemo(
+    () =>
+      models.map(({ model, uses }) => ({
+        value: model,
+        name: model,
+        sub: uses ? fmtCompact(uses) : "",
+        subTitle: t("Requests in the last 30 days"),
+      })),
+    [models],
+  );
   return (
     <div className="ck-models" role="group" aria-label={t("Model")} ref={stripRef}>
       {chips.map((model) => {
@@ -156,11 +104,22 @@ export function CheckModels({
             : t("All {n}", { n: models.length })}
         </PickChip>
       )}
-      {anchor && (
-        <MenuPop anchor={anchor} label={t("Model")} role="dialog" width={320} onClose={() => setAnchor(null)}>
-          <AllModels models={models} chosen={chosen} onPick={onPick} onSet={onSet} />
-        </MenuPop>
-      )}
+      {anchor &&
+        createPortal(
+          <PickMenu
+            at={anchor}
+            label={t("Search model name…")}
+            items={items}
+            isOn={(m) => chosen.includes(m)}
+            onPick={onPick}
+            onClose={() => setAnchor(null)}
+            multi
+            bar={(shown) => (
+              <PickAll found={shown.map((x) => x.value)} all={models.length} chosen={chosen} onSet={onSet} />
+            )}
+          />,
+          document.body,
+        )}
     </div>
   );
 }

@@ -15,7 +15,7 @@ export type UrlChanges = Record<string, string | number | null | undefined>;
 export { TREND_METRICS, type TrendMetric };
 
 /** Columns the gateway key table sorts by. */
-export const KEY_SORTS = ["cost", "share", "calls", "avgCost", "tokens", "hitRate", "errors"] as const;
+const KEY_SORTS = ["cost", "share", "calls", "avgCost", "tokens", "hitRate", "errors"] as const;
 export type KeySort = (typeof KEY_SORTS)[number];
 
 const oneOf = <T extends string>(list: readonly T[], v: string): v is T => (list as readonly string[]).includes(v);
@@ -155,7 +155,7 @@ const set = (q: URLSearchParams, changes: UrlChanges): void => {
   }
 };
 
-export interface HrefContext {
+interface HrefContext {
   view: string;
   /** Thread of the open dock on a data view, carried along as `coai=1&thread=…`. */
   dock: { open: boolean; thread: string };

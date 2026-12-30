@@ -12,13 +12,13 @@
 // when they may be another's.
 
 /** A recorded request as the join sees it: its time and model, from the index. */
-export interface JoinRecord {
+interface JoinRecord {
   time: number;
   model: string;
 }
 
 /** A ledger row as the join sees it. */
-export interface JoinRow {
+interface JoinRow {
   at: number;
   time: number;
   requested: string;
@@ -41,7 +41,7 @@ export interface RecordFeatures {
 }
 
 /** How long before and after a recorded request its ledger row may be written, in ms. */
-export const JOIN_LEAD_MS = 20;
+const JOIN_LEAD_MS = 20;
 export const JOIN_LAG_MS = 150;
 
 /** The offset of least cost, the median measured, and how fast its cost grows. */
@@ -69,7 +69,7 @@ const ORDER_COST = 1e-6;
  */
 const UNCERTAIN_COST = 1;
 
-export const sameModel = (a: string, b: string): boolean =>
+const sameModel = (a: string, b: string): boolean =>
   Boolean(a && b) && (a === b || a.slice(a.indexOf("/") + 1) === b.slice(b.indexOf("/") + 1));
 
 function pairCost(rec: JoinRecord, f: RecordFeatures | null, row: JoinRow, context: string | undefined): number {
@@ -206,7 +206,7 @@ function uncertainOf(
   return out;
 }
 
-export interface Joined<R> {
+interface Joined<R> {
   /** The ledger row of each recorded request, or null. */
   rows: (R | null)[];
   /** The requests whose row is uncertain: another pairing costs nearly as much. */

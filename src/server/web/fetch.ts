@@ -12,7 +12,7 @@ import zlib from "node:zlib";
 import { blockedAddress } from "./address.ts";
 
 /** The addresses a host name resolves to. */
-export type Resolver = (host: string) => Promise<string[]>;
+type Resolver = (host: string) => Promise<string[]>;
 
 export interface FetchOptions {
   /** DNS by default; tests resolve names to the addresses they need. */
@@ -42,9 +42,9 @@ export interface Fetched {
 /** A read the guard refused, or one that failed: its message says which and why, for the model. */
 export class FetchError extends Error {}
 
-export const FETCH_TIMEOUT_MS = 15_000;
+const FETCH_TIMEOUT_MS = 15_000;
 export const FETCH_MAX_BYTES = 2_000_000;
-export const FETCH_MAX_REDIRECTS = 5;
+const FETCH_MAX_REDIRECTS = 5;
 
 // magpie refuses a request from this computer that carries a browser's User-Agent and names a host not its own, as a
 // web page rebound to it: so a name that a fake-IP proxy (address.ts) resolves to this computer still gets no answer

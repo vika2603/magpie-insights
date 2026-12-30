@@ -41,7 +41,7 @@ interface Call {
   file: string;
 }
 
-export interface SessionStoreOptions {
+interface SessionStoreOptions {
   dir: string;
   /** magpie's request archive. */
   archive: string;

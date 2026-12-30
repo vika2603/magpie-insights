@@ -77,7 +77,7 @@ async function readSessions(
   return out;
 }
 
-export interface QuestionsOptions {
+interface QuestionsOptions {
   sort: string;
   q: string;
   page: number;

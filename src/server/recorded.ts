@@ -4,7 +4,7 @@
 // each text and `keepBytes` of texts in all, so that no line, however long, decides the service's memory; the parts
 // past those are counted and left for later reads. magpie writes a request's input before its output.
 import type fsp from "node:fs/promises";
-import { isRecord } from "./util.ts";
+import { isRecord, text } from "../shared/json.ts";
 
 /** A longer line is read a chunk at a time. */
 export const PARSE_BYTES = 4 << 20;
@@ -71,8 +71,6 @@ export interface ReadOptions {
   keepBytes: number;
 }
 
-const str = (v: unknown): string => (typeof v === "string" ? v : "");
-
 /** A request parsed whole: all its parts with their texts whole. */
 export function recordOf(v: unknown): RawRecord | null {
   if (!isRecord(v)) return null;
@@ -83,22 +81,22 @@ export function recordOf(v: unknown): RawRecord | null {
       index,
       ok: typeof p.text === "string" && typeof p.kind === "string",
       output: index >= input.length,
-      role: str(p.role),
-      kind: str(p.kind),
-      name: str(p.name),
-      model: str(p.model),
-      text: str(p.text),
+      role: text(p.role),
+      kind: text(p.kind),
+      name: text(p.name),
+      model: text(p.model),
+      text: text(p.text),
       left: 0,
       gone: typeof p.cut === "number" && Number.isFinite(p.cut) ? p.cut : 0,
     }),
   );
   return {
-    session: str(v.session),
-    time: str(v.time),
-    model: str(v.model),
+    session: text(v.session),
+    time: text(v.time),
+    model: text(v.model),
     status: typeof v.status === "number" ? v.status : 0,
-    kind: str(v.kind),
-    stop: str(v.stop),
+    kind: text(v.kind),
+    stop: text(v.stop),
     cut: v.cut === true,
     history: typeof v.history === "number" ? v.history : 0,
     parts,

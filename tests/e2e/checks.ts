@@ -85,10 +85,10 @@ export function registerChecksTests(): void {
     const before = await chips();
     assert.ok(!before.includes("qwen4-max"), `${before}`);
     await evalIn(`document.querySelector(".ck-models .pick-chip.menu").click()`);
-    await waitFor(() => evalIn<boolean>(`document.activeElement?.type === "search"`));
+    await waitFor(() => evalIn<boolean>(`document.activeElement?.closest(".pick-list .search") != null`));
     await cdp.send("Input.insertText", { text: "qwen4" }, pageSession);
-    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-all [role=option]").length === 1`));
-    await evalIn(`document.querySelector(".ck-all [role=option]").click()`);
+    await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".pick-list [role=option]").length === 1`));
+    await evalIn(`document.querySelector(".pick-list [role=option]").click()`);
     await waitFor(async () => (await chosen()).length === 2);
     assert.deepEqual(await chips(), [...before, "qwen4-max"]);
     assert.deepEqual(
@@ -186,10 +186,10 @@ export function registerChecksTests(): void {
     try {
       await open();
       await evalIn(`document.querySelector(".ck-models .pick-chip.menu").click()`);
-      await waitFor(() => evalIn<boolean>(`document.activeElement?.type === "search"`));
+      await waitFor(() => evalIn<boolean>(`document.activeElement?.closest(".pick-list .search") != null`));
       await cdp.send("Input.insertText", { text: "swapped" }, pageSession);
-      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".ck-all [role=option]").length === 1`));
-      await evalIn(`document.querySelector(".ck-all [role=option]").click()`);
+      await waitFor(() => evalIn<boolean>(`document.querySelectorAll(".pick-list [role=option]").length === 1`));
+      await evalIn(`document.querySelector(".pick-list [role=option]").click()`);
       await waitFor(async () => (await chosen()).length === 2);
       await evalIn(`document.querySelector('.ck-models [data-model="claude-opus-5.5"]').click()`);
       await waitFor(async () => (await chosen()).join() === "swapped-1");

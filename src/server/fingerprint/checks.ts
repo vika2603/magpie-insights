@@ -157,7 +157,7 @@ function inTurns(checks: readonly Check[]): Check[] {
     turnOf.set(c, n);
     had.set(c.account, n + 1);
   }
-  return [...checks].sort((a, b) => (turnOf.get(a) ?? 0) - (turnOf.get(b) ?? 0));
+  return checks.toSorted((a, b) => (turnOf.get(a) ?? 0) - (turnOf.get(b) ?? 0));
 }
 
 const passing = (e: unknown): boolean => {
@@ -182,7 +182,7 @@ export class FingerprintChecks {
   private readonly signIn: () => string[];
   private readonly gapMs: number;
   private readonly recorded: RecordedOf | undefined;
-  private kept: Kept = { checks: [], references: [], clients: {} };
+  private readonly kept: Kept = { checks: [], references: [], clients: {} };
   private stopper: AbortController | null = null;
   private ending: Promise<void> = Promise.resolve();
   private current: Check[] = [];

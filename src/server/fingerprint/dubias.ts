@@ -47,7 +47,7 @@ export function verdictOf(asked: string, told: string): Verdict {
   return asked === undated(asked) ? "match" : "unsure";
 }
 
-export interface LibraryIndex {
+interface LibraryIndex {
   models: { id: string; nearest_models?: { model: string; distance: number }[] }[];
 }
 

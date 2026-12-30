@@ -58,7 +58,7 @@ const KEPT = ["overview", "agents"] as const;
 const showsOpen = (what: Shows): string => `shows:${what}`;
 const agentOpen = (subagent: string): string => `agent:${subagent}`;
 
-type SessionPanelProps = {
+interface SessionPanelProps {
   id: string;
   /** A subagent of the session: the panel then shows its recorded requests alone, in its session's panel. */
   agent?: string;
@@ -70,7 +70,7 @@ type SessionPanelProps = {
   actions?: SessionActions;
   /** What the conversation scrolls in, for a session of its own. */
   paneRef?: RefObject<HTMLDivElement | null>;
-};
+}
 
 export function SessionPanel({ id, agent = "", place, given, named, actions, paneRef }: SessionPanelProps) {
   const nested = agent !== "";

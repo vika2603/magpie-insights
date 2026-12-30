@@ -22,7 +22,7 @@ const KEY_COLUMNS: Record<string, string> = {
   ACCESS: "access",
 };
 
-export type CliKeys = { keys: Record<string, string>[]; unparsed?: number } | { keys: null; text: string };
+type CliKeys = { keys: Record<string, string>[]; unparsed?: number } | { keys: null; text: string };
 
 /**
  * A listing under a header that starts with ID and NAME, as rows with the columns that `fields` names; null without the
@@ -58,7 +58,7 @@ function tableOf(
  * `magpie gateway-key list` with the key column left out. A listing without its header is returned as its text with no
  * keys, unless it says there are none.
  */
-export function parseGatewayKeys(text: string): CliKeys {
+function parseGatewayKeys(text: string): CliKeys {
   const table = tableOf(text, KEY_COLUMNS);
   if (!table) return /\bno (gateway )?keys\b/i.test(text) ? { keys: [] } : { keys: null, text: text.slice(0, 500) };
   const { rows: keys, unparsed } = table;
@@ -71,7 +71,7 @@ export async function cliGatewayKeys(bin: string): Promise<CliKeys> {
 }
 
 /** An account group and its members, each as the CLI's commands name it. */
-export interface CliAccountGroup {
+interface CliAccountGroup {
   id: string;
   name: string;
   accounts: { cliRef: string }[];
@@ -94,7 +94,7 @@ export interface CliGroupMember {
   notServed?: string;
 }
 
-export interface CliGroup {
+interface CliGroup {
   name: string;
   id: string;
   routing: string;
@@ -138,7 +138,7 @@ export function parseGroups(text: string): { groups: CliGroup[]; notes: string[]
   return { groups, notes };
 }
 
-export interface GroupHead {
+interface GroupHead {
   name: string;
   id: string;
   /** magpie made the group from the providers that serve a model; changing it makes it the user's own. */
@@ -158,7 +158,7 @@ export function parseGroupHead(line: string): GroupHead | null {
   return { name: m[1], id: m[2], found: /\bfound by magpie\b/.test(note), removed: /\bremoved\b/.test(note) };
 }
 
-export interface CliGroupShown {
+interface CliGroupShown {
   name: string;
   id: string;
   found?: boolean;

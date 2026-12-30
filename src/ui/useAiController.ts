@@ -60,7 +60,7 @@ function useLatest<T>(initial: () => T): [value: T, set: (next: T | ((prev: T) =
   return [value, set, ref];
 }
 
-export interface AiHost {
+interface AiHost {
   /** Current page view; "ai" is the full assistant page. */
   view: string;
   /** The page's address with changes, as a navigation target. */

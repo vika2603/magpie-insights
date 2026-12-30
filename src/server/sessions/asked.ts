@@ -4,6 +4,7 @@
 // ones; any other gives none. A file is read once, a chunk at a time, and again only when it changed.
 import type { Stats } from "node:fs";
 import fsp from "node:fs/promises";
+import { type Json, record, records, text } from "../../shared/json.ts";
 import { AGENT_ASK, FILES_HEAD, handedOn } from "../../shared/session.ts";
 import { maskKeys } from "../util.ts";
 import { chunksOf } from "./files.ts";
@@ -47,12 +48,8 @@ export const ASKED_CHARS = 200;
 const KEPT_FILES = 10_000;
 const NEWLINE = 10;
 
-type Json = Record<string, unknown>;
-const record = (v: unknown): Json => (v && typeof v === "object" ? (v as Json) : {});
-const list = (v: unknown): Json[] => (Array.isArray(v) ? v.map(record) : []);
-const text = (v: unknown): string => (typeof v === "string" ? v : "");
 const texts = (v: unknown): string =>
-  list(v)
+  records(v)
     .map((b) => text(b.text))
     .join("\n");
 
@@ -145,7 +142,7 @@ function claudeLine(line: Buffer, out: Outline): void {
   if (j.type !== "assistant" && (j.type !== "user" || j.isMeta)) return;
   const { content } = record(j.message);
   const mine = j.type === "user" && !j.isCompactSummary && !j.isSidechain;
-  for (const b of typeof content === "string" ? [{ type: "text", text: content }] : list(content)) {
+  for (const b of typeof content === "string" ? [{ type: "text", text: content }] : records(content)) {
     const said = claudeSaid(b);
     out.part(said, mine && b.type === "text" && !CLAUDE_WROTE.test(said) ? said : "", j.timestamp);
   }
@@ -171,7 +168,7 @@ function claudeSaid(b: Json): string {
       return "input" in b ? "{}" : "";
     case "tool_result":
       // A tool search's result names tools, and has neither.
-      return Array.isArray(b.content) ? list(b.content).map(claudeSaid).join("\n") : text(b.content);
+      return Array.isArray(b.content) ? records(b.content).map(claudeSaid).join("\n") : text(b.content);
     case "image":
       return "[image]";
     default:
@@ -187,7 +184,7 @@ function codexLine(line: Buffer, out: Outline): void {
   const j = parse(line);
   const p = record(j.payload);
   const mine = p.type === "message" && p.role === "user";
-  const own = mine ? list(p.content).filter((b) => !CODEX_WROTE.test(text(b.text))) : [];
+  const own = mine ? records(p.content).filter((b) => !CODEX_WROTE.test(text(b.text))) : [];
   out.part(codexSaid(p), texts(own), j.timestamp);
 }
 

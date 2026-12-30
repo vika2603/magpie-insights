@@ -10,6 +10,7 @@
 
 import type { DimensionId } from "../shared/constants.ts";
 import { DAY, DIM_NAMES, HOUR, OTHER, SERVED_SAME, SERVED_UNKNOWN } from "../shared/constants.ts";
+import { mondayOf } from "../shared/days.ts";
 import { filterMatcher, servedName } from "../shared/filters.ts";
 import { localeTag, msg, t } from "../shared/i18n.ts";
 import type { FilterState, Stat, TimeWindow } from "../shared/types.ts";
@@ -67,10 +68,9 @@ export const isUsage = (tb: RowTable, i: number): boolean => (tb.flags[i] & (REJ
 /** Whether the row ends a request: usage, and not a try handed on to the next. */
 export const isRequest = (tb: RowTable, i: number): boolean => (tb.flags[i] & (REJECTED | PROBE | HANDED_ON)) === 0;
 
-const endpointOf = (ep: string): string => ep.split(" → ")[0];
+export const endpointOf = (ep: string): string => ep.split(" → ")[0];
 const weekdayText = (day: string): string => String(weekdayOf(day));
 // Monday of the week of a date, for the week dimension.
-const mondayOf = (day: string): string => addDays(day, -weekdayOf(day));
 const HOURS = Array.from({ length: 24 }, (_, h) => pad(h));
 
 const ACCESS: Record<string, string> = {
@@ -893,7 +893,7 @@ export function mergeAcc(a: Acc, b: Acc): void {
   carryCost(a);
 }
 
-export interface PivotRow extends PivotHeader {
+interface PivotRow extends PivotHeader {
   /** Column id (or OTHER) → statistics of the cell; empty cells are absent. */
   cells: Record<string, Stat>;
 }
@@ -920,7 +920,7 @@ export interface PivotOrder {
   desc: boolean;
 }
 
-export interface PivotOptions {
+interface PivotOptions {
   maxRows?: number;
   maxCols?: number;
   /** The columns shown, in place of the top `maxCols`: those of the table these rows go under. */

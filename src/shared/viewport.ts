@@ -84,7 +84,7 @@ export interface ViewportSuggestion {
 }
 
 /** The parts of a page state the snapshot reads; the service passes a view it built, the page its state. */
-export interface ViewportInput {
+interface ViewportInput {
   view: string;
   filter?: FilterState;
   lists?: FilterOptions;
@@ -281,7 +281,7 @@ function usageSnapshot(d: UsageData, { names, filter }: ViewportInput): ViewSnap
   if (split) lines.push(`- ${split}`);
   if (d.buckets.length) {
     const nonZero = d.buckets.filter((b) => (b.cost || 0) > 0 || (b.calls || 0) > 0);
-    const peak = [...nonZero].sort((a, b) => (b.cost || 0) - (a.cost || 0)).slice(0, 5);
+    const peak = nonZero.toSorted((a, b) => (b.cost || 0) - (a.cost || 0)).slice(0, 5);
     if (peak.length) {
       lines.push(
         `\n${

@@ -89,7 +89,7 @@ export function usualMiss(daily: readonly number[], ahead: number): number | nul
     const from = Math.max(0, day - RATE_DAYS);
     const projected = ((upTo[day] - upTo[from]) / (day - from)) * ahead;
     const came = upTo[day + ahead] - upTo[day];
-    if (projected > 0) off.push(came > 0 ? Math.abs(Math.log(came / projected)) : Infinity);
+    if (projected > 0) off.push(came > 0 ? Math.abs(Math.log(came / projected)) : Number.POSITIVE_INFINITY);
   }
   if (off.length < MIN_PAST) return null;
   const miss = Math.exp(quantile(off, 0.5));

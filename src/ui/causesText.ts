@@ -26,7 +26,7 @@ export function moveText(d: AnalysisData, causes: AnalysisCauses): string {
     : t("{metric} fell {size} vs {period}", { metric, size: by, period });
 }
 
-export interface NamedCauses {
+interface NamedCauses {
   /** The largest cause. */
   top: AnalysisCause;
   /** Whether it is a part of the change; else it moved further than the whole, or against it. */

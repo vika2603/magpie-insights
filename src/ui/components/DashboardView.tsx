@@ -28,7 +28,7 @@ import { Card, CardNote, imeKey } from "./Primitives";
 import { keepTabInside } from "./pop";
 
 /** A row unit of a panel's height, which fits a panel of key figures, in px. */
-export const ROW_UNIT = 104;
+const ROW_UNIT = 104;
 
 /**
  * The columns each panel takes on a grid of `cols`, in order: its span, at most `cols`, and the last panel of a row

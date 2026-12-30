@@ -362,9 +362,6 @@ tr.sub .parts {
 td.sess-cell {
   white-space: nowrap;
 }
-td.sess-cell .folder-tag {
-  max-width: min(180px, 14cqw);
-}
 .legend.inline {
   margin-top: 0;
 }

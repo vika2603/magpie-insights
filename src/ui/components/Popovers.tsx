@@ -14,7 +14,7 @@ import { type PickerItem, PickList } from "./PickList";
 import { type PopAnchor, popStyle } from "./pop";
 
 /** An AI model's window and whether it reasons, as its picker row shows them: "1M · reasoning". */
-export function modelFactsText(facts: AiModelFacts | undefined): string | undefined {
+function modelFactsText(facts: AiModelFacts | undefined): string | undefined {
   if (!facts) return undefined;
   const parts = [facts.window ? fmtTokens(facts.window) : "", facts.reasoning ? t("reasoning") : ""].filter(Boolean);
   return parts.length ? parts.join(" · ") : undefined;
@@ -22,7 +22,7 @@ export function modelFactsText(facts: AiModelFacts | undefined): string | undefi
 
 /* ------------------------------ Searchable dropdown picker ------------------------------ */
 
-type PickerPopProps = {
+interface PickerPopProps {
   anchor: PopAnchor;
   state: PageState;
   aiModel: string;
@@ -45,7 +45,7 @@ type PickerPopProps = {
   onPickAiThread?: (tid: string) => void;
   onDeleteThread: (tid: string) => void;
   onSwitchPicker: (nextName: string) => void;
-};
+}
 
 /** A filter dimension gets the multi-select picker; dimensions, metrics, models and threads pick one. */
 export function PickerPop(props: PickerPopProps) {

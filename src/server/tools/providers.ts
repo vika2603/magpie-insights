@@ -134,7 +134,7 @@ async function fromCli(bin: string): Promise<ProviderFacts[] | { error: string }
   );
 }
 
-export interface ProvidersRead {
+interface ProvidersRead {
   providers: ProviderFacts[];
   /** The routes that gave them. */
   source: string;

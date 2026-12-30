@@ -32,7 +32,7 @@ export interface NamedRequest {
 
 export type ExchangeAnswer = { exchange: RequestExchange } | { exchangeWhy: NoExchangeReason };
 
-export interface ExchangeReaderOptions {
+interface ExchangeReaderOptions {
   ledger: () => Ledger;
   magpie: Pick<Magpie, "page" | "remote">;
   /** The session as magpie lists it; undefined when it does not. */

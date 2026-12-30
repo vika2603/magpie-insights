@@ -352,10 +352,10 @@ export function registerOverviewTests(): void {
     await setViewport(1316, 900, false);
     const now = Date.now();
     const look = `lang=en&theme=light&tk=${encodeURIComponent(LIGHT_TK)}`;
-    type Served = {
+    interface Served {
       data: { needs: NeedItem[]; events: HubEvent[]; keys: { bars: { id: string }[] }; spend: HubData["spend"] };
       aiMeta?: { threads: AiThreadSummary[] };
-    };
+    }
     /** Clicks the `i`th of `sel` on the hub opened anew at `q`, and waits for the view it leads to. */
     const follow = async (q: string, sel: string, i: number): Promise<URLSearchParams> => {
       await goto(hubUrl(q));
@@ -732,7 +732,12 @@ export function registerOverviewTests(): void {
     assert.match(magpieStub.lastPainted, /ink wash landscape/);
     assert.doesNotMatch(magpieStub.lastPainted, /\d{2}/);
 
-    type Sent = { method: string; type: string; w: number; h: number };
+    interface Sent {
+      method: string;
+      type: string;
+      w: number;
+      h: number;
+    }
     const sent = async (n: number): Promise<Sent[]> => {
       await waitFor(() => evalIn<boolean>(`window.__images.length >= ${n}`), 15_000);
       return evalIn<Sent[]>(`window.__images`);

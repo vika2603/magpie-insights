@@ -29,7 +29,7 @@ const TOLD_CHARS = 6;
 const PAGE_PARTS = 200;
 const PARTS_BEFORE = 4;
 
-export interface Talk {
+interface Talk {
   id: string;
   /** Its newest request kept. */
   routeId: number;
@@ -74,7 +74,7 @@ function talkIn(messages: readonly Message[]) {
   };
 }
 
-export interface UnnamedTalksOptions {
+interface UnnamedTalksOptions {
   source: ArchiveSource;
   /** Whether requests may be read: magpie runs here and conversation content is shown. */
   readable: () => boolean;

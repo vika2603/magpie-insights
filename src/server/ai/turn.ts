@@ -107,7 +107,7 @@ export function readsAsProgressNote(text: string): boolean {
   return STILL_TO_COME.some((re) => re.test(last));
 }
 
-export interface AgentTurnOptions extends ModelPick {
+interface AgentTurnOptions extends ModelPick {
   magpie: Magpie;
   ledger: Ledger;
   store: AiStore;
@@ -190,7 +190,7 @@ function leaveError(th: AiThread): void {
   th.items.push(line);
 }
 
-export type ContinueOptions = TurnContext & { threadId: string };
+type ContinueOptions = TurnContext & { threadId: string };
 
 /** Whether the user has a card of the thread to decide that the model planned; an undo card is the user's own. */
 const hasOpenCard = (th: AiThread): boolean =>
