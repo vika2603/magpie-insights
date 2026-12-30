@@ -769,6 +769,11 @@ export function registerSessionsTests(): void {
       note: "",
     });
     assert.equal(await evalIn<string>(`document.querySelector(".sp-title").textContent`), "Mend the harbour nets");
+    // The count moves on before the page does, and until that is there no key or button goes further.
+    const counted = (note: RegExp) =>
+      waitFor(
+        async () => note.test((await found()).note) && !(await evalIn(`!!document.querySelector(".sp-convo.leaving")`)),
+      );
 
     // The box opens with the words last found, to be typed over.
     await evalIn(`document.querySelector('.sp-top [aria-label="Find words in the conversation"]').click()`);
@@ -786,26 +791,25 @@ export function registerSessionsTests(): void {
     await findKey();
     await typeIn("wind");
     await press("Enter");
-    await waitFor(async () => /^(\d+) \/ \1$/.test((await found()).note));
+    await counted(/^(\d+) \/ \1$/);
     const last = (await found()).step;
     const many = Number((await found()).note.split(" / ")[1]);
     assert.ok(many > 2, `${many}`);
     await press("Enter");
-    // The count moves on before the page does.
-    await waitFor(async () => (await found()).note === `${many - 1} / ${many}`);
-    await waitFor(async () => ![last, ""].includes((await found()).step));
+    await counted(new RegExp(`^${many - 1} / ${many}$`));
+    assert.notEqual((await found()).step, last);
     for (const at of [many, 1]) {
       await evalIn(`document.querySelector('.sp-find [aria-label="The one after"]').click()`);
-      await waitFor(async () => (await found()).note === `${at} / ${many}`);
-      await waitFor(async () => (await found()).hits === 1);
+      await counted(new RegExp(`^${at} / ${many}$`));
+      assert.equal((await found()).hits, 1);
     }
     // What the tool calls have of the words is a click away.
     await findKey();
     await typeIn("knots");
     await press("Enter");
-    await waitFor(() => evalIn<boolean>(`document.querySelector(".sp-others")?.textContent === "10 in steps"`));
+    await waitFor(() => evalIn<boolean>(`document.querySelector(".sp-others:enabled")?.textContent === "10 in steps"`));
     await evalIn(`document.querySelector(".sp-others").click()`);
-    await waitFor(async () => (await found()).note === "Steps: 10 / 10");
+    await counted(/^Steps: 10 \/ 10$/);
     assert.match((await found()).step, /^Readcat knots\.txt/);
 
     // Esc closes the box, and gives the keys to the conversation; the next Esc closes the session.
