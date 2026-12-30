@@ -1,4 +1,5 @@
 // One session's conversation as the service sends it to the page (format=session, src/server/sessions.ts).
+import type { LossCause } from "./cacheLoss.ts";
 import type { RecordKind } from "./constants.ts";
 
 /**
@@ -39,6 +40,10 @@ export interface SessionPart {
   gone?: number;
   /** `at` of the request in `turns` that this part belongs to, for a recorded request the ledger joins. */
   turn?: number;
+  /** For a tool's call: what it answered, where that is no part of its own. */
+  result?: SessionPart;
+  /** The pictures that came with it, each by the name it is asked for by (format=session-picture). */
+  pictures?: string[];
   /** For a message that is one of the session's questions: its place among them (SessionQuestion.at). */
   question?: number;
   /** For a question sent while the model worked: it stands before the part at `at`, which has that place. */
@@ -111,6 +116,8 @@ export interface SessionTurn {
  */
 export interface SessionHead {
   agent: string;
+  /** The gateway keys its requests came with, the one of most of them first; absent without any. */
+  keys?: { id: string; name: string }[];
   /** The last two names of the folder's path, and the whole path when magpie lists the session. */
   folder: string;
   cwd: string;
@@ -143,10 +150,44 @@ export const SUMMARY_NAME = "compaction";
 
 /** What Claude Code asks or tells the model by itself, in the user's place. */
 export const AGENT_ASK =
-  /^(?:(?:quota|warmup)$|\[SUGGESTION MODE|The user stepped away and is coming back|CRITICAL: Respond with TEXT ONLY|Describe (?:your|the agent's) most recent action|Base directory for this skill:|\(Re-invocation of \/|\[SYSTEM NOTIFICATION|Perform a web search for the query:|Web page content:|\[Image: original)/i;
+  /^(?:(?:quota|warmup)$|\[SUGGESTION MODE|The user stepped away and is coming back|CRITICAL: Respond with TEXT ONLY|You are performing a CONTEXT CHECKPOINT COMPACTION|Describe (?:your|the agent's) most recent action|Base directory for this skill:|\(Re-invocation of \/|\[SYSTEM NOTIFICATION|Perform a web search for the query:|Web page content:|\[Image: original)/i;
 
 /** What Codex's app puts before the words of a message that comes with files: the list of them. */
-export const FILES_HEAD = /^# Files mentioned by the user:[\s\S]*?\n## My request[^\n]*:\s*(?=\S)/;
+export const FILES_HEAD = /^\s*# Files mentioned by the user:[\s\S]*?\n## My request[^\n]*:\s*(?=\S)/;
+
+/** What an agent puts in the user's place around what they said: its instructions and where it runs. */
+export const INSTRUCTIONS =
+  /(?:# AGENTS\.md instructions[^\n]*\s*)?<(system-reminder|tools-used-before-summary|environment_context|user_instructions|skills_instructions|INSTRUCTIONS)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/g;
+
+/** How Claude Code hands on what the user sent while the model worked. */
+const SENT_MEANWHILE =
+  /^\s*The user sent a new message while you were working:\s*([\s\S]*?)(?:\n\s*(?:This is how Claude Code surfaces|IMPORTANT: )[\s\S]*)?$/;
+
+/** A message without the words Claude Code hands it on in. */
+export const handedOn = (text: string): string => SENT_MEANWHILE.exec(text)?.[1].trim() ?? text;
+
+/** The input of a tool that takes a text and no JSON, which magpie's recorder puts in some. */
+const TEXT_INPUT = /^\s*\{\s*"input"\s*:\s*("(?:[^"\\]|\\.)*)("\s*\}\s*$)?/;
+
+/** The text such a tool was given, as far as it was recorded; any other text as it is. */
+export function textInput(text: string): string {
+  const [, start, end] = TEXT_INPUT.exec(text) ?? [];
+  if (!start || (!end && text.trimEnd().endsWith("}"))) return text;
+  try {
+    return JSON.parse(`${start}"`);
+  } catch {
+    return text;
+  }
+}
+
+const KEY_CHARS = 160;
+
+/** What a text is told by where another copy of it may differ in its spaces, its end or what the agent put around it. */
+export const saidKey = (text: string): string =>
+  handedOn(textInput(text))
+    .replace(INSTRUCTIONS, "")
+    .replace(/<\/?image\b[^>]*>|\s+/g, "")
+    .slice(0, KEY_CHARS);
 
 /** Whether an id is of a conversation whose requests name no session (src/server/sessions/unnamed.ts). */
 export const isTalkId = (id: string): boolean => id.startsWith("talk-");
@@ -190,6 +231,8 @@ export interface SessionQuestion {
   t: string;
   /** Its first words; "" where they were not recorded. */
   text: string;
+  /** What the model said first after one whose words were not recorded. */
+  reply?: string;
   /** For a conversation not read from its agent's file: its part, by the part's `ref`, or by its `at` without one. */
   ref?: string;
   cost: number;
@@ -278,7 +321,25 @@ export function termsOf(words: string): string[] {
   return [...new Set(terms)].filter(Boolean);
 }
 
+/** What a session's money bought and how its context went (format=session-overview). */
+export interface SessionOverview {
+  id: string;
+  /**
+   * The context of the main agent's requests, oldest first: the largest of each run of neighbours where there are more
+   * than fit a chart. `lost` is what was paid there to send again what a cache had held.
+   */
+  context: { t: string; tokens: number; lost?: number }[];
+  /** Dollars by what was charged; null where the requests' costs do not tell their prices. */
+  parts: { read: number; written: number; input: number; output: number } | null;
+  /** The models that served it, the costliest first. */
+  models: { model: string; cost: number; requests: number }[];
+  /** What was paid to send again what a cache had held, the costliest cause first. */
+  loss: { cost: number; requests: number; causes: { cause: LossCause; cost: number; requests: number }[] };
+}
+
 /** How far a session has got (format=session-mark): the mark changes once there is more of it to read. */
 export interface SessionMark {
   mark: string;
+  /** Whether a request of it is under way. */
+  atWork?: boolean;
 }

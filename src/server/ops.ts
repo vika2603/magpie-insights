@@ -73,6 +73,7 @@ import { currentNames, loadLookup } from "./lookup.ts";
 import type { AccountRecord, AccountsResponse, MagpieSource } from "./magpie.ts";
 import { ApiError, Magpie, TextError } from "./magpie.ts";
 import { uiBuild } from "./page.ts";
+import { localPicture } from "./pictures.ts";
 import { RecordingIndex } from "./recordings.ts";
 import { reportCard } from "./reportCard.ts";
 import { requestRoute } from "./requestRoute.ts";
@@ -86,8 +87,10 @@ import { UnnamedTalks } from "./sessions/unnamed.ts";
 import { createSessionReader, defaultSessionSources, type SessionSources } from "./sessions.ts";
 import { MAX_PANELS, panelFigures, parsePageQuery, showDashboard } from "./tools/index.ts";
 import { debugFallback, errorCode, localDate, safeErrorMessage } from "./util.ts";
+import { fetchTrace } from "./views/common.ts";
 import { within } from "./views/hub.ts";
 import { buildCopyPacket, dayOptions, filterOptions, filtersOf, parseFilter, viewContext } from "./views/index.ts";
+import { sessionsAtWork } from "./views/requests.ts";
 import { folderName, listSessions } from "./views/sessions.ts";
 import { listedIds, shownIds } from "./views/shown.ts";
 
@@ -155,8 +158,11 @@ export type OpName =
   | "route"
   | "questions"
   | "agents"
+  | "overview"
   | "mark"
   | "losses"
+  | "picture"
+  | "sessionPicture"
   | "card"
   | "words"
   | "art"
@@ -958,13 +964,25 @@ export function createOps(options: OpsOptions): Ops {
     questions: async ({ q }) => readSession.questions(q),
     // What each agent of a session cost.
     agents: async ({ q }) => readSession.agents(q),
+    // What a session was charged for, and how its context went.
+    overview: async ({ q }) => readSession.overview(q),
     // How far an open session has got, which its panel asks for every few seconds.
     mark: async ({ q }) => {
       await ledger.freshen(FRESH_MS, FRESH_WAIT_MS);
-      return readSession.mark(q);
+      const [answer, trace] = await Promise.all([readSession.mark(q), fetchTrace(magpie, ledger)]);
+      if (!("mark" in answer.body)) return answer;
+      return ok({ ...answer.body, atWork: sessionsAtWork(trace).has(q.get("id") || "") });
     },
     // What the range's sessions paid to send again what a cache had held.
     losses: async ({ q }) => ok(await losses(q)),
+
+    sessionPicture: async ({ q }) => readSession.picture(q),
+
+    // A picture on this computer that a conversation names.
+    picture: async ({ q }) => {
+      const url = showText() ? await localPicture(q.get("path") || "") : null;
+      return url ? ok({ url }) : ok({ error: "no such picture" }, 404);
+    },
 
     card: async (input) => {
       if (!ledger.ready) return ok({ error: unread() }, 409);

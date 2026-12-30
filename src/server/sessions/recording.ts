@@ -1,14 +1,14 @@
 // A session's conversation read from magpie's recordings of the gateway's conversations: its recorded requests, each
 // joined to its ledger row (join.ts), paged and with its subagents marked where they began.
 import fsp from "node:fs/promises";
-import type { SessionPart, SessionSubagent, SessionTurn } from "../../shared/session.ts";
+import { type SessionPart, type SessionSubagent, type SessionTurn, SUMMARY_NAME } from "../../shared/session.ts";
 import { JOIN_LAG_MS, joinRecords, type RecordFeatures } from "../join.ts";
 import { type PartShape, type RawPart, type RawRecord, type ReadOptions, readRecord, readStop } from "../recorded.ts";
 import { type LineRef, type RecordingIndex, recordingOn } from "../recordings.ts";
 import { isPutThere } from "../requestOutline.ts";
 import { safeErrorMessage } from "../util.ts";
 import { FULL_CHARS, MASK_MARGIN, PART_CHARS, partOf, str } from "./parts.ts";
-import { type FirstSent, isAside, isReminder, Replays, titledWords } from "./replay.ts";
+import { type FirstSent, isAside, isReminder, isSummingUp, Replays, titledWords } from "./replay.ts";
 import { type LedgerTurn, modelsByCost, sent } from "./turns.ts";
 
 /** Characters of text the recorded requests of a page hold; the one that goes over them is still read. */
@@ -87,6 +87,7 @@ export function recordParts(
   const from = o.from ?? 0;
   const to = o.to ?? Number.POSITIVE_INFINITY;
   const model = str(rec.model, 120);
+  const summary = isSummingUp(rec);
   const out: SessionPart[] = [];
   for (const raw of rec.parts) {
     if (raw.index < from || raw.index >= to || !raw.ok || o.skip?.(raw)) continue;
@@ -96,6 +97,7 @@ export function recordParts(
     if (raw.gone > 0) p.gone = raw.gone;
     // Parts of the output are the model's.
     if (raw.output && !p.model && model) p.model = model;
+    if (summary && raw.output && p.kind === "text") Object.assign(p, { kind: "context", name: SUMMARY_NAME });
     if (turn) p.turn = turn.at;
     out.push(p);
   }
@@ -319,6 +321,8 @@ export interface HeardSession {
   /** The index of the part, by its request, that is the question the request before was made for, sent again. */
   again: ReadonlyMap<number, number>;
   first: FirstSent;
+  /** The model's first words after each question without its own, by the request made for it. */
+  replies?: ReadonlyMap<number, string>;
 }
 
 /** The part that stands for a question the recording has not. */

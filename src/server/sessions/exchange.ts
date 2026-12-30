@@ -18,6 +18,8 @@ export interface Said {
   /** For a message in the user's place that another agent sent: that agent. */
   by?: string;
   text: string;
+  /** The pictures it holds, each in base64 or as an address that holds it; for the service alone. */
+  images?: string[];
 }
 
 export interface Exchange {

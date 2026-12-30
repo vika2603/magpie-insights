@@ -4,7 +4,7 @@
 // ones; any other gives none. A file is read once, a chunk at a time, and again only when it changed.
 import type { Stats } from "node:fs";
 import fsp from "node:fs/promises";
-import { AGENT_ASK, FILES_HEAD } from "../../shared/session.ts";
+import { AGENT_ASK, FILES_HEAD, handedOn } from "../../shared/session.ts";
 import { maskKeys } from "../util.ts";
 import { chunksOf } from "./files.ts";
 
@@ -83,7 +83,7 @@ const HARNESS = /^(?:\[Workflow harness\b[^\n]*\n|The coordinator sent a message
 /** What a message says without what the agent put in it, keys masked; "" when all of it is the agent's. */
 export function askedText(said: string): string {
   const plain = ESCAPED.test(said) ? said.replaceAll("&lt;", "<").replaceAll("&gt;", ">") : said;
-  const own = ownWords(plain).replace(BLOCKS, "").trim().replace(HARNESS, "").replace(FILES_HEAD, "").trim();
+  const own = ownWords(handedOn(plain)).replace(BLOCKS, "").trim().replace(HARNESS, "").replace(FILES_HEAD, "").trim();
   return !own || SENT_ALONE.test(own) || AGENT_ASK.test(own)
     ? ""
     : maskKeys(own.slice(0, 2 * TASK_CHARS)).slice(0, TASK_CHARS);

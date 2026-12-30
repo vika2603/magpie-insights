@@ -304,6 +304,8 @@ export type Folders = ReadonlyMap<string, string>;
 export interface Titles {
   readonly sessions: ReadonlyMap<string, string>;
   readonly subagents: ReadonlyMap<string, string>;
+  /** Names of sessions as they were written, where `sessions` has them cut. */
+  readonly whole?: ReadonlyMap<string, string>;
 }
 export const NO_TITLES: Titles = { sessions: new Map(), subagents: new Map() };
 

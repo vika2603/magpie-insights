@@ -17,8 +17,9 @@ import { isCheck } from "./replay.ts";
 import { readTasks } from "./subagents.ts";
 import { sessionTurns } from "./turns.ts";
 
-/** Characters of a name kept. */
+/** Characters of a name in a list, and of one shown on its own. */
 const NAME_CHARS = 80;
+const WHOLE_CHARS = 600;
 /** Names kept of each kind, the oldest dropped first. */
 const MAX_NAMES = 5000;
 /** Characters of a name a list is sure to show: names that begin alike for so long look the same in it. */
@@ -49,11 +50,13 @@ const TAG = /^<\/?[a-z][\w-]*>$/i;
 /** A line that only says where the work is, as `Repository: /path` does. */
 const PLACE = /^[\p{L}\d ]{1,30}[:：]\s*[`"']?(?:~?\/|[A-Z]:\\)/u;
 
+const cutTo = (name: string, max: number): string => (name.length > max ? `${name.slice(0, max - 1)}…` : name);
+
 /**
  * The first line of a text that says something, without its marks, cut to a name's length; one that only says where the
  * work is only where no other does; "" when none does.
  */
-export function nameOf(text: string): string {
+export function nameOf(text: string, max = NAME_CHARS): string {
   let place = "";
   for (const line of text.split("\n")) {
     const words = line
@@ -62,7 +65,7 @@ export function nameOf(text: string): string {
       .replace(/\s+/g, " ")
       .trim();
     if (!/[\p{L}\p{N}]/u.test(words) || TAG.test(words)) continue;
-    const name = words.length > NAME_CHARS ? `${words.slice(0, NAME_CHARS - 1)}…` : words;
+    const name = cutTo(words, max);
     if (!PLACE.test(words)) return name;
     place ||= name;
   }
@@ -78,9 +81,9 @@ function titleIn(rec: RawRecord): string {
     .trim();
   try {
     const { title } = JSON.parse(said);
-    return typeof title === "string" ? nameOf(maskKeys(title)) : "";
+    return typeof title === "string" ? nameOf(maskKeys(title), WHOLE_CHARS) : "";
   } catch {
-    return nameOf(maskKeys(said));
+    return nameOf(maskKeys(said), WHOLE_CHARS);
   }
 }
 
@@ -187,10 +190,13 @@ const PATH = /(?:~|\/[\w.@-]+)(?:\/[^\s"'`()<>,;:|/]+)+/g;
  * What to call a session by what it was asked first: one given its task in a file by the last of the files, where it was
  * given more than one, as the others are what every session of its kind is given.
  */
-export function askedName(text: string): string {
+export function askedName(text: string, max = NAME_CHARS): string {
   const files = taskFiles(text.split("\n", 1)[0]);
   if (files.length > 1) return files[files.length - 1].replace(/\.\w+$/, "");
-  return nameOf(text.replace(PATH, (p) => p.slice(p.lastIndexOf("/") + 1)));
+  return nameOf(
+    text.replace(PATH, (p) => p.slice(p.lastIndexOf("/") + 1)),
+    max,
+  );
 }
 
 /** Where an id's first row is: its time and its session, with the session's agent and gateway key. */
@@ -230,11 +236,18 @@ export function createNamer(o: NamerOptions): Namer {
   /** What the subagents named by a recording were asked, by id. */
   const tasks = new Map<string, { session: string; text: string }>();
 
+  /** Notes names, those of sessions whole. */
   const publish = (sessions: ReadonlyMap<string, string>, subagents: ReadonlyMap<string, string>): void => {
     if ((!sessions.size && !subagents.size) || !o.showText()) return;
     const merged = (known: ReadonlyMap<string, string>, more: ReadonlyMap<string, string>) =>
       new Map([...known, ...more].slice(-MAX_NAMES));
-    titles = { sessions: merged(titles.sessions, sessions), subagents: merged(titles.subagents, subagents) };
+    const listed = new Map([...sessions].map(([id, name]) => [id, cutTo(name, NAME_CHARS)]));
+    const cut = new Map([...sessions].filter(([, name]) => name.length > NAME_CHARS));
+    titles = {
+      sessions: merged(titles.sessions, listed),
+      subagents: merged(titles.subagents, subagents),
+      whole: merged(titles.whole ?? new Map(), cut),
+    };
     o.ledger().noteTitles(titles);
   };
 
@@ -249,7 +262,7 @@ export function createNamer(o: NamerOptions): Namer {
     const known = await listed();
     const names = new Map<string, string>();
     for (const id of sessions) {
-      const name = nameOf(known.get(id)?.title || o.chatTitle?.(id) || "");
+      const name = nameOf(known.get(id)?.title || o.chatTitle?.(id) || "", WHOLE_CHARS);
       if (name) names.set(id, name);
     }
     const bySession = new Map<string, Set<string>>();
@@ -307,7 +320,7 @@ export function createNamer(o: NamerOptions): Namer {
     const names = new Map<string, string>();
     for (const [id, start] of own) {
       const { title, text, recap } = await recorded(start, "");
-      const name = title || askedName(text) || nameOf(recap);
+      const name = title || askedName(text, WHOLE_CHARS) || nameOf(recap, WHOLE_CHARS);
       if (name) names.set(id, name);
     }
     const touched = new Set<string>();

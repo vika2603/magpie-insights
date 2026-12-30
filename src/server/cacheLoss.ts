@@ -24,7 +24,7 @@ const STILL_SERVES = 10 * MINUTE;
 const PRICED_PER_SESSION = 60;
 const TOP_SESSIONS = 5;
 
-interface Turn extends Charged {
+export interface Turn extends Charged {
   session: string;
   subagent: string;
   agent: string;
@@ -80,7 +80,7 @@ async function turnsOf({ ledger, win, ui }: ViewContext): Promise<Turn[]> {
 }
 
 /** What each model's requests were charged at. */
-function pricesOf(turns: readonly Turn[]): Map<string, Rates[]> {
+export function pricesOf(turns: readonly Turn[]): Map<string, Rates[]> {
   const models = new Map<string, Map<string, Turn[]>>();
   for (const r of turns) {
     if (!(r.cost > 0)) continue;
@@ -143,14 +143,22 @@ class Tally {
   }
 }
 
-export async function cacheLoss(ctx: ViewContext): Promise<CacheLoss> {
-  const turns = await turnsOf(ctx);
-  const prices = pricesOf(turns);
-  const answered = answersOf(turns);
+/** A turn of a conversation with what it was charged at, and what of its context a cache had held and was sent again. */
+export interface Paid {
+  r: Turn;
+  rates: Rates;
+  write: number;
+  /** `again` counts the tokens written once more, `gap` the time since the last answer, ms. */
+  missed?: { cause: LossCause; lost: number; again: number; gap: number };
+}
+
+/** What the counted ones among `turns`, oldest first, paid; `answered` tells whether an account served in a time. */
+export function* paidFor(
+  turns: readonly Turn[],
+  prices: ReadonlyMap<string, Rates[]>,
+  answered: (account: string, from: number, to: number) => boolean,
+): Generator<Paid> {
   const left = new Map<string, Left>();
-  const causes = new Map<LossCause, Tally>();
-  const days = new Map<string, number>();
-  const hour = new Map<string, { saved: number; extra: number }>();
 
   const causeOf = (a: Left, r: Turn): LossCause => {
     if (r.t - a.by.end > a.keeps) return a.keeps < HOUR ? "lapsed5m" : "lapsed1h";
@@ -160,7 +168,6 @@ export async function cacheLoss(ctx: ViewContext): Promise<CacheLoss> {
   };
 
   for (const r of turns) {
-    if (r.counted) days.set(r.day, days.get(r.day) ?? 0);
     if (!r.session || !r.turn) continue;
     const chain = `${r.session}\n${r.subagent}`;
     const a = left.get(chain);
@@ -180,22 +187,13 @@ export async function cacheLoss(ctx: ViewContext): Promise<CacheLoss> {
       // One sent before the last was answered could not read what that one had yet to write.
       const missed = a && r.t >= a.by.end && short >= MIN_SHORT && short >= MIN_SHORT_SHARE * a.cached;
       const again = missed ? Math.min(short, r.written) : 0;
-      let saved = 0;
-      if (a && missed) {
-        const lost = (again * write + short - again) * rates.input - short * rates.read;
-        const cause = causeOf(a, r);
-        const tally = causes.get(cause) ?? new Tally();
-        causes.set(cause, tally);
-        tally.add(r, lost);
-        days.set(r.day, (days.get(r.day) ?? 0) + lost);
-        if (cause === "lapsed5m" && r.t - a.by.end <= HOUR) saved = lost;
-      }
-      if (r.written && write === WRITE_5M) {
-        const h = hour.get(r.agent) ?? { saved: 0, extra: 0 };
-        hour.set(r.agent, h);
-        h.saved += saved;
-        h.extra += (r.written - (saved ? again : 0)) * (WRITE_1H - WRITE_5M) * rates.input;
-      }
+      const lost = (again * write + short - again) * rates.input - short * rates.read;
+      yield {
+        r,
+        rates,
+        write,
+        ...(a && missed ? { missed: { cause: causeOf(a, r), lost, again, gap: r.t - a.by.end } } : {}),
+      };
     }
     left.set(chain, {
       by: r,
@@ -203,6 +201,32 @@ export async function cacheLoss(ctx: ViewContext): Promise<CacheLoss> {
       keeps,
       failed: false,
     });
+  }
+}
+
+export async function cacheLoss(ctx: ViewContext): Promise<CacheLoss> {
+  const turns = await turnsOf(ctx);
+  const causes = new Map<LossCause, Tally>();
+  const days = new Map<string, number>();
+  const hour = new Map<string, { saved: number; extra: number }>();
+  for (const r of turns) if (r.counted) days.set(r.day, 0);
+
+  for (const { r, rates, write, missed } of paidFor(turns, pricesOf(turns), answersOf(turns))) {
+    let saved = 0;
+    if (missed) {
+      const { cause, lost, gap } = missed;
+      const tally = causes.get(cause) ?? new Tally();
+      causes.set(cause, tally);
+      tally.add(r, lost);
+      days.set(r.day, (days.get(r.day) ?? 0) + lost);
+      if (cause === "lapsed5m" && gap <= HOUR) saved = lost;
+    }
+    if (r.written && write === WRITE_5M) {
+      const h = hour.get(r.agent) ?? { saved: 0, extra: 0 };
+      hour.set(r.agent, h);
+      h.saved += saved;
+      h.extra += (r.written - (saved && missed ? missed.again : 0)) * (WRITE_1H - WRITE_5M) * rates.input;
+    }
   }
 
   const table = ctx.ledger.rowsFor([]);

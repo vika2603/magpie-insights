@@ -64,6 +64,7 @@ test("a name is the first line that says something, without its marks and cut to
   assert.equal(nameOf("***\n\n"), "");
   assert.equal(nameOf("x".repeat(200)).length, 80);
   assert.ok(nameOf("x".repeat(200)).endsWith("…"));
+  assert.equal(nameOf("x".repeat(200), 300), "x".repeat(200));
 });
 
 test("a session is called by the file its task is in, a path by its file, and a line that is only a tag by nothing", () => {

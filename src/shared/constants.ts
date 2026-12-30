@@ -383,6 +383,9 @@ export const NOTE_TONES = ["info", "warning", "good"] as const;
 export type NoteTone = (typeof NOTE_TONES)[number];
 
 /** The report card's music, a file named after its piece, so that a browser may keep it. */
+/** The bundle that draws diagrams (src/ui/diagrams.ts), which the page loads when it has one. */
+export const DIAGRAMS = "diagrams.js";
+
 export const CARD_MUSIC = "first-light-particles.mp3";
 
 /** Gateway-key id used for requests made without a gateway key. */

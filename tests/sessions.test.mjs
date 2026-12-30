@@ -988,6 +988,11 @@ test("sessions: a turn whose question the recording lacks is told by the answer 
       ["5.4", "Go on", 2],
     ],
   );
+  // One without words goes by what was answered, though a tool ran first.
+  assert.deepEqual(
+    questions.map((q) => q.reply),
+    [undefined, undefined, "Rowed", undefined],
+  );
   const { parts } = (await read(new URLSearchParams("id=s&src=recording&end=1"))).body;
   assert.deepEqual(
     parts.filter((p) => p.role === "user").map((p) => [p.ref, p.text.slice(0, 14), p.unheard]),

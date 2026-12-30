@@ -596,6 +596,8 @@ export interface SessionRow {
   errors: number | null;
   overheadShare: number | null;
   first: string;
+  /** A request of it is under way, which its figures count once it has ended. */
+  atWork?: true;
   /** Its last activity, through the gateway or not, and magpie's date of it. */
   last: string;
   lastMs: number;

@@ -12,9 +12,10 @@
 import crypto from "node:crypto";
 import type http from "node:http";
 import { createServer as createHttpServer } from "node:http";
+import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { AI_IMAGE_MAX_BYTES, AI_IMAGE_MAX_COUNT } from "../shared/aiImages.ts";
-import { CARD_MUSIC, TOKEN_FIELD, WRITE_FORMATS } from "../shared/constants.ts";
+import { CARD_MUSIC, DIAGRAMS, TOKEN_FIELD, WRITE_FORMATS } from "../shared/constants.ts";
 import { localeTag, t } from "../shared/i18n.ts";
 import { resolveView } from "../shared/params.ts";
 import type { ConfigValues } from "../shared/types.ts";
@@ -66,6 +67,9 @@ function compress(body: string, enc: Encoding, done: (err: Error | null, out: Bu
     zlib.gzip(body, { level: 4 }, done);
   }
 }
+
+/** The bundle that draws diagrams, packed once. */
+let diagramsZipped: Promise<Buffer> | null = null;
 
 const SCRIPT_PATH = /^\/ui\.[0-9a-f]+\.js$/;
 
@@ -123,8 +127,11 @@ const FETCH_OPS: Record<string, OpName> = {
   session: "session",
   "session-questions": "questions",
   "session-agents": "agents",
+  "session-overview": "overview",
   "session-mark": "mark",
   "cache-loss": "losses",
+  "local-picture": "picture",
+  "session-picture": "sessionPicture",
   "report-card": "card",
   "card-words": "words",
   "card-art": "art",
@@ -530,6 +537,23 @@ export function createServer({
           "Cache-Control": "public, max-age=31536000, immutable",
           "Content-Length": bytes.length,
           "X-Content-Type-Options": "nosniff",
+        });
+        res.end(req.method === "HEAD" ? undefined : bytes);
+        return;
+      }
+      if (url.pathname === `/${DIAGRAMS}` && (req.method === "GET" || req.method === "HEAD")) {
+        const zipped = pickEncoding(String(req.headers["accept-encoding"] || "")) !== "";
+        diagramsZipped ??= builtFile(DIAGRAMS).then((b) => promisify(zlib.gzip)(b));
+        const bytes = zipped ? await diagramsZipped : await builtFile(DIAGRAMS);
+        res.writeHead(200, {
+          ...cors,
+          "Content-Type": "text/javascript; charset=utf-8",
+          // Its address names the build.
+          "Cache-Control": "public, max-age=31536000, immutable",
+          ...(zipped ? { "Content-Encoding": "gzip" } : {}),
+          "Content-Length": bytes.length,
+          "X-Content-Type-Options": "nosniff",
+          Vary: "Accept-Encoding",
         });
         res.end(req.method === "HEAD" ? undefined : bytes);
         return;

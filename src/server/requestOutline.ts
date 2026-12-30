@@ -3,7 +3,17 @@
 import type { RequestOutline, SentMessage } from "../shared/requestContent.ts";
 import { type SessionPart, SUMMARY_NAME } from "../shared/session.ts";
 import type { Said } from "./sessions/exchange.ts";
-import { answered, blocks, type Json, laidOut, list, record, responsesItem, text } from "./sessions/exchangeFormats.ts";
+import {
+  blocks,
+  imageOf,
+  type Json,
+  laidOut,
+  list,
+  record,
+  responsesItem,
+  result,
+  text,
+} from "./sessions/exchangeFormats.ts";
 import { FULL_CHARS, partOf } from "./sessions/parts.ts";
 import { maskKeys } from "./util.ts";
 
@@ -36,7 +46,7 @@ const call = (name: unknown, args: unknown, id: unknown = ""): Said => ({
 /** A message of Chat Completions or Anthropic's. */
 export function messageParts(m: Json): Said[] {
   const role = text(m.role);
-  if (role === "tool") return [{ role, kind: "tool_result", call: text(m.tool_call_id), text: answered(m.content) }];
+  if (role === "tool") return [result(m.content, m.tool_call_id)];
   const calls = list(m.tool_calls).map((x) => call(record(x.function).name, record(x.function).arguments, x.id));
   const thought = text(m.reasoning_content);
   return [...(thought ? [{ role, kind: "thinking", text: thought }] : []), ...blocks(role, m.content), ...calls];
@@ -50,7 +60,7 @@ export const turnParts = (role: string, parts: unknown): Said[] =>
       const { name, response } = record(p.functionResponse);
       return { role: "tool", kind: "tool_result", name: text(name), text: JSON.stringify(response, null, 2) };
     }
-    if (p.inlineData) return { role, kind: "image", text: text(record(p.inlineData).mimeType) };
+    if (p.inlineData) return { role, kind: "image", text: text(record(p.inlineData).mimeType), images: imageOf(p) };
     return { role, kind: p.thought === true ? "thinking" : "text", text: text(p.text) };
   });
 

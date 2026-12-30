@@ -14,6 +14,7 @@ import { type LedgerReader, type RowTable, UNPRICED } from "../ledger.ts";
 import type { AccountLookup } from "../lookup.ts";
 import { buildAccountLookup, traceAccount } from "../lookup.ts";
 import type { TraceResponse, TraceRoute } from "../magpie.ts";
+import type { Launches } from "../sessions/launched.ts";
 import type { Filters, Rows } from "../stats.ts";
 import {
   add,
@@ -646,6 +647,12 @@ function diskRows(
 /** Characters of a search magpie is asked to look for in what was said. */
 const SAID_WORDS_CHARS = 200;
 
+/** The sessions with a request under way, and those that launched them. */
+export function sessionsAtWork(trace: TraceResponse | null, launches: Launches | null = null): Set<string> {
+  const ids = (trace?.routes ?? []).flatMap((r) => (r.done === false && r.session ? [r.session] : []));
+  return new Set(ids.flatMap((id) => [id, launches?.topOf(id) ?? id]));
+}
+
 /** Sessions, questions or records. */
 export async function requestsView(
   ctx: ViewContext,
@@ -691,8 +698,20 @@ export async function requestsView(
     return { ...(await questionsList(ctx, { sort, q: words, page, whole, listed, brief, source })), ...base };
   if (records) return { ...recordsList(ctx, { sort, q: search, page, whole, names, brief, trace }, listed), ...base };
   const found = said?.ok ? said.value : null;
+  const list = sessionsList(ctx, {
+    sort,
+    q: words,
+    page,
+    whole,
+    listed,
+    said: found?.hits ?? new Map(),
+    brief,
+    withBrief,
+  });
+  const atWork = sessionsAtWork(tr, listed.launches);
   return {
-    ...sessionsList(ctx, { sort, q: words, page, whole, listed, said: found?.hits ?? new Map(), brief, withBrief }),
+    ...list,
+    sessions: list.sessions.map((s) => (atWork.has(s.id) ? { ...s, atWork: true as const } : s)),
     ...(words
       ? {
           said: {

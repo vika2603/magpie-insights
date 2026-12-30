@@ -31,6 +31,10 @@ export function titledWords(rec: RawRecord): RawPart | null {
   return null;
 }
 
+/** What Claude Code and Codex ask for to make room: the conversation summed up. */
+const SUM_UP = /^\s*(?:CRITICAL: Respond with TEXT ONLY|You are performing a CONTEXT CHECKPOINT COMPACTION)/;
+export const isSummingUp = (rec: RawRecord): boolean => asks(rec, SUM_UP);
+
 /** Whether a request is the agent's own business, its input often the conversation again. */
 export const isAside = (rec: RawRecord): boolean => isCheck(rec) || TITLE.test(rec.kind) || asks(rec, TITLE_ASK);
 
@@ -90,6 +94,8 @@ export function replayedTo(rec: RawRecord, before: readonly RawRecord[]): number
 
 /** Characters of a text it is told by. */
 const START_CHARS = 100;
+/** The shortest text looked through for others put together in it. */
+const JOINED_CHARS = 1000;
 const startOf = (p: RawPart): string => p.text.slice(0, START_CHARS);
 
 /** What Claude Code notes where the user stopped it, the same each time. */
@@ -171,8 +177,16 @@ export class Replays {
     return had;
   }
 
+  /** Whether a text is those sent before put together, as Codex sends them on once it has summed the rest up. */
+  private holdsOthers(p: RawPart): boolean {
+    if (p.text.length < JOINED_CHARS || !this.sent) return false;
+    const own = startOf(p);
+    return [...this.sent.first.keys()].some((x) => x.length >= START_CHARS && x !== own && p.text.includes(`\n${x}`));
+  }
+
   private sentBefore(p: RawPart, k: number): boolean {
     if (!this.sent || k === 0 || !isWords(p)) return false;
+    if (this.holdsOthers(p)) return true;
     // One cut shorter than what tells it apart is of the start that was sent before.
     if (p.gone > 0 && p.text.length < START_CHARS) return true;
     return (this.sent.first.get(startOf(p)) ?? Number.POSITIVE_INFINITY) < this.sent.timeOf(k);

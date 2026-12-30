@@ -16,6 +16,7 @@ import type {
   SessionHead,
   SessionLaunched,
   SessionMark,
+  SessionOverview,
   SessionPage,
   SessionPart,
   SessionPartPage,
@@ -30,6 +31,8 @@ import { RecordingIndex, recordingOn } from "./recordings.ts";
 import { type Asked, type AskedReader, createAskedReader, ownWords } from "./sessions/asked.ts";
 import { createExchangeReader, type ExchangeAnswer, type NamedRequest } from "./sessions/exchangeReader.ts";
 import { HeardQuestions, heardIn } from "./sessions/heard.ts";
+import { isHeldRef } from "./sessions/held.ts";
+import { HeldReader } from "./sessions/heldReader.ts";
 import type { Launches } from "./sessions/launched.ts";
 import type {
   Answer as MagpieAnswer,
@@ -39,6 +42,7 @@ import type {
   SessionText,
 } from "./sessions/magpie.ts";
 import type { Ids } from "./sessions/names.ts";
+import { overviewOf } from "./sessions/overview.ts";
 import { bytesOf, capPage, fitParts, MAX_ANSWER_BYTES, partOf, str } from "./sessions/parts.ts";
 import {
   agentLines,
@@ -67,7 +71,7 @@ import {
   turnsWhere,
 } from "./sessions/turns.ts";
 import type { UnnamedTalks } from "./sessions/unnamed.ts";
-import { safeErrorMessage } from "./util.ts";
+import { debugFallback, safeErrorMessage } from "./util.ts";
 import { agentNames } from "./views/common.ts";
 import { folderName } from "./views/sessions.ts";
 
@@ -184,6 +188,10 @@ export type SessionReader = ((q: URLSearchParams) => Promise<Answer>) & {
   questions(q: URLSearchParams): Promise<{ status: number; body: SessionQuestions } | Failure>;
   /** What each agent of session `id` cost (format=session-agents). */
   agents(q: URLSearchParams): Promise<{ status: number; body: SessionAgents } | Failure>;
+  /** A picture of session `id` by the `name` a part gives it (format=session-picture). */
+  picture(q: URLSearchParams): Promise<{ status: number; body: { url: string } } | Failure>;
+  /** What session `id` was charged for and how its context went (format=session-overview). */
+  overview(q: URLSearchParams): Promise<{ status: number; body: SessionOverview } | Failure>;
   /** How far session `id` has got (format=session-mark), told without running magpie, so it can be asked often. */
   mark(q: URLSearchParams): Promise<{ status: number; body: SessionMark } | Failure>;
   /** What a request added to its session and what it answered (format=request-content). */
@@ -257,10 +265,9 @@ const withMidTurn = (parts: SessionPart[], asked: readonly Asked[]): SessionPart
 export function createSessionReader(o: SessionReaderOptions): SessionReader {
   const index = o.index ?? new RecordingIndex(o.sources.recordings);
   const joins: JoinCache = new Map();
-  const heard = new HeardQuestions(index, joins, {
-    archive: o.sources.archive ?? "",
-    settingsFile: o.sources.settingsFile,
-  });
+  const archive = { archive: o.sources.archive ?? "", settingsFile: o.sources.settingsFile };
+  const copies = new HeldReader(archive);
+  const heard = new HeardQuestions(index, joins, archive, (id, turns) => copies.archived(id, turns));
   const readAsked = o.asked ?? createAskedReader();
   const { talks } = o;
 
@@ -268,7 +275,8 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
   const titleOf = (id: string): string => {
     if (!o.showText()) return "";
     const listed = o.sessions.kept().find((x) => x.id === id)?.title;
-    return listed || o.chatTitle?.(id) || talks?.get(id)?.opened || o.ledger().titles.sessions.get(id) || "";
+    const { sessions, whole } = o.ledger().titles;
+    return listed || o.chatTitle?.(id) || talks?.get(id)?.opened || whole?.get(id) || sessions.get(id) || "";
   };
 
   /** The sessions `id` launched, with what each came to. */
@@ -474,7 +482,14 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       try {
         let parts: SessionPart[] | null = null;
         if (want === "cli" && !agent) parts = await wholePart(o.sessions, id, agentId, partRef);
-        else if (want === "recording" && !o.magpie.remote && o.sources.recordings)
+        else if (isHeldRef(partRef) && !o.magpie.remote) {
+          const held = await copies.archived(
+            id,
+            turns.filter((x) => x.subagent === agent),
+          );
+          const part = held?.whole(partRef);
+          parts = part ? [{ at: 0, ...part }] : null;
+        } else if (want === "recording" && !o.magpie.remote && o.sources.recordings)
           parts = await recordedPart(index, joins, turns, id, agent, partRef);
         else if (want === "archive" && /^\d{1,9}$/.test(partRef))
           parts = (await talks?.part(id, Number(partRef))) ?? null;
@@ -562,9 +577,10 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
           }
         }
         const v = there?.text ?? r.value;
+        const parts = withMidTurn(markQuestions(v.parts, asked), asked);
         const page: SessionPage = {
           ...base("cli", v.session),
-          parts: withMidTurn(markQuestions(v.parts, asked), asked),
+          parts: await copies.picture(parts, v.session).catch(debugFallback("read a session's pictures", parts)),
           turns: [],
           start: v.parts.length ? v.parts[0].at : v.from,
           next: v.next,
@@ -581,7 +597,11 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
 
     const rec = await recorded;
     if (rec && "parts" in rec) {
-      const page: SessionPage = { ...base("recording"), ...rec };
+      const own = turns.filter((x) => x.subagent === agent);
+      const parts = await copies
+        .fill(id, rec.parts, own)
+        .catch(debugFallback("read a session's archived requests", rec.parts));
+      const page: SessionPage = { ...base("recording"), ...rec, parts };
       return { status: 200, body: capPage(page, until === null) };
     }
     if (agent && !rec) return timeline("unkept");
@@ -595,6 +615,17 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       else if (!(await recordingOn(o.sources.settingsFile))) why = "unkept";
     }
     return timeline(why);
+  };
+
+  const picture: SessionReader["picture"] = async (q) => {
+    const id = idOf(q);
+    const none = { status: 404, body: { error: "no such picture" } };
+    const ledger = o.ledger();
+    if (!id || !ledger.ready || !o.showText() || o.magpie.remote) return none;
+    const name = q.get("name") || "";
+    const listed = name.startsWith("f") ? await listedAs(id) : undefined;
+    const url = await copies.read(name, await turnsOf(ledger, id), listed).catch(debugFallback("read a picture", null));
+    return url ? { status: 200, body: { url } } : none;
   };
 
   const questions: SessionReader["questions"] = async (q) => {
@@ -634,6 +665,14 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     return { status: 200, body: { id, ...of, agents, launched, ...(naming ? { naming } : {}) } };
   };
 
+  const overview: SessionReader["overview"] = async (q) => {
+    const id = idOf(q);
+    if (!id) return badRequest(t("Missing or invalid session ID"));
+    const ledger = o.ledger();
+    if (!ledger.ready) return { status: 503, body: { error: t("Local copy of request records is not ready yet") } };
+    return { status: 200, body: { id, ...overviewOf(await turnsOf(ledger, id)) } };
+  };
+
   const mark: SessionReader["mark"] = async (q) => {
     const id = idOf(q);
     if (!id) return badRequest(t("Missing or invalid session ID"));
@@ -654,6 +693,8 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     talks,
     questions,
     agents,
+    overview,
+    picture,
     mark,
     exchange: createExchangeReader({ ledger: o.ledger, magpie: o.magpie, listed: listedAs, recorded: openRecorded }),
   });

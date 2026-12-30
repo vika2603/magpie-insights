@@ -1,5 +1,6 @@
 // A session's requests as the ledger has them, and what they say of the session as a whole.
 import type { CauseId } from "../../shared/causes.ts";
+import { NONE_KEY } from "../../shared/constants.ts";
 import { filterValueOf } from "../../shared/filters.ts";
 import type { SessionAgents, SessionHead, SessionQuestions, SessionTurn } from "../../shared/session.ts";
 import type { TimeWindow } from "../../shared/types.ts";
@@ -16,6 +17,13 @@ import type { MagpieSession } from "./magpie.ts";
 /** A request of the session with what joining, the header and the AI's tool need besides what the page gets. */
 export interface LedgerTurn extends SessionTurn {
   time: number;
+  /** When its answer ended, ms. */
+  end: number;
+  /** The gateway key's id, NONE_KEY without one. */
+  key: string;
+  provider: string;
+  /** Why the agent made it, for one beside the conversation. */
+  purpose: string;
   agent: string;
   agentName: string;
   handedOn: boolean;
@@ -28,6 +36,11 @@ function turnOf(tb: RowTable, i: number): LedgerTurn {
   return {
     at: 0,
     time: tb.t[i],
+    // A row read from a session file is dated by its end.
+    end: tb.source.at(i) === "log" ? tb.t[i] : tb.t[i] + tb.ms[i],
+    key: DIMENSIONS.callerKey.id(tb, i),
+    provider: tb.provider.at(i),
+    purpose: tb.purpose.at(i),
     t: localStamp(tb.t[i], tb.clock),
     kind,
     status: tb.status[i],
@@ -99,11 +112,23 @@ export function modelsByCost(turns: LedgerTurn[]): string[] {
   return [...costs].sort((a, b) => b[1] - a[1]).map(([m]) => m);
 }
 
-const isCall = (x: LedgerTurn): boolean => !x.handedOn && x.kind !== "rejected";
+export const isCall = (x: LedgerTurn): boolean => !x.handedOn && x.kind !== "rejected";
 const costOf = (of: readonly { cost: number }[]): number => of.reduce((s, x) => s + x.cost, 0);
 
 /** Subagents listed: more than a session is known to have had, and their notes are read at once. */
 export const AGENTS_LISTED = 500;
+
+/** The gateway keys `turns` came with, the one of most requests first. */
+function keysOf(turns: readonly LedgerTurn[]): { id: string; name: string }[] {
+  const keys = new Map<string, { id: string; name: string; n: number }>();
+  for (const x of turns) {
+    if (x.key === NONE_KEY) continue;
+    const k = keys.get(x.key) ?? { id: x.key, name: x.keyName, n: 0 };
+    k.n++;
+    keys.set(x.key, k);
+  }
+  return [...keys.values()].sort((a, b) => b.n - a.n).map(({ id, name }) => ({ id, name }));
+}
 
 /** What each agent of the session came to. */
 export function agentsOf(turns: readonly LedgerTurn[]): Pick<SessionAgents, "agents" | "rest"> {
@@ -141,8 +166,10 @@ export function headOf(turns: LedgerTurn[], folder: string): LedgerHead {
   const last = turns[turns.length - 1].time;
   const agents = new Set(turns.map((x) => x.subagent));
   const n = agents.size - Number(agents.has(""));
+  const keys = keysOf(turns);
   return {
     agent: mostOf(turns.map((x) => x.agentName || x.agent)),
+    ...(keys.length ? { keys } : {}),
     folder,
     cwd: "",
     title: "",
@@ -182,7 +209,7 @@ export function listedHead(s: MagpieSession, agent: string, clock: DayClock): Se
 /** Puts each request under the question it was made for. */
 export function questionsOf(
   turns: readonly LedgerTurn[],
-  asked: readonly (Asked & { ref?: string })[],
+  asked: readonly (Asked & { ref?: string; reply?: string })[],
   clock: DayClock,
 ): Pick<SessionQuestions, "questions" | "before"> {
   const questions = asked.map((q, at) => ({
@@ -193,6 +220,7 @@ export function questionsOf(
     requests: 0,
     durationMs: 0,
     ...(q.ref ? { ref: q.ref } : {}),
+    ...(q.reply ? { reply: q.reply } : {}),
   }));
   const before = { cost: 0, requests: 0 };
   const find = questionFinder(asked);
@@ -208,6 +236,17 @@ export function questionsOf(
 
 /** The turn as the page gets it. */
 export function sent(x: LedgerTurn): SessionTurn {
-  const { time: _t, agent: _a, agentName: _n, handedOn: _h, cause: _c, ...rest } = x;
+  const {
+    time: _t,
+    end: _e,
+    key: _k,
+    provider: _p,
+    purpose: _u,
+    agent: _a,
+    agentName: _n,
+    handedOn: _h,
+    cause: _c,
+    ...rest
+  } = x;
   return rest;
 }

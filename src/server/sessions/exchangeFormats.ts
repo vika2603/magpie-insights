@@ -20,6 +20,14 @@ export function parse(json: string): Json {
   }
 }
 
+/** The picture of a block, in Anthropic's names, OpenAI's or Gemini's; none for one only named by its address. */
+export function imageOf(b: Json): string[] {
+  const { url } = record(b.image_url);
+  const image =
+    text(record(b.source).data) || text(b.image_url) || text(url) || text(record(b.inlineData).data) || text(b.data);
+  return image && !/^https?:/.test(image) ? [image] : [];
+}
+
 const spoken = (x: Said): boolean => x.kind === "image" || /\S/.test(x.text);
 const said = (kind: string, words: string, name = "", call: unknown = ""): Said => ({
   role: "assistant",
@@ -28,13 +36,18 @@ const said = (kind: string, words: string, name = "", call: unknown = ""): Said 
   ...(text(call) ? { call: text(call) } : {}),
   text: words,
 });
-const result = (words: string, call: unknown, name = ""): Said => ({
-  role: "tool",
-  kind: "tool_result",
-  ...(name ? { name } : {}),
-  ...(text(call) ? { call: text(call) } : {}),
-  text: words,
-});
+/** What a tool answered, with the pictures among it. */
+export function result(content: unknown, call: unknown, name = ""): Said {
+  const images = list(content).flatMap(imageOf);
+  return {
+    role: "tool",
+    kind: "tool_result",
+    ...(name ? { name } : {}),
+    ...(text(call) ? { call: text(call) } : {}),
+    text: answered(content),
+    ...(images.length ? { images } : {}),
+  };
+}
 export const saying = (at: number, ...parts: Said[]): Step => ({ at, said: parts.filter(spoken) });
 export const giving = (at: number, ...parts: Said[]): Step => ({ at, given: parts.filter(spoken) });
 
@@ -80,11 +93,11 @@ function block(role: string, b: Json, context: boolean): Said {
     case "toolCall":
       return said("tool_use", shown(b.arguments), text(b.name), b.id);
     case "tool_result":
-      return result(answered(b.content), b.tool_use_id);
+      return result(b.content, b.tool_use_id);
     case "image":
     case "input_image":
     case "image_url":
-      return { role, kind: "image", text: text(record(b.source).media_type) };
+      return { role, kind: "image", text: text(record(b.source).media_type), images: imageOf(b) };
     default:
       return { role, kind: "context", name: text(b.type), text: shown(b) };
   }
@@ -112,6 +125,8 @@ const claude: Format = {
     if (j.type === "user") return giving(at, ...blocks("user", m.content, j.isMeta === true));
     if (j.type !== "attachment") return null;
     const a = record(j.attachment);
+    // What the user sent while the model worked.
+    if (a.type === "queued_command") return giving(at, ...blocks("user", a.prompt));
     return giving(at, { role: "user", kind: "context", name: text(a.type), text: shown(a.content ?? a.prompt ?? a) });
   },
 };
@@ -143,7 +158,7 @@ export function responsesItem(p: Json, at = 0): Step | null {
       return saying(at, said("tool_use", shown(record(p.action).command), "shell", p.call_id));
     case "function_call_output":
     case "custom_tool_call_output":
-      return giving(at, result(answered(p.output), p.call_id));
+      return giving(at, result(p.output, p.call_id));
     default:
       return null;
   }
@@ -175,7 +190,7 @@ const pi: Format = {
     const m = record(j.message);
     if (m.role === "assistant")
       return { ...saying(at, ...blocks("assistant", m.content)), id: text(m.responseId), ends: true };
-    if (m.role === "toolResult") return giving(at, result(answered(m.content), m.toolCallId, text(m.toolName)));
+    if (m.role === "toolResult") return giving(at, result(m.content, m.toolCallId, text(m.toolName)));
     return m.role === "user" ? giving(at, ...blocks("user", m.content)) : null;
   },
 };
@@ -194,7 +209,7 @@ const kimi: Format = {
     const e = record(j.event);
     const part = record(e.part);
     if (e.type === "tool.call") return saying(at, said("tool_use", shown(e.args), text(e.name), e.toolCallId));
-    if (e.type === "tool.result") return giving(at, result(answered(record(e.result).output), e.toolCallId));
+    if (e.type === "tool.result") return giving(at, result(record(e.result).output, e.toolCallId));
     if (e.type !== "content.part") return null;
     return part.type === "think"
       ? saying(at, said("thinking", text(part.think)))
@@ -231,9 +246,7 @@ const grok: Format = {
           ),
         );
       case "tool_call_update":
-        return u.status === "completed" || u.status === "failed"
-          ? giving(at, result(answered(u.content), u.toolCallId))
-          : null;
+        return u.status === "completed" || u.status === "failed" ? giving(at, result(u.content, u.toolCallId)) : null;
       default:
         return null;
     }
@@ -246,7 +259,7 @@ const workbuddy: Format = {
   read(line) {
     const j = parse(line.toString("utf8"));
     const at = timeOf(j.timestamp);
-    if (j.type === "function_call_result") return giving(at, result(answered(j.output), j.callId, text(j.name)));
+    if (j.type === "function_call_result") return giving(at, result(j.output, j.callId, text(j.name)));
     const step = responsesItem(j, at);
     const of = record(j.providerData);
     return step?.said && (of.usage || of.rawUsage) ? { ...step, ends: true } : step;
