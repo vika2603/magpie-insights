@@ -58,7 +58,12 @@ export interface SessionText {
  * many there are as far as is known, 0 where it is not; the page words are found on, those in quotes side by side; or
  * one part whole.
  */
-export type ReadWhat = { from: number } | { before: number } | { last: number } | { find: string } | { part: number };
+export type ReadWhat =
+  | { from: number }
+  | { before: number }
+  | { last: number }
+  | { find: string; from?: number }
+  | { part: number };
 
 export type Answer<T> = { ok: true; value: T } | { ok: false; why: NoTextReason; error: string };
 
@@ -357,9 +362,9 @@ export function createMagpieSessions({
       if ("last" in what) return showLast(ref, what.last);
       if ("part" in what) return show(ref, { from: what.part, whole: true });
       if ("find" in what) {
-        const found = await show(ref, { find: what.find });
+        const found = await show(ref, what);
         if (found.ok || !/not in the session/i.test(found.error)) return found;
-        const first = await show(ref, {});
+        const first = await show(ref, { from: what.from });
         return first.ok ? { ok: true, value: { ...first.value, missed: true } } : first;
       }
       return show(ref, { from: what.from });

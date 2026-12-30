@@ -15,6 +15,7 @@ import type { LedgerReader, RowTable } from "../ledger.ts";
 import type { AskedReader } from "../sessions/asked.ts";
 import type { Launches } from "../sessions/launched.ts";
 import type { MagpieSession, MagpieSessions } from "../sessions/magpie.ts";
+import type { SaidInRecords } from "../sessions/said.ts";
 import type { UnnamedTalks } from "../sessions/unnamed.ts";
 import type { Filters } from "../stats.ts";
 import { add, addLatency, DIMENSIONS, EVERY, emptyAcc, finish, isUsage, select } from "../stats.ts";
@@ -54,6 +55,8 @@ export interface SessionsSource {
   talks?: UnnamedTalks;
   /** Which sessions launched others. */
   launches?: Launches;
+  /** Searches what was said in the sessions magpie has no transcript of; null when none of them may be read. */
+  said?(words: string): Promise<SaidInRecords | null>;
 }
 
 /** The sessions magpie lists, by id. */
@@ -89,7 +92,7 @@ function listedOf(
   const { talks } = source;
   return {
     byId,
-    titleOf: (id) => byId.get(id)?.title || source.chatTitle?.(id) || talks?.get(id)?.opened || names.get(id) || "",
+    titleOf: (id) => byId.get(id)?.title || source.chatTitle?.(id) || talks?.get(id)?.title || names.get(id) || "",
     sessionOf: talks ? (tb, i) => tb.session.at(i) || talks.idOf(tb.routeId[i]) : namedIn,
     launches: source.launches ?? null,
   };
@@ -243,7 +246,7 @@ interface SessionsOptions {
 export function sessionsList(
   ctx: ViewContext,
   { sort: asked, q, page, whole, listed, said, brief, withBrief }: SessionsOptions,
-): Omit<SessionsData, "liveCount" | "asks" | "said"> {
+): Omit<SessionsData, "liveCount" | "asks" | "said" | "live"> {
   const { ledger, ui, win, clock } = ctx;
   const filters = filtersOf(ui);
   const sorting = sortingOf(asked, SESSION_COLUMNS);

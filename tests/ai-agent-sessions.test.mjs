@@ -93,7 +93,7 @@ test("inspect_agent_sessions finds sessions by what was said, whose words may th
   assert.deepEqual(ids(await run({ mode: "search", find: "harbour" })), ["both"], "a title has the words");
   const none = await run({ mode: "search", find: "zeppelin" });
   assert.equal(none.total, 0);
-  assert.match(none.notes.join(" "), /agents whose sessions magpie may read/);
+  assert.match(none.notes.join(" "), /transcripts of the agents magpie may read/);
   assert.match((await run({ mode: "search" })).error, /Give the words to find/);
 });
 

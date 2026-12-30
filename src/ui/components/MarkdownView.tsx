@@ -12,7 +12,7 @@ export const CopyText = createContext<((text: string, btn: HTMLElement | null, w
 /** magpie shows the page in a frame that may open nothing, so a link there is copied to be opened in a browser. */
 const FRAMED = typeof window !== "undefined" && window.parent !== window;
 
-function Link({ href, children }: { href: string; children: React.ReactNode }) {
+export function Link({ href, children }: { href: string; children: React.ReactNode }) {
   const copy = useContext(CopyText);
   if (!FRAMED)
     return (

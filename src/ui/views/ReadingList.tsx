@@ -10,12 +10,12 @@ import type { SessionHead, SessionPage } from "../../shared/session";
 import type { FilterState } from "../../shared/types";
 import type { RequestsData } from "../../shared/views";
 import { ArrowLeftIcon } from "../components/Icons";
-import { BrandDot, Card, pressable } from "../components/Primitives";
+import { Card, pressable } from "../components/Primitives";
 import { ListToggle, type SessionNamed } from "../components/SessionHead";
 import { SessionPanel } from "../components/SessionPanel";
-import { Pager } from "../components/Table";
+import { MoreRows } from "../components/Table";
 import type { SessionPlace } from "../components/useSession";
-import { firstDay, fmtCount, fmtMoney, lastDay, magpieDate } from "../format";
+import { firstDay, fmtMoney, lastDay, magpieDate } from "../format";
 import { stopRestore } from "../scrollRestore";
 import type { UrlChanges } from "../urlState";
 import { ListSplit, useListWidth } from "./ListSplit";
@@ -34,6 +34,8 @@ export interface ReadingProps {
   /** The first page of the session the document was opened with. */
   given?: SessionPage;
   onGo: (changes: UrlChanges, opts?: { replace?: boolean }) => void;
+  /** Loads the rows up to the end of a page. */
+  onMore: (page: number) => Promise<void>;
   onAskAi: (prompt: string) => void;
   onCopy: (text: string, btn: HTMLElement | null, what: string) => void;
 }
@@ -157,6 +159,7 @@ export function ReadingList({
   table,
   back,
   onGo,
+  onMore,
   onAskAi,
   onCopy,
 }: ReadingListProps) {
@@ -200,10 +203,10 @@ export function ReadingList({
   }, [openKey, rows, open, listRef, paneRef]);
 
   // A list with other rows, not the same one read again, starts at its top.
-  const { page, sort, search, desc } = d;
+  const { sort, search, desc } = d;
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
-  }, [page, sort, desc, search]);
+  }, [sort, desc, search]);
 
   const rowProps: RowProps = (row) => {
     const on = row.key === openKey;
@@ -232,26 +235,20 @@ export function ReadingList({
     });
 
   return (
-    <Card
-      className={`sess-browser${sid ? " reading" : ""}${sid && size.shut ? " shut" : ""}${d.page > 1 && !sid ? " is-focus" : ""}`}
-      head={!sid && head}
-    >
+    <Card className={`sess-browser${sid ? " reading" : ""}${sid && size.shut ? " shut" : ""}`} head={!sid && head}>
       <div className="sess-list" ref={listRef} style={sid ? { width: size.width } : undefined}>
         {sid ? <div className="sess-list-top">{!size.shut && <ListToggle {...toggle} />}</div> : top}
         {table(rowProps)}
         {!sid && end}
-        {d.pages > 1 && (
-          <Pager
-            page={d.page}
-            pages={d.pages}
-            label={t("Page {page} / {pages} ({total} total)", {
-              page: d.page,
-              pages: d.pages,
-              total: fmtCount(d.shownTotal),
-            })}
-            onPage={(to) => onGo({ page: to })}
-          />
-        )}
+        {/* Beside a conversation the list scrolls in a box of its own. */}
+        <MoreRows
+          key={sid ? "beside" : "alone"}
+          page={d.page}
+          pages={d.pages}
+          shown={rows.length}
+          total={d.shownTotal}
+          onMore={onMore}
+        />
       </div>
       {sid && !size.shut && <ListSplit list={listRef} size={size} />}
       {sid && (
@@ -329,18 +326,6 @@ export function CostCell({ cost, most, estimated = false }: { cost: number; most
         <i style={{ width: `${Math.min(100, Math.max(2, (cost / most) * 100)).toFixed(1)}%` }} />
       </div>
     </div>
-  );
-}
-
-/** The model that cost most, and how many others there were. */
-export function ModelsCell({ topModel, modelsCount }: { topModel: string; modelsCount: number }) {
-  const others = modelsCount > 1 ? `+${modelsCount - 1}` : "";
-  return (
-    <span className="brand-inline" title={[topModel, others].filter(Boolean).join(" ")}>
-      {topModel && <BrandDot name={topModel} />}
-      <span className="mono">{topModel || "—"}</span>
-      {others && <span className="faint">{others}</span>}
-    </span>
   );
 }
 

@@ -964,15 +964,12 @@ export const ZH: Record<string, string> = {
   "No requests in this time range": "这段时间没有请求",
   "Pick a longer range or clear the filters.": "可换更长的时间范围，或清除筛选条件。",
   "No failures in this time range": "这段时间没有失败",
-  "Previous page": "上一页",
-  "Next page": "下一页",
   "Narrow the name column": "收窄名称列",
   "Show names in full": "显示完整名称",
   "Error message": "报错内容",
   Error: "报错",
   None: "无",
   "Show all": "看全部",
-  "Page {page} / {pages}": "第 {page} / {pages} 页",
   Duration: "耗时",
   "Requested {model}": "请求 {model}",
   "No matching requests in this time range": "这段时间没有这类请求",
@@ -1096,7 +1093,6 @@ export const ZH: Record<string, string> = {
   "No matching request records": "没有匹配的请求记录",
   "Clear search": "清空搜索",
   "View all requests in this session": "看该会话全部请求",
-  "Page {page} / {pages} ({total} total)": "第 {page} / {pages} 页（共 {total} 条）",
   "System prompt and tools, of the input": "系统提示词和工具占输入",
   "System + tools share": "系统提示词和工具占比",
   "sys {pct}": "系统 {pct}",
@@ -1201,8 +1197,7 @@ export const ZH: Record<string, string> = {
     "这个 magpie 运行在另一台机器上，Insights 无法读取那里的会话提问。",
   "magpie's own list of sessions could not be read, so what was asked in them is not known.":
     "无法读取 magpie 的会话列表，因此没有提问可以显示。",
-  "[Questions on this page (page {page}/{pages}, {total} total)]":
-    "【本页提问（第 {page}/{pages} 页，共 {total} 个）】",
+  "[Questions]": "【提问】",
   "{cost} · {n} {n:request|requests} · peak context {context} · hit {hitRate} · {minutes} min":
     "{cost} · {n} 次请求 · 峰值上下文 {context} · 命中 {hitRate} · {minutes} 分钟",
   "Explain the costliest questions": "分析最贵的提问",
@@ -1221,8 +1216,8 @@ export const ZH: Record<string, string> = {
     "magpie 正在为会话内容建立索引，只需建立一次：已从新到旧搜索 {n} / {total} 个会话。",
   "What was said could not be searched; these have the words in their title or facts.":
     "对话内容暂时无法搜索，以下会话的标题、目录、模型等信息包含这些词。",
-  "magpie gives the {n} newest passages of a search; add a word to reach older ones.":
-    "magpie 每次搜索只给出最新的 {n} 处内容，增加搜索词可找到更早的。",
+  "A search gives the {n} newest passages; add a word to reach older ones.":
+    "每次搜索只给出最新的 {n} 处内容，增加搜索词可找到更早的。",
   "Earlier than this range": "早于本时段",
   "Time unknown": "时间未知",
   "Active now": "正在活跃",
@@ -1371,15 +1366,13 @@ export const ZH: Record<string, string> = {
   "Summary: cost {cost} · requests {calls} · sessions {sessions} · hit {hitRate} · TTFT {ttft}":
     "汇总：费用 {cost} · 请求 {calls} · 会话 {sessions} · 命中 {hitRate} · 首字 {ttft}",
   "In-flight requests:": "进行中请求：",
-  "[Sessions on this page (page {page}/{pages}, {total} total)]":
-    "【当前页会话（第 {page}/{pages} 页，共 {total} 个）】",
+  "[Sessions]": "【会话】",
   " | folder={folder}": " | 目录={folder}",
   " · failed {n}": " · 失败 {n}",
   " · before this range, last active {time}": " · 早于本时段，最近活跃 {time}",
   "not through the gateway · estimated from the transcript: {cost} · tokens {tokens}":
     "未经网关 · 按对话记录估算：{cost} · Token {tokens}",
-  "[Request records on this page (page {page}/{pages}, {total} total)]":
-    "【当前页逐条请求明细（第 {page}/{pages} 页，共 {total} 条）】",
+  "[Request records]": "【逐条请求】",
   "in {input}/out {output}/read {cacheRead}/write {cacheWrite} · TTFT {ttft}/total {ms} · status {status}":
     "入{input}/出{output}/读{cacheRead}/写{cacheWrite} · 首字{ttft}/总{ms} · 状态 {status}",
   "[Upstream accounts ({n} total, {tight} under pressure, warned or erroring)]":
@@ -2035,6 +2028,13 @@ export const ZH: Record<string, string> = {
   "{n} steps": "{n} 个步骤",
   "Find words in the conversation": "在对话中查找",
   "Not found": "没有找到",
+  "Steps: {n} / {of}": "步骤 {n} / {of}",
+  "The one before": "上一处",
+  "The one before (Enter)": "上一处（回车）",
+  "The one after": "下一处",
+  "The one after (Shift+Enter)": "下一处（Shift+回车）",
+  "{n} in steps": "步骤中有 {n} 处",
+  "{n} in messages": "消息中有 {n} 处",
   "Stop finding": "退出查找",
   "Stop finding (Esc)": "退出查找（Esc）",
   "No message or tool call has all of these words.": "没有消息或工具调用同时包含这些词。",
@@ -2391,10 +2391,7 @@ export const ZH: Record<string, string> = {
   "Which accounts or keys run out before they reset, and what can I do about it?":
     "哪些账号或 Key 会在重置前用尽？我能做什么？",
   // The AI assistant's system, quota and settings tools, its configuration history, and the snapshot's row counts.
-  "Rows on this page: {rows}, all of them (one page); listed below: {listed}":
-    "本页行数：{rows}，即全部（只有一页）；下方列出：{listed}",
-  "Rows on this page: {rows} of {total} (page {page} of {pages}, {size} per page); listed below: {listed}":
-    "本页行数：{rows}，共 {total}（第 {page}/{pages} 页，每页 {size}）；下方列出：{listed}",
+  "Rows loaded: {rows} of {total}; listed below: {listed}": "已加载 {rows} 行，共 {total} 行；下方列出：{listed}",
   "Read magpie's version, updates, plugins and health": "读取 magpie 版本、更新、插件与健康状态",
   "magpie's version can't be read here": "此处无法读取 magpie 版本",
   "magpie {version} · up {hours} h": "magpie {version} · 已运行 {hours} 小时",

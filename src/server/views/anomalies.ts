@@ -299,13 +299,11 @@ export async function anomalies(
     cause,
     msg,
     records,
-    events: (records ? shown.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE) : shown.slice(0, FOLDED_EVENTS)).map(
-      (i): EventRow => {
-        const e: EventRow = { ...eventOf(tb, i), session: tb.session.at(i), cause: classify(tb, i) };
-        if (tb.handedOn[i] && !isRejected(tb, i)) e.rescued = true;
-        return e;
-      },
-    ),
+    events: (records ? shown.slice(0, p * PAGE_SIZE) : shown.slice(0, FOLDED_EVENTS)).map((i): EventRow => {
+      const e: EventRow = { ...eventOf(tb, i), session: tb.session.at(i), cause: classify(tb, i) };
+      if (tb.handedOn[i] && !isRejected(tb, i)) e.rescued = true;
+      return e;
+    }),
     shownTotal: shown.length,
     page: p,
     pages,

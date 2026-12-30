@@ -63,7 +63,7 @@ export function hasWords(facts: Facts, words: readonly string[]): boolean {
 
 export const wordsOf = (q: string): string[] => q.toLowerCase().split(/\s+/).filter(Boolean);
 
-/** Page `page` of `rows`, or the nearest there is; with `whole`, all of them on one. */
+/** `rows` up to the end of page `page`, or of the last there is; with `whole`, all of them. */
 export function pageOf<R>(
   rows: readonly R[],
   { page, size, whole }: { page: number; size: number; whole: boolean },
@@ -71,5 +71,5 @@ export function pageOf<R>(
   const n = whole ? Math.max(1, rows.length) : size;
   const pages = Math.max(1, Math.ceil(rows.length / n));
   const p = Math.min(Math.max(1, page), pages);
-  return { shown: rows.slice((p - 1) * n, p * n), page: p, pages };
+  return { shown: rows.slice(0, p * n), page: p, pages };
 }

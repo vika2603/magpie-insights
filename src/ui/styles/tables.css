@@ -566,12 +566,12 @@ span.cell-name {
   color: var(--fg);
   font-size: 10.5px;
 }
-.pager {
+.more-rows {
   display: flex;
-  gap: 6px;
-  justify-content: flex-end;
+  gap: 10px;
+  justify-content: center;
   align-items: center;
-  padding-top: 10px;
+  padding: 14px 0 6px;
   font-size: 12px;
   color: var(--muted);
 }

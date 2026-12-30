@@ -2,7 +2,9 @@
 // goes by magpie's title of it or the assistant's chat it is, a subagent by the task Claude Code noted of it, and either
 // by the first thing it was asked where magpie records the gateway's conversations, as a magpie that serves other
 // computers has none of their agents' files. Names are read when a view shows an id without one, in the background, and
-// kept in memory alone.
+// kept over a restart: by then the first thing asked may be gone from where it was read.
+import fs from "node:fs";
+import path from "node:path";
 import { DAY } from "../../shared/constants.ts";
 import { formatFilterValue } from "../../shared/filters.ts";
 import type { Ledger, Titles } from "../ledger.ts";
@@ -152,6 +154,8 @@ interface NamerOptions {
   settingsFile: string;
   /** The first thing asked in a session as other copies of its conversation have it; "" without one. */
   opened?: (id: string) => Promise<string>;
+  /** Where the names are kept over a restart; in memory alone without it. */
+  file?: string;
 }
 
 /** Ids of sessions and subagents to name. */
@@ -182,7 +186,7 @@ export const taskFiles = (text: string): string[] => [
 ];
 
 /** Paths of a text cut to the names of their files, which a name has no room for. */
-const PATH = /(?:~|\/[\w.@-]+)(?:\/[^\s"'`()<>,;:|/]+)+/g;
+const PATH = /@?(?:(?:~|\/[\w.@-]+)(?:\/[^\s"'`()<>,;:|/]+)+|\b[A-Za-z]:(?:\\+[^\s"'`()<>,;:|\\]+)+)\\*/g;
 
 /**
  * What to call a session by what it was asked first: one given its task in a file by the last of the files, where it was
@@ -192,7 +196,7 @@ export function askedName(text: string, max = NAME_CHARS): string {
   const files = taskFiles(text.split("\n", 1)[0]);
   if (files.length > 1) return files[files.length - 1].replace(/\.\w+$/, "");
   return nameOf(
-    text.replace(PATH, (p) => p.slice(p.lastIndexOf("/") + 1)),
+    text.replace(PATH, (p) => p.split(/[\\/]/).findLast(Boolean) ?? p),
     max,
   );
 }
@@ -229,32 +233,78 @@ export function startsOf(ledger: Ledger, dim: "session" | "subagent", ids: reado
   return out;
 }
 
+const KEEP_MS = 2000;
+
+interface KeptNames {
+  titles: Titles;
+  /** What the sessions named by their first question were asked, by id. */
+  asked: Map<string, string>;
+}
+
+function keptIn(file: string): KeptNames | null {
+  try {
+    const { sessions, subagents, whole, asked } = JSON.parse(fs.readFileSync(file, "utf8"));
+    return {
+      titles: { sessions: new Map(sessions), subagents: new Map(subagents), whole: new Map(whole) },
+      asked: new Map(asked),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function keepIn(file: string, { titles, asked }: KeptNames): void {
+  const { sessions, subagents, whole = new Map() } = titles;
+  const lists = { sessions: [...sessions], subagents: [...subagents], whole: [...whole], asked: [...asked] };
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(lists), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
 export function createNamer(o: NamerOptions): Namer {
-  let titles: Titles = { sessions: new Map(), subagents: new Map() };
+  const { file = "" } = o;
+  const kept = file && o.showText() ? keptIn(file) : null;
+  if (file && !o.showText()) fs.rmSync(file, { force: true });
+  let titles: Titles = kept?.titles ?? { sessions: new Map(), subagents: new Map() };
+  let keeping: NodeJS.Timeout | null = null;
+  const keep = (): void => {
+    keeping ??= setTimeout(() => {
+      keeping = null;
+      try {
+        keepIn(file, { titles, asked });
+      } catch (e) {
+        debugLog("keep the names of sessions", e);
+      }
+    }, KEEP_MS).unref();
+  };
   const tried = { sessions: new Map<string, number>(), subagents: new Map<string, number>() };
   const queued = { sessions: new Set<string>(), subagents: new Set<string>() };
   let reading: { sessions: Set<string>; subagents: Set<string> } | null = null;
   let run: Promise<void> = Promise.resolve();
   /** What the subagents named by a recording were asked, by id. */
   const tasks = new Map<string, { session: string; text: string }>();
-  /** What the sessions named by their first question were asked, by id. */
-  const asked = new Map<string, string>();
+  const asked = kept?.asked ?? new Map<string, string>();
 
-  /** Notes names, those of sessions whole; a list has those that begin alike by where they part. */
+  /**
+   * Notes names, those of sessions whole; a list has those that begin alike by where they part. An id keeps the name it
+   * was given, whatever comes to begin like it.
+   */
   const publish = (sessions: ReadonlyMap<string, string>, subagents: ReadonlyMap<string, string>): void => {
     if ((!sessions.size && !subagents.size) || !o.showText()) return;
     const merged = (known: ReadonlyMap<string, string>, more: ReadonlyMap<string, string>) =>
       new Map([...known, ...more].slice(-MAX_NAMES));
-    const parted = partedNames(asked);
+    const parted = new Map([...partedNames(asked)].filter(([id]) => !titles.sessions.has(id)));
     const listed = new Map([...sessions, ...parted].map(([id, name]) => [id, cutTo(name, NAME_CHARS)]));
     const cut = new Map([...sessions].filter(([, name]) => name.length > NAME_CHARS));
     for (const id of parted.keys()) cut.set(id, askedName(asked.get(id) ?? "", WHOLE_CHARS));
     titles = {
       sessions: merged(titles.sessions, listed),
-      subagents: merged(titles.subagents, subagents),
+      subagents: new Map([...subagents, ...titles.subagents].slice(-MAX_NAMES)),
       whole: merged(titles.whole ?? new Map(), cut),
     };
     o.ledger().noteTitles(titles);
+    if (file) keep();
   };
 
   /** What to call session `id` by what it was asked first, which is kept to tell it from others that begin alike. */
@@ -408,6 +458,9 @@ export function createNamer(o: NamerOptions): Namer {
       titles = { sessions: new Map(), subagents: new Map() };
       tasks.clear();
       asked.clear();
+      if (keeping) clearTimeout(keeping);
+      keeping = null;
+      if (file) fs.rmSync(file, { force: true });
       for (const kind of ["sessions", "subagents"] as const) {
         tried[kind].clear();
         queued[kind].clear();

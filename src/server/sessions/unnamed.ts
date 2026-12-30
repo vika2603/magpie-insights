@@ -4,7 +4,8 @@
 import { createHash } from "node:crypto";
 import fsp from "node:fs/promises";
 import type { SessionPage, SessionPart } from "../../shared/session.ts";
-import { termsOf } from "../../shared/session.ts";
+import { says, termsOf } from "../../shared/session.ts";
+import type { SessionPassage } from "../../shared/views.ts";
 import { type ArchiveSource, answerIn, archivedCalls, callOf, readCall } from "../archive.ts";
 import type { LedgerReader, RowTable } from "../ledger.ts";
 import { hasAnswer, type Message, messagesOf } from "../requestOutline.ts";
@@ -12,7 +13,10 @@ import { DIMENSIONS, isUsage, select } from "../stats.ts";
 import { maskKeys } from "../util.ts";
 import { ownWords } from "./asked.ts";
 import type { Said } from "./exchange.ts";
+import { pictureHash } from "./held.ts";
+import { askedName } from "./names.ts";
 import { FULL_CHARS, PART_CHARS, partOf } from "./parts.ts";
+import { passageIn } from "./said.ts";
 
 /** Days of the archive looked through; the ledger rolls the requests of older ones up. */
 const LOOKED_MS = 7 * 86_400_000;
@@ -38,6 +42,8 @@ interface Talk {
   /** The start of the first text of the user's that says something, and of the last; "" without one, or another. */
   opened: string;
   lastAsked: string;
+  /** What it is called, by the first thing asked in it. */
+  title: string;
   /** Whether the model has answered in it, so that it is a conversation and not a call on its own. */
   answered: boolean;
 }
@@ -61,17 +67,28 @@ export function askedIn(p: Said): string {
 
 /** What a request tells of its conversation; null for one with no messages in a shape known. */
 function talkIn(messages: readonly Message[]) {
-  const first = messages.find((m) => m.role !== "system" && m.role !== "developer");
-  if (!first) return null;
+  const opening = messages.find((m) => m.role !== "system" && m.role !== "developer");
+  if (!opening) return null;
   const asked = messages.flatMap((m) => m.parts.map(askedIn)).filter(Boolean);
+  // One that begins with a summary goes on with answers such as "yes".
+  const first = asked.find((x) => x.length >= TOLD_CHARS) ?? asked[0] ?? "";
   return {
-    start: JSON.stringify(first.parts.map((p) => [p.kind, p.text])).slice(0, START_CHARS),
+    start: JSON.stringify(opening.parts.map((p) => [p.kind, p.text])).slice(0, START_CHARS),
     messages: messages.length,
-    // One that begins with a summary goes on with answers such as "yes".
-    opened: leadOf(asked.find((x) => x.length >= TOLD_CHARS) ?? asked[0] ?? ""),
+    opened: leadOf(first),
+    title: askedName(maskKeys(first.slice(0, START_CHARS)), LEAD_CHARS),
     lastAsked: asked.length > 1 ? leadOf(asked[asked.length - 1]) : "",
     answered: hasAnswer(messages),
   };
+}
+
+/** What the pictures of a conversation go by: the same in each of its requests, as the page may outlast the newest. */
+const PICTURE = "talk-";
+
+/** A part of a conversation as the page gets it, with its pictures by name. */
+function shownPart(p: Said, at: number, limit: number): SessionPart | null {
+  const part = partOf(p, at, limit);
+  return part && p.images?.length ? { ...part, pictures: p.images.map((x) => PICTURE + pictureHash(x)) } : part;
 }
 
 interface UnnamedTalksOptions {
@@ -168,12 +185,34 @@ export class UnnamedTalks {
     return (talk && (await this.partsAt(talk.routeId, talk.time))?.said) ?? [];
   }
 
+  /** The newest message of each conversation that has every one of `terms`, with the words around them. */
+  async search(terms: readonly string[]): Promise<Map<string, SessionPassage>> {
+    const out = new Map<string, SessionPassage>();
+    for (const { id, answered } of this.byId.values()) {
+      if (!answered) continue;
+      const said = (await this.parts(id)).findLast((p) => p.kind === "text" && says(p.text, terms));
+      if (said) out.set(id, passageIn(said.text, terms));
+    }
+    return out;
+  }
+
+  /** Every part of the conversation, each cut where one loaded whole is; none when it is not kept. */
+  async parts(id: string): Promise<SessionPart[]> {
+    return (await this.said(id)).flatMap((p, k) => partOf(p, k, FULL_CHARS) ?? []);
+  }
+
   /** Part `at` of the conversation whole. */
   async part(id: string, at: number): Promise<SessionPart[] | null> {
     const talk = this.get(id);
     const said = talk && (await this.partsAt(talk.routeId, talk.time))?.said[at];
-    const part = said && partOf(said, at, FULL_CHARS);
+    const part = said && shownPart(said, at, FULL_CHARS);
     return part ? [part] : null;
+  }
+
+  /** The name of a picture in the newest request kept (sessions/heldReader.ts), by the one a part gives it. */
+  pictureIn(id: string, name: string): string {
+    const talk = this.get(id);
+    return talk && name.startsWith(PICTURE) ? `${talk.routeId}-${name.slice(PICTURE.length)}` : "";
   }
 
   /**
@@ -194,10 +233,7 @@ export class UnnamedTalks {
     if (o.from === null && o.before === null) {
       if (o.find) {
         const terms = termsOf(o.find);
-        const has = (p: Said): boolean => {
-          const text = p.text.replace(/\s+/g, " ").toLowerCase();
-          return terms.every((x) => text.includes(x));
-        };
+        const has = (p: Said): boolean => says(p.text, terms);
         let at = said.findIndex((p) => p.kind === "text" && has(p));
         if (at < 0) at = said.findIndex((p) => p.kind !== "context" && has(p));
         found = at >= 0;
@@ -216,7 +252,7 @@ export class UnnamedTalks {
         : Math.max(0, end - PAGE_PARTS);
     const stop = Math.min(end, start + PAGE_PARTS);
     const parts = said.slice(start, stop).flatMap((p, k) => {
-      const part = partOf(p, start + k, PART_CHARS);
+      const part = shownPart(p, start + k, PART_CHARS);
       return part ? [{ ...part, ...(part.cut ? { ref: String(part.at) } : {}) }] : [];
     });
     return {

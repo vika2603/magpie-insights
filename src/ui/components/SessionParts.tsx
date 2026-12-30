@@ -350,7 +350,7 @@ function UserMessage({ row, onLoad }: { row: Row; onLoad: (ref: string) => void 
       </span>
     ));
   if (part.unheard) return <UnheardTurn q={q} dated={dated} spent={spent} />;
-  const pictures = part.pictures ?? [];
+  const pictures = [...(part.pictures ?? []), ...(row.pictures ?? [])];
   // Those that could not be found, which only their marks or names tell of.
   const missing = Math.max(0, (row.images ?? marksIn(own)) - pictures.length);
   const listed = pictures.length || missing ? files.filter((f) => !CLIPPED.test(f.name)) : files;
@@ -406,8 +406,8 @@ function Answer({ part, ended, onLoad }: { part: SessionPart; ended: boolean; on
 }
 
 /** What a tool answered: its words, and the pictures among it. */
-function Answered({ part, onLoad }: { part: SessionPart; onLoad: (ref: string) => void }) {
-  const pictures = part.pictures ?? [];
+function Answered({ part, more = [], onLoad }: { part: SessionPart; more?: string[]; onLoad: (ref: string) => void }) {
+  const pictures = [...(part.pictures ?? []), ...more];
   const text = useMemo(() => {
     const json = jsonOf(part.text);
     return json ? JSON.stringify(json, null, 2) : part.text;
@@ -492,7 +492,7 @@ export const PartRow = memo(function PartRow({ row, ended = false, onLoad }: Par
         <PartTail part={p} onLoad={onLoad} />
         <div className="sp-label">{t("Result")}</div>
         {row.result ? (
-          <Answered part={row.result} onLoad={onLoad} />
+          <Answered part={row.result} more={row.pictures} onLoad={onLoad} />
         ) : (
           <div className="sp-note">
             {source === "recording" ? t("Not in magpie's recording") : t("Its result is not on the pages loaded.")}
@@ -503,7 +503,7 @@ export const PartRow = memo(function PartRow({ row, ended = false, onLoad }: Par
   } else if (p.kind === "tool_result") {
     body = (
       <FoldRow kind="tool" keyOf={row.key} name={t("Tool result")} line={toolSummary(p.text)}>
-        <Answered part={p} onLoad={onLoad} />
+        <Answered part={p} more={row.pictures} onLoad={onLoad} />
       </FoldRow>
     );
   } else if (p.kind === "thinking") {
@@ -532,7 +532,7 @@ export const PartRow = memo(function PartRow({ row, ended = false, onLoad }: Par
       </FoldRow>
     );
   } else if (p.kind === "image") {
-    body = <span className="sp-chip">{t("Image")}</span>;
+    body = p.pictures ? <Pictures names={p.pictures} /> : <span className="sp-chip">{t("Image")}</span>;
   } else if (p.role === "user") {
     body = <UserMessage row={row} onLoad={onLoad} />;
   } else if (p.kind === "text") {

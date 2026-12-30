@@ -652,6 +652,15 @@ const setUp = async (): Promise<void> => {
         settingsFile: path.join(tmpDir, "magpie-settings.json"),
       },
     });
+    // Every page runs with what magpie's sandbox lets it do: no form submitted, no window opened, no download, no dialog.
+    srv.prependListener("request", (_req, res) => {
+      const { writeHead } = res;
+      res.writeHead = ((status: number, headers: http.OutgoingHttpHeaders = {}) => {
+        const policy = headers["Content-Security-Policy"];
+        const kept = policy ? { "Content-Security-Policy": `${policy}; sandbox allow-scripts allow-same-origin` } : {};
+        return writeHead.call(res, status, { ...headers, ...kept });
+      }) as typeof writeHead;
+    });
     await new Promise<void>((r) => srv.listen(pluginPort, "127.0.0.1", r));
     pluginSrv = srv;
   };
@@ -756,9 +765,10 @@ const setUp = async (): Promise<void> => {
           const headers: http.OutgoingHttpHeaders = { ...pres.headers };
           const prevCsp =
             typeof headers["content-security-policy"] === "string" ? headers["content-security-policy"] : "";
-          const sandboxCsp =
-            "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads; frame-ancestors 'self'";
-          headers["content-security-policy"] = prevCsp ? `${prevCsp}; ${sandboxCsp}` : sandboxCsp;
+          const sandboxCsp = "sandbox allow-scripts; frame-ancestors 'self'";
+          headers["content-security-policy"] = prevCsp
+            ? `${prevCsp.replace(/; sandbox [^;]*$/, "")}; ${sandboxCsp}`
+            : sandboxCsp;
           res.writeHead(pres.statusCode || 200, headers);
           pres.pipe(res);
         },

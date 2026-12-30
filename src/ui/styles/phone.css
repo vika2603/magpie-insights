@@ -270,8 +270,4 @@
   .subscription-card td {
     padding: 8px 8px;
   }
-  .pager {
-    flex-wrap: wrap;
-    justify-content: center;
-  }
 }

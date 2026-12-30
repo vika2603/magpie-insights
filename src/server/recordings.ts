@@ -16,6 +16,12 @@ export interface LineRef {
   model: string;
 }
 
+/** The lines of a file, in their order, each with its session. */
+export interface RecordedFile {
+  file: string;
+  lines: (LineRef & { session: string })[];
+}
+
 interface FileIndex {
   size: number;
   mtimeMs: number;
@@ -50,6 +56,7 @@ const jsonString = (v: string | undefined): string | undefined => {
 const DAYS_KEPT = 4;
 
 /** Day folders are named by UTC date. */
+const DAY = /^\d{4}-\d\d-\d\d$/;
 
 /**
  * Which lines of magpie's recordings are whose. Each file is read once, a chunk at a time, for the session and time
@@ -115,6 +122,20 @@ export class RecordingIndex {
           for (let k = 0; k < refs.length; k += FIELDS)
             if (refs[k + 2] >= from && refs[k + 2] <= to) out.push({ ...this.lineAt(file, refs, k), session });
     return out.sort((a, b) => a.time - b.time);
+  }
+
+  /** Every file recorded, the newest day's last. */
+  async recorded(): Promise<RecordedFile[]> {
+    const days = (await fsp.readdir(this.dir).catch(() => [])).filter((x) => DAY.test(x)).sort();
+    const out: RecordedFile[] = [];
+    for (const day of days)
+      for (const { file, idx } of await this.filesOf(day, 0)) {
+        const lines = [...idx.sessions].flatMap(([session, refs]) =>
+          Array.from({ length: refs.length / FIELDS }, (_, k) => ({ ...this.lineAt(file, refs, k * FIELDS), session })),
+        );
+        out.push({ file, lines: lines.sort((a, b) => a.start - b.start) });
+      }
+    return out;
   }
 
   private lineAt(file: string, refs: readonly number[], k: number): LineRef {

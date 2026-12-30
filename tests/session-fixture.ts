@@ -43,7 +43,8 @@ const fail = (m) => {
 if (args[0] !== "sessions") fail("unknown command");
 const readable = Object.entries(data.sessions).filter(([ref]) => !data.denied.includes(ref.split(":")[0]));
 const answer = (v) => {
-  process.stdout.write(JSON.stringify(v));
+  // Written whole before the exit, which would cut what a pipe has not taken yet.
+  fs.writeSync(1, JSON.stringify(v));
   process.exit(0);
 };
 if (args[1] === "search") {

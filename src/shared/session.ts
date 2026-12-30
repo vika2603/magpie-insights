@@ -211,16 +211,30 @@ export interface SessionPage {
    * of it, and what came with a recorded request is known a moment later.
    */
   answerAt?: number;
-  /** Whether `find` works with this source. */
-  canFind: boolean;
   /** For a find: whether the words were found; the page then starts a little before a place they were. */
   found?: boolean;
-  /** `at` of the part a find found, or that is the question asked for. */
+  /** `at` of the part a find found, or that is the question asked for, and its `ref` where several have that `at`. */
   hit?: number;
+  hitRef?: string;
   /** The place of the question the page was asked for, or whose words a find found. */
   question?: number;
   /** The subagent whose requests the page holds; absent for the main agent's. */
   agent?: string;
+}
+
+/** A part with the words looked for: `at` with its `ref`, or a message sent while the model worked by its `question`. */
+export interface SessionHit {
+  at: number;
+  ref?: string;
+  question?: number;
+  /** It is a step, a tool call or thinking, and no message. */
+  step?: true;
+}
+
+/** Every place of a conversation that has the words looked for, in its order (format=session-find). */
+export interface SessionHits {
+  id: string;
+  hits: SessionHit[];
 }
 
 /** A question of the session, a message of the user's, and what the requests made for it came to. */
@@ -319,6 +333,12 @@ export function termsOf(words: string): string[] {
     (quoted ?? word).replace(/\s+/g, " ").trim(),
   );
   return [...new Set(terms)].filter(Boolean);
+}
+
+/** Whether a text has every one of `terms`, as magpie finds words: in any case, over the ends of lines. */
+export function says(said: string, terms: readonly string[]): boolean {
+  const text = said.replace(/\s+/g, " ").toLowerCase();
+  return terms.every((x) => text.includes(x));
 }
 
 /** What a session's money bought and how its context went (format=session-overview). */

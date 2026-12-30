@@ -113,9 +113,12 @@ test("subagents whose tasks begin alike go by where they part, and the same task
 });
 
 /** A namer over `rows`, with magpie's list of sessions as `list` gives it and its recordings in `dir`. */
-function namerOver(dir, rows, { list = async () => ({ ok: false }), chatTitle, remote = false } = {}) {
+function namerOver(
+  dir,
+  rows,
+  { list = async () => ({ ok: false }), chatTitle, remote = false, shown = true, file } = {},
+) {
   const ledger = ledgerOf(rows);
-  let shown = true;
   let asked = 0;
   const namer = createNamer({
     ledger: () => ledger,
@@ -130,6 +133,7 @@ function namerOver(dir, rows, { list = async () => ({ ok: false }), chatTitle, r
     chatTitle,
     index: new RecordingIndex(path.join(dir, "recordings")),
     settingsFile: path.join(dir, "settings.json"),
+    file,
   });
   const read = async (sessions, subagents) => {
     const reading = namer.want({ sessions, subagents });
@@ -143,6 +147,24 @@ function namerOver(dir, rows, { list = async () => ({ ok: false }), chatTitle, r
   const whole = (id) => ledger.titles.whole?.get(id);
   return { ledger, namer, read, named, whole, asked: () => asked, show: (on) => (shown = on) };
 }
+
+test("names are kept over a restart, and gone once conversations are hidden", async (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, "kept", "names.json");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const over = (o) => namerOver(dir, [req(Date.now() - HOUR, { session: "chat" })], { file, ...o });
+  const first = over({ chatTitle: () => "Cost of the harbour" });
+  await first.read(["chat"], []);
+  t.mock.timers.tick(5000);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  const next = over();
+  assert.equal(await next.read([], []), false);
+  assert.deepEqual(next.named().sessions, { chat: "Cost of the harbour" }, "though nothing tells it any more");
+  over({ shown: false });
+  assert.equal(fs.existsSync(file), false);
+  next.namer.forget();
+  assert.deepEqual(next.named().sessions, {});
+});
 
 test("names come from magpie's titles, the assistant's chats and Claude Code's notes, and are read once", async (t) => {
   const dir = tempDir(t);
@@ -256,7 +278,7 @@ test("a session is not called by what its subagent was asked, but by a recap whe
   });
 });
 
-test("sessions asked by one template go by where they part, in a list alone, and one asked something else as before", async (t) => {
+test("sessions asked by one template go by where they part, in a list alone, and one named before keeps its name", async (t) => {
   const dir = tempDir(t);
   const at = Date.now() - 2 * HOUR;
   const rules = "Check the boats before they leave, one by one, and write down each fault.\n\nThe rules follow.\n";
@@ -273,7 +295,9 @@ test("sessions asked by one template go by where they part, in a list alone, and
   await n.read(["s5"], []);
   assert.match(n.named().sessions.s5, /^Check the boats/, "none like it yet");
   await n.read(["s6", "s7"], []);
-  assert.deepEqual(n.named().sessions, { s5: "…Boat: Gull", s6: "…Boat: Tern", s7: "Where is the lighthouse?" });
+  const { s5, ...later } = n.named().sessions;
+  assert.match(s5, /^Check the boats/);
+  assert.deepEqual(later, { s6: "…Boat: Tern", s7: "Where is the lighthouse?" });
   assert.match(n.whole("s6"), /^Check the boats before they leave/);
 });
 

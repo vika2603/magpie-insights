@@ -133,7 +133,7 @@ function main(): void {
     checks,
     tabs: new AnalysisTabStore(path.join(path.dirname(configStore.file), "analysis-tabs.json")),
     lastSeen: new LastSeen(path.join(cacheDir(), "last-seen.json")),
-    sessions: { kept: path.join(cacheDir(), "sessions") },
+    sessions: { kept: path.join(cacheDir(), "sessions"), names: path.join(cacheDir(), "names.json") },
     // Kept across restarts; replaced at start once 7 days old or readable by other users (token.ts).
     apiToken: loadToken(path.join(cacheDir(), "token")),
     // Ledger and AI threads belong to one magpie address; switching addresses starts fresh ones.

@@ -174,6 +174,7 @@ export type OpName =
   | "content"
   | "route"
   | "questions"
+  | "find"
   | "agents"
   | "overview"
   | "mark"
@@ -445,7 +446,15 @@ export function createOps(options: OpsOptions): Ops {
   const index = new RecordingIndex(sources.recordings);
   const { settingsFile } = sources;
   const launches = createLaunches({ ledger: () => ledger, magpie, showText, index, settingsFile });
-  const sessionsSource = { sessions, showText, chatTitle, asked: createAskedReader(), talks, launches };
+  const sessionsSource = {
+    sessions,
+    showText,
+    chatTitle,
+    asked: createAskedReader(),
+    talks,
+    launches,
+    said: (words: string) => readSession.said(words),
+  };
   const name = (ids: Ids): boolean => namer.want(ids);
   const store = sources.kept
     ? new SessionStore({
@@ -474,6 +483,7 @@ export function createOps(options: OpsOptions): Ops {
     chatTitle,
     index,
     settingsFile,
+    file: sources.names,
     opened: readSession.opened,
   });
   /** Has the sessions and subagents of a view named; whether a name of one it shows may follow shortly. */
@@ -527,6 +537,8 @@ export function createOps(options: OpsOptions): Ops {
     const version = read.version;
     const mv = magpieVersion();
     const sources = MAGPIE_SOURCES[view];
+    // The ledger is given the names kept, for the first view after a start to have them.
+    namer.want({ sessions: [], subagents: [] });
     const built = await build(magpie, read, view, q, aiStore, {
       omitLists,
       canWrite: canWrite(),
@@ -1010,6 +1022,8 @@ export function createOps(options: OpsOptions): Ops {
 
     // A session's questions, each with what the requests made for it cost.
     questions: async ({ q }) => readSession.questions(q),
+    // Every place of a session that has some words.
+    find: async ({ q }) => readSession.find(q),
     // What each agent of a session cost.
     agents: async ({ q }) => readSession.agents(q),
     // What a session was charged for, and how its context went.

@@ -187,7 +187,7 @@ test("questions list: the assistant sees the questions on the page", async (t) =
   const { page } = setup(t);
   const state = await page("period=today");
   const { summary, suggestions } = withLang("en", () => buildViewportContext({ view: "requests", ...state }));
-  assert.match(summary, /\[Questions on this page \(page 1\/1, 4 total\)\]/);
+  assert.match(summary, /\[Questions\]\n- Rows loaded: 4 of 4; listed below: 4/);
   assert.match(summary, /\| Mend the net \| session=boats Harbour picture \| m2\/Claude Code .*\$28\.00 · 3 requests/);
   assert.match(summary, /\| Paint the harbour in blue \|/);
   assert.equal(suggestions.length, 2);

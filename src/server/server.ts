@@ -126,6 +126,7 @@ const FETCH_OPS: Record<string, OpName> = {
   "export-table": "export",
   session: "session",
   "session-questions": "questions",
+  "session-find": "find",
   "session-agents": "agents",
   "session-overview": "overview",
   "session-mark": "mark",

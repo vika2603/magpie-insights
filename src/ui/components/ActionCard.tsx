@@ -22,6 +22,7 @@ import { fmtClock, fmtDuration } from "../format";
 import { useTicking } from "../ticker";
 import { reasonAddsTo } from "./actionReason";
 import { CheckIcon, ExpandCaret } from "./Icons";
+import { Link } from "./MarkdownView";
 
 interface ActionCardProps {
   item: AiActionItem;
@@ -435,9 +436,9 @@ function Live({ text }: { text: string }) {
     <div className="ac-out ac-live">
       {text.split(/(https?:\/\/\S+)/).map((part, i) =>
         i % 2 ? (
-          <a key={i} href={part} target="_blank" rel="noreferrer">
+          <Link key={i} href={part}>
             {part}
-          </a>
+          </Link>
         ) : (
           part
         ),

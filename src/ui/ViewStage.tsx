@@ -48,6 +48,7 @@ interface ViewCallbacks {
   onOpenSettings(): void;
   onRefresh(): void;
   refreshShown: Nav["refreshShown"];
+  showMore: Nav["showMore"];
   onNotice: ShowToast;
   onCopyTable(btn: HTMLElement): void;
   onChangeShare(share: Share): void;
@@ -96,6 +97,7 @@ export function ViewStage({
     onOpenSettings,
     onRefresh,
     refreshShown,
+    showMore,
     onNotice,
     onCopyTable,
     onChangeShare,
@@ -229,6 +231,7 @@ export function ViewStage({
           onAskAi={onAskAi}
           onCopy={copyText}
           onRefresh={refreshShown}
+          onMore={showMore}
         />
       </div>
     );
@@ -269,6 +272,7 @@ export function ViewStage({
           onGo={onGo}
           onAskAi={onAskAi}
           refreshShown={refreshShown}
+          onMore={showMore}
           onNotice={onNotice}
           onShowTip={showTip}
           onHideTip={hideTip}

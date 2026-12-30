@@ -23,7 +23,7 @@ import { forgetSteps, showStep } from "./stepMemory";
 import { call, failureMessage, initTransport, knownMode, mode, pageToken } from "./transport";
 import { newBuildAction, servesNewBuild, UI_BUILD } from "./uiBuild";
 import { type HeldVersions, jsonParams, nextHref, type UrlChanges, writeUrl } from "./urlState";
-import { ViewCache, viewKey } from "./viewCache";
+import { type CachedView, ViewCache, viewKey } from "./viewCache";
 
 /** A request faster than this changes nothing on screen; a slower one dims the view or shows a skeleton. */
 const LOADING_DELAY_MS = 120;
@@ -40,7 +40,7 @@ export function isLoaded<V extends ViewId>(state: PageState, view: V): state is 
 export const hasData = (state: PageState): state is AnyLoadedPage => state.data !== undefined;
 
 /** Address parameters that name a part of the page to bring into view, marked `.is-focus`, once it is shown. */
-const FOCUS_PARAMS = ["cell", "msg", "cause", "page", "fi"] as const;
+const FOCUS_PARAMS = ["cell", "msg", "cause", "fi"] as const;
 
 /**
  * Whether this document was loaded afresh, not by a reload or by Back or Forward to its entry, whose reader expects
@@ -458,7 +458,14 @@ export function usePageNav(hooks: PageNavHooks) {
         forgetSteps();
       }
       const key = viewKey(nextSearch);
-      const cached = changes.sync ? undefined : cache.get(key);
+      /** The view on screen, where the step only opens something in it; the cache has none that is still filled in. */
+      const onScreen = (): Pick<CachedView, "state"> | undefined => {
+        const { session: _, ...view } = stateRef.current;
+        return !view.error && view.view !== "ai" && viewKey(`?${queryRef.current}`) === key
+          ? { state: view }
+          : undefined;
+      };
+      const cached = changes.sync ? undefined : (cache.get(key) ?? onScreen());
       inflightRef.current?.abort();
       const ac = new AbortController();
       inflightRef.current = ac;
@@ -602,6 +609,16 @@ export function usePageNav(hooks: PageNavHooks) {
     return done;
   }, [noteBuild]);
 
+  /** The view with its list loaded up to the end of `page`, the rest of it as it is. */
+  const showMore = useCallback(
+    async (page: number): Promise<void> => {
+      if ((await mode()) === "navigate") return go({ page }, { replace: true });
+      setUiParam("page", String(page));
+      return refreshShown();
+    },
+    [go, refreshShown, setUiParam],
+  );
+
   // The newest requests fetch themselves; the AI view has no data of this kind. Once the service serves another build,
   // the page's data stays as it is until the reader reloads.
   const followsData =
@@ -698,6 +715,7 @@ export function usePageNav(hooks: PageNavHooks) {
     stepBy,
     prefetchView,
     refreshShown,
+    showMore,
     setUiParam,
     listsVersion,
     syncIfStale,

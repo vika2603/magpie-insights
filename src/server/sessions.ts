@@ -14,6 +14,8 @@ import type {
   NoTextReason,
   SessionAgents,
   SessionHead,
+  SessionHit,
+  SessionHits,
   SessionLaunched,
   SessionMark,
   SessionOverview,
@@ -23,7 +25,7 @@ import type {
   SessionQuestions,
   SessionSource,
 } from "../shared/session.ts";
-import { FILES_HEAD, isTalkId, termsOf } from "../shared/session.ts";
+import { FILES_HEAD, isTalkId, says, termsOf } from "../shared/session.ts";
 import type { Ledger } from "./ledger.ts";
 import type { Magpie } from "./magpie.ts";
 import type { RawPart, RawRecord, ReadOptions } from "./recorded.ts";
@@ -57,6 +59,7 @@ import {
   recordParts,
 } from "./sessions/recording.ts";
 import { isCheck, Replays } from "./sessions/replay.ts";
+import { hitsIn, placeOf, type SaidInRecords, searchRecorded } from "./sessions/said.ts";
 import type { SessionStore } from "./sessions/store.ts";
 import { readTasks } from "./sessions/subagents.ts";
 import {
@@ -84,6 +87,11 @@ const TIMELINE_PAGE = 100;
 /** Recorded requests read again as a session goes on: what came with one is in the archive later than its recording. */
 const REREAD = 4;
 const REREAD_LACKING = 12;
+/** How a transcript is looked through: in so many stretches at once at most, each of at least so many parts. */
+const STRETCHES = 4;
+const STRETCH_PARTS = 1200;
+/** How long a search of the recordings is given again, for the pages of its results. */
+const SEARCH_MS = 60_000;
 /** Before it is everything a conversation has. */
 const END = Number.MAX_SAFE_INTEGER;
 
@@ -99,6 +107,8 @@ export interface SessionSources {
   settingsFile: string;
   /** Where this plugin keeps what the archive has only for a while (sessions/store.ts); "" for nowhere. */
   kept: string;
+  /** Where the names of sessions are kept over a restart (sessions/names.ts); "" for nowhere. */
+  names: string;
 }
 
 export function defaultSessionSources(bin: string): SessionSources {
@@ -109,6 +119,7 @@ export function defaultSessionSources(bin: string): SessionSources {
     archive: path.join(dir, "request-archive"),
     settingsFile: path.join(dir, "settings.json"),
     kept: "",
+    names: "",
   };
 }
 
@@ -197,6 +208,10 @@ export type SessionReader = ((q: URLSearchParams) => Promise<Answer>) & {
   recorded(id: string): Promise<RecordedSession | { why: RecordedWhy; error?: string }>;
   /** The questions of session `id` with what each cost (format=session-questions). */
   questions(q: URLSearchParams): Promise<{ status: number; body: SessionQuestions } | Failure>;
+  /** Every place of session `id` that has the words `find` (format=session-find). */
+  find(q: URLSearchParams): Promise<{ status: number; body: SessionHits } | Failure>;
+  /** The sessions without a transcript in which words were said; null when none of them may be read. Never rejects. */
+  said(words: string): Promise<SaidInRecords | null>;
   /** What each agent of session `id` cost (format=session-agents). */
   agents(q: URLSearchParams): Promise<{ status: number; body: SessionAgents } | Failure>;
   /** A picture of session `id` by the `name` a part gives it (format=session-picture). */
@@ -227,6 +242,12 @@ function position(q: URLSearchParams, name: string): number | null {
 function idOf(q: URLSearchParams): string {
   const id = (q.get("id") || "").trim();
   return id.length > 200 || CONTROL.test(id) ? "" : id;
+}
+
+/** The words the query looks for, "" without any; null when they are not to be looked for. */
+function wordsOf(q: URLSearchParams): string | null {
+  const words = (q.get("find") || "").trim();
+  return words.length > 200 || words.startsWith("-") || CONTROL.test(words) ? null : words;
 }
 
 /** Parts read before a question's place, which magpie's count may put it at, and characters of it compared. */
@@ -289,7 +310,7 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     if (!o.showText()) return "";
     const listed = o.sessions.kept().find((x) => x.id === id)?.title;
     const { sessions, whole } = o.ledger().titles;
-    return listed || o.chatTitle?.(id) || talks?.get(id)?.opened || whole?.get(id) || sessions.get(id) || "";
+    return listed || o.chatTitle?.(id) || talks?.get(id)?.title || whole?.get(id) || sessions.get(id) || "";
   };
 
   /** The sessions `id` launched, with what each came to. */
@@ -450,9 +471,8 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     const before = position(q, "before");
     const question = position(q, "question");
     if (from === -1 || before === -1 || question === -1) return badRequest(t("Invalid page position"));
-    const find = (q.get("find") || "").trim();
-    if (find.length > 200 || find.startsWith("-") || CONTROL.test(find))
-      return badRequest(t("Search words must not start with - or exceed 200 characters"));
+    const find = wordsOf(q);
+    if (find === null) return badRequest(t("Search words must not start with - or exceed 200 characters"));
     const time = Date.parse(q.get("time") || "");
     const atEnd = q.get("end") === "1" && from === null && before === null && question === null && !find;
     /** Where the page is to end, unless it is to start at a place. */
@@ -483,7 +503,6 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       id,
       source,
       head: headWith(listed),
-      canFind: source === "cli" || source === "archive",
       ...(agent ? { agent } : {}),
     });
     const unknown: Answer = {
@@ -562,10 +581,12 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     if (until !== null) part = { before: until };
     // The page has a request's time in whole seconds.
     else if (from === null && time > 0) part = { time: time + 999 };
-    const recorded =
-      turns.length && (want === "" || want === "recording")
-        ? readRecorded(index, joins, o.sources.settingsFile, id, turns, agent, part, (of) => heard.session(id, of))
-        : Promise.resolve(null);
+    const kept = turns.length > 0 && (want === "" || want === "recording");
+    const recordedAt = (what: RecordedWhat) =>
+      readRecorded(index, joins, o.sources.settingsFile, id, turns, agent, what, (of) => heard.session(id, of));
+    // A find looks through all of the recordings, so only where they are what is shown.
+    const sought = find !== "" && from === null && until === null && question === null;
+    const recorded = kept && !sought ? recordedAt(part) : Promise.resolve(null);
     const unlisted = want === "" && turns.length > 0 && o.sessions.lacks(id, turns[0].time);
     const onlyRecorded = unlisted && "parts" in ((await recorded) ?? {});
     if ((want === "" || want === "cli") && !agent && !onlyRecorded) {
@@ -609,13 +630,20 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       why = r.why;
     }
 
-    const rec = await recorded;
+    let rec = await recorded;
+    let place: Pick<SessionPage, "found" | "hit" | "hitRef"> = {};
+    if (kept && sought) {
+      const hits = await hitsRecorded(id, turns, agent, termsOf(find)).catch(debugFallback("find in a recording", []));
+      const hit = hits.findLast((x) => !x.step) ?? hits.at(-1);
+      place = hit ? { found: true, hit: hit.at, hitRef: hit.ref } : { found: false };
+      rec = await recordedAt(hit ? { from: Math.max(0, hit.at - 1) } : { before: END });
+    }
     if (rec && "parts" in rec) {
       const own = turns.filter((x) => x.subagent === agent);
       const { parts, lacks } = await copies
         .fill(id, rec.parts, own)
         .catch(debugFallback("read a session's archived requests", { parts: rec.parts, lacks: null }));
-      const page: SessionPage = { ...base("recording"), ...rec, parts };
+      const page: SessionPage = { ...base("recording"), ...rec, ...place, parts };
       if (rec.next === null) {
         const since = (n: number): number => Math.max(rec.start, rec.total - n);
         page.answerAt = Math.min(since(REREAD), Math.max(since(REREAD_LACKING), lacks ?? rec.total));
@@ -635,12 +663,121 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     return timeline(why);
   };
 
+  /** The places in the recorded requests of `agent` that have `terms`, in the parts their pages show. */
+  const hitsRecorded = async (
+    id: string,
+    turns: LedgerTurn[],
+    agent: string,
+    terms: readonly string[],
+  ): Promise<SessionHit[]> => {
+    if (!(await recordingOn(o.sources.settingsFile))) return [];
+    const lines = await agentLines(index, id, turns, agent, joins);
+    const told = agent ? undefined : await heard.session(id, lines);
+    const own = turns.filter((x) => x.subagent === agent);
+    const hits: SessionHit[] = [];
+    for (let from: number | null = 0; from !== null; ) {
+      const page: RecordedPage = await recordedPage(lines, { from, before: null }, told, { whole: true });
+      const { parts } = await copies
+        .fill(id, page.parts, own)
+        .catch(debugFallback("read a session's archived requests", { parts: page.parts, lacks: null }));
+      hits.push(...hitsIn(parts, terms));
+      from = page.next;
+    }
+    return hits;
+  };
+
+  /**
+   * The places in a session's transcript that have the words. magpie finds only the first from a part on, a message
+   * before any step, but in the whole of long parts; reading page after page has every step, but long parts cut. So
+   * both are done, a long session in stretches side by side.
+   */
+  const hitsListed = async (id: string, agent: string, find: string): Promise<SessionHit[]> => {
+    const terms = termsOf(find);
+    const [asked, total] = await Promise.all([askedIn(id), partsIn(id)]);
+    const n = Math.min(STRETCHES, Math.max(1, Math.ceil(total / STRETCH_PARTS)));
+    const starts = Array.from({ length: n }, (_, k) => Math.floor((k * total) / n));
+    const hits = new Map<string, SessionHit>();
+    const look = async (what: { find?: string }, start: number, end: number): Promise<void> => {
+      for (let from = start; from < end; ) {
+        const r = await o.sessions.read(id, agent, { ...what, from });
+        if (!r.ok) throw new Error(r.error || t("Failed to read the session"));
+        if (r.value.missed) return;
+        for (const x of hitsIn(withMidTurn(markQuestions(r.value.parts, asked), asked), terms))
+          if (x.at < end) hits.set(`${x.at} ${x.question ?? ""}`, x);
+        if (r.value.next === null || r.value.next <= from) return;
+        from = r.value.next;
+      }
+    };
+    await Promise.all(
+      starts.flatMap((start, k) => {
+        const end = starts[k + 1] ?? Number.POSITIVE_INFINITY;
+        return [look({}, start, end), look({ find }, start, end)];
+      }),
+    );
+    return [...hits.values()].sort((a, b) => a.at - b.at);
+  };
+
+  const find: SessionReader["find"] = async (q) => {
+    const id = idOf(q);
+    if (!id) return badRequest(t("Missing or invalid session ID"));
+    const words = wordsOf(q);
+    if (!words) return badRequest(t("Search words must not start with - or exceed 200 characters"));
+    const ledger = o.ledger();
+    if (!ledger.ready) return { status: 503, body: { error: t("Local copy of request records is not ready yet") } };
+    if (!o.showText() || o.magpie.remote) return { status: 200, body: { id, hits: [] } };
+    const terms = termsOf(words);
+    try {
+      if (talks && isTalkId(id)) return { status: 200, body: { id, hits: hitsIn(await talks.parts(id), terms) } };
+      const turns = await turnsOf(ledger, id);
+      const hits =
+        q.get("src") === "recording"
+          ? await hitsRecorded(id, turns, (q.get("agent") || "").trim(), terms)
+          : await hitsListed(id, mostOf(turns.map((x) => x.agent)), words);
+      return { status: 200, body: { id, hits } };
+    } catch (e) {
+      return { status: 502, body: { error: safeErrorMessage(e) } };
+    }
+  };
+
+  let searched: { words: string; at: number; answer: Promise<SaidInRecords | null> } | null = null;
+  const searchRecords = async (words: string): Promise<SaidInRecords | null> => {
+    const ledger = o.ledger();
+    const terms = termsOf(words);
+    if (!ledger.ready || !o.showText() || o.magpie.remote || !terms.length) return null;
+    const { recordings, settingsFile } = o.sources;
+    const known = new Map<string, Promise<ReadonlyMap<string, string> | null>>();
+    const subagentsOf = async (id: string) => {
+      const turns = sessionTurns(ledger, id);
+      if (!turns.some((x) => x.subagent)) return null;
+      const { all, joined } = await joinedLines(index, id, turns, joins);
+      return new Map(all.map((x, k) => [placeOf(x), joined[k]?.subagent ?? ""]));
+    };
+    const [said, talked] = await Promise.all([
+      recordings && (await recordingOn(settingsFile))
+        ? searchRecorded(index, terms, (id) => {
+            const had = known.get(id) ?? subagentsOf(id);
+            known.set(id, had);
+            return had;
+          })
+        : null,
+      talks?.search(terms),
+    ]);
+    if (!said && !talked?.size) return null;
+    return { hits: new Map([...(talked ?? []), ...(said?.hits ?? [])]), more: said?.more ?? false };
+  };
+  const said: SessionReader["said"] = (words) => {
+    if (searched?.words !== words || Date.now() - searched.at > SEARCH_MS)
+      searched = { words, at: Date.now(), answer: searchRecords(words) };
+    return searched.answer.catch(debugFallback("search the recordings", null));
+  };
+
   const picture: SessionReader["picture"] = async (q) => {
     const id = idOf(q);
     const none = { status: 404, body: { error: "no such picture" } };
     const ledger = o.ledger();
     if (!id || !ledger.ready || !o.showText() || o.magpie.remote) return none;
-    const name = q.get("name") || "";
+    const named = q.get("name") || "";
+    const name = isTalkId(id) ? (talks?.pictureIn(id, named) ?? "") : named;
     const listed = name.startsWith("f") ? await listedAs(id) : undefined;
     const url = await copies
       .read(id, name, await turnsOf(ledger, id), listed)
@@ -723,6 +860,8 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
     asked: readAsked,
     talks,
     questions,
+    find,
+    said,
     agents,
     overview,
     picture,
@@ -735,12 +874,6 @@ export function createSessionReader(o: SessionReaderOptions): SessionReader {
       recorded: openRecorded,
     }),
   });
-}
-
-/** Whether a text has every one of `terms`, as magpie finds words: in any case, over the ends of lines. */
-function says(said: string, terms: readonly string[]): boolean {
-  const text = said.replace(/\s+/g, " ").toLowerCase();
-  return terms.every((x) => text.includes(x));
 }
 
 /**

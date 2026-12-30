@@ -415,8 +415,7 @@ function recordsList(
   listed: Listed,
 ): Omit<RecordsData, "liveCount" | "asks"> {
   const sorting = sortingOf(sort, RECORD_COLUMNS);
-  const live =
-    page === 1 && !whole && sorting.sort === "recent" && sorting.desc && ctx.win.end > Date.now() - STILL_ON_MS;
+  const live = !whole && sorting.sort === "recent" && sorting.desc && ctx.win.end > Date.now() - STILL_ON_MS;
   const prompts = new Map(trace.map((r) => [r.id, r.prompt]));
   const valueKey = keptValue(sorting);
   const matched = matchedBlocks(ctx, search.trim().toLowerCase(), valueKey, names);
@@ -440,7 +439,7 @@ function recordsList(
   const size = whole ? Math.max(1, n) : PAGE_SIZE;
   const pages = Math.max(1, Math.ceil(n / size));
   const p = Math.min(Math.max(1, page), pages);
-  const records = pickRows(ctx, matched, orderOf(ctx, matched, sorting), (p - 1) * size, p * size).map((x) => {
+  const records = pickRows(ctx, matched, orderOf(ctx, matched, sorting), 0, p * size).map((x) => {
     const row = recordRow(x.tb, x.i);
     const session = listed.sessionOf(x.tb, x.i);
     const prompt = row.routeId ? prompts.get(row.routeId) : null;
@@ -721,11 +720,12 @@ export async function requestsView(
   const words = search.trim();
   const searched =
     !records && !questions && words !== "" && words.length <= SAID_WORDS_CHARS && Boolean(source?.showText());
-  const [tr, accList, listed, said] = await Promise.all([
+  const [tr, accList, listed, said, recorded] = await Promise.all([
     fetchTrace(ctx.magpie, ctx.ledger),
     fetchAccounts(ctx.magpie),
     source ? listSessions(ctx.ledger, source, !whole) : NOT_LISTED,
     source && searched ? source.sessions.search(words) : null,
+    source && searched ? (source.said?.(words) ?? null) : null,
   ]);
   const trace = traceRoutes(
     tr,
@@ -750,19 +750,18 @@ export async function requestsView(
     page,
     whole,
     listed,
-    said: found?.hits ?? new Map(),
+    said: new Map([...(recorded?.hits ?? []), ...(found?.hits ?? [])]),
     brief,
     withBrief,
   });
-  const atWork = sessionsAtWork(tr, listed.launches);
   return {
     ...list,
-    sessions: list.sessions.map((s) => (atWork.has(s.id) ? { ...s, atWork: true as const } : s)),
+    live: Object.fromEntries(sessionsAtWork(tr, listed.launches, ctx.ledger)),
     ...(words
       ? {
           said: {
-            searched: found !== null,
-            more: found?.more ?? false,
+            searched: found !== null || recorded !== null,
+            more: Boolean(found?.more || recorded?.more),
             ...(found?.indexing ? { indexing: found.indexing } : {}),
           },
         }

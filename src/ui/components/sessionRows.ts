@@ -21,8 +21,10 @@ export interface Row {
   key: string;
   part: SessionPart;
   result?: SessionPart;
-  /** Pictures of a user's message that are parts of their own. */
+  /** How many pictures of a user's message are parts of their own. */
   images?: number;
+  /** The names of pictures that are parts of their own: those of the message, or of what the tool answered. */
+  pictures?: string[];
   /** The model, over the first answer and wherever it changes, in a session of more than one. */
   label?: string;
   /** The request a recorded part ended, after its last part. */
@@ -70,8 +72,8 @@ export function buildRows(
 ): Row[] {
   const out: Row[] = [];
   const pending: number[] = [];
-  /** Pictures that came before the words they go with. */
-  let images = 0;
+  const images = imagesOf(parts);
+  const placed = new Set([...images.values()].flat());
   let lastModel = (goesBack && parts.find((p) => p.role === "assistant" && p.kind === "text" && p.model)?.model) || "";
   let lastAt = -1;
   let k = 0;
@@ -89,24 +91,20 @@ export function buildRows(
     k = p.at === lastAt ? k + 1 : 0;
     lastAt = p.at;
     if (p.role === "user" && p.kind === "text" && IMAGE_MARK.test(p.text)) continue;
-    if (p.role === "user" && p.kind === "image" && parts.some((x) => isWordsOf(x, p))) {
-      const last = out[out.length - 1];
-      if (last?.part.role === "user" && last.part.kind === "text")
-        out[out.length - 1] = { ...last, images: (last.images ?? 0) + 1 };
-      else images++;
-      continue;
-    }
+    if (placed.has(p)) continue;
+    const its = images.get(sent);
+    const pictures = its?.flatMap((x) => x.pictures ?? []);
     if (p.role === "assistant" && p.kind === "text" && !p.cut && p.text && !answerText(p.text).trim()) continue;
     if (p.kind === "tool_result" && pending.length) {
       const j = pending.shift() as number;
-      out[j] = { ...out[j], result: p };
+      out[j] = { ...out[j], result: p, ...(pictures ? { pictures } : {}) };
       continue;
     }
     if (p.role === "user" && p.kind === "text") pending.length = 0;
     const row: Row = { key: `${p.at}.${k}`, part: p, ...(p.result ? { result: p.result } : {}) };
-    if (images && p.role === "user" && p.kind === "text") {
-      row.images = images;
-      images = 0;
+    if (its) {
+      row.images = its.length;
+      row.pictures = pictures;
     }
     if (
       labels &&
@@ -129,15 +127,35 @@ export function buildRows(
   }
   return out.map((r) => {
     const old = prev.get(r.key);
-    const same = (["part", "result", "label", "meta", "images"] as const).every((x) => old?.[x] === r[x]);
+    const same =
+      (["part", "result", "label", "meta", "images"] as const).every((x) => old?.[x] === r[x]) &&
+      old?.pictures?.join() === r.pictures?.join();
     return old && same ? old : r;
   });
 }
 
-/** Whether `p` has the words a picture of the user's came with, a few parts before or after it. */
-const isWordsOf = (p: SessionPart, image: SessionPart): boolean =>
-  p.role === "user" && p.kind === "text" && Math.abs(p.at - image.at) <= IMAGE_REACH && !IMAGE_MARK.test(p.text);
-const IMAGE_REACH = 8;
+/**
+ * The pictures that are parts of their own, by what they go with: the user's words before or after them, else what a
+ * tool answered before them. Only other pictures and what the agent put in the user's place may lie between.
+ */
+function imagesOf(parts: readonly SessionPart[]): Map<SessionPart, SessionPart[]> {
+  const out = new Map<SessionPart, SessionPart[]>();
+  const between = (p: SessionPart | undefined) =>
+    p?.kind === "image" ||
+    p?.kind === "context" ||
+    (p?.role === "user" && p.kind === "text" && IMAGE_MARK.test(p.text));
+  for (const [i, p] of parts.entries()) {
+    if (p.role !== "user" || p.kind !== "image") continue;
+    let before = i - 1;
+    let after = i + 1;
+    while (between(parts[before])) before--;
+    while (between(parts[after])) after++;
+    const words = [parts[before], parts[after]].find((x) => x?.role === "user" && x.kind === "text");
+    const home = words ?? (parts[before]?.kind === "tool_result" && p.pictures ? parts[before] : undefined);
+    if (home) out.set(home, [...(out.get(home) ?? []), p]);
+  }
+  return out;
+}
 
 /** A message's words without the marks that stand for its pictures, for one shown with all of them. */
 export const withoutMarks = (text: string, shown: number): string => {
@@ -164,16 +182,27 @@ const CODEX_LINE = /^::[\w-]+\{[^\n]*\}[^\S\n]*$/gm;
 export const answerText = (text: string): string =>
   text.replace(CODEX_MARK, "").replace(CODEX_LINE, "").replace(SUMMARY_TAG, "");
 
-/** A place in the conversation: the part at `at`, or the question where one is named. */
+/** A place in the conversation: the part at `at`, the one of them with `ref`, or the question where one is named. */
 export interface Place {
   at: number;
   question?: number;
+  ref?: string;
 }
 
 /** Whether the row shows what is at the place, as its own part or as its call's result. */
-export function showsPlace({ part, result }: Row, { at, question }: Place): boolean {
+export function showsPlace({ part, result }: Row, { at, question, ref }: Place): boolean {
   if (question !== undefined) return part.question === question;
+  if (ref !== undefined) return part.ref === ref || result?.ref === ref;
   return !part.midTurn && (part.at === at || result?.at === at);
+}
+
+/** The row at a place, and the place as that row has it: without a `ref` that none of them has any more. */
+export function rowAt(rows: readonly Row[], { ref, ...place }: Place): { row: Row; place: Place } | null {
+  for (const to of ref === undefined ? [place] : [{ ...place, ref }, place]) {
+    const row = rows.find((x) => showsPlace(x, to));
+    if (row) return { row, place: to };
+  }
+  return null;
 }
 
 /** What the user answered to questions Codex put to them, as it sends the answers on. */

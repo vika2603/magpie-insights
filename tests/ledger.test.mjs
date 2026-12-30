@@ -1665,7 +1665,7 @@ test("a latency histogram reads the same whether it lists its values or counts t
   assert.equal(new Hist().at(0.5), null);
 });
 
-test("records pages match a full sort for every order, ties and equal times included", async () => {
+test("records loaded match the start of a full sort for every order, ties and equal times included", async () => {
   let x = 7;
   const rand = (n) => {
     x = (x * 1103515245 + 12345) % 2147483648;
@@ -1715,7 +1715,7 @@ test("records pages match a full sort for every order, ties and equal times incl
       assert.equal(d.shownTotal, 1500);
       assert.deepEqual(
         d.records.map((r) => r.routeId),
-        list.slice((page - 1) * 50, page * 50).map((r) => r.routeId),
+        list.slice(0, page * 50).map((r) => r.routeId),
         `${sort} page ${page}`,
       );
     }

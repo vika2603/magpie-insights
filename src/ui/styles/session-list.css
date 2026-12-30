@@ -1,14 +1,13 @@
 /* The lists of sessions and of questions, and the conversation beside them (views/ReadingList.tsx). */
 
-/* A title is as wide as it is long, up to a cap, and gives way before the table outgrows its card. What room is left goes
-   to every column, so that no wide gap parts a session from its figures. */
+/* A title is as wide as it is long, up to a cap, and gives way before the table outgrows its card. */
 .sess-cell {
   display: grid;
   grid-template-columns: minmax(0, max-content);
   min-width: 144px;
 }
 :is(.sess-title, .sess-facts) {
-  max-width: 440px;
+  max-width: 300px;
 }
 .sess-title,
 .sess-facts > span {
@@ -115,6 +114,10 @@
   border-top: 1px dashed var(--line);
 }
 
+/* as wide as a speed takes, so that the columns stay where they are as one comes and goes */
+.sess-when {
+  min-width: 124px;
+}
 .sess-speed {
   margin-top: 1px;
   font-size: 11px;
@@ -133,18 +136,49 @@
 .sess-table .folder-col > .clip {
   max-width: 160px;
 }
+/* The columns of a wide list keep their widths whatever is in them, so that none moves as the figures come and change. */
 @container (min-width: 1060px) {
+  .sess-table > .scroll > table {
+    table-layout: fixed;
+  }
+  .sess-table thead th {
+    width: 74px;
+  }
+  .sess-table thead th:first-child {
+    width: 23%;
+  }
+  .sess-table thead .folder-col {
+    width: 13%;
+  }
+  .sess-table thead .mid-col:not(.n) {
+    width: 16%;
+  }
+  .sess-table thead th:nth-child(6) {
+    width: 96px;
+  }
+  .sess-table thead th:last-child {
+    width: 130px;
+  }
+  .sess-table :is(.sess-title, .sess-facts, .folder-col > .clip, .brand-inline) {
+    max-width: 100%;
+  }
   .sess-table .folder-col {
     display: table-cell;
   }
   .sess-cell .as-folder {
     display: none;
   }
-  .sess-table .brand-inline {
-    max-width: 240px;
-  }
 }
 @container (min-width: 1200px) {
+  .sess-table thead .agent-col {
+    width: 100px;
+  }
+  .sess-table thead .folder-col {
+    width: 12%;
+  }
+  .sess-table thead .mid-col:not(.n) {
+    width: 15%;
+  }
   .sess-table .agent-col {
     display: table-cell;
   }
@@ -350,16 +384,12 @@ body:has(.sess-browser.reading) .foot {
 .reading .req-row {
   scroll-margin: var(--sess-head-h) 0 12px;
 }
-.reading > .sess-list :is(.sess-note, .pager) {
+.reading > .sess-list .sess-note {
   margin-inline: 12px;
 }
 .reading .sess-table > div > table > * > tr > :first-child,
 .reading .sess-table > .tbl-head table > thead > tr > :first-child {
   padding-left: var(--row-pad);
-}
-.reading > .sess-list .pager {
-  flex-wrap: wrap;
-  justify-content: center;
 }
 /* The edge between the two: a line, wider to the pointer than to the eye */
 .sess-split {

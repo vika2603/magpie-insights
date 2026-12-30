@@ -17,7 +17,7 @@ import type {
 import type { ChecksAnswer } from "./fingerprint.ts";
 import type { HubData } from "./hub.ts";
 import type { Judgement } from "./review.ts";
-import type { NoTextReason } from "./session.ts";
+import type { NoTextReason, SessionLive } from "./session.ts";
 import type { AiModelFacts, AiQuickPrompt, AiThreadSummary, AiThreadView, Stat, TimeWindow } from "./types.ts";
 
 /* ------------------------------ Series and pivots ------------------------------ */
@@ -575,6 +575,8 @@ export interface SessionPassage {
   /** The words found; "" when masking changed them, the passage then all in `before`. */
   match: string;
   after: string;
+  /** The subagent that said it, or was told it; absent for the session's main agent. */
+  agent?: string;
 }
 
 /**
@@ -601,8 +603,6 @@ export interface SessionRow {
   errors: number | null;
   overheadShare: number | null;
   first: string;
-  /** A request of it is under way, which its figures count once it has ended. */
-  atWork?: boolean;
   /** Its last activity, through the gateway or not, and magpie's date of it. */
   last: string;
   lastMs: number;
@@ -757,6 +757,7 @@ interface RequestsBase {
   sessionCount: number;
   /** Sessions of the range that pass the filters, whatever the search, without those folded away as brief. */
   sessionTotal: number;
+  /** How many of the `pages` the rows are of: those from the first on. */
   page: number;
   pages: number;
   shownTotal: number;
@@ -779,6 +780,8 @@ export interface SessionsData extends RequestsBase {
   noSessionCalls: number;
   noSessionCost: number;
   sessions: SessionRow[];
+  /** The sessions with a request under way, by id, which their figures count once it has ended. */
+  live: Record<string, SessionLive>;
   /** The range's sessions of a request or two, which the list has only when `shown`. */
   brief?: { n: number; cost: number; shown: boolean };
   /** Which of them launched others is still being looked for; the view is then asked for again (PageState.partial). */

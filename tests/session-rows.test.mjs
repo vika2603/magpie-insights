@@ -168,6 +168,27 @@ test("session rows: what an agent puts before a message and the subagents begun 
     buildRows({ parts: [image, answer(1)] }).map((r) => r.part.kind),
     ["image", "text"],
   );
+  const context = (at) => ({ at, role: "user", kind: "context", text: "The tide is in" });
+  const named = (at, name) => ({ ...image, at, pictures: [name] });
+  const placed = [
+    named(0, "a"),
+    context(1),
+    says(2, "Like this"),
+    call(3, "Paint"),
+    result(4),
+    context(5),
+    named(6, "b"),
+  ];
+  assert.deepEqual(
+    buildRows({ parts: placed }).map((r) => [r.part.kind, r.pictures]),
+    [
+      ["context", undefined],
+      ["text", ["a"]],
+      ["tool_use", ["b"]],
+      ["context", undefined],
+    ],
+    "a picture goes with the user's words beside it, else with what the tool before it answered",
+  );
   assert.deepEqual(splitMessage("Is <b>this</b> bold?"), { own: "Is <b>this</b> bold?", put: "", files: [] });
 });
 

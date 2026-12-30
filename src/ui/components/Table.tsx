@@ -1,5 +1,5 @@
 // Tables: column headers, the sortable header, TableScroll that lays every table out one way, the empty row and the
-// pager under a paged table.
+// end of a table that loads more.
 import type React from "react";
 import {
   Children,
@@ -7,6 +7,7 @@ import {
   Fragment,
   isValidElement,
   useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -15,7 +16,9 @@ import {
 import { flushSync } from "react-dom";
 import { t } from "../../shared/i18n";
 import { isNameColumn, nextSort, type Sorting } from "../../shared/sorting";
+import { fmtCount } from "../format";
 import type { UrlChanges } from "../urlState";
+import { useFetchMode } from "../useFetchMode";
 import { useMedia } from "../useMedia";
 import { ArrowIcon, ArrowLeftIcon, ArrowRightIcon } from "./Icons";
 
@@ -337,31 +340,56 @@ export function TableScroll({
   );
 }
 
-/** Previous and Next around `label`, under a table of `pages` pages; `onPage` gets the page to show. */
-export function Pager({
-  page,
-  pages,
-  label,
-  onPage,
-}: {
+interface MoreRowsProps {
   page: number;
   pages: number;
-  label: string;
-  onPage: (page: number) => void;
-}) {
+  /** How many rows are loaded, and how many there are. */
+  shown: number;
+  total: number;
+  /** Loads the rows up to the end of a page. */
+  onMore: (page: number) => Promise<void>;
+}
+
+/** The end of a table with more rows, which load as it is neared, or by a click where that takes a page load. */
+export function MoreRows({ page, pages, shown, total, onMore }: MoreRowsProps) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const auto = useFetchMode();
+  const load = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    await onMore(page + 1).finally(() => {
+      busyRef.current = false;
+      setBusy(false);
+    });
+  };
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  useEffect(() => {
+    const el = ref.current;
+    // Looked at anew with each page, as one may leave the end in view.
+    if (!auto || !el || page >= pages) return;
+    // A margin counts for the box that scrolls alone.
+    const box = el.closest(".sess-list");
+    const root = box && getComputedStyle(box).overflowY === "auto" ? box : document;
+    const near = new IntersectionObserver((seen) => seen.some((x) => x.isIntersecting) && void loadRef.current(), {
+      root,
+      rootMargin: "600px 0px",
+    });
+    near.observe(el);
+    return () => near.disconnect();
+  }, [auto, page, pages]);
+  if (page >= pages) return null;
   return (
-    <div className="pager">
-      {page > 1 && (
-        <button type="button" className="text action" onClick={() => onPage(page - 1)}>
-          {t("Previous page")}
-        </button>
-      )}
-      <span>{label}</span>
-      {page < pages && (
-        <button type="button" className="text action" onClick={() => onPage(page + 1)}>
-          {t("Next page")}
-        </button>
-      )}
+    <div className="more-rows" ref={ref}>
+      <button type="button" className="text" disabled={busy} onClick={() => void load()}>
+        {busy ? t("Loading…") : t("Load more")}
+      </button>
+      <span>
+        {fmtCount(shown)} / {fmtCount(total)}
+      </span>
     </div>
   );
 }

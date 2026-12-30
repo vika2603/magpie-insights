@@ -6,6 +6,8 @@ import { t } from "../../shared/i18n";
 import type {
   NoTextReason,
   SessionHead,
+  SessionHit,
+  SessionHits,
   SessionMark,
   SessionPage,
   SessionPart,
@@ -13,14 +15,14 @@ import type {
   SessionQuestions,
   SessionTurn,
 } from "../../shared/session";
-import { termsOf } from "../../shared/session";
+import { says, termsOf } from "../../shared/session";
 import { patternOf, placesIn } from "../foundWords";
 import { usePoll } from "../poll";
 import { keepFor, restoredFor } from "../stepMemory";
 import { useTicking } from "../ticker";
 import { call, failureMessage, mode } from "../transport";
 import type { LiveSince } from "./LiveLine";
-import { buildRows, LONG_CHARS, type Place, showsPlace } from "./sessionRows";
+import { buildRows, LONG_CHARS, type Place, rowAt } from "./sessionRows";
 
 /** The pane a session's conversation scrolls in. */
 export const SESSION_SCROLL = "sess-scroll";
@@ -62,7 +64,6 @@ export interface Loaded {
   source: SessionPage["source"];
   why?: NoTextReason;
   head: SessionHead;
-  canFind: boolean;
   parts: SessionPart[];
   /** Requests joined to the parts, by their position. */
   turns: Map<number, SessionTurn>;
@@ -80,7 +81,6 @@ const loadedOf = (p: SessionPage): Loaded => ({
   source: p.source,
   why: p.why,
   head: p.head,
-  canFind: p.canFind,
   parts: p.parts,
   turns: new Map(joinedTurns(p)),
   timeline: timelineOf(p),
@@ -143,11 +143,39 @@ function marked(v: Loaded | null, asked: SessionQuestions | null): Loaded | null
   return { ...v, parts };
 }
 
+/** `parts` with what was read whole of the one that goes by `ref`, or with the parts it stands for. */
+const withWhole = (parts: readonly SessionPart[], ref: string, got: readonly SessionPart[]): SessionPart[] =>
+  parts.flatMap((p): readonly SessionPart[] => {
+    if (p.result?.ref === ref) return [{ ...p, result: { ...got[0], at: p.at } }];
+    if (p.ref !== ref || p.at !== got[0]?.at) return [p];
+    if (p.kind === "more") return got;
+    return got.map((x) => ({ ...x, turn: p.turn, question: p.question, model: p.model ?? x.model }));
+  });
+
+/** What loads the rest of the part at `place` where the words are in that; undefined where they show. */
+function restWith(parts: readonly SessionPart[], place: Place, words: string): string | undefined {
+  const row = rowAt(buildRows({ parts }), place)?.row;
+  const part = [row?.part, row?.result].find(
+    (x) => x && (place.ref === undefined ? x.at === place.at : x.ref === place.ref),
+  );
+  return part?.cut && !says(part.text, termsOf(words)) ? part.ref : undefined;
+}
+
 /** Where a find ended, and what was looked for. */
 export interface Found extends Place {
   words: string;
   terms: string[];
 }
+
+/** What a find came to: the messages with its `words`, the steps, and which of them is shown. */
+interface Hits {
+  words: string;
+  said: SessionHit[];
+  steps: SessionHit[];
+  inSteps: boolean;
+  k: number;
+}
+const hitsOf = (h: Hits): SessionHit[] => (h.inSteps ? h.steps : h.said);
 
 /** What a panel shows, kept for Back and Forward to return to. */
 interface Kept {
@@ -165,6 +193,8 @@ interface Kept {
 export interface SessionPlace {
   /** At words said in it: these, or where they are not found, the next. */
   find?: string[];
+  /** The subagent whose conversation it is in. */
+  agent?: string;
   /** At the question a request made at this time belongs to. */
   time?: string;
 }
@@ -207,7 +237,7 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
   const [going, setGoing] = useState(-1);
   /** The words in the box to look for; null while it is closed. */
   const [words, setWords] = useState(was?.words ?? null);
-  const [missed, setMissed] = useState(false);
+  const [hits, setHits] = useState<Hits | null>(null);
   const [found, setFound] = useState(was?.found ?? null);
   /** Counts the pages shown afresh, whose folds are then read again from `open`. */
   const [seq, setSeq] = useState(0);
@@ -239,7 +269,8 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     // Its row, or that of the call it is the result of.
     const rows = [...list.querySelectorAll<HTMLElement>(".sp-item")];
     const el =
-      rows.find((x) => question !== undefined && Number(x.dataset.question) === question) ??
+      ((terms.length > 0 && list.querySelector<HTMLElement>(".sp-item.hit")) ||
+        rows.find((x) => question !== undefined && Number(x.dataset.question) === question)) ??
       rows.filter((x) => Number(x.dataset.at) <= at).at(-1) ??
       list;
     const texts = placesIn(el, terms);
@@ -254,14 +285,18 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
   }, []);
 
   const ask = useCallback(
-    async (what: Busy, params: Record<string, string | number>): Promise<SessionPage | null> => {
+    async <T = SessionPage>(
+      what: Busy,
+      params: Record<string, string | number>,
+      format = "session",
+    ): Promise<T | null> => {
       acRef.current?.abort();
       const ac = new AbortController();
       acRef.current = ac;
       setFailed(null);
       try {
         const page = { id, ...(agent ? { agent } : {}), ...params };
-        return await call<SessionPage>("session", page, { signal: ac.signal });
+        return await call<T>(format, page, { signal: ac.signal });
       } catch (e) {
         if (!ac.signal.aborted) setFailed({ what, why: failureMessage(e) || t("Failed to read the session") });
         return null;
@@ -270,30 +305,40 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     [id, agent],
   );
 
+  /** Has the part at `place` among `parts` brought into view once they are drawn anew, with `words` marked and unfolded. */
+  const lead = useCallback(
+    (parts: readonly SessionPart[], place: Place | null, words: string) => {
+      const terms = termsOf(words);
+      const at = place && terms.length > 0 ? rowAt(buildRows({ parts }), place) : null;
+      if (at) {
+        const { key, part } = at.row;
+        open.add(`steps:${key}`).add(key);
+        // A long text shows whole where the words lie past its start, or in its rest, not loaded yet.
+        const m = patternOf(terms).exec(part.text);
+        if (!m || m.index + m[0].length > LONG_CHARS) open.add(`${key}:all`);
+      }
+      bringRef.current = place && { place: at?.place ?? place, terms };
+      setFound(at ? { ...at.place, words, terms } : null);
+      setSeq((n) => n + 1);
+    },
+    [open],
+  );
+
   /**
    * Shows a page in place of those loaded, at the part asked for, which has `words` when they were looked for, or at
    * its end when none was.
    */
   const showAt = useCallback(
-    (page: SessionPage, words = "") => {
+    (page: SessionPage, words = "", to?: Place) => {
       const next = loadedOf(page);
-      const terms = termsOf(words);
-      const place = page.hit === undefined ? null : { at: page.hit, question: page.question };
-      const row = place && terms.length > 0 && buildRows({ parts: page.parts }).find((r) => showsPlace(r, place));
-      if (row) {
-        open.add(`steps:${row.key}`).add(row.key);
-        // A long text shows whole where the words lie past its start, or in its rest, not loaded yet.
-        const m = patternOf(terms).exec(row.part.text);
-        if (!m || m.index + m[0].length > LONG_CHARS) open.add(`${row.key}:all`);
-      }
-      bringRef.current = place && { place, terms };
+      const { hit: at, question, hitRef: ref } = page;
+      const place = to ?? (at === undefined ? null : { at, question, ref });
+      lead(page.parts, place, words);
       if (!place && page.next === null) cameRef.current = { atEnd: true, height: 0 };
-      setFound(place && row ? { ...place, words, terms } : null);
       setNewer(false);
-      setSeq((n) => n + 1);
       setLoaded((v) => ({ ...next, head: v?.head ?? next.head }));
     },
-    [open],
+    [lead],
   );
 
   // Where the panel opened first; it stays there whatever its row says later.
@@ -321,7 +366,7 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
       }
       if (page?.found === false) {
         // Words not found are told of in the box, which is then open.
-        setMissed(true);
+        setHits({ words: said, said: [], steps: [], inSteps: false, k: 0 });
         setWords(said);
         page = await ask("first", { src: page.source, end: 1 });
       }
@@ -472,16 +517,49 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     done("place");
   };
 
+  /** Shows place `k` of what was found, counted round. */
+  const goToHit = async (h: Hits, k: number) => {
+    const list = hitsOf(h);
+    if (!view || !list.length) return;
+    const at = (k + list.length) % list.length;
+    setHits({ ...h, k: at });
+    const { step, ...place } = list[at];
+    const from: Record<string, string | number> =
+      place.question === undefined
+        ? { src: view.source, from: Math.max(0, place.at - 1) }
+        : { question: place.question };
+    const turn = ++placesRef.current;
+    setBusy("place");
+    const here = rowAt(buildRows({ parts: view.parts }), place) !== null;
+    const page = here ? null : await ask("place", from);
+    const parts = page?.parts ?? view.parts;
+    const ref = here || page ? restWith(parts, place, h.words) : undefined;
+    const rest = ref === undefined ? null : await ask<SessionPartPage>("place", { src: view.source, part: ref });
+    if (turn !== placesRef.current) return;
+    done("place");
+    const whole = (all: readonly SessionPart[]) => (ref && rest ? withWhole(all, ref, rest.parts) : [...all]);
+    if (page) return showAt({ ...page, parts: whole(page.parts) }, h.words, place);
+    if (!here) return;
+    if (rest) setLoaded((v) => v && { ...v, parts: whole(v.parts) });
+    lead(whole(parts), place, h.words);
+  };
+
+  /** Finds the words in the box, the newest message with them first, else the newest step. */
   const runFind = async () => {
     const typed = words?.trim();
     if (!view || !typed) return;
     setGoing(-1);
-    setMissed(false);
-    await goToPage({ src: view.source, find: typed }, (page) => {
-      if (page.found !== false) return showAt(page, typed);
-      setMissed(true);
-      setFound(null);
-    });
+    const turn = ++placesRef.current;
+    setBusy("place");
+    const got = await ask<SessionHits>("place", { src: view.source, find: typed }, "session-find");
+    if (turn !== placesRef.current) return;
+    done("place");
+    if (!got) return;
+    const said = got.hits.filter((x) => !x.step);
+    const h = { words: typed, said, steps: got.hits.filter((x) => x.step), inSteps: !said.length, k: 0 };
+    setHits(h);
+    setFound(null);
+    await goToHit(h, -1);
   };
 
   /** Goes to question `k`: to where it is loaded, else to the page it is on. */
@@ -509,23 +587,10 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
   /** Loads the rest of a part in its place, or the parts a part of kind "more" stands for. */
   const loadPart = useCallback(
     async (ref: string) => {
-      const load = (to: (p: SessionPart) => SessionPart[]) =>
-        setLoaded((v) => v && { ...v, parts: v.parts.flatMap((p) => (p.ref === ref ? to(p) : [p])) });
       try {
         const what = { id, ...(agent ? { agent } : {}), src: source, part: ref };
         const { parts } = await call<SessionPartPage>("session", what, { signal: AbortSignal.timeout(PART_MS) });
-        setLoaded(
-          (v) =>
-            v && {
-              ...v,
-              parts: v.parts.map((p) => (p.result?.ref === ref ? { ...p, result: { ...parts[0], at: p.at } } : p)),
-            },
-        );
-        load((p) => {
-          if (p.at !== parts[0]?.at) return [p];
-          if (p.kind === "more") return parts;
-          return parts.map((x) => ({ ...x, turn: p.turn, question: p.question, model: p.model ?? x.model }));
-        });
+        setLoaded((v) => v && { ...v, parts: withWhole(v.parts, ref, parts) });
       } catch (e) {
         setFailed({ what: "place", why: failureMessage(e) || t("Failed to read the session") });
         // A part drawn anew has its button back.
@@ -581,15 +646,23 @@ export function useSession({ id, agent, src = agent ? "recording" : undefined, p
     find: {
       words,
       busy: busy === "place",
-      missed,
-      open: () => setWords(found?.words ?? ""),
-      set: (typed: string) => {
-        setWords(typed);
-        setMissed(false);
-      },
+      got:
+        hits && hits.words === words?.trim()
+          ? {
+              at: hits.k + 1,
+              of: hitsOf(hits).length,
+              inSteps: hits.inSteps,
+              others: (hits.inSteps ? hits.said : hits.steps).length,
+            }
+          : null,
+      open: () => setWords((typed) => typed ?? found?.words ?? ""),
+      set: setWords,
       run: () => void runFind(),
+      step: (by: -1 | 1) => void (hits && goToHit(hits, hits.k + by)),
+      others: () => void (hits && goToHit({ ...hits, inSteps: !hits.inSteps }, -1)),
       close: () => {
         setWords(null);
+        setHits(null);
         setFound(null);
         // The reader reads on from the place found.
         paneOf()?.focus({ preventScroll: true });

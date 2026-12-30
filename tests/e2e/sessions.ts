@@ -57,6 +57,13 @@ const listUrl = (query = "", theme = "light") =>
   `http://127.0.0.1:${pluginPort}/?view=requests&period=7d&mode=sessions&brief=1&lang=en&theme=${theme}&tk=${encodeURIComponent(theme === "dark" ? DARK_TK : LIGHT_TK)}${query}`;
 
 /** The sessions list at `width`, with the session `id` open beside it, or over it on a narrow page. */
+/** Presses the key that finds words on a page: ⌘F, or Ctrl+F off a Mac. */
+const findKey = () =>
+  evalIn(`(() => {
+    const mac = /Mac/.test(navigator.platform);
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "f", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
+  })()`);
+
 const openSession = async (
   id = "sess-alpha-01",
   { width = 1316, height = 900, theme = "light", query = "" } = {},
@@ -373,7 +380,7 @@ export function registerSessionsTests(): void {
       current: "true",
       label: "Conversation of Fixture session",
       title: "Fixture session",
-      facts: ["team-alpha", "Claude Code", "fixture"],
+      facts: ["team-alpha", "Claude Code", "fixture", "claude-opus-5-5+1"],
       cost: "In all $0.42",
       question: "Question 20: what does step 20 change?",
       newest: "Question 39: what does step 39 change?",
@@ -447,7 +454,7 @@ export function registerSessionsTests(): void {
         return {
           dear: lines.flatMap((x, k) => (x.classList.contains("dear") ? [k] : [])),
           long: widths.flatMap((w, k) => (w === Math.max(...widths) ? [k] : [])),
-          head: [...document.querySelector('[data-question="29"] .sp-who').children].map((x) => x.textContent),
+          head: [...document.querySelectorAll('[data-question="29"] .sp-who > :not(.sp-copy)')].map((x) => x.textContent),
           role: ["role", "aria-valuenow", "aria-valuemax"].map((x) => box.getAttribute(x)),
         };
       })()`);
@@ -748,7 +755,7 @@ export function registerSessionsTests(): void {
           step: hit?.querySelector(".sp-fold-line, .sp-plain")?.textContent ?? "",
           under: hit && Math.round(hit.getBoundingClientRect().top - ${PANE}.getBoundingClientRect().top),
           box: document.querySelector(".sp-top input")?.value ?? null,
-          note: document.querySelector(".sp-miss")?.textContent ?? "",
+          note: document.querySelector(".sp-count")?.textContent ?? "",
         };
       })()`);
     assert.deepEqual(await found(), {
@@ -773,6 +780,31 @@ export function registerSessionsTests(): void {
     await waitFor(async () => (await found()).note === "Not found");
     assert.deepEqual([(await found()).marks, (await found()).hits], [[], 0]);
 
+    // The find key takes the words in the box to type over. Of many places the newest is shown first, and Enter goes back.
+    await findKey();
+    await typeIn("wind");
+    await press("Enter");
+    await waitFor(async () => /^(\d+) \/ \1$/.test((await found()).note));
+    const last = (await found()).step;
+    const many = Number((await found()).note.split(" / ")[1]);
+    assert.ok(many > 2, `${many}`);
+    await press("Enter");
+    await waitFor(async () => (await found()).note === `${many - 1} / ${many}`);
+    assert.notEqual((await found()).step, last);
+    for (const at of [many, 1]) {
+      await evalIn(`document.querySelector('.sp-find [aria-label="The one after"]').click()`);
+      await waitFor(async () => (await found()).note === `${at} / ${many}`);
+      await waitFor(async () => (await found()).hits === 1);
+    }
+    // What the tool calls have of the words is a click away.
+    await findKey();
+    await typeIn("knots");
+    await press("Enter");
+    await waitFor(() => evalIn<boolean>(`document.querySelector(".sp-others")?.textContent === "10 in steps"`));
+    await evalIn(`document.querySelector(".sp-others").click()`);
+    await waitFor(async () => (await found()).note === "Steps: 10 / 10");
+    assert.match((await found()).step, /^Readcat knots\.txt/);
+
     // Esc closes the box, and gives the keys to the conversation; the next Esc closes the session.
     await press("Escape");
     await waitFor(async () => (await found()).box === null);
@@ -795,9 +827,9 @@ export function registerSessionsTests(): void {
       await evalIn(`(() => {
         const pane = ${PANE}.getBoundingClientRect();
         const word = [...CSS.highlights.get("found-words")][0].getBoundingClientRect();
-        return { word: word.top > pane.top && word.bottom < pane.bottom, rest: /^Show the rest/.test(document.querySelector(".sp-item.hit .sp-tail button")?.textContent) };
+        return { word: word.top > pane.top && word.bottom < pane.bottom, rest: Boolean(document.querySelector(".sp-item.hit .sp-tail")) };
       })()`),
-      { word: true, rest: true },
+      { word: true, rest: false },
     );
     assert.deepEqual(pageErrors, []);
   });
@@ -1318,6 +1350,54 @@ export function registerSessionsTests(): void {
     assert.deepEqual(consoleErrors, []);
   });
 
+  test("a long list of sessions and the request log load more as their end is neared, alone and beside a conversation, and stay loaded over a reload", async () => {
+    assert.ok(ledger);
+    clearErrors();
+    const from = 77000;
+    const n = 130;
+    const start = Date.now() - 20 * 60_000;
+    const row = makeMockRows()[0];
+    // Two requests a session, as those of one are folded away.
+    const added = Array.from({ length: 2 * n }, (_, k) => ({
+      ...row,
+      t: new Date(start + k * 1000).toISOString(),
+      route_id: from + k,
+      session: `sess-many-${k % n}`,
+      cost: 0.01,
+    }));
+    ledger.merge(added);
+    const rows = () => evalIn<number>(`document.querySelectorAll(".view-stage tr.req-row").length`);
+    const toEnd = () => evalIn(`window.scrollTo(0, document.documentElement.scrollHeight)`);
+    try {
+      await setViewport(1316, 900, false);
+      await goto(listUrl());
+      await waitFor(async () => (await rows()) >= 30);
+      assert.equal(await param("page"), null, "no more than is near");
+      await toEnd();
+      await waitFor(async () => (await rows()) >= 60);
+      const y = await evalIn<number>("window.scrollY");
+      assert.ok(y > 300, `${y}`);
+      await evalIn("location.reload()");
+      await waitFor(async () => (await rows()) >= 60 && Math.abs((await evalIn<number>("window.scrollY")) - y) < 40);
+
+      await evalIn(`document.querySelectorAll(".view-stage tr.req-row")[40].click()`);
+      await idle();
+      const list = `document.querySelector(".sess-list")`;
+      const before = await rows();
+      await evalIn(`${list}.scrollTop = ${list}.scrollHeight`);
+      await waitFor(async () => (await rows()) > before);
+      assert.ok(await evalIn<boolean>(`${list}.scrollTop > 500`), "the list stays where it was scrolled");
+
+      await goto(listUrl().replace("mode=sessions", "mode=records"));
+      await waitFor(async () => (await rows()) >= 50);
+      await toEnd();
+      await waitFor(async () => (await rows()) >= 100);
+    } finally {
+      ledger.drop(start - 1000, start + 2 * n * 1000 + 1000, routeIn(from, from + 2 * n));
+    }
+    assert.deepEqual([...pageErrors, ...consoleErrors], []);
+  });
+
   test("at 390px an open session takes the page, with its folds open nothing overflows, and All sessions leads back", async () => {
     clearErrors();
     await withQuestions(async () => {
@@ -1580,6 +1660,18 @@ export function registerSessionsTests(): void {
         result: "fixture file body",
       });
       await shot("session-subagent");
+      // The find key finds words in the subagent's own conversation.
+      await findKey();
+      await waitFor(() => evalIn<boolean>(`Boolean(document.activeElement.closest(".sp-sub .sp-find"))`));
+      await typeIn("subagent answer");
+      await press("Enter");
+      await waitFor(() => evalIn<boolean>(`document.querySelector(".sp-sub .sp-count")?.textContent === "1 / 1"`));
+      assert.equal(
+        await evalIn(`document.querySelector(".sp-sub .sp-item.hit .sp-answer").textContent`),
+        "Subagent answer",
+      );
+      await press("Escape");
+      await waitFor(() => evalIn<boolean>(`document.querySelector(".sp-sub .sp-find") === null`));
       await evalIn(`${named(".sp-sub-top", "Back to the session")}.click()`);
       await waitFor(() => evalIn<boolean>(`document.querySelector(".sp-sub") === null`));
 

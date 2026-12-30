@@ -148,6 +148,8 @@ async function listSessions(args: ToolArgs, ctx: ToolContext, reader: SessionRea
       sessions: { ...local, search: (x) => local.search(x, INDEX_WAIT_MS) },
       showText: reader.showsText,
       chatTitle: reader.chatTitle,
+      talks: reader.talks,
+      said: reader.said,
     },
   });
   if (d.mode !== "sessions") return { error: t("Failed to read the session list") };
@@ -165,7 +167,7 @@ async function listSessions(args: ToolArgs, ctx: ToolContext, reader: SessionRea
     );
   if (d.said && !d.said.searched)
     notes.push("What was said could not be searched; these have the words in their facts.");
-  if (d.said?.more) notes.push("magpie gives the 100 newest passages; add a word to reach older ones.");
+  if (d.said?.more) notes.push("These are the 100 newest passages; add a word to reach older ones.");
   if (d.said?.indexing) {
     const { done, total } = d.said.indexing;
     notes.push(
@@ -173,7 +175,9 @@ async function listSessions(args: ToolArgs, ctx: ToolContext, reader: SessionRea
     );
   }
   if (search && !rows.length)
-    notes.push("Only agents whose sessions magpie may read are searched; `magpie sessions read` lists them.");
+    notes.push(
+      "Searched are the transcripts of the agents magpie may read (`magpie sessions read` lists them) and what magpie recorded of the others.",
+    );
   return {
     total: rows.length,
     costUsd: round(

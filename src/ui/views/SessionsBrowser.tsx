@@ -2,11 +2,11 @@
 import { Fragment, useState } from "react";
 import { NONE_KEY, type SessionColumn } from "../../shared/constants";
 import { t } from "../../shared/i18n";
-import { type NoTextReason, type SessionLive, type SessionsLive, termsOf } from "../../shared/session";
+import { type NoTextReason, type SessionsLive, termsOf } from "../../shared/session";
 import type { IndexProgress, SessionPassage, SessionRow, SessionsData } from "../../shared/views";
 import { KeyIcon } from "../components/Icons";
 import { speedText } from "../components/LiveLine";
-import { CardNote, ErrCount, HitRate } from "../components/Primitives";
+import { CardNote, ErrCount, HitRate, ModelsCell } from "../components/Primitives";
 import { launchedText } from "../components/SessionAgents";
 import { folderName, type SessionNamed, sessionName } from "../components/SessionHead";
 import { EmptyRow, SortTh, sortedBy, TableScroll } from "../components/Table";
@@ -17,7 +17,7 @@ import { usePoll } from "../poll";
 import { useTicking } from "../ticker";
 import { call } from "../transport";
 import { useFetchMode } from "../useFetchMode";
-import { CostCell, ListTop, ModelsCell, mostOf, ReadingList, type ReadingProps, type RowProps } from "./ReadingList";
+import { CostCell, ListTop, mostOf, ReadingList, type ReadingProps, type RowProps } from "./ReadingList";
 
 /** A session is marked active for this long after its last activity. */
 const ACTIVE_MS = 2 * 60_000;
@@ -26,6 +26,9 @@ const HOUR_MS = 3600_000;
 const LIVE_MS = 3000;
 const COLS = 10;
 
+/** A session of the list, and whether a request of it is under way. */
+type Listed = SessionRow & { atWork?: true };
+
 /** The day over a part of the list. */
 function dayText(day: string): string {
   if (day === magpieDate()) return t("Today");
@@ -33,15 +36,17 @@ function dayText(day: string): string {
   return day ? fmtDayName(day) : t("Time unknown");
 }
 
-/** The replies under way of the sessions listed, by id, kept current while the page is in view; null until read. */
-function useLive(): Record<string, SessionLive> | null {
-  const [live, setLive] = useState<Record<string, SessionLive> | null>(null);
+type LiveById = SessionsLive["sessions"];
+
+/** The replies under way, by session: those that came with the list, then kept current while the page is in view. */
+function useLive(first: LiveById): LiveById {
+  const [live, setLive] = useState<LiveById | null>(null);
   usePoll(useFetchMode(), LIVE_MS, async () => setLive((await call<SessionsLive>("sessions-live")).sessions));
-  return live;
+  return live ?? first;
 }
 
 /** When a session was last active: how long ago within the hour, else the time, with its date unless `day` is above it. */
-function LastActive({ s, dated }: { s: SessionRow; dated: boolean }) {
+function LastActive({ s, dated }: { s: Listed; dated: boolean }) {
   const text = useTicking((now) => {
     if (s.atWork) return t("At work");
     if (!s.lastMs) return "—";
@@ -51,7 +56,7 @@ function LastActive({ s, dated }: { s: SessionRow; dated: boolean }) {
   return <span title={fmtClock(s.last)}>{text}</span>;
 }
 
-function ActiveDot({ s }: { s: SessionRow }) {
+function ActiveDot({ s }: { s: Listed }) {
   const lately = useTicking((now) => now - s.lastMs < ACTIVE_MS);
   const active = s.atWork || lately;
   return active ? <i className="live-pulse" role="img" aria-label={t("Active now")} title={t("Active now")} /> : null;
@@ -61,7 +66,7 @@ function ActiveDot({ s }: { s: SessionRow }) {
  * What a wide list has columns for, the agent and the folder, a narrower one says under the session's title, or in the
  * name of one without a title (session-list.css: .as-agent, .as-folder).
  */
-function SessionName({ s }: { s: SessionRow }) {
+function SessionName({ s }: { s: Listed }) {
   const folder = folderName(s.folder);
   return (
     <div className="sess-title" title={`${sessionName(s)}\n${s.id}`}>
@@ -91,7 +96,7 @@ function KeyName({ name }: { name: string }) {
   );
 }
 
-function SessionFacts({ s, dated, speed }: { s: SessionRow; dated: boolean; speed: string }) {
+function SessionFacts({ s, dated, speed }: { s: Listed; dated: boolean; speed: string }) {
   const key = keyOf(s);
   const agent = s.title ? s.agent : "";
   // Each comes with the dot before it, so the first to get a column is last.
@@ -172,18 +177,14 @@ function indexingText({ done, total }: IndexProgress): string {
 function placeOf(s: SessionRow | undefined, search: string, at: string): SessionPlace | undefined {
   if (at) return { time: at };
   if (!s?.passage) return undefined;
-  return { find: [...new Set([search, s.passage.match].map((x) => x.replace(/^-+/, "").trim()))].filter(Boolean) };
+  const { match, agent } = s.passage;
+  return { find: [...new Set([search, match].map((x) => x.replace(/^-+/, "").trim()))].filter(Boolean), agent };
 }
 
 export function SessionsBrowser({ data: d, stats, sorting, sid, at, ...rest }: ReadingProps & { data: SessionsData }) {
-  const live = useLive();
-  const rows = live
-    ? d.sessions.map((s) => (Boolean(live[s.id]) === Boolean(s.atWork) ? s : { ...s, atWork: Boolean(live[s.id]) }))
-    : d.sessions;
-  const speedOf = (s: SessionRow): string => {
-    const now = live?.[s.id];
-    return now ? speedText(now) : "";
-  };
+  const live = useLive(d.live);
+  const rows = d.sessions.map((s): Listed => (live[s.id] ? { ...s, atWork: true } : s));
+  const speedOf = (s: SessionRow): string => (live[s.id] ? speedText(live[s.id]) : "");
   // The figure a narrow list keeps: that of the column it is sorted by, else the cost.
   const ranked = (["calls", "maxContext", "hitRate", "errors"] as const).find((c) => c === d.sort) ?? "cost";
   const figure = (col: string, leaves = "") => `n ${col === ranked ? "ranked" : leaves}`.trimEnd();
@@ -200,7 +201,7 @@ export function SessionsBrowser({ data: d, stats, sorting, sid, at, ...rest }: R
       !d.why &&
       t("What was said could not be searched; these have the words in their title or facts."),
     d.said?.indexing && indexingText(d.said.indexing),
-    d.said?.more && t("magpie gives the {n} newest passages of a search; add a word to reach older ones.", { n: 100 }),
+    d.said?.more && t("A search gives the {n} newest passages; add a word to reach older ones.", { n: 100 }),
   ];
 
   const headings = (s: SessionRow, prev: SessionRow | undefined) => {
@@ -317,8 +318,10 @@ export function SessionsBrowser({ data: d, stats, sorting, sid, at, ...rest }: R
                   <ErrCount n={s.errors} />
                 </td>
                 <td className="n faint">
-                  <LastActive s={s} dated={!byDay} />
-                  {speedOf(s) && <div className="sess-speed">{speedOf(s)}</div>}
+                  <div className="sess-when">
+                    <LastActive s={s} dated={!byDay} />
+                    {speedOf(s) && <div className="sess-speed">{speedOf(s)}</div>}
+                  </div>
                 </td>
               </tr>
             </Fragment>

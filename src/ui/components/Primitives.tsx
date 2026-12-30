@@ -34,6 +34,18 @@ export function BrandDot({ name }: { name: string | null | undefined }) {
   return <i className="brand-dot" style={{ background: brandOf(name).dot }} aria-hidden="true" />;
 }
 
+/** The model that cost most, and how many others there were; `all` names each of them. */
+export function ModelsCell({ topModel, modelsCount, all }: { topModel: string; modelsCount: number; all?: string[] }) {
+  const others = modelsCount > 1 ? `+${modelsCount - 1}` : "";
+  return (
+    <span className="brand-inline" title={all?.join("\n") ?? [topModel, others].filter(Boolean).join(" ")}>
+      {topModel && <BrandDot name={topModel} />}
+      <span className="mono">{topModel || "—"}</span>
+      {others && <span className="faint">{others}</span>}
+    </span>
+  );
+}
+
 export function HitRate({ value }: { value: number | null | undefined }) {
   if (value === null || value === undefined) return <span className="zero-muted">—</span>;
   let cls = "hit-mid";

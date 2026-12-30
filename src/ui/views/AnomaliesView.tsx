@@ -36,7 +36,7 @@ import {
 } from "../components/Icons";
 import { PickOne } from "../components/Menu";
 import { AnsweredBy, Badge, Card, CardNote, type HideTipFn, pressable, type ShowTipFn } from "../components/Primitives";
-import { EmptyRow, Pager, TableScroll } from "../components/Table";
+import { EmptyRow, MoreRows, TableScroll } from "../components/Table";
 import { ANSWERED_BY_OTHER } from "../constants";
 import { fmtAgo, fmtClock, fmtCount, fmtPct, fmtRangeName } from "../format";
 import { type ReviewCalls, reviewCalls } from "../reviewCalls";
@@ -62,6 +62,7 @@ interface AnomaliesViewProps {
   onHideTip: HideTipFn;
   /** Fetches the shown view again in place. */
   refreshShown: () => Promise<void> | void;
+  onMore: (page: number) => Promise<void>;
   onNotice: (message: string) => void;
 }
 
@@ -76,6 +77,7 @@ export function AnomaliesView({
   onShowTip,
   onHideTip,
   refreshShown,
+  onMore,
   onNotice,
 }: AnomaliesViewProps) {
   const d = state.data;
@@ -92,7 +94,7 @@ export function AnomaliesView({
         onShowAnsweredBy={() => onGo(ANSWERED_BY_OTHER)}
       />
       <CauseList causes={d.causes} open={d.now.open} openCause={openCause} onUi={onUi} onGo={onGo} onAskAi={onAskAi} />
-      <FailureLog data={d} onGo={onGo} />
+      <FailureLog data={d} onGo={onGo} onMore={onMore} />
     </>
   );
 }
@@ -797,9 +799,16 @@ function logCounts(d: FailuresData): string {
   return `${total} · ${countsText(sum)}`;
 }
 
-function FailureLog({ data: d, onGo }: { data: FailuresData; onGo: (changes: UrlChanges) => void }) {
-  // An address that names a message, a cause or a later page brings the log into view.
-  const focus = d.records && (Boolean(d.msg) || Boolean(d.cause) || d.page > 1);
+interface FailureLogProps {
+  data: FailuresData;
+  onGo: (changes: UrlChanges) => void;
+  /** Loads the rows up to the end of a page. */
+  onMore: (page: number) => Promise<void>;
+}
+
+function FailureLog({ data: d, onGo, onMore }: FailureLogProps) {
+  // An address that names a message or a cause brings the log into view.
+  const focus = d.records && Boolean(d.msg || d.cause);
   return (
     <Card
       id="records-card"
@@ -853,12 +862,12 @@ function FailureLog({ data: d, onGo }: { data: FailuresData; onGo: (changes: Url
         </>
       }
     >
-      {d.records && <LogTable data={d} onGo={onGo} />}
+      {d.records && <LogTable data={d} onGo={onGo} onMore={onMore} />}
     </Card>
   );
 }
 
-function LogTable({ data: d, onGo }: { data: FailuresData; onGo: (changes: UrlChanges) => void }) {
+function LogTable({ data: d, onGo, onMore }: FailureLogProps) {
   const openSession = (session: string) =>
     onGo({ view: "requests", mode: "records", session: filterValueOf(session), sort: "recent", page: null });
   return (
@@ -947,14 +956,7 @@ function LogTable({ data: d, onGo }: { data: FailuresData; onGo: (changes: UrlCh
           </tbody>
         </table>
       </TableScroll>
-      {d.pages > 1 && (
-        <Pager
-          page={d.page}
-          pages={d.pages}
-          label={t("Page {page} / {pages}", { page: d.page, pages: d.pages })}
-          onPage={(page) => onGo({ page })}
-        />
-      )}
+      <MoreRows page={d.page} pages={d.pages} shown={d.events.length} total={d.shownTotal} onMore={onMore} />
     </>
   );
 }

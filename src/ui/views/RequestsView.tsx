@@ -10,7 +10,7 @@ import { AccountName } from "../components/AccountName";
 import { CopyIcon, ExpandCaret, SparkleIcon } from "../components/Icons";
 import { AnsweredBy, Card, CardNote, HitRate, pressable } from "../components/Primitives";
 import { RequestContent } from "../components/RequestContent";
-import { EmptyRow, Pager, PhoneFigs, SortTh, sortedBy, TableScroll, Th } from "../components/Table";
+import { EmptyRow, MoreRows, PhoneFigs, SortTh, sortedBy, TableScroll, Th } from "../components/Table";
 import { fmtClock, fmtCompact, fmtCount, fmtMoney, fmtMs, fmtPct, fmtTtft } from "../format";
 import { usePoll } from "../poll";
 import type { UrlChanges } from "../urlState";
@@ -29,6 +29,7 @@ interface RequestsViewProps {
   onCopy: (text: string, btn: HTMLElement | null, what: string) => void;
   /** Fetches the view again in place, as the newest requests do while they are shown. */
   onRefresh: () => Promise<void>;
+  onMore: (page: number) => Promise<void>;
 }
 
 const LIVE_POLL_MS = 5000;
@@ -47,25 +48,12 @@ function keysOf(records: readonly RecordRow[]): string[] {
   });
 }
 
-export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onRefresh }: RequestsViewProps) {
+export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onRefresh, onMore }: RequestsViewProps) {
   const d = state.data;
   usePoll(d.mode === "records" && d.live, LIVE_POLL_MS, onRefresh);
   const k = d.kpi;
   const [openReqKey, setOpenReqKey] = useState("");
   const keys = d.mode === "records" ? keysOf(d.records) : [];
-
-  const pager = d.pages > 1 && (
-    <Pager
-      page={d.page}
-      pages={d.pages}
-      label={t("Page {page} / {pages} ({total} total)", {
-        page: d.page,
-        pages: d.pages,
-        total: fmtCount(d.shownTotal),
-      })}
-      onPage={(page) => onGo({ page })}
-    />
-  );
 
   const stats = (
     <div className="acct-stats first inline">
@@ -131,6 +119,7 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
     at: sessionAt,
     given: state.session,
     onGo,
+    onMore,
     onAskAi,
     onCopy,
   };
@@ -159,7 +148,6 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
 
   return (
     <Card
-      className={d.page > 1 ? "is-focus" : ""}
       head={
         <>
           <b>{t("Request log")}</b>
@@ -466,7 +454,7 @@ export function RequestsView({ state, sid, sessionAt, onGo, onAskAi, onCopy, onR
           </tbody>
         </table>
       </TableScroll>
-      {pager}
+      <MoreRows page={d.page} pages={d.pages} shown={d.records.length} total={d.shownTotal} onMore={onMore} />
     </Card>
   );
 }

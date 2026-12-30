@@ -24,6 +24,8 @@ const SEEN_BACK = 4;
 const RECORDS_PAGE = 60;
 /** Bytes of texts read from one recorded request for a page, past which its parts are left for a later read. */
 const KEEP_BYTES = 400_000;
+/** The same where words are looked for in all of it. */
+const WHOLE_BYTES = 4 << 20;
 
 /** Reads recorded requests, keeping each file open while a page is read. */
 export class LineReader implements AsyncDisposable {
@@ -353,19 +355,22 @@ function requestAt({ lines, joins }: AgentLines, time: number): number {
  * Recorded requests from position `from` on, or those before `before`, as many as PAGE_CHARS holds, with the marks of
  * the subagents that began among them. What an agent sends with every request is given once: the conversation so far
  * (replay.ts), a context part the same as the one of its name before it, and Claude Code's reminders. A request the
- * agent made for itself has no parts here, but for the user's words where it alone has them.
+ * agent made for itself has no parts here, but for the user's words where it alone has them. With `whole`, texts are
+ * cut where a part loaded whole is, for words to be looked for in them.
  */
 export async function recordedPage(
   { lines, joins, doubts, marks }: AgentLines,
   { from, before }: { from: number; before: number | null },
   heard?: HeardSession,
+  { whole = false }: { whole?: boolean } = {},
 ): Promise<RecordedPage> {
   await using reader = new LineReader();
+  const reading = whole ? { keepChars: FULL_CHARS + MASK_MARGIN, keepBytes: WHOLE_BYTES } : {};
   const total = lines.length;
   /** Each request of the page, and for one that asks for a title, what the user had said where it alone has that. */
   const records = new Map<number, { rec: RawRecord | null; had: Set<number>; words?: true }>();
   const known = heard && { first: heard.first, timeOf: (k: number) => lines[k].time };
-  const replays = new Replays((k) => reader.record(lines[k]), known);
+  const replays = new Replays((k) => reader.record(lines[k], reading), known);
   let start: number;
   let end: number;
   // A context or a reminder is mostly the one before it again, which the page leaves out, so it counts for little
@@ -439,7 +444,8 @@ export async function recordedPage(
       seenBefore(raw) || (!isReminder(raw) && had.has(raw.index)) || heard?.again.get(r) === raw.index;
     const told = heard?.told[r];
     if (told) parts.push(...toldPart(r, told, turn));
-    parts.push(...recordParts(rec, r, words ? null : turn, { skip }), ...marksAfter(r));
+    const limit = whole ? FULL_CHARS : undefined;
+    parts.push(...recordParts(rec, r, words ? null : turn, { skip, limit }), ...marksAfter(r));
   }
   return { parts, turns: joined, start, next: end < total ? end : null, total };
 }

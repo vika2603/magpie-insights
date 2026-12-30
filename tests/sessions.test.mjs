@@ -69,7 +69,6 @@ test("sessions: the CLI's transcript is read page by page, forward, backward and
   const first = await read("id=s1");
   assert.equal(first.status, 200);
   assert.equal(first.source, "cli");
-  assert.equal(first.canFind, true);
   assert.equal(first.start, 0);
   assert.equal(first.parts[0].at, 0);
   assert.equal(first.next, first.parts.length, "the next page starts after the last part");
@@ -392,7 +391,7 @@ test("sessions: sources are tried in order, and the timeline says why it has no 
   assert.equal((await read("id=in-rec")).source, "recording");
 
   const none = await read("id=nowhere");
-  assert.deepEqual([none.source, none.why, none.total, none.canFind], ["timeline", "none", 3, false]);
+  assert.deepEqual([none.source, none.why, none.total], ["timeline", "none", 3]);
   assert.equal((await read("id=sub")).why, "subagent");
   assert.equal((await read("id=pi-session")).why, "denied");
 
@@ -456,7 +455,6 @@ test("sessions: an answer stays within its size, leaving out whole places from i
     turns: [],
     start: 0,
     next: 40,
-    canFind: true,
   };
   const ahead = capPage(page, true);
   assert.ok(Buffer.byteLength(JSON.stringify(ahead)) <= MAX_ANSWER_BYTES);

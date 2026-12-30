@@ -2,7 +2,7 @@
 // scrolling under them the conversation, which opens at its newest part and reads back or on as an end is neared, with a
 // rail of its questions beside it. Its subagents and its requests have lists of their own beside the conversation, and a
 // subagent's conversation takes the pane until the reader goes back.
-import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { t } from "../../shared/i18n";
 import type { NoTextReason, SessionAgentCost, SessionPage } from "../../shared/session";
@@ -12,7 +12,16 @@ import { ArrowLeftIcon } from "./Icons";
 import { imeKey } from "./Primitives";
 import { AgentsList, agentFacts, agentName, useAgents } from "./SessionAgents";
 import { Awaited, goesOn, NewestButton, SessionFoot, SessionLead } from "./SessionFoot";
-import { SessionAbout, type SessionActions, type SessionNamed, SessionTop, sessionName } from "./SessionHead";
+import {
+  FindButton,
+  FindRow,
+  SessionAbout,
+  type SessionActions,
+  type SessionFind,
+  type SessionNamed,
+  SessionTop,
+  sessionName,
+} from "./SessionHead";
 import { SessionOverview } from "./SessionOverview";
 import { PanelCtx, PartRow, RunRow, TurnRow } from "./SessionParts";
 import { QuestionRail, useQuestionInView } from "./SessionQuestions";
@@ -69,17 +78,22 @@ interface SessionPanelProps {
   actions?: SessionActions;
   /** What the conversation scrolls in, for a session of its own. */
   paneRef?: RefObject<HTMLDivElement | null>;
+  /** What stands over a subagent's conversation, with what finds words in it where that can be done. */
+  bar?: (find: SessionFind | null) => ReactNode;
 }
 
-export function SessionPanel({ id, agent = "", place, given, named, actions, paneRef }: SessionPanelProps) {
+export function SessionPanel({ id, agent = "", place, given, named, actions, paneRef, bar }: SessionPanelProps) {
   const nested = agent !== "";
-  const s = useSession({ id, agent, place, given });
+  const within = nested ? undefined : place?.agent;
+  const s = useSession({ id, agent, place: within ? undefined : place, given });
   const { view, busy, failed, nav, listRef } = s;
   const [shows, setShows] = useState<Shows>(() => KEPT.find((x) => s.open.has(showsOpen(x))) ?? "said");
   /** Whether the overview has been shown, and so stays drawn. */
   const [summed, setSummed] = useState(shows === "overview");
   /** The subagent whose conversation takes the pane, "" for none. */
-  const [sub, setSub] = useState(() => [...s.open].find((x) => x.startsWith(agentOpen("")))?.slice(6) ?? "");
+  const [sub, setSub] = useState(
+    () => [...s.open].find((x) => x.startsWith(agentOpen("")))?.slice(6) ?? (s.view ? "" : (within ?? "")),
+  );
   /** The time the list of requests starts at, "" for the session's start; null until it is first shown. */
   const [requestsAt, setRequestsAt] = useState<string | null>(null);
   const prevRows = useRef(new Map<string, Row>());
@@ -120,6 +134,8 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
     if (to) s.open.add(agentOpen(to));
     setSub(to);
   };
+  // A page that can only load documents says so over the conversation.
+  const find = view && view.source !== "timeline" && !nav ? s.find : null;
   const showRequests = (at: string) => {
     setRequestsAt(at);
     show("requests");
@@ -252,7 +268,17 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
           <SessionTop
             named={named}
             head={head}
-            find={view?.canFind && !nav && shows === "said" && !sub ? s.find : null}
+            find={
+              find && !sub
+                ? {
+                    ...find,
+                    open: () => {
+                      if (shows !== "said") flushSync(() => show("said"));
+                      find.open();
+                    },
+                  }
+                : null
+            }
             {...actions}
           >
             {(requests > 0 || agents > 0 || overview) && (
@@ -307,6 +333,7 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
               agent={agentsRead.got?.agents.find((x) => x.id === sub) ?? null}
               subagent={sub}
               dated={dated}
+              place={sub === within ? place : undefined}
               paneRef={paneRef}
               onBack={() => openAgent("")}
               onRecords={() => actions.onRecords(head, sub)}
@@ -314,7 +341,12 @@ export function SessionPanel({ id, agent = "", place, given, named, actions, pan
           )}
         </>
       ) : (
-        conversation
+        <>
+          {bar?.(find)}
+          <div className={SESSION_SCROLL} ref={paneRef} tabIndex={-1}>
+            {conversation}
+          </div>
+        </>
       )}
     </PanelCtx.Provider>
   );
@@ -326,25 +358,20 @@ interface SubagentPaneProps {
   /** What it came to; null until that is read. */
   agent: SessionAgentCost | null;
   dated: boolean;
+  place?: SessionPlace;
   paneRef?: RefObject<HTMLDivElement | null>;
   onBack: () => void;
   onRecords: () => void;
 }
 
 /** A subagent's conversation in its session's pane, under a line that names it and leads back. */
-function SubagentPane({ id, subagent, agent, dated, paneRef, onBack, onRecords }: SubagentPaneProps) {
+function SubagentPane({ id, subagent, agent, dated, place, paneRef, onBack, onRecords }: SubagentPaneProps) {
   const name = agentName(agent ?? { id: subagent });
   useEffect(() => paneRef?.current?.focus({ preventScroll: true }), [paneRef]);
-  return (
-    // Esc goes back from wherever in the pane the reader is.
-    <div
-      className="sp-sub"
-      onKeyDown={(e) => {
-        if (e.key !== "Escape" || e.defaultPrevented || imeKey(e.nativeEvent)) return;
-        e.preventDefault();
-        onBack();
-      }}
-    >
+  const bar = (find: SessionFind | null) =>
+    find && find.words !== null ? (
+      <FindRow find={find} />
+    ) : (
       <div className="sp-sub-top">
         <button type="button" className="text" title={t("Back to the session (Esc)")} onClick={onBack}>
           <ArrowLeftIcon />
@@ -356,13 +383,25 @@ function SubagentPane({ id, subagent, agent, dated, paneRef, onBack, onRecords }
             {fmtMoney(agent.cost)} · {agentFacts(agent, dated)}
           </span>
         )}
-        <button type="button" className="text" onClick={onRecords}>
-          {t("View requests")}
-        </button>
+        <div className="sp-sub-acts">
+          {find && <FindButton find={find} />}
+          <button type="button" className="text" onClick={onRecords}>
+            {t("View requests")}
+          </button>
+        </div>
       </div>
-      <div className={SESSION_SCROLL} ref={paneRef} tabIndex={-1}>
-        <SessionPanel id={id} agent={subagent} />
-      </div>
+    );
+  return (
+    // Esc goes back from wherever in the pane the reader is.
+    <div
+      className="sp-sub"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || e.defaultPrevented || imeKey(e.nativeEvent)) return;
+        e.preventDefault();
+        onBack();
+      }}
+    >
+      <SessionPanel id={id} agent={subagent} place={place} paneRef={paneRef} bar={bar} />
     </div>
   );
 }

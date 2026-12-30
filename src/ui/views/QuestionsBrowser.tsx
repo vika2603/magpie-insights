@@ -4,12 +4,12 @@ import type { QuestionColumn } from "../../shared/constants";
 import { t } from "../../shared/i18n";
 import type { NoTextReason } from "../../shared/session";
 import type { QuestionRow, QuestionsData } from "../../shared/views";
-import { CardNote, HitRate } from "../components/Primitives";
+import { CardNote, HitRate, ModelsCell } from "../components/Primitives";
 import { folderName, type SessionNamed } from "../components/SessionHead";
 import { askedWords } from "../components/sessionRows";
 import { EmptyRow, SortTh, sortedBy, TableScroll } from "../components/Table";
 import { fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtPct } from "../format";
-import { CostCell, ListTop, ModelsCell, mostOf, ReadingList, type ReadingProps, type RowProps } from "./ReadingList";
+import { CostCell, ListTop, mostOf, ReadingList, type ReadingProps, type RowProps } from "./ReadingList";
 
 const COLS = 8;
 /** The cost of requests in no question that the list tells of, from this on. */

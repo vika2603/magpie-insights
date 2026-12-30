@@ -831,34 +831,14 @@ function analysisSnapshot(d: AnalysisData, { share, names }: ViewportInput): Vie
 }
 
 /**
- * How many rows a paged table of the requests view holds on this page and in all, its page size, and how many of this
- * page's rows the snapshot lists. Every page before the last is full, so the page size follows from any page.
- */
-/**
  * A title or a question, cut to the length of a name: what is longer the web tools' guard takes for conversation
  * (web/privacy.ts).
  */
 const asName = (text: string): string => text.replace(/\s+/g, " ").slice(0, 39);
 
-function pageRowsLine(d: RequestsData, onPage: number, listed: number): string {
-  const total = d.shownTotal ?? onPage;
-  const pages = d.pages || 1;
-  const page = d.page || 1;
-  if (pages <= 1)
-    return `- ${t("Rows on this page: {rows}, all of them (one page); listed below: {listed}", { rows: onPage, listed })}`;
-  const size = page < pages ? onPage : Math.round((total - onPage) / (pages - 1));
-  return `- ${t(
-    "Rows on this page: {rows} of {total} (page {page} of {pages}, {size} per page); listed below: {listed}",
-    {
-      rows: onPage,
-      total,
-      page,
-      pages,
-      size,
-      listed,
-    },
-  )}`;
-}
+/** How many of a table's rows are loaded, and how many of those the snapshot lists. */
+const rowsLine = (total: number, rows: number, listed: number): string =>
+  `- ${t("Rows loaded: {rows} of {total}; listed below: {listed}", { rows, total, listed })}`;
 
 function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapshot {
   const lines: string[] = [];
@@ -888,14 +868,7 @@ function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapsh
     );
   }
   if (d.mode === "sessions") {
-    lines.push(
-      `\n${t("[Sessions on this page (page {page}/{pages}, {total} total)]", {
-        page: d.page || 1,
-        pages: d.pages || 1,
-        total: d.shownTotal ?? d.sessions.length,
-      })}`,
-      pageRowsLine(d, d.sessions.length, Math.min(18, d.sessions.length)),
-    );
+    lines.push(`\n${t("[Sessions]")}`, rowsLine(d.shownTotal, d.sessions.length, Math.min(18, d.sessions.length)));
     for (const s of d.sessions.slice(0, 18)) {
       const title = s.title ? ` | ${asName(s.title)}` : "";
       const folder = s.folder ? t(" | folder={folder}", { folder: s.folder }) : "";
@@ -936,14 +909,7 @@ function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapsh
       },
     ];
   } else if (d.mode === "questions") {
-    lines.push(
-      `\n${t("[Questions on this page (page {page}/{pages}, {total} total)]", {
-        page: d.page,
-        pages: d.pages,
-        total: d.shownTotal,
-      })}`,
-      pageRowsLine(d, d.questions.length, Math.min(18, d.questions.length)),
-    );
+    lines.push(`\n${t("[Questions]")}`, rowsLine(d.shownTotal, d.questions.length, Math.min(18, d.questions.length)));
     for (const q of d.questions.slice(0, 18)) {
       const folder = q.folder ? t(" | folder={folder}", { folder: q.folder }) : "";
       const figures = t("{cost} · {n} {n:request|requests} · peak context {context} · hit {hitRate} · {minutes} min", {
@@ -978,14 +944,7 @@ function requestsSnapshot(d: RequestsData, { names }: ViewportInput): ViewSnapsh
         );
       }
     }
-    lines.push(
-      `\n${t("[Request records on this page (page {page}/{pages}, {total} total)]", {
-        page: d.page || 1,
-        pages: d.pages || 1,
-        total: d.shownTotal ?? d.records.length,
-      })}`,
-      pageRowsLine(d, d.records.length, Math.min(18, d.records.length)),
-    );
+    lines.push(`\n${t("[Request records]")}`, rowsLine(d.shownTotal, d.records.length, Math.min(18, d.records.length)));
     for (const r of d.records.slice(0, 18)) {
       const usage = t(
         "in {input}/out {output}/read {cacheRead}/write {cacheWrite} · TTFT {ttft}/total {ms} · status {status}",
