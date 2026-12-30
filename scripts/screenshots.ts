@@ -28,7 +28,7 @@ import { describeToolCall } from "../src/server/tools/plain.ts";
 import { type Check, HABIT_BINS } from "../src/shared/fingerprint.ts";
 import { localeTag, t } from "../src/shared/i18n.ts";
 import { DARK_TK, makeStubMagpie } from "../tests/e2e/fixtures.ts";
-import { writeFakeMagpie } from "../tests/session-fixture.ts";
+import { type FixtureSession, writeFakeMagpie } from "../tests/session-fixture.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const OUT = path.join(ROOT, "docs", "screenshots");
@@ -288,6 +288,36 @@ const midnight = (back: number): number => {
 };
 /** The session the Requests picture opens: today's work on the web app, read through the fake CLI. */
 const FEATURED = { id: uuid(), title: "Add retries with backoff to the billing webhook", cwd: "/work/acme-web" };
+
+/** What the other sessions of the last days were about, and where. */
+const TOPICS: readonly (readonly [string, string])[] = [
+  ["Fix the flaky checkout test", "/work/acme-web"],
+  ["Move the search index to its own worker", "/work/search-api"],
+  ["Why does the nightly export time out", "/work/data-jobs"],
+  ["Add dark mode to the settings page", "/work/acme-web"],
+  ["Review the login rate limiter", "/work/gateway"],
+  ["Upgrade the payments SDK", "/work/acme-web"],
+  ["Write the release notes for 4.2", "/work/docs"],
+  ["Trace the memory growth in the importer", "/work/data-jobs"],
+  ["Split the orders table by month", "/work/data-jobs"],
+  ["Make the invoice PDF print on one page", "/work/acme-web"],
+  ["Rename the staging clusters", "/work/infra"],
+  ["Cache avatars at the edge", "/work/gateway"],
+];
+
+/** Those sessions as magpie's CLI lists them. */
+function otherSessions(rows: readonly Row[]): Record<string, FixtureSession> {
+  const last = new Map<string, Row>();
+  for (const r of rows)
+    if (r.session && r.session !== FEATURED.id && Date.parse(r.t) > NOW - 3 * DAY) last.set(r.session, r);
+  return Object.fromEntries(
+    [...last.values()].map((r, k) => {
+      const [title, cwd] = TOPICS[k % TOPICS.length];
+      const parts = [{ role: "user", kind: "text", text: title }];
+      return [`${r.agent}:${r.session}`, { title, cwd, parts, last: Date.parse(r.t) }];
+    }),
+  );
+}
 
 function makeRows(): Row[] {
   const rows: Row[] = [];
@@ -828,6 +858,7 @@ async function startService(tmp: string) {
   const magpie = makeStubMagpie(rows as RawRequestRow[]);
   (magpie as unknown as { fixture: unknown }).fixture = makeAccountsFixture(rows);
   const cli = writeFakeMagpie(path.join(tmp, "magpie-cli"), {
+    ...otherSessions(rows),
     [`claude:${FEATURED.id}`]: { title: FEATURED.title, cwd: FEATURED.cwd, parts: featuredParts() },
   });
   const checks = makeChecks(tmp, magpie);
