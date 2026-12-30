@@ -346,6 +346,31 @@ export function jsonOf(text: string): object | null {
 /** Whether a text cut short looks like the start of JSON. */
 export const startsJson = (text: string): boolean => /^\s*(?:```(?:json)?\s*)?[[{]\s*["{[]/.test(text);
 
+/** The object a tool's input is, one cut short up to where it ends; null for any other. */
+function givenTo(input: string): Record<string, unknown> | null {
+  // A text is mostly cut within its last value, maybe within an escape of it.
+  const open = input.replace(/(?<!\\)((?:\\\\)*)\\(?:u[\da-f]{0,3})?$/i, "$1");
+  for (const end of ["", '"}', "}"])
+    try {
+      const v: unknown = JSON.parse(end ? open + end : input);
+      return isRecord(v) ? v : null;
+    } catch {}
+  return null;
+}
+
+/** A tool's input to be read: each value as it is under its name, with its own lines, and one alone without. */
+export function laidInput(input: string): string {
+  const text = textInput(input);
+  const given = Object.entries(givenTo(text) ?? {});
+  if (!given.length) return text;
+  const shown = given.map(([name, v]) => {
+    const value = typeof v === "string" ? v : JSON.stringify(v, null, 2);
+    if (given.length === 1 && typeof v === "string") return value;
+    return value.includes("\n") && typeof v === "string" ? `${name}:\n${value.trimEnd()}\n` : `${name}: ${value}`;
+  });
+  return shown.join("\n").trimEnd();
+}
+
 export function toolSummary(input: string): string {
   const given = textInput(input);
   let line = "";

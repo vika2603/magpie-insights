@@ -10,6 +10,7 @@ import {
   buildRows,
   foldRuns,
   jsonOf,
+  laidInput,
   lastSaid,
   marksIn,
   showsPlace,
@@ -197,6 +198,20 @@ test("session rows: a call's line is the telling part of its input, also of one 
   assert.equal(toolSummary('{"file_path":"/a/b.ts","old_string":"x'), "/a/b.ts");
   assert.equal(toolSummary("plain words"), "plain words");
   assert.equal(toolSummary(`{"command":"${"x".repeat(300)}"}`).length, 140);
+});
+
+test("session rows: a tool's input shows its values with their own lines, also one cut short", () => {
+  const script = "cat > a.md <<'E'\n# Nets\nE\nls";
+  assert.equal(laidInput(JSON.stringify({ command: script })), script);
+  assert.equal(
+    laidInput(JSON.stringify({ command: script, description: "Write it", timeout: 5000, env: { A: 1 } })),
+    `command:\n${script}\n\ndescription: Write it\ntimeout: 5000\nenv: {\n  "A": 1\n}`,
+  );
+  const cut = JSON.stringify({ file_path: "/a/b.ts", new_string: `one\ntwo "three" ${"x".repeat(20)}` }).slice(0, 52);
+  assert.equal(laidInput(cut), 'file_path: /a/b.ts\nnew_string:\none\ntwo "thre');
+  assert.equal(laidInput('{"command":"ls a\\'), "ls a");
+  assert.equal(laidInput('{"command":"ls a\\\\'), "ls a\\");
+  for (const as of ["*** Begin Patch\n+a", "[1, 2]", "{}", ""]) assert.equal(laidInput(as), as);
 });
 
 test("a find looks for each word, and for words in quotes side by side, in any case", () => {

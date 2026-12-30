@@ -12,7 +12,6 @@ import {
   type SessionSubagent,
   type SessionTurn,
   SUMMARY_NAME,
-  textInput,
 } from "../../shared/session";
 import { fmtChars, fmtClock, fmtCompact, fmtCount, fmtDuration, fmtMoney, fmtMs, fmtTtft } from "../format";
 import { useFoundWords } from "../foundWords";
@@ -29,6 +28,7 @@ import {
   isContext,
   jsonOf,
   LONG_CHARS,
+  laidInput,
   marksIn,
   type Row,
   type Run,
@@ -40,16 +40,6 @@ import {
   withoutMarks,
 } from "./sessionRows";
 import type { Found } from "./useSession";
-
-/** A tool's input laid out as JSON where it is JSON. */
-function prettyInput(input: string): string {
-  const text = textInput(input);
-  try {
-    return JSON.stringify(JSON.parse(text), null, 2);
-  } catch {
-    return text;
-  }
-}
 
 interface Panel {
   id: string;
@@ -488,7 +478,7 @@ export const PartRow = memo(function PartRow({ row, ended = false, onLoad }: Par
     body = (
       <FoldRow kind="tool" keyOf={row.key} name={p.name || t("Tool")} line={toolSummary(p.text)}>
         <div className="sp-label">{t("Input")}</div>
-        <pre className="sp-pre">{prettyInput(p.text)}</pre>
+        <pre className="sp-pre">{laidInput(p.text)}</pre>
         <PartTail part={p} onLoad={onLoad} />
         <div className="sp-label">{t("Result")}</div>
         {row.result ? (

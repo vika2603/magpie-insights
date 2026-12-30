@@ -405,7 +405,7 @@ export function registerSessionsTests(): void {
     const pres = await evalIn<string[]>(
       `[...document.querySelectorAll(".sp-fold.tool.open .sp-pre")].map((p) => p.textContent)`,
     );
-    assert.ok(pres[0].includes('"command": "ls step-20"'), pres[0]);
+    assert.equal(pres[0], "command: ls step-20\ndescription: List step 20");
     assert.equal(pres[1], "step-20/a\nstep-20/b");
 
     // Each message of the user's can be copied, and what the model ended the turn with.
