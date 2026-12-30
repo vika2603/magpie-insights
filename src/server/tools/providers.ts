@@ -1,7 +1,7 @@
 // magpie's providers in one shape for the tools that read them: from its management API with an admin key, and from the
 // CLI where it can run. The API lists every model a vendor has, by its name there, with a mark on those magpie offers;
 // the CLI counts them. Neither's keys are passed on.
-import type { Magpie } from "../magpie.ts";
+import { type Magpie, SWITCH_ONLY_AGENT } from "../magpie.ts";
 import { maskDeep, safeErrorMessage } from "../util.ts";
 import { type CliContext, canRunCli, runMagpieCli } from "./cli.ts";
 import { cellsOf, linesOf } from "./configCli.ts";
@@ -30,12 +30,6 @@ export interface ProviderFacts {
 }
 
 export const SWITCHED_OFF = "switched off";
-
-/**
- * The providers that switch-only stops serving requests, and the agent whose own sign-in their accounts are then for.
- * Codex's switch-only is another matter: it only keeps magpie from failing Codex over between accounts.
- */
-const SWITCH_ONLY_AGENT: Readonly<Record<string, string>> = { claude: "Claude Code", "agy-cli": "agy" };
 
 const KEPT = /^kept to /;
 const keptTo = (agent: string): Pick<ProviderFacts, "on" | "state"> => ({

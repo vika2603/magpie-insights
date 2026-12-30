@@ -528,7 +528,7 @@ test("the distance of two distributions", () => {
   assert.ok(Math.abs(half - 0.3113) < 1e-4);
 });
 
-test("accounts' models come with their efforts, and an account is served when magpie lists any of its provider's", async (t) => {
+test("accounts' models come with their efforts, and an account is served when magpie lists its provider's or takes them by id", async (t) => {
   const row = (id, owner) => ({ id, owned_by: owner, reasoning_levels: ["low", "high"] });
   const relay = { provider: "relay", kind: "key", id: "k", pin: "relay/k", on: true };
   const claude = { provider: "claude", kind: "account", id: "1", pin: "claude/1", user: "a", on: true };
@@ -542,18 +542,40 @@ test("accounts' models come with their efforts, and an account is served when ma
   const server = http.createServer((rq, res) => {
     const data = answers[rq.url];
     res.writeHead(data ? 200 : 404, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ data }));
+    res.end(JSON.stringify(Array.isArray(data) ? { data } : data));
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   t.after(() => server.close());
-  const listed = async () => {
-    const accounts = await new Magpie({ url: `http://127.0.0.1:${server.address().port}` }).accountModels();
+  const listed = async (key = "") => {
+    const accounts = await new Magpie({ url: `http://127.0.0.1:${server.address().port}`, key }).accountModels();
     return accounts.map((a) => [a.pin, a.served, a.models]);
   };
   assert.deepEqual(await listed(), [
     ["relay/k", true, [{ id: "x/m", levels: ["low", "high"] }]],
     ["claude/1", false, [{ id: "m", levels: ["low", "high"] }]],
   ]);
+
+  // Kept for routing groups, ChatGPT is in no list and still answers by its models' ids; one switched off does not.
+  const codex = { provider: "codex", kind: "account", id: "2", pin: "codex/2", user: "b", on: true };
+  const off = { provider: "spare", kind: "key", id: "s", pin: "spare/s", on: false };
+  answers["/v1/magpie/accounts?models=full"] = [relay, claude, codex, off].map((a) => ({
+    ...a,
+    models: [row(`${a.provider}/m`, a.provider)],
+  }));
+  const served = async (key) => (await listed(key)).filter(([, is]) => is).map(([pin]) => pin);
+  assert.deepEqual(await served(), ["relay/k", "codex/2"]);
+  // Only the management API tells whether Claude's accounts are kept to Claude Code's sign-in.
+  answers["/v1/magpie/admin/providers"] = {
+    providers: [
+      { id: "claude", keptTo: "Claude Code", switchOnly: true },
+      { id: "codex", switchOnly: true },
+    ],
+  };
+  assert.deepEqual(await served("admin"), ["relay/k", "codex/2"]);
+  answers["/v1/magpie/admin/providers"] = { providers: [{ id: "claude" }] };
+  assert.deepEqual(await served("admin"), ["relay/k", "claude/1", "codex/2"]);
+  assert.deepEqual(await served(), ["relay/k", "codex/2"]);
+
   answers["/v1/magpie/accounts?models=full"] = [relay];
   answers["/v1/magpie/accounts?models=1"] = [{ ...relay, models: ["x/m"] }];
   assert.deepEqual(await listed(), [["relay/k", true, [{ id: "x/m", levels: [] }]]]);

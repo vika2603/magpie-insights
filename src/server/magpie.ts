@@ -726,6 +726,12 @@ const SOURCES: Record<MagpieSource, { admin?: boolean; ttlMs: number }> = {
   "admin/account-groups": { admin: true, ttlMs: 300000 },
 };
 
+/**
+ * The providers that switch-only stops serving requests, and the agent whose own sign-in their accounts are then for.
+ * Codex's switch-only is another matter: it only keeps magpie from failing Codex over between accounts.
+ */
+export const SWITCH_ONLY_AGENT: Readonly<Record<string, string>> = { claude: "Claude Code", "agy-cli": "agy" };
+
 interface CacheEntry {
   at: number;
   value: Promise<unknown>;
@@ -975,9 +981,14 @@ export class Magpie {
     const [full, offered] = await Promise.all([list("full"), this.modelList().catch(() => null)]);
     // An older magpie knows no `full` and answers without models; `1` gives their ids alone.
     const { data } = full.data?.some((a) => a.models?.length) ? full : await list("1");
-    // The accounts' list does not tell which providers magpie refuses to serve; its models' list leaves them out.
+    // The models' list also leaves out a provider kept for routing groups, which still takes its models by their ids. An
+    // account that is on tells that its provider is, but not whether switch-only has magpie refuse it.
+    const listed = new Set(offered?.map((m) => m.provider || m.id.split("/")[0]));
+    const on = new Set(data?.flatMap((a) => (a.on && a.provider ? [a.provider] : [])));
+    const unlisted = [...on].filter((id) => !listed.has(id));
+    const refused = offered ? await this.keptToAgent(unlisted.filter((id) => SWITCH_ONLY_AGENT[id])) : [];
     const served = (provider: string) =>
-      !offered || offered.some((m) => (m.provider || m.id.split("/")[0]) === provider);
+      !offered || listed.has(provider) || (on.has(provider) && !refused.includes(provider));
     return (data ?? []).flatMap(({ pin, provider, providerName, kind, id, user, label, on, models }) => {
       if (!pin || !provider || !models?.length) return [];
       const own = (kind === "key" ? id : user) || id || "";
@@ -997,6 +1008,18 @@ export class Magpie {
       const subscription = kind === "key" ? {} : { subscription: true as const };
       return [{ ...shown, ...subscription, on: on !== false, served: served(provider), models: each }];
     });
+  }
+
+  /** Those of `ids` whose accounts are kept to their agent's own sign-in; all of them where magpie can't be asked. */
+  private async keptToAgent(ids: string[]): Promise<string[]> {
+    if (!ids.length || !this.hasAdmin) return ids;
+    try {
+      const { providers = [] } = await this.adminRead<{ providers?: { id: string; keptTo?: string }[] }>("providers");
+      const serving = new Set(providers.filter((p) => !p.keptTo).map((p) => p.id));
+      return ids.filter((id) => !serving.has(id));
+    } catch {
+      return ids;
+    }
   }
 
   trace(): Promise<TraceResponse> {
